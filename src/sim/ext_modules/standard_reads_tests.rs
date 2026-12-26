@@ -1720,88 +1720,55 @@ fn entry_arena(policy: BotSeatPolicy) -> EntryArena {
     EntryArena { sim, rules, actor, carrier, other }
 }
 
-#[test]
-fn standard_native_entry_query_uses_own_seat_and_hides_foreign_handles() {
-    let mut scene = entry_arena(BotSeatPolicy::StandardPlayer);
-    let (actor, carrier, other) = (scene.actor, scene.carrier, scene.other);
-    let source = ModuleSource::Bot(0);
-    let own = scene.sim.houses().order()[0];
-    assert_eq!(scene.sim.module_entry_context(own, actor, carrier, &scene.rules), Some(true),
-        "native own-carrier Select entry is available");
-    let query = |sim: &mut Simulation, actor, target| sim.with_module_host(
-        &scene.rules, source, |host| host.query_entry(actor, target).expect("context query"),
-    );
-    assert_eq!(query(&mut scene.sim, actor as i64, carrier as i64), (1, Status::Ok));
-    assert_eq!(query(&mut scene.sim, actor as i64, actor as i64), (0, Status::Ok));
-    assert_eq!(query(&mut scene.sim, actor as i64, other as i64), (0, Status::Gone));
-    assert_eq!(query(&mut scene.sim, actor as i64, 0x1111_1111), (0, Status::Gone));
-    assert_eq!(query(&mut scene.sim, other as i64, carrier as i64), (0, Status::Gone));
-
-    // Independent import invocation: verify sandbox status and little-endian
-    // output, not just the Rust host method. Non-Ok clears the output.
-    let wat = wat::parse_str(format!(r#"(module
-      (import "vera:copilot@1.0" "query_entry" (func $query (param i64 i64 i32) (result i32)))
-      (memory (export "memory") 1)
-      (func (export "on_frame")
-        (i32.store (i32.const 0) (call $query (i64.const {actor}) (i64.const {carrier}) (i32.const 16)))
-        (i64.store (i32.const 24) (i64.const 99))
-        (i32.store (i32.const 4) (call $query (i64.const {actor}) (i64.const {other}) (i32.const 24)))))"#))
-        .expect("context guest");
-    scene.sim.install_ext_module(&scene.rules, source, &wat).expect("install context guest");
-    scene.sim.run_ext_module_phase_impl(&scene.rules, None, &mut crate::sim::world::FrameEffects::default());
-    assert_eq!(scene.sim.ext_modules().status()[0].1, None);
-    let memory = scene.sim.ext_modules().slot_memory_for_test(0);
-    assert_eq!(i32::from_le_bytes(memory[0..4].try_into().unwrap()), Status::Ok as i32);
-    assert_eq!(i64::from_le_bytes(memory[16..24].try_into().unwrap()), 1);
-    assert_eq!(i32::from_le_bytes(memory[4..8].try_into().unwrap()), Status::Gone as i32);
-    assert_eq!(i64::from_le_bytes(memory[24..32].try_into().unwrap()), 0);
-
-    let mut compatibility = entry_arena(BotSeatPolicy::Compatibility);
-    let (a, c) = (compatibility.actor, compatibility.carrier);
-    assert_eq!(compatibility.sim.with_module_host(&compatibility.rules, source, |host| {
-        host.query_entry(a as i64, c as i64).expect("compat context")
-    }), (0, Status::Unsupported));
+/// The objects `viewpoint` may enter, as the seat's `find` lists them.
+fn enterable(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet, viewpoint: u64) -> Vec<i64> {
+    let prop = property_id("CanEnter").expect("entry property");
+    sim.with_module_host(rules, ModuleSource::Bot(0), |host| {
+        let mut query = object_query();
+        query.viewpoint = viewpoint as i64;
+        query.clauses.push(Clause { subject: ClauseSubject::Property(prop), op: Op::Eq, value: 1 });
+        let (page, status) = host.find(&query, 64).expect("entry filter");
+        assert_eq!(status, Status::Ok);
+        page.found.iter().map(|&(_, id)| id).collect()
+    })
 }
 
 #[test]
-fn standard_context_entry_guest_rechecks_at_dispatch_and_boards_only_when_valid() {
+fn standard_can_enter_reads_own_carriers_for_an_own_viewpoint_object() {
+    let mut scene = entry_arena(BotSeatPolicy::StandardPlayer);
+    let (actor, carrier, other) = (scene.actor, scene.carrier, scene.other);
+    let own = scene.sim.houses().order()[0];
+    assert_eq!(scene.sim.module_entry_context(own, actor, carrier, &scene.rules), Some(true),
+        "native own-carrier Select entry is available");
+    assert_eq!(enterable(&mut scene.sim, &scene.rules, actor), [carrier as i64]);
+    assert_eq!(enterable(&mut scene.sim, &scene.rules, carrier), [0i64; 0]);
+    // A foreign or absent viewpoint is not one, and tells nothing apart.
+    for viewpoint in [other, 0x1111_1111] {
+        assert_eq!(enterable(&mut scene.sim, &scene.rules, viewpoint), [0i64; 0]);
+    }
+    let prop = property_id("CanEnter").unwrap();
+    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(carrier as i64, prop).unwrap(), (0, Status::Unsupported));
+    });
+}
+
+#[test]
+fn standard_enter_order_rechecks_at_dispatch_and_boards_only_when_valid() {
     let source = ModuleSource::Bot(0);
     for transfer in [false, true] {
         let mut scene = entry_arena(BotSeatPolicy::StandardPlayer);
         let (actor, carrier) = (scene.actor, scene.carrier);
-        // The guest queries and submits exactly once. No raw action, set or
-        // test-only native enqueue is used.
-        let guest = wat::parse_str(format!(r#"(module
-          (import "vera:copilot@1.0" "query_entry" (func $query (param i64 i64 i32) (result i32)))
-          (import "vera:copilot@1.0" "submit_entry" (func $submit (param i64 i64) (result i32)))
-          (memory (export "memory") 1)
-          (func (export "on_frame")
-            (if (i32.eqz (i32.load (i32.const 0)))
-              (then
-                (i32.store (i32.const 4)
-                    (call $query (i64.const {actor}) (i64.const {carrier}) (i32.const 16)))
-                (i32.store (i32.const 8)
-                    (call $submit (i64.const {actor}) (i64.const {carrier})))
-                (i32.store (i32.const 0) (i32.const 1))))))"#))
-            .expect("entry submit guest");
-        scene.sim.install_ext_module(&scene.rules, source, &guest).expect("guest installs");
+        scene.sim.install_ext_module(&scene.rules, source, &wat::parse_str("(module)").unwrap())
+            .expect("guest installs");
         scene.sim.with_module_host(&scene.rules, source, |host| {
             assert_eq!(host.trigger_create(&recording_trigger(house_ref(0), EVENT_ORDER_REFUSED, 0x711))
                 .expect("refusal subscription").1, Status::Ok);
-            assert_eq!(host.submit_entry(actor as i64, actor as i64).expect("self entry"), Status::Refused);
+            assert_eq!(host.order(house_ref(0), &Order {
+                kind: 25, target: carrier as i64, value: 0, units: vec![actor as i64],
+            }).expect("entry order"), Status::Ok, "deferred admission");
         });
-        let tick = |sim: &mut Simulation| {
-            sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
-        };
-        tick(&mut scene.sim);
-        let memory = scene.sim.ext_modules().slot_memory_for_test(0);
-        let i32_at = |at| i32::from_le_bytes(memory[at..at + 4].try_into().unwrap());
-        assert_eq!(i32_at(0), 1, "guest issued in first module phase");
-        assert_eq!(i32_at(4), Status::Ok as i32);
-        assert_eq!(i64::from_le_bytes(memory[16..24].try_into().unwrap()), 1);
-        assert_eq!(i32_at(8), Status::Ok as i32, "deferred admission");
-        // The command has not run yet: change target owner between query
-        // / acceptance and command-step dispatch, rather than at submit.
+        // The command has not run yet: change target owner between acceptance
+        // and command-step dispatch, rather than at submit.
         assert_eq!(scene.sim.entities().get(actor).unwrap().passenger_role().inside_transport_id(), None);
         if transfer {
             let other = scene.sim.houses().order()[1];
@@ -1811,7 +1778,7 @@ fn standard_context_entry_guest_rechecks_at_dispatch_and_boards_only_when_valid(
         let mut refused = 0;
         let mut boarded = false;
         for _ in 0..360 {
-            tick(&mut scene.sim);
+            scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
             assert_eq!(scene.sim.ext_modules().status()[0].1, None);
             for event in scene.sim.take_client_outbox().sim_events {
                 let bytes = &event.record;
@@ -1829,20 +1796,14 @@ fn standard_context_entry_guest_rechecks_at_dispatch_and_boards_only_when_valid(
                 break;
             }
         }
-        if transfer {
-            assert!(!boarded, "stale context cannot enter transferred carrier");
-            assert_eq!(refused, 1, "exactly one issuer refusal for rejected context");
-        } else {
-            assert!(boarded, "real receiver and transport owner board the walker");
-            assert_eq!(refused, 0);
-        }
+        assert_eq!((boarded, refused), if transfer { (false, 1) } else { (true, 0) },
+            "a stale entry gets one refusal; a valid one boards");
     }
 }
 
 #[test]
-fn standard_factory_query_distinguishes_exact_holders_and_effective_routing() {
+fn standard_factory_properties_distinguish_exact_holders_and_effective_routing() {
     use crate::sim::production::{Demand, FactoryHolder, ProductionCategory};
-    use vera20k_wasm_ext::factory_query as q;
     let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
         "[General]\nPerFactoryQueues=yes\n[Countries]\n0=Russians\n1=Americans\n\
          [VehicleTypes]\n0=PROBEUNIT\n[BuildingTypes]\n0=PROBEFACTORY\n\
@@ -1883,43 +1844,47 @@ fn standard_factory_query_distinguishes_exact_holders_and_effective_routing() {
         0, 0, BotSeatPolicy::StandardPlayer,
     ));
     let source = ModuleSource::Bot(0);
+    let names = ["PerFactoryQueues", "UsesPerFactoryQueues", "IsPrimaryFactory",
+        "Factory.Vehicle.BalanceOwed", "NativeFactory.BalanceOwed"];
     sim.with_module_host(&rules, source, |host| {
-        let mut get = |holder, scope, field| host.query_factory(holder, scope, 3, field).expect("query factory");
-        assert_eq!(get(house_ref(0), q::HOUSE, q::RULE_INDEPENDENT), (1, Status::Ok));
-        assert_eq!(get(house_ref(0), q::HOUSE, q::EFFECTIVE_INDEPENDENT), (0, Status::Ok),
+        let mut get = |holder, name: &str| host.get(holder, property_id(name).expect(name)).expect(name);
+        assert_eq!(get(house_ref(0), "PerFactoryQueues"), (1, Status::Ok));
+        assert_eq!(get(house_ref(0), "UsesPerFactoryQueues"), (0, Status::Ok),
             "a rule flag does not change the actual bot command route");
-        assert_eq!(get(house_ref(0), q::HOUSE, q::BALANCE_OWED), (540, Status::Ok));
-        assert_eq!(get(a as i64, q::PLAYER_BUILDING, q::BALANCE_OWED), (300, Status::Ok));
-        assert_eq!(get(b as i64, q::PLAYER_BUILDING, q::BALANCE_OWED), (700, Status::Ok));
-        assert_eq!(get(a as i64, q::NATIVE_BUILDING, q::BALANCE_OWED), (810, Status::Ok));
-        assert_eq!(get(b as i64, q::NATIVE_BUILDING, q::EXISTS), (0, Status::Ok));
-        assert_eq!(get(b as i64, q::NATIVE_BUILDING, q::BALANCE_OWED), (0, Status::NotFound));
-        assert_eq!(get(a as i64, q::PLAYER_BUILDING, q::QUEUED), (1, Status::Ok));
-        assert_eq!(get(a as i64, q::PLAYER_BUILDING, q::EXACT_WAITING), (1, Status::Ok));
-        assert_eq!(get(b as i64, q::PLAYER_BUILDING, q::EXACT_WAITING), (0, Status::Ok));
-        assert_eq!(get(a as i64, q::PLAYER_BUILDING, q::PRIMARY), (1, Status::Ok));
-        assert_eq!(get(foreign as i64, q::PLAYER_BUILDING, q::EXISTS), (0, Status::Gone));
-        assert_eq!(get(0x1111_1111, q::PLAYER_BUILDING, q::EXISTS), (0, Status::Gone));
-        assert_eq!(get(house_ref(1), q::HOUSE, q::BALANCE_OWED), (0, Status::Gone));
-        assert_eq!(get(a as i64, q::PLAYER_BUILDING, q::PRODUCT_TYPE),
+        assert_eq!(get(house_ref(0), "Factory.Vehicle.BalanceOwed"), (540, Status::Ok));
+        assert_eq!(get(house_ref(0), "Factory.Vehicle.Queued"), (1, Status::Ok));
+        assert_eq!(get(a as i64, "Factory.Vehicle.BalanceOwed"), (300, Status::Ok));
+        assert_eq!(get(b as i64, "Factory.Vehicle.BalanceOwed"), (700, Status::Ok));
+        assert_eq!(get(a as i64, "NativeFactory.BalanceOwed"), (810, Status::Ok));
+        assert_eq!(get(b as i64, "NativeFactory.Exists"), (0, Status::Ok));
+        assert_eq!(get(b as i64, "NativeFactory.BalanceOwed"), (0, Status::NotFound));
+        assert_eq!(get(a as i64, "Factory.Infantry.Exists"), (0, Status::Ok));
+        assert_eq!(get(a as i64, "Factory.Vehicle.Queued"), (1, Status::Ok));
+        assert_eq!(get(a as i64, "Factory.Vehicle.Waiting"), (1, Status::Ok));
+        assert_eq!(get(b as i64, "Factory.Vehicle.Waiting"), (0, Status::Ok));
+        assert_eq!(get(a as i64, "IsPrimaryFactory"), (1, Status::Ok));
+        assert_eq!(get(foreign as i64, "Factory.Vehicle.Exists"), (0, Status::Gone));
+        assert_eq!(get(0x1111_1111, "Factory.Vehicle.Exists"), (0, Status::Gone));
+        assert_eq!(get(house_ref(1), "Factory.Vehicle.BalanceOwed").1, Status::Refused);
+        assert_eq!(get(a as i64, "Factory.Vehicle.Type"),
             (type_ref(NAME_TECHNO_TYPE, rules.type_handle("PROBEUNIT").unwrap().0), Status::Ok));
+        for name in names {
+            assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, property_id(name).unwrap()));
+        }
     });
-    let guest = wat::parse_str(format!(r#"(module
-      (import "vera:copilot@1.0" "query_factory" (func $query (param i64 i32 i32 i32 i32) (result i32)))
-      (memory (export "memory") 1)
-      (func (export "on_frame")
-        (i32.store (i32.const 0) (call $query (i64.const {a}) (i32.const 2) (i32.const 3) (i32.const 6) (i32.const 16)))
-        (i32.store (i32.const 4) (call $query (i64.const {foreign}) (i32.const 2) (i32.const 3) (i32.const 6) (i32.const 24)))))"#))
-        .expect("factory guest");
-    sim.install_ext_module(&rules, source, &guest).expect("install factory guest");
-    sim.run_ext_module_phase_impl(&rules, None, &mut crate::sim::world::FrameEffects::default());
-    let memory = sim.ext_modules().slot_memory_for_test(0);
-    assert_eq!(i32::from_le_bytes(memory[0..4].try_into().unwrap()), Status::Ok as i32);
-    assert_eq!(i64::from_le_bytes(memory[16..24].try_into().unwrap()), 300);
-    assert_eq!(i32::from_le_bytes(memory[4..8].try_into().unwrap()), Status::Gone as i32);
-    assert_eq!(i64::from_le_bytes(memory[24..32].try_into().unwrap()), 0);
+    // For every other module these properties do not exist.
+    let mut ordinary = arena(BotSeatPolicy::Compatibility);
+    let own = ordinary.own as i64;
+    ordinary.sim.with_module_host(&ordinary.rules, source, |host| {
+        for name in names.into_iter().chain(["CanEnter"]) {
+            let prop = property_id(name).unwrap();
+            assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
+            for holder in [house_ref(0), own] {
+                assert_eq!(host.get(holder, prop).unwrap(), (0, Status::Unsupported), "{name}");
+            }
+        }
+    });
 }
-
 #[test]
 fn standard_attachment_uses_carrier_sight_and_exact_seat_sample() {
     let mut scene = arena(BotSeatPolicy::StandardPlayer);

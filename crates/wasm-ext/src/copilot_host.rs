@@ -14,9 +14,6 @@ use crate::{ENTRY_COST, HOST_CALL_COST, Invalid, Order, Status};
 /// Every `vera:copilot@1.0` import; see [`crate::host::for_each_import`].
 macro_rules! for_each_copilot_import {
     ($wrap:ident) => {
-        $wrap!(copilot_host, "query_entry", query_entry(actor: i64, target: i64, out: i32) -> i32);
-        $wrap!(copilot_host, "submit_entry", submit_entry(actor: i64, target: i64) -> i32);
-        $wrap!(copilot_host, "query_factory", query_factory(holder: i64, scope: i32, category: i32, field: i32, out: i32) -> i32);
         $wrap!(copilot_host, "snapshot_capture", snapshot_capture(out: i32, cap: i32, len_out: i32) -> i32);
         $wrap!(copilot_host, "copilot_intents", copilot_intents(out: i32, cap: i32, len_out: i32) -> i32);
         $wrap!(copilot_host, "async_submit", async_submit(ptr: i32, len: i32, out: i32) -> i32);
@@ -46,31 +43,6 @@ const _: () = {
     );
     crate::host::assert_import_names_match(vera20k_wasm_ext_abi::COPILOT_IMPORTS, &names);
 };
-
-/// Provisional simulation-only context read. No output on a non-Ok status.
-pub(crate) fn query_entry(g: &mut dyn Guest, actor: i64, target: i64, out: i32) -> R<i32> {
-    let result = enter(g, 0)?.query_entry(actor, target);
-    let (value, status) = result.map_err(|error| fail(g, error))?;
-    let value = if status == Status::Ok { value } else { 0 };
-    write(g, out, &value.to_le_bytes())?;
-    Ok(status as i32)
-}
-
-/// Mutating context ingress uses the same queue as order; never admitted
-/// during a read-only decision callback.
-pub(crate) fn submit_entry(g: &mut dyn Guest, actor: i64, target: i64) -> R<i32> {
-    deny_in_decide(g, "submit_entry")?;
-    let result = enter(g, 0)?.submit_entry(actor, target);
-    Ok(result.map_err(|error| fail(g, error))? as i32)
-}
-
-pub(crate) fn query_factory(g: &mut dyn Guest, holder: i64, scope: i32, category: i32, field: i32, out: i32) -> R<i32> {
-    let result = enter(g, 0)?.query_factory(holder, scope, category, field);
-    let (value, status) = result.map_err(|error| fail(g, error))?;
-    let value = if status == Status::Ok { value } else { 0 };
-    write(g, out, &value.to_le_bytes())?;
-    Ok(status as i32)
-}
 
 /// All-or-nothing copy. A short buffer receives needed length and no
 /// snapshot bytes. The caller can retry in the same synchronous callback.

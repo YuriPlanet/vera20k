@@ -35,9 +35,6 @@ pub const COPILOT_IMPORT_MODULE: &str = "vera:copilot@1.0";
 
 /// The provisional imports of [`COPILOT_IMPORT_MODULE`].
 pub const COPILOT_IMPORTS: &[(&str, &str)] = &[
-    ("query_entry", "(actor: i64, target: i64, out: ptr) -> status"),
-    ("submit_entry", "(actor: i64, target: i64) -> status"),
-    ("query_factory", "(holder: i64, scope: i32, category: i32, field: i32, out: ptr) -> status"),
     ("snapshot_capture", "(out: ptr, cap: i32, len_out: ptr) -> status"),
     ("copilot_intents", "(out: ptr, cap: i32, len_out: ptr) -> status"),
     ("async_submit", "(ptr: ptr, len: i32, out: ptr) -> status"),
@@ -317,7 +314,36 @@ pub const PROPERTIES: &[&str] = &[
     // Provisional standard player observation (append only).
     "BuildCost",
     "VisibleBombAttachment",
+    // The carrier a query's viewpoint object may enter; exact factories of a
+    // house or building, which `Factory.<Kind>.Type/Progress/Ready/Queued`
+    // also read of a building; `NativeFactory` is a building's own native one.
+    "CanEnter", "IsPrimaryFactory", "PerFactoryQueues", "UsesPerFactoryQueues",
+    "Factory.Building.Exists", "Factory.Building.Generation", "Factory.Building.BalanceOwed",
+    "Factory.Building.Suspended", "Factory.Building.OnHold", "Factory.Building.Waiting",
+    "Factory.Defense.Exists", "Factory.Defense.Generation", "Factory.Defense.BalanceOwed",
+    "Factory.Defense.Suspended", "Factory.Defense.OnHold", "Factory.Defense.Waiting",
+    "Factory.Infantry.Exists", "Factory.Infantry.Generation", "Factory.Infantry.BalanceOwed",
+    "Factory.Infantry.Suspended", "Factory.Infantry.OnHold", "Factory.Infantry.Waiting",
+    "Factory.Vehicle.Exists", "Factory.Vehicle.Generation", "Factory.Vehicle.BalanceOwed",
+    "Factory.Vehicle.Suspended", "Factory.Vehicle.OnHold", "Factory.Vehicle.Waiting",
+    "Factory.Naval.Exists", "Factory.Naval.Generation", "Factory.Naval.BalanceOwed",
+    "Factory.Naval.Suspended", "Factory.Naval.OnHold", "Factory.Naval.Waiting",
+    "Factory.Aircraft.Exists", "Factory.Aircraft.Generation", "Factory.Aircraft.BalanceOwed",
+    "Factory.Aircraft.Suspended", "Factory.Aircraft.OnHold", "Factory.Aircraft.Waiting",
+    "NativeFactory.Exists", "NativeFactory.Generation", "NativeFactory.BalanceOwed",
+    "NativeFactory.Suspended", "NativeFactory.OnHold", "NativeFactory.Type",
+    "NativeFactory.Progress", "NativeFactory.Ready", "NativeFactory.Queued",
 ];
+
+/// The properties only a standard player's seat reads; for every other
+/// module they do not exist.
+pub fn standard_only_property(name: &str) -> bool {
+    matches!(name, "BuildCost" | "VisibleBombAttachment" | "CanEnter" | "IsPrimaryFactory"
+        | "PerFactoryQueues" | "UsesPerFactoryQueues")
+        || name.starts_with("NativeFactory.")
+        || name.starts_with("Factory.") && [".Exists", ".Generation", ".BalanceOwed",
+            ".Suspended", ".OnHold", ".Waiting"].iter().any(|field| name.ends_with(field))
+}
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.
 pub const DOMAIN_PRODUCTION: i64 = 1 << 0;
@@ -444,27 +470,6 @@ pub mod async_v1 {
     pub const REFUSED: i64 = 5;
     pub const CANCELLED: i64 = 6;
     pub const INDETERMINATE: i64 = 7;
-}
-
-/// Provisional scalar query_factory holder scopes and fields. Category
-/// uses FACTORY_KINDS, not the Rust enum discriminant.
-pub mod factory_query {
-    pub const HOUSE: i32 = 0;
-    pub const NATIVE_BUILDING: i32 = 1;
-    pub const PLAYER_BUILDING: i32 = 2;
-    pub const EXISTS: i32 = 0;
-    pub const GENERATION: i32 = 1;
-    pub const PRODUCT_TYPE: i32 = 2;
-    pub const PROGRESS: i32 = 3;
-    pub const READY: i32 = 4;
-    pub const QUEUED: i32 = 5;
-    pub const BALANCE_OWED: i32 = 6;
-    pub const SUSPENDED: i32 = 7;
-    pub const ON_HOLD: i32 = 8;
-    pub const EXACT_WAITING: i32 = 9;
-    pub const EFFECTIVE_INDEPENDENT: i32 = 10;
-    pub const RULE_INDEPENDENT: i32 = 11;
-    pub const PRIMARY: i32 = 12;
 }
 
 /// A property's ID by name, ASCII case-insensitive.
@@ -897,23 +902,6 @@ pub trait SimHost {
     fn name_of(&mut self, kind: i32, id: i32) -> Result<(String, Status), Invalid>;
     /// A property's effective value; `prop` is a [`PROPERTIES`] ID.
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid>;
-    /// Provisional standard-module native entry context. Value 1 is the
-    /// ordinary own mobile-carrier Enter action; 0 means none. Other worlds
-    /// and engines may not implement this optional import.
-    fn query_entry(&mut self, _actor: i64, _target: i64) -> Result<(i64, Status), Invalid> {
-        Ok((0, Status::Unsupported))
-    }
-    /// Submit the optional native own-carrier context action identified by
-    /// query_entry. The result is admission, not execution or boarding.
-    fn submit_entry(&mut self, _actor: i64, _target: i64) -> Result<Status, Invalid> {
-        Ok(Status::Unsupported)
-    }
-    /// Provisional own-house, exact-holder production observation. Never
-    /// collapses Building/PlayerBuilding/House into the same record.
-    fn query_factory(&mut self, _holder: i64, _scope: i32, _category: i32, _field: i32)
-        -> Result<(i64, Status), Invalid> {
-        Ok((0, Status::Unsupported))
-    }
     /// A detached standard observation v1, encoded in snapshot_v1 format.
     /// The sandbox copies this only if the guest buffer fits the entire image.
     fn snapshot_capture(&mut self) -> Result<(std::sync::Arc<[u8]>, Status), Invalid> {

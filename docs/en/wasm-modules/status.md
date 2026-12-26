@@ -1039,10 +1039,17 @@ each other while people watch.
   player's own Copilot (`src/sim/ext_modules/player_proxy.rs`,
   `offline_async/player_worker.rs`) or a bot seat with `BotSeatPolicy::StandardPlayer`.
   It loads through `SimModule::load_copilot` (`World::Copilot`), which links all of
-  `vera:sim@1.0` plus the provisional imports of `vera:copilot@1.0`: `query_entry`,
-  `submit_entry`, `query_factory`, `snapshot_capture`, `copilot_intents`,
-  `async_submit`, `async_receipt` and `order_at` (`abi::COPILOT_IMPORTS`,
-  `crates/wasm-ext/src/copilot_host.rs`).
+  `vera:sim@1.0` plus the provisional imports of `vera:copilot@1.0`:
+  `snapshot_capture`, `copilot_intents`, `async_submit`, `async_receipt` and
+  `order_at` (`abi::COPILOT_IMPORTS`, `crates/wasm-ext/src/copilot_host.rs`).
+- A standard bot seat also reads these properties, which do not exist for any other
+  module (`abi::standard_only_property`): a TechnoType's `BuildCost`; an object's
+  `VisibleBombAttachment`, and in a `find` whose viewpoint is an own unit `CanEnter`,
+  the own carriers it may enter with order 25; a house's `PerFactoryQueues` and
+  `UsesPerFactoryQueues`; and `Factory.<Kind>.Exists`, `.Generation`, `.BalanceOwed`,
+  `.Suspended` and `.OnHold` of its own house. An own building answers every
+  `Factory.<Kind>` property for the queue of that building, `.Waiting` for the demands
+  of it alone, `NativeFactory.*` for its native factory and `IsPrimaryFactory`.
 - `rules.wasm`, `ui.wasm`, map modules and ordinary bots never see that interface: a
   module of theirs that imports it does not load, and their import tables are unchanged.
 - The operation budgets are the same as everywhere else. One call of an asynchronous

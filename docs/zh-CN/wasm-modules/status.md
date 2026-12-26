@@ -165,7 +165,8 @@ RFC 0001 第 6i 节的读取面（声明和命令是单独的工作）：
 
 ## 已完成（Copilot 接口 `vera:copilot@1.0`）
 
-- Copilot 模块是宿主选定以标准玩家身份运行的模块：本地玩家自己的 Copilot（`src/sim/ext_modules/player_proxy.rs`、`offline_async/player_worker.rs`），或策略为 `BotSeatPolicy::StandardPlayer` 的机器人席位。它经 `SimModule::load_copilot`（`World::Copilot`）加载，链接 `vera:sim@1.0` 的全部导入，外加 `vera:copilot@1.0` 的临时导入：`query_entry`、`submit_entry`、`query_factory`、`snapshot_capture`、`copilot_intents`、`async_submit`、`async_receipt` 和 `order_at`（`abi::COPILOT_IMPORTS`、`crates/wasm-ext/src/copilot_host.rs`）。
+- Copilot 模块是宿主选定以标准玩家身份运行的模块：本地玩家自己的 Copilot（`src/sim/ext_modules/player_proxy.rs`、`offline_async/player_worker.rs`），或策略为 `BotSeatPolicy::StandardPlayer` 的机器人席位。它经 `SimModule::load_copilot`（`World::Copilot`）加载，链接 `vera:sim@1.0` 的全部导入，外加 `vera:copilot@1.0` 的临时导入：`snapshot_capture`、`copilot_intents`、`async_submit`、`async_receipt` 和 `order_at`（`abi::COPILOT_IMPORTS`、`crates/wasm-ext/src/copilot_host.rs`）。
+- 标准玩家身份的机器人席位还能读以下属性，其他模块没有这些属性（`abi::standard_only_property`）：科技类型的 `BuildCost`；对象的 `VisibleBombAttachment`；以己方单位为视点的 `find` 里的 `CanEnter`，即它可以用 25 号命令进入的己方载具；阵营的 `PerFactoryQueues`、`UsesPerFactoryQueues`；己方阵营的 `Factory.<Kind>.Exists`、`.Generation`、`.BalanceOwed`、`.Suspended`、`.OnHold`。己方建筑对所有 `Factory.<Kind>` 属性返回该建筑自己的队列，`.Waiting` 是只指定这座建筑的排队数，`NativeFactory.*` 是它的原生工厂，另有 `IsPrimaryFactory`。
 - `rules.wasm`、`ui.wasm`、地图模块和普通机器人看不到这个接口：它们的模块若导入它就无法加载，它们的导入表也没有变化。
 - 操作预算与其他模块相同。异步工作线程的一次调用最多使用 100 份机器人帧预算（`offline_async::CALL_BUDGET`），超过即停止。
 - 离线时，玩家的 Copilot 和外部桥接需要玩家 `VERA.INI` 里的 `[VERA] AutomationAllowed=yes`。局域网改为由房间里每个玩家按 SHA-256 同意房主的模块，房间的“允许自动操作”以及其他所有模块都不受影响。第一次点开始后如果又改了房间选项，再点开始会重新发布审阅。

@@ -273,6 +273,8 @@ impl<'a> StandardSeatView<'a> {
                     reader.read_in(reference, prop, at)?
                 } else if SIM_HOUSE.contains(&name) || self.index != index {
                     HIDDEN
+                } else if let Some(answer) = self.factory_read(None, name) {
+                    answer
                 } else {
                     reader.read_in(reference, prop, at)?
                 }
@@ -328,6 +330,23 @@ impl<'a> StandardSeatView<'a> {
                 entity.stable_id(), self.house(),
             );
             return Ok((i64::from(visible), Status::Ok));
+        }
+        if name == "CanEnter" {
+            // The entry click of the query's own viewpoint object.
+            let Some(actor) = at.object else {
+                return Ok((0, Status::Unsupported));
+            };
+            return Ok(self
+                .sim
+                .module_entry_context(self.house(), actor, entity.stable_id(), self.rules)
+                .map_or((0, Status::Gone), |enters| (i64::from(enters), Status::Ok)));
+        }
+        if own
+            && status.is_active()
+            && entity.category() == EntityCategory::Structure
+            && let Some(answer) = self.factory_read(Some(entity.stable_id()), name)
+        {
+            return Ok(answer);
         }
         if name == "Selected" || name == "ControlGroup" {
             return Ok(HIDDEN);
@@ -396,6 +415,66 @@ impl<'a> StandardSeatView<'a> {
             }
             _ => reader.read_in(reference, prop, at)?,
         })
+    }
+
+    /// The seat's exact production records: its house's, or with `building`
+    /// that building's. The three kinds of record never stand in for each
+    /// other. `None` for a name read elsewhere.
+    fn factory_read(&self, building: Option<u64>, name: &str) -> Option<(i64, Status)> {
+        use crate::sim::production::FactoryHolder;
+        let (sim, owner) = (self.sim, self.house());
+        let production = sim.production();
+        let yes = |value: bool| Some((i64::from(value), Status::Ok));
+        match (name, building) {
+            ("PerFactoryQueues", None) => return yes(self.rules.general.per_factory_queues),
+            ("UsesPerFactoryQueues", None) => {
+                return yes(sim.uses_per_factory_commands(self.rules, owner));
+            }
+            ("IsPrimaryFactory", Some(id)) => return yes(production.is_primary_factory(id)),
+            _ => {}
+        }
+        let (holder, category, field) = if let Some(field) = name.strip_prefix("NativeFactory.") {
+            (FactoryHolder::Building(building?), None, field)
+        } else {
+            let (kind, field) = name.strip_prefix("Factory.")?.split_once('.')?;
+            let category = super::props::factory_category(kind)?;
+            let holder = match building {
+                Some(id) => FactoryHolder::PlayerBuilding(id, category),
+                // The house's own four are the ones any module reads.
+                None if matches!(field, "Type" | "Progress" | "Ready" | "Queued") => return None,
+                None => FactoryHolder::House(owner, category),
+            };
+            (holder, Some(category), field)
+        };
+        if field == "Waiting" {
+            // Demands for this building alone; a shared one is not counted.
+            let id = building?;
+            let count = production.demands().iter().filter(|demand| {
+                demand.owner() == owner && Some(demand.category()) == category
+                    && demand.scope() == [id]
+            });
+            return Some((count.count() as i64, Status::Ok));
+        }
+        let factory = production.factories().factory(holder).filter(|factory| {
+            factory.owner() == owner && category.is_none_or(|kind| factory.category() == kind)
+        });
+        if field == "Exists" {
+            return yes(factory.is_some());
+        }
+        let Some(factory) = factory else {
+            return Some((0, Status::NotFound));
+        };
+        let view = factory.view();
+        match field {
+            "Generation" => Some(
+                i64::try_from(view.construction_order())
+                    .map_or((0, Status::Unsupported), |order| (order, Status::Ok)),
+            ),
+            "BalanceOwed" => Some((i64::from(factory.balance()), Status::Ok)),
+            "Suspended" => yes(factory.suspended()),
+            "OnHold" => yes(factory.on_hold()),
+            _ => Some(self.reader().factory_field(&view, field)),
+        }
     }
 
     fn cell_read(
@@ -482,7 +561,14 @@ impl<'a> StandardSeatView<'a> {
             return Ok((FindPage::default(), Status::Refused));
         }
         let mut query = query.clone();
-        query.viewpoint = house_ref(self.index);
+        // An own object may stand as the viewpoint; anything else reads for
+        // the seat's house.
+        let own_object = matches!(decode_ref(query.viewpoint)?, Some(Ref::Object(id))
+            if self.sim.entities().get_with_status(id).is_some_and(|(entity, status)|
+                entity.owner() == self.house() && status.is_active()));
+        if !own_object {
+            query.viewpoint = house_ref(self.index);
+        }
         if query.scope == SCOPE_OBJECTS && seen_filters(self, &mut query)?.is_some() {
             return Ok((FindPage::default(), Status::Gone));
         }
