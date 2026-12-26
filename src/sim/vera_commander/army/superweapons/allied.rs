@@ -40,6 +40,10 @@ fn partner_timing(
     (ready, soon, fired)
 }
 
+fn split_target(earlier: usize, paired_with_missile: bool) -> bool {
+    (earlier + usize::from(paired_with_missile)) % 2 == 1
+}
+
 fn select(mut candidates: Vec<OptionScore>, split: bool) -> Option<Cell> {
     candidates.sort_by_key(|&(v, c)| (std::cmp::Reverse(v), c));
     let &(value, best) = candidates.first()?;
@@ -147,9 +151,28 @@ pub(super) fn bombard(
         if soon && !charged && !fired && front.is_none() {
             continue;
         }
+        // Nuclear missiles take the first aim point. Among simultaneous
+        // weapons of one kind, break ties by canonical house order.
+        let earlier = sim
+            .houses()
+            .order()
+            .iter()
+            .take_while(|&&h| h != view.owner)
+            .copied()
+            .filter(|h| partners.contains(h))
+            .filter(|&h| {
+                let (ready, _, fired) = partner_timing(
+                    sim,
+                    rules,
+                    &[h],
+                    if i == 0 { MultiMissile } else { LightningStorm },
+                );
+                ready || fired
+            })
+            .count();
         if let Some(cell) = select(
             candidates.clone(),
-            i == 1 && (charged || fired || ready[0].is_some()),
+            split_target(earlier, i == 1 && (charged || fired || ready[0].is_some())),
         ) {
             orders.launch_super_weapon(id, cell);
         }
@@ -228,7 +251,18 @@ pub(super) fn shield_arrivals(
 #[test]
 fn allied_strikes_split_only_for_a_comparable_separate_cluster() {
     let choices = vec![(100, (30, 30)), (98, (32, 30)), (70, (60, 30))];
-    assert_eq!(select(choices.clone(), false), Some((30, 30)));
+    assert_eq!(
+        select(choices.clone(), split_target(0, false)),
+        Some((30, 30))
+    );
+    assert_eq!(
+        select(choices.clone(), split_target(1, false)),
+        Some((60, 30))
+    );
+    assert_eq!(
+        select(choices.clone(), split_target(0, true)),
+        Some((60, 30))
+    );
     assert_eq!(select(choices, true), Some((60, 30)));
     assert_eq!(
         select(vec![(100, (30, 30)), (69, (60, 30))], true),
