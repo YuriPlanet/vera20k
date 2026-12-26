@@ -3066,6 +3066,113 @@ mod player_proxy_tests {
     }
 
     #[test]
+    fn sky02_v_fixed_target_goal_reached_after_move() {
+        use crate::sim::command::{CommandRecord, MegaMissionRecord, MegaMissionOrder};
+        use crate::sim::movement::ground_pose::position_world_xy;
+        use crate::sim::world::{FrameEffects, TickLane};
+
+        let mut scene = local_scene(false);
+        let actor = scene.hidden_enemy;
+        let xy = |scene: &Arena| position_world_xy(&scene.sim.entities().get(actor)
+            .expect("move actor remains alive").position);
+        let start_xy = xy(&scene);
+        let target = crate::sim::movement::target_cell_coord(12, 10, None);
+        let target_xy = [target.x, target.y];
+        let mut pilot = enabled(&scene, Permissions::FORCES, ForceScope::AllOwned);
+        let frame = scene.sim.session().binary_frame();
+        pilot.stage(pilot.generation(), frame, movement(actor)).unwrap();
+        let mut results = pilot.flush(&mut scene.sim, &scene.rules);
+        assert_eq!(results.len(), 1);
+        let Admission::Queued(record) = results.remove(0).admission else {
+            panic!("expected native OutList admission");
+        };
+        let mut observed = None;
+        let mut first_motion = None;
+        let mut reached_at = None;
+        const LIMIT: u32 = 512;
+        for step in 1..=LIMIT {
+            let mut observer = |sim: &Simulation, candidate: &CommandRecord, applied: bool| {
+                if candidate.house_id() == record.house_id() && candidate.opcode() == record.opcode()
+                    && candidate.payload() == record.payload()
+                    && MegaMissionRecord::decode(candidate).is_some_and(|m| {
+                        m.house_id == record.house_id()
+                            && u64::try_from(m.source_id).ok() == Some(actor)
+                            && matches!(m.order, MegaMissionOrder::Move { .. })
+                    })
+                {
+                    observed = Some((sim.session().binary_frame(), applied));
+                }
+            };
+            let out = scene.sim.advance_app_frame(&[], &scene.rules, 67, TickLane::Ordinary,
+                &mut FrameEffects::empty().with_command_applied(&mut observer)).unwrap();
+            assert!(out.tick.frame_committed && out.network_failure.is_none(), "frame {step}");
+            let now = xy(&scene);
+            if now != start_xy && first_motion.is_none() { first_motion = Some(step); }
+            let e = scene.sim.entities().get(actor).unwrap();
+            if observed.is_some() && e.navigation.nav_com().is_none() {
+                reached_at = Some(step);
+                break;
+            }
+        }
+        let e = scene.sim.entities().get(actor).unwrap();
+        let final_xy = xy(&scene);
+        eprintln!("SKY-02-V goal trace: start_xy={start_xy:?} target_xy={target_xy:?} final_xy={final_xy:?} target_cell=({},{}) final_cell=({},{}) observed={observed:?} first_motion={first_motion:?} reached_at={reached_at:?} nav={:?}",
+            e.position.rx(), e.position.ry(), final_xy[0] / 256, final_xy[1] / 256,
+            e.navigation.nav_com());
+        assert!(first_motion.is_some(), "native Move must produce physical motion");
+        assert!(matches!(observed, Some((_, true))), "native receiver must report Applied");
+        assert!(reached_at.is_some(), "fixed target must actually be reached after Applied; final_xy={final_xy:?} final_cell=({},{}) nav={:?}",
+            e.position.rx(), e.position.ry(), e.navigation.nav_com());
+        assert_eq!(final_xy, target_xy, "final position must be the fixed target");
+        assert_eq!(e.navigation.nav_com(), None, "native destination must clear on arrival");
+    }
+
+    #[test]
+    fn sky02_v_revoke_after_admission_preserves_inflight_and_blocks_new() {
+        use crate::sim::movement::ground_pose::position_world_xy;
+        use crate::sim::world::{FrameEffects, TickLane};
+
+        let mut scene = local_scene(false);
+        let actor = scene.hidden_enemy;
+        let xy = |scene: &Arena| position_world_xy(&scene.sim.entities().get(actor)
+            .expect("move actor remains alive").position);
+        let target = crate::sim::movement::target_cell_coord(12, 10, None);
+        let target_xy = [target.x, target.y];
+        let mut pilot = enabled(&scene, Permissions::FORCES, ForceScope::AllOwned);
+        let frame = scene.sim.session().binary_frame();
+        let ticket = pilot.stage(pilot.generation(), frame, movement(actor)).unwrap();
+        let mut results = pilot.flush(&mut scene.sim, &scene.rules);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].ticket, ticket);
+        assert!(matches!(results.remove(0).admission, Admission::Queued(_)));
+        assert_eq!(scene.sim.pending_local_command_count(), 1);
+        pilot.revoke();
+        assert_eq!(scene.sim.pending_local_command_count(), 1,
+            "revocation must not retract an already admitted native command");
+        assert_eq!(pilot.stage(pilot.generation(), frame, movement(actor)), Err(Refusal::Policy));
+        let mut reached_at = None;
+        for step in 1..=512 {
+            let out = scene.sim.advance_app_frame(&[], &scene.rules, 67, TickLane::Ordinary,
+                &mut FrameEffects::empty()).unwrap();
+            assert!(out.tick.frame_committed && out.network_failure.is_none(), "frame {step}");
+            let e = scene.sim.entities().get(actor).unwrap();
+            if xy(&scene) == target_xy && e.navigation.nav_com().is_none() {
+                reached_at = Some(step);
+                break;
+            }
+        }
+        let e = scene.sim.entities().get(actor).unwrap();
+        let end = xy(&scene);
+        eprintln!("SKY-02-V revoke trace: start=[2688, 2688] target={target_xy:?} final={end:?} final_cell=({},{}) reached_at={reached_at:?} nav={:?} pending={}",
+            e.position.rx(), e.position.ry(), e.navigation.nav_com(), scene.sim.pending_local_command_count());
+        assert!(reached_at.is_some(), "an admitted in-flight Move must remain effective after revocation");
+        assert_eq!(end, target_xy, "revocation must not fabricate rollback of admitted movement");
+        assert_eq!(e.navigation.nav_com(), None, "native destination must clear on arrival");
+        assert_eq!(scene.sim.pending_local_command_count(), 0);
+        assert_eq!(pilot.stage(pilot.generation(), frame, movement(actor)), Err(Refusal::Policy));
+    }
+
+    #[test]
     fn player_proxy_four_domains_are_independent_and_queue_is_bounded() {
         let mut scene = local_scene(false);
         let frame = scene.sim.session().binary_frame();
@@ -3213,6 +3320,40 @@ mod player_proxy_tests {
             let end = crate::sim::movement::ground_pose::position_world_xy(&scene.sim.entities().get(actor).unwrap().position);
             eprintln!("copilot actual physical movement: {start:?} -> {end:?}");
             assert!(end[0] > start[0], "real guest Move must cause physical progress");
+        }
+
+        #[test]
+        fn sky02_v_worker_fixed_target_goal_reached_after_move() {
+            let mut scene = local_scene(false);
+            let actor = scene.hidden_enemy;
+            let bytes = mover(&scene, actor, 4);
+            let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
+            let xy = |scene: &Arena| crate::sim::movement::ground_pose::position_world_xy(
+                &scene.sim.entities().get(actor).unwrap().position);
+            let start = xy(&scene);
+            drive(&mut scene, &mut worker, Default::default());
+            let d = worker.diagnostics();
+            let at_ack = xy(&scene);
+            let target = crate::sim::movement::target_cell_coord(12, 10, None);
+            let target_xy = [target.x, target.y];
+            let mut reached_at = None;
+            for step_no in 1..=256 {
+                let e = scene.sim.entities().get(actor).unwrap();
+                if xy(&scene) == target_xy && e.navigation.nav_com().is_none() {
+                    reached_at = Some(step_no);
+                    break;
+                }
+                step(&mut scene, &mut worker, Default::default(), false);
+            }
+            let e = scene.sim.entities().get(actor).unwrap();
+            let end = xy(&scene);
+            eprintln!("SKY-02-V worker goal trace: start={start:?} at_ack={at_ack:?} target={target_xy:?} final={end:?} final_cell=({},{}) reached_after_ack={reached_at:?} nav={:?} diagnostics={d:?}",
+                e.position.rx(), e.position.ry(), e.navigation.nav_com());
+            assert_eq!((d.submitted, d.admitted, d.applied, d.acknowledged, d.indeterminate), (1, 1, 1, 1, 0));
+            assert_ne!(at_ack, target_xy, "Applied/ACK must not be treated as arrival");
+            assert!(reached_at.is_some(), "worker-issued Move must reach the fixed target");
+            assert_eq!(end, target_xy, "final position must be the fixed target");
+            assert_eq!(e.navigation.nav_com(), None, "native destination must clear on arrival");
         }
         #[test]
         fn player_worker_foreign_actor_receives_refusal() {
