@@ -71,7 +71,15 @@ Strength=2000
 Armor=heavy
 Cost=2000
 Speed=2
-Primary=Gun
+MovementZone=Fly
+ConsideredAircraft=yes
+Primary=Bomb
+[Bomb]
+Damage=250
+ROF=50
+Range=1
+Projectile=Cannon
+Warhead=AP
 [Medusa]
 Damage=60
 ROF=20

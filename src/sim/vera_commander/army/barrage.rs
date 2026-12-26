@@ -9,6 +9,11 @@ pub(super) fn covering(goal: Cell, cell: Cell, gun: &Profile) -> bool {
     gun.hits_air() && distance_sq(cell, goal) <= (gun.air_range.clamp(1, 64) + 6).pow(2)
 }
 
+pub(super) fn heavy_bomber(u: &Own, profiles: &Profiles) -> bool {
+    u.kind == Kind::Air && profiles.get(u.type_id).is_some_and(|p| p.flies && !p.airport_bound
+        && p.passengers == 0 && p.speed <= 6 && p.ground_range <= 3 && p.rate_vs_buildings() > 0)
+}
+
 fn needed(aa: i64) -> usize {
     if aa < 700 {
         1
@@ -93,7 +98,7 @@ pub(super) fn coordinate(
     // Keep released bombers on their building until it falls or stops
     // being a legal target, even after the joint wave has expired.
     main.retain(|u| {
-        if sim.interner().resolve(u.type_id) != "ZEP" || orders.held(u.id) {
+        if !heavy_bomber(u, profiles) || orders.held(u.id) {
             return true;
         }
         let Some(target) = state
@@ -109,9 +114,9 @@ pub(super) fn coordinate(
         orders.hold(u.id);
         false
     });
-    let name = |u: &Own| sim.interner().resolve(u.type_id);
-    let bomber = |u: &Own| name(u).eq_ignore_ascii_case("ZEP");
-    let launch = |u: &Own| matches!(name(u), "V3" | "DRED" | "CARRIER");
+    let bomber = |u: &Own| heavy_bomber(u, profiles);
+    let launch = |u: &Own| sim.spawn_manager(u.id).is_some()
+        && profiles.get(u.type_id).is_some_and(|p|p.ground_range >= 9 && p.rate_vs_buildings()>0);
     let units: Vec<_> = main
         .iter()
         .chain(naval.iter())

@@ -1488,7 +1488,7 @@ pub(crate) fn think_keeping(
     let mut bombers = Vec::new();
     if tuning.next_gen && tuning.multi_tactics && !tuning.turtle {
         fliers.retain(|u| {
-            if sim.interner().resolve(u.type_id) == "ZEP" {
+            if barrage::heavy_bomber(u, profiles) {
                 bombers.push(*u);
                 false
             } else {
@@ -2428,7 +2428,7 @@ pub(crate) fn think_keeping(
     {
         main.extend(bombers.iter().copied());
         barrage::coordinate(sim, view, profiles, state, orders, &mut main, &mut naval, &strike, enemy_home);
-        main.retain(|u| sim.interner().resolve(u.type_id) != "ZEP");
+        main.retain(|u| !barrage::heavy_bomber(u, profiles));
     } else if !bombers.is_empty() {
         barrage::coordinate(sim, view, profiles, state, orders, &mut bombers, &mut Vec::new(), &strike, enemy_home);
     } else {
