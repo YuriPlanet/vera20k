@@ -53,6 +53,16 @@ pub(super) fn respond(
     orders: &mut Orders<'_>,
     fleet: &mut Vec<&Own>,
 ) {
+    if fleet.is_empty() {
+        return;
+    }
+    let screens: Vec<_> = view.own.iter().filter_map(|unit| {
+        if unit.kind != Kind::Naval {
+            return None;
+        }
+        let profile = profiles.get(unit.type_id)?;
+        profile.hits_air().then_some((unit.cell, profile))
+    }).collect();
     let mut targets = Vec::new();
     for e in view
         .contacts()
@@ -64,12 +74,9 @@ pub(super) fn respond(
         let siege = threatens(e, view, profiles);
         if !siege
             && !(p.hits_ships
-                && view.own.iter().any(|a| {
-                    a.kind == Kind::Naval
-                        && profiles
-                            .get(a.type_id)
-                            .is_some_and(|aa| aa.hits_air() && p.rate_vs(aa) > 0)
-                        && distance_sq(a.cell, e.cell) <= (p.ground_range.clamp(1, 64) + 2).pow(2)
+                && screens.iter().any(|&(cell, aa)| {
+                    distance_sq(cell, e.cell) <= (p.ground_range.clamp(1, 64) + 2).pow(2)
+                        && p.rate_vs(aa) > 0
                 }))
         {
             continue;
@@ -90,8 +97,9 @@ pub(super) fn respond(
                         let r = gun.ground_range.clamp(1, 32);
                         gun.rate_vs(p) > 0
                             && (distance_sq(s.cell, e.cell) <= r * r
-                                || reachable_near(sim, MovementZone::Water, s.cell, e.cell, r)
-                                    .is_some())
+                                || strikes::firing_water(s.cell, e.cell, r, |at| {
+                                    same_sea(sim, s.cell, at)
+                                }).is_some())
                     })
             })
             .collect();

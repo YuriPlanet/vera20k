@@ -1209,6 +1209,10 @@ fn think_with_cache(
         .land
         .as_ref()
         .map_or(state.army.land_reach.unwrap_or(true), army::reach::LandReach::open);
+    let flank_lift = tuning.next_gen && !tuning.turtle && tuning.multi_tactics && land_reach
+        && factories.naval_yards > 0 && state.army.naval_reach == Some(true)
+        && transports == 0 && view.army().filter(|u|matches!(u.kind,model::Kind::Infantry|model::Kind::Vehicle))
+            .take(16).count() >= 16;
     let ferry = !land_reach && factories.naval_yards > 0;
     // Land units at home past two loads of its transports wait for nothing.
     let home_radius =
@@ -1449,7 +1453,7 @@ fn think_with_cache(
         land_reach,
         naval_reach: state.army.naval_reach.unwrap_or(false),
         wants_engineer,
-        ferry: ferry || need_lift,
+        ferry: ferry || need_lift || flank_lift,
         island_load: i32::from(need_lift),
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.
@@ -1463,7 +1467,7 @@ fn think_with_cache(
         } else {
             0
         }
-        .max(i32::from(need_lift)),
+        .max(i32::from(need_lift || flank_lift)),
         ferry_full: ferry && waiting > capacity.max(12) * 2,
         wants_mcv,
         gunner_seats: seats.gunners,
