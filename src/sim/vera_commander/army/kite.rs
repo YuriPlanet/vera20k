@@ -90,6 +90,7 @@ fn isqrt128(value: i128) -> i128 {
 /// so no other order sends it back under the flier.
 pub(super) fn kite_air(
     sim: &Simulation,
+    naval: bool,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
@@ -110,7 +111,7 @@ pub(super) fn kite_air(
     }
     let mut stepped = 0;
     for unit in view.army() {
-        if !matches!(unit.kind, Kind::Vehicle | Kind::Infantry)
+        if !(matches!(unit.kind, Kind::Vehicle | Kind::Infantry) || naval && unit.kind == Kind::Naval)
             || unit.deployed
             || unit.deploy_transitioning
             || unit.docked
@@ -136,7 +137,12 @@ pub(super) fn kite_air(
             },
             None => to,
         };
-        orders.move_to(state, &[unit], to);
+        if unit.kind == Kind::Naval {
+            if distance_sq(unit.cell, to) == 0 { continue; }
+            orders.move_to_exact(state, unit, to);
+        } else {
+            orders.move_to(state, &[unit], to);
+        }
         orders.hold(unit.id);
         stepped += 1;
     }
@@ -145,6 +151,52 @@ pub(super) fn kite_air(
             "{stepped} anti-aircraft step back from slow fliers overhead"
         ));
     }
+}
+
+/// Break contact with naval AA without ordering a landing.
+pub(super) fn evade_naval_aa(
+    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
+) {
+    for u in view.army().filter(|u| u.airborne && sim.interner().resolve(u.type_id) == "SCHP") {
+        if orders.held(u.id) || u.deploy_transitioning { continue; }
+        let Some(own) = profiles.get(u.type_id) else { continue };
+        let guns: Vec<_> = view.contacts().filter_map(|e| {
+            if e.kind != Kind::Naval || distance_sq(e.cell, u.cell) > 32 * 32 { return None; }
+            let p = profiles.get(e.type_id)?;
+            (p.hits_air() && p.rate_vs(own) > 0).then_some((e.cell, p.air_range.clamp(1, 64)))
+        }).collect();
+        if let Some(to) = escape(u.cell, view.map_size, &guns, |at| sim.playfield_bounds().is_none_or(|b| b.contains_geometry_packed(i32::from(at.0), i32::from(at.1)))) {
+            orders.move_to_exact(state, u, to);
+            orders.hold(u.id);
+        }
+    }
+}
+
+type Point = (u16, u16);
+fn escape(from: Point, size: Point, guns: &[(Point, i32)], valid: impl Fn(Point) -> bool) -> Option<Point> {
+    let margin = |at| guns.iter().map(|&(cell, r)| distance_sq(at, cell) - (r + 2).pow(2)).min();
+    let current = margin(from)?;
+    if current > 0 { return None; }
+    let mut best = None;
+    for dx in -7i16..=7 {
+        for dy in -7i16..=7 {
+            if dx.abs().max(dy.abs()) != 7 { continue; }
+            let at = (from.0.saturating_add_signed(dx), from.1.saturating_add_signed(dy));
+            if at.0 >= size.0 || at.1 >= size.1 || !valid(at) { continue; }
+            let score = margin(at)?;
+            if score > current && best.is_none_or(|(old, _)| score > old) {
+                best = Some((score, at));
+            }
+        }
+    }
+    best.map(|(_, at)| at)
+}
+
+#[test]
+fn escape_clears_both_flak_ships_and_stops_outside_range() {
+    let guns = [((10, 14), 8), ((20, 14), 8)];
+    let next = escape((15, 18), (40, 40), &guns, |_| true).unwrap();
+    assert_eq!(escape(next, (40, 40), &guns, |_| true), None);
 }
 
 #[cfg(all(test, tests_sim_commander))]

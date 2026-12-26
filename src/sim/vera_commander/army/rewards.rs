@@ -1,0 +1,96 @@
+//! Value the effect of an infiltration, in the order used by the game.
+use super::*;
+use crate::rules::object_type::{FactoryType, ObjectType};
+
+fn cash(balance: i32) -> Option<i64> {
+    (balance > 4000).then_some(360)
+}
+fn radar(human: bool, satellite: bool) -> Option<i64> {
+    (human && !satellite).then_some(180)
+}
+
+pub(crate) fn score(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    victim: InternedId,
+    ty: &ObjectType,
+    attacking: bool,
+    distance: i32,
+) -> Option<i64> {
+    let us = sim.houses().get(&owner)?;
+    let them = sim.houses().get(&victim)?;
+    let weight = if ty.radar {
+        radar(sim.owner_is_human(victim), them.spy_sat_active())?
+    } else if ty.power > 0 {
+        if attacking { 500 } else { 280 }
+    } else if rules.is_build_tech(&ty.id) {
+        (!us.has_lab_technology(ty.ai_base_planning_side)).then_some(440)?
+    } else if ty
+        .super_weapon
+        .as_deref()
+        .is_some_and(|w| rules.super_weapon(w).is_some())
+    {
+        300
+    } else if ty.storage > 0 {
+        cash(crate::sim::credit_income::available_money(
+            sim.houses(),
+            victim,
+        ))?
+    } else {
+        match ty.factory_type() {
+            Some(FactoryType::UnitType) if !us.veteran_units() => 400,
+            Some(FactoryType::InfantryType) if !us.veteran_infantry() => 320,
+            _ => return None,
+        }
+    };
+    // Prefer a permanent reward over cash and cash over a radar reset.
+    let tier = match weight {
+        500 => 4,
+        440 | 400 | 320 => 3,
+        360 => 2,
+        280 | 300 => 1,
+        _ => 0,
+    };
+    Some(tier * 10000 + weight * 100 / (30 + i64::from(distance)))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn spy_cash_threshold_and_radar_immunity() {
+    assert_eq!(cash(4000), None);
+    assert_eq!(cash(4001), Some(360));
+    assert_eq!(radar(true, false), Some(180));
+    assert_eq!(radar(true, true), None);
+    assert_eq!(radar(false, false), None);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn spy_skips_earned_rewards_before_raiding_cash() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::credit_income::{add_credits, available_money};
+    let rules=RuleSet::from_ini(&clear_ground_ini("[Countries]\n0=Americans\n1=Russians\n[BuildingTypes]\n0=REF\n1=WAR\n2=BAR\n3=RAD\n[REF]\nStorage=2000\n[WAR]\nFactory=UnitType\n[BAR]\nFactory=InfantryType\n[RAD]\nRadar=yes\n")).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 5, 40);
+    let ai = sim.interner().get("Russians").unwrap();
+    let human = sim.interner().get("Americans").unwrap();
+    let rank = |s: &Simulation, name: &str| {
+        score(s, &rules, ai, human, rules.object(name).unwrap(), false, 20)
+    };
+    let balance = available_money(sim.houses(), human);
+    add_credits(sim.houses_mut_for_test(), human, 4000-balance);
+    assert_eq!(rank(&sim, "REF"), None);
+    add_credits(sim.houses_mut_for_test(), human, 1);
+    assert!(rank(&sim, "WAR") > rank(&sim, "BAR") && rank(&sim, "BAR") > rank(&sim, "REF"));
+    assert!(rank(&sim, "REF") > rank(&sim, "RAD"));
+    let us = sim.houses_mut_for_test().get_mut(&ai).unwrap();
+    us.grant_veteran_infantry();
+    us.grant_veteran_units();
+    assert!(rank(&sim, "WAR").is_none() && rank(&sim, "BAR").is_none());
+    assert!(rank(&sim, "RAD").is_some());
+    sim.houses_mut_for_test()
+        .get_mut(&human)
+        .unwrap()
+        .set_spy_sat_active_for_test(true);
+    assert!(rank(&sim, "RAD").is_none());
+}

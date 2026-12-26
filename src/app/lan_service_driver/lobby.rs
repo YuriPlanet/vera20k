@@ -6,8 +6,7 @@ use crate::app::AppState;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::lan_service::{
-    self, DepartureReason, active_game_name, chat_packet, closed_visit, compatibility, direct,
-    fresh_nonce,
+    self, DepartureReason, active_game_name, chat_packet, closed_visit, compatibility,
 };
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -16,7 +15,7 @@ use crate::app::shell_network_setup::lan_join::{self, LanJoinOutcome, LanPeerThe
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::net::global::GlobalDestination;
-use crate::net::lan_messages::{LanMessage, LanParticipantDetails, LanSessionProof, SessionScope};
+use crate::net::lan_messages::{LanMessage, LanParticipantDetails};
 use crate::ui::shell::controller::DialogController;
 
 use super::{local_name, options, setup_room};
@@ -158,41 +157,16 @@ fn lobby_request(
             );
         }
         LanServiceRequest::Join { game_id, observe } => {
-            let (peer, build_version) = {
-                let service = match_state
-                    .lan_service
-                    .as_ref()
-                    .ok_or_else(closed_visit)?;
-                let peer = service
-                    .game_endpoint(game_id)
-                    .ok_or_else(|| anyhow::anyhow!("LAN game is no longer advertised"))?;
-                (peer, service.build_version().to_owned())
-            };
-            let local = frontend.multiplayer_shell_runtime.local_participant();
-            let request = crate::net::lan_messages::LanJoinRequest {
-                country: local.slot.country_shell_value(observe),
-                color: local.slot.color_shell_value(),
-                version: crate::net::lan_messages::LanVersionInterval::RETAIL,
-                compatibility: compatibility(process_assets)
-                    .ok_or_else(|| anyhow::anyhow!("retail compatibility inputs unavailable"))?,
-                observer_request: u32::from(observe),
-            };
-            let nonce = fresh_nonce()?;
-            let proof = LanSessionProof {
-                scope: SessionScope {
-                    epoch: [0; 16],
-                    revision: 0,
-                },
-                join_nonce: nonce,
-                admission_nonce: [0; 16],
-                version: build_version,
-                rules_digest: String::new(),
-            };
-            let join = LanMessage::join_request(&name, &[], request)?.with_session_proof(&proof)?;
-            let service = match_state.lan_service.as_mut().ok_or_else(closed_visit)?;
-            if service.queue_setup(std::iter::once((join.as_bytes().to_vec(), direct(peer))))? {
-                service.begin_join_attempt(peer, nonce);
-            }
+            let peer = match_state
+                .lan_service
+                .as_ref()
+                .ok_or_else(closed_visit)?
+                .game_endpoint(game_id)
+                .ok_or_else(|| anyhow::anyhow!("LAN game is no longer advertised"))?;
+            send_join_request(match_state, frontend, process_assets, &name, peer, observe)?;
+        }
+        LanServiceRequest::DirectJoin { endpoint, observe } => {
+            send_join_request(match_state, frontend, process_assets, &name, endpoint, observe)?;
         }
         LanServiceRequest::CancelJoin { game_id } => {
             let now = crate::app::match_runtime::frame_pacer::frame_bucket(
@@ -251,6 +225,31 @@ fn lobby_request(
         }
     }
     Ok(())
+}
+
+/// Queue one join request for `peer`, discovered or directly addressed.
+fn send_join_request(
+    match_state: &mut MatchState,
+    frontend: &FrontendState,
+    process_assets: &ProcessAssets,
+    name: &str,
+    peer: SocketAddrV4,
+    observe: bool,
+) -> anyhow::Result<()> {
+    let local = frontend.multiplayer_shell_runtime.local_participant();
+    let request = crate::net::lan_messages::LanJoinRequest {
+        country: local.slot.country_shell_value(observe),
+        color: local.slot.color_shell_value(),
+        version: crate::net::lan_messages::LanVersionInterval::RETAIL,
+        compatibility: compatibility(process_assets)
+            .ok_or_else(|| anyhow::anyhow!("retail compatibility inputs unavailable"))?,
+        observer_request: u32::from(observe),
+    };
+    match_state
+        .lan_service
+        .as_mut()
+        .ok_or_else(closed_visit)?
+        .queue_join_request(name, peer, request)
 }
 
 /// A join packet the host or a guest received.
