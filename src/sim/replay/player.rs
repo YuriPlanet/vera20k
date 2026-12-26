@@ -290,6 +290,11 @@ impl ReplayStartup {
         self.version == ACTION_VERSION && !self.blueprint.recorded_seats().is_empty()
     }
 
+    /// Identity of the map after loading the client mode and option code.
+    pub fn parsed_map_hash(&self) -> u64 {
+        self.map_hash
+    }
+
     pub fn map_sha256(&self) -> &str {
         &self.map_sha256
     }
