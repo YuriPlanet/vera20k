@@ -341,7 +341,7 @@ pub fn check_build_need(
     let money = available_money(houses, owner);
     let types = EconomyTypes::of(interner, session, rules, house);
     if house.tracking().resource_destinations() > 0 {
-        if refinery_under_construction(entities, interner, rules, house) {
+        if refinery_under_construction(entities, interner, rules, house, owner) {
             return false;
         }
         let Some(harvester) = types.harvester else {
@@ -464,7 +464,24 @@ fn refinery_under_construction(
     interner: &StringInterner,
     rules: &RuleSet,
     house: &HouseState,
+    owner: InternedId,
 ) -> bool {
+    // A commander may place its refinery after every other house opened.
+    // The original global prefix can miss it before the free miner appears.
+    if house.plays_commander() {
+        return entities
+            .owned_ids(owner, EntityCategory::Structure)
+            .iter()
+            .any(|&id| {
+                entities.get_with_hot(id).is_some_and(|(b, hot)| {
+                    hot.mission().current().known() == Some(MissionType::Construction)
+                        && rules
+                            .build_refinery_types
+                            .iter()
+                            .any(|ty| interner.get(ty) == Some(b.type_ref()))
+                })
+            });
+    }
     let refineries: Vec<InternedId> = rules
         .build_refinery_types
         .iter()

@@ -41,6 +41,10 @@ const QUIET_GREEN = vec3f(0.16, 0.66, 0.29);
 // The array uses the same phosphor colours on the ground and in the air.
 const MATRIX_SKIRT = vec3f(0.002, 0.106, 0.018);
 const MATRIX_CORE = vec3f(0.006, 0.665, 0.071);
+// A common upper-left light for the curved fan and the tracking beams.
+const BEAM_LIGHT = vec3f(-.74, -.27, .62);
+// Scale only the light and shadow, leaving tint, alpha and feathering alone.
+const BEAM_RELIEF_GAIN = 1.4;
 const SHADOW = vec3f(0.002, 0.007, 0.022);
 const AMBER = vec3f(1.0, 0.48, 0.08);
 const INK = vec3f(0.002, 0.008, 0.006);
@@ -117,9 +121,46 @@ fn pulse(at: vec2f) -> vec2f {
     let phase = (r / 5.0 - fract(view.pulse_phase)) * waves_per_cycle * 6.2831853;
     // Soften the array's crest and trough equally around the same mean tint.
     // The trailing shimmer follows the same reduction in contrast.
-    let contrast = select(1.0, 0.3185, directional);
+    let contrast = select(1.0, 0.20384, directional);
     let cycle = contrast * vec2f(cos(phase), sin(phase));
     return vec2f(0.5 + 0.5 * cycle.x, cycle.y) * smoothstep(0.3, 1.9, r);
+}
+
+// Project the arched top of the fan along the camera ray. Each level
+// of lift advances both map coordinates by half a cell. Only vary the
+// brightness inside the field, leaving the coverage and its alpha alone.
+fn fan_relief(at: vec2f, incline: vec2f) -> f32 {
+    let delta = at - view.panel.xy;
+    let r = length(delta);
+    let side = vec2f(-view.panel.w, view.panel.z);
+    let spread = sin(view.aperture.x);
+    let across = dot(delta, side);
+    // Keep the original 2.82-cell ground fade along both straight sides.
+    // Start the relief inside it and blend it in over the curved shoulder.
+    let inset = dot(delta, view.panel.zw) * spread - abs(across) * cos(view.aperture.x);
+    let interior = smoothstep(3., max(7., .65 * r * spread), inset);
+    if interior == 0. { return 0.; }
+    let lateral = across / max(.5, r * spread);
+    let crown = sqrt(saturate(1. - lateral * lateral));
+    let lift = (1.55 + 3.2 * smoothstep(0., 22., r) * crown)
+        * (1. - smoothstep(.12, .92, length(incline)));
+    let top = at + vec2f(.5 * lift);
+    let roof = top - view.panel.xy;
+    let x = dot(roof, side) / max(.5, length(roof) * spread);
+    let arch = sqrt(saturate(1. - x * x));
+    let lit = arch * (.18 * (1. - 4. * x * x) + .55 * x * dot(side, BEAM_LIGHT.xy));
+    // The near side gradually falls into shadow where the ray leaves the
+    // fan. Its edge has no separate stroke or additive light.
+    let middle = footprint(station, view.windows[2], mix(at, top, .5));
+    let upper = footprint(station, view.windows[2], top);
+    let path = (1. + 4. * middle + upper) / 6.;
+    return interior * smoothstep(1., 6., r) * mix(-.24, lit, path);
+}
+
+// Give the ground sweep and the tracking beams the same phosphor hue.
+// The narrower air return gets its own brightness profile below.
+fn matrix_tint(wave: f32) -> vec3f {
+    return mix(MATRIX_SKIRT, MATRIX_CORE, 0.08 * wave);
 }
 
 // Merge the two layers before blending onto the map. The selected station
@@ -137,13 +178,14 @@ fn selected_field(at: vec2f, incline: vec2f) -> vec4f {
     // cosine so the field brightens gradually without a narrow ridge.
     var field = paint(vec3f(0.002, 0.245 + 0.048 * wave.x, 0.021), 0.115 * own);
     if view.aperture.x > 0.0 && own > 0.0 {
-        let tint = mix(MATRIX_SKIRT, MATRIX_CORE, 0.08 * wave.x);
+        let tint = matrix_tint(wave.x);
         field = paint(tint, 0.18 * own);
         // Let the finest details fade out before they can flicker at strategic zoom.
         let detail = smoothstep(6.0, 22.0, view.cell.x);
         if detail > 0.0 {
+            let relief = BEAM_RELIEF_GAIN * fan_relief(at, incline) * detail * smoothstep(.68, 1., own);
             let current = ground_current(at, view.panel.xy, view.pulse_phase, wave);
-            field = vec4f(field.rgb + current * (detail * own), field.a);
+            field = vec4f(field.rgb * (1. + relief) + current * (detail * own), field.a);
         }
     }
     let fill = allied + field;
@@ -519,8 +561,12 @@ fn fs_air_beam(input: BeamVertex) -> BeamSample {
     // Blend towards mid-beam when the aircraft crosses the camera ray.
     let u = (dot(local, span) + 0.005) / (d2 + 0.01);
     let radial = local - span * u;
-    let dist = length(radial - ray * dot(radial, ray));
-    let radius = beam_radius(reach * clamp(u, 0., 1.18));
+    let offset = radial - ray * dot(radial, ray);
+    let dist = length(offset);
+    // Broaden only the dish end. Limiting the opening on short tracks
+    // keeps the cone widening smoothly inside the original raster bounds.
+    let opening = min(.24, .008 * reach) * (1. - smoothstep(0., .5, u));
+    let radius = beam_radius(reach * clamp(u, 0., 1.18)) + opening;
     let across = dist / radius;
     let envelope = smoothstep(-0.005, 0.025, u) * (1. - smoothstep(0.90, 1.08, u));
     // Stagger one soft pulse per beam over the full 2.5-second cycle.
@@ -532,13 +578,19 @@ fn fs_air_beam(input: BeamVertex) -> BeamSample {
     let core = 1. - smoothstep(0.04, 0.40, across);
     let front = phase * 1.36 - 0.15 - u;
     let flash = 0.4 * (1. - smoothstep(0., select(0.065, 0.17, front > 0.), abs(front)));
-    let tint = mix(MATRIX_SKIRT, MATRIX_CORE, core);
-    let color = mix(tint, vec3f(0.12, 1., 0.26), flash * (0.28 + 0.52 * core));
+    let color = matrix_tint(.5 + flash) * mix(.83, 3.75, core);
     let opacity = strength * (0.092 * shoulder + 0.124 * core + 0.12 * flash * shoulder);
+    // Shade the round core with equal light and shadow on opposite
+    // sides. Keep the central return, soft skirt and pulse envelope.
+    let normal = offset / (.40 * radius);
+    let chord = saturate(1. - dot(normal, normal));
+    let alignment = sqrt(d2) / max(.001, reach);
+    let detail = smoothstep(.04, .22, alignment) * smoothstep(3., 12., radius * view.cell.x);
+    let relief = BEAM_RELIEF_GAIN * .72 * dot(normal, BEAM_LIGHT) * chord * detail;
     let point = start + travel * clamp(u, 0., 1.18);
     let row = (point.x + point.y + 1.) * 15.;
     let depth = (32768. + f32(view.z_origin) - row) / 65535.;
-    return BeamSample(paint(color, opacity), clamp(depth, 0., 1.));
+    return BeamSample(paint(color * (1. + relief), opacity), clamp(depth, 0., 1.));
 }
 
 // --- Contacts --------------------------------------------------------------

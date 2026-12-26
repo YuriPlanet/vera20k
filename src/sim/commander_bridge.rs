@@ -1174,3 +1174,15 @@ mod tests {
         assert_eq!(destroyed(&sim), [2800, 2100, 1400]);
     }
 }
+
+/// A normal strike cannot hit a vehicle inside its contacted factory.
+/// Ares excludes naval yards from this shield.
+pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+    crate::sim::production::unit_war_factory_contact(
+        sim.occupancy(), sim.entities(), sim.interner(), id, rules,
+    ).is_some_and(|factory| {
+        !rules.ares() || !sim.entities().get(factory)
+            .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
+            .is_some_and(|ty| ty.naval)
+    })
+}
