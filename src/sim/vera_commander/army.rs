@@ -55,6 +55,7 @@ pub(super) mod last_stand;
 mod liquidation;
 pub(super) mod strategy;
 mod objective;
+mod escorts;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
@@ -3430,7 +3431,10 @@ fn advance_with_team(
     }
     // Long-range ground siege units focus visible defenses/power plants at
     // standoff range while the main screen advances in front.
-    let _ = tactics::focus_siege_standoff(sim, view, profiles, tuning, state, orders, &group);
+    let firing = tactics::focus_siege_standoff(sim, view, profiles, tuning, state, orders, &group);
+    if tuning.next_gen && !firing.is_empty() {
+        escorts::cover(sim, view, profiles, state, orders, &group, &firing);
+    }
     let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
     if tuning.next_gen {
         let contested = !local.is_empty();
