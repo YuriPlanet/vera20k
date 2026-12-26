@@ -1010,6 +1010,27 @@ fn only_a_pure_friendly_array_selection_opens_the_console() {
 }
 
 #[test]
+fn ground_lighting_uses_the_drawn_bearing_while_the_minimap_keeps_the_scan() {
+    let (mut game, _) = Match::with_radar();
+    let truck = game.spawn("ARRAY", "Americans", [32, 32]);
+    game.sim
+        .entities_mut_for_test()
+        .set_selected_for_test(truck, true);
+    game.run(0.6);
+    let settled = game.coverage.moment().selection.unwrap();
+    assert_eq!(settled.ground_axis, settled.axis);
+
+    // Halfway through a turn the terrain mask can trail the scan by half a tick.
+    let source = &mut game.coverage.focus.as_mut().unwrap().radar.source;
+    let drawn = source.sector.unwrap().bearing.wrapping_sub(256);
+    source.drawn_bearing = Some(drawn);
+    let turning = game.coverage.moment().selection.unwrap();
+    assert_eq!(turning.axis, settled.axis);
+    assert_eq!(turning.ground_axis, steering::bearing_axis(drawn));
+    assert_ne!(turning.axis, turning.ground_axis);
+}
+
+#[test]
 fn only_ground_arrays_keep_phase_across_slow_shimmer_cycles() {
     let (mut game, _) = Match::with_radar();
     let truck = game.spawn("ARRAY", "Americans", [32, 32]);

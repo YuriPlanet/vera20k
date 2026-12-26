@@ -86,6 +86,17 @@ pub(super) fn strike_air(
         );
         return;
     }
+    if tuning.next_gen {
+        for &jet in strike.iter().filter(|u| u.airborne && u.ammo_full) {
+            if let Some(last) = state.orders.get(&jet.id)
+                && matches!(last.kind, ATTACK | STRIKE_ATTACK)
+                && view.contact(last.target).is_some()
+                && crate::sim::commander_bridge::strike_sheltered(sim, rules, last.target)
+            {
+                orders.move_to_exact(state, jet, sorties::airfield(sim, view, jet));
+            }
+        }
+    }
     // Ready: armed and on the ground.
     let ready: Vec<&Own> = strike
         .iter()
@@ -163,7 +174,9 @@ pub(super) fn strike_air(
         let mut best: Option<((u8, i64), &Seen, bool)> = None;
         for object in &view.seen {
             let id = object.id;
-            if claimed.contains(&id) {
+            if claimed.contains(&id)
+                || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, id))
+            {
                 continue;
             }
             let Some(profile) = profiles.get(object.type_id) else {
@@ -393,7 +406,7 @@ fn strike_by_ways(
     log: &mut Vec<String>,
 ) {
     sorties::fly(
-        sim, dangers, profiles, view, memory, tuning, state, orders, strike,
+        sim, rules, dangers, profiles, view, memory, tuning, state, orders, strike,
     );
     // Only one detour destination fits the saved route state.
     if tuning.next_gen
@@ -1134,7 +1147,10 @@ pub(super) fn lead_navy(
         }
     }
     match best {
-        Some((_, id, water)) if force.value >= i64::from(tuning.min_attack_value) / 2 => {
+        Some((_, id, water)) if force.value >= i64::from(tuning.min_attack_value) / 2
+            || (tuning.next_gen && view.contact(id).is_some_and(|e| !e.invulnerable)
+                && formation::exposed_remnant(sim, memory, profiles, id, view.frame)
+                && enemy_near(memory, profiles, water, tuning.guard_radius, true).value == 0) => {
             if state.naval_target != Some(id) {
                 log.push(format!(
                     "navy {} ({} ships) attacks {} from {:?}",
