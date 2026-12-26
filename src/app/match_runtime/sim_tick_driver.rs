@@ -4134,6 +4134,8 @@ fn finish_simulation_frame(
                         .match_presentation
                         .toggles()
                         .hide_laser_trail_effects();
+                    let presentation_main =
+                        crate::app::state::process_main_draws(state.random.main());
                     let runtime = state.match_state.sim_runtime.runtime();
                     let (effects, colors) = state
                         .match_state
@@ -4154,6 +4156,7 @@ fn finish_simulation_frame(
                             lasers,
                             electric_bolts,
                             radiation_beams,
+                            &presentation_main,
                             hide_laser_trail_effects,
                         );
                         let dummy = sim.effective_shared_cell_dummy();

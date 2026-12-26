@@ -2647,10 +2647,14 @@ fn read_laser_trail_attachments(
     section: &IniSection,
     registry: &crate::rules::laser_trail_type::LaserTrailRegistry,
 ) -> Vec<crate::rules::laser_trail_type::LaserTrailAttachment> {
-    use crate::rules::laser_trail_type::{LaserTrailAttachment, MAX_LASER_TRAILS_PER_OBJECT};
+    use crate::rules::laser_trail_type::LaserTrailAttachment;
     crate::rules::phobos_switch::phobos_read(|| {
         let mut attachments = Vec::new();
-        for slot in 0..MAX_LASER_TRAILS_PER_OBJECT {
+        // Phobos (`Ext/TechnoType/Body.cpp`) scans from slot 0 until the first
+        // missing or unresolvable `.Type`, with no per-object cap. Each hit
+        // needs its own `.Type` entry, so the section's entry count is a
+        // finite, file-derived upper bound even for malformed INIs.
+        for slot in 0..=section.entry_count() {
             let type_key = format!("LaserTrail{slot}.Type");
             let Some(name) = section.read_name(&type_key, 2048).map(str::to_owned) else {
                 break;

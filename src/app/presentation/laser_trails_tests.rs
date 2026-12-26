@@ -13,6 +13,7 @@ use crate::sim::combat::laser::LaserColor;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
+use crate::sim::rng::MainRng;
 
 fn at(x: i32, y: i32, z: i32) -> ProjectileCoord {
     ProjectileCoord::new(x, y, z)
@@ -78,7 +79,7 @@ fn hidden_and_cloaked_trails_spend_history_without_emitting() {
 }
 
 #[test]
-fn laser_draw_type_birth_uses_phobos_defaults_and_clamps_thickness() {
+fn laser_draw_type_birth_preserves_authored_thickness() {
     let trail_type = LaserTrailType::with_defaults("T");
     let segment = make_segment(0, at(1, 2, 3), at(140, 2, 3), [10, 20, 30]);
     let birth = laser_birth_for_test(&trail_type, segment, 42);
@@ -99,13 +100,16 @@ fn laser_draw_type_birth_uses_phobos_defaults_and_clamps_thickness() {
     intense.is_intense = true;
     intense.fade_duration = Some(12);
     let birth = laser_birth_for_test(&intense, segment, 7);
-    assert_eq!(birth.width, MAX_LASER_TRAIL_THICKNESS);
+    // Phobos `LaserTrailTypeClass::Thickness` is a plain `Valueable<int>`;
+    // there is no 64 cap. Extreme values are bounded by the render loop's
+    // fade `break`, not by rewriting the authored width.
+    assert_eq!(birth.width, 999);
     assert!(birth.supported);
     assert_eq!(birth.duration, 12);
 
     let mut negative = LaserTrailType::with_defaults("N");
     negative.thickness = -5;
-    assert_eq!(laser_birth_for_test(&negative, segment, 0).width, 0);
+    assert_eq!(laser_birth_for_test(&negative, segment, 0).width, -5);
 }
 
 #[test]
@@ -329,6 +333,7 @@ fn empty_laser_trail_registry_keeps_the_presentation_state_empty_without_phobos(
     let mut lasers = Lasers::default();
     let mut bolts = ElectricBolts::default();
     let mut beams = RadiationBeams::default();
+    let main = MainRng::new(1).draws();
     trails.update_from_sim(
         &sim,
         &rules,
@@ -338,6 +343,7 @@ fn empty_laser_trail_registry_keeps_the_presentation_state_empty_without_phobos(
         &mut lasers,
         &mut bolts,
         &mut beams,
+        &main,
         false,
     );
     assert!(trails.is_empty());
@@ -358,6 +364,7 @@ fn empty_laser_trail_registry_keeps_the_presentation_state_empty_without_phobos(
         &mut lasers,
         &mut bolts,
         &mut beams,
+        &main,
         false,
     );
     assert!(trails.is_empty());
@@ -367,10 +374,11 @@ const BASE_RULES: &str = "[VehicleTypes]\n0=MTNK\n1=HTNK\n2=HTNK2\n\
     [MTNK]\nPrimary=GUN\n[HTNK]\n[HTNK2]\n\
     [GUN]\nProjectile=ROCKET\n[ROCKET]\n";
 
-const BASE_ART: &str = "[LaserTrailTypes]\n0=Red\n1=Blue\n2=House\n3=Solid\n4=Drop\n5=Detect\n6=NoCloak\n7=Keep\n\
+const BASE_ART: &str = "[LaserTrailTypes]\n0=Red\n1=Blue\n2=House\n3=Solid\n4=Drop\n5=Detect\n6=NoCloak\n7=Keep\n8=Bolt\n\
     [Red]\nColor=255,0,0\n[Blue]\nColor=0,0,255\n\
     [House]\nIsHouseColor=yes\nColor=1,2,3\n[Solid]\nColor=9,8,7\n\
     [Keep]\nColor=9,8,7\nIsHideable=no\n\
+    [Bolt]\nDrawType=ebolt\nColor=10,20,30\n\
     [Drop]\nColor=1,1,1\nDropPodOnly=yes\n\
     [Detect]\nColor=2,2,2\nCloakVisible=yes\nCloakVisible.DetectedOnly=yes\n\
     [NoCloak]\nColor=3,3,3\nCloakVisible=no\n";
@@ -448,13 +456,13 @@ fn update(
     update_with_hide(trails, sim, rules, samples, house_color, false)
 }
 
-fn update_with_hide(
+fn update_with_main(
     trails: &mut LaserTrails,
     sim: &Simulation,
     rules: &RuleSet,
     samples: &BTreeMap<u64, ProjectileLaserTrailSample>,
     house_color: &impl Fn(InternedId) -> [u8; 3],
-    hide_laser_trail_effects: bool,
+    main: &MainRngDraws,
 ) -> (Lasers, ElectricBolts, RadiationBeams) {
     let mut lasers = Lasers::default();
     let mut bolts = ElectricBolts::default();
@@ -468,6 +476,34 @@ fn update_with_hide(
         &mut lasers,
         &mut bolts,
         &mut beams,
+        main,
+        false,
+    );
+    (lasers, bolts, beams)
+}
+
+fn update_with_hide(
+    trails: &mut LaserTrails,
+    sim: &Simulation,
+    rules: &RuleSet,
+    samples: &BTreeMap<u64, ProjectileLaserTrailSample>,
+    house_color: &impl Fn(InternedId) -> [u8; 3],
+    hide_laser_trail_effects: bool,
+) -> (Lasers, ElectricBolts, RadiationBeams) {
+    let mut lasers = Lasers::default();
+    let mut bolts = ElectricBolts::default();
+    let mut beams = RadiationBeams::default();
+    let main = MainRng::new(1).draws();
+    trails.update_from_sim(
+        sim,
+        rules,
+        0,
+        house_color,
+        samples,
+        &mut lasers,
+        &mut bolts,
+        &mut beams,
+        &main,
         hide_laser_trail_effects,
     );
     (lasers, bolts, beams)
@@ -1255,4 +1291,272 @@ fn voxel_anim_prefers_art_trail_types_then_rules_fallback_and_retires_deleted_pi
     update(&mut trails, &sim, &rules, &empty, &color);
     assert!(trails.owners.get(&TrailOwnerKey::VoxelAnim(1)).is_none());
     assert!(trails.owners.get(&TrailOwnerKey::VoxelAnim(2)).is_some());
+}
+
+fn observation_phase(
+    observation: &crate::app::presentation::electric_bolts::ElectricBoltObservation,
+) -> i32 {
+    serde_json::to_value(observation).expect("observation json")["phase"]
+        .as_i64()
+        .expect("phase") as i32
+}
+
+fn observation_point(value: &serde_json::Value, field: &str) -> [i32; 3] {
+    let values = value[field].as_array().expect("coordinate");
+    [0, 1, 2].map(|index| values[index].as_i64().expect("coordinate word") as i32)
+}
+
+fn ebolt_phase_run(seed: u64, steps: usize) -> (Vec<i32>, u64) {
+    let rules = rules_for("", "[MTNK]\nLaserTrail0.Type=Bolt\n");
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let mut trails = LaserTrails::default();
+    let empty = BTreeMap::new();
+    let color = |_| [0, 0, 0];
+    let main = MainRng::new(seed);
+    let mut phases = Vec::with_capacity(steps);
+    let sim_hash = sim.state_hash();
+    let sim_main_before = sim.main_rng().state();
+    update_with_main(&mut trails, &sim, &rules, &empty, &color, &main.draws());
+    assert_eq!(sim.state_hash(), sim_hash);
+    assert_eq!(sim.main_rng().state(), sim_main_before);
+    for step in 1..=steps {
+        move_vehicle(&mut sim, id, 2560 + step as i32 * 300, 2560, 0);
+        let hash_before_update = sim.state_hash();
+        let main_before_update = sim.main_rng().state();
+        let (_, bolts, _) =
+            update_with_main(&mut trails, &sim, &rules, &empty, &color, &main.draws());
+        assert_eq!(sim.state_hash(), hash_before_update);
+        assert_eq!(sim.main_rng().state(), main_before_update);
+        for observation in bolts.observations() {
+            phases.push(observation_phase(&observation));
+        }
+    }
+    (phases, main.state())
+}
+
+#[test]
+fn ebolt_phase_draws_phobos_range_from_process_main_without_touching_sim_rng() {
+    const STEPS: usize = 300;
+    let (phases, final_main_state) = ebolt_phase_run(0x5EED_1234, STEPS);
+    assert_eq!(phases.len(), STEPS);
+    assert!(
+        phases.iter().all(|&phase| (0..=256).contains(&phase)),
+        "EBoltClass::Init draws phase in 0..=256 inclusive"
+    );
+    assert!(
+        phases
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            > 100,
+        "process Main must vary the phase across bolts"
+    );
+
+    // The exact draw sequence and cursor consumption match process Main
+    // ranged(0, 256): one draw per created EBolt.
+    let expected = MainRng::new(0x5EED_1234);
+    let expected_phases: Vec<i32> = (0..STEPS)
+        .map(|_| expected.draws().ranged(0, 256))
+        .collect();
+    assert_eq!(phases, expected_phases);
+    assert_eq!(final_main_state, expected.state());
+
+    // Same seed reproduces the same visual phase sequence.
+    let (again, again_state) = ebolt_phase_run(0x5EED_1234, STEPS);
+    assert_eq!(again, phases);
+    assert_eq!(again_state, final_main_state);
+}
+
+#[test]
+fn non_ebolt_trail_spawn_does_not_draw_process_main() {
+    let rules = rules_for("", "[MTNK]\nLaserTrail0.Type=Red\nLaserTrail1.Type=Bolt\n");
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let mut trails = LaserTrails::default();
+    let empty = BTreeMap::new();
+    let color = |_| [0, 0, 0];
+    // A laser-only object never touches process Main.
+    let laser_rules = rules_for("", "[MTNK]\nLaserTrail0.Type=Red\n");
+    let main = MainRng::new(9);
+    let before = main.state();
+    update_with_main(
+        &mut trails,
+        &sim,
+        &laser_rules,
+        &empty,
+        &color,
+        &main.draws(),
+    );
+    move_vehicle(&mut sim, id, 2860, 2560, 0);
+    let (lasers, bolts, _) = update_with_main(
+        &mut trails,
+        &sim,
+        &laser_rules,
+        &empty,
+        &color,
+        &main.draws(),
+    );
+    assert!(!lasers.is_empty());
+    assert!(bolts.is_empty());
+    assert_eq!(main.state(), before);
+
+    // A mixed object draws exactly once for its EBolt segment, never for the
+    // laser segment.
+    let mut trails = LaserTrails::default();
+    let main = MainRng::new(9);
+    let before = main.state();
+    update_with_main(&mut trails, &sim, &rules, &empty, &color, &main.draws());
+    move_vehicle(&mut sim, id, 3160, 2560, 0);
+    let (lasers, bolts, _) =
+        update_with_main(&mut trails, &sim, &rules, &empty, &color, &main.draws());
+    assert_eq!(lasers.observations().count(), 1);
+    assert_eq!(bolts.observations().count(), 1);
+    let expected = MainRng::new(9);
+    let phase = bolts
+        .observations()
+        .next()
+        .map(|observation| observation_phase(&observation));
+    assert_eq!(phase, Some(expected.draws().ranged(0, 256)));
+    assert_eq!(main.state(), expected.state());
+    assert_ne!(main.state(), before);
+}
+
+#[test]
+fn over_sixty_four_intrinsic_laser_trails_all_spawn_without_panic() {
+    let mut extra = String::from("[MTNK]\n");
+    for slot in 0..70 {
+        extra.push_str(&format!("LaserTrail{slot}.Type=Red\n"));
+    }
+    let rules = rules_for("", &extra);
+    let attachments = &rules
+        .art()
+        .get("MTNK")
+        .expect("MTNK ART entry")
+        .laser_trail_attachments;
+    assert_eq!(attachments.len(), 70);
+
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let mut trails = LaserTrails::default();
+    let empty = BTreeMap::new();
+    let color = |_| [0, 0, 0];
+    update(&mut trails, &sim, &rules, &empty, &color);
+    move_vehicle(&mut sim, id, 2860, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert_eq!(lasers.observations().count(), 70);
+    assert_eq!(techno_trails(&trails, id).unwrap().trails.len(), 70);
+}
+
+#[test]
+fn saved_laser_trails_survive_envelope_and_restore_last_location_and_droppod_state() {
+    let rules = rules_for(
+        "[AttachEffectTypes]\n0=AE_DROP\n[AE_DROP]\nLaserTrail.Type=Drop\n",
+        "[MTNK]\nLaserTrail0.Type=Drop\nLaserTrail1.Type=Red\n",
+    );
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    attach_effect(&mut sim, id, &rules, "AE_DROP");
+    let mut trails = LaserTrails::default();
+    let empty = BTreeMap::new();
+    let color = |_| [0, 0, 0];
+
+    // Land from a drop so every DropPodOnly trail is erased before saving.
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .begin_ares_drop_pod(0);
+    update(&mut trails, &sim, &rules, &empty, &color);
+    move_vehicle(&mut sim, id, 2860, 2560, 0);
+    update(&mut trails, &sim, &rules, &empty, &color);
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .end_ares_drop_pod();
+    update(&mut trails, &sim, &rules, &empty, &color);
+    move_vehicle(&mut sim, id, 3160, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert_eq!(lasers.observations().count(), 1);
+
+    let saved = trails.saved_state().expect("saved trail state");
+    assert!(saved.owners.iter().any(
+        |owner| owner.droppod_intrinsics_removed && owner.suppressed_attach_droppod.len() == 1
+    ));
+    let bytes =
+        crate::sim::snapshot::GameSnapshot::save_validated_with_presentation_and_laser_trails(
+            &sim,
+            0,
+            0,
+            "laser-trail",
+            0,
+            &[],
+            &[],
+            None,
+            None,
+            None,
+            None,
+            Some(&saved),
+        )
+        .expect("serialize snapshot with trails");
+    let mut loaded = crate::sim::snapshot::GameSnapshot::load(&bytes).expect("decode snapshot");
+    let decoded = loaded
+        .take_saved_laser_trails()
+        .expect("saved trails survive the envelope");
+    assert_eq!(decoded, saved);
+
+    // The load path first resets effects, then installs the saved history.
+    trails.clear_on_load();
+    assert!(trails.is_empty());
+    trails.restore_saved(&decoded, &sim, &rules);
+    let restored = techno_trails(&trails, id).expect("restored owner");
+    assert_eq!(
+        restored.trails.len(),
+        1,
+        "erased DropPodOnly trails stay gone"
+    );
+    assert_eq!(restored.trails[0].last_location, Some(at(3160, 2560, 0)));
+    assert!(restored.droppod_intrinsics_removed);
+
+    // Same location: only the history is kept, no line is drawn.
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+    // Moving from the saved point draws from LastLocation across the load.
+    move_vehicle(&mut sim, id, 3460, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    let observations: Vec<_> = lasers
+        .observations()
+        .map(|observation| serde_json::to_value(&observation).expect("laser json"))
+        .collect();
+    assert_eq!(observations.len(), 1);
+    assert_eq!(observation_point(&observations[0], "from"), [3160, 2560, 0]);
+    assert_eq!(observation_point(&observations[0], "to"), [3460, 2560, 0]);
+}
+
+#[test]
+fn restore_saved_without_phobos_or_with_stale_owner_is_safe() {
+    let rules = rules_for("", "[MTNK]\nLaserTrail0.Type=Red\n");
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let mut trails = LaserTrails::default();
+    let empty = BTreeMap::new();
+    let color = |_| [0, 0, 0];
+    update(&mut trails, &sim, &rules, &empty, &color);
+    move_vehicle(&mut sim, id, 2860, 2560, 0);
+    update(&mut trails, &sim, &rules, &empty, &color);
+    let saved = trails.saved_state().unwrap();
+
+    // Save/load when the owner is gone: the first update retires it cleanly.
+    let mut dead_sim = sim;
+    dead_sim.entities_mut_for_test().remove(id);
+    let mut restored = LaserTrails::default();
+    restored.restore_saved(&saved, &dead_sim, &rules);
+    let (lasers, _, _) = update(&mut restored, &dead_sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+    assert!(restored.is_empty());
+
+    // Phobos off ignores the saved trail payload.
+    let mut off_rules = rules.clone();
+    off_rules.set_phobos_for_test(false);
+    restored.restore_saved(&saved, &dead_sim, &off_rules);
+    assert!(restored.is_empty());
 }

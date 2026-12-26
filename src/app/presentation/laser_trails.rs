@@ -10,17 +10,17 @@
 //! (visibility and owner house), `Ext/House/Hooks.cpp` (owner colour change)
 //! and `New/Type/Affiliated/DropPodTypeClass.cpp` (landing cleanup).
 //!
-//! The history lives here, in the app presentation state, and never enters
-//! `Simulation`, saves, hashes or RNG: it only reads the live objects each
-//! logic frame (projectiles through the pre-move sample stream emitted by the
-//! live-object turn pass) and
-//! submits ordinary `LaserDraw`/`EBolt`/`RadBeam` effects to the existing
-//! presentation owners. `IsHideable` reads the client-global
-//! `[Phobos] HideLaserTrailEffects` switch loaded at startup, and
-//! `DropPodOnly` trails are physically removed on landing. Trail history stays
-//! presentation-only: loaded games rebuild it from live objects instead of
-//! serializing it. Documented residual: the EBolt `phase` comes from a
-//! presentation-only sequence instead of the process Main RNG.
+//! The history lives here, in the app presentation state: it never enters
+//! `Simulation`, the simulation hash or the simulation Main RNG: it only reads
+//! the live objects each logic frame (projectiles through the pre-move sample
+//! stream emitted by the live-object turn pass) and submits ordinary
+//! `LaserDraw`/`EBolt`/`RadBeam` effects to the existing presentation owners.
+//! EBolt phases draw one `ranged(0, 256)` from the app process Main, matching
+//! native `EBoltClass::Init`, which is separate from the simulation Main.
+//! `IsHideable` reads the client-global `[Phobos] HideLaserTrailEffects` switch
+//! loaded at startup, and `DropPodOnly` trails are physically removed on
+//! landing. The saved Phobos `LaserTrailClass` fields are frozen into the
+//! snapshot's neutral `saved_laser_trails` field and restored after load.
 
 use std::collections::BTreeMap;
 
@@ -37,12 +37,13 @@ use crate::sim::combat::laser::{LaserBirth, LaserColor};
 use crate::sim::combat::radiation_beam::{BeamHouseColor, RadiationBeamBirth};
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::{ProjectileCoord, ProjectileVelocity};
+use crate::sim::rng::MainRngDraws;
+use crate::sim::snapshot::saved_laser_trails::{
+    SavedLaserTrail, SavedLaserTrailOrigin, SavedLaserTrailOwner, SavedLaserTrailOwnerKey,
+    SavedLaserTrailOwnerKind, SavedLaserTrails,
+};
 use crate::sim::world::{ProjectileLaserTrailSample, Simulation};
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
-
-/// Phobos thick beams loop once per width line; cap authored values so a
-/// malformed INI cannot stall a frame (normal values are 1–8).
-const MAX_LASER_TRAIL_THICKNESS: i32 = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum TrailOwnerKey {
@@ -143,7 +144,6 @@ pub(crate) struct TrailSegment {
 pub struct LaserTrails {
     owners: BTreeMap<TrailOwnerKey, OwnerTrails>,
     tick_serial: u64,
-    segment_serial: u64,
 }
 
 impl LaserTrails {
@@ -151,12 +151,173 @@ impl LaserTrails {
         self.owners.clear();
     }
 
-    /// Phobos serializes each `LaserTrailClass` in saved games; VERA keeps the
-    /// trail history presentation-only and rebuilds it from the loaded live
-    /// objects. Clearing every owner on load drops stale pre-load history so
-    /// the first post-load sample starts each trail fresh.
+    /// Clear every owner before the restored presentation installs the saved
+    /// Phobos trail state ([`Self::restore_saved`]). An older save has no
+    /// trail payload, so the first post-load update rebuilds it from live
+    /// objects instead.
     pub fn clear_on_load(&mut self) {
         self.clear();
+    }
+
+    /// Snapshot the saved Phobos `LaserTrailClass` fields for every live
+    /// presentation owner. Phobos stores these beside the Techno, Bullet or
+    /// VoxelAnim object itself, so an object that is not live contributes no
+    /// record; an empty map writes `None` like a save without trails.
+    pub fn saved_state(&self) -> Option<SavedLaserTrails> {
+        if self.owners.is_empty() {
+            return None;
+        }
+        let owners = self
+            .owners
+            .iter()
+            .map(|(key, owner)| {
+                let key = match *key {
+                    TrailOwnerKey::Techno(id) => SavedLaserTrailOwnerKey {
+                        kind: SavedLaserTrailOwnerKind::Techno,
+                        id,
+                    },
+                    TrailOwnerKey::Projectile(id) => SavedLaserTrailOwnerKey {
+                        kind: SavedLaserTrailOwnerKind::Projectile,
+                        id,
+                    },
+                    TrailOwnerKey::VoxelAnim(id) => SavedLaserTrailOwnerKey {
+                        kind: SavedLaserTrailOwnerKind::VoxelAnim,
+                        id,
+                    },
+                };
+                let trails = owner
+                    .trails
+                    .iter()
+                    .map(|trail| SavedLaserTrail {
+                        type_index: trail.type_index,
+                        origin: match trail.origin {
+                            TrailOrigin::Intrinsic => SavedLaserTrailOrigin::Intrinsic,
+                            TrailOrigin::AttachEffect { attach_type_index } => {
+                                SavedLaserTrailOrigin::AttachEffect {
+                                    attach_type_index: u32::try_from(attach_type_index)
+                                        .unwrap_or(u32::MAX),
+                                }
+                            }
+                        },
+                        flh: trail.flh,
+                        on_turret: trail.on_turret,
+                        last_location: trail
+                            .last_location
+                            .map(|location| [location.x, location.y, location.z]),
+                        visible: trail.visible,
+                        cloaked: trail.cloaked,
+                        current_color: trail.current_color,
+                    })
+                    .collect();
+                let suppressed_attach_droppod = owner
+                    .suppressed_attach_droppod
+                    .iter()
+                    .filter_map(|&(attach_type_index, type_index)| {
+                        Some((u32::try_from(attach_type_index).ok()?, type_index))
+                    })
+                    .collect();
+                SavedLaserTrailOwner {
+                    key,
+                    object_type: owner.object_type,
+                    projectile_type: owner.projectile_type,
+                    owner_house: owner.owner_house,
+                    in_tunnel: owner.in_tunnel,
+                    on_drop_pod: owner.on_drop_pod,
+                    droppod_intrinsics_removed: owner.droppod_intrinsics_removed,
+                    suppressed_attach_droppod,
+                    trails,
+                }
+            })
+            .collect();
+        Some(SavedLaserTrails { owners })
+    }
+
+    /// Restore the saved Phobos trail state after the live world is installed.
+    /// Phobos `TechnoExt`/`BulletExt`/`VoxelAnimExt` serialize their
+    /// `LaserTrailClass` vectors and player load does not re-run the construct
+    /// or `Unlimbo` hooks, so `LastLocation`, visibility, colour and the
+    /// remaining trail set come back as saved; the first post-load update
+    /// retires owners whose object is gone and records new positions.
+    pub fn restore_saved(&mut self, saved: &SavedLaserTrails, sim: &Simulation, rules: &RuleSet) {
+        self.owners.clear();
+        self.tick_serial = 0;
+        if !rules.phobos() {
+            return;
+        }
+        let registry = rules.art().laser_trails();
+        let interned = sim.interner().len();
+        let validate_id = |id: Option<InternedId>| -> Option<Option<InternedId>> {
+            match id {
+                None => Some(None),
+                Some(id) if (id.index() as usize) < interned => Some(Some(id)),
+                Some(_) => None,
+            }
+        };
+        for owner in &saved.owners {
+            let key = match owner.key.kind {
+                SavedLaserTrailOwnerKind::Techno => TrailOwnerKey::Techno(owner.key.id),
+                SavedLaserTrailOwnerKind::Projectile => TrailOwnerKey::Projectile(owner.key.id),
+                SavedLaserTrailOwnerKind::VoxelAnim => TrailOwnerKey::VoxelAnim(owner.key.id),
+            };
+            let Some(object_type) = validate_id(owner.object_type) else {
+                continue;
+            };
+            let Some(projectile_type) = validate_id(owner.projectile_type) else {
+                continue;
+            };
+            let Some(owner_house) = validate_id(owner.owner_house) else {
+                continue;
+            };
+            let trails = owner
+                .trails
+                .iter()
+                .filter(|trail| registry.get(trail.type_index).is_some())
+                .map(|trail| TrailRuntime {
+                    type_index: trail.type_index,
+                    origin: match trail.origin {
+                        SavedLaserTrailOrigin::Intrinsic => TrailOrigin::Intrinsic,
+                        SavedLaserTrailOrigin::AttachEffect { attach_type_index } => {
+                            TrailOrigin::AttachEffect {
+                                attach_type_index: usize::try_from(attach_type_index)
+                                    .unwrap_or(usize::MAX),
+                            }
+                        }
+                    },
+                    flh: trail.flh,
+                    on_turret: trail.on_turret,
+                    last_location: trail
+                        .last_location
+                        .map(|[x, y, z]| ProjectileCoord::new(x, y, z)),
+                    visible: trail.visible,
+                    cloaked: trail.cloaked,
+                    current_color: trail.current_color,
+                })
+                .collect();
+            let suppressed_attach_droppod = owner
+                .suppressed_attach_droppod
+                .iter()
+                .map(|&(attach_type_index, type_index)| {
+                    (
+                        usize::try_from(attach_type_index).unwrap_or(usize::MAX),
+                        type_index,
+                    )
+                })
+                .collect();
+            self.owners.insert(
+                key,
+                OwnerTrails {
+                    last_seen: 0,
+                    object_type,
+                    projectile_type,
+                    owner_house,
+                    in_tunnel: owner.in_tunnel,
+                    on_drop_pod: owner.on_drop_pod,
+                    droppod_intrinsics_removed: owner.droppod_intrinsics_removed,
+                    suppressed_attach_droppod,
+                    trails,
+                },
+            );
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -176,6 +337,7 @@ impl LaserTrails {
         lasers: &mut Lasers,
         electric_bolts: &mut ElectricBolts,
         radiation_beams: &mut RadiationBeams,
+        main: &MainRngDraws,
         hide_laser_trail_effects: bool,
     ) {
         if !rules.phobos() || rules.art().laser_trails().is_empty() {
@@ -229,9 +391,16 @@ impl LaserTrails {
             let Some(trail_type) = registry.get(segment.type_index) else {
                 continue;
             };
-            self.segment_serial = self.segment_serial.wrapping_add(1);
-            let phase = (((frame as u32).wrapping_mul(0x9E37_79B1) ^ self.segment_serial as u32)
-                & 0xFF) as i32;
+            // Native EBoltClass::Init (`0x4C2AA3`) draws its initial phase from
+            // process Main as `next_range_i32_inclusive(0, 256)` once per
+            // created bolt. VERA's simulation Main is a separate cell, so the
+            // presentation consumes the app's process Main (`MainRngDraws`),
+            // exactly as Laser/EBolt/RadBeam compositing already does.
+            let phase = if trail_type.draw_type == LaserTrailDrawType::EBolt {
+                main.ranged(0, 256)
+            } else {
+                0
+            };
             spawn_segment(
                 trail_type,
                 segment,
@@ -909,7 +1078,7 @@ fn laser_trail_birth(trail_type: &LaserTrailType, segment: TrailSegment, frame: 
         to: segment.to,
         z_adjust: 0,
         duration: trail_type.fade_duration(64),
-        width: trail_type.thickness.clamp(0, MAX_LASER_TRAIL_THICKNESS),
+        width: trail_type.thickness,
         supported: trail_type.is_intense,
         color: LaserColor::SingleColor(segment.color),
         fade_start: NativeF32Bits::ONE,

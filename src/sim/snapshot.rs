@@ -18,7 +18,9 @@ mod early_columns;
 pub mod migration;
 pub mod player_restore;
 pub mod repository;
+pub mod saved_laser_trails;
 pub use saved_ids::SavedIdError;
+pub use saved_laser_trails::SavedLaserTrails;
 pub use vera20k_sim_world::sim::snapshot::retired_driver;
 use vera20k_sim_world::sim::snapshot::saved_ids;
 pub use vera20k_sim_world::sim::snapshot::static_sound;
@@ -289,6 +291,7 @@ pub struct SavedTacticalView {
     pub last_ai_frame: u32,
 }
 
+<<<<<<< HEAD
 /// Declares the snapshot envelope structs from a single ordered field list so
 /// [`GameSnapshotPreamble`], [`GameSnapshotHeader`], [`GameSnapshot`], and
 /// [`GameSnapshotRef`] cannot drift in wire field order or type.
@@ -433,6 +436,11 @@ define_snapshot_envelopes! {
         local_view: Option<SavedLocalView> => Option<&'a SavedLocalView>,
         scenario_resources: Option<SavedScenarioResources> => Option<&'a SavedScenarioResourcesRef<'a>>,
         continuation: Option<SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>> => Option<SnapshotContinuation<&'a [ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>>,
+        /// Phobos `LaserTrailClass` state saved beside each Techno/Bullet/
+        /// VoxelAnim owner. Restores the saved `LastLocation` and trail list after
+        /// a load; older saves hold `None` and start fresh.
+        /// Kept boxed to leave the large snapshot struct at its previous stack size.
+        saved_laser_trails: Option<Box<SavedLaserTrails>> => Option<&'a SavedLaserTrails>,
     ],
 }
 
@@ -551,6 +559,7 @@ type SavedPresentationRef<'a> = (
     Option<&'a SavedTacticalView>,
     Option<&'a SavedLocalView>,
     Option<&'a SavedScenarioResourcesRef<'a>>,
+    Option<&'a SavedLaserTrails>,
 );
 
 impl GameSnapshot {
@@ -576,6 +585,7 @@ impl GameSnapshot {
             tactical_view,
             local_view,
             scenario_resources,
+            saved_laser_trails,
         ) = presentation;
         if sim.ext_modules().has_pending_slots() {
             return Err(save_codec::Error::Custom(
@@ -606,6 +616,7 @@ impl GameSnapshot {
             scenario_resources,
             continuation: sim.capture_snapshot_continuation(),
             manager_stores: ManagerStoresRef::capture(sim),
+            saved_laser_trails,
         };
         save_codec::serialize(&snapshot)
     }
@@ -655,6 +666,40 @@ impl GameSnapshot {
         local_view: Option<&SavedLocalView>,
         scenario_resources: Option<&SavedScenarioResourcesRef<'_>>,
     ) -> Result<Vec<u8>, save_codec::Error> {
+        Self::save_validated_with_presentation_and_laser_trails(
+            sim,
+            map_hash,
+            rules_hash,
+            description,
+            save_timestamp,
+            sinking_waterlines,
+            anim_intensities,
+            sidebar_order,
+            tactical_view,
+            local_view,
+            scenario_resources,
+            None,
+        )
+    }
+
+    /// Save the retained presentation plus the Phobos LaserTrail owner state
+    /// (`LaserTrailClass::Serialize` fields) captured from the presentation
+    /// owner. Headless callers and tests without trails pass `None`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_validated_with_presentation_and_laser_trails(
+        sim: &Simulation,
+        map_hash: u64,
+        rules_hash: u64,
+        description: &str,
+        save_timestamp: u64,
+        sinking_waterlines: &[(u64, i16)],
+        anim_intensities: &[(u64, i32)],
+        sidebar_order: Option<&SavedSidebarOrder>,
+        tactical_view: Option<&SavedTacticalView>,
+        local_view: Option<&SavedLocalView>,
+        scenario_resources: Option<&SavedScenarioResourcesRef<'_>>,
+        saved_laser_trails: Option<&SavedLaserTrails>,
+    ) -> Result<Vec<u8>, save_codec::Error> {
         Self::serialize(
             sim,
             map_hash,
@@ -669,6 +714,7 @@ impl GameSnapshot {
                 tactical_view,
                 local_view,
                 scenario_resources,
+                saved_laser_trails,
             ),
         )
     }
@@ -837,6 +883,10 @@ impl GameSnapshot {
         self.scenario_resources.take()
     }
 
+    pub fn take_saved_laser_trails(&mut self) -> Option<SavedLaserTrails> {
+        self.saved_laser_trails.take().map(|saved| *saved)
+    }
+
     /// Test-only constructor for deliberately synthetic envelope metadata.
     #[cfg(any(test, feature = "test-support"))]
     pub fn save(
@@ -853,7 +903,7 @@ impl GameSnapshot {
             map_name,
             map_name,
             save_timestamp,
-            (&[], &[], None, None, None, None),
+            (&[], &[], None, None, None, None, None),
         )
         .expect("serialize snapshot fixture")
     }
@@ -1119,6 +1169,9 @@ impl GameSnapshot {
             &snapshot.manager_stores,
             snapshot.sim.interner().len(),
         )?;
+        if let Some(trails) = snapshot.saved_laser_trails.as_deref() {
+            saved_ids::check_saved_interned_ids(trails, snapshot.sim.interner().len())?;
+        }
         snapshot
             .sim
             .check_admitted_snapshot(snapshot.continuation.is_some())

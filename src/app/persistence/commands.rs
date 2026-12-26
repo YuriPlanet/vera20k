@@ -253,6 +253,7 @@ pub(crate) struct PreparedSave<'a> {
     tactical_view: crate::sim::snapshot::SavedTacticalView,
     local_view: crate::sim::snapshot::saved_local_view::SavedLocalView,
     resources: crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef<'a>,
+    saved_laser_trails: Option<crate::sim::snapshot::SavedLaserTrails>,
 }
 
 fn prepare_save<'a>(
@@ -376,8 +377,9 @@ fn prepare_save<'a>(
             .as_ref()
             .map(crate::audio::sfx::SfxPlayer::saved_static_sounds)
             .unwrap_or_default(),
-    )
+)
     .with_replay_start(match_state.match_diagnostics.replay_start_for_save());
+    let saved_laser_trails = presentation.effects().saved_laser_trails();
     let resources = crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef::capture(
         &runtime.resources,
         processed,
@@ -397,6 +399,7 @@ fn prepare_save<'a>(
         tactical_view,
         local_view,
         resources,
+        saved_laser_trails,
     })
 }
 
@@ -437,7 +440,7 @@ impl PreparedSave<'_> {
             .set_elapsed_buckets(clock_save.accumulated_buckets());
         let (cell_lighting, anim_intensities) = self.lighting.saved_at(sim);
         self.local_view.set_lighting(cell_lighting);
-        let bytes = crate::sim::snapshot::GameSnapshot::save_validated_with_presentation(
+        let bytes = crate::sim::snapshot::GameSnapshot::save_validated_with_presentation_and_laser_trails(
             sim,
             self.map_hash,
             self.rules_hash,
@@ -449,6 +452,7 @@ impl PreparedSave<'_> {
             Some(&self.tactical_view),
             Some(&self.local_view),
             Some(&self.resources),
+            self.saved_laser_trails.as_ref(),
         );
         let result = bytes.map_err(SaveCommandError::Encode).and_then(|bytes| {
             match destination {

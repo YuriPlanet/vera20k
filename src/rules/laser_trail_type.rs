@@ -17,10 +17,9 @@ pub struct LaserTrailAttachment {
     pub on_turret: bool,
 }
 
-/// Phobos' `LaserTrail0..` scan stops at the first absent `.Type`, but a
-/// malformed section could otherwise allocate unbounded attachments. VERA
-/// keeps a generous ceiling; normal definitions use one to four slots.
-pub const MAX_LASER_TRAILS_PER_OBJECT: usize = 64;
+/// Phobos `TechnoTypeExt::LoadFromINI` reads `LaserTrailN.*` until the first
+/// absent `.Type`; it has no slot cap. The parser uses the section's entry
+/// count only as a finite upper bound.
 
 /// Phobos `LaserTrailTypeClass::DrawType` (`Enum<LaserTrailDrawType>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -485,16 +484,21 @@ mod tests {
     }
 
     #[test]
-    fn art_attachment_slots_stop_at_the_documented_sixty_four_cap() {
+    fn art_attachment_slots_read_all_contiguous_slots_past_sixty_four() {
         let mut ini = String::from("[LaserTrailTypes]\n0=TRAIL\n\n[TRAIL]\n[UNIT]\n");
         for slot in 0..70 {
             ini.push_str(&format!("LaserTrail{slot}.Type=TRAIL\n"));
         }
+        ini.push_str("LaserTrail70.FLH=1,2,3\nLaserTrail72.Type=TRAIL\n");
         let ini = IniFile::from_str(&ini);
         let art = ArtRegistry::from_ini(&ini);
         let attachments = &art.get("UNIT").unwrap().laser_trail_attachments;
-        assert_eq!(attachments.len(), usize::from(MAX_LASER_TRAILS_PER_OBJECT));
-        assert!(attachments.iter().all(|attachment| attachment.type_index == 0));
+        assert_eq!(attachments.len(), 70);
+        assert!(
+            attachments
+                .iter()
+                .all(|attachment| attachment.type_index == 0)
+        );
     }
 
     #[test]

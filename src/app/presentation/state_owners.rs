@@ -1317,6 +1317,23 @@ impl MatchEffectsPresentation {
         self.laser_trails.clear_on_load();
     }
 
+    /// Phobos `LaserTrailClass::Serialize` state owned by live presentation
+    /// objects, frozen for the player save envelope.
+    pub fn saved_laser_trails(&self) -> Option<crate::sim::snapshot::SavedLaserTrails> {
+        self.laser_trails.saved_state()
+    }
+
+    /// Install the saved Phobos trail state after a load resets the effects
+    /// owner. The simulation and rules validate ids and resolve trail types.
+    pub fn restore_saved_laser_trails(
+        &mut self,
+        saved: &crate::sim::snapshot::SavedLaserTrails,
+        sim: &crate::sim::world::Simulation,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        self.laser_trails.restore_saved(saved, sim, rules);
+    }
+
     pub fn reset_pause_and_narrative(&mut self) {
         self.scenario_pause = Default::default();
         self.narrative_sync = Default::default();

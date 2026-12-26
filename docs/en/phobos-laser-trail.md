@@ -105,7 +105,9 @@ come from `LaserTrailTypeClass`'s constructor, not from retail INI values.
   can leave the body and the turret at different points. The offset uses
   Phobos `TechnoExt::GetFLHAbsoluteCoords` semantics (`laser_trail_coordinate`
   in `sim::combat::fire_coord`), without weapon, garrison or pixel offsets.
-  At most 64 intrinsic `LaserTrailN` slots are read per object.
+  There is no slot cap: like Phobos, the scan stops at the first missing or
+  unregistered `.Type`, and the section's entry count is the finite upper
+  bound.
 - **AttachEffect**: `AttachEffectTypeClass` reads `LaserTrail.Type` from its
   `[AttachEffectTypes]` Rules section as a `[LaserTrailTypes]` name; blank and
   `none` names are null. A live `AttachEffectClass` appends one non-intrinsic
@@ -113,9 +115,8 @@ come from `LaserTrailTypeClass`'s constructor, not from retail INI values.
   that exact trail when it is destroyed. Multiple AttachEffects, including
   cumulative duplicates of the same type, each own a separate trail and
   history in attach order; a refresh that creates no new instance creates no
-  new trail. The intrinsic 64-slot cap does not apply to this list. Type changes
-  rebuild only intrinsic trails and preserve AttachEffect trails, while a
-  removed instance removes its trail.
+  new trail. Type changes rebuild only intrinsic trails and preserve
+  AttachEffect trails, while a removed instance removes its trail.
 - **Projectile**: `LaserTrail.Types` is read from the Projectile's ART section.
   The `Image=` section is preferred when present, otherwise the type ID; this
   matches Phobos `BulletTypeExt`. Trails are rebuilt when a projectile's type
@@ -170,15 +171,19 @@ frame, and never write `Simulation`, saves, hashes or RNG.
   trails keep their type colour.
 - **Draw types**: `laser` creates a `LaserDrawClass` segment with the type
   colour (or the owner's house laser colour when `IsHouseColor=yes`; without
-  an owner the type colour is kept), `Thickness` (clamped to `0..=64` for
-  malformed data), `IsIntense` as `supported`, and `FadeDuration` defaulting to
-  64. `ebolt` creates an EBolt with `Bolt.DisableN`/`Bolt.ColorN`, `Bolt.Arcs`,
+  an owner the type colour is kept), the authored `Thickness` (Phobos
+  `LaserTrailTypeClass::Thickness` is a plain `Valueable<int>` with no cap),
+  `IsIntense` as `supported`, and `FadeDuration` defaulting to 64. `ebolt`
+  creates an EBolt with `Bolt.DisableN`/`Bolt.ColorN`, `Bolt.Arcs`,
   `Bolt.ZAdjust`, `IsAlternateColor`, and lifetime
-  `1 << (clamp(FadeDuration, 1, 31) - 1)` (default 17 frames). Its phase comes
-  from a presentation-only sequence, not the simulation Main RNG. `radbeam`
-  creates a radiation beam with source/target endpoints, `FadeDuration`
-  defaulting to 15, `Beam.Amplitude` (default 40.0) and `Beam.Color` falling
-  back to the rules radiation colour.
+  `1 << (clamp(FadeDuration, 1, 31) - 1)` (default 17 frames). Its initial
+  phase follows native `EBoltClass::Init` (`0x4C2AA3`): one
+  `ranged(0, 256)` draw, inclusive, from the app's process Main RNG
+  (`MainRngDraws`) per created bolt; the simulation's separate Main RNG and
+  `state_hash` are never drawn or written. `radbeam` creates a radiation beam
+  with source/target endpoints, `FadeDuration` defaulting to 15,
+  `Beam.Amplitude` (default 40.0) and `Beam.Color` falling back to the rules
+  radiation colour.
 - **Projectile timing**: Phobos updates a Bullet trail at the start of its AI,
   before flight moves it, using the pre-move `location` and
   `location + Velocity`. VERA emits a read-only `ProjectileLaserTrailSample`
@@ -200,13 +205,19 @@ frame, and never write `Simulation`, saves, hashes or RNG.
   launch, it restores the type's intrinsic `DropPodOnly` slots on entering the
   new drop with fresh history, so the new drop starts at its own location
   (Phobos initialises those slots when a fresh unit is created).
-- **History and loads**: trail history is presentation-only and is not stored
-  in saves or hashes. Phobos serialises `LaserTrailClass` state (Visible,
-  Cloaked, FLH, IsOnTurret, CurrentColor, LastLocation, Intrinsic); VERA
-  instead calls `LaserTrails::clear_on_load` from
-  `MatchEffectsPresentation::reset_for_load` and rebuilds trail state from the
-  loaded live simulation objects. The first post-load sample only seeds each
-  trail, so no segment can connect pre-load history to the loaded world.
+- **History and loads**: Phobos saves each owner's `LaserTrailClass` vector
+  (`TechnoExt::Serialize`, `BulletExt::Serialize`, `VoxelAnimExt::Serialize`:
+  Type, Visible, Cloaked, FLH, IsOnTurret, CurrentColor, LastLocation,
+  Intrinsic), and native player load does not rerun construction or
+  `Unlimbo`, so the saved last point and trail set return as stored. VERA
+  saves the same presentation-owned state in the snapshot's neutral
+  `saved_laser_trails` field (including DropPod removal/suppression state and
+  tunnel/drop flags) outside the simulation hash. `MatchEffectsPresentation`
+  resets effects on load and then installs that state; the first update
+  retires owners whose object is gone and, at the same position, keeps
+  `LastLocation` without drawing. Movement after the load draws from the saved
+  point, matching Phobos. Older saves without the added field load with no
+  trail payload and rebuild from live objects on the first update.
 - **IsHideable**: the client switch is
   `[Phobos] HideLaserTrailEffects` in the imported profile (`VERA.INI`, imported
   from `RA2MD.INI`), read at startup with exact-case section/key and default
@@ -224,22 +235,22 @@ frame, and never write `Simulation`, saves, hashes or RNG.
 With `Phobos=auto`, a `[LaserTrailTypes]` section or any `LaserTrail*` ART key
 turns the Phobos switch on; the player's `Phobos=off` still wins. With Phobos
 off, or with no LaserTrail data (retail), the presentation owner stays empty
-and creates no effects. A malformed section can define at most 64 Techno trail
-slots and thickness is capped at 64; normal definitions use 1–4 slots and
-thickness 1–8.
+and creates no effects. `LaserTrailN` parsing matches Phobos with no slot cap.
+For malformed data the scan is bounded by the ART section's entry count, so it
+always terminates; saved trail interner ids are checked by snapshot admission
+and trail type indices unknown to the active ART registry are dropped when
+restoring.
 
 ## Residuals
 
-- EBolt `phase` is derived from a presentation-only sequence instead of
-  Phobos' process-wide Main RNG, so the presentation never perturbs simulation
-  randomness.
-- Trail history is not serialised; a load rebuilds presentation state from the
-  live simulation with fresh histories, whereas Phobos serialises
-  `LaserTrailClass` fields. This keeps saves and simulation hashes independent
-  of presentation and starts the first loaded sample without a cross-load line.
-- Malformed-data caps are deliberate robustness limits: at most 64 Techno
-  `LaserTrailN` slots and `Thickness` clamped to `0..=64` (normal definitions
-  use 1–4 slots and thickness 1–8), as noted under Switch and limits.
+- EBolt phases are drawn when trail segments are submitted after the frame, in
+  VERA's Techno, Projectile, VoxelAnim scan order, rather than during native
+  per-object updates. The range (0..=256 inclusive), one draw per created bolt
+  and uniform distribution match `EBoltClass::Init`; only which bolt receives
+  which phase among same-frame owners can differ, which a player cannot see.
+- Render safety: `Thickness` is passed through unchanged like Phobos. A
+  negative width draws no outer lines; a huge width is bounded by the render
+  loop's colour-fade `break`, so malformed values do not stall a frame.
 - `TunnelRuntime` and `DropPodOnly` have no remaining semantic to-do: the
   former is deliberately excluded from `IsInTunnelState` (native map-tube
   evidence above), and the latter erases the trails on landing with the

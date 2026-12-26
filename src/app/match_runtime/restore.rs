@@ -282,6 +282,7 @@ pub(crate) fn commit_prepared_load(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
     );
+    let saved_laser_trails = committed.saved_laser_trails;
     crate::app::loading::transitions::install_world_presentation(
         &state.platform,
         &state.config,
@@ -297,6 +298,20 @@ pub(crate) fn commit_prepared_load(
         map,
         committed.presentation,
     );
+    // Phobos `TechnoExt`/`BulletExt`/`VoxelAnimExt` saves restore their
+    // `LaserTrailClass` vectors (including `LastLocation`) beside the loaded
+    // objects; install that history after the load reset cleared effects.
+    if let Some(saved) = saved_laser_trails.as_ref() {
+        if let Some(runtime) = state.match_state.sim_runtime.runtime() {
+            let rules = &runtime.resources.rules;
+            let sim = &runtime.simulation;
+            state
+                .match_state
+                .match_presentation
+                .effects_mut()
+                .restore_saved_laser_trails(saved, sim, rules);
+        }
+    }
     // MouseLoad5BE092 restores the radar as saved, TacticalMapAvailable
     // included, so the rebuilt radar starts from the loaded House's radar.
     let rules = crate::app::shell_rules::active_rules(

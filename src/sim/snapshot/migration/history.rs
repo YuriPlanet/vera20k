@@ -1544,6 +1544,14 @@ const HISTORY: &[Writer] = &[
         after: &[0x8606_BD7C, 0xB73C_7FE7],
         adds: &[],
     },
+    // Phobos LaserTrail history saved beside each Techno, Bullet and
+    // VoxelAnim (`LaserTrailClass::Serialize`). Older saves read no trail
+    // state and rebuild it from their live objects.
+    Writer {
+        layout: 0x85D9_625C,
+        after: &[0x8FD1_415D],
+        adds: &[Fields("GameSnapshot", &["saved_laser_trails"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

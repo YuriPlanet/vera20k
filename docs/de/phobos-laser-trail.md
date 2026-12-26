@@ -97,8 +97,9 @@ Phobos-Konstruktor, nicht aus Retail-INI-Werten.
   mit eigener Farbe, Dicke und Deckkraft von Rumpf und Turret starten können.
   Der Offset folgt `TechnoExt::GetFLHAbsoluteCoords`
   (`sim::combat::fire_coord::laser_trail_coordinate`) ohne Waffen-, Besatzungs-
-  oder Pixeloffsets. Pro Objekt werden höchstens 64 intrinsische
-  `LaserTrailN`-Slots gelesen.
+  oder Pixeloffsets. Es gibt keine Slot-Obergrenze: Wie bei Phobos endet der
+  Scan beim ersten fehlenden oder nicht registrierten `.Type`; die Anzahl der
+  Einträge im Abschnitt bildet die endliche Obergrenze.
 - **AttachEffect**: `AttachEffectTypeClass` liest `LaserTrail.Type` aus seinem
   `[AttachEffectTypes]`-Regelabschnitt als Namen aus `[LaserTrailTypes]`; leere
   und `none`-Namen sind null. Ein lebendes `AttachEffectClass` hängt beim
@@ -106,9 +107,9 @@ Phobos-Konstruktor, nicht aus Retail-INI-Werten.
   `IsOnTurret=false`) und entfernt beim Zerstören genau diese Spur. Mehrere
   AttachEffects, auch kumulative Duplikate desselben Typs, besitzen jeweils
   eine eigene Spur und Historie in Anhängereihenfolge; ein Refresh ohne neue
-  Instanz erzeugt keine neue Spur. Die intrinsische 64-Slot-Grenze gilt für
-  diese Liste nicht. Typwechsel bauen nur intrinsische Spuren neu auf und
-  erhalten AttachEffect-Spuren; das Entfernen einer Instanz entfernt ihre Spur.
+  Instanz erzeugt keine neue Spur. Typwechsel bauen nur intrinsische Spuren
+  neu auf und erhalten AttachEffect-Spuren; das Entfernen einer Instanz
+  entfernt ihre Spur.
 - **Projektil**: `LaserTrail.Types` aus dem ART-Bildabschnitt; bei gesetztem
   `Image=` wird dessen Abschnitt bevorzugt, sonst die Typ-ID. Bei einem
   Typwechsel werden die Spuren neu aufgebaut, bei `Inviso` geleert.
@@ -161,13 +162,17 @@ Speicherstände, Hashes oder RNG.
   andere Spuren behalten ihre Typfarbe.
 - **DrawTypes**: `laser` erzeugt ein `LaserDrawClass`-Segment mit Typfarbe
   (oder Haus-Laserfarbe bei `IsHouseColor=yes`, ohne Besitzer Typfarbe),
-  `Thickness` (für defekte Daten auf `0..=64` begrenzt), `IsIntense` als
-  `supported` und `FadeDuration` (Standard 64). `ebolt` erzeugt einen EBolt mit
+  der unveränderten `Thickness` (Phobos `LaserTrailTypeClass::Thickness` ist
+  ein einfaches `Valueable<int>` ohne Grenze), `IsIntense` als `supported`
+  und `FadeDuration` (Standard 64). `ebolt` erzeugt einen EBolt mit
   `Bolt.DisableN`/`Bolt.ColorN`, `Bolt.Arcs`, `Bolt.ZAdjust`,
   `IsAlternateColor` und Lebensdauer `1 << (clamp(FadeDuration, 1, 31) - 1)`
-  (Standard 17); die Phase stammt aus einer Presentation-Sequenz, nicht aus
-  dem Sim-Main-RNG. `radbeam` erzeugt einen Strahl mit `FadeDuration` 15,
-  `Beam.Amplitude` 40.0 und `Beam.Color` bzw. der Regel-Strahlfarbe.
+  (Standard 17); die Startphase folgt nativem `EBoltClass::Init` (`0x4C2AA3`):
+  ein `ranged(0, 256)`-Zug (inklusive) aus dem Prozess-Main-RNG der App
+  (`MainRngDraws`) je erzeugtem Bolt. Der getrennte Main-RNG und `state_hash`
+  der Simulation werden nie gezogen oder geschrieben. `radbeam` erzeugt einen
+  Strahl mit `FadeDuration` 15, `Beam.Amplitude` 40.0 und `Beam.Color` bzw.
+  der Regel-Strahlfarbe.
 - **Projektil-Timing**: Phobos aktualisiert eine Bullet-Spur zu Beginn seiner
   AI, vor dem Flug, mit der Vor-Bewegungs-Position `location` und
   `location + Velocity`. VERA sendet vor dem Kugelflug (in der gebatchten
@@ -192,14 +197,21 @@ Speicherstände, Hashes oder RNG.
   `DropPodOnly`-Slots des Typs mit frischer Historie wieder her, sodass der
   neue Drop an seinem eigenen Ort beginnt (Phobos initialisiert diese Slots
   beim Anlegen einer frischen Einheit).
-- **Historie und Laden**: Die Spurhistorie ist reiner Presentation-Zustand und
-  wird nicht in Spielständen oder Hashes gespeichert. Phobos serialisiert
-  `LaserTrailClass`-Zustand (Visible, Cloaked, FLH, IsOnTurret, CurrentColor,
-  LastLocation, Intrinsic); VERA ruft stattdessen in
-  `MatchEffectsPresentation::reset_for_load` `LaserTrails::clear_on_load` auf
-  und baut den Zustand aus den geladenen Live-Simulationsobjekten neu auf. Das
-  erste Sample nach dem Laden setzt nur den Startpunkt; so entsteht kein
-  Segment zwischen Historie vor und Welt nach dem Laden.
+- **Historie und Laden**: Phobos speichert je Besitzer den `LaserTrailClass`-
+  Vektor (`TechnoExt::Serialize`, `BulletExt::Serialize`,
+  `VoxelAnimExt::Serialize`: Type, Visible, Cloaked, FLH, IsOnTurret,
+  CurrentColor, LastLocation, Intrinsic); der native Spielerladevorgang führt
+  Konstruktion und `Unlimbo` nicht erneut aus, sodass gespeicherter letzter
+  Punkt und Spurenmenge unverändert zurückkehren. VERA speichert denselben
+  Presentation-Zustand im neutralen Snapshot-Feld `saved_laser_trails`
+  (einschließlich DropPod-Lösch-/Unterdrückungszustand und Tunnel-/Drop-Flags)
+  außerhalb des Simulations-Hashs. `MatchEffectsPresentation` setzt beim Laden
+  die Effekte zurück und installiert danach diesen Zustand; das erste Update
+  entfernt Besitzer ohne Objekt und behält bei gleicher Position
+  `LastLocation` ohne Zeichnung. Bewegung nach dem Laden zeichnet ab dem
+  gespeicherten Punkt wie bei Phobos. Ältere Spielstände ohne das neue Feld
+  laden ohne Spur-Payload und bauen sie beim ersten Update aus den Live-Objekten
+  neu auf.
 - **IsHideable**: Der Client-Schalter ist `[Phobos] HideLaserTrailEffects` im
   importierten Profil (`VERA.INI`, importiert aus `RA2MD.INI`), beim Start mit
   exakter Abschnitts-/Schlüssel-Schreibweise gelesen und Standard `false`
@@ -217,25 +229,24 @@ Speicherstände, Hashes oder RNG.
 Bei `Phobos=auto` aktiviert ein `[LaserTrailTypes]`-Abschnitt oder ein
 `LaserTrail*`-ART-Schlüssel den Phobos-Schalter; `Phobos=off` des Spielers
 gewinnt weiterhin. Mit ausgeschaltetem Phobos oder ohne LaserTrail-Daten
-(Retail) bleibt der Presentation-Owner leer. Gegen defekte Daten sind Techno-
-Spuren auf 64 Slots und die Dicke auf `0..=64` begrenzt (üblich: 1–4 Slots,
-Dicke 1–8).
+(Retail) bleibt der Presentation-Owner leer. `LaserTrailN` wird wie bei Phobos
+ohne Slot-Obergrenze gelesen. Bei defekten Daten begrenzt die Anzahl der
+Einträge im ART-Abschnitt den Scan und garantiert dessen Ende; gespeicherte
+Trail-Interner-IDs prüft die Snapshot-Zulassung, und beim Wiederherstellen
+werden Typindizes verworfen, die im aktuellen ART-Register fehlen.
 
 ## Restabweichungen
 
-- Die EBolt-`phase` stammt aus einer Presentation-Sequenz statt aus Phobos'
-  prozessweitem Main-RNG, damit die Presentation die Simulationszufälligkeit
-  nie beeinflusst.
-- Die Spurhistorie wird nicht serialisiert; beim Laden ruft
-  `MatchEffectsPresentation::reset_for_load` `LaserTrails::clear_on_load` auf
-  und baut die Presentation aus der Live-Simulation mit frischen Historien neu
-  auf. Das ist eine bewusste Designabweichung: Spielstände und Sim-Hashes bleiben
-  unabhängig von der Presentation, und das erste Sample nach dem Laden zieht
-  keine Linie über die Ladegrenze. Phobos serialisiert dagegen
-  `LaserTrailClass`-Felder.
-- Die Schutzgrenzen für defekte Daten sind bewusste Robustheitsgrenzen: maximal
-  64 Techno-Slots `LaserTrailN` und `Thickness` auf `0..=64` begrenzt (üblich
-  sind 1–4 Slots und Dicke 1–8), siehe „Schalter und Grenzen“.
+- EBolt-Phasen werden gezogen, wenn die Spursegmente nach dem Frame
+  eingereicht werden, in VERAs Scanreihenfolge Techno, Projektil, VoxelAnim,
+  nicht während der nativen Objekt-Updates. Bereich (`0..=256` inklusive), ein
+  Zug je erzeugtem Bolt und Gleichverteilung entsprechen `EBoltClass::Init`;
+  nur die Zuordnung, welcher Bolt bei mehreren Besitzern im selben Frame
+  welche Phase erhält, kann abweichen, was für Spieler unsichtbar ist.
+- Render-Sicherheit: `Thickness` wird wie bei Phobos unverändert
+  weitergegeben. Negative Breite zeichnet keine Außenlinien; eine extrem große
+  Breite wird durch das Farbverblassen-`break` der Render-Schleife begrenzt,
+  sodass fehlerhafte Werte keinen Frame blockieren.
 - `TunnelRuntime` und `DropPodOnly` haben keine offenen Semantik-Punkte mehr:
   Ersteres ist anhand der nativen Kartenröhren-Evidenz bewusst aus
   `IsInTunnelState` ausgeschlossen; Letzteres löscht die Spuren bei der Landung
