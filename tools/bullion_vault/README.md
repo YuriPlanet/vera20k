@@ -30,7 +30,7 @@ The `[HUD]` section in `mod.ini` enables the panel and local radar for this mod.
 
 Select a Harrier or Black Eagle, or a group of the same type. Choose **AA missile** to intercept aircraft, **Air to ground** for the jet’s usual missile, or **Bomb** to dive towards a ground target, drop one unguided bomb and climb away. The jet releases before it reaches the target. The bomb carries the jet’s forward speed and falls away as the jet pulls up. Use **Force fire** to bomb an empty cell. The highlighted button selects the next load. The label beside the fuel gauge shows what the jet carries now. A docked jet can switch immediately. An airborne one changes weapons when it lands.
 
-With **AA missile** loaded, a Harrier or Black Eagle automatically fires at an enemy aircraft in range while flying to a destination or circling it. It holds fire on the way back to base.
+With **AA missile** loaded, a Harrier or Black Eagle automatically fires at an enemy aircraft within 13½ cells while flying to a destination or circling it. It holds fire on the way back to base.
 
 A move order sends the jet into a banked holding pattern around the destination. As soon as it uses its last missile or bomb, the jet returns to an airfield to rearm and refuel. It also returns at 15% fuel, or sooner if the trip needs a larger reserve. **Return** calls it back manually. If no pad is available, the jet keeps trying while it has fuel. A jet that runs out of fuel in the air crashes.
 

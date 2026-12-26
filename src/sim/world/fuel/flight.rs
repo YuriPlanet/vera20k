@@ -435,7 +435,7 @@ mod tests {
             "[GAAIRC]\nStrength=600\nHelipad=yes\nUnitReload=yes\nNumberOfDocks=4\n",
             "HasStupidGuardMode=no\n",
             "[ORCA]\nStrength=150\nSpeed=14\nAmmo=1\nAirportBound=yes\n",
-            "SpeedType=Winged\nROT=3\n",
+            "SpeedType=Winged\nROT=3\nGuardRange=30\n",
             "Landable=yes\nFighter=yes\nDock=GAAIRC\nPrimary=Ground\n",
             "Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n",
             "[Ground]\nDamage=20\nProjectile=GroundShot\nWarhead=BlimpHE\n",
@@ -632,6 +632,44 @@ mod tests {
             plane.navigation.nav_com(),
             sim.substrate.entities.mission(jet).unwrap().effective()
         );
+    }
+
+    #[test]
+    fn aa_patrol_uses_the_loaded_missile_range_before_ranking_targets() {
+        use crate::sim::combat::TargetKind;
+        use crate::sim::projectile::ProjectileTarget;
+        let (mut sim, rules, _, jet) = flight_fixture();
+        assert_eq!(
+            rules.weapon("VIntercept").unwrap().range_leptons,
+            13 * 256 + 128
+        );
+        arm_jet(&mut sim, &rules, jet, FlightLoad::Air);
+        sim.substrate
+            .entities
+            .get_mut(jet)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(1500));
+        let owner = sim.interner.intern("Americans");
+        sim.session.set_current_house_for_test(Some(owner));
+        let registry = Some(rules.overlay_registry());
+        // The jet starts at (14,12). The first contact is inside its
+        // 30-cell guard range but outside the missile's reach.
+        air_contact(&mut sim, &rules, "Russians", 30, 12);
+        assert_eq!(
+            sim.direct_greatest_threat(&rules, registry, jet, ScanMission::AirGuard),
+            None
+        );
+        let foe = air_contact(&mut sim, &rules, "Russians", 26, 12);
+        assert_eq!(
+            sim.direct_greatest_threat(&rules, registry, jet, ScanMission::AirGuard),
+            Some(TargetKind::Entity(foe))
+        );
+        sim.session.set_binary_frame_for_test(INTERVAL);
+        sim.service_flight(jet, &rules, &mut FrameEffects::default());
+        assert!(sim.projectiles.iter().any(|(_, missile)| {
+            missile.source_id() == jet && missile.target() == ProjectileTarget::Entity(foe)
+        }));
     }
 
     #[test]

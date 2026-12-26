@@ -153,6 +153,7 @@ class ExtendedRelease(unittest.TestCase):
                 self.assertGreater(flight[jet].getint("Fuel.Range"), 0)
                 aa = flight[flight[jet]["Flight.AA"]]
                 self.assertEqual(aa["Projectile"], "AAHeatSeeker")
+                self.assertEqual(aa.getfloat("Range"), 13.5)
                 bomb = flight[flight[jet]["Flight.Bomb"]]
                 self.assertEqual(bomb.getint("Burst"), 1)
                 projectile = flight[bomb["Projectile"]]
