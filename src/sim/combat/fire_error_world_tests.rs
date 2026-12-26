@@ -49,6 +49,29 @@ fn spawn(
         .set_in_limbo_for_test(false);
 }
 
+#[test]
+fn a_retired_target_with_health_has_no_live_firing_coordinates() {
+    let rules = rules();
+    let mut sim = crate::sim::world::Simulation::new();
+    let target = crate::sim::combat::TargetKind::Entity(1);
+    spawn(&mut sim.substrate.entities, 1, "TANK", EntityCategory::Unit, "Americans", (6, 7));
+    sim.interner = test_interner();
+    let coordinates = |entities: &EntityStore| {
+        super::ResolvedTarget::read(
+            Some(target),
+            entities,
+            &sim.terrain_objects,
+            &sim.interner,
+            &rules,
+        )
+        .live_coords(target, None)
+    };
+    assert!(coordinates(&sim.substrate.entities).is_some());
+    assert!(sim.substrate.entities.begin_uninit(1));
+    assert!(sim.substrate.entities.get_with_core(1).unwrap().1.health().is_alive());
+    assert!(coordinates(&sim.substrate.entities).is_none());
+}
+
 /// A flat 16x16 map whose row `y = 10` from `x = 10` to `x = 12` is a bridge
 /// (cell flag `0x100`).
 fn bridge_row_terrain() -> crate::map::resolved_terrain::ResolvedTerrainGrid {

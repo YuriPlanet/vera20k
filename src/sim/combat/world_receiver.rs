@@ -1499,6 +1499,9 @@ fn commit_entity(
             let commit = commit_projectiles(world, run, detonations, rules, overlay_registry);
             death.append(commit.effects);
             under_attack_events.extend(commit.under_attack_events);
+            if !world.substrate.entities.is_object_alive(event.target_id) {
+                break 'receiver;
+            }
         }
         // Wasm module `DamageIncoming` (RFC 0001 appendix 4.5, preview):
         // after the infantry head, Foot's parasite prefix and the Phobos

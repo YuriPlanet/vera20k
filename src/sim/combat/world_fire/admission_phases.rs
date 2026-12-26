@@ -20,7 +20,8 @@ pub(super) fn live_target(
         return Some((resolved()?, snap.type_id));
     };
     if let Some((target, core)) = entities.get_with_core(target_id) {
-        return (core.health().current() > 0).then(|| (target_coords(target), target.type_ref()));
+        return (core.status().is_object_alive() && core.health().is_alive())
+            .then(|| (target_coords(target), target.type_ref()));
     }
     // FireAt6FDDAE..6FDDC0 retains the actual Object pointer;
     // Terrain's +48 is Object5F65A0, owned by the shared resolver.
@@ -45,7 +46,7 @@ pub(super) fn target_coords_and_type(
     let type_ref = match target {
         TargetKind::Entity(id) => {
             entities
-                .get_if_object_alive(id)
+                .get(id)
                 .map(|target| target.type_ref())
                 .or_else(|| {
                     terrain_objects

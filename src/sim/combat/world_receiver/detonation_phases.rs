@@ -204,7 +204,7 @@ pub(super) fn occupant_hit(
         return None;
     };
     let building = entities
-        .get(building_id)
+        .get_if_object_alive(building_id)
         .filter(|building| building.category() == EntityCategory::Structure)?;
     let ext = interner
         .object_type(building.type_ref(), rules)?
@@ -224,6 +224,9 @@ pub(super) fn occupant_hit(
     }
     let pick = rng.next_range_i32_inclusive(0, occupants.len() as i32 - 1) as usize;
     let victim = *occupants.get(pick)?;
+    if !entities.is_object_alive(victim) {
+        return None;
+    }
     let fatal_rate = f64::from_bits(ext.uc_fatal_rate.bits());
     let damage = if fatal_rate > 0.0 && rng.random_double() < fatal_rate {
         if let Some(building) = entities.get_mut_if_object_alive(building_id) {
