@@ -613,6 +613,8 @@ pub struct Session {
     worker: Option<super::offline_async::player_worker::PlayerWorker>,
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     retiring: Option<super::offline_async::player_worker::Retiring>,
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    stopping_network: bool,
 }
 
 impl Session {
@@ -637,7 +639,54 @@ impl Session {
         #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         { let _ = (sim, bytes, allowed); Err("Copilot requires a desktop runtime".into()) }
     }
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    pub fn start_network(&mut self,sim:&Simulation,live:&mut vera20k_net::net::live_commands::LiveCommandSession,
+        bytes:&[u8])->Result<(),String> {
+        if self.active() { return Err("Copilot already active".into()); }
+        if self.retiring.as_ref().is_some_and(|r| !r.finished()) {
+            return Err("Previous Copilot still retiring".into());
+        }
+        self.retiring=None;
+        self.stopping_network=false;
+        self.worker=Some(super::offline_async::player_worker::PlayerWorker::start_network(sim,live,bytes,Default::default())?);
+        log::info!(target:"copilot","LAN enabled: certified Move only");
+        Ok(())
+    }
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    pub fn request_network_stop(&mut self,live:&mut vera20k_net::net::live_commands::LiveCommandSession)->Result<bool,String> {
+        self.stopping_network=true;
+        let Some(worker)=self.worker.as_mut() else { return Ok(true); };
+        match worker.revoke_network(live) {
+            Ok(false)=>Ok(false),
+            Ok(true)=>{ self.stop(); Ok(true) }
+            Err(error)=>{
+                // The transport has lost authority or is terminally invalid.
+                // An armed record cannot silently become an ordinary event.
+                live.retire_automation_authority();
+                self.stop();
+                Err(error)
+            }
+        }
+    }
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    pub fn before_network_frame(&mut self,sim:&mut Simulation,rules:&RuleSet,selected:BTreeSet<u64>,
+        manual_busy:bool,live:&mut vera20k_net::net::live_commands::LiveCommandSession) {
+        if self.stopping_network {
+            if let Err(error)=self.request_network_stop(live) {
+                log::warn!(target:"copilot","LAN retirement: {error}");
+            }
+        } else if let Some(worker)=self.worker.as_mut() {
+            if let Err(error)=worker.before_network_frame(sim,rules,selected,manual_busy,live) {
+                log::warn!(target:"copilot","LAN worker stopped: {error}");
+                if let Err(error)=self.request_network_stop(live) {
+                    log::warn!(target:"copilot","LAN retirement: {error}");
+                }
+            }
+        }
+    }
     pub fn stop(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        { self.stopping_network=false; }
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         if let Some(worker) = self.worker.take() {
             log::info!(target: "copilot", "disabled: {:?}", worker.diagnostics());

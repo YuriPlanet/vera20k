@@ -465,6 +465,12 @@ impl OutcomeWaitBoundary for FrameClientBoundary<'_> {
 }
 
 impl NetworkCommandBoundary for FrameClientBoundary<'_> {
+    fn observe_native_command(&mut self, frame:u32, record:&crate::sim::command::CommandRecord, applied:bool) {
+        if let Some(live)=self.live_network.as_deref_mut() {
+            live.observe_automation_native(frame,record,applied);
+        }
+    }
+
     fn exchange_commands(
         &mut self,
         context: crate::sim::world::NetworkQueueContext,

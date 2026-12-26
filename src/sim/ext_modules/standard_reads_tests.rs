@@ -2219,6 +2219,9 @@ mod offline_async_tests {
     // acknowledges only the expected terminal receipt. It never uses the
     // synchronous order API or the native diagnostic receipt journal.
     pub(super) fn mover(actor: u64, seat: usize, target: i64, terminal_code: i64) -> Vec<u8> {
+        mover_count(actor,seat,target,terminal_code,1)
+    }
+    pub(super) fn mover_count(actor:u64,seat:usize,target:i64,terminal_code:i64,count:u32)->Vec<u8> {
         let expected_seat = house_ref(seat);
         wat::parse_str(format!(r#"(module
           (import "vera:sim@1.0" "frame" (func $frame (result i32)))
@@ -2229,7 +2232,7 @@ mod offline_async_tests {
           (global $ticket (mut i64) (i64.const 0))
           (global $done (mut i32) (i32.const 0))
           (func (export "on_frame")
-            (if (global.get $done) (then (return)))
+            (if (i32.ge_u (global.get $done) (i32.const {count})) (then (return)))
             (if (call $snap (i32.const 1024) (i32.const 64000) (i32.const 0)) (then unreachable))
             (if (i32.ne (i32.load (i32.const 1024)) (i32.const 1)) (then unreachable))
             (if (i32.ne (i32.load (i32.const 1028)) (call $frame)) (then unreachable))
@@ -2252,7 +2255,8 @@ mod offline_async_tests {
                     (if (call $receipt (global.get $ticket) (i32.const 1) (i32.const 24)) (then unreachable))
                     (if (i64.eq (i64.load (i32.const 24)) (i64.const {terminal_code}))
                       (then
-                        (global.set $done (i32.const 1))))))))))"#)).unwrap()
+                        (global.set $done (i32.add (global.get $done) (i32.const 1)))
+                        (global.set $ticket (i64.const 0))))))))))"#)).unwrap()
     }
     fn wait_until(mut predicate: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -3270,6 +3274,9 @@ mod player_proxy_tests {
             }
         }
         impl NetworkCommandBoundary for &Boundary {
+            fn observe_native_command(&mut self,frame:u32,record:&CommandRecord,applied:bool) {
+                self.live.borrow_mut().observe_automation_native(frame,record,applied);
+            }
             fn exchange_commands(&mut self,context:NetworkQueueContext,queues:&mut NetworkCommandQueues<'_>)
                 ->Result<Option<NetworkQueuePass>,NetworkCommandError> {
                 let ahead=queues.max_ahead_frames().unwrap_or(10);
@@ -3288,7 +3295,6 @@ mod player_proxy_tests {
         fn frame(scene:&mut Arena,b:&Boundary)->SimFrameOutput {
             let stamp=scene.sim.session().binary_frame();
             let mut observe=|sim:&Simulation,record:&CommandRecord,applied:bool| {
-                b.live.borrow_mut().observe_automation_native(sim.session().binary_frame(),record,applied);
                 b.applied.borrow_mut().push((sim.session().binary_frame(),record.clone(),applied));
             };
             let mut net=b;
@@ -3330,11 +3336,15 @@ mod player_proxy_tests {
         }
 
         #[test]
-        fn network_guest_chain_real_lan_move_and_revoke() {
+        fn network_guest_chain_real_lan_move_and_revoke() { drive_guest_chain(1); }
+        #[test]
+        fn network_guest_chain_multiple_moves_and_revoke() { drive_guest_chain(2); }
+
+        fn drive_guest_chain(count:u32) {
             let mut scenes=[scene(0),scene(1)];
             let actor=scenes[1].hidden_enemy;
             assert_eq!(actor,scenes[0].hidden_enemy);
-            let bytes=super::super::offline_async_tests::mover(actor,1,cell_ref(12,10),4);
+            let bytes=super::super::offline_async_tests::mover_count(actor,1,cell_ref(12,10),4,count);
             let policy=AutomationPolicy {
                 room_nonce:[71;16],room_revision:1,authority_row:1,sender:1,
                 guest_sha256:crate::util::sha256::sha256_bytes(&bytes),
@@ -3376,7 +3386,7 @@ mod player_proxy_tests {
                 samples+=u32::from(pair_frame(&mut scenes,&boundaries,f));
                 assert_eq!(xy(&scenes[0]),xy(&scenes[1]),"LAN physical position at {f}");
                 last_frame=f;
-                if worker.diagnostics().acknowledged==1 && xy(&scenes[1])[0]>initial[0] {
+                if worker.diagnostics().acknowledged==u64::from(count) && xy(&scenes[1])[0]>initial[0] {
                     finished=true;break;
                 }
                 std::thread::sleep(Duration::from_millis(2));
@@ -3384,12 +3394,16 @@ mod player_proxy_tests {
             assert!(finished,"LAN guest did not settle and move: {:?}",worker.diagnostics());
             assert!(samples>0,"must compare real multiplayer checksum samples");
             let d=worker.diagnostics();
-            assert_eq!((d.submitted,d.admitted,d.applied,d.acknowledged,d.indeterminate),(1,1,1,1,0));
+            let expected=u64::from(count);
+            assert_eq!((d.submitted,d.admitted,d.applied,d.acknowledged,d.indeterminate),(expected,expected,expected,expected,0));
             let receipts0=boundaries[0].receipts.borrow();
             let receipts1=boundaries[1].receipts.borrow();
             assert_eq!(&*receipts0,&*receipts1,"both replicas have same tagged receipt");
-            assert_eq!(receipts0.len(),1);
-            assert_eq!(receipts0[0].result,Execution::Applied);
+            assert_eq!(receipts0.len(),count as usize);
+            assert!(receipts0.iter().all(|r|r.result==Execution::Applied));
+            assert!(receipts0.windows(2).all(|pair|pair[0].frame<pair[1].frame
+                && pair[0].source_ordinal<pair[1].source_ordinal
+                && pair[0].ticket.sequence+1==pair[1].ticket.sequence));
             assert!(receipts0[0].frame>admitted_at.expect("actual OutList admission frame"));
             // Actual native receiver records, not mock ledger callbacks.
             for b in &boundaries {
@@ -3397,11 +3411,13 @@ mod player_proxy_tests {
                 let moves=moves.iter().filter(|(_,r,_)|crate::sim::command::MegaMissionRecord::decode(r)
                     .is_some_and(|m| m.source_id==actor as i32 &&
                         matches!(m.order,crate::sim::command::MegaMissionOrder::Move { .. }))).collect::<Vec<_>>();
-                assert_eq!(moves.len(),1);
-                assert!(moves[0].2);
-                assert_eq!(moves[0].0,receipts0[0].frame);
+                assert_eq!(moves.len(),count as usize);
+                for (actual,receipt) in moves.iter().zip(receipts0.iter()) {
+                    assert!(actual.2);
+                    assert_eq!(actual.0,receipt.frame);
+                }
             }
-            eprintln!("I3-B actual LAN Guest: {d:?}; admitted_at={admitted_at:?}; retimed receipt={:?}; samples={samples}; physical {initial:?} -> {:?}",receipts0[0],xy(&scenes[1]));
+            eprintln!("I3-B actual LAN Guest: {d:?}; admitted_at={admitted_at:?}; retimed receipts={:?}; samples={samples}; physical {initial:?} -> {:?}",&*receipts0,xy(&scenes[1]));
             drop(receipts0);drop(receipts1);
             assert!(worker.revoke_network(&mut boundaries[1].live.borrow_mut()).unwrap());
             let scene=&mut scenes[1];

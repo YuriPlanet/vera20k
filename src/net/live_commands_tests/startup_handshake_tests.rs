@@ -1149,6 +1149,8 @@ mod tagged_lan {
         stream.cancel_unqueued(ticket).unwrap();
         assert!(!stream.armed());
         assert_eq!(stream.arm(&lease,&record).unwrap(),ticket);
+        assert_eq!(stream.revoke_wire(&lease),Err(AutomationError::Capacity));
+        assert!(lease.valid(),"a deferred revoke must retain armed authority until send");
         owner.revoke();
         assert_eq!(stream.validate_head(Some(&record)),Err(AutomationError::Revoked));
         assert!(stream.armed(),"revoked head remains tagged until terminal failure");

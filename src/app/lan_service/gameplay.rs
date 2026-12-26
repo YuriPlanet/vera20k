@@ -221,7 +221,10 @@ pub fn install_gameplay(
             .configure_sequenced_clock(clock.tick_hz);
     }
     let publisher = sim.network_timing_host_house();
-    let agreement = crate::net::live_commands::StartupAgreement::new(
+    let automation_policy=if session_mode==SessionMode::Lan {
+        lan_service.as_mut().ok_or_else(super::closed_visit)?.take_automation_policy(session,&full_houses)?
+    } else { None };
+    let mut agreement = crate::net::live_commands::StartupAgreement::new(
         full_houses,
         active_rows,
         seed,
@@ -238,6 +241,11 @@ pub fn install_gameplay(
         &multiplayer.version,
         &multiplayer.rules_digest,
     )?;
+    if let Some(policy)=automation_policy {
+        agreement=agreement.with_automation(policy)?;
+        log::info!(target:"copilot","local explicit LAN consent consumed: revision={} row={} sender={} Move only",
+            policy.room_revision,policy.authority_row,policy.sender);
+    }
     // The lobby keeps a report of at most 64 start parts (`start_hash` in
     // docs/en/lobby-protocol.md) and drops a longer one whole.
     const _: () = {

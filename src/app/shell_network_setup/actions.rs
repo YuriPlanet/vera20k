@@ -567,6 +567,20 @@ pub fn apply_action(
             Ok(())
         }
         SetupAction::Chat(text) => {
+            let typed=String::from_utf16_lossy(&text);
+            if typed.split_whitespace().next()==Some("/ai") {
+                let reply=if protocol.as_ref().is_some_and(|p|!p.locked && !p.external)
+                    && session_mode==SessionMode::Lan {
+                    match lan_service.as_mut() {
+                        Some(service)=>service.automation_command(session,&typed),
+                        None=>Err(anyhow::anyhow!("No LAN service")),
+                    }
+                } else { Err(anyhow::anyhow!("LAN automation review is unavailable now")) };
+                let (notice,broadcast)=reply.unwrap_or_else(|e|(format!("LAN Copilot: {e}"),false));
+                super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,&notice);
+                if broadcast { queue(protocol,NetworkSetupRequest::Chat(text)); }
+                return SetupActionOutcome::None;
+            }
             // Original BC/BD chat is admitted even during its GO input lock.
             let name = session.local_player_name().unwrap_or_default().to_owned();
             let display = format!("[{name}] {}", String::from_utf16_lossy(&text));

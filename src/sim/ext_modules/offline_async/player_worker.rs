@@ -156,7 +156,11 @@ impl PlayerWorker {
     pub fn revoke_network(&mut self,live:&mut LiveCommandSession)->Result<bool,String> {
         self.network_stopping=true;
         let lease=self.lease.as_ref().ok_or("no LAN lease")?;
-        live.send_automation_revoke(lease).map_err(|e|format!("LAN revoke: {e:?}"))
+        match live.send_automation_revoke(lease) {
+            Ok(done)=>Ok(done),
+            Err(vera20k_net::net::live_commands::automation::AutomationError::Capacity)=>Ok(false),
+            Err(e)=>Err(format!("LAN revoke: {e:?}")),
+        }
     }
 
     fn before_inner(&mut self,sim:&mut Simulation,rules:&RuleSet,selected:BTreeSet<u64>,

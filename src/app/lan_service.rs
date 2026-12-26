@@ -178,6 +178,7 @@ pub struct LanService {
     build_version: String,
     setup_generation: u64,
     setup_scope: Option<SessionScope>,
+    automation_consent: automation::Consent,
     setup_agreement: Option<MultiplayerAgreement>,
     received_options: Option<options::ReceivedOptions>,
     join_nonce: Option<[u8; 16]>,
@@ -285,6 +286,7 @@ impl LanService {
             preadmitted: false,
             setup_generation: 0,
             setup_scope: None,
+            automation_consent: Default::default(),
             setup_agreement: None,
             received_options: None,
             join_nonce: None,
@@ -1265,6 +1267,7 @@ impl LanService {
         self.online_timing = None;
         self.online_restore = false;
         self.setup_scope = None;
+        self.automation_consent = Default::default();
         self.setup_agreement = None;
         self.received_options = None;
         self.join_nonce = None;
@@ -1362,6 +1365,7 @@ impl LanService {
     }
 
     pub fn begin_join_attempt(&mut self, peer: SocketAddrV4, nonce: [u8; 16]) {
+        self.automation_consent=Default::default();
         self.pending_host = Some(peer);
         self.join_nonce = Some(nonce);
         self.admission_nonce = None;
@@ -1650,6 +1654,7 @@ pub fn advance_campaign_transport(
     Ok(())
 }
 
+mod automation;
 pub mod cooperative;
 mod gameplay;
 pub mod loading;

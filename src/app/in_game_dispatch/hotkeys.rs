@@ -1241,9 +1241,10 @@ pub(crate) fn dispatch_retail_hotkey(
         HotkeyCommand::Copilot => {
             let active = match_state.sim_runtime.copilot_active();
             let result = if !active && (match_state.match_diagnostics.is_replay_playback()
-                || match_state.live_network.is_some() || match_state.is_watching()
-                || match_state.is_input_locked()) {
+                || match_state.is_watching() || match_state.is_input_locked()) {
                 Err("Copilot is unavailable in this match state".to_owned())
+            } else if let Some(live)=match_state.live_network.as_mut() {
+                match_state.sim_runtime.toggle_network_copilot(live,|| Box::new(WasmCopilot::default()))
             } else {
                 match_state.sim_runtime.toggle_copilot(|| Box::new(WasmCopilot::default()))
             };
@@ -1994,6 +1995,39 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
         }
         #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         { let _ = sim; Err("Copilot requires a desktop runtime".into()) }
+    }
+    fn start_network(&mut self,sim:&crate::sim::world::Simulation,
+        live:&mut crate::net::live_commands::LiveCommandSession)->Result<String,String> {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        {
+            use std::io::Read;
+            // LAN policy v1 delegates ordinary Move only. Offline domain
+            // configuration cannot expand the agreed network policy.
+            let path=std::env::var_os("VERA20K_COPILOT_WASM").ok_or("Set VERA20K_COPILOT_WASM to the certified Guest")?;
+            let limit=crate::map::ext_module_pack::MAX_MODULE_BYTES;
+            let file=std::fs::File::open(path).map_err(|e|format!("Copilot guest: {e}"))?;
+            if !file.metadata().map_err(|e|e.to_string())?.is_file() { return Err("Copilot guest must be a regular file".into()); }
+            let mut bytes=Vec::new();
+            file.take(limit as u64+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+            if bytes.len()>limit { return Err("Copilot guest exceeds module size limit".into()); }
+            self.0.start_network(sim,live,&bytes)?;
+            Ok("Copilot ON — certified LAN Move only; toggle to retire for this match".into())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        { let _=(sim,live); Err("Copilot requires a desktop runtime".into()) }
+    }
+    fn request_network_stop(&mut self,live:&mut crate::net::live_commands::LiveCommandSession)->Result<bool,String> {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        { self.0.request_network_stop(live) }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        { let _=live; self.0.stop(); Ok(true) }
+    }
+    fn before_network_frame(&mut self,sim:&mut crate::sim::world::Simulation,rules:&crate::rules::ruleset::RuleSet,
+        selected:std::collections::BTreeSet<u64>,manual_busy:bool,live:&mut crate::net::live_commands::LiveCommandSession) {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        self.0.before_network_frame(sim,rules,selected,manual_busy,live);
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        let _=(sim,rules,selected,manual_busy,live);
     }
     fn stop(&mut self) { self.0.stop(); }
     fn before_frame(&mut self, sim: &mut crate::sim::world::Simulation, rules: &crate::rules::ruleset::RuleSet,

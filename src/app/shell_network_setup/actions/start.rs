@@ -53,6 +53,23 @@ pub(super) fn request_start(
     if super::super::start_phase(protocol.as_ref()).in_progress() {
         return Ok(());
     }
+    if !is_wol && lan_service.as_ref().is_some_and(|service|service.automation_prepared()) {
+        anyhow::ensure!(crate::app::shell_wol::host_start_rules_ready(wol.as_ref(),session,process_assets),
+            "Room rules are no longer ready");
+        let service=lan_service.as_ref().expect("checked");
+        service.confirm_automation_review(session)?;
+        anyhow::ensure!(protocol.as_ref().is_some_and(|p| !p.requests.iter().any(|request|
+            matches!(request,NetworkSetupRequest::PublishOptions | NetworkSetupRequest::PublishRoster))),
+            "Final LAN settings publication still queued");
+        let launch=session.network_setup().ok_or_else(||anyhow::anyhow!("No reviewed launch"))?;
+        anyhow::ensure!((0..launch.humans.len()).all(|index| index==launch.local_player_index
+            || session.network_map_status(index).unwrap_or(0)!=0),"A peer lost its verified map");
+        let seed=session.network_start_seed().ok_or_else(||anyhow::anyhow!("No reviewed seed"))?;
+        let max_ahead=session.network_max_ahead_frames().ok_or_else(||anyhow::anyhow!("No reviewed timing"))?;
+        queue_lan_go(protocol.as_mut().expect("setup"),launch,seed,max_ahead);
+        shell_art.clear_map_preview();
+        return Ok(());
+    }
     if !crate::app::shell_wol::host_start_rules_ready(wol.as_ref(), session, process_assets) {
         return Ok(());
     }
@@ -424,6 +441,13 @@ pub(super) fn request_start(
     // 5C1CB0 flag for its later 5C2680 save step: not ported.
     let launch = session.network_setup().expect("resolved setup");
     multiplayer_shell_runtime.complete_network_mode_assignments(launch)?;
+    if !is_wol && lan_service.as_ref().is_some_and(|service|service.automation_offered()) {
+        lan_service.as_mut().expect("checked").prepare_automation_review(session)?;
+        let notice="LAN Copilot: final options; all type /ai yes ROW SHA256 (Move only). Host Start again.";
+        super::super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,notice);
+        queue(protocol,NetworkSetupRequest::Chat(notice.encode_utf16().collect()));
+        return Ok(());
+    }
     let users: Vec<String> = launch
         .humans
         .iter()
