@@ -30,7 +30,7 @@ pub(super) fn cover(
                 })
         })
         .count();
-    let mut reserve = (line * 2).div_ceil(3);
+    let mut reserve = line * 2 / 3;
     for gun in group
         .iter()
         .copied()
