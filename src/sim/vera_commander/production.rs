@@ -1372,13 +1372,14 @@ pub(crate) fn plan_with_roster(
         && plan.lead[kind_slot(UnitChoiceKind::Infantry)] == 0
         && view.own.iter().any(|u| u.kind.building() && sim.interner().object_type(u.type_id,rules).is_some_and(|b| b.overpowerable))
         && let Some(trooper) = profiles.production_candidates(UnitChoiceKind::Infantry).iter()
+            .filter(|&&(_,_,idx)|profiles.profile_at(idx).kind==Kind::Infantry)
             .filter_map(|&(_,id,_)|sim.interner().object_type(id,rules))
             .filter(|ty| super::army::charger(rules,ty) && can_build_obj(ty))
             .min_by_key(|ty| (cost_of(sim.interner(), sim.houses(), owner, ty, rules), &ty.id))
         && money >= situation.building_reserve.saturating_add(cost_of(sim.interner(), sim.houses(), owner, trooper, rules))
         && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, &trooper.id)
     {
-        let owned = || view.own.iter().filter_map(|u|sim.interner().object_type(u.type_id,rules));
+        let owned = || view.own.iter().filter(|u|u.kind==Kind::Infantry || u.kind.building()).filter_map(|u|sim.interner().object_type(u.type_id,rules));
         if owned().filter(|ty| super::army::charger(rules,ty)).count() < 2 * owned().filter(|b| b.overpowerable).count() {
             plan.infantry.retain(|&id| id != index);
             plan.infantry.insert(0, index);
