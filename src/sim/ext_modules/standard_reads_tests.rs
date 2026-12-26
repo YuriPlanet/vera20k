@@ -5100,7 +5100,11 @@ fn match_cheat_b2b2_fixture(
     // 3x3 geometry; retain the other fixtures' original ART.
     let repair_scene=category==C::Vehicle && computer;
     if repair_scene {
-        ini.merge(&IniFile::from_str("[B2BDEPOT]\nHasStupidGuardMode=false\n[B2BLAND]\nExitCoord=512,256,0\n"));
+        // Stock GADEPT and NADEPT use NumberImpassableRows=1 (see
+        // building_repair.depot_waiters.json). The reader default -1
+        // keeps the building occupant as a blocker even for UnitRepair.
+        // Restore the native blocked first strip and open service strip.
+        ini.merge(&IniFile::from_str("[B2BDEPOT]\nHasStupidGuardMode=false\nNumberImpassableRows=1\n[B2BLAND]\nExitCoord=512,256,0\n"));
         // Use the stock GAWEAP bay/Drive track geometry for this test
         // that needs products to actually leave their factories before
         // visiting a different structure. Other category tests need
@@ -5131,6 +5135,8 @@ fn match_cheat_b2b2_fixture(
         assert!(depot.unit_repair && !depot.has_stupid_guard_mode,
             "stock repair depot must execute its Guard service scan");
         assert_eq!(depot.foundation,"3x3");
+        assert_eq!(depot.number_impassable_rows,1,"stock depot service strip");
+        eprintln!("R26-B2b2-C5 depot entry rules: NumberImpassableRows={}",depot.number_impassable_rows);
         let factory=rules.object("B2BLAND").expect("resolved land factory");
         assert_eq!(factory.foundation,"5x3");
         assert_eq!(factory.exit_coord,Some((512,256,0)));
@@ -5415,6 +5421,7 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
     use crate::sim::{production::{self,ProductionCategory as C},world::FrameEffects};
     use crate::sim::combat::{EntityDamageEvent,ReceiverCallFlags,TargetKind};
     use crate::sim::mission::MissionType;
+    use crate::sim::movement::infantry_entry::{InfantryEntryArgs,EntryQueryMode};
     let (_,rules,mut sim,factories)=match_cheat_b2b2_fixture(C::Vehicle,P::CLONE_LAND,false,2,true,1,false);
     let owner=sim.houses().order()[1];
     let depot=sim.spawn_object("B2BDEPOT","Computer1",14,17,0,&rules).expect("stock repair depot");
@@ -5492,7 +5499,19 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
             crate::sim::movement::motion_query::is_moving(e),e.seldom.radio_contacts.is_empty(),
             e.seldom.tether.partner(),e.navigation.nav_com());
     }
+    // Read the same native Can_Enter_Cell receiver used by path search.
+    // Both probes refer to real in-bounds cells, not a supplied oracle
+    // answer, and do not assign a destination or modify occupancy.
+    let pad_cell=((pad.x/256) as i16,(pad.y/256) as i16);
+    let depot_nw={
+        let e=sim.entities().get(depot).expect("live depot");
+        (e.position.rx() as i16,e.position.ry() as i16)
+    };
     for id in [copy,original] {
+        let entry=sim.entry_reads(&rules);
+        let blocked=entry.mover_can_enter(id,depot_nw,InfantryEntryArgs::REPAIR,EntryQueryMode::CheckLocomotor);
+        let pad_result=entry.mover_can_enter(id,pad_cell,InfantryEntryArgs::REPAIR,EntryQueryMode::CheckLocomotor);
+        eprintln!("R26-B2b2-C5 depot entry: product={id} stage=before_order nw={depot_nw:?} result={blocked:?} pad={pad_cell:?} result={pad_result:?}");
         // The native depot sale's useless latch is the declared scene
         // input. This is not a claim that a tank naturally becomes a
         // useless harvester. Real damage, Repair order, contact, service,
@@ -5536,6 +5555,9 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
             // ArchiveTarget and pending-entry are read-only witnesses:
             // a nearby holding cell is not proof of a completed dock.
             if previous!=Some(state) || step%200==0 {
+                let entry=sim.entry_reads(&rules);
+                let pad_result=entry.mover_can_enter(id,pad_cell,InfantryEntryArgs::REPAIR,EntryQueryMode::CheckLocomotor);
+                eprintln!("R26-B2b2-C5 depot entry: product={id} step={step} pad={pad_cell:?} result={pad_result:?}");
                 eprintln!("R26-B2b2-C2 repair trace: product={id} step={step} state={state:?} xyz=({},{},{}) pad_distance={distance} nav={:?} archive={:?} pending={:?} linked={} reciprocal={}",
                     p.x,p.y,p.z,e.navigation.nav_com(),e.archive_target(),e.pending_entry(),e.has_live_contact_with(depot),
                     sim.entities().get(depot).unwrap().has_live_contact_with(id));
