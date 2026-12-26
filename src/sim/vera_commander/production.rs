@@ -702,7 +702,7 @@ pub(crate) fn plan_with_roster(
             drones += 1;
         }
     }
-    let besieger = tuning.next_gen.then(||view.contacts().find(|e|
+    let besieger = (tuning.next_gen && !tuning.turtle).then(||view.contacts().find(|e|
         super::army::counterbattery::threatens(e,view,profiles) && e.kind==Kind::Naval))
         .flatten().and_then(|e|profiles.get(e.type_id));
     let needs_cover = tuning.next_gen
@@ -1382,6 +1382,7 @@ pub(crate) fn plan_with_roster(
         }
     }
     if besieger.is_some()
+        && !situation.save_for_mcv
         && !situation.wants_mcv
         && !situation.income_inactive
         && factories.naval_yards > 0

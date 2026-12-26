@@ -65,7 +65,6 @@ mod escorts;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
-pub(super) mod oil_post;
 mod recovery;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
@@ -1376,9 +1375,6 @@ pub(crate) fn think_keeping(
     state
         .unreachable
         .retain(|id| memory.objects.contains_key(id));
-    if tuning.next_gen {
-        oil_post::defend(sim, view, profiles, state, orders);
-    }
     let resting = if tuning.next_gen {
         recovery::pull_back(sim, rules, view, profiles, state, orders)
     } else {
@@ -1476,7 +1472,7 @@ pub(crate) fn think_keeping(
             profiles
                 .get(object.type_id)
                 .is_some_and(|p| !p.is_wall && (!p.is_insignificant
-                    || tuning.next_gen && p.forward_post))
+                    || tuning.next_gen && sim.interner().resolve(object.type_id).eq_ignore_ascii_case("CAOUTP")))
         })
         .map(|(&id, object)| (id, object.cell, object.type_id))
         .collect();
@@ -1728,7 +1724,6 @@ pub(crate) fn think_keeping(
     let producers: Vec<u64> = view
         .own
         .iter()
-        .filter(|b| !tuning.next_gen || !oil_post::local(sim, view, profiles, b))
         .filter(|object| {
             profiles.get(object.type_id).is_some_and(|p| {
                 matches!(
@@ -2629,7 +2624,7 @@ pub(crate) fn think_keeping(
         log,
     );
     if tuning.next_gen {
-        bridges::protect_recapture(profiles, view, state, orders);
+        bridges::protect_recapture(sim, view, state, orders);
     }
     let team_report = (tuning.team_command && team_brief.is_some()).then(|| {
         let mut distress_value = 0i64;
