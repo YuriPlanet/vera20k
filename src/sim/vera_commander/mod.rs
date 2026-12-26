@@ -1507,6 +1507,11 @@ fn think_with_cache(
                 })
         })
     };
+    // Finish reading the trip before other orders update the army.
+    let arriving = per_field && tuning.next_gen && tuning.expand_bases && has_yard
+        && (REFINERIES_FIRST..FIELD_REFINERIES_MOST).contains(&refineries)
+        && wanted_refinery.is_some()
+        && army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army);
     let field_target = || {
         if refineries < REFINERIES_FIRST {
             REFINERIES_FIRST
@@ -1514,9 +1519,6 @@ fn think_with_cache(
             refineries
         } else {
             let open = best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE);
-            let arriving = !open && tuning.next_gen && tuning.expand_bases && has_yard
-                && wanted_refinery.is_some() && !slave_miner_economy
-                && army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army);
             refineries + u32::from(open || arriving)
         }
     };
