@@ -1,5 +1,13 @@
 use super::*;
 
+/// Prefer removing a unit or building this trip. Miners and refineries
+/// still compete on value when there is no such target.
+pub(super) fn priority(profile: &Profile, damage: i64, hp: i64, score: i64) -> (bool, i64) {
+    let economy =
+        profile.kind == Kind::Harvester || profile.refinery || profile.deploys_into_refinery;
+    (score > 0 && damage >= hp && !economy, score)
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -88,13 +96,13 @@ pub(super) fn strike_air(
         .max()
         .unwrap_or(0)
         + SPLASH_MARGIN;
-    let mut best: Option<(i64, &Seen)> = None;
+    let mut best: Option<((bool, i64), &Seen)> = None;
     for object in &view.seen {
         let id = object.id;
         let Some(profile) = profiles.get(object.type_id) else {
             continue;
         };
-        if matches!(profile.kind, Kind::Other) {
+        if matches!(profile.kind, Kind::Other) || object.invulnerable {
             continue;
         }
         if tuning.air_lessons && strike_spared(view, object.cell, splash, &marks) {
@@ -122,7 +130,6 @@ pub(super) fn strike_air(
         }
         let raider = intruders.iter().any(|enemy| enemy.id == id);
         let worth = match profile.kind {
-            Kind::Harvester => i64::from(profile.cost) * 3,
             Kind::Defense | Kind::Building => building_worth(profiles, object.type_id) / 2,
             _ => i64::from(profile.cost),
         } * if raider { 4 } else { 1 };
@@ -149,6 +156,7 @@ pub(super) fn strike_air(
         {
             score = score * 3 / 2;
         }
+        let score = priority(profile, sortie, hp, score);
         if best.is_none_or(|(s, other)| score > s || score == s && id < other.id) {
             best = Some((score, object));
         }

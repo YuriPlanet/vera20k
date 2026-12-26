@@ -430,10 +430,13 @@ In a LAN game, turns between command frames run at the next one.
   an engineer that would not get through alive waits, and the army counts
   the defenses on its way in its odds (`Routes=`). VERA AI (`AirRoutes=yes`
   in `vera_ai_adaptive.ini`; the historical commanders keep it off) also
-  leads its Harriers and Black Eagles this way. They strike the target whose
-  bombs are counted to break more than the anti-aircraft fire it knows of is
-  counted to take from them on the way out, over the target and home, and
-  fly out and home by turns around that fire. The commander keeps no record
+  leads its Harriers and Black Eagles this way. On direct and routed
+  strikes they prefer targets they expect to destroy in one sortie.
+  Miners and refineries compete on value if no other target qualifies
+  for that preference. With routing, they fly around known anti-aircraft
+  fire and strike only if the expected damage outweighs the aircraft
+  they expect to lose on the way out, over the target and home.
+  The commander keeps no record
   of a flight: each think it works out where each aircraft in the air goes
   from the strike's target, the aircraft's ammunition, mission and last
   order, and its airfield, so a loaded game flies on as the saved one would.

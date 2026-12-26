@@ -10,9 +10,25 @@ const RULES: &str = "\
 0=JET
 [VehicleTypes]
 0=TANK
+1=MINER
+[InfantryTypes]
+0=GI
 [BuildingTypes]
 0=FLAK
 1=POWR
+2=REF
+[REF]
+Refinery=yes
+Strength=1000
+Cost=3000
+[MINER]
+Harvester=yes
+Strength=1000
+Cost=1500
+[GI]
+Primary=Maverick
+Strength=100
+Cost=200
 [Warheads]
 0=AP
 1=FlakWH
@@ -415,13 +431,14 @@ fn a_strike_on_a_unit_goes_straight_and_counts_the_flak_on_the_line() {
 fn a_strike_weighs_the_way_out_twice_and_the_fire_over_the_target_once() {
     // Half its health lost on the way out: half the strike gets there, and
     // the way home costs as much again; over the target another tenth.
-    let (gain, loss) = weigh(1000, 300, 300, 2400, 500, 100);
+    let (gain, loss, damage) = weigh(1000, 300, 300, 2400, 500, 100);
     assert_eq!(gain, broken(1000, 150, 300));
     assert_eq!(loss, 2400 * 1000 / 1000);
-    let (_, loss) = weigh(1000, 300, 300, 2400, 200, 100);
+    assert_eq!(damage, 150);
+    let (_, loss, _) = weigh(1000, 300, 300, 2400, 200, 100);
     assert_eq!(loss, 2400 * 500 / 1000);
     // No fire anywhere: the whole strike gets there and nothing is lost.
-    assert_eq!(weigh(1000, 300, 300, 2400, 0, 0), (1500, 0));
+    assert_eq!(weigh(1000, 300, 300, 2400, 0, 0), (1500, 0, 300));
 }
 
 /// A jet in the air at (66, 66) with its ammunition whole.
@@ -669,4 +686,38 @@ fn routed_strike_losses_on_waypoint_legs_are_tracked_by_air_lessons() {
     );
     landed.strike(&both, &mut landed_state);
     assert!(landed_state.orders.get(&1).is_none());
+}
+
+#[test]
+fn strikes_prefer_a_kill_even_when_miners_would_fill_the_route_shortlist() {
+    for air_routes in [false, true] {
+        let tuning = BrainTuning {
+            air_routes,
+            ..Default::default()
+        };
+        for name in ["TANK", "GI", "POWR"] {
+            let mut a = arena(&[(1, (40, 40))]);
+            for i in 0..PLAN_TARGETS {
+                a.sees(10 + i as u64, "MINER", (44, 44 + i as u16));
+            }
+            a.sees(30, "REF", (45, 45));
+            a.sees(31, name, (65, 65));
+            let target = a.view.seen.last_mut().unwrap();
+            target.hp = target.hp.min(300);
+            let mut state = ArmyState::default();
+            a.strike(&tuning, &mut state);
+            assert_eq!(state.strike_target, Some(31), "{name} routes={air_routes}");
+            // Even a cheap infantry kill beats a wounded miner or refinery.
+            for economic in &mut a.view.seen[..=PLAN_TARGETS] {
+                economic.hp = 300;
+            }
+            let mut state = ArmyState::default();
+            a.strike(&tuning, &mut state);
+            assert_eq!(state.strike_target, Some(31), "{name} routes={air_routes}");
+            a.view.seen.last_mut().unwrap().invulnerable = true;
+            let mut state = ArmyState::default();
+            a.strike(&tuning, &mut state);
+            assert!(state.strike_target.is_some_and(|id| id != 31));
+        }
+    }
 }
