@@ -596,3 +596,31 @@ fn towers_wait_for_power() {
     );
     assert!(base.allows("PILL", 0));
 }
+
+#[test]
+fn powered_tower_must_reach_incoming_siege_but_aa_is_still_available() {
+    let rules = RULES.replace("4=TOY", "4=TOY\n5=ARTY")
+        + "\n[ARTY]\nStrength=400\nSpeed=6\nPrimary=SiegeGun\n\
+           [SiegeGun]\nDamage=100\nROF=100\nRange=12\nProjectile=Cannon\nWarhead=AP\n";
+    let mut b = base_with_rules(&rules);
+    assert!(b.towers(0).allows(&b.rules, b.ty("PRISM")));
+    b.remember(101, "ARTY", (46, 6), 400);
+    b.sim.vera_commander_mut(b.owner).unwrap().army.groups.push(
+        crate::sim::commander_state::EnemyGroup {
+            members: vec![101],
+            cell: (46, 6),
+            trail: vec![((52, 6), 0)],
+            ..Default::default()
+        },
+    );
+    let cap = b.towers(1);
+    assert_eq!(cap.incoming_range, 12);
+    assert!(!cap.allows(&b.rules, b.ty("PRISM")));
+    assert!(cap.allows(&b.rules, b.ty("FLAK")));
+    let costly = base_with_rules(&rules.replace("Cost=1000", "Cost=1500"));
+    assert!(matches!(tower(&costly.rules, costly.ty("FLAK")), Some(Tower::Powered)));
+    assert!(cap.allows(&costly.rules, costly.ty("FLAK")));
+    // A later survey that no longer sees the column releases the cap.
+    b.sim.vera_commander_mut(b.owner).unwrap().memory.objects.clear();
+    assert!(b.towers(2).allows(&b.rules, b.ty("PRISM")));
+}

@@ -3,7 +3,7 @@
 use super::super::health_templates::HealthBand;
 use super::super::radar_coverage::{controls::Readout, steering::MAX_TILT};
 use super::super::sidebar_build::place_canvas_crop_in_slot;
-use super::selection::{Group, Portrait, Selection};
+use super::selection::{FuelBuilding, Group, Portrait, Selection};
 use super::{Command, Face, Hit, KEYS, Key, Mode, Order, Rect, Tint};
 use crate::app::input::state::MatchInputState;
 use crate::render::batch::SpriteInstance;
@@ -430,7 +430,10 @@ impl Face<'_> {
             YELLOW
         } else if g.signal == FuelFlow::Offline || (group.flight.is_some() && g.level <= 200) {
             ORANGE
-        } else if !matches!(g.signal, FuelFlow::Idle | FuelFlow::Parked) {
+        } else if !matches!(
+            g.signal,
+            FuelFlow::Idle | FuelFlow::Parked | FuelFlow::Linked
+        ) {
             GREEN
         } else if g.level <= 200 {
             ORANGE
@@ -594,12 +597,22 @@ impl Face<'_> {
         });
     }
 
-    fn refinery(&mut self, group: &Group, dragging: bool) {
+    fn fuel_building(&mut self, group: &Group, kind: FuelBuilding, dragging: bool) {
+        let reserve = kind == FuelBuilding::Reserve;
         let l = self.layout;
         let x = l.keys_left();
         let width = l.width() - l.inset() - x;
         let signal = group.gauge.map_or(FuelFlow::Idle, |d| d.signal);
         let (label, tone, detail) = match signal {
+            FuelFlow::Offline if reserve => ("No link", ORANGE, "Needs powered refinery nearby"),
+            FuelFlow::Supplying if reserve => ("Supplying", GREEN, "Feeding refinery pumps"),
+            FuelFlow::Filling if reserve => ("Storing", GREEN, "Taking refinery overflow"),
+            FuelFlow::Linked if reserve && group.gauge.is_some_and(|d| d.level == 1000) => {
+                ("Full", YELLOW, "Ready for deliveries")
+            }
+            FuelFlow::Linked if reserve => ("Linked", ICE, "Stores excess production"),
+            _ if reserve => ("Starting", ICE, "Checking refinery link"),
+            FuelFlow::Supplying => ("Storing", GREEN, "Filling nearby fuel storage"),
             FuelFlow::Filling => ("Refining", GREEN, "Oil Derricks boost production"),
             FuelFlow::Loading => ("Loading", GREEN, "Fuel Truck at the pumps"),
             FuelFlow::Docked => ("Docked", GREEN, "Truck full and ready to leave"),
@@ -616,7 +629,15 @@ impl Face<'_> {
         self.fill(x, l.content_y() + 23., width, 1., RULE);
         self.text(
             box_at(x, l.order_y(), width, 20.),
-            "Dock alongside for priority",
+            if reserve {
+                if signal == FuelFlow::Offline {
+                    "Link range is 8 cells"
+                } else {
+                    "Trucks load at the refinery"
+                }
+            } else {
+                "Dock alongside for priority"
+            },
             ICE,
             0.,
         );
@@ -896,9 +917,14 @@ impl Face<'_> {
         if let Some((range, count)) = display.returns {
             let y = (l.content_y() + l.order_y()) * 0.5;
             self.fill(left, y - 2., span, 1., RULE);
+            let distance = if range.fract() == 0. {
+                format!("{range}")
+            } else {
+                format!("{range:.1}")
+            };
             self.label(
                 box_at(left, y, span * 0.5, 21.),
-                &format!("Range {range} cells"),
+                &format!("Range {distance} cells"),
                 ICE,
             );
             self.label(
@@ -920,7 +946,7 @@ impl Face<'_> {
         let labels = [
             "Auto",
             "Spin",
-            "Forward",
+            "Air Track",
             "Hold",
             "Scan once",
             &width,
@@ -990,7 +1016,7 @@ impl Face<'_> {
             let group = &readout.group;
             let status = match self.hover {
                 Some(Hit::Radar(Key::Order(Order::Mode(Mode::Auto)))) => "Auto track",
-                Some(Hit::Radar(Key::Order(Order::Mode(Mode::Forward)))) => "Follow hull",
+                Some(Hit::Radar(Key::Order(Order::Mode(Mode::AirTrack)))) => "Track aircraft",
                 Some(Hit::Radar(Key::Order(Order::Mode(Mode::Hold)))) => "Drag to aim",
                 Some(Hit::Radar(Key::Order(Order::Mode(Mode::Spin)))) => "Keep turning",
                 Some(Hit::Radar(Key::Order(Order::Scan))) if group.ready > 0 => "One full turn",
@@ -1000,6 +1026,11 @@ impl Face<'_> {
                 Some(Hit::Radar(Key::Level)) => "Auto tilt",
                 Some(Hit::Radar(Key::Raise)) => "Tilt up",
                 Some(Hit::Radar(Key::Lower)) => "Tilt down",
+                _ if group.air && group.count == 1 => match readout.tracker.air_track_count() {
+                    3 => "Air track 3/3",
+                    2 => "Air track 2/3",
+                    _ => "Air track 1/3",
+                },
                 _ if group.air => "Air track",
                 _ => group.status(readout.tracker),
             };
@@ -1016,8 +1047,8 @@ impl Face<'_> {
             self.radar(&readout);
             return;
         }
-        if g.refinery {
-            self.refinery(g, dragging);
+        if let Some(kind) = g.fuel_building {
+            self.fuel_building(g, kind, dragging);
             return;
         }
         let status = if input.ferry().armed() {

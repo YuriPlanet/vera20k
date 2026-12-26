@@ -4,8 +4,8 @@
 
 mod convoy;
 mod flight;
-pub(crate) use flight::{FlightStep, flight_controls, has_flight_controls};
 pub use flight::{FlightLoad, FlightPanel};
+pub(crate) use flight::{FlightStep, flight_controls, has_flight_controls};
 
 pub(super) enum DispatchOrder {
     Auto,
@@ -156,12 +156,32 @@ fn alongside(a: Cell, b: Cell) -> bool {
     a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)) == 1
 }
 
+// Centres in half cells keep odd and even foundations on the same grid.
+fn building_center(ty: &ObjectType, x: u16, y: u16) -> [i32; 2] {
+    let (w, h) = ty.foundation.dimensions();
+    [
+        2 * i32::from(x) + i32::from(w),
+        2 * i32::from(y) + i32::from(h),
+    ]
+}
+
+struct Reserve {
+    center: [i32; 2],
+    id: u64,
+    owner: InternedId,
+    stock: i64,
+    capacity: i64,
+    signal: FuelFlow,
+}
+
 struct Refinery {
+    center: [i32; 2],
     stops: [Option<Cell>; 2],
     id: u64,
     owner: InternedId,
     stock: i64,
     capacity: i64,
+    overflow: i64,
     frames_per_load: u16,
     powered: bool,
     signal: FuelFlow,
@@ -169,13 +189,15 @@ struct Refinery {
 
 impl Refinery {
     fn refine(&mut self, wells: u8) {
+        self.overflow = 0;
         if !self.powered {
             self.signal = FuelFlow::Offline;
             return;
         }
         let rate = 2 + i64::from(wells.min(2));
         let produced = FULL * i64::from(INTERVAL) * rate / (2 * i64::from(self.frames_per_load));
-        self.stock = self.capacity.min(self.stock + produced);
+        self.overflow = (self.stock + produced - self.capacity).max(0);
+        self.stock += produced - self.overflow;
         self.signal = if self.stock == self.capacity {
             FuelFlow::Idle
         } else {
@@ -185,6 +207,68 @@ impl Refinery {
                 _ => FuelFlow::TwoWells,
             }
         };
+    }
+
+    // Resolve this interval's production and deliveries first. Only a genuine
+    // surplus can enter storage, and a shortfall draws from the bunker once.
+    fn balance(&mut self, store: &mut Reserve) {
+        let net = self.stock + self.overflow - self.capacity;
+        let transfer = net.clamp(-store.stock, store.capacity - store.stock);
+        store.stock += transfer;
+        self.stock = (self.capacity + net - transfer).min(self.capacity);
+        self.overflow = (net - transfer).max(0);
+        store.signal = if transfer < 0 {
+            FuelFlow::Supplying
+        } else if transfer > 0 {
+            if self.signal == FuelFlow::Idle {
+                self.signal = FuelFlow::Supplying;
+            }
+            FuelFlow::Filling
+        } else {
+            FuelFlow::Linked
+        };
+    }
+}
+
+// Use the closest powered refinery of the same owner. Centres and the link
+// distance use half cells, so an even foundation never rounds toward a neighbour.
+fn balance_reserves(stores: &mut [Reserve], sites: &mut [Refinery]) {
+    if stores.is_empty() {
+        return;
+    }
+    const REACH: i32 = 8 * 2;
+    let mut grid = BTreeMap::new();
+    for (i, site) in sites.iter().enumerate().filter(|(_, site)| site.powered) {
+        let [x, y] = site.center;
+        grid.entry((site.owner, x / REACH, y / REACH))
+            .or_insert_with(Vec::new)
+            .push(i);
+    }
+    // Stable IDs settle both distance ties and competition for the last load.
+    stores.sort_unstable_by_key(|store| store.id);
+    for store in stores {
+        let [x, y] = store.center.map(|value| value / REACH);
+        let mut nearest = None;
+        for bx in x - 1..=x + 1 {
+            for by in y - 1..=y + 1 {
+                let Some(indices) = grid.get(&(store.owner, bx, by)) else {
+                    continue;
+                };
+                for &i in indices {
+                    let site = &sites[i];
+                    let d = distance2(store.center, site.center);
+                    let candidate = (d, site.id, i);
+                    if d <= i64::from(REACH).pow(2) && nearest.is_none_or(|old| candidate < old) {
+                        nearest = Some(candidate);
+                    }
+                }
+            }
+        }
+        if let Some((_, _, i)) = nearest {
+            sites[i].balance(store);
+        } else {
+            store.signal = FuelFlow::Offline;
+        }
     }
 }
 
@@ -361,6 +445,8 @@ pub enum FuelFlow {
     Docked,
     Returning,
     Holding,
+    /// A reserve has a powered refinery but no fuel moved this interval.
+    Linked,
 }
 
 impl FuelFlow {
@@ -377,6 +463,7 @@ impl FuelFlow {
             9 => Self::Docked,
             10 => Self::Returning,
             11 => Self::Holding,
+            12 => Self::Linked,
             _ => Self::Idle,
         }
     }
@@ -405,7 +492,7 @@ impl FuelReadings<'_> {
         }
         let read = |key| self.vars.read(key, Some(Holder::Object(id))).0;
         let cap = capacity(ty);
-        let amount = if ty.fuel_production != 0 {
+        let amount = if ty.fuel_production != 0 || ty.is_fuel_reserve() {
             read(self.keys.stock?).clamp(0, cap)
         } else {
             let initial = if read(self.keys.position) == 0 {
@@ -556,6 +643,7 @@ impl Simulation {
         let bounds = self.map_size_diamond();
         let mut grid = Grid::new();
         let mut sites = Vec::new();
+        let mut stores = Vec::new();
         let mut wells = BTreeMap::<InternedId, u8>::new();
         let mut vehicles = Vec::new();
         let mut suspended = Vec::new();
@@ -569,7 +657,8 @@ impl Simulation {
             };
             let cargo = ty.fuel_cargo > 0;
             let refinery = building && ty.fuel_production > 0 && cargo;
-            if (building && ty.fuel_radius == 0 && !refinery && !ty.fuel_well)
+            let reserve = building && ty.is_fuel_reserve();
+            if (building && ty.fuel_radius == 0 && !refinery && !reserve && !ty.fuel_well)
                 || (!building && !cargo && ty.fuel_range == 0 && !e.fuel_starved())
             {
                 continue;
@@ -610,13 +699,25 @@ impl Simulation {
                     let count = wells.entry(owner).or_default();
                     *count = count.saturating_add(1);
                 }
+                if reserve && let Some(stock) = keys.stock {
+                    stores.push(Reserve {
+                        center: building_center(ty, e.position.rx(), e.position.ry()),
+                        id,
+                        owner,
+                        stock: read(stock).clamp(0, capacity(ty)),
+                        capacity: capacity(ty),
+                        signal: FuelFlow::Idle,
+                    });
+                }
                 if refinery && let Some(stock) = keys.stock {
                     sites.push(Refinery {
+                        center: building_center(ty, e.position.rx(), e.position.ry()),
                         stops: self.refinery_stops(ty, e.position.rx(), e.position.ry()),
                         id,
                         owner,
                         stock: read(stock).clamp(0, capacity(ty)),
                         capacity: capacity(ty),
+                        overflow: 0,
                         frames_per_load: ty.fuel_production,
                         powered,
                         signal: FuelFlow::Idle,
@@ -687,16 +788,20 @@ impl Simulation {
             site.refine(*wells.get(&site.owner).unwrap_or(&0));
         }
         load_at_refineries(&mut sites, &mut vehicles);
+        balance_reserves(&mut stores, &mut sites);
         self.dispatch_fuel(&mut vehicles, &sites, rules, effects);
         if let Some(stock) = keys.stock {
-            for site in sites {
-                let holder = Holder::Object(site.id);
-                if self.ext_modules.vars().read(stock, Some(holder)).0 != site.stock {
-                    self.set_module_var(stock, holder, site.stock);
+            for (id, amount, signal) in sites
+                .into_iter()
+                .map(|s| (s.id, s.stock, s.signal))
+                .chain(stores.into_iter().map(|s| (s.id, s.stock, s.signal)))
+            {
+                let holder = Holder::Object(id);
+                if self.ext_modules.vars().read(stock, Some(holder)).0 != amount {
+                    self.set_module_var(stock, holder, amount);
                 }
-                if self.ext_modules.vars().read(keys.pumping, Some(holder)).0 != site.signal as i64
-                {
-                    self.set_module_var(keys.pumping, holder, site.signal as i64);
+                if self.ext_modules.vars().read(keys.pumping, Some(holder)).0 != signal as i64 {
+                    self.set_module_var(keys.pumping, holder, signal as i64);
                 }
             }
         }

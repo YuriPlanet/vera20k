@@ -21,11 +21,13 @@ pub(super) fn vehicle(id: u64, x: i32, cargo: bool, used: i64) -> Vehicle {
 
 fn setup() -> Refinery {
     Refinery {
+        center: [0, 0],
         stops: [None; 2],
         id: 51,
         owner: InternedId::from_index(1),
         stock: 0,
         capacity: 6 * FULL,
+        overflow: 0,
         frames_per_load: 480,
         powered: true,
         signal: FuelFlow::Idle,
@@ -35,6 +37,10 @@ fn setup() -> Refinery {
 #[test]
 fn extended_map_scale_matches_the_installed_vehicle_rules() {
     let ini = IniFile::from_str(crate::test_fixture::text("data/Mods/BullionVault/fuel.ini"));
+    let store = ini.section("VFBUNK").unwrap();
+    assert_eq!(store.read_int("Fuel.Cargo", 0), 6);
+    assert_eq!(store.read_int("Fuel.Production", 0), 0);
+    assert_eq!(store.read_int("Fuel.Radius", 0), 0);
     let cells = |ty| ini.section(ty).unwrap().read_int("Fuel.Range", 0) as u16;
     assert_eq!(scaled_range(cells("MTNK"), None), 200);
     assert_eq!(scaled_range(cells("MTNK"), Some((96, 100))), 200);
@@ -147,6 +153,125 @@ fn output_is_bounded_by_power_storage_and_two_captured_wells() {
         site.refine(2);
     }
     assert_eq!(site.stock, site.capacity);
+}
+
+fn reserve(id: u64, center: [i32; 2], stock: i64) -> Reserve {
+    Reserve {
+        center,
+        id,
+        owner: InternedId::from_index(1),
+        stock,
+        capacity: 6 * FULL,
+        signal: FuelFlow::Idle,
+    }
+}
+
+#[test]
+fn reserve_stores_only_spare_production_and_loads_only_at_the_pumps() {
+    let mut sites = [setup()];
+    let mut stores = [reserve(8, [3, 9], 0)];
+    sites[0].frames_per_load = 240;
+    sites[0].stops = [Some((3, 1)), Some((5, 1))];
+    for _ in 0..120 {
+        sites[0].refine(2);
+        balance_reserves(&mut stores, &mut sites);
+    }
+    assert_eq!(sites[0].stock, 6 * FULL);
+    assert_eq!(stores[0].stock, 0);
+    sites[0].refine(2);
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!(stores[0].stock, FULL / 20);
+    assert_eq!(stores[0].signal, FuelFlow::Filling);
+    assert_eq!(sites[0].signal, FuelFlow::Supplying);
+    for _ in 0..150 {
+        sites[0].refine(2);
+        balance_reserves(&mut stores, &mut sites);
+    }
+    assert_eq!(stores[0].stock, 6 * FULL);
+    let mut trucks = [
+        vehicle(1, 3, true, FULL),
+        vehicle(2, 5, true, FULL),
+        vehicle(3, 4, true, FULL),
+    ];
+    sites[0].refine(2);
+    load_at_refineries(&mut sites, &mut trucks);
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!(sites[0].stock, sites[0].capacity);
+    assert_eq!(sites[0].signal, FuelFlow::Loading);
+    assert_eq!(stores[0].signal, FuelFlow::Supplying);
+    assert_eq!(stores[0].stock, 5 * FULL + FULL / 20);
+    assert_eq!(trucks.map(|t| t.used), [FULL / 2, FULL / 2, FULL]);
+}
+
+#[test]
+fn a_quiet_link_is_distinct_from_an_unchecked_reserve() {
+    let mut sites = [setup()];
+    let mut stores = [reserve(7, [5, 5], 0)];
+    assert_eq!(FuelFlow::from_var(0), FuelFlow::Idle);
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!(
+        FuelFlow::from_var(stores[0].signal as i64),
+        FuelFlow::Linked
+    );
+    sites[0].powered = false;
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!(stores[0].signal, FuelFlow::Offline);
+}
+
+#[test]
+fn a_reserve_relinks_on_power_loss_capture_and_destruction() {
+    let mut sites = [setup(), setup(), setup()];
+    let enemy = InternedId::from_index(2);
+    sites[0].id = 12;
+    sites[0].center = [1, 17];
+    sites[1].id = 11;
+    sites[1].center = [33, 17];
+    sites[2].owner = enemy;
+    sites[2].center = [18, 17];
+    let mut stores = [reserve(9, [17, 17], FULL)];
+    balance_reserves(&mut stores, &mut sites);
+    // Both friendly sites are exactly eight cells away. The smaller ID wins.
+    assert_eq!(sites[1].stock, FULL);
+    assert_eq!(sites[2].stock, 0);
+    stores[0].stock = 22;
+    sites[1].powered = false;
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!(sites[0].stock, 22);
+    stores[0].stock = 37;
+    stores[0].center[1] += 1;
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!(stores[0].signal, FuelFlow::Offline);
+    assert_eq!(stores[0].stock, 37);
+    stores[0].owner = enemy;
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!(sites[2].stock, 37);
+    assert_eq!(stores[0].stock, 0);
+    stores[0].stock = FULL;
+    balance_reserves(&mut stores, &mut []);
+    assert_eq!(stores[0].signal, FuelFlow::Offline);
+    assert_eq!(stores[0].stock, FULL);
+}
+
+#[test]
+fn bunker_order_cannot_duplicate_stock_or_lose_fractional_loads() {
+    let mut sites = [setup()];
+    let mut stores = [reserve(5, [12, 3], 0), reserve(3, [7, 3], 6 * FULL - 1)];
+    sites[0].stock = sites[0].capacity;
+    sites[0].refine(0);
+    let made = sites[0].overflow;
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!((stores[0].id, stores[0].stock), (3, 6 * FULL));
+    assert_eq!(stores[1].stock, made - 1);
+    stores.reverse();
+    sites[0].stock = 0;
+    balance_reserves(&mut stores, &mut sites);
+    assert_eq!(sites[0].stock, 6 * FULL);
+    assert_eq!(stores[0].stock, 0);
+    assert_eq!(stores[1].stock, made - 1);
+    // Removing the stores also removes their contents from the supply network.
+    sites[0].stock = 0;
+    balance_reserves(&mut [], &mut sites);
+    assert_eq!(sites[0].stock, 0);
 }
 
 #[test]

@@ -20,7 +20,8 @@ pub(super) fn live_target(
         return Some((resolved()?, snap.type_id));
     };
     if let Some((target, core)) = entities.get_with_core(target_id) {
-        return (core.health().current() > 0).then(|| (target_coords(target), target.type_ref()));
+        return (core.status().is_object_alive() && core.health().is_alive())
+            .then(|| (target_coords(target), target.type_ref()));
     }
     // FireAt6FDDAE..6FDDC0 retains the actual Object pointer;
     // Terrain's +48 is Object5F65A0, owned by the shared resolver.
@@ -69,7 +70,7 @@ pub(super) fn aim_at_target(
 ) {
     if let Some(facing) = jumpjet_facing
         && let Some(locomotor) = entities
-            .get_mut(firer_id)
+            .get_mut_if_object_alive(firer_id)
             .and_then(|entity| entity.locomotor.as_mut())
     {
         locomotor.aim_jumpjet_facing(facing, binary_frame);

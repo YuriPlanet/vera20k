@@ -93,11 +93,15 @@ fn multiweapon_keeps_default_rules_and_accepts_pre_extension_saves() {
     assert!(rules.phobos());
     rules.object_list[0].set_phobos_voice_weapon_states(vec![None; 2], vec![None; 2]);
     assert_eq!(rules.digest_with(through), rules.digest_with(previous));
-    rules.object_list[0].multi_weapon = true;
+    rules.object_list[0].warp_in_weapon = Some("W0".to_string());
     let before = rules.digest_with(previous);
     assert_ne!(rules.digest_with(through), before);
-    assert!(rules.matches_without_newest(through, 0x9937_4990, before));
+    assert!(rules.matches_without_newest(through, 0x8FD1_415D, before));
     assert!(!rules.matches_without_newest(through, 0x9105_1694, before));
+
+    // A save from the merged MultiWeapon part still matches the full digest.
+    let main_only = rules.digest_with(&LATER_PARTS[..index]);
+    assert!(rules.matches_without_newest(LATER_PARTS, 0x8FD1_415D, main_only));
 }
 
 #[test]

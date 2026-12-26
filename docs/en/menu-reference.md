@@ -97,6 +97,8 @@ Launch
     │   │     the quick teams), Bulk Seat Actions list (Fill with AI, Close all, Open closed seats, Remove all AI);
     │   │     each group has a Join/Watch/Join Queue button, and the host also gets Add AI
     │   ├─ Co-op difficulty, chat; with a missing map: Download / Leave
+    │   ├─ Host chat command `/hc`: each player's own starting credits, shown after the name in the roster
+    │   │     (`/hc 9050/10950` in seat order, `/hc -950` or `/hc +950` between two players, `/hc off`)
     │   └─ Room Game Options popup, two pages:
     │       ├─ speed, credits, unit count, Tech Level, the five retail checkboxes, Bases, Fog of War,
     │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack, VERA20K Pathfinding, More Options
@@ -150,9 +152,13 @@ Four `[VERA]` keys in `VERA.INI` need a mod's or map's own data and have no menu
 
 In Extended local skirmishes, select a radar building or Skywarden to see its coverage in green. Hills block the signal and other friendly stations show a dimmer field. A powered radar building has a 30-cell radius. Select a site during placement to preview its range. An amber edge marks a station without a working link.
 
-Select Skywarden and drag **Hold** to aim. **Spin** keeps the array turning, **Forward** follows the hull and **Auto** chooses a direction and an arc. Click **Arc** to cycle through Auto, 120° (30 cells), 90° (36 cells) and 60° (45 cells). Expand the panel to see range and returns. **Pin map** keeps combined coverage visible after deselection. EMP, transport and loss of the radar link interrupt scanning.
+Select Skywarden and drag **Hold** to aim. **Spin** keeps the array turning. **Auto** chooses a direction and an arc, switches to air tracking when it acquires aircraft and restores the ground display when it loses the last track.
 
-Diamonds mark unidentified contacts. A unit you have seen keeps its class symbol while radar tracks it. Contacts give approximate positions. Ordering an attack on a contact targets the reported ground cell. The faint moving waves show coverage. Contacts refresh when the radar scans them.
+**Air Track** searches for aircraft at up to 1.5 times the ground range. Skywarden can track three aircraft at once. Each beam follows a live contact, and the panel shows how many tracks are in use. Ground coverage and ground contacts stay hidden in this mode, even while searching.
+
+Click **Arc** to cycle through Auto, 120° (30 cells on the ground), 90° (36 cells) and 60° (45 cells). The corresponding air ranges are 45, 54 and 67.5 cells. Expand the panel to see range and returns. **Pin map** keeps combined coverage visible after deselection. EMP, transport and loss of the radar link interrupt scanning.
+
+Diamonds mark unidentified contacts. A unit you have seen keeps its class symbol while radar tracks it. Contacts give approximate positions. Ordering an attack on a contact targets the reported ground cell. The faint moving waves show coverage. Ground contacts refresh when the radar scans them.
 
 With **Fog of War** on, a powered **Spy Satellite Uplink** reveals a different strip every game minute. A faint blue tint on the minimap shows the area in view. Fog returns about six seconds after the satellite passes each point.
 

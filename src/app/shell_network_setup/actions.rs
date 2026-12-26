@@ -237,6 +237,32 @@ pub fn apply_action(
         protocol.as_ref().is_some_and(|protocol| !protocol.locked),
     );
     let mut outcome = SetupActionOutcome::None;
+    // VERA's `/hc` is a command to the room, never chat.
+    let action = match action {
+        SetupAction::Chat(text) => {
+            match super::seat_credits::parse(&String::from_utf16_lossy(&text)) {
+                Some(command) => {
+                    seat_credits(
+                        renderer,
+                        route,
+                        multiplayer_setup,
+                        protocol,
+                        wol,
+                        dialogs,
+                        shell_layout,
+                        session,
+                        session_mode,
+                        strings,
+                        phase.in_progress(),
+                        command,
+                    );
+                    return outcome;
+                }
+                None => SetupAction::Chat(text),
+            }
+        }
+        action => action,
+    };
     let result = match action {
         SetupAction::Start => start::request_start(
             game_config,
@@ -735,6 +761,73 @@ pub(super) fn host_option_edited(
         super::wol::clear_guest_acceptance(protocol, session)?;
     }
     Ok(())
+}
+
+/// The host's `/hc` ([`super::seat_credits`]): the room publishes the
+/// seats' new credits, and the host's chat log says what each player starts
+/// with, or why the room did not take it.
+fn seat_credits(
+    renderer: &RendererState,
+    route: ShellRoute,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    strings: &Strings,
+    starting: bool,
+    command: Result<super::seat_credits::Command, super::seat_credits::Refusal>,
+) {
+    // Quick Match plays the original game, and a cooperative mission its
+    // campaign's money.
+    let elsewhere = super::cooperative::current(session) || super::quick_match(protocol.as_ref());
+    let line = match super::seat_credits::run(session, elsewhere, starting, command) {
+        Ok(Ok(changed)) => {
+            if changed {
+                if let Err(error) =
+                    host_option_edited(wol.as_ref(), protocol, shell_layout, session, session_mode)
+                {
+                    log::warn!("seat credits: {error:#}");
+                }
+                queue(protocol, NetworkSetupRequest::PublishOptions);
+            }
+            let launch = session.network_setup().expect("the room took the command");
+            super::seat_credits::summary_line(launch, |row| {
+                if let Some(human) = launch
+                    .humans
+                    .iter()
+                    .find(|human| human.raw_slot_index == Some(row))
+                {
+                    return human.name.clone();
+                }
+                let key = match session.network_display_ai(row) {
+                    Some(AiDifficulty::Easy) => "GUI:AIEasy",
+                    Some(AiDifficulty::Normal) => "GUI:AINormal",
+                    Some(AiDifficulty::Vera) => "VERA:DifficultyVera",
+                    Some(AiDifficulty::Hard) | None => "GUI:AIHard",
+                };
+                strings.label(key, key)
+            })
+        }
+        Ok(Err(refusal)) => super::seat_credits::refusal_line(refusal),
+        Err(error) => {
+            log::warn!("seat credits refused: {error:#}");
+            super::seat_credits::refusal_line(super::seat_credits::Refusal::NotHere)
+        }
+    };
+    super::room_notice(
+        renderer,
+        route,
+        multiplayer_setup,
+        wol,
+        dialogs,
+        shell_layout,
+        session,
+        session_mode,
+        &line,
+    );
 }
 
 fn trackbar(

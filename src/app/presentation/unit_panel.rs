@@ -189,7 +189,7 @@ const HOLD: Hit = Hit::Radar(Key::Order(Order::Mode(Mode::Hold)));
 const KEYS: [Hit; 9] = [
     Hit::Radar(Key::Order(Order::Mode(Mode::Auto))),
     Hit::Radar(Key::Order(Order::Mode(Mode::Spin))),
-    Hit::Radar(Key::Order(Order::Mode(Mode::Forward))),
+    Hit::Radar(Key::Order(Order::Mode(Mode::AirTrack))),
     HOLD,
     Hit::Radar(Key::Order(Order::Scan)),
     Hit::Radar(Key::Width),

@@ -1088,3 +1088,99 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
         [SimSoundEvent::EntityDeployed { .. }]
     ));
 }
+
+fn event9_toggle_fixture() -> (Simulation, RuleSet, u64) {
+    use crate::sim::mission::{MissionId, MissionType};
+
+    let text = recalc_mcv_text("0,0,0")
+        .replace("[InfantryTypes]\n", "[InfantryTypes]\n0=GI\n")
+        .replace(
+            "[GAWEAP]\nOwner=Americans\nAIBuildThis=yes\nTechLevel=1\nStrength=1000\n",
+            "[GAWEAP]\nOwner=Americans\nAIBuildThis=yes\nTechLevel=1\nStrength=1000\nWeaponsFactory=yes\n",
+        )
+        + "[GI]\nOwner=Americans\nStrength=125\nSpeed=4\nDeployer=yes\n\
+           Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n";
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&text),
+        &IniFile::from_str(MCV_ART),
+    )
+    .expect("Event9 toggle fixture");
+    let mut sim = deploy_sim(&rules);
+    add_house(&mut sim, "Americans", true);
+    let id = spawn_infantry(&mut sim, "GI", "Americans", 10, 10);
+    sim.substrate
+        .mission_assign_exact(id, MissionId::from_known(MissionType::Guard), 0)
+        .unwrap();
+    (sim, rules, id)
+}
+
+/// Event9 DEPLOY (`0x004C76D7..0x004C7818`) ignores a flat-cell projection
+/// into another cell, Construction/Selling missions and a WeaponsFactory cell
+/// before it queues Unload. `ToggleInfantryDeploy` shares that receiver.
+#[test]
+fn toggle_infantry_deploy_applies_event9_click_and_mission_gates() {
+    use crate::map::resolved_terrain::ResolvedTerrainCell;
+    use crate::sim::mission::{MissionId, MissionType};
+
+    let toggle = |id| Command::ToggleInfantryDeploy { entity_id: id };
+
+    let (mut sim, rules, id) = event9_toggle_fixture();
+    assert!(sim.apply_command("Americans", &toggle(id), Some(&rules)));
+    assert_eq!(
+        sim.entities().mission(id).unwrap().queued().known(),
+        Some(MissionType::Unload),
+        "positive control"
+    );
+
+    for mission in [MissionType::Construction, MissionType::Selling] {
+        let (mut sim, rules, id) = event9_toggle_fixture();
+        sim.substrate
+            .mission_assign_exact(id, MissionId::from_known(mission), 0)
+            .unwrap();
+        assert!(
+            !sim.apply_command("Americans", &toggle(id), Some(&rules)),
+            "{mission:?}"
+        );
+        assert_eq!(
+            sim.entities().mission(id).unwrap().queued().known(),
+            None,
+            "{mission:?}"
+        );
+    }
+
+    let (mut sim, rules, id) = event9_toggle_fixture();
+    let factory = sim
+        .spawn_object("GAWEAP", "Americans", 10, 10, 0, &rules)
+        .expect("WeaponsFactory fixture");
+    assert_eq!(
+        sim.substrate.occupancy.first_building_on_layer(
+            10,
+            10,
+            crate::sim::movement::locomotor::MovementLayer::Ground
+        ),
+        Some(factory),
+        "factory occupancy fixture"
+    );
+    assert!(!sim.apply_command("Americans", &toggle(id), Some(&rules)));
+    assert_eq!(sim.entities().mission(id).unwrap().queued().known(), None);
+
+    let (mut sim, rules, id) = event9_toggle_fixture();
+    let terrain = crate::map::resolved_terrain::test_grid(32, 32, |rx, ry| {
+        let mut cell = ResolvedTerrainCell::clear_for_test(rx, ry);
+        if (rx, ry) == (11, 11) {
+            cell.level = 4;
+        }
+        cell
+    });
+    sim.install_resolved_terrain_for_new_map(terrain);
+    assert!(
+        crate::sim::movement::ground_pose::event_hidden_flat_cell(
+            &sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref(),
+            id,
+        ),
+        "projection fixture"
+    );
+    assert!(!sim.apply_command("Americans", &toggle(id), Some(&rules)));
+    assert_eq!(sim.entities().mission(id).unwrap().queued().known(), None);
+}

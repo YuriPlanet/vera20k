@@ -965,7 +965,11 @@ impl Simulation {
     /// Harness exemption of `house` from the defeat scan
     /// ([`HouseState::make_multiplay_passive`]); false when it is unknown.
     pub fn make_house_multiplay_passive(&mut self, house: InternedId) -> bool {
-        make_house_multiplay_passive(&mut self.houses, house)
+        let changed = make_house_multiplay_passive(&mut self.houses, house);
+        if changed {
+            self.interner.bind_house_passivity(house, true);
+        }
+        changed
     }
 }
 
@@ -1119,7 +1123,7 @@ pub fn bomb_defuse_for_test(
     bombs: &mut crate::sim::bomb::BombList,
     carrier: u64,
 ) {
-    crate::sim::world::Simulation::bomb_defuse(&mut *bombs, &mut *sounds, carrier);
+    bombs.defuse(sounds, carrier);
 }
 
 impl Simulation {

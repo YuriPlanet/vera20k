@@ -3141,12 +3141,17 @@ pub struct ObjectType {
     /// instruction itself was not located).
     pub weapon_count: i32,
 
-    /// Phobos `MultiWeapon=` / `MultiWeapon.SelectCount=` (default 2) /
-    /// `MultiWeapon.IsSecondary=` (resized to WeaponCount when read). Retained
-    /// even when Phobos is off; `RuleSet::phobos()` gates their use.
+    /// Phobos `MultiWeapon=` (`Valueable<bool>`, default `false`): enables
+    /// multi-weapon slot loading (`Weapon1..WeaponCount`), multi-weapon
+    /// selection (`MultiWeapon.SelectCount`), and numbered `Burst.FLH` keys.
     pub multi_weapon: bool,
+    /// Phobos `MultiWeapon.SelectCount=` (`Valueable<int>`, default `2`):
+    /// leading weapon slot count evaluated by automatic weapon selection and
+    /// multi-weapon guard range.
     pub multi_weapon_select_count: i32,
-    pub(crate) multi_weapon_is_secondary: Vec<bool>,
+    /// Phobos `MultiWeapon.IsSecondary=` (`ValueableVector<int>`): zero-based
+    /// weapon slot indices treated as secondary weapons.
+    pub multi_weapon_is_secondary: Vec<i32>,
     /// Phobos `ForceWeapon*`, `ForceAAWeapon*` and
     /// `NoSecondaryWeaponFallback*`; the Phobos switch gates their use.
     pub phobos_weapon_selection: PhobosWeaponSelection,

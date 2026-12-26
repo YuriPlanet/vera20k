@@ -339,12 +339,16 @@ impl Simulation {
         if !game_active {
             return;
         }
-        let Some(owner) = substrate.entities.get_with_core(id).and_then(|(entity, core)| {
+        let Some(owner) = substrate
+            .entities
+            .get_with_core(id)
+            .and_then(|(entity, core)| {
             entity
                 .building_power_health_sample()
                 .filter(|sample| *sample != core.health().current())
                 .map(|_| entity.owner())
-        }) else {
+            })
+        else {
             return;
         };
         Self::invalidate_house_power(houses, power_states, owner, false);
@@ -962,11 +966,7 @@ impl Simulation {
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.can_be_occupied)
         {
-            Self::bomb_defuse(
-                &mut self.bombs,
-                &mut self.sound_events,
-                stable_id,
-            );
+            self.bombs.defuse(&mut self.sound_events, stable_id);
         }
         // Ares ChangeOwnership_SensorArrayA10016CA0 (hook448B70) removes an
         // active sensor array for the old owner before the gap removal.
@@ -1884,11 +1884,8 @@ impl Simulation {
     ) -> Vec<(u64, bool)> {
         use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
         let mut taken = Vec::new();
-        let Some((capacity, weapons_factory, sync_owner)) = self
-            .substrate
-            .entities
-            .get(building)
-            .map(|entity| {
+        let Some((capacity, weapons_factory, sync_owner)) =
+            self.substrate.entities.get(building).map(|entity| {
                 let object = self.object_type(entity.type_ref(), rules);
                 (
                     entity.seldom.radio_contacts.capacity(),
@@ -2004,8 +2001,10 @@ fn docked_at_dock_coord(
                 status.on_bridge(),
                 terrain,
             );
-            crate::util::native_x87::distance_3d_leptons([at.x, at.y, at.z], [dock.x, dock.y, dock.z])
-                <= 0x3F
+            crate::util::native_x87::distance_3d_leptons(
+                [at.x, at.y, at.z],
+                [dock.x, dock.y, dock.z],
+            ) <= 0x3F
         })
 }
 

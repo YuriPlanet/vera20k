@@ -45,6 +45,10 @@ pub enum Extra {
     BaseRoom,
     /// The seed search weighs the water near the driest start.
     SeaAccess,
+    /// How the towns of the Buildings slider are laid out: 0 the urban
+    /// pass's districts, 1 planned towns (`phases::planned_towns`), a lattice
+    /// of streets with buildings along them.
+    TownStyle,
 }
 
 /// The moods of [`Extra::Mood`] from value 1, by their `RMGMD.INI
@@ -184,7 +188,7 @@ impl ExtrasSettings {
 impl Extra {
     /// Every Extra, in the order the dialog lists them and the share code
     /// carries them. New ones go at the end, so older codes still read.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::OreVariant,
         Self::TownVariant,
         Self::Mood,
@@ -197,6 +201,7 @@ impl Extra {
         Self::Roads,
         Self::BaseRoom,
         Self::SeaAccess,
+        Self::TownStyle,
     ];
 
     const fn index(self) -> usize {
@@ -218,6 +223,7 @@ impl Extra {
             Self::Roads => "VeraRoads",
             Self::BaseRoom => "VeraBaseRoom",
             Self::SeaAccess => "VeraSeaAccess",
+            Self::TownStyle => "VeraTownStyle",
         }
     }
 
@@ -232,7 +238,8 @@ impl Extra {
             | Self::FairTech
             | Self::Roads
             | Self::BaseRoom
-            | Self::SeaAccess => 2,
+            | Self::SeaAccess
+            | Self::TownStyle => 2,
         }
     }
 

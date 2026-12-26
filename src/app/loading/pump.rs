@@ -214,6 +214,7 @@ impl ReplayLaunch {
 }
 
 pub(crate) struct LoadingRequest {
+    replay_map_hash: Option<u64>,
     recorded_room_rules: Option<crate::rules::room_inis::RecordedRoomRules>,
     recorded_phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     startup: LoadingStartup,
@@ -279,6 +280,7 @@ impl LoadingRequest {
             supplied_tiberium: Some(startup.tiberium_flags()),
             recorded_room_rules: startup.room_inis.clone(),
             recorded_phobos_setting: startup.phobos_setting(),
+            replay_map_hash: Some(startup.parsed_map_hash()),
         })
     }
 
@@ -292,6 +294,7 @@ impl LoadingRequest {
             supplied_tiberium: None,
             recorded_room_rules: None,
             recorded_phobos_setting: None,
+            replay_map_hash: None,
         }
     }
 
@@ -309,6 +312,7 @@ impl LoadingRequest {
             supplied_tiberium: None,
             recorded_room_rules: None,
             recorded_phobos_setting: None,
+            replay_map_hash: None,
         }
     }
 
@@ -322,6 +326,7 @@ impl LoadingRequest {
             supplied_tiberium: None,
             recorded_room_rules: None,
             recorded_phobos_setting: None,
+            replay_map_hash: None,
         }
     }
 
@@ -341,6 +346,7 @@ impl LoadingRequest {
             supplied_tiberium: None,
             recorded_room_rules: None,
             recorded_phobos_setting: None,
+            replay_map_hash: None,
         }
     }
 
@@ -357,6 +363,7 @@ impl LoadingRequest {
             supplied_tiberium: None,
             recorded_room_rules: None,
             recorded_phobos_setting: None,
+            replay_map_hash: None,
         }
     }
 
@@ -460,8 +467,6 @@ impl LoadingRequest {
             == crate::app::match_runtime::session::SessionMode::Skirmish
             && let Some(session) = self.skirmish_launch_session()
         {
-            // A replay's recorded name leaves out the folder of a map that
-            // was opened by its full path; its file still has it.
             let additions = |map: &str| {
                 crate::app::mod_additions::MapAdditions::client_mode(
                     asset_manager,
@@ -470,9 +475,23 @@ impl LoadingRequest {
                 )
                 .map_err(anyhow::Error::msg)
             };
-            let additions = match additions(self.selected_map_file())? {
-                None => additions(self.startup().physical_map_file())?,
-                found => found,
+            let name = self.selected_map_file();
+            let additions = if let Some(expected) = self.replay_map_hash
+                && !name.contains(['/', '\\'])
+            {
+                crate::app::mod_additions::MapAdditions::replay_client_mode(
+                    asset_manager,
+                    name,
+                    &session.mode,
+                    &loaded.map_data().ini,
+                    map_additions,
+                    expected,
+                )
+            } else {
+                match additions(name)? {
+                    None => additions(self.startup().physical_map_file())?,
+                    found => found,
+                }
             };
             if let Some(additions) = additions {
                 loaded = loaded.with_mod_additions(&additions)?;

@@ -316,7 +316,12 @@ impl Simulation {
         use crate::sim::components::NavTargetRef;
         use crate::sim::movement::ground_pose::object_get_coords;
         use crate::util::native_x87::distance_3d_leptons;
-        let Some((actor, actor_status)) = self.substrate.entities.get_with_status(actor_id) else {
+        let Some((actor, actor_status)) = self
+            .substrate
+            .entities
+            .get_with_status(actor_id)
+            .filter(|_| self.substrate.entities.is_object_alive(actor_id))
+        else {
             return Ok(VehicleCaptureOutcome::default());
         };
         if actor.category() != EntityCategory::Infantry {
@@ -339,7 +344,11 @@ impl Simulation {
         }) {
             return Ok(VehicleCaptureOutcome::default());
         }
-        let Some((target, target_status)) = self.substrate.entities.get_with_status(target_id)
+        let Some((target, target_status)) = self
+            .substrate
+            .entities
+            .get_with_status(target_id)
+            .filter(|_| self.substrate.entities.is_object_alive(target_id))
         else {
             return Ok(VehicleCaptureOutcome::default());
         };
@@ -438,7 +447,7 @@ impl Simulation {
                         )
                     });
                 if let Some(index) = captor_type
-                    && let Some(target) = self.substrate.entities.get_mut(target_id)
+                    && let Some(target) = self.substrate.entities.get_mut_if_object_alive(target_id)
                 {
                     target.seldom.capture_infantry_type_index.record(index);
                 }
@@ -768,7 +777,7 @@ pub fn unit_repair_action_with(
     keys: HealArmKeys,
     rules: &RuleSet,
 ) -> Option<UnitRepairAction> {
-    let actor = entities.get(actor_id)?;
+    let actor = entities.get_if_object_alive(actor_id)?;
     let actor_type = interner.object_type(actor.type_ref(), rules)?;
     if actor.category() != EntityCategory::Unit
         || !control.can_order_as_native_owner(actor.owner(), issuing_house)
@@ -932,9 +941,12 @@ fn heal_warhead_against<'a>(
     target_id: u64,
     rules: &'a RuleSet,
 ) -> Option<&'a crate::rules::warhead_type::WarheadType> {
-    let (Some((actor_slot, actor)), Some(target)) =
-        (entities.get_in_hot_slot(actor_id), entities.get(target_id))
-    else {
+    let (Some((actor_slot, actor)), Some(target)) = (
+        entities
+            .get_in_hot_slot(actor_id)
+            .filter(|_| entities.is_object_alive(actor_id)),
+        entities.get_if_object_alive(target_id),
+    ) else {
         return None;
     };
     let (Some(actor_type), Some(_target_type)) = (
@@ -1172,7 +1184,7 @@ pub fn infantry_heal_action_with(
     keys: HealArmKeys,
     rules: &RuleSet,
 ) -> Option<InfantryHealAction> {
-    let actor = entities.get(actor_id)?;
+    let actor = entities.get_if_object_alive(actor_id)?;
     let actor_type = interner.object_type(actor.type_ref(), rules)?;
     if actor.category() != EntityCategory::Infantry
         || target_id == actor_id
@@ -1273,7 +1285,7 @@ pub fn infantry_healer_guards_itself(
     actor_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(actor) = entities.get(actor_id) else {
+    let Some(actor) = entities.get_if_object_alive(actor_id) else {
         return false;
     };
     let Some(actor_type) = interner.object_type(actor.type_ref(), rules) else {
@@ -1366,7 +1378,10 @@ fn unit_building_click_action_with(
     target_id: u64,
     rules: &RuleSet,
 ) -> Option<EntryClickAction> {
-    let actor = entities.get(actor_id)?;
+    let actor = entities.get_if_object_alive(actor_id)?;
+    if !entities.is_object_alive(target_id) {
+        return None;
+    }
     let (target, target_status) = entities.get_with_status(target_id)?;
     if actor.category() != EntityCategory::Unit
         || !control.can_order(actor.owner())
@@ -1643,7 +1658,10 @@ pub fn entry_click_action_with_modifiers(
     suppress_mobile_entry: bool,
     rules: &RuleSet,
 ) -> Option<EntryClickAction> {
-    let actor = entities.get(actor_id)?;
+    if !entities.is_object_alive(target_id) {
+        return None;
+    }
+    let actor = entities.get_if_object_alive(actor_id)?;
     let (target, target_status) = entities.get_with_status(target_id)?;
     let select = base == EntryBaseAction::Select;
     match actor.category() {
@@ -1909,7 +1927,10 @@ fn passenger_click_action(
     target_id: u64,
     rules: &RuleSet,
 ) -> Option<EntryClickAction> {
-    let actor = entities.get(actor_id)?;
+    let actor = entities.get_if_object_alive(actor_id)?;
+    if !entities.is_object_alive(target_id) {
+        return None;
+    }
     let (target, target_status) = entities.get_with_status(target_id)?;
     let infantry = match actor.category() {
         EntityCategory::Infantry => true,
@@ -2175,7 +2196,9 @@ pub fn unit_self_deploy_site_refused(
     let Some((entity, status)) = substrate
         .entities
         .get_with_status(id)
-        .filter(|(entity, _)| entity.category() == EntityCategory::Unit)
+        .filter(|(entity, _)| {
+            entity.category() == EntityCategory::Unit && substrate.entities.is_object_alive(id)
+        })
     else {
         return false;
     };
@@ -2227,7 +2250,7 @@ pub fn unit_self_deploy_site_refused(
         .passenger_role()
         .cargo()
         .and_then(|cargo| cargo.passengers().first())
-        .and_then(|&first| substrate.entities.get(first))
+        .and_then(|&first| substrate.entities.get_if_object_alive(first))
     else {
         return false;
     };
@@ -2792,7 +2815,10 @@ pub fn ares_engineer_repairs_rubble(
     target_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(actor), Some(target)) = (entities.get(actor_id), entities.get(target_id)) else {
+    let (Some(actor), Some(target)) = (
+        entities.get_if_object_alive(actor_id),
+        entities.get_if_object_alive(target_id),
+    ) else {
         return false;
     };
     interner
@@ -3049,7 +3075,10 @@ pub fn infiltrator_building_action_with(
     target_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(actor), Some(target)) = (entities.get(actor_id), entities.get(target_id)) else {
+    let (Some(actor), Some(target)) = (
+        entities.get_if_object_alive(actor_id),
+        entities.get_if_object_alive(target_id),
+    ) else {
         return false;
     };
     if actor.category() != EntityCategory::Infantry
@@ -3211,8 +3240,10 @@ pub fn infiltrate_action(
     building_id: u64,
     rules: &RuleSet,
 ) -> InfiltrateAction {
-    let (Some(infantry), Some(building)) = (entities.get(infantry_id), entities.get(building_id))
-    else {
+    let (Some(infantry), Some(building)) = (
+        entities.get_if_object_alive(infantry_id),
+        entities.get_if_object_alive(building_id),
+    ) else {
         return InfiltrateAction::None;
     };
     if building.category() != EntityCategory::Structure {
@@ -3261,8 +3292,8 @@ pub(crate) fn infiltrator_target_building(
     let Some(crate::sim::combat::TargetKind::Entity(building_id)) = target else {
         return None;
     };
-    let actor = entities.get(actor_id)?;
-    let building = entities.get(building_id)?;
+    let actor = entities.get_if_object_alive(actor_id)?;
+    let building = entities.get_if_object_alive(building_id)?;
     if actor.category() != EntityCategory::Infantry
         || actor.navigation.nav_com().is_some()
         || building.category() != EntityCategory::Structure
@@ -3455,7 +3486,7 @@ fn infantry_per_cell_building_admission(
     //which must not be treated as ordinary bridge repair. Stock CABHUT
     //has no UndeploysInto. One-cell building conversion remains a separate mechanism; ordinary
     //Engineer entry below shares this admitted ground-building identity.
-    if let Some(target) = nav_object.and_then(|id| entities.get(id))
+    if let Some(target) = nav_object.and_then(|id| entities.get_if_object_alive(id))
         && target.category() == EntityCategory::Structure
         && interner
             .object_type(target.type_ref(), rules)
@@ -3509,7 +3540,7 @@ impl Simulation {
         {
             self.infantry_enter_idle_mode(id, rules, registry, frame_effects);
         }
-        let Some(infantry) = self.substrate.entities.get(id) else {
+        let Some(infantry) = self.substrate.entities.get_if_object_alive(id) else {
             return Ok(BuildingEntryResult::default());
         };
         let at = crate::sim::movement::ground_pose::position_world_coord(&infantry.position);
@@ -3556,7 +3587,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<BuildingEntryResult, super::FrameAdvanceError> {
-        let Some(engineer) = self.substrate.entities.get(engineer_id) else {
+        let Some(engineer) = self.substrate.entities.get_if_object_alive(engineer_id) else {
             return Ok(BuildingEntryResult::default());
         };
         if engineer.category() != EntityCategory::Infantry {
@@ -3588,7 +3619,7 @@ impl Simulation {
         //change either object; reload the Infantry after returning.
         let mut context = super::UninitContext::new(rules).with_effects(frame_effects);
         self.dispatch_object_tag_event(building_id, 1, Some(engineer_id), None, context.reborrow());
-        let Some(engineer) = self.substrate.entities.get(engineer_id) else {
+        let Some(engineer) = self.substrate.entities.get_if_object_alive(engineer_id) else {
             return Ok(BuildingEntryResult::default());
         };
         let Some(infantry_type) = self.object_type(engineer.type_ref(), rules) else {
@@ -3799,7 +3830,7 @@ impl Simulation {
                 // Lab stops being a free source of tech, and a mod's derelict
                 // defense or power plant works and draws its power (#5619).
                 let mut restore_derelict_power = false;
-                if let Some(building) = self.substrate.entities.get(building_id)
+                if let Some(building) = self.substrate.entities.get_if_object_alive(building_id)
                     && let Some(old_house) = self.houses.get_mut(&building.owner())
                 {
                     old_house.notify_building_capture();
@@ -3867,7 +3898,8 @@ impl Simulation {
                         self.apply_call_follow_ups(rules, context.effects());
                     }
                 }
-                if let Some(building) = self.substrate.entities.get_mut(building_id) {
+                if let Some(building) = self.substrate.entities.get_mut_if_object_alive(building_id)
+                {
                     // Techno+0x338 (`0x00519F94`).
                     building
                         .seldom
@@ -4166,7 +4198,7 @@ impl Simulation {
                 cell,
                 frame_effects,
             );
-            if let Some(hut) = self.substrate.entities.get_mut(building_id) {
+            if let Some(hut) = self.substrate.entities.get_mut_if_object_alive(building_id) {
                 hut.building.pending_c4_detonation.cancel();
             }
             return;

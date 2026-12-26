@@ -20,13 +20,13 @@ impl Field {
              [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
              [Flak]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=AA\n[AA]\nAA=yes\nAG=no\n\
              [Arty]\nDamage=90\nROF=100\nRange=12\nWarhead=AP\nProjectile=SHELL\n\
-             [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n\
+             [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n4=ARTYTRUCK\n[ARTYTRUCK]\nStrength=200\nSpeed=5\nPrimary=Arty\n\
              [SCHP]\nStrength=300\nCost=1100\nSpeed=12\nConsideredAircraft=yes\nIsSimpleDeployer=yes\nDeployFire=yes\nPrimary=Gun\nSecondary=Arty\n\
              [TANK]\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
              [MINER]\nStrength=700\nCost=1400\nSpeed=5\nHarvester=yes\nResourceGatherer=yes\n\
-             [InfantryTypes]\n0=RIFLE\n[RIFLE]\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
-             [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n\
+             [InfantryTypes]\n0=RIFLE\n[RIFLE]\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
+             [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
              [REF]\nRefinery=yes\nCost=2000\nStrength=1000\n\
              [FACTORY]\nFactory=UnitType\nCost=2000\nStrength=1000\n\
              [PLANT]\nStrength=600\nCost=600\nPower=100\n\
@@ -188,6 +188,64 @@ fn shots(state: &ArmyState, id: u64) -> usize {
 }
 
 #[test]
+fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
+    let mut f = Field::new();
+    f.sim.spawn_object("TANK", "Americans", 12, 16, 0, &f.rules).unwrap();
+    for x in [43, 24] {
+        f.sim.spawn_object("TANK", "Russians", x, 20, 0, &f.rules).unwrap();
+    }
+    let units = (1..=12).map(|id| Own {
+        cell: if id <= 6 { (20,12) } else { (20,28) }, ..f.tank(id)
+    }).collect();
+    let mut view = huts_view(1000, units, vec![]);
+    view.seen.push(f.enemy(50,"TOWER",(29,20),500));
+    let mut state = ArmyState { step: (27,20), step_frame: 970, ..Default::default() };
+    let run = |view:&View, state:&mut ArmyState| {
+        let mut orders = Orders::new(view.owner,1,view.frame);
+        staging::regroup(&f.sim,view,&f.profiles,state,&mut orders,&view.army().collect::<Vec<_>>(),(20,20))
+    };
+    assert!(run(&view,&mut state));
+    for order in state.orders.values() {
+        assert!(distance_sq(decode_cell_key(order.target),(29,20)) > 5*5);
+    }
+    view.frame += 180;
+    assert!(!run(&view,&mut state));
+    view.frame = 1000;
+    view.owner = f.key("Americans");
+    view.enemies = vec![f.key("Russians")];
+    let (_,mut attack) = f.wave(view.seen.clone());
+    attack.step = (20,20);
+    attack.step_frame = 100;
+    attack.wave = (1..=12).collect();
+    f.decide(&view, &mut attack);
+    assert_eq!(attack.step, (28,20));
+    assert!(!attack.orders.is_empty());
+    assert!(attack.orders.values().all(|o| o.kind == MOVE && decode_cell_key(o.target).0 == 20));
+    view.seen.push(f.enemy(51, "POST", (23,20), 500));
+    assert!(run(&view, &mut state), "empty garrison");
+    view.seen[1].cargo.push(f.key("RIFLE"));
+    assert!(!run(&view, &mut state), "occupied garrison");
+    view.seen.pop();
+    view.seen[0].cell = (24,20);
+    assert!(!run(&view,&mut state));
+
+    // Only the far tank is a strategic objective. The nearer one covers
+    // the assembly point and must prevent the stop order in either mode.
+    let mut index = crate::sim::vera_commander::view::FrameWorldIndex::default();
+    for grouped in [false, true] {
+        index.rebuild(&f.sim, &f.rules, &f.profiles, grouped);
+        let survey = View::read_with_index(
+            &f.sim, &f.rules, &f.profiles, view.owner, false, false, &index,
+        ).unwrap();
+        assert_eq!(survey.seen.len(), if grouped { 1 } else { 2 });
+        view.seen = vec![f.enemy(50, "TOWER", (29, 20), 500)];
+        view.seen.extend(survey.seen);
+        view.formation = survey.formation;
+        assert!(!run(&view, &mut state));
+    }
+}
+
+#[test]
 fn next_gen_switches_off_bait_but_keeps_an_equally_good_target() {
     let f = Field::new();
     let mut tank = f.tank(1);
@@ -283,6 +341,67 @@ fn next_gen_ends_a_pursuit_when_the_leader_waits_for_the_column() {
         );
         assert!(!state.orders.contains_key(&1));
     }
+}
+
+#[test]
+fn escorts_share_fire_with_each_other_and_the_advancing_column() {
+    let f = Field::new();
+    let launcher = Own { type_id: f.key("ARTYTRUCK"), ..f.tank(1) };
+    let mut view = huts_view(1000, vec![launcher, f.tank(2), f.tank(3), f.tank(4)], vec![]);
+    view.seen.push(f.enemy(55, "TANK", (13, 10), 1));
+    view.seen.push(f.enemy(56, "TANK", (14, 10), 300));
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    escorts::cover(&f.sim, &view, &f.profiles, &mut state, &mut orders,
+        &view.army().collect::<Vec<_>>(), &[1]);
+    assert_eq!(state.orders[&2].target, 55);
+    assert_eq!(state.orders[&3].target, 56);
+    assert!(!orders.needs_fire(&view.seen[0]));
+    assert!(!orders.held(4));
+}
+
+#[test]
+fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
+    let f = Field::new();
+    let truck = Own { type_id: f.key("ARTYTRUCK"), ..f.tank(1) };
+    let mut view = huts_view(1000, vec![truck, f.tank(2), f.tank(3), f.tank(4)], vec![]);
+    view.seen.push(f.enemy(55, "TOWER", (21,10), 500));
+    let mut state = ArmyState::default();
+    for rush in [false,true] {
+        if rush {
+            view.enemies.push(f.key("Russians"));
+            view.add_grouped_contact(f.enemy(56, "TANK", (14,10), 300));
+            view.own[2].type_id = f.key("SCOUT");
+            view.own[3].type_id = f.key("SCOUT");
+        }
+        let group: Vec<_> = view.army().collect();
+        let mut orders = Orders::new(view.owner, 1, 1000);
+        let firing = tactics::focus_siege_standoff(&f.sim, &view, &f.profiles, &f.tuning,
+            &mut state, &mut orders, &group);
+        escorts::cover(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &firing);
+        orders.attack_move(&mut state, &group, (21,10));
+        assert!(orders.held(2) && orders.held(3) && !orders.held(4));
+        assert_eq!(state.orders[&4].kind, ATTACK_MOVE);
+        if rush { assert_eq!(state.orders[&2].target, 56); }
+        else { assert!(!state.orders.contains_key(&2)); }
+    }
+    for id in 5..11 {
+        view.own.push(f.tank(id));
+        view.seen.push(f.enemy(60+id,"TANK",(14,10),300));
+    }
+    let group: Vec<_> = view.army().collect();
+    let mut orders = Orders::new(view.owner, 2, 1030);
+    escorts::cover(&f.sim,&view,&f.profiles,&mut state,&mut orders,&group,&[1]);
+    assert_eq!((2..11).filter(|&id| orders.held(id)).count(),6);
+    // Distant contacts must not change which local attacker gets an escort.
+    for id in 100..2100 {
+        view.seen.push(f.enemy(id, "TANK", (55, 55), 300));
+    }
+    let group: Vec<_> = view.army().collect();
+    let mut orders = Orders::new(view.owner, 3, 1060);
+    escorts::cover(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &[1]);
+    assert_eq!(state.orders[&2].target, 56);
+    assert_eq!((2..11).filter(|&id| orders.held(id)).count(), 6);
 }
 
 #[test]
@@ -514,4 +633,70 @@ fn next_gen_estimates_loss_of_power_per_opponent_and_per_plant() {
     assert_eq!(f.pick(&memory, &[11], 0).unpowers, 0);
     memory.objects.get_mut(&14).unwrap().lost = true;
     assert!(f.pick(&memory, &[11], 0).unpowers > 0);
+}
+
+#[test]
+fn mixed_home_guard_and_short_local_relief() {
+    let f = Field::new();
+    let mut own: Vec<_> = (1..=10).map(|i| f.tank(i)).collect();
+    own[0].mission = Some(MissionType::Attack);
+    own[1].mission = Some(MissionType::Guard);
+    own[2].mission = Some(MissionType::Guard);
+    own[2].cell = (35, 35);
+    own[3].mission = Some(MissionType::Guard);
+    own[9].kind = Kind::Infantry;
+    own[9].type_id = f.key("RIFLE");
+    own[9].hp = 100;
+    let mut view = huts_view(1000, own, vec![]);
+    view.base_center = (10, 10);
+    view.enemies.push(f.key("Russians"));
+    view.add_grouped_contact(f.enemy(60, "TANK", (15, 10), 300));
+    let group: Vec<_> = view.army().collect();
+    let guard = guard_worth(&view, &f.profiles, &group, 900, 2000, true, true);
+    assert!(guard.contains(&10) && guard.contains(&1));
+    let mut state = ArmyState::default();
+    use crate::sim::commander_state::{Drop, Hunt, Leg, Trip};
+    state.guard.push(5);
+    state.hunt = Some(Hunt { units: vec![6], target: 60, cell: (15, 10), frame: 980 });
+    state.trips.push(Trip {
+        transport: 100, passengers: vec![7], leg: Leg::Boarding, frame: 980,
+    });
+    state.drops.push(Drop {
+        lift: 101, passengers: vec![8], target: 60, landing: (15, 10),
+        turns: vec![], leg: Leg::Boarding, frame: 980,
+    });
+    state.boarding.insert(10, (9, 980));
+    let mut orders = Orders::new(view.owner, 1, 1000);
+    let mut defenders = vec![];
+    reinforce(
+        &view,
+        &f.sim,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &[4],
+        &mut defenders,
+    );
+    assert!(!orders.held(4));
+    assert_eq!(state.orders[&2].target, 60);
+    assert!((5..=10).all(|id| !orders.held(id)));
+    assert!(!orders.held(3));
+
+    // A previously damaged idle tank does not summon reinforcements.
+    view.own[0].mission = Some(MissionType::Guard);
+    view.own[0].hp = 100;
+    let group: Vec<_> = view.army().collect();
+    let mut quiet = Orders::new(view.owner, 2, 1030);
+    reinforce(
+        &view,
+        &f.sim,
+        &f.profiles,
+        &mut ArmyState::default(),
+        &mut quiet,
+        &group,
+        &[],
+        &mut Vec::new(),
+    );
+    assert!(quiet.into_groups().is_empty());
 }

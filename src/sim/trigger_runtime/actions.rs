@@ -241,6 +241,17 @@ impl Simulation {
         }
         found
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn trigger_change_all_house_objects_for_test(
+        &mut self,
+        owner: crate::sim::intern::InternedId,
+        target: crate::sim::intern::InternedId,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        let mut effects = FrameEffects::default();
+        self.trigger_change_all_house_objects(owner, target, rules, None, &mut effects)
+    }
 }
 
 ///Tag6E5380: identity membership of a live Trigger in the Tag's chain.
@@ -1116,7 +1127,7 @@ impl Simulation {
                     })
                     .unwrap_or_default();
                 for id in ids {
-                    let matches = self.substrate.entities.get(id).is_some_and(|entity| {
+                    let matches = self.substrate.entities.get_if_object_alive(id).is_some_and(|entity| {
                         self.resolve(entity.type_ref()) == action.inline_type_name()
                     });
                     if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {

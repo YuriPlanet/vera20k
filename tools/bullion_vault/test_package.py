@@ -87,12 +87,14 @@ class ExtendedRelease(unittest.TestCase):
                 self.assertIn("DXSGNL", read_ini(radar))
                 self.assertIn("VFUEL", read_ini(fuel))
                 self.assertIn("VFOIL", read_ini(fuel))
+                self.assertIn("VFBUNK", read_ini(fuel))
             strings = read_ini("strings.ini")["Strings"]
             for unit, art, name in (
                 ("VTRDC", "vault-art.ini", "Treasury"),
                 ("DXSGNL", "graphics.ini", "Skywarden"),
                 ("VFUEL", "fuel-art.ini", "Fuel Truck"),
                 ("VFOIL", "fuel-art.ini", "Oil Refinery"),
+                ("VFBUNK", "fuel-art.ini", "Fuel Storage Bunker"),
             ):
                 self.assertEqual(strings["NAME:" + unit], name)
                 self.assertTrue(strings["STT:" + unit])
@@ -110,6 +112,14 @@ class ExtendedRelease(unittest.TestCase):
                 self.assertIn(faction, fuel["VFOIL"]["Owner"].split(","))
             self.assertTrue(fuel["VFOIL"].getboolean("Powered"))
             self.assertGreater(fuel["VFOIL"].getint("Fuel.Production"), 0)
+            self.assertEqual(fuel["BuildingTypes"]["FuelStorage"], "VFBUNK")
+            bunker = fuel["VFBUNK"]
+            self.assertEqual(bunker["Prerequisite"], "VFOIL")
+            self.assertEqual(bunker["Owner"], fuel["VFOIL"]["Owner"])
+            self.assertEqual(bunker.getint("Fuel.Cargo"), 6)
+            self.assertEqual(bunker.getint("Fuel.Production", 0), 0)
+            self.assertEqual(bunker.getint("Fuel.Radius", 0), 0)
+            self.assertFalse(bunker.getboolean("Fuel.Well", False))
             self.assertTrue(fuel["CAOILD"].getboolean("Fuel.Well"))
             for asset in ("vfuel.vxl", "vfuel.hva", "VFOIL.png", "VFOIL.mask.png",
                           "VFOILMK.png", "VFOILMK.mask.png"):
@@ -153,6 +163,7 @@ class ExtendedRelease(unittest.TestCase):
                 self.assertGreater(flight[jet].getint("Fuel.Range"), 0)
                 aa = flight[flight[jet]["Flight.AA"]]
                 self.assertEqual(aa["Projectile"], "AAHeatSeeker")
+                self.assertEqual(aa.getfloat("Range"), 13.5)
                 bomb = flight[flight[jet]["Flight.Bomb"]]
                 self.assertEqual(bomb.getint("Burst"), 1)
                 projectile = flight[bomb["Projectile"]]
@@ -209,11 +220,13 @@ class ExtendedRelease(unittest.TestCase):
         for name, count in (
             ("VTRDC", 2), ("VTRDCMK", 25), ("VTLIFT", 90),
             ("VFOIL", 2), ("VFOILMK", 18),
+            ("VFBUNK", 2), ("VFBUNKMK", 14),
         ):
             for suffix in (".png", ".mask.png"):
                 art = (package.SOURCE / (name + suffix)).read_bytes()
                 self.assertEqual(art[:8], b"\x89PNG\r\n\x1a\n")
-                self.assertEqual(struct.unpack_from(">II", art, 16), (240, 200))
+                size = (160, 144) if name.startswith("VFBUNK") else (240, 200)
+                self.assertEqual(struct.unpack_from(">II", art, 16), size)
                 self.assertEqual(struct.unpack_from(">I", art, art.index(b"acTL") + 4)[0], 2 * count)
 
     def test_refinery_art_bindings(self):
@@ -227,6 +240,20 @@ class ExtendedRelease(unittest.TestCase):
         self.assertTrue(refinery.getboolean("Remapable"))
         icon = (package.SOURCE / refinery["CameoPicture"]).read_bytes()
         self.assertEqual(struct.unpack_from(">II", icon, 16), (60, 48))
+
+    def test_bunker_art_bindings(self):
+        package.build(self.zip)
+        with zipfile.ZipFile(self.zip) as z:
+            art = configparser.ConfigParser()
+            art.read_string(z.read("fuel-art.ini").decode())
+            bunker = art["VFBUNK"]
+            self.assertEqual(bunker["Foundation"], "2x2")
+            self.assertEqual(bunker["Picture"], "VFBUNK.png")
+            self.assertEqual(bunker["PictureSize"], "160,144")
+            self.assertEqual(bunker["Buildup"], "VFBUNKMK")
+            self.assertTrue(bunker.getboolean("Remapable"))
+            icon = z.read(bunker["CameoPicture"])
+            self.assertEqual(struct.unpack_from(">II", icon, 16), (60, 48))
 
     def test_missing_or_modified_files_fail(self):
         source = self.root / "input"

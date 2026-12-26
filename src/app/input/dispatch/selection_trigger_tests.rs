@@ -575,6 +575,176 @@ fn pending_shift_click_toggles_and_shift_band_adds_against_live_membership() {
     });
 }
 
+#[test]
+fn releasing_outside_the_map_frees_the_next_planning_hover() {
+    use crate::app::input::planning_mode;
+    use crate::app::strings::Strings;
+
+    crate::test_fixture::on_game_stack(|| {
+        let (mut sim, rules) = two_house_fixture(&[42]);
+        let owner = sim.session().current_house().unwrap();
+        plan_to_shared_node(&mut sim, &rules, &[42]);
+        let target = Command::Move {
+            entity_id: 42,
+            target_rx: 10,
+            target_ry: 7,
+        };
+        let record = sim
+            .encode_planning_order_record(owner, &target, None)
+            .unwrap();
+        let command = sim.decode_native_command_record(&record, 0).unwrap();
+        assert!(sim.apply_command("Local", &command.payload, Some(&rules)));
+        let graph = sim.planning_draw_graph(owner, None, None);
+        let [a, b] = [0, 1].map(|i| {
+            let coord = graph.nodes[i].coord;
+            let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+            [x as i32, y as i32]
+        });
+        queue_with(sim, &rules, true, |ctx| {
+            let hover = |ctx: &mut super::SelectionCtx<'_>, point| {
+                planning_mode::frame_pass(
+                    ctx,
+                    &Strings::new(None),
+                    &mut Default::default(),
+                    Some(point),
+                );
+                let sim = &ctx.bus.sim_runtime.runtime().unwrap().simulation;
+                ctx.input.planning().hover_hit(sim, None, point)
+            };
+            let pressed = hover(ctx, a);
+            assert_eq!(pressed, Some(graph.nodes[0].id));
+            planning_mode::note_left_press(ctx.input, pressed);
+            assert!(ctx.input.tactical_mouse_mut().begin_left_press());
+            assert_eq!(hover(ctx, b), None, "the press still owns A");
+            // Black-border release ends capture without calling connect_at_cursor.
+            assert!(ctx.input.tactical_mouse_mut().end_left_press());
+            assert_eq!(hover(ctx, b), Some(graph.nodes[1].id));
+
+            // Focus loss can also drop a right release before PlanMgr sees it.
+            let right = winit::event::MouseButton::Right;
+            ctx.input
+                .tactical_mouse_mut()
+                .record_physical_button(right, true);
+            planning_mode::right_press(ctx.input, ctx.bus.sim_runtime, Some(&rules));
+            assert_eq!(hover(ctx, a), None);
+            ctx.input
+                .tactical_mouse_mut()
+                .record_physical_button(right, false);
+            assert_eq!(hover(ctx, a), Some(graph.nodes[0].id));
+        });
+    });
+}
+
+#[test]
+fn ifv_entry_notifies_then_empty_hover_survives_engineer_recall() {
+    use crate::app::input::planning_mode;
+    use crate::app::strings::Strings;
+    use crate::sim::combat::TargetKind;
+    use crate::sim::mission::MissionType;
+    use crate::sim::world::LifecycleOutput;
+
+    crate::test_fixture::on_game_stack(|| {
+        let Some(retail) =
+            crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+        else {
+            return;
+        };
+        let rules = &retail.rules;
+        let mut sim = crate::sim::arena_fixture::rival_arena(rules, 42);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        sim.set_input_delay_ticks(0);
+        let owner = sim.interner().get("Americans").unwrap();
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        sim.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .set_player_control_for_test(true);
+        let engineer = sim
+            .spawn_object("ENGINEER", "Americans", 12, 14, 0, rules)
+            .unwrap();
+        let ifv = sim
+            .spawn_object("FV", "Americans", 16, 14, 0, rules)
+            .unwrap();
+        crate::sim::arena_fixture::discover(&mut sim, engineer);
+        super::schedule_control_group_assignment(&mut sim, "Americans", 0, vec![engineer]).unwrap();
+        let assigned = sim.take_due_commands();
+        assert!(sim.apply_command("Americans", &assigned[0].payload, Some(rules)));
+
+        let enter = Command::clicked_mission(engineer, MissionType::Enter, TargetKind::Entity(ifv));
+        let record = sim
+            .encode_planning_order_record(owner, &enter, None)
+            .unwrap();
+        let command = sim.decode_native_command_record(&record, 0).unwrap();
+        assert!(sim.apply_command("Americans", &command.payload, Some(rules)));
+        let outputs = sim.take_lifecycle_outputs_for_test();
+        let graph = sim.planning_draw_graph(owner, None, None);
+        let coord = graph.nodes[0].coord;
+        let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+        let point = [x as i32, y as i32];
+        let (mut rt, input) = queue_with(sim, rules, true, |ctx| {
+            let strings = Strings::new(None);
+            ctx.input.replace_selection_order(vec![engineer], true);
+            for output in outputs {
+                if let LifecycleOutput::PlanningFramePassQueued {
+                    owner: house,
+                    message,
+                } = output
+                {
+                    planning_mode::append_output(
+                        ctx.input,
+                        &mut ctx.bus.message_ctx(),
+                        ctx.match_audio,
+                        &strings,
+                        owner == house,
+                        message,
+                        true,
+                    );
+                }
+            }
+            planning_mode::frame_pass(ctx, &strings, &mut Default::default(), Some(point));
+            assert!(ctx.input.selection_order().is_empty());
+            assert_eq!(ctx.bus.messages.messages().len(), 1);
+            assert_eq!(
+                ctx.bus.messages.messages()[0].text,
+                "MSG:PostTerminatingCommand"
+            );
+            assert_eq!(ctx.input.planning().highlighted_node(), None);
+            let hit = |ctx: &super::SelectionCtx<'_>| {
+                let sim = &ctx.bus.sim_runtime.runtime().unwrap().simulation;
+                ctx.input.planning().hover_hit(sim, None, point)
+            };
+            // Planning_Update tests hover before applying the forced deselection.
+            assert_eq!(hit(ctx), None);
+            planning_mode::frame_pass(ctx, &strings, &mut Default::default(), Some(point));
+            assert_eq!(hit(ctx), Some(graph.nodes[0].id));
+            super::handle_control_group_command(
+                ctx,
+                &mut crate::ui::sidebar::gadget_flash::SidebarGadgetState::new(),
+                &mut Default::default(),
+                &mut Default::default(),
+                0,
+                super::GroupPress::Key,
+            );
+            planning_mode::frame_pass(ctx, &strings, &mut Default::default(), Some(point));
+            assert_eq!(ctx.bus.messages.messages().len(), 1);
+        });
+        assert_eq!(input.selection_order(), [engineer]);
+        let sim = &mut rt.simulation;
+        assert_eq!(
+            input.planning().hover_hit(sim, Some(engineer), point),
+            Some(graph.nodes[0].id)
+        );
+        let close = sim
+            .encode_plan_connect_record_at_screen(owner, engineer, point)
+            .unwrap();
+        let command = sim.decode_native_command_record(&close, 0).unwrap();
+        assert!(sim.apply_command("Americans", &command.payload, Some(rules)));
+        assert_eq!(sim.planning_paths(owner)[0].loop_start, Some(0));
+    });
+}
+
 fn team_key_after_band(
     mut scene: Simulation,
     rules: &RuleSet,

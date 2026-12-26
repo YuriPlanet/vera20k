@@ -370,6 +370,23 @@ pub struct Towers {
     pub air: AirThreat,
     /// The raid that counts ([`recent_raid`]).
     pub raid: i64,
+    /// Range of approaching siege vehicles. Static guns must be able to reply.
+    pub incoming_range: i32,
+}
+
+/// Minimum ground reach of an artillery vehicle in the Adaptive plan.
+pub const SIEGE_RANGE: i32 = 9;
+
+/// Use the current survey, including between commander turns. A column
+/// already within sixteen cells threatens the site even when it stops.
+pub fn siege_threatens(
+    group: &crate::sim::commander_state::EnemyGroup,
+    survey: u32,
+    site: (u16, u16),
+) -> bool {
+    let distance = distance_sq(group.cell, site);
+    group.seen == survey && distance <= 48 * 48
+        && (distance <= 16 * 16 || group.closing_on(site) >= 3)
 }
 
 impl Towers {
@@ -419,7 +436,7 @@ impl Towers {
     ) -> Self {
         let commander: Option<&CommanderState> =
             houses.get(&owner).and_then(|house| house.vera_commander());
-        Self::of(
+        let mut result = Self::of(
             entities,
             interner,
             rules,
@@ -428,7 +445,32 @@ impl Towers {
             commander.map_or(0, |commander| {
                 recent_raid(commander.army.raid, commander.army.raid_frame, frame)
             }),
-        )
+        );
+        if let Some(brain) = commander
+            && houses.get(&owner).and_then(|h| h.ai_rules(rules).vera_brain_tuning())
+                .is_some_and(|t| t.next_gen)
+            && !brain.army.groups.is_empty()
+        {
+            // The commander replaces its memory on each survey. Never use
+            // a retained trail with a contact from a different survey.
+            let sites = own_buildings(entities, interner, rules, owner);
+            result.incoming_range = brain.army.groups.iter().filter_map(|group| {
+                let mut members = group.members.iter()
+                    .filter_map(|id| brain.memory.objects.get(id))
+                    .filter(|e| !e.lost && e.seen == group.seen);
+                let first = members.next()?;
+                if !sites.iter().any(|site| siege_threatens(group, first.seen, site.cell)) {
+                    return None;
+                }
+                std::iter::once(first).chain(members)
+                    .filter_map(|e| interner.object_type(e.type_id, rules))
+                    .filter(|ty| !flies(ty) && !ty.naval && ty.category == ObjectCategory::Vehicle)
+                    .filter_map(|ty| ground_reach(rules, ty))
+                    .filter(|&range| range >= SIEGE_RANGE)
+                    .max()
+            }).max().unwrap_or(0);
+        }
+        result
     }
 
     /// The most defenses that hit aircraft the threat calls for.
@@ -462,7 +504,8 @@ impl Towers {
     pub fn allows(&self, rules: &RuleSet, ty: &ObjectType) -> bool {
         let room = match tower(rules, ty) {
             None => return true,
-            Some(Tower::Powered) => self.powered < self.powered_cap(),
+            Some(Tower::Powered) => self.powered < self.powered_cap()
+                && ground_reach(rules, ty).is_none_or(|range| range >= self.incoming_range),
             Some(Tower::AntiAir { ground }) => {
                 self.anti_air_room() || (ground && self.other < self.other_cap())
             }

@@ -1059,17 +1059,20 @@ pub struct WeaponSlots {
     pub(super) turret_count: i32,
     pub(super) weapon_count: i32,
     pub(super) clear_all_weapons: bool,
-    /// Phobos `TechnoTypeExt::MultiWeapon`: enables the `WeaponX` read path
-    /// without `TurretCount`/`Gunner`/gattling. Phobos off gates its use.
+    /// Phobos `MultiWeapon=` (`Valueable<bool>`, default `false`): enables
+    /// `Weapon1..WeaponCount` / `EliteWeapon1..WeaponCount` and numbered
+    /// `Weapon%dFLH` / `Weapon%dFLH.BurstN` without requiring `TurretCount > 0`.
     #[serde(default)]
     pub(super) multi_weapon: bool,
-    /// Phobos `MultiWeapon.SelectCount`, default 2 (constructor default).
-    #[serde(default = "default_multi_weapon_select_count")]
-    pub(super) multi_weapon_select_count: i32,
-    /// Phobos `MultiWeapon.IsSecondary`, resized to WeaponCount when the
-    /// non-empty integer list replaces it. Empty means the default index!=0.
+    /// Phobos `MultiWeapon.SelectCount=` (`Valueable<int>`, default `2`):
+    /// number of leading weapon slots evaluated by automatic weapon selection
+    /// and multi-weapon guard range. `None` means omitted (resolves to `2`).
     #[serde(default)]
-    pub(super) multi_weapon_is_secondary: Vec<bool>,
+    pub(super) multi_weapon_select_count: Option<i32>,
+    /// Phobos `MultiWeapon.IsSecondary=` (`ValueableVector<int>`): zero-based
+    /// weapon slot indices treated as secondary weapons during selection.
+    #[serde(default)]
+    pub(super) multi_weapon_is_secondary: Vec<i32>,
     /// Phobos `ForceWeapon*`, `ForceAAWeapon*` and
     /// `NoSecondaryWeaponFallback*` retained across Rules passes.
     #[serde(default)]
@@ -1106,10 +1109,6 @@ pub struct WeaponSlots {
     pub(super) offsets: crate::rules::weapon_offsets::WeaponOffsets,
 }
 
-fn default_multi_weapon_select_count() -> i32 {
-    2
-}
-
 impl Default for WeaponSlots {
     fn default() -> Self {
         Self {
@@ -1117,7 +1116,7 @@ impl Default for WeaponSlots {
             weapon_count: 0,
             clear_all_weapons: false,
             multi_weapon: false,
-            multi_weapon_select_count: default_multi_weapon_select_count(),
+            multi_weapon_select_count: None,
             multi_weapon_is_secondary: Vec::new(),
             phobos_weapon_selection: Default::default(),
             read_multi_weapon: false,
@@ -1135,18 +1134,6 @@ impl Default for WeaponSlots {
 }
 
 impl WeaponSlots {
-    pub fn multi_weapon(&self) -> bool {
-        self.multi_weapon
-    }
-
-    pub fn multi_weapon_select_count(&self) -> i32 {
-        self.multi_weapon_select_count
-    }
-
-    pub fn multi_weapon_is_secondary(&self) -> &[bool] {
-        &self.multi_weapon_is_secondary
-    }
-
     pub fn phobos_weapon_selection(&self) -> &crate::rules::object_type::PhobosWeaponSelection {
         &self.phobos_weapon_selection
     }
@@ -1180,6 +1167,22 @@ impl WeaponSlots {
 
     pub fn weapon_count(&self) -> i32 {
         self.weapon_count
+    }
+
+    pub fn multi_weapon(&self) -> bool {
+        self.multi_weapon
+    }
+
+    pub fn multi_weapon_select_count(&self) -> i32 {
+        self.multi_weapon_select_count.unwrap_or(2)
+    }
+
+    pub fn multi_weapon_is_secondary(&self) -> &[i32] {
+        &self.multi_weapon_is_secondary
+    }
+
+    pub(crate) fn uses_numbered_weapons(&self) -> bool {
+        self.turret_count > 0 || (self.multi_weapon && self.weapon_count > 0)
     }
 
     pub fn base(&self) -> Vec<Option<String>> {

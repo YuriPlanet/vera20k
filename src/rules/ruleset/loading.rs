@@ -296,9 +296,7 @@ impl RuleSet {
                 object.weapon_count = slots.weapon_count();
                 object.multi_weapon = slots.multi_weapon();
                 object.multi_weapon_select_count = slots.multi_weapon_select_count();
-                object
-                    .multi_weapon_is_secondary
-                    .clone_from(&slots.multi_weapon_is_secondary().to_vec());
+                object.multi_weapon_is_secondary = slots.multi_weapon_is_secondary().to_vec();
                 object.phobos_weapon_selection = slots.phobos_weapon_selection().clone();
                 object.set_phobos_voice_weapon_states(
                     slots.phobos_voice_weapon_attacks().to_vec(),
@@ -3314,7 +3312,10 @@ mod deezire_compat {
         );
         let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
 
-        assert_eq!(rules.type_array_ids(ObjectCategory::Infantry), &["MECHANIC"]);
+        assert_eq!(
+            rules.type_array_ids(ObjectCategory::Infantry),
+            &["MECHANIC"]
+        );
         assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["HARV"]);
         assert_eq!(
             rules.type_array_index(ObjectCategory::Infantry, "MECHANIC"),
@@ -3325,9 +3326,19 @@ mod deezire_compat {
             None,
             "FreeUnit must not invent a duplicate VehicleTypes entry"
         );
-        assert!(rules.object_in_category(ObjectCategory::Infantry, "MECHANIC").is_some());
-        assert!(rules.object_in_category(ObjectCategory::Vehicle, "MECHANIC").is_none());
-        let depot = rules.object_in_category(ObjectCategory::Building, "NADEPT").expect("NADEPT reads");
+        assert!(
+            rules
+                .object_in_category(ObjectCategory::Infantry, "MECHANIC")
+                .is_some()
+        );
+        assert!(
+            rules
+                .object_in_category(ObjectCategory::Vehicle, "MECHANIC")
+                .is_none()
+        );
+        let depot = rules
+            .object_in_category(ObjectCategory::Building, "NADEPT")
+            .expect("NADEPT reads");
         assert_eq!(depot.free_unit.as_deref(), Some("MECHANIC"));
         assert_eq!(rules.building_free_unit("NADEPT"), Some("MECHANIC"));
     }
@@ -3339,7 +3350,9 @@ mod deezire_compat {
              [HARV]\nStrength=500\n[NAREFN]\nStrength=1000\nFreeUnit=HARV\n",
         );
         let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
-        let refinery = rules.object_in_category(ObjectCategory::Building, "NAREFN").expect("NAREFN reads");
+        let refinery = rules
+            .object_in_category(ObjectCategory::Building, "NAREFN")
+            .expect("NAREFN reads");
         assert_eq!(refinery.free_unit.as_deref(), Some("HARV"));
         assert_eq!(rules.building_free_unit("NAREFN"), Some("HARV"));
         assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["HARV"]);
@@ -3350,12 +3363,21 @@ mod deezire_compat {
         let ini = IniFile::from_str(
             "[General]\nSmallVisceroid=VISC_SML\n[VehicleTypes]\n0=HARV\n[HARV]\nStrength=500\n",
         );
-        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read despite the missing section");
+        let rules =
+            RuleSet::from_ini(&ini).expect("the synthetic rules read despite the missing section");
         let vehicles = rules.type_array_ids(ObjectCategory::Vehicle);
-        assert!(vehicles.iter().any(|id| id == "VISC_SML"), "implicit allocation is retained: {vehicles:?}");
-        assert_eq!(rules.type_array_index(ObjectCategory::Vehicle, "VISC_SML"), Some(1));
         assert!(
-            rules.object_in_category(ObjectCategory::Vehicle, "VISC_SML").is_some(),
+            vehicles.iter().any(|id| id == "VISC_SML"),
+            "implicit allocation is retained: {vehicles:?}"
+        );
+        assert_eq!(
+            rules.type_array_index(ObjectCategory::Vehicle, "VISC_SML"),
+            Some(1)
+        );
+        assert!(
+            rules
+                .object_in_category(ObjectCategory::Vehicle, "VISC_SML")
+                .is_some(),
             "the implicit allocation still projects a readable object body"
         );
     }
@@ -3368,18 +3390,34 @@ mod deezire_compat {
              [TESTHARV]\nStrength=500\n[TESTTANK]\nStrength=400\n",
         );
         let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
-        assert_eq!(rules.type_array_ids(ObjectCategory::Building), &["TESTYARD", "TESTDEPOT"]);
-        assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["TESTHARV", "TESTTANK"]);
+        assert_eq!(
+            rules.type_array_ids(ObjectCategory::Building),
+            &["TESTYARD", "TESTDEPOT"]
+        );
+        assert_eq!(
+            rules.type_array_ids(ObjectCategory::Vehicle),
+            &["TESTHARV", "TESTTANK"]
+        );
         for (category, id) in [
             (ObjectCategory::Building, "TESTYARD"),
             (ObjectCategory::Building, "TESTDEPOT"),
             (ObjectCategory::Vehicle, "TESTHARV"),
             (ObjectCategory::Vehicle, "TESTTANK"),
         ] {
-            assert!(rules.object_in_category(category, id).is_some(), "{id} object body");
-            assert!(rules.type_array_index(category, id).is_some(), "{id} array index");
+            assert!(
+                rules.object_in_category(category, id).is_some(),
+                "{id} object body"
+            );
+            assert!(
+                rules.type_array_index(category, id).is_some(),
+                "{id} array index"
+            );
             assert!(rules.object(id).is_some(), "{id} build lookup");
         }
-        assert_eq!(rules.object_count(), 4, "no registered entry dropped or duplicated");
+        assert_eq!(
+            rules.object_count(),
+            4,
+            "no registered entry dropped or duplicated"
+        );
     }
 }

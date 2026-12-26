@@ -753,11 +753,9 @@ fn fly_flight_step(
         .as_mut()
         .and_then(|locomotor| locomotor.fly_runtime_mut())
     {
-        if let Some(percent) = flight.cruise_percent {
-            state.request_cruise_percent(percent);
-        } else {
-            state.write_target_speed(&facts);
-        }
+        // Bank and pitch affect the course and altitude only. The normal
+        // flight rules own cruise speed, acceleration and landing.
+        state.write_target_speed(&facts);
     }
     if let Some(object) = object.filter(|_| dropship)
         && hot.is_alive()

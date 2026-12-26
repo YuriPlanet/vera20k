@@ -136,7 +136,7 @@ pub(super) fn enter_target(
     // callbacks change the type; defer cell allocation until hit-fire.
     let building_foundation = target
         .target_is_structure
-        .then(|| entities.get(target_id))
+        .then(|| entities.get_if_object_alive(target_id))
         .flatten()
         .and_then(|target| interner.object_type(target.type_ref(), rules))
         .map(|kind| kind.foundation.clone());
@@ -710,7 +710,7 @@ pub(super) fn resolve_defenses(
     // when those gates suppress the HP write. It also runs for healing
     // and IgnoreDefenses; only the earlier receiver exits skip it.
     if let Some(damage) = receiver_outcome.and_then(|resolved| resolved.outcome.readiness_damage)
-        && let Some(target) = ctx.substrate.entities.get_mut(target_id)
+        && let Some(target) = ctx.substrate.entities.get_mut_if_object_alive(target_id)
         && let Some(object) = ctx.interner.object_type(target.type_ref(), rules)
     {
         target.reduce_ammo_for_damage(object, damage, ctx.session.binary_frame() as i32);

@@ -79,12 +79,19 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         fold: fold_dropship_loadout,
     },
     DigestPart {
-        tag: "phobos-multiweapon-warp-v1",
-        under: 0x9937_4990,
+        tag: "phobos-multi-weapon-v1",
+        under: 0x8FD1_415D,
         keys: &[
             "MultiWeapon",
             "MultiWeapon.SelectCount",
             "MultiWeapon.IsSecondary",
+        ],
+        fold: fold_phobos_multi_weapon,
+    },
+    DigestPart {
+        tag: "phobos-multiweapon-warp-v1",
+        under: 0x8FD1_415D,
+        keys: &[
             "ForceWeapon.Naval.Decloaked",
             "ForceWeapon.Cloaked",
             "ForceWeapon.Disguised",
@@ -121,7 +128,7 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
     },
     DigestPart {
         tag: "phobos-multiweapon-selection-range-v1",
-        under: 0x9937_4990,
+        under: 0x8FD1_415D,
         keys: &[
             "AllowWeaponSelectAgainstWalls",
             "NoAmmoWeapons",
@@ -153,8 +160,7 @@ fn fold_multiweapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     }
     for object in &rules.object_list {
         let selection = &object.phobos_weapon_selection;
-        if object.multi_weapon
-            || selection.is_non_default()
+        if selection.is_non_default()
             || object.warp_in_weapon.is_some()
             || object.warp_in_min_range_weapon.is_some()
             || object.warp_out_weapon.is_some()
@@ -169,9 +175,6 @@ fn fold_multiweapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
             1_u8.hash(hasher);
             object.category.hash(hasher);
             object.id.to_ascii_uppercase().hash(hasher);
-            object.multi_weapon.hash(hasher);
-            object.multi_weapon_select_count.hash(hasher);
-            object.multi_weapon_secondary_flags().hash(hasher);
             object.voice_weapon_attacks().hash(hasher);
             object.voice_elite_weapon_attacks().hash(hasher);
             object.voice_elite_weapon_attack_suppressed().hash(hasher);
@@ -259,6 +262,34 @@ fn fold_dropship_loadout(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     );
     if phase != unset {
         phase.hash(hasher);
+    }
+}
+
+/// Phobos `MultiWeapon.*` techno rules and `Burst.FLH` ART overrides.
+fn fold_phobos_multi_weapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut entries = Vec::new();
+    for object in &rules.object_list {
+        let (base_burst, elite_burst) = object.burst_flh_entries();
+        let has_multi = object.multi_weapon
+            || object.multi_weapon_select_count != 2
+            || !object.multi_weapon_is_secondary.is_empty();
+        if has_multi || !base_burst.is_empty() || !elite_burst.is_empty() {
+            entries.push((
+                object.id.to_ascii_uppercase(),
+                object.multi_weapon,
+                object.multi_weapon_select_count,
+                object.multi_weapon_is_secondary.as_slice(),
+                base_burst,
+                elite_burst,
+            ));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if !entries.is_empty() {
+        entries.hash(hasher);
     }
 }
 

@@ -820,6 +820,13 @@ fn resume_player_file(
             let parasite_default: &[u8] = &[0, 0, 8, 0];
             // The Phobos Jumpjet override read state defaults to nine `None`s.
             let jumpjet_default: &[u8] = &[0; 9];
+            // The Phobos ForceWeapon selection defaults: thirteen unset (-1)
+            // weapon IDs, unset options, and NoAmmoWeapon=-1 with
+            // NoAmmoWeapons.IgnoreNeverUse=true.
+            let phobos_weapon_selection_default = crate::util::save_codec::serialize(
+                &crate::rules::object_type::PhobosWeaponSelection::default(),
+            )
+            .unwrap();
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
@@ -836,6 +843,7 @@ fn resume_player_file(
                         || fill == deploy_anim_yes
                         || fill == parasite_default
                         || fill == jumpjet_default
+                        || fill == phobos_weapon_selection_default.as_slice()
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );

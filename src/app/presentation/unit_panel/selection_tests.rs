@@ -540,35 +540,39 @@ fn fuel_truck_mode_keys_work_while_the_pump_is_busy() {
 }
 
 #[test]
-fn refinery_hud_has_no_mobile_orders_or_empty_tank_action() {
+fn fuel_buildings_have_no_mobile_orders_or_empty_tank_action() {
+    use super::selection::FuelBuilding;
     use crate::sim::world::{FuelFlow, FuelGauge};
     let mut f = fixture();
     f.show(&[f.tanks[0]]);
-    for signal in [
-        FuelFlow::Idle,
-        FuelFlow::Offline,
-        FuelFlow::Filling,
-        FuelFlow::OneWell,
-        FuelFlow::TwoWells,
-        FuelFlow::Supplying,
-    ] {
-        let g = &mut f.view.unit_panel_mut().selection.groups[0];
-        g.refinery = true;
-        g.max_loads = 6;
-        g.gauge = Some(FuelGauge {
-            level: 0,
-            remaining: 0,
-            cargo: true,
-            signal,
-        });
-        f.paint();
-        assert!(
-            !f.view
-                .unit_panel()
-                .slots
-                .iter()
-                .any(|(_, hit)| matches!(hit, Hit::LowFuel | Hit::Order(_)))
-        );
+    for kind in [FuelBuilding::Refinery, FuelBuilding::Reserve] {
+        for signal in [
+            FuelFlow::Idle,
+            FuelFlow::Offline,
+            FuelFlow::Filling,
+            FuelFlow::OneWell,
+            FuelFlow::TwoWells,
+            FuelFlow::Linked,
+            FuelFlow::Supplying,
+        ] {
+            let g = &mut f.view.unit_panel_mut().selection.groups[0];
+            g.fuel_building = Some(kind);
+            g.max_loads = 6;
+            g.gauge = Some(FuelGauge {
+                level: 0,
+                remaining: 0,
+                cargo: true,
+                signal,
+            });
+            f.paint();
+            assert!(
+                !f.view
+                    .unit_panel()
+                    .slots
+                    .iter()
+                    .any(|(_, hit)| matches!(hit, Hit::LowFuel | Hit::Order(_)))
+            );
+        }
     }
 }
 

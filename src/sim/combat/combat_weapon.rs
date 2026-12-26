@@ -1226,6 +1226,9 @@ pub fn fixed_weapon_index_with_slots(
     if let Some(index) = target_independent_weapon_index(rules, attacker_obj, attacker) {
         return Some(index);
     }
+    if attacker_obj.uses_multi_weapon(rules.phobos()) {
+        return None;
+    }
     // Arms C/D/E: without both weapons or with a NeverUse secondary,
     // `techno_what_weapon_should_i_use` always returns 0.
     let Some(secondary) = secondary else {
@@ -1281,6 +1284,9 @@ pub(super) fn fixed_weapon_index_for_target(
     }
     if let Some(index) = target_independent_weapon_index(rules, attacker_obj, attacker) {
         return Some(index);
+    }
+    if attacker_obj.uses_multi_weapon(rules.phobos()) {
+        return None;
     }
     let secondary = get_weapon(attacker_entity, attacker_obj, 1, entities, rules, interner);
     let primary = secondary
@@ -1441,6 +1447,35 @@ fn select_multi_weapon<'r>(
     if weapon_count == 2 && !no_secondary {
         return None;
     }
+    let secondary_only = match *target {
+        TargetFacts::Cell {
+            land_type,
+            tile_in_water_set,
+            bridge_flag,
+            ..
+        } => {
+            let on_land = land_type != LandType::Water.as_index() && !tile_in_water_set;
+            (on_land || (bridge_flag && obj.naval)) && obj.land_targeting == 2
+        }
+        TargetFacts::Techno {
+            flight,
+            on_bridge,
+            cell_land_type,
+            ..
+        } => {
+            let on_water = !flight.high()
+                && !on_bridge
+                && (cell_land_type == LandType::Water.as_index()
+                    || cell_land_type == LandType::Beach.as_index());
+            let naval_secondary = on_water && select_naval_targeting_weapon(obj, Some(target)) == 1;
+            (attacker.kind == TechnoKind::Building && attacker.is_overpowered_building)
+                || (attacker.kind == TechnoKind::Aircraft && attacker.aircraft_spawn_collision)
+                || naval_secondary
+                || (!flight.high() && !on_water && obj.land_targeting == 2)
+        }
+        TargetFacts::Terrain { .. } => false,
+    };
+    let has_list = !obj.multi_weapon_secondary_flags().is_empty();
     let mut secondary_can_targets = [0u64; SECONDARY_CAN_TARGET_WORDS];
     if let TargetFacts::Techno {
         obj: target_obj,
@@ -1464,16 +1499,9 @@ fn select_multi_weapon<'r>(
                 naval_secondary = result == 1;
             }
         }
-        let secondary_flags = obj.multi_weapon_secondary_flags();
-        let has_list = !secondary_flags.is_empty();
         let start = if has_list { 0 } else { 1 };
         for index in start..weapon_count {
-            if has_list
-                && !secondary_flags
-                    .get(index as usize)
-                    .copied()
-                    .unwrap_or(false)
-            {
+            if has_list && !obj.multi_weapon_is_secondary(index) {
                 continue;
             }
             let Some(weapon) = get_weapon(index) else {
@@ -1485,7 +1513,7 @@ fn select_multi_weapon<'r>(
                 continue;
             }
             let warhead = rules.weapon_warhead(weapon);
-            let mut secondary_priority = naval_secondary;
+            let mut secondary_priority = naval_secondary || secondary_only;
             if !secondary_priority {
                 if warhead.is_some_and(|w| w.airstrike) {
                     // `SelectMultiWeapon`: airborne airstrike targets turn
@@ -1515,6 +1543,19 @@ fn select_multi_weapon<'r>(
                 mark_secondary_candidate(&mut secondary_can_targets, index);
             }
         }
+    } else if secondary_only {
+        for index in 0..weapon_count {
+            if !obj.is_secondary_weapon(rules, index) {
+                continue;
+            }
+            let Some(weapon) = get_weapon(index) else {
+                continue;
+            };
+            if multi_weapon_can_fire(rules, attacker, target, extra_check, weapon, false) {
+                return Some(index);
+            }
+        }
+        return Some(0);
     } else if no_secondary {
         return Some(0);
     }
@@ -3724,6 +3765,7 @@ mod tests {
 
     fn facts(kind: TechnoKind) -> AttackerFacts {
         AttackerFacts {
+            owner: InternedId::from_index(0),
             kind,
             veterancy: 0,
             current_weapon_number: 0,

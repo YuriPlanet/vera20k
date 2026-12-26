@@ -476,8 +476,14 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // overrides, the four-byte parasite default read state and the
         // nine-byte jumpjet override default read state on that type, the
         // two zeroed parasite rules scalars, and the one-byte `None` tags for
-        // that type's detached anim report and selection priority, and the
-        // empty dropship loadouts with the map's three absent dropship keys.
+        // that type's detached anim report and selection priority, the
+        // empty dropship loadouts with the map's three absent dropship keys,
+        // and that type's MultiWeapon default flag, absent SelectCount, and
+        // three empty vectors (IsSecondary, base/elite Burst.FLH), plus its
+        // PhobosWeaponSelection defaults (13 four-byte IDs, five empty vectors,
+        // four absent option tags, three flags and two four-byte NoAmmo values),
+        // ReadMultiWeapon flag, two empty voice tables, and the type
+        // reference's three unset warp weapon IDs and UseDistanceAsDamage flag.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -491,6 +497,18 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 2 * NONE_OPTION.len()
                 + save_codec::serialize(&loadouts).unwrap().len()
                 + 3 * NONE_OPTION.len()
+                + 1
+                + NONE_OPTION.len()
+                + 3 * EMPTY_MAP.len()
+                + 13 * 4
+                + 5 * EMPTY_MAP.len()
+                + 4 * NONE_OPTION.len()
+                + 3
+                + 2 * 4
+                + 1
+                + 2 * EMPTY_MAP.len()
+                + 3 * NONE_OPTION.len()
+                + 1
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });

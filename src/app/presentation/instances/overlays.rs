@@ -1635,7 +1635,7 @@ pub(crate) fn build_overlay_instances(
                 (
                     local_house,
                     local_house.filter(|_| {
-                        config.translucent_fog_enabled(sim.session())
+                        config.fog_conceals_objects(sim.session())
                             && !match_state.sandbox_full_visibility()
                     }),
                     Some(sim.fog()),

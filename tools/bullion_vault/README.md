@@ -30,9 +30,11 @@ The `[HUD]` section in `mod.ini` enables the panel and local radar for this mod.
 
 Select a Harrier or Black Eagle, or a group of the same type. Choose **AA missile** to intercept aircraft, **Air to ground** for the jet’s usual missile, or **Bomb** to dive towards a ground target, drop one unguided bomb and climb away. The jet releases before it reaches the target. The bomb carries the jet’s forward speed and falls away as the jet pulls up. Use **Force fire** to bomb an empty cell. The highlighted button selects the next load. The label beside the fuel gauge shows what the jet carries now. A docked jet can switch immediately. An airborne one changes weapons when it lands.
 
-A move order sends the jet into a banked holding pattern around the destination. After a strike, a player-controlled jet stays airborne even with no ammunition. **Return** calls it back to rearm and refuel. Without an order it turns home at 15% fuel, or sooner if the trip needs a larger reserve. When no pad is available it retries while it still has fuel. A jet stranded in the air with an empty tank crashes.
+With **AA missile** loaded, a Harrier or Black Eagle automatically fires at an enemy aircraft within 13½ cells while flying to a destination or circling it. It holds fire on the way back to base.
 
-Hold **Z** (Planning Mode), click the waypoints in order, then release **Z** to fly the route. For a bombing run, plot the approach, attack the target and add an exit waypoint. A jet with an empty rack still follows the route and circles the final waypoint. For a patrol, place at least three waypoints and click the first one again before releasing **Z**. **Return** and low fuel cancel the route.
+A move order sends the jet into a banked holding pattern around the destination. As soon as it uses its last missile or bomb, the jet returns to an airfield to rearm and refuel. It also returns at 15% fuel, or sooner if the trip needs a larger reserve. **Return** calls it back manually. If no pad is available, the jet keeps trying while it has fuel. A jet that runs out of fuel in the air crashes.
+
+Hold **Z** (Planning Mode), click the waypoints in order, then release **Z** to fly the route. For a bombing run, plot the approach and attack the target. For a patrol, place at least three waypoints and click the first one again before releasing **Z**. Returning to base cancels the rest of the route, including patrol loops and any waypoints after the last shot.
 
 The two aircraft sections in `flight.ini` name the alternate weapons with `Flight.AA` and `Flight.Bomb`. Their `Fuel.Range` is the number of cells a full tank covers at cruise speed. Every moment in flight counts, including circling. The same large-map bonus applies as for ground vehicles. The airfield services jets separately from the Fuel Trucks. Computer-controlled aircraft and scripted flights keep their usual missions.
 
@@ -46,7 +48,9 @@ A $600 Fuel Truck starts empty. Its own engine can always drive to a powered Oil
 
 Every faction can build an Oil Refinery after a War Factory. Each powered refinery stores six loads and makes one every 240 simulation frames. An owned Oil Derrick adds 50% production, up to two. Select the refinery to see its stock. War Factories, Service Depots and captured Oil Derricks can still service ordinary vehicles locally. The Treasury handles bonds and loans.
 
-Map authors can set `Fuel.Initial` to the initial fill percentage. Use `Fuel.Cargo` in vehicle loads, `Fuel.Radius` for base service range or 1 for a truck, `Fuel.Production` in frames per load and `Fuel.Well` on oil producers. The mod declares the fuel variables in `rules/vera.json`. Load the matching engine and mod together.
+Build a **Fuel Storage Bunker** for $600 after your first refinery. Within eight cells of the nearest powered refinery you own, each bunker takes up to six spare loads once the refinery is full. The reserve automatically feeds the pumps as trucks load. Measure the distance between building centres. Select the bunker to check its stock and connection. A disconnected bunker keeps its fuel. Capturing it takes its contents too, while destroying it loses the stored fuel.
+
+Map authors can set `Fuel.Initial` to the initial fill percentage. Use `Fuel.Cargo` in vehicle loads, `Fuel.Radius` for base service range or 1 for a truck, `Fuel.Production` in frames per load and `Fuel.Well` on oil producers. A building with only `Fuel.Cargo` and no production, pump radius or well acts as a reserve. The mod declares the fuel variables in `rules/vera.json`. Load the matching engine and mod together.
 
 ## Rebuild the modules
 
