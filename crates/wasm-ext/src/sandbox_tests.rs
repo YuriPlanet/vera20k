@@ -428,7 +428,10 @@ fn turret_properties_keep_their_appendix_ids() {
 fn client_drag_properties_follow_the_turret_properties() {
     assert_eq!(crate::property_id("Draggable"), Some(250));
     assert_eq!(crate::property_id("ArtFit"), Some(251));
-    assert_eq!(crate::PROPERTIES.len(), 252);
+    // Standard-player observation properties append without moving existing IDs.
+    assert_eq!(crate::property_id("BuildCost"), Some(252));
+    assert_eq!(crate::property_id("VisibleBombAttachment"), Some(253));
+    assert_eq!(crate::PROPERTIES.len(), 254);
 }
 
 #[test]

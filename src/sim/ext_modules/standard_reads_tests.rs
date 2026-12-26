@@ -1828,7 +1828,7 @@ fn standard_factory_query_distinguishes_exact_holders_and_effective_routing() {
         (FactoryHolder::PlayerBuilding(b, cat), owner, 700),
         (FactoryHolder::PlayerBuilding(foreign, cat), rival, 999),
     ] {
-        let _ = sim.production_mut_for_test().edit_factories().enqueue_at(
+        let _ = sim.production_mut_for_test().enqueue_at(
             holder, house, cat, ty, cost, 20, false, false,
         );
     }
