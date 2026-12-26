@@ -205,6 +205,53 @@ pub(crate) fn land_raid(view: &View, profiles: &Profiles) -> bool {
         .is_empty()
 }
 
+// A first specialist can cover a whole group. A single-target damage
+// comparison undervalues a long first shot or several simultaneous captures.
+fn specialist_for_group(
+    rules: &RuleSet,
+    object: &ObjectType,
+    profile: &Profile,
+    enemy: &Force,
+    profiles: &Profiles,
+) -> bool {
+    let Some(weapon) = object.weapon_at(0).and_then(|w| rules.weapon(w)) else {
+        return false;
+    };
+    let Some(warhead) = rules.weapon_warhead(weapon) else {
+        return false;
+    };
+    let controller = profile.kind == Kind::Vehicle
+        && warhead.mind_control
+        && (weapon.infinite_mind_control || weapon.damage > 1);
+    let marksman = profile.kind == Kind::Infantry
+        && !warhead.mind_control
+        && profile.ground_range >= 8
+        && weapon.damage > 0;
+    if !controller && !marksman {
+        return false;
+    }
+    let mut count = 0;
+    for (part, share, _) in enemy.parts() {
+        let Part::Plain(id) = part else { continue };
+        let Some(target) = profiles.get(id) else {
+            continue;
+        };
+        if target.flies || profile.rate_vs(target) <= 0 {
+            continue;
+        }
+        if (controller && target.kind == Kind::Vehicle && !target.immune_psionics)
+            || (marksman
+                && target.kind == Kind::Infantry
+                && target.ground_range < profile.ground_range
+                && target.hp <= weapon.damage)
+        {
+            count += share;
+        }
+    }
+    count >= if controller { 300 } else { 400 }
+}
+
+
 /// Whether a factory keeps a choice worth `worth` beside the best, worth
 /// `best`, with `SaveForBest=` at `percent`: one worth less than that share
 /// of the best it would build only because it cannot pay for the best yet.
@@ -1124,6 +1171,31 @@ pub(crate) fn plan_with_roster(
         // Where the factory can build a unit it favors, only those.
         if !favored.is_empty() && scored.iter().any(|entry| favored.contains(&entry.2)) {
             scored.retain(|entry| favored.contains(&entry.2));
+        }
+        if tuning.next_gen
+            && !needs_cover
+            && !prep
+            && situation.land_reach
+            && !situation.save_for_mcv
+            && !situation.wants_mcv
+            && !situation.income_inactive
+            && !situation.incoming_siege
+            && situation.approach != Approach::LastStand
+            && matches!(kind, UnitChoiceKind::Infantry | UnitChoiceKind::Unit)
+            && let Some(at) = scored.iter().position(|entry| {
+                let Some(object) = rules.type_array_at(category, entry.1) else {
+                    return false;
+                };
+                profiles.get(entry.2).is_some_and(|p| {
+                    specialist_for_group(rules, object, p, &situation.enemy_units, profiles)
+                }) && cost_of(sim.interner(), sim.houses(), owner, object, rules)
+                    <= money.saturating_sub(situation.building_reserve)
+                    && !view.own.iter().any(|u| u.type_id == entry.2)
+            })
+        {
+            let top = scored[0].0.max(1);
+            scored[..=at].rotate_right(1);
+            scored[0].0 = top;
         }
         if kind == UnitChoiceKind::Unit {
             best_vehicle = scored.first().map_or(0, |entry| entry.0);

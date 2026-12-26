@@ -543,3 +543,101 @@ fn a_replacement_mcv_keeps_the_shared_queue_ahead_of_a_bombardment_ship() {
     assert!(!rebuild.naval_first);
     assert_eq!(rebuild.unit[0], index(&rules, ObjectCategory::Vehicle, "MCV"));
 }
+
+#[test]
+fn retail_specialists_yuri_production() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &data.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 23, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.intern("YuriCountry");
+    let mut h = crate::sim::house_state::HouseState::new(owner, 2, Some(owner), false, 0, 10);
+    h.set_difficulty_for_test(HouseDifficulty::Hard);
+    h.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+    h.economy_mut().add_credits(50000);
+    sim.houses_mut_for_test().register(h);
+    for (i, id) in [
+        "YACNST", "YAPOWR", "YABRCK", "YAREFN", "YAWEAP", "NAPSIS", "YATECH", "YAPOWR", "YAPOWR",
+        "YAPOWR", "YAPOWR",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sim.spawn_object(
+            id,
+            "YuriCountry",
+            6 + (i % 4) as u16 * 7,
+            6 + (i / 4) as u16 * 7,
+            0,
+            rules,
+        )
+        .unwrap();
+    }
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let view = view::View::read(&sim, rules, &profiles, owner, false, false).unwrap();
+    let factories = Factories::of(&view, &profiles, rules, &sim);
+    let on = rules
+        .ai_rules(AiProfile::Adaptive)
+        .vera_brain_tuning()
+        .unwrap();
+    for (id, opponent, cat) in [
+        ("VIRUS", "E1", ObjectCategory::Infantry),
+        ("MIND", "MTNK", ObjectCategory::Vehicle),
+    ] {
+        let enemy_units = enemy(&sim, &profiles, opponent, 12);
+        let mut renamed = rules.object(id).unwrap().clone();
+        renamed.id = "ModUnit".into();
+        let p = model::Profile::of(&renamed, rules);
+        assert!(specialist_for_group(
+            rules,
+            &renamed,
+            &p,
+            &enemy_units,
+            &profiles
+        ));
+        assert!(!specialist_for_group(
+            rules,
+            &renamed,
+            &p,
+            &enemy(&sim, &profiles, opponent, 1),
+            &profiles
+        ));
+        assert!(!specialist_for_group(
+            rules,
+            &renamed,
+            &p,
+            &enemy(&sim, &profiles, "MIND", 8),
+            &profiles
+        ));
+        let situation = Situation {
+            land_reach: true,
+            enemy: enemy_units.clone(),
+            enemy_units,
+            ..Default::default()
+        };
+        let (plan, notes) = plan(&sim, rules, &view, &profiles, &factories, &situation, on);
+        let choices = if id == "VIRUS" {
+            plan.infantry
+        } else {
+            plan.unit
+        };
+        assert!(
+            choices.first() == Some(&index(rules, cat, id)),
+            "{id} {choices:?} {notes:?}"
+        );
+
+        let mut protected = situation;
+        protected.building_reserve = 50000;
+        let (normal, _) = super::plan(&sim, rules, &view, &profiles, &factories, &protected, on);
+        let fallback = if id == "VIRUS" {
+            normal.infantry
+        } else {
+            normal.unit
+        };
+        assert_ne!(fallback.first(), Some(&index(rules, cat, id)));
+    }
+}
