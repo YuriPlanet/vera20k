@@ -1714,37 +1714,11 @@ fn think_with_cache(
     );
     // Idle infantry at home goes into its Bio Reactors first; a power plant
     // only for what they do not cover (`FillBioReactors=`).
-    // The factories leave the credits the base's next building needs, unless
-    // it is a defense or a wall. Under `SmartMacro=yes`, never freeze combat
-    // production for superweapons, and once the core economy is online, only
-    // reserve for power while the standing army is depleted.
-    let construction_reserve = sim.houses().get(&owner).map_or(0, |house| {
-        let choice = house.ai_production().building_choice();
-        let Some(ty) = rules
-            .building_type_at(choice)
-            .filter(|ty| !ty.is_base_defense && !ty.wall && !ty.gate)
-        else {
-            return 0;
-        };
-        if tuning.smart_macro {
-            // Only skip reserve for actual tactical/offensive superweapon
-            // structures — not Radars/Battle Labs that carry support
-            // `SuperWeapon=` powers (Force Shield, Spy Plane, ParaDrop, etc.).
-            if is_tactical_superweapon_building(rules, ty)
-                || is_offensive_superweapon_building(rules, ty)
-            {
-                return 0;
-            }
-            if factories.war_factories > 0
-                && refineries >= first_refineries
-                && own_army_value < 4000
-                && ty.power <= 0
-            {
-                return 0;
-            }
-        }
-        ty.cost.max(0)
-    });
+    // Use the full building price here, even when a later emergency
+    // exception would release those credits to the army.
+    let construction_reserve = sim.houses().get(&owner)
+        .and_then(|h| rules.building_type_at(h.ai_production().building_choice()))
+        .map_or(0, |t| t.cost.max(0));
     let mut train_initiate = None;
     let power = if controls_forces
         && tuning.fill_bio_reactors
@@ -1891,13 +1865,37 @@ fn think_with_cache(
         &own_army,
         Some(&roster),
     );
-    if let Some(index)=train_initiate {
-        plan.infantry.retain(|&i|i!=index);
-        plan.infantry.insert(0,index);
-        plan.lead[2]=1;
-        plan.near[2]=0;
-    }
-    plan.reserve = construction_reserve;
+    // The factories leave the credits the base's next building needs, unless
+    // it is a defense or a wall. Under `SmartMacro=yes`, never freeze combat
+    // production for superweapons, and once the core economy is online, only
+    // reserve for power while the standing army is depleted.
+    plan.reserve = sim.houses().get(&owner).map_or(0, |house| {
+        let choice = house.ai_production().building_choice();
+        let Some(ty) = rules
+            .building_type_at(choice)
+            .filter(|ty| !ty.is_base_defense && !ty.wall && !ty.gate)
+        else {
+            return 0;
+        };
+        if tuning.smart_macro {
+            // Only skip reserve for actual tactical/offensive superweapon
+            // structures — not Radars/Battle Labs that carry support
+            // `SuperWeapon=` powers (Force Shield, Spy Plane, ParaDrop, etc.).
+            if is_tactical_superweapon_building(rules, ty)
+                || is_offensive_superweapon_building(rules, ty)
+            {
+                return 0;
+            }
+            if factories.war_factories > 0
+                && refineries >= first_refineries
+                && own_army_value < 4000
+                && ty.power <= 0
+            {
+                return 0;
+            }
+        }
+        ty.cost.max(0)
+    });
     let tops = |plan: &Plan| {
         (
             plan.unit.first().copied(),
@@ -1906,6 +1904,12 @@ fn think_with_cache(
             plan.aircraft.first().copied(),
         )
     };
+    if let Some(index)=train_initiate {
+        plan.infantry.retain(|&i|i!=index);
+        plan.infantry.insert(0,index);
+        plan.lead[2]=1;
+        plan.near[2]=0;
+    }
     if log_on && tops(&plan) != tops(&state.plan) {
         log.push(format!("builds {}", notes.join(" ")));
     }
