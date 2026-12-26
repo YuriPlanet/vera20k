@@ -757,7 +757,7 @@ fn planned_upgrade_site(
         let host = substrate.entities.get(id)?;
         ((host.position.rx(), host.position.ry()) == (x, y)).then_some(id)
     };
-    let ready = |id, upgrade: &ObjectType, prior: usize| {
+    let ready = |id, upgrade: &ObjectType, position: usize| {
         if !crate::sim::building_upgrades::can_install_building_upgrade(
             &substrate.entities,
             interner,
@@ -774,6 +774,21 @@ fn planned_upgrade_site(
         if !status.is_object_alive() || status.in_limbo() {
             return false;
         }
+        // Ordinary placement consumes the product even when the host
+        // cannot store it. Avoid ordering that same upgrade every cycle.
+        let Some(host_ty) = interner.object_type(host.type_ref(), rules) else {
+            return false;
+        };
+        if host_ty.building_upgrade().slots() <= 0
+            && !rules
+                .general
+                .building_types
+                .wall_tower
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&host_ty.id))
+        {
+            return false;
+        }
         // BaseClass 0x42E8E6..0x42E970 counts matching slots, discounting
         // earlier orders for the same upgrade at this cell.
         let installed = host
@@ -783,22 +798,25 @@ fn planned_upgrade_site(
             .flatten()
             .filter(|&&kind| interner.resolve(kind).eq_ignore_ascii_case(&upgrade.id))
             .count();
-        installed <= prior
-    };
-    if node.packed_cell != 0 {
-        let id = host_at(node.packed_cell)?;
-        let prior = plan[..index]
+        if installed == 0 {
+            return true;
+        }
+        let order = &plan[position];
+        order.packed_cell != 0 && plan[..position]
             .iter()
             .filter(|other| {
-                other.packed_cell == node.packed_cell
-                    && other.type_or_control == node.type_or_control
+                other.packed_cell == order.packed_cell
+                    && other.type_or_control == order.type_or_control
             })
-            .count();
-        return ready(id, ty, prior).then_some(node.packed_cell);
+            .take(installed)
+            .count() == installed
+    };
+    if node.packed_cell != 0 {
+        return ready(host_at(node.packed_cell)?, ty, index).then_some(node.packed_cell);
     }
     house.base_projection().buildings().iter().find_map(|&id| {
         let building = substrate.entities.get(id)?;
-        if !ready(id, ty, 0) {
+        if !ready(id, ty, index) {
             return None;
         }
         let cell = pack_base_plan_cell(
@@ -808,11 +826,11 @@ fn planned_upgrade_site(
         if cell == 0 || host_at(cell) != Some(id) {
             return None;
         }
-        let reserved = plan.iter().any(|other| {
+        let reserved = plan.iter().enumerate().any(|(i, other)| {
             other.packed_cell == cell
                 && rules
                     .building_type_at(other.type_or_control)
-                    .is_some_and(|fixed| ready(id, fixed, 0))
+                    .is_some_and(|fixed| ready(id, fixed, i))
         });
         (!reserved).then_some(cell)
     })

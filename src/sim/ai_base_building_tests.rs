@@ -240,7 +240,7 @@ fn exit_fixture() -> (Simulation, RuleSet, InternedId, u64, u64) {
 
 #[test]
 fn planned_upgrades_install_once_per_host_and_advance_the_yard() {
-    let (mut sim, rules, owner, yard, hosts) = upgrade_fixture();
+    let (mut sim, rules, owner, yard, hosts) = upgrade_fixture(2);
     let upgrade = rules.building_type_index("TURBINE").unwrap();
     // The first site has no host. Keep it available for a later rebuild.
     let nodes = [9, 16, 19].map(|x| BasePlanNode {
@@ -318,13 +318,13 @@ fn planned_upgrades_install_once_per_host_and_advance_the_yard() {
     );
 }
 
-fn upgrade_fixture() -> (Simulation, RuleSet, InternedId, u64, [u64; 2]) {
+fn upgrade_fixture(slots: i32) -> (Simulation, RuleSet, InternedId, u64, [u64; 2]) {
     let ini = EXIT_RULES
-        .replace("1=PLAIN", "1=PLAIN\n2=TURBINE\n3=RADAR")
-        .replace("[PLAIN]", "[PLAIN]\nPower=200\nUpgrades=2");
+        .replace("1=PLAIN", "1=PLAIN\n2=TURBINE\n3=RADAR\n4=COIL")
+        .replace("[PLAIN]", &format!("[PLAIN]\nPower=200\nUpgrades={slots}"));
     let rules = RuleSet::from_ini_with_fixed_art_for_test(
         &IniFile::from_str(&format!(
-            "{ini}\n[TURBINE]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=-1\nPower=150\n[RADAR]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=1\n"
+            "{ini}\n[TURBINE]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=-1\nPower=150\n[COIL]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=-1\n[RADAR]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=1\n"
         )),
         &IniFile::from_str("[YARD]\nFoundation=2x2\n[PLAIN]\nFoundation=2x2\n"),
     )
@@ -343,7 +343,7 @@ fn upgrade_fixture() -> (Simulation, RuleSet, InternedId, u64, [u64; 2]) {
 
 #[test]
 fn unplaced_upgrade_uses_one_free_host_and_respects_the_next_fixed_site() {
-    let (mut sim, rules, owner, yard, [reserved, free]) = upgrade_fixture();
+    let (mut sim, rules, owner, yard, [reserved, free]) = upgrade_fixture(2);
     let upgrade = rules.building_type_index("TURBINE").unwrap();
     let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
     plan.rebuild([upgrade, upgrade]);
@@ -398,7 +398,7 @@ fn unplaced_upgrade_uses_one_free_host_and_respects_the_next_fixed_site() {
 
 #[test]
 fn a_different_fixed_upgrade_keeps_its_required_first_slot() {
-    let (mut sim, rules, owner, _, _) = upgrade_fixture();
+    let (mut sim, rules, owner, _, _) = upgrade_fixture(2);
     let turbine = rules.building_type_index("TURBINE").unwrap();
     let radar = rules.building_type_index("RADAR").unwrap();
     let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
@@ -418,7 +418,7 @@ fn a_different_fixed_upgrade_keeps_its_required_first_slot() {
 
 #[test]
 fn repeated_fixed_orders_each_install_one_upgrade_up_to_capacity() {
-    let (mut sim, rules, owner, yard, [host, _]) = upgrade_fixture();
+    let (mut sim, rules, owner, yard, [host, _]) = upgrade_fixture(2);
     let turbine = rules.building_type_index("TURBINE").unwrap();
     let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
     plan.rebuild([turbine; 3]);
@@ -467,6 +467,56 @@ fn repeated_fixed_orders_each_install_one_upgrade_up_to_capacity() {
             );
         }
     }
+}
+
+#[test]
+fn a_partly_filled_fixed_order_reserves_its_remaining_slot() {
+    let (mut sim, rules, owner, yard, _) = upgrade_fixture(2);
+    let turbine = rules.building_type_index("TURBINE").unwrap();
+    let coil = rules.building_type_index("COIL").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([coil, turbine, turbine]);
+    for index in [1, 2] {
+        plan.assign_site(index, pack_base_plan_cell(16, 16));
+    }
+    for kind in ["TURBINE", "COIL", "TURBINE"] {
+        let mut effects = crate::sim::world::FrameEffects::default();
+        let product = sim
+            .construct_object_limbo_at_height(kind, "AIHouse", 0, 0, 0, 0, &rules, &mut effects)
+            .unwrap();
+        assert_eq!(
+            exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+            BuildingExit::Placed,
+            "{kind}",
+        );
+    }
+    assert_eq!(
+        sim.houses[&owner].base_plan().nodes()[0].packed_cell,
+        pack_base_plan_cell(19, 16)
+    );
+}
+
+#[test]
+fn a_host_without_upgrade_slots_does_not_keep_the_yard_busy() {
+    let (mut sim, rules, owner, _, _) = upgrade_fixture(0);
+    let turbine = rules.building_type_index("TURBINE").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([turbine, turbine]);
+    plan.assign_site(1, pack_base_plan_cell(16, 16));
+    assert_eq!(
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            -1,
+            None,
+        ),
+        None,
+    );
 }
 
 fn node_state(sim: &Simulation, owner: InternedId) -> Vec<((i16, i16), i32)> {
