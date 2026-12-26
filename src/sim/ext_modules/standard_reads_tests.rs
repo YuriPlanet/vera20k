@@ -1493,3 +1493,156 @@ fn standard_seat_does_not_reveal_sim_only_handles() {
         "existing modifier handle is absent, not HIDDEN"
     );
 }
+
+/// H07/H08: a real guest drives the ordinary queue/command/production path.
+/// Guest status is admission only; the independent oracle is native factory
+/// state, native money, and deferred event records delivered back to Wasm.
+#[test]
+fn standard_guest_queue_paid_cancel_and_duplicate_refusal() {
+    use crate::sim::production::ProductionCategory;
+
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [VehicleTypes]\n0=PROBEUNIT\n\
+         [BuildingTypes]\n0=PROBEFACTORY\n\
+         [PROBEUNIT]\nOwner=Russians,Americans\nCost=540\nStrength=300\nSpeed=4\nTechLevel=1\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n\
+         [PROBEFACTORY]\nOwner=Russians\nFactory=UnitType\nStrength=1000\nFoundation=1x1\n",
+    )).expect("synthetic production rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x607_008);
+    sim.spawn_object("PROBEFACTORY", "Russians", 10, 10, 0, &rules)
+        .expect("own factory");
+    sim.spawn_object("PROBEUNIT", "Americans", 22, 22, 0, &rules)
+        .expect("opposing actor");
+    sim.resolve_type_handles(&rules);
+    let owner = sim.houses().order()[0];
+    let opening_money = 2_000;
+    sim.houses_mut_for_test().get_mut(&owner).expect("own house")
+        .economy_mut_for_test().set_credits_for_test(opening_money);
+    assert!(sim.ext_modules_mut().claims_mut_for_test()
+        .seat_bot_with_policy_for_test(0, 0, BotSeatPolicy::StandardPlayer));
+    let house = house_ref(0);
+    let ty = type_ref(NAME_TECHNO_TYPE, rules.type_handle("PROBEUNIT").expect("type").0);
+    let progress = property_id("Factory.Vehicle.Progress").expect("progress");
+    let queued = property_id("Factory.Vehicle.Queued").expect("queued");
+
+    // Memory: stage at 0; three admission statuses at 4/8/12; read
+    // output at 24; order buffer at 256; receipt count at 80, log at 16384.
+    // Wait on the observed factory state rather than a guessed tick number.
+    let guest = wat::parse_str(format!(
+        r#"(module
+  (import "vera:sim@1.0" "order" (func $order (param i64 i32 i32) (result i32)))
+  (import "vera:sim@1.0" "get" (func $get (param i64 i32 i32) (result i32)))
+  (@custom "vera.delivery" "\01\00\20\00\00\00\10\00\00")
+  (memory (export "memory") 1)
+  (func $send (param $kind i32) (param $status i32)
+    (i32.store (i32.const 256) (local.get $kind))
+    (i32.store (i32.const 260) (i32.const 0))
+    (i64.store (i32.const 264) (i64.const 0))
+    (i64.store (i32.const 272) (i64.const {ty}))
+    (i32.store (local.get $status)
+      (call $order (i64.const {house}) (i32.const 256) (i32.const 24))))
+  (func (export "on_frame") (local $stage i32)
+    (local.set $stage (i32.load (i32.const 0)))
+    (if (i32.eqz (local.get $stage))
+      (then
+        (call $send (i32.const 9) (i32.const 4))
+        (i32.store (i32.const 0) (i32.const 1))
+        (return)))
+    (if (i32.eq (local.get $stage) (i32.const 1))
+      (then
+        (if (i32.ne
+              (call $get (i64.const {house}) (i32.const {progress}) (i32.const 24))
+              (i32.const 0)) (then unreachable))
+        (if (i64.gt_s (i64.load (i32.const 24)) (i64.const 0))
+          (then
+            (call $send (i32.const 11) (i32.const 8))
+            (i32.store (i32.const 0) (i32.const 2))))
+        (return)))
+    (if (i32.eq (local.get $stage) (i32.const 2))
+      (then
+        (if (i32.ne
+              (call $get (i64.const {house}) (i32.const {queued}) (i32.const 24))
+              (i32.const 0)) (then unreachable))
+        (if (i64.eqz (i64.load (i32.const 24)))
+          (then
+            (call $send (i32.const 11) (i32.const 12))
+            (i32.store (i32.const 0) (i32.const 3)))))))
+  (func (export "on_events") (param $ptr i32) (param $count i32)
+        (local $i i32) (local $n i32)
+    (block $done
+      (loop $next
+        (br_if $done (i32.ge_u (local.get $i) (local.get $count)))
+        (local.set $n (i32.load (i32.const 80)))
+        (if (i32.ge_u (local.get $n) (i32.const 32)) (then unreachable))
+        (memory.copy
+          (i32.add (i32.const 16384) (i32.mul (local.get $n) (i32.const 120)))
+          (i32.add (local.get $ptr) (i32.mul (local.get $i) (i32.const 120)))
+          (i32.const 120))
+        (i32.store (i32.const 80) (i32.add (local.get $n) (i32.const 1)))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $next)))))"#
+    )).expect("production guest WAT");
+    let source = ModuleSource::Bot(0);
+    sim.install_ext_module(&rules, source, &guest).expect("install guest");
+    sim.with_module_host(&rules, source, |host| {
+        for (kind, key) in [(EVENT_ORDER_SUCCEEDED, 0x701), (EVENT_ORDER_REFUSED, 0x702)] {
+            assert_eq!(host.trigger_create(&recording_trigger(house, kind, key))
+                .expect("receipt subscription").1, Status::Ok);
+        }
+    });
+
+    let mut saw_held = false;
+    let mut saw_payment = false;
+    let mut complete = false;
+    let read_i32 = |memory: &[u8], at: usize| {
+        i32::from_le_bytes(memory[at..at + 4].try_into().expect("i32"))
+    };
+    let read_i64 = |memory: &[u8], at: usize| {
+        i64::from_le_bytes(memory[at..at + 8].try_into().expect("i64"))
+    };
+    for _ in 0..2400 {
+        sim.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 67);
+        assert_eq!(sim.ext_modules().status()[0].1, None, "guest remains live");
+        let money = sim.houses()[&owner].economy().available_money();
+        let view = sim.production().factories().owner_view(owner, ProductionCategory::Vehicle);
+        if let Some(view) = view {
+            if let Some(object) = view.object {
+                assert_eq!(sim.interner().resolve(object.type_id), "PROBEUNIT");
+                saw_held = true;
+                if view.progress > 0 && money < opening_money {
+                    saw_payment = true;
+                    assert!(view.complete_object().is_none(), "cancel before completion");
+                }
+            }
+        }
+        let memory = sim.ext_modules().slot_memory_for_test(0);
+        if read_i32(&memory, 0) == 3 && read_i32(&memory, 80) >= 3 {
+            complete = true;
+            break;
+        }
+    }
+    assert!(complete, "bounded guest did not deliver all three outcomes");
+    assert!(saw_held && saw_payment, "native oracle saw real partial production and payment");
+    assert_eq!(sim.houses()[&owner].economy().available_money(), opening_money,
+        "actual refund restores the unchanged-cost fixture balance");
+    assert!(sim.production().factories().owner_view(owner, ProductionCategory::Vehicle)
+        .is_none_or(|view| view.object.is_none() && view.queue.is_empty()));
+    let memory = sim.ext_modules().slot_memory_for_test(0);
+    assert_eq!([read_i32(&memory, 4), read_i32(&memory, 8), read_i32(&memory, 12)],
+        [Status::Ok as i32; 3], "admission succeeds even for subsequent native refusal");
+    assert_eq!(read_i32(&memory, 80), 3, "exactly one outcome per house-wide command");
+    for (i, (kind, order)) in [
+        (EVENT_ORDER_SUCCEEDED, 9),
+        (EVENT_ORDER_SUCCEEDED, 11),
+        (EVENT_ORDER_REFUSED, 11),
+    ].into_iter().enumerate() {
+        let at = 16384 + 120 * i;
+        assert_eq!(read_i32(&memory, at + 4), kind);
+        assert_eq!(read_i64(&memory, at + 24), 0, "house-wide receipt");
+        assert_eq!(read_i64(&memory, at + 40), house, "issuer");
+        assert_eq!(read_i64(&memory, at + 72), order);
+    }
+    assert_eq!(read_i64(&memory, 16384 + 2 * 120 + 80),
+        crate::sim::command::CommandRefusal::Other as i64);
+}
