@@ -212,6 +212,20 @@ fn layered(root: &str, layer: &str) -> RuleSet {
     RuleSet::from_processed_rules(&stack.process().unwrap()).unwrap()
 }
 
+#[test]
+fn a_scenario_replaces_the_secondary_slot_list() {
+    let root = format!(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=MW\n[MW]\nStrength=100\n\
+         MultiWeapon=yes\nWeaponCount=3\nMultiWeapon.IsSecondary=1\n\
+         Weapon1=W0\nWeapon2=W1\nWeapon3=W2\n{}",
+        weapons()
+    );
+    let rules = layered(&root, "[MW]\nMultiWeapon.IsSecondary=2\n");
+    let unit = rules.object("MW").unwrap();
+    assert!(!unit.is_secondary_weapon(&rules, 1));
+    assert!(unit.is_secondary_weapon(&rules, 2));
+}
+
 fn layered_with_sounds(root: &str, layer: &str, sound_names: &[&str]) -> RuleSet {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};

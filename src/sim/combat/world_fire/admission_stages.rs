@@ -226,15 +226,8 @@ pub(super) fn select_weapon<'r>(
                     .as_ref()
                     .is_some_and(|infantry| infantry.is_prone());
                 let stage = entities.stage(snap.stable_id).map_or(0, |s| s.value());
-                stage
-                    != infantry_fire_frame(obj, sequences, obj.is_secondary_weapon(rules, 0), prone)
-                    && stage
-                        != infantry_fire_frame(
-                            obj,
-                            sequences,
-                            obj.is_secondary_weapon(rules, 1),
-                            prone,
-                        )
+                stage != infantry_fire_frame(obj, sequences, false, prone)
+                    && stage != infantry_fire_frame(obj, sequences, true, prone)
             }
             && skips_latched_choice(selection_is_quiet(
                 entities,

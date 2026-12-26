@@ -106,46 +106,6 @@ impl RuleSet {
                 b"phobos-storage-tiberium-index-v1".hash(&mut hasher);
                 self.general.phobos_storage_tiberium_index.hash(&mut hasher);
             }
-            b"phobos-multiweapon-warp-v1".hash(&mut hasher);
-            for object in &self.object_list {
-                if object.multi_weapon
-                    || object.warp_in_weapon.is_some()
-                    || object.warp_in_min_range_weapon.is_some()
-                    || object.warp_out_weapon.is_some()
-                    || object.warp_in_weapon_use_distance_as_damage
-                    || !object.voice_weapon_attacks().is_empty()
-                    || !object.voice_elite_weapon_attacks().is_empty()
-                    || object.phobos_voice_ifv_repair().is_some()
-                {
-                    object.id.to_ascii_uppercase().hash(&mut hasher);
-                    object.multi_weapon.hash(&mut hasher);
-                    object.multi_weapon_select_count.hash(&mut hasher);
-                    object.multi_weapon_secondary_flags().hash(&mut hasher);
-                    object.voice_weapon_attacks().hash(&mut hasher);
-                    object.voice_elite_weapon_attacks().hash(&mut hasher);
-                    object
-                        .voice_elite_weapon_attack_suppressed()
-                        .hash(&mut hasher);
-                    object.phobos_voice_ifv_repair().hash(&mut hasher);
-                    object.warp_in_weapon.hash(&mut hasher);
-                    object.warp_in_min_range_weapon.hash(&mut hasher);
-                    object.warp_out_weapon.hash(&mut hasher);
-                    object
-                        .warp_in_weapon_use_distance_as_damage
-                        .hash(&mut hasher);
-                }
-            }
-            let mut selection_tagged = false;
-            for object in &self.object_list {
-                if object.phobos_weapon_selection.is_non_default() {
-                    if !selection_tagged {
-                        b"phobos-weapon-selection-v1".hash(&mut hasher);
-                        selection_tagged = true;
-                    }
-                    object.id.to_ascii_uppercase().hash(&mut hasher);
-                    object.phobos_weapon_selection.hash_state(&mut hasher);
-                }
-            }
             for object in &self.object_list {
                 if !object.phobos_warp_out.is_empty()
                     || !object.phobos_warp_in.is_empty()
@@ -1600,13 +1560,11 @@ impl RuleSet {
         // Kratos AircraftAttitude changes simulation pitch and spawn child
         // facings; customized aircraft settings join the digest while Kratos
         // plays so default rules keep their old identity.
-        if self.kratos()
-            && self.object_list.iter().any(|object| {
-                object.category == ObjectCategory::Aircraft
+        if self.kratos() && self.object_list.iter().any(|object| {
+            object.category == ObjectCategory::Aircraft
                 && *object.kratos_aircraft_attitude()
                     != crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData::default()
-            })
-        {
+        }) {
             b"kratos-aircraft-attitude-v1".hash(&mut hasher);
             self.object_list
                 .iter()
@@ -2566,23 +2524,6 @@ impl RuleSet {
                 // target enters berserk, so it gets its own set-key block and
                 // keeps the old digest while off.
                 b"phobos-allow-berzerk-on-allies-v1".hash(&mut hasher);
-            }
-            if self.phobos() && !self.phobos_globals.force_weapon_in_range_techno_only {
-                b"phobos-force-weapon-in-range-techno-only-v1".hash(&mut hasher);
-            }
-            if self.phobos()
-                && self
-                    .phobos_globals
-                    .force_weapon_in_range_apply_range_modifiers
-            {
-                b"phobos-force-weapon-in-range-apply-range-modifiers-v1".hash(&mut hasher);
-            }
-            if self.phobos()
-                && self
-                    .phobos_globals
-                    .force_aa_weapon_in_range_apply_range_modifiers
-            {
-                b"phobos-force-aa-weapon-in-range-apply-range-modifiers-v1".hash(&mut hasher);
             }
             if self.phobos() {
                 // Nonprovocative suppresses alerts, AI defense and retaliation

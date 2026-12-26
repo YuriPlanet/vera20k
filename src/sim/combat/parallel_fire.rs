@@ -1494,20 +1494,8 @@ fn compute_pure_infantry(
                 };
                 let prone = infantry.is_prone();
                 let stage_val = stage.value();
-                if stage_val
-                    != infantry_fire_frame(
-                        obj,
-                        sequences,
-                        obj.is_secondary_weapon(view.rules, 0),
-                        prone,
-                    )
-                    && stage_val
-                        != infantry_fire_frame(
-                            obj,
-                            sequences,
-                            obj.is_secondary_weapon(view.rules, 1),
-                            prone,
-                        )
+                if stage_val != infantry_fire_frame(obj, sequences, false, prone)
+                    && stage_val != infantry_fire_frame(obj, sequences, true, prone)
                 {
                     if switches.latched_choice_counting {
                         return PostTurnPlan::Deferred;

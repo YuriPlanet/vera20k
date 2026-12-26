@@ -1085,6 +1085,7 @@ impl RulesPassProcessor {
                     && !list.is_empty()
                 {
                     let count = usize::try_from(slots.weapon_count.max(0)).unwrap_or(0);
+                    slots.multi_weapon_is_secondary.clear();
                     slots.multi_weapon_is_secondary.resize(count, false);
                     for index in list {
                         if index >= 0 && (index as usize) < count {

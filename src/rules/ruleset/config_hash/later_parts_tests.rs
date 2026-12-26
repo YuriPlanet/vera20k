@@ -79,6 +79,25 @@ fn a_save_check_drops_only_the_newest_parts_of_the_save_layout() {
 }
 
 #[test]
+fn multiweapon_keeps_default_rules_and_accepts_pre_extension_saves() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n",
+    ))
+    .unwrap();
+    let index = LATER_PARTS.iter().position(|part| part.tag == "phobos-multiweapon-warp-v1").unwrap();
+    let through = &LATER_PARTS[..=index];
+    let previous = &LATER_PARTS[..index];
+    assert!(rules.phobos());
+    rules.object_list[0].set_phobos_voice_weapon_states(vec![None; 2], vec![None; 2]);
+    assert_eq!(rules.digest_with(through), rules.digest_with(previous));
+    rules.object_list[0].multi_weapon = true;
+    let before = rules.digest_with(previous);
+    assert_ne!(rules.digest_with(through), before);
+    assert!(rules.matches_without_newest(through, 0x9937_4990, before));
+    assert!(!rules.matches_without_newest(through, 0x9105_1694, before));
+}
+
+#[test]
 fn later_part_tags_are_unique_and_versioned() {
     let mut tags = BTreeSet::new();
     for part in LATER_PARTS {
