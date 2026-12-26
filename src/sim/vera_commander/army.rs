@@ -1471,7 +1471,7 @@ pub(crate) fn think_keeping(
             profiles
                 .get(object.type_id)
                 .is_some_and(|p| !p.is_wall && (!p.is_insignificant
-                    || tuning.next_gen && sim.interner().resolve(object.type_id).eq_ignore_ascii_case("CAOUTP")))
+                    || tuning.next_gen && p.forward_post))
         })
         .map(|(&id, object)| (id, object.cell, object.type_id))
         .collect();
@@ -2614,7 +2614,7 @@ pub(crate) fn think_keeping(
         log,
     );
     if tuning.next_gen {
-        bridges::protect_recapture(sim, view, state, orders);
+        bridges::protect_recapture(profiles, view, state, orders);
     }
     let team_report = (tuning.team_command && team_brief.is_some()).then(|| {
         let mut distress_value = 0i64;

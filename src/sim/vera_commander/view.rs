@@ -670,7 +670,7 @@ impl View {
             let site = (contact.id, contact.cell);
             if row.tech && !relations.allied(contact.owner)
                 && !(relations.enemy(contact.owner)
-                    && interner.resolve(contact.type_id).eq_ignore_ascii_case("CAOUTP")
+                    && interner.object_type(contact.type_id,rules).is_some_and(|b|b.needs_engineer && b.unit_repair && b.weapon_at(0).is_some())
                     && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen))
             {
                 tech.push(site);

@@ -134,6 +134,8 @@ pub(crate) struct Profile {
     pub factory: Option<FactoryType>,
     /// The kind of a building: a naval yard.
     pub naval_factory: bool,
+    pub economic_site: bool,
+    pub forward_post: bool,
     pub capturable_tech: bool,
     /// A building that takes in ore ([`is_refinery`]).
     pub refinery: bool,
@@ -534,6 +536,21 @@ impl Profile {
             zone: object.movement_zone,
             factory: object.factory_type(),
             naval_factory: object.category == ObjectCategory::Building && object.naval,
+            economic_site: object.category == ObjectCategory::Building
+                && object.needs_engineer
+                && (object.produce_cash_amount > 0 && object.produce_cash_delay > 0
+                    || object.infantry_gain_self_heal > 0
+                    || object.units_gain_self_heal > 0
+                    || [
+                        object.super_weapon.as_deref(),
+                        object.super_weapon2.as_deref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .chain(object.additional_super_weapons().iter().map(String::as_str))
+                    .any(|name| crate::sim::commander_bridge::commander_takes_paradrop(rules,name))),
+            forward_post: object.category==ObjectCategory::Building && object.needs_engineer
+                && object.unit_repair && object.weapon_at(0).is_some(),
             capturable_tech: object.category == ObjectCategory::Building
                 && object.capturable
                 && object.needs_engineer,

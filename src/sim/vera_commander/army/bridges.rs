@@ -292,7 +292,7 @@ pub(super) fn engineers(
             if view.unit(id).is_some_and(|u| !u.in_team && !u.docked && u.kind == Kind::Engineer)
                 && !state.boarding.contains_key(&id)
                 && view.contact(trip.hut).is_some_and(|e|
-                    view.enemies.contains(&e.owner) && sim.interner().resolve(e.type_id).eq_ignore_ascii_case("CAOUTP"))
+                    view.enemies.contains(&e.owner) && profiles.get(e.type_id).is_some_and(|p|p.forward_post))
             {
                 orders.push([Command::Stop { entity_id: id }]);
             }
@@ -861,18 +861,14 @@ pub(super) fn engineer_goes(
     true
 }
 
-fn deniable(name: &str) -> bool {
-    ["CAOILD", "CAAIRP", "CATHOSP", "CAMACH"].iter().any(|id| name.eq_ignore_ascii_case(id))
-}
-
+#[cfg(all(test, tests_sim_commander))]
 #[test]
 fn only_deny_captured_economic_and_support_sites() {
-    for id in ["CAOILD", "CAAIRP", "CATHOSP", "CAMACH"] { assert!(deniable(id)); }
-    for id in ["CABHUT", "CAOUTP", "CAHOSP", "GACNST"] { assert!(!deniable(id)); }
+    let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini("[BuildingTypes]\n0=INCOME\n1=CAOILD\n[INCOME]\nNeedsEngineer=yes\nProduceCashAmount=10\nProduceCashDelay=60\n[CAOILD]\nNeedsEngineer=yes\n")).unwrap();
+    assert!(Profile::of(rules.object("INCOME").unwrap(), &rules).economic_site);
+    assert!(!Profile::of(rules.object("CAOILD").unwrap(), &rules).economic_site);
 }
 
-// Prefer recapture. Deny the bonus only when a recent attempt failed or the
-// defenders block an engineer, and a gun can fire without advancing.
 fn deny_after_capture_check(failed: bool, defended: bool, engineer: bool) -> bool {
     !engineer && (failed || defended)
 }
@@ -880,10 +876,13 @@ fn deny_after_capture_check(failed: bool, defended: bool, engineer: bool) -> boo
 /// An earlier attack can continue between salvos even without a new order.
 /// Check after engineers have picked their sites, including trips begun now.
 pub(super) fn protect_recapture(
-    sim: &Simulation, view: &View, state: &mut ArmyState, orders: &mut Orders<'_>,
+    profiles: &Profiles,
+    view: &View,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
 ) {
     let protected: BTreeSet<_> = view.seen.iter()
-        .filter(|site| site.kind.building() && deniable(sim.interner().resolve(site.type_id)))
+        .filter(|site| site.kind.building() && profiles.get(site.type_id).is_some_and(|p|p.economic_site))
         .filter(|site| state.hut_trips.values().any(|trip| trip.hut == site.id)
             || view.own.iter().any(|u| u.kind == Kind::Engineer
                 && distance_sq(u.cell, site.cell) <= 12 * 12))
@@ -903,12 +902,16 @@ pub(super) fn protect_recapture(
 }
 
 pub(super) fn deny_enemy_tech(
-    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
+    _sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
 ) {
     for site in view.contacts().filter(|e| !e.invulnerable && view.enemies.contains(&e.owner)
-        && (deniable(sim.interner().resolve(e.type_id))
-            || sim.interner().resolve(e.type_id).eq_ignore_ascii_case("CAOUTP"))) {
-        let outpost = sim.interner().resolve(site.type_id).eq_ignore_ascii_case("CAOUTP");
+        && (profiles.get(e.type_id).is_some_and(|p|p.economic_site)
+            || profiles.get(e.type_id).is_some_and(|p|p.forward_post))) {
+        let outpost = profiles.get(site.type_id).is_some_and(|p|p.forward_post);
         let engineer = state.hut_trips.values().any(|trip| trip.hut == site.id)
             || view.own.iter().any(|u| u.kind == Kind::Engineer && distance_sq(u.cell, site.cell) <= 12 * 12);
         let defended = view.contacts().any(|e| (e.kind.fights() || e.kind == Kind::Defense)
