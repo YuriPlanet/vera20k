@@ -18,6 +18,9 @@ use crate::app::cheat_panel::{
     AiComputerEntry, CheatPanelAction, CheatPanelSnapshot, CheatPanelState, CheatPanelTheme,
     CheatTab, PanelRect, SpawnHouseEntry, SuperweaponStatusEntry, ai_difficulty_label,
 };
+use crate::app::cheat_rpc::CheatRpcOwner;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::app::cheat_rpc::{protocol, query};
 use crate::app::input::chat::SpawnOrder;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_diagnostics::MatchDiagnosticsState;
@@ -69,6 +72,7 @@ struct CheatApplyContext<'a> {
     frame_stopped: bool,
     strings: &'a Strings,
     panel: &'a mut CheatPanelState,
+    cheat_rpc: &'a mut CheatRpcOwner,
 }
 
 /// Whether the floating Cheat Panel is allowed in this match right now.
@@ -143,6 +147,7 @@ fn sync_sim_and_drain(
     settings: &RetailOptionsProfile,
     extra_debug_active: bool,
     spectator_map_view: bool,
+    cheat_rpc: &mut CheatRpcOwner,
 ) -> bool {
     if sim_runtime.is_lent() || sim_runtime.has_pending_job_result() {
         return false;
@@ -199,6 +204,12 @@ fn sync_sim_and_drain(
             input.clear_targeting_mode();
             input.armed_super_weapon_building_mut().clear();
         }
+        // Leaving the match or losing offline admission closes the RPC port.
+        if cheat_rpc.is_running() {
+            cheat_rpc.stop();
+            panel.set_status("RPC stopped");
+        }
+        sync_rpc_endpoint_snapshot(panel, cheat_rpc);
     }
 
     if show_panel && panel.has_pending_actions() {
@@ -214,11 +225,33 @@ fn sync_sim_and_drain(
             frame_stopped: facts.frame_stopped,
             strings,
             panel,
+            cheat_rpc,
         };
         for action in queued {
             apply_action(&mut ctx, action);
         }
     }
+
+    if show_panel {
+        service_cheat_rpc(
+            screen,
+            facts,
+            sim_runtime,
+            match_diagnostics,
+            input,
+            sidebar_gadgets,
+            sandbox_full_visibility,
+            watching_whole_map,
+            panel,
+            strings,
+            settings,
+            extra_debug_active,
+            spectator_map_view,
+            cheat_rpc,
+        );
+    }
+
+    sync_rpc_endpoint_snapshot(panel, cheat_rpc);
 
     if let Some(rt) = sim_runtime.runtime()
         && !spectator_map_view
@@ -227,6 +260,15 @@ fn sync_sim_and_drain(
         *sandbox_full_visibility = reveal || watching_whole_map;
     }
     show_panel
+}
+
+fn sync_rpc_endpoint_snapshot(panel: &mut CheatPanelState, cheat_rpc: &CheatRpcOwner) {
+    let endpoint = cheat_rpc.endpoint_url().map(str::to_owned);
+    if panel.snapshot().rpc_endpoint != endpoint {
+        let mut snapshot = panel.snapshot().clone();
+        snapshot.rpc_endpoint = endpoint;
+        panel.sync_snapshot(snapshot);
+    }
 }
 
 /// Synchronize simulation trainer admission, queued Cheat Panel writes,
@@ -257,6 +299,7 @@ pub fn service(
     settings: &RetailOptionsProfile,
     extra_debug_active: bool,
     spectator_map_view: bool,
+    cheat_rpc: &mut CheatRpcOwner,
 ) {
     if !sync_sim_and_drain(
         screen,
@@ -272,6 +315,7 @@ pub fn service(
         settings,
         extra_debug_active,
         spectator_map_view,
+        cheat_rpc,
     ) {
         return;
     }
@@ -404,6 +448,7 @@ pub fn service(
         credits,
         selected_units,
         active_spawn_prompt,
+        rpc_endpoint: cheat_rpc.endpoint_url().map(str::to_owned),
         houses: houses.spawn_houses,
         superweapons,
         ai_computers: houses.ai_computers,
@@ -1334,6 +1379,224 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             ctx.panel
                 .set_status("All cheats and granted superweapons reset");
         }
+        CheatPanelAction::ToggleRpc => {
+            if ctx.cheat_rpc.is_running() {
+                ctx.cheat_rpc.stop();
+                ctx.cheat_rpc.disable_auto_start();
+                ctx.panel.set_status("RPC stopped");
+            } else {
+                match ctx.cheat_rpc.start() {
+                    Ok(url) => ctx.panel.set_status(format!(
+                        "RPC listening: {} (token in logs/cheat-rpc-url.txt)",
+                        short_rpc_endpoint(&url)
+                    )),
+                    Err(error) => ctx.panel.set_status(format!("RPC start failed: {error}")),
+                }
+            }
+        }
+    }
+}
+
+fn short_rpc_endpoint(url: &str) -> String {
+    url.split('/').take(3).collect::<Vec<_>>().join("/")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn service_cheat_rpc(
+    screen: &GameScreen,
+    facts: AdmissionFacts,
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &mut MatchDiagnosticsState,
+    input: &mut MatchInputState,
+    sidebar_gadgets: &mut SidebarGadgetState,
+    sandbox_full_visibility: &mut bool,
+    watching_whole_map: bool,
+    panel: &mut CheatPanelState,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    extra_debug_active: bool,
+    spectator_map_view: bool,
+    cheat_rpc: &mut CheatRpcOwner,
+) {
+    #[cfg(target_arch = "wasm32")]
+    let _ = (
+        screen,
+        facts,
+        sim_runtime,
+        match_diagnostics,
+        input,
+        sidebar_gadgets,
+        sandbox_full_visibility,
+        watching_whole_map,
+        panel,
+        strings,
+        settings,
+        extra_debug_active,
+        spectator_map_view,
+        cheat_rpc,
+    );
+    if !cheat_rpc.is_running()
+        && settings.cheat_rpc_default()
+        && !cheat_rpc.auto_start_disabled()
+    {
+        match cheat_rpc.start() {
+            Ok(url) => panel.set_status(format!(
+                "RPC listening: {} (token in logs/cheat-rpc-url.txt)",
+                short_rpc_endpoint(&url)
+            )),
+            Err(error) => {
+                cheat_rpc.disable_auto_start();
+                panel.set_status(format!("RPC start failed: {error}"));
+            }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let calls = cheat_rpc.drain_calls();
+        if calls.is_empty() {
+            return;
+        }
+        let mut ctx = CheatApplyContext {
+            sim_runtime,
+            match_diagnostics,
+            input,
+            sidebar_gadgets,
+            sandbox_full_visibility,
+            watching_whole_map,
+            spectator_map_view,
+            frame_stopped: facts.frame_stopped,
+            strings,
+            panel,
+            cheat_rpc,
+        };
+        for call in calls {
+            let result = execute_rpc_call(&mut ctx, call.method, &call.params);
+            let _ = call.reply.send(protocol::format_response(&call.id, result));
+        }
+        let _ = (screen, extra_debug_active);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn execute_rpc_call(
+    ctx: &mut CheatApplyContext<'_>,
+    method: protocol::RpcMethod,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, protocol::RpcError> {
+    use protocol::{SERVER_ERROR, RpcError, spawn_cell, translate_action};
+    use serde_json::json;
+
+    match method {
+        protocol::RpcMethod::Capabilities => Ok(protocol::RpcMethod::capabilities()),
+        protocol::RpcMethod::MatchGetState => ctx
+            .sim_runtime
+            .runtime()
+            .map(|rt| query::match_state(&rt.simulation))
+            .ok_or_else(|| RpcError::new(SERVER_ERROR, "no active match")),
+        protocol::RpcMethod::MatchGetHouses => ctx
+            .sim_runtime
+            .runtime()
+            .map(|rt| query::match_houses(&rt.simulation))
+            .ok_or_else(|| RpcError::new(SERVER_ERROR, "no active match")),
+        protocol::RpcMethod::MatchGetEntities => ctx
+            .sim_runtime
+            .runtime()
+            .ok_or_else(|| RpcError::new(SERVER_ERROR, "no active match"))
+            .and_then(|rt| query::match_entities(&rt.simulation, params)),
+        protocol::RpcMethod::MatchGetCatalog => ctx
+            .sim_runtime
+            .runtime()
+            .ok_or_else(|| RpcError::new(SERVER_ERROR, "no active match"))
+            .and_then(|rt| query::match_catalog(&rt.resources.rules, params)),
+        protocol::RpcMethod::CheatSpawn if spawn_cell(params)?.is_some() => {
+            rpc_spawn_at_cell(ctx, params)
+        }
+        _ => {
+            let action = translate_action(method, params)?;
+            if let CheatPanelAction::ToggleFlag { toggle, .. } = &action
+                && let Some(desired) = params.get("on").and_then(serde_json::Value::as_bool)
+                && let Some(rt) = ctx.sim_runtime.runtime()
+                && toggle.is_set(&rt.simulation.cheat_flags()) == desired
+            {
+                return Ok(json!({ "status": "unchanged" }));
+            }
+            apply_action(ctx, action);
+            Ok(json!({ "status": ctx.panel.status_message() }))
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn rpc_spawn_at_cell(
+    ctx: &mut CheatApplyContext<'_>,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, protocol::RpcError> {
+    use protocol::{INVALID_PARAMS, SERVER_ERROR, RpcError, spawn_cell};
+    use serde_json::json;
+    use crate::sim::skirmish_cheats::{MAX_SPAWN_COUNT, SkirmishCheat};
+
+    if let Some(house) = params.get("house").and_then(serde_json::Value::as_str)
+        && !house.is_empty()
+    {
+        return Err(RpcError::new(
+            INVALID_PARAMS,
+            "house applies only to At Base spawns (omit x/y)",
+        ));
+    }
+    let type_id = params
+        .get("type_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| RpcError::new(INVALID_PARAMS, "type_id must be a non-empty string"))?
+        .to_owned();
+    let count = match params.get("count") {
+        None | Some(serde_json::Value::Null) => 1_u16,
+        Some(value) => value
+            .as_u64()
+            .and_then(|value| u16::try_from(value).ok())
+            .filter(|count| (1..=MAX_SPAWN_COUNT).contains(count))
+            .ok_or_else(|| {
+                RpcError::new(INVALID_PARAMS, format!("count must be 1..={MAX_SPAWN_COUNT}"))
+            })?,
+    };
+    let cell = spawn_cell(params)?.ok_or_else(|| RpcError::new(INVALID_PARAMS, "x and y required"))?;
+    if let Some(rt) = ctx.sim_runtime.runtime()
+        && crate::sim::skirmish_cheats::skirmish_placeable_type(
+            &rt.resources.rules,
+            &type_id,
+            count,
+        )
+        .is_err()
+    {
+        return Err(RpcError::new(
+            INVALID_PARAMS,
+            "unknown type or invalid count for this match",
+        ));
+    }
+    let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Command) else {
+        return Err(RpcError::new(SERVER_ERROR, "simulation busy"));
+    };
+    let cheat = SkirmishCheat::SpawnAt {
+        type_id: type_id.clone(),
+        count,
+        cell,
+    };
+    // Recorded skirmish cheats go through the same replay log as a clicked
+    // map placement; otherwise the replay would diverge from the live match.
+    let result = match ctx.match_diagnostics.replay_log_mut() {
+        Some(log) => log.apply_skirmish_cheat(&mut rt.simulation, &rt.resources.rules, cheat),
+        None => rt
+            .simulation
+            .apply_skirmish_cheat(&cheat, &rt.resources.rules),
+    };
+    match result {
+        Ok(crate::sim::skirmish_cheats::CheatEffect::Spawned {
+            placed,
+            requested,
+            type_id,
+        }) => Ok(json!({ "placed": placed, "requested": requested, "type_id": type_id })),
+        Ok(_) => Err(RpcError::new(SERVER_ERROR, "unexpected cheat effect")),
+        Err(error) => Err(RpcError::new(SERVER_ERROR, error)),
     }
 }
 
@@ -1666,6 +1929,7 @@ mod tests {
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         let sim = &host.home_runtime().unwrap().simulation;
         assert!(sim.trainer_modified(), "the first change was applied");
@@ -1702,6 +1966,7 @@ mod tests {
                 &profile,
                 false,
                 false,
+                &mut CheatRpcOwner::default(),
             ));
         }
         assert_eq!(host.world_generation(), gen0);
@@ -1725,6 +1990,7 @@ mod tests {
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         let gen_lan = host.world_generation();
         for _ in 0..3 {
@@ -1742,6 +2008,7 @@ mod tests {
                 &profile,
                 false,
                 false,
+                &mut CheatRpcOwner::default(),
             ));
         }
         assert_eq!(host.world_generation(), gen_lan);
@@ -1765,6 +2032,7 @@ mod tests {
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         let gen_offline = host.world_generation();
         for _ in 0..3 {
@@ -1782,6 +2050,7 @@ mod tests {
                 &profile,
                 false,
                 false,
+                &mut CheatRpcOwner::default(),
             ));
         }
         assert_eq!(host.world_generation(), gen_offline);
@@ -1813,6 +2082,7 @@ mod tests {
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert!(!panel.has_pending_actions());
         let rt = host.write_sim(SimWrite::Debug).unwrap();
@@ -1941,6 +2211,7 @@ mod tests {
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         let gen_before = host.world_generation();
         handle_input_action(
@@ -1968,6 +2239,7 @@ mod tests {
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert_eq!(
             host.world_generation(),
@@ -1996,6 +2268,7 @@ mod tests {
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert!(input.skirmish_spawn().is_none());
     }
@@ -2078,6 +2351,7 @@ RechargeTime=1
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
 
         // 1. No-op Revoke and Clear do not take a write lock or mark trainer_modified.
@@ -2110,6 +2384,7 @@ RechargeTime=1
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert_eq!(host.world_generation(), gen0);
         assert!(!host.runtime().unwrap().simulation.trainer_modified());
@@ -2140,6 +2415,7 @@ RechargeTime=1
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert!(!gadgets.repair_mode_on);
         assert!(input.selection_order().is_empty());
@@ -2178,6 +2454,7 @@ RechargeTime=1
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert_eq!(
             input
@@ -2211,6 +2488,7 @@ RechargeTime=1
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert!(input.targeting_mode().is_none());
         assert!(!host.runtime().unwrap().simulation.has_any_trainer_granted_superweapon());
@@ -2238,6 +2516,7 @@ RechargeTime=1
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert_eq!(
             input
@@ -2263,6 +2542,7 @@ RechargeTime=1
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert!(input.targeting_mode().is_none());
         // Building-less Nuke deactivated immediately on AllowCheats-off without waiting for a tick.
@@ -2379,6 +2659,7 @@ SuperWeapon=ChronoSphereSpecial
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
 
         // 1. Trainer grants ChronoSphere, stage 2 arms ChronoWarpSpecial, then Revoke
@@ -2405,6 +2686,7 @@ SuperWeapon=ChronoSphereSpecial
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         input.arm_super_weapon("ChronoWarpSpecial");
         handle_input_action(
@@ -2429,6 +2711,7 @@ SuperWeapon=ChronoSphereSpecial
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert!(
             input.targeting_mode().is_none(),
@@ -2502,6 +2785,7 @@ SuperWeapon=ChronoSphereSpecial
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         input.arm_super_weapon("ChronoWarpSpecial");
         handle_input_action(
@@ -2524,6 +2808,7 @@ SuperWeapon=ChronoSphereSpecial
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert_eq!(
             input
@@ -2556,10 +2841,136 @@ SuperWeapon=ChronoSphereSpecial
             &profile,
             false,
             false,
+            &mut CheatRpcOwner::default(),
         ));
         assert!(
             input.targeting_mode().is_none(),
             "Action=None superweapon must launch immediately instead of arming a cursor"
         );
+    }
+
+    #[test]
+    fn cheat_rpc_auto_start_and_offline_gate_controls_the_listener() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::runtime::{SimResources, SimRuntime};
+        use crate::sim::world::Simulation;
+        use serde_json::json;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "\
+[General]
+CreditTicks=1
+[HouseTypes]
+0=Allies
+[Allies]
+Name=Allies
+Color=00FFFF
+",
+        ))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let owner = sim.intern("Allies");
+        sim.register_house(HouseState::new(owner, 0, None, true, 5_000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        let runtime = SimRuntime {
+            simulation: sim,
+            resources: std::sync::Arc::new(SimResources {
+                rules,
+                ..SimResources::empty()
+            }),
+        };
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(runtime));
+        let mut diag = MatchDiagnosticsState::default();
+        let mut input = MatchInputState::new(Default::default());
+        let mut gadgets = SidebarGadgetState::default();
+        let mut vis = false;
+        let mut panel = CheatPanelState::new();
+        let strings = Strings::new(None);
+        let mut profile = RetailOptionsProfile::default();
+        profile.apply_ini(&IniFile::from_str("[VERA]\nSkirmishCheats=yes\nCheatRpc=yes\n"));
+        assert!(profile.cheat_rpc_default());
+        let mut cheat_rpc = CheatRpcOwner::default();
+        let base = base_facts();
+
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+            &mut cheat_rpc,
+        ));
+        assert!(cheat_rpc.is_running());
+        assert!(cheat_rpc
+            .endpoint_url()
+            .is_some_and(|url| url.starts_with("http://127.0.0.1:") && url.contains("/rpc?token=")));
+        assert!(panel.snapshot().rpc_endpoint.is_some());
+
+        // Game-thread execution reads the live simulation and routes writes
+        // through the same CheatPanelAction authority as the local panel.
+        let mut ctx = CheatApplyContext {
+            sim_runtime: &mut host,
+            match_diagnostics: &mut diag,
+            input: &mut input,
+            sidebar_gadgets: &mut gadgets,
+            sandbox_full_visibility: &mut vis,
+            watching_whole_map: false,
+            spectator_map_view: false,
+            frame_stopped: false,
+            strings: &strings,
+            panel: &mut panel,
+            cheat_rpc: &mut cheat_rpc,
+        };
+        let capabilities = execute_rpc_call(&mut ctx, protocol::RpcMethod::Capabilities, &json!({}))
+            .expect("capabilities");
+        assert_eq!(capabilities["protocol"], "jsonrpc-2.0");
+        let state = execute_rpc_call(&mut ctx, protocol::RpcMethod::MatchGetState, &json!({}))
+            .expect("state");
+        assert_eq!(state["local_player"], "Allies");
+        assert_eq!(state["houses"][0]["credits"], 5_000);
+        execute_rpc_call(
+            &mut ctx,
+            protocol::RpcMethod::CheatAddCredits,
+            &json!({ "amount": 1000 }),
+        )
+        .expect("add credits");
+        let state = execute_rpc_call(&mut ctx, protocol::RpcMethod::MatchGetState, &json!({}))
+            .expect("state after credits");
+        assert_eq!(state["houses"][0]["credits"], 6_000);
+
+        // Losing offline admission closes the port even while the panel is hidden.
+        assert!(!sync_sim_and_drain(
+            &GameScreen::InGame,
+            AdmissionFacts {
+                live_network_active: true,
+                ..base
+            },
+            ctx.sim_runtime,
+            ctx.match_diagnostics,
+            ctx.input,
+            ctx.sidebar_gadgets,
+            ctx.sandbox_full_visibility,
+            false,
+            ctx.panel,
+            ctx.strings,
+            &profile,
+            false,
+            false,
+            ctx.cheat_rpc,
+        ));
+        assert!(!cheat_rpc.is_running());
+        assert!(panel.snapshot().rpc_endpoint.is_none());
     }
 }

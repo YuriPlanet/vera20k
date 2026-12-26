@@ -42,3 +42,29 @@ lang: zh-CN
 要放置一批单位，输入命令并按 **Enter**。你可以先移动镜头找到位置，再**左键点击战场**生成队伍。舰船请点水面。放置前**右键**或按 **Esc** 可取消。再次打开聊天同样会取消待放置的队伍。生成从所点的格子开始，向周围合适的格子铺开，并报告放得下多少单位。无论你玩哪一方，这些单位都属于你的阵营。`/money`、`/spysat` 与 `/help` 在按下 **Enter** 后立即生效。
 
 作弊码默认关闭。该勾选框保存到 `VERA.INI` 的 `[VERA] SkirmishCheats=`，且只对离线遭遇战生效。录像会重放你用过的作弊码。
+
+## 本地 JSON-RPC 端口
+
+作弊面板的 **General** 页有 **LOCAL RPC** 区域，提供 **Start RPC** / **Stop RPC** 按钮。启动后监听仅限本机的 `127.0.0.1:0`（系统分配空闲端口），面板上会显示地址与端口；包含本次随机 token 的完整 URL 写入 `logs/cheat-rpc-url.txt`，并打印到终端。在 `VERA.INI` 中设置 `[VERA] CheatRpc=yes`，即可在进入离线作弊对局时自动启动。
+
+关闭作弊面板不会停服；退出对局或失去离线作弊资格时会自动停服并清空待处理请求。联机、回放与观战一律拒绝。端口开放的是与面板相同的离线作弊能力：写入走同一套权威入口与门控，因此录像类 `SkirmishCheat` 动作可重放，训练器动作会关闭本局录像。
+
+外部通过 `POST /rpc` 发送 JSON-RPC 2.0 请求，并在 `Authorization: Bearer <token>` 或 URL 查询参数 `?token=<token>` 中携带 token。先调用 `rpc.capabilities` 可获取完整方法清单：
+
+| 方法 | 用途 |
+| --- | --- |
+| `rpc.capabilities` | 列出方法与参数格式 |
+| `match.get_state` | tick、地图尺寸、本地玩家、阵营摘要、选中单位 |
+| `match.get_houses` | 阵营详情（资金、电力、单位构成） |
+| `match.get_entities` | 可按 `owner`、`category`、`type_id`、`limit` 过滤 |
+| `match.get_catalog` | 当前规则中可刷的单位与建筑 ID |
+| `cheat.add_credits` / `cheat.set_credits` | `{"amount": 整数}` |
+| `cheat.spawn` | `{"type_id": "GAPOWR", "count": 4, "x": 30, "y": 28}`；省略 `x`/`y` 为基地出兵 |
+| `cheat.set_flag` | `{"toggle": "infinite_money", "on": true}` |
+| `cheat.trainer_action` | `{"action": "heal_all"}`（另有 `veteran_all`、`promote_selected`、`superweapons_ready`、`reveal_map_once`） |
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"match.get_state","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"cheat.spawn","params":{"type_id":"GAPOWR","count":4,"x":30,"y":28}}
+{"jsonrpc":"2.0","id":2,"result":{"placed":4,"requested":4,"type_id":"GAPOWR"}}
+```

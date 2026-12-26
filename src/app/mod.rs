@@ -52,6 +52,8 @@ pub mod content_decoder;
 pub(crate) mod campaign_victory;
 pub(crate) use vera20k_app_frontend::app::campaign_victory_plan;
 pub(crate) use vera20k_app_leaf::app::cheat_panel;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use vera20k_app_leaf::app::cheat_rpc;
 pub(crate) use vera20k_app_input::app::cheat_panel_runtime;
 pub(crate) use vera20k_app_presentation::app::chrono_screen;
 #[cfg(any(

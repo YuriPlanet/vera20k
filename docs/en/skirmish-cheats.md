@@ -73,3 +73,41 @@ how many units fit. The units belong to your house, whichever side you play.
 Cheat codes default off. The checkbox saves to `[VERA] SkirmishCheats=` in
 `VERA.INI` and applies only to offline skirmishes. Replays play back the cheats
 you used.
+
+## Local JSON-RPC endpoint
+
+The Cheat Panel's **General** tab has a **LOCAL RPC** section with a **Start
+RPC** / **Stop RPC** button. Starting it binds a loopback-only
+`127.0.0.1:0` listener (the OS picks a free port) and displays the address and
+port in the panel. The complete URL, including its per-launch random token, is
+written to `logs/cheat-rpc-url.txt` and printed to the local terminal. Set
+`[VERA] CheatRpc=yes` in `VERA.INI` to start the endpoint automatically when an
+offline cheat match begins.
+
+Closing the Cheat Panel does not stop the endpoint; leaving the match or losing
+offline cheat admission stops it and clears pending requests. Network sessions,
+replay playback and observer watching are rejected. The endpoint exposes the
+same offline cheats as the panel — writes go through the same authority and
+admission gates, so recorded `SkirmishCheat` actions replay while trainer
+actions close the recording.
+
+Send JSON-RPC 2.0 `POST /rpc` with `Authorization: Bearer <token>` or
+`?token=<token>` in the URL. Call `rpc.capabilities` for the full method list:
+
+| Method | Purpose |
+| --- | --- |
+| `rpc.capabilities` | List methods and parameter shapes |
+| `match.get_state` | Tick, map size, local player, houses, selected units |
+| `match.get_houses` | Detailed house rows (credits, power, roster) |
+| `match.get_entities` | Filter by `owner`, `category`, `type_id`, `limit` |
+| `match.get_catalog` | Active rules' spawnable unit and building IDs |
+| `cheat.add_credits` / `cheat.set_credits` | `{"amount": integer}` |
+| `cheat.spawn` | `{"type_id": "GAPOWR", "count": 4, "x": 30, "y": 28}`; omit `x`/`y` for At Base |
+| `cheat.set_flag` | `{"toggle": "infinite_money", "on": true}` |
+| `cheat.trainer_action` | `{"action": "heal_all"}` (also `veteran_all`, `promote_selected`, `superweapons_ready`, `reveal_map_once`) |
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"match.get_state","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"cheat.spawn","params":{"type_id":"GAPOWR","count":4,"x":30,"y":28}}
+{"jsonrpc":"2.0","id":2,"result":{"placed":4,"requested":4,"type_id":"GAPOWR"}}
+```

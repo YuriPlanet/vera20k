@@ -54,6 +54,8 @@ pub mod app {
     pub mod app_bundle;
     pub mod audio_runtime;
     pub mod cheat_panel;
+    #[cfg(not(target_arch = "wasm32"))]
+    pub mod cheat_rpc;
     pub mod config;
 
     pub mod diagnostics {

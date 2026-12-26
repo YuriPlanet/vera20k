@@ -42,7 +42,7 @@ pub const fn ai_difficulty_label(difficulty: HouseDifficulty) -> &'static str {
 }
 
 const PANEL_LOGICAL_W: f32 = 444.0;
-const PANEL_LOGICAL_H: f32 = 426.0;
+const PANEL_LOGICAL_H: f32 = 486.0;
 const BANNER_EXTRA_H: f32 = 30.0;
 const CHIP_LOGICAL_W: f32 = 114.0;
 const CHIP_LOGICAL_H: f32 = 26.0;
@@ -295,6 +295,7 @@ pub enum PanelButton {
     SpawnCountPreset(u16),
     SpawnClickMap,
     SpawnAtBase,
+    ToggleRpc,
     CancelSpawn,
     AiDifficulty(usize, HouseDifficulty),
     ResetAll,
@@ -365,6 +366,8 @@ pub struct CheatPanelSnapshot {
     pub credits: i32,
     pub selected_units: usize,
     pub active_spawn_prompt: Option<String>,
+    /// Complete local RPC URL (including the per-launch token) while enabled.
+    pub rpc_endpoint: Option<String>,
     pub houses: Vec<SpawnHouseEntry>,
     pub superweapons: Vec<SuperweaponStatusEntry>,
     /// Living, non-observer computer houses the AI tab can retune.
@@ -389,6 +392,7 @@ impl Default for CheatPanelSnapshot {
             credits: 0,
             selected_units: 0,
             active_spawn_prompt: None,
+            rpc_endpoint: None,
             houses: Vec::new(),
             superweapons: Vec::new(),
             ai_computers: Vec::new(),
@@ -435,6 +439,7 @@ pub enum CheatPanelAction {
         target_label: Option<String>,
     },
     CancelMapSpawn,
+    ToggleRpc,
     SetAiDifficulty {
         house_key: String,
         display_name: String,
@@ -466,6 +471,10 @@ pub struct PanelLayout {
     pub toggles_group: PanelRect,
     pub toggles_group_header: PanelRect,
     pub general_toggles: [(CheatToggle, PanelRect); 8],
+    pub rpc_group: PanelRect,
+    pub rpc_group_header: PanelRect,
+    pub rpc_toggle_btn: PanelRect,
+    pub rpc_endpoint_text: PanelRect,
     // Combat tab
     pub damage_group: PanelRect,
     pub damage_group_header: PanelRect,
@@ -669,6 +678,10 @@ impl CheatPanelState {
 
     pub fn snapshot(&self) -> &CheatPanelSnapshot {
         &self.data.snapshot
+    }
+
+    pub fn status_message(&self) -> &str {
+        &self.data.status_message
     }
 
     pub fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
@@ -1537,6 +1550,16 @@ impl CheatPanelData {
             )
         });
 
+        let rpc_group = PanelRect::new(inner_x, toggles_group.bottom() + 8.0 * s, inner_w, 52.0 * s);
+        let rpc_group_header = PanelRect::new(g_inner_x, rpc_group.y + 5.0 * s, g_inner_w, 16.0 * s);
+        let rpc_toggle_btn = PanelRect::new(g_inner_x, rpc_group.y + 25.0 * s, 96.0 * s, 22.0 * s);
+        let rpc_endpoint_text = PanelRect::new(
+            rpc_toggle_btn.right() + 8.0 * s,
+            rpc_group.y + 25.0 * s,
+            (g_inner_x + g_inner_w - rpc_toggle_btn.right() - 8.0 * s).max(40.0 * s),
+            22.0 * s,
+        );
+
         // --- Combat Tab ---
         let damage_group = PanelRect::new(inner_x, body_y, inner_w, 98.0 * s);
         let damage_group_header = PanelRect::new(g_inner_x, damage_group.y + 5.0 * s, g_inner_w, 16.0 * s);
@@ -1798,6 +1821,10 @@ impl CheatPanelData {
             toggles_group,
             toggles_group_header,
             general_toggles,
+            rpc_group,
+            rpc_group_header,
+            rpc_toggle_btn,
+            rpc_endpoint_text,
             damage_group,
             damage_group_header,
             damage_minus_btn,
@@ -1978,6 +2005,9 @@ impl CheatPanelData {
                     if rect.contains(px, py) {
                         return Some(HitTarget::Toggle(toggle));
                     }
+                }
+                if layout.rpc_toggle_btn.contains(px, py) {
+                    return Some(HitTarget::Button(PanelButton::ToggleRpc));
                 }
             }
             CheatTab::Combat => {
@@ -2733,6 +2763,7 @@ impl CheatPanelData {
                     self.damage_input = "1".to_owned();
                     Some(CheatPanelAction::ResetAll)
                 }
+                PanelButton::ToggleRpc => Some(CheatPanelAction::ToggleRpc),
             },
         }
     }
