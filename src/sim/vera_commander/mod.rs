@@ -1435,6 +1435,7 @@ fn think_with_cache(
         lift_wanted: state.army.lift_wanted,
         lift_seats: army::lift_seats_needed(&view, &state.memory, profiles, tuning, &state.army),
         balance: tuning.balance_fronts,
+        incoming_siege: tuning.next_gen && groups::siege_inbound(&view,profiles,&state.army.groups),
         siege_pressure,
         wants_spy,
         detector: watch

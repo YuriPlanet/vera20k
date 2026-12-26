@@ -149,6 +149,7 @@ pub(crate) struct Situation {
     /// Each front weighs by the root of the army's edge there
     /// (`BalanceFronts=`).
     pub balance: bool,
+    pub incoming_siege: bool,
     /// Enemy defenses are heavy or prior attacks stalled/repulsed (`MultiTactics=`):
     /// shift factory priority toward siege/artillery units.
     pub siege_pressure: bool,
@@ -1048,6 +1049,11 @@ pub(crate) fn plan_with_roster(
             }
             // Mobility pays more on short-lived openings. Cheap units can
             // get out of a threatened factory before the enemy reaches it.
+            if situation.incoming_siege && !needs_cover
+                && ((line_vehicle(profile) && profile.speed>=5 && profile.ground_range<9)
+                    || (profile.airport_bound && profile.hits_ground() && !situation.hold_jets)) {
+                entry.0=entry.0.saturating_mul(3);
+            }
             let speed = i128::from(profile.speed.clamp(3, 10) - 3);
             let bonus = match situation.approach {
                 Approach::Raid if profile.hits_ground() => speed * speed,

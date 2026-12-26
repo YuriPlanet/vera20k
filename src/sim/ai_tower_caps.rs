@@ -370,6 +370,8 @@ pub struct Towers {
     pub air: AirThreat,
     /// The raid that counts ([`recent_raid`]).
     pub raid: i64,
+    /// Range of approaching siege vehicles. Static guns must be able to reply.
+    pub incoming_range: i32,
 }
 
 impl Towers {
@@ -419,7 +421,7 @@ impl Towers {
     ) -> Self {
         let commander: Option<&CommanderState> =
             houses.get(&owner).and_then(|house| house.vera_commander());
-        Self::of(
+        let mut result=Self::of(
             entities,
             interner,
             rules,
@@ -428,7 +430,20 @@ impl Towers {
             commander.map_or(0, |commander| {
                 recent_raid(commander.army.raid, commander.army.raid_frame, frame)
             }),
-        )
+        );
+        if let Some(brain)=commander
+            && houses.get(&owner).and_then(|h|h.ai_rules(rules).vera_brain_tuning()).is_some_and(|t|t.next_gen)
+        {
+            let sites=own_buildings(entities,interner,rules,owner);
+            result.incoming_range=brain.army.groups.iter()
+                .filter(|g|frame.saturating_sub(g.seen)<=90 && sites.iter().any(|s|
+                    distance_sq(s.cell,g.cell)<=48*48 && (g.closing_on(s.cell)>=3 || distance_sq(s.cell,g.cell)<=16*16)))
+                .flat_map(|g|g.members.iter()).filter_map(|id|brain.memory.objects.get(id))
+                .filter_map(|e|interner.object_type(e.type_id,rules))
+                .filter(|t|!flies(t)&&!t.naval && t.category==crate::rules::object_type::ObjectCategory::Vehicle)
+                .filter_map(|t|ground_reach(rules,t)).filter(|&r|r>=9).max().unwrap_or(0);
+        }
+        result
     }
 
     /// The most defenses that hit aircraft the threat calls for.
@@ -462,7 +477,8 @@ impl Towers {
     pub fn allows(&self, rules: &RuleSet, ty: &ObjectType) -> bool {
         let room = match tower(rules, ty) {
             None => return true,
-            Some(Tower::Powered) => self.powered < self.powered_cap(),
+            Some(Tower::Powered) => self.powered < self.powered_cap()
+                && ground_reach(rules,ty).unwrap_or(0)>=self.incoming_range,
             Some(Tower::AntiAir { ground }) => {
                 self.anti_air_room() || (ground && self.other < self.other_cap())
             }
