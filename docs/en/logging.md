@@ -42,8 +42,11 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   where available, `minidump-fallback.dmp` when a helper-timeout crash used the
   in-process fallback, plus `hang-<n>.txt` and a Windows `hang-<n>.dmp` after a
   hang). A session that did not exit cleanly is reported on the next start.
-  Only directories with real crash evidence (non-empty `signal.txt`, dump,
-  `hang-*` or `panic-*` report) count toward crash retention; normal clean-run
+  Only directories with real crash evidence count toward crash retention and
+  diagnostics export: a non-empty `signal.txt`, a non-zero `.dmp`, a `hang-*`
+  or `panic-*` file, or a `report.txt` containing `status=crash`, `status=panic`
+  or `status=unclean`, or a crash event (`native-crash`, `native-signal`,
+  `native-fastfail`, `native-abrupt-exit`, `panic`). Normal clean-run
   directories are removed on a later main launch, so routine launches cannot
   evict real crash history.
 
@@ -284,8 +287,10 @@ exceed the cap are omitted and listed in `README.txt` (text evidence is kept
 ahead of minidumps). When the game saves a replay it records its path relative
 to the game root in `logs/replay.txt` and the current crash directory's
 `replay.txt` (for example `replays/recent/.../match.json.gz` or
-`replays/replay_...json`). Replay files are copied only with `--include-replay`
-and within the same cap; otherwise only that reference is kept. Export resolves
+`replays/replay_...json`), and appends `replay=recorded (see replay.txt)` to
+the live run's `report.txt` so the earlier `replay=none recorded yet` line is
+superseded (readers use the last `replay=` line). Replay files are copied only
+with `--include-replay` and within the same cap; otherwise only that reference is kept. Export resolves
 references only inside the game's own `replays/` directory and refuses absolute
 paths, `..`, symlinks and non-replay extensions. `--no-dumps`
 omits binary minidumps and hang dumps while keeping text reports, the crash
@@ -314,7 +319,8 @@ stream, x64 or arm64 register context and module list without a debugger, then
 reports the exception code, address, thread id and `crash_location` as
 `module.dll+0xOFFSET`; a dump with a MemoryList stream also prints a
 `memory: <bytes> in <ranges> range(s) ...` summary. Helper-written crash dumps
-may have no exception stream; in directory mode the summary then takes
+and in-process timeout fallback dumps may have no exception stream; in
+directory mode the summary then takes
 `code`/`addr`/`tid` from `report.txt`'s `event=native-crash` (or
 `event=native-fastfail` / `event=native-abrupt-exit`) line, notes that source,
 and still resolves the address against the dump's modules. A hang dump has no

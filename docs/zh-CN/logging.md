@@ -32,9 +32,12 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   （`report.txt`、`meta.json`、`ra2-tail.log`，可用时还有 `minidump.dmp`；
   辅助进程超时的崩溃回退另写 `minidump-fallback.dmp`；
   卡死时另有 `hang-<n>.txt` 与 Windows 转储 `hang-<n>.dmp`）。
-  上次未正常退出的会话会在下次启动时报告。只有包含真实崩溃证据的目录（非空
-  `signal.txt`、转储、`hang-*` 或 `panic-*` 报告）才占用崩溃保留名额；正常
-  干净退出的目录会在后续主游戏启动时清理，普通启动不会挤掉真实崩溃历史。
+  上次未正常退出的会话会在下次启动时报告。只有包含真实崩溃证据的目录才占用崩溃
+  保留名额并进入诊断导出：非空 `signal.txt`、非零 `.dmp`、`hang-*` 或
+  `panic-*` 文件，或 `report.txt` 含 `status=crash`、`status=panic`、
+  `status=unclean` 或崩溃事件（`native-crash`、`native-signal`、
+  `native-fastfail`、`native-abrupt-exit`、`panic`）。正常干净退出的目录会在
+  后续主游戏启动时清理，普通启动不会挤掉真实崩溃历史。
 
 ## 原生崩溃捕获
 
@@ -222,7 +225,9 @@ minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
 上限的文件会被省略并列出在 `README.txt` 中（优先保留文本证据，minidump 排在
 后面）。游戏每次保存 replay 时会把相对游戏根目录的路径（例如
 `replays/recent/.../match.json.gz` 或 `replays/replay_...json`）写入
-`logs/replay.txt` 和当前崩溃目录的 `replay.txt`。只有指定 `--include-replay`
+`logs/replay.txt` 和当前崩溃目录的 `replay.txt`，并向本次运行的 `report.txt`
+追加 `replay=recorded (see replay.txt)`，覆盖先前的 `replay=none recorded yet`
+（读取时以最后一条 `replay=` 为准）。只有指定 `--include-replay`
 才复制 replay 文件，并且同样受该上限约束；否则只保留该引用。导出只接受位于游戏
 自身 `replays/` 目录内的引用，拒绝绝对路径、`..`、符号链接和非 replay 后缀。
 `--no-dumps` 会省略二进制 minidump 与卡死转储，但仍保留文本
@@ -245,8 +250,9 @@ vera20k --crash-summary <崩溃目录 | dmp 文件>
 minidump（Windows 或 Unix）时，它不依赖调试器，直接读取 MDMP 头、系统架构、
 异常流、x64 或 arm64 寄存器上下文与模块列表，输出异常码、地址、线程号，
 以及 `module.dll+0xOFFSET` 形式的 `crash_location`；转储带 MemoryList 流时还会
-输出 `memory: <字节数> in <段数> range(s) ...` 摘要。辅助进程写的崩溃转储可能没有异常
-流，此时目录模式会从 `report.txt` 的 `event=native-crash`（以及
+输出 `memory: <字节数> in <段数> range(s) ...` 摘要。辅助进程写的崩溃转储以及
+辅助进程超时后的进程内回退转储可能没有异常流；此时目录模式会从 `report.txt` 的
+`event=native-crash`（以及
 `event=native-fastfail` / `event=native-abrupt-exit`）行读取 `code`/`addr`/`tid`
 并注明来源，仍会用转储的模块列表解析地址。卡死转储没有异常流，会标注为活动进程
 转储。损坏或截断的转储会被当作错误拒绝而不会 panic；不会上传或修改任何文件。

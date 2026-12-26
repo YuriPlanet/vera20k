@@ -1863,6 +1863,36 @@ mod tests {
     }
 
     #[test]
+    fn timeout_fallback_writes_only_the_separate_dump_file() {
+        let _serial = serialize_minidump_test();
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-timeout-fallback-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fallback = dir.join("minidump-fallback.dmp");
+        FALLBACK_MINIDUMP_PATH
+            .set(wide_path(&fallback))
+            .expect("fallback minidump path is set once in this test process");
+        let (status, _flags, error, size) = unsafe { write_minidump_fallback(true) };
+        assert!(
+            status == 1 || status == 2,
+            "MiniDumpWriteDump failed: status={status} error={error}"
+        );
+        assert!(size > 0);
+        assert_eq!(std::fs::metadata(&fallback).unwrap().len(), size);
+        assert!(
+            !dir.join("minidump.dmp").exists(),
+            "the timeout fallback must not target the helper dump name"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn hang_timeout_disables_helper_and_next_request_uses_in_process() {
         let _serial = serialize_minidump_test();
         let dir = std::env::temp_dir().join(format!(

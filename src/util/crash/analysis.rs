@@ -87,6 +87,13 @@ pub fn summarize_path(path: &Path) -> Result<String, String> {
     }
 }
 
+/// Crash dumps written at crash time (by the helper or by the crashing
+/// process after a helper timeout) may omit the exception stream; the fault
+/// recorded in `report.txt` is their hint.
+fn is_primary_crash_dump(name: &str) -> bool {
+    matches!(name, "minidump.dmp" | "minidump-fallback.dmp")
+}
+
 fn summarize_directory(dir: &Path) -> Result<String, String> {
     let entries = std::fs::read_dir(dir)
         .map_err(|error| format!("could not read crash directory {}: {error}", dir.display()))?;
@@ -160,7 +167,7 @@ fn summarize_directory(dir: &Path) -> Result<String, String> {
         .map(|(name, path, _)| (name, path))
         .collect();
     dumps.sort_by_key(|(name, _)| {
-        let rank = if name == "minidump.dmp" {
+        let rank = if is_primary_crash_dump(name) {
             0
         } else if name.starts_with("hang-") {
             1
@@ -177,7 +184,7 @@ fn summarize_directory(dir: &Path) -> Result<String, String> {
         let result = std::fs::read(&path)
             .map_err(|error| format!("could not read {}: {error}", path.display()))
             .and_then(|data| {
-                let hint = if name == "minidump.dmp" {
+                let hint = if is_primary_crash_dump(&name) {
                     report_fault.as_ref()
                 } else {
                     None
@@ -783,6 +790,25 @@ mod tests {
         assert!(summary.contains("address=0x140001234 tid=42"));
         assert!(summary.contains("crash_location: vera20k.exe+0x1234"));
         assert!(!summary.contains("heartbeat=large-json"));
+    }
+
+    #[test]
+    fn fallback_dump_summary_uses_the_report_fault() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            temp.path().join("report.txt"),
+            "status=crash\nevent=native-crash code=0xc0000005 addr=0x140001234 tid=42\ndump_status=ok (in-process best-effort fallback; helper timeout, dump_file=minidump-fallback.dmp)\n",
+        )
+        .unwrap();
+        let mut fallback_dump = synthetic_minidump(0x1_4000_1234, 0xc000_0005, 42);
+        // In-process fallback dumps also pass no exception pointers.
+        put_u32(&mut fallback_dump, 8, 1);
+        std::fs::write(temp.path().join("minidump-fallback.dmp"), fallback_dump).unwrap();
+        let summary = summarize_path(temp.path()).expect("directory summary");
+        assert!(summary.contains("minidump-fallback.dmp"));
+        assert!(summary.contains("from report.txt; dump has no exception stream"));
+        assert!(summary.contains("address=0x140001234 tid=42"));
+        assert!(summary.contains("crash_location: vera20k.exe+0x1234"));
     }
 
     #[test]

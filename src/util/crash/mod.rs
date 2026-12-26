@@ -1222,6 +1222,25 @@ fn replay_relative_reference(path: &Path, game_root: &Path) -> Option<String> {
     Some(reference)
 }
 
+/// Append the replay line to an existing run report. The live report is
+/// append-only (like `status=running` -> `status=crash`), so a crash handler
+/// appending to the same file cannot race a rewrite; readers use the last
+/// `replay=` line.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn append_replay_recorded_to_report(crash_dir: &Path) {
+    let Ok(mut file) = OpenOptions::new()
+        .append(true)
+        .open(crash_dir.join("report.txt"))
+    else {
+        return;
+    };
+    if let Err(error) =
+        writeln!(file, "replay=recorded (see replay.txt)").and_then(|()| file.flush())
+    {
+        log::warn!("Could not update crash report replay line: {error}");
+    }
+}
+
 /// Record the latest saved replay for diagnostics export. The reference is
 /// relative to the game root so it leaks no user names and export can confine
 /// inclusion to the game's own `replays/` directory.
@@ -1249,9 +1268,13 @@ pub fn record_replay_reference(replay_path: &Path) {
     }
     if let Some(runtime) = RUNTIME.get()
         && runtime.crash_dir.exists()
-        && let Err(error) = atomic_write(&runtime.crash_dir.join("replay.txt"), text.as_bytes())
     {
-        log::warn!("Could not write crash replay.txt: {error}");
+        match atomic_write(&runtime.crash_dir.join("replay.txt"), text.as_bytes()) {
+            Ok(()) => with_report_lock(&runtime.crash_dir, || {
+                append_replay_recorded_to_report(&runtime.crash_dir);
+            }),
+            Err(error) => log::warn!("Could not write crash replay.txt: {error}"),
+        }
     }
 }
 
@@ -2053,6 +2076,34 @@ mod tests {
         let empty = game.join("replays/empty.json");
         fs::write(&empty, []).unwrap();
         assert!(replay_relative_reference(&empty, &game).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn replay_recorded_line_is_appended_to_the_live_report() {
+        let dir = temp_log_dir("replay-report");
+        let crash_dir = dir.join("crash");
+        fs::create_dir_all(&crash_dir).unwrap();
+        fs::write(
+            crash_dir.join("report.txt"),
+            "status=running\nevent=session-start\nreplay=none recorded yet\n",
+        )
+        .unwrap();
+        append_replay_recorded_to_report(&crash_dir);
+        let report = fs::read_to_string(crash_dir.join("report.txt")).unwrap();
+        assert!(
+            report.starts_with("status=running\nevent=session-start\nreplay=none recorded yet\n")
+        );
+        let last_replay = report
+            .lines()
+            .filter(|line| line.starts_with("replay="))
+            .last();
+        assert_eq!(last_replay, Some("replay=recorded (see replay.txt)"));
+        // A missing report is left alone; saving a replay never creates one.
+        std::fs::remove_file(crash_dir.join("report.txt")).unwrap();
+        append_replay_recorded_to_report(&crash_dir);
+        assert!(!crash_dir.join("report.txt").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -335,6 +335,19 @@ fn native_error_type(code: u32) -> String {
 
 #[cfg(target_os = "windows")]
 fn native_dump_display(info: &crate::util::crash::CrashDialogInfo) -> (String, Option<String>) {
+    // A helper timeout lets the crashing process publish its own dump under a
+    // separate name before exiting. The helper's late result (success or
+    // failure) must not hide that dump from the dialog.
+    let fallback = info.crash_dir.join("minidump-fallback.dmp");
+    if let Ok(meta) = std::fs::metadata(&fallback)
+        && meta.is_file()
+        && meta.len() > 0
+    {
+        return (
+            "minidump-fallback.dmp".to_owned(),
+            Some(format_byte_size(meta.len())),
+        );
+    }
     match info.dump_status {
         1 | 2 => (
             "minidump.dmp".to_owned(),
@@ -1129,6 +1142,41 @@ mod tests {
             native_dump_display(&info),
             (crate::i18n::tr("VERA:CrashDialogDumpMissing"), None)
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn native_dump_line_prefers_the_timeout_fallback_dump() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-dialog-fallback-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("minidump-fallback.dmp"), [7u8; 1536]).unwrap();
+        let mut info = native_crash_test_info();
+        info.crash_dir = dir.clone();
+        info.dump_status = -1;
+        assert_eq!(
+            native_dump_display(&info),
+            (
+                "minidump-fallback.dmp".to_owned(),
+                Some("1.5 KB".to_owned())
+            ),
+            "a late helper failure must not hide the in-process fallback dump"
+        );
+        info.dump_status = 1;
+        assert_eq!(
+            native_dump_display(&info),
+            (
+                "minidump-fallback.dmp".to_owned(),
+                Some("1.5 KB".to_owned())
+            )
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

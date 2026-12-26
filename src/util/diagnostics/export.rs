@@ -723,8 +723,20 @@ fn collect_crash_tree(
         let child_relative = format!("{relative}/{name}");
         if meta.is_dir() {
             collect_crash_tree(&path, &child_relative, writer, minidumps_only)?;
-        } else if meta.is_file() && name.ends_with(".dmp") == minidumps_only {
-            writer.copy_file(&path, &child_relative)?;
+        } else if meta.is_file() {
+            // The text pass accepts only redactable text files. Binary dumps
+            // (minidump.dmp, minidump-fallback.dmp, hang-*.dmp) go through the
+            // explicit dump pass, and temporary artifacts such as
+            // minidump.tmp, minidump-helper.tmp or hang-*-helper.tmp are never
+            // exported, even when dumps are requested.
+            let include = if minidumps_only {
+                name.ends_with(".dmp")
+            } else {
+                is_text_path(&path)
+            };
+            if include {
+                writer.copy_file(&path, &child_relative)?;
+            }
         }
     }
     Ok(())
@@ -952,9 +964,9 @@ fn package_readme(
         "Replay data is not included; only the relative replay reference under the game's replays/ directory is kept."
     };
     let dump_note = if include_dumps {
-        "Minidumps (minidump.dmp and hang-*.dmp) are binary and are copied as-is; review the package before sharing it."
+        "Minidumps (minidump.dmp, minidump-fallback.dmp and hang-*.dmp) are binary and are copied as-is; review the package before sharing it."
     } else {
-        "Minidumps (minidump.dmp and hang-*.dmp) were omitted by request (--no-dumps); text reports and logs are still included."
+        "Minidumps (minidump.dmp, minidump-fallback.dmp and hang-*.dmp) were omitted by request (--no-dumps); text reports and logs are still included."
     };
     let mut readme = format!(
         "VERA20k diagnostics package\n\
@@ -1826,6 +1838,128 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             })
             .count();
         assert_eq!(auxiliary_runs, AUX_CRASH_RUN_LIMIT);
+    }
+
+    #[test]
+    fn unclean_report_only_directory_is_exported() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        let run = "ra2-20261224T100003Z-7";
+        let dir = log_dir.join("crashes").join(run);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("report.txt"),
+            "status=unclean\nevent=unclean-exit\n",
+        )
+        .unwrap();
+        let mut writer = PackageWriter {
+            root: temp.path().join("pkg"),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: 1_000_000,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        collect_crashes(&log_dir, &mut writer, ExportOptions::default()).unwrap();
+        assert!(
+            writer
+                .files
+                .contains_key(&format!("crashes/{run}/report.txt")),
+            "a report-only unclean session is crash evidence and must be exported"
+        );
+    }
+
+    #[test]
+    fn temporary_dump_files_are_never_exported_as_text() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        let run = "ra2-20261224T100000Z-1";
+        let dir = log_dir.join("crashes").join(run);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("report.txt"),
+            "status=crash\nevent=native-crash code=0xc0000005\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("signal.txt"), "event=native-crash\n").unwrap();
+        std::fs::write(dir.join("hang-1.txt"), "status=hang\n").unwrap();
+        std::fs::write(dir.join("minidump-fallback.dmp"), [5u8; 32]).unwrap();
+        std::fs::write(dir.join("minidump.tmp"), [1u8; 64]).unwrap();
+        std::fs::write(dir.join("minidump-helper.tmp"), [2u8; 64]).unwrap();
+        std::fs::write(dir.join("hang-1-helper.tmp"), [3u8; 64]).unwrap();
+        std::fs::write(dir.join("unknown.bin"), [4u8; 64]).unwrap();
+
+        let make_writer = |name: &str| PackageWriter {
+            root: temp.path().join(name),
+            home: None,
+            files: BTreeMap::new(),
+            bytes: 0,
+            limit: 1_000_000,
+            omitted: Vec::new(),
+            omitted_count: 0,
+        };
+        let mut text_only = make_writer("pkg-text");
+        collect_crashes(
+            &log_dir,
+            &mut text_only,
+            ExportOptions {
+                include_replay: false,
+                include_dumps: false,
+            },
+        )
+        .unwrap();
+        for required in ["report.txt", "signal.txt", "hang-1.txt"] {
+            assert!(
+                text_only
+                    .files
+                    .contains_key(&format!("crashes/{run}/{required}")),
+                "{required} must be exported as redacted text"
+            );
+        }
+        for omitted in [
+            "minidump-fallback.dmp",
+            "minidump.tmp",
+            "minidump-helper.tmp",
+            "hang-1-helper.tmp",
+            "unknown.bin",
+        ] {
+            assert!(
+                !text_only
+                    .files
+                    .contains_key(&format!("crashes/{run}/{omitted}")),
+                "{omitted} must not be exported without dumps"
+            );
+        }
+
+        let mut with_dumps = make_writer("pkg-dumps");
+        collect_crashes(
+            &log_dir,
+            &mut with_dumps,
+            ExportOptions {
+                include_replay: false,
+                include_dumps: true,
+            },
+        )
+        .unwrap();
+        assert!(
+            with_dumps
+                .files
+                .contains_key(&format!("crashes/{run}/minidump-fallback.dmp"))
+        );
+        for omitted in [
+            "minidump.tmp",
+            "minidump-helper.tmp",
+            "hang-1-helper.tmp",
+            "unknown.bin",
+        ] {
+            assert!(
+                !with_dumps
+                    .files
+                    .contains_key(&format!("crashes/{run}/{omitted}")),
+                "temporary or unknown binary file {omitted} must never be exported"
+            );
+        }
     }
 
     #[test]
