@@ -450,10 +450,10 @@ mod direct_connect_tests {
         assert_eq!(human.name, "Guest");
         let row = human.raw_slot_index.unwrap();
         let index = room.add_network_participant(human).unwrap();
-        assert_eq!(
+        assert!(matches!(
             admit_lan_peer(&mut host, &mut room, peer).unwrap(),
             LanPeerThen::Confirm
-        );
+        ));
         assert_eq!(room.network_endpoint_source(guest_addr), Some(index));
 
         let accepted = deliver(host.as_mut().unwrap(), &mut guest, 4);
