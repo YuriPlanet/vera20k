@@ -173,6 +173,8 @@ crash evidence. A slow or blocked dump therefore cannot hide the signal and
 report evidence. A separate `durability_status=ok|failed` records whether the
 final `fsync`/`FlushFileBuffers` completed; it is intentionally separate from
 `write_status` because a successful write can still fail to reach storage.
+This durability line is appended after the flush and is itself best-effort, so
+a failed flush may leave it missing or not persisted.
 Signals map to Windows exception codes (`0xC0000005`
 access violation, `0xC0000006` in-page error, `0xC000001D` illegal instruction,
 `0xC0000094` integer divide by zero, `0xC0000409` fail-fast). The template
@@ -310,7 +312,9 @@ Input files are opened through a directory-handle anchored no-follow chain, so
 renaming a `logs/`, `crashes/` or `replays/` parent to a symlink/reparse point
 during export cannot redirect the read. On Unix only root-managed first-level
 system links (such as macOS `/var` and `/tmp`) are resolved first; other parent
-symlinks remain rejected. Staging files use the same final-handle checks.
+symlinks remain rejected, and paths containing `..` are rejected instead of
+being normalized lexically. Diagnostics staging files use the same
+final-handle checks.
 
 The package collects the current run's live log (`ra2.log`, an active
 `map-picture-<UTC>-<pid>.log` or `capture-<UTC>-<pid>.log`), other fixed log
@@ -333,11 +337,11 @@ ahead of minidumps). Live `.log` files larger than 8 MiB keep their newest
 keep their first 8 MiB followed by a `[diagnostics text truncated]` marker.
 When the game saves a replay it records its path relative
 to the game root in `logs/replay.txt` and the current crash directory's
-`replay.txt` (for example `replays/recent/.../match.json.gz` or
-`replays/replay_...json`), and appends `replay=recorded (see replay.txt)` to
+`replay.txt` (for example `replays/replay_tick123_1760000000.vrep`; older
+`.json`, `.json.gz` and `.rep` references are still accepted), and appends `replay=recorded (see replay.txt)` to
 the live run's `report.txt` as a status line; export reads the referenced path
 from the separate `replay.txt`, not from `report.txt`. Replay files are copied only
-with `--include-replay`, must be at most 8 MiB each, and count toward the same
+with `--include-replay`, must be at most 64 MiB each, and count toward the same
 total cap; larger replays are omitted and listed in `README.txt`. Otherwise
 only that reference is kept. Export resolves
 references only inside the game's own `replays/` directory and refuses absolute

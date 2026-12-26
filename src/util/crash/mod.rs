@@ -286,16 +286,24 @@ fn read_regular_tail(path: &Path, max_bytes: u64) -> io::Result<(Vec<u8>, bool)>
     }
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
+        use std::io::{Read, Seek, SeekFrom};
         if !is_plain_file(path) {
             return Err(not_regular_file(path));
         }
-        if fs::metadata(path)?.len() > max_bytes {
-            return Err(io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                format!("{} exceeds the bounded read limit", path.display()),
-            ));
+        let mut file = fs::File::open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata_is_link(&metadata) {
+            return Err(not_regular_file(path));
         }
-        Ok((fs::read(path)?, false))
+        let len = metadata.len();
+        let truncated = len > max_bytes;
+        let start = len.saturating_sub(max_bytes);
+        if start > 0 {
+            file.seek(SeekFrom::Start(start))?;
+        }
+        let mut bytes = Vec::new();
+        file.take(max_bytes).read_to_end(&mut bytes)?;
+        Ok((bytes, truncated))
     }
 }
 
@@ -314,16 +322,18 @@ fn read_regular_text(path: &Path, max_bytes: u64) -> io::Result<String> {
     }
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
+        use std::io::Read;
         if !is_plain_file(path) {
             return Err(not_regular_file(path));
         }
-        if fs::metadata(path)?.len() > max_bytes {
-            return Err(io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                format!("{} exceeds the bounded read limit", path.display()),
-            ));
+        let file = fs::File::open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata_is_link(&metadata) {
+            return Err(not_regular_file(path));
         }
-        let mut bytes = fs::read(path)?;
+        let mut bytes = Vec::new();
+        file.take(max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > max_bytes {
             bytes.truncate(usize::try_from(max_bytes).unwrap_or(usize::MAX));
         }
@@ -611,7 +621,8 @@ fn atomic_write_with_seq(path: &Path, content: &[u8], temp_seq: &AtomicU64) -> i
         };
         let write_result = file.write_all(content).and_then(|()| file.flush());
         drop(file);
-        let result = write_result.and_then(|()| fs::rename(&temp, path));
+        let result = write_result
+            .and_then(|()| crate::util::file_system::replace_regular_from_stage(&temp, path));
         if result.is_err() {
             let _ = fs::remove_file(&temp);
         }
@@ -1752,7 +1763,10 @@ pub fn crash_directory() -> Option<PathBuf> {
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn is_replay_file_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.ends_with(".json") || lower.ends_with(".json.gz") || lower.ends_with(".rep")
+    lower.ends_with(".vrep")
+        || lower.ends_with(".json")
+        || lower.ends_with(".json.gz")
+        || lower.ends_with(".rep")
 }
 
 /// Resolve `path` inside the game's `replays/` directory and return a portable
@@ -3001,6 +3015,12 @@ mod tests {
         assert_eq!(
             replay_relative_reference(&replay, &game).as_deref(),
             Some("replays/recent/run/match.json.gz")
+        );
+        let packed_vrep = game.join("replays/replay_tick123_1760000000.vrep");
+        fs::write(&packed_vrep, b"VREP").unwrap();
+        assert_eq!(
+            replay_relative_reference(&packed_vrep, &game).as_deref(),
+            Some("replays/replay_tick123_1760000000.vrep")
         );
         let outside = dir.join("outside.rep");
         fs::write(&outside, b"outside").unwrap();

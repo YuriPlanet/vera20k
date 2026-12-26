@@ -1055,6 +1055,14 @@ unsafe extern "system" {
 }
 
 #[cfg(windows)]
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    /// Resume a process created with `CREATE_SUSPENDED` without needing the
+    /// primary thread handle that `std::process::Child` does not expose.
+    fn NtResumeProcess(process: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(windows)]
 fn create_command_job() -> Result<CommandJob, String> {
     let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
     if job.is_null() {
@@ -1311,7 +1319,10 @@ fn run_command(
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
+        const CREATE_SUSPENDED: u32 = 0x0000_0004;
+        // The child is created suspended so it cannot run user code or spawn a
+        // descendant before it belongs to the kill-on-close job object.
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
     }
     #[cfg(windows)]
     let command_job = create_command_job()?;
@@ -1321,14 +1332,22 @@ fn run_command(
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;
-        let assigned =
-            unsafe { AssignProcessToJobObject(command_job.0, child.as_raw_handle().cast()) };
+        let process = child.as_raw_handle().cast();
+        let assigned = unsafe { AssignProcessToJobObject(command_job.0, process) };
         if assigned == 0 {
             let error = std::io::Error::last_os_error();
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!(
                 "could not assign {program} to diagnostics command job: {error}"
+            ));
+        }
+        let resumed = unsafe { NtResumeProcess(process) };
+        if resumed < 0 {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "could not resume {program} after diagnostics job assignment (NTSTATUS {resumed:#010x})"
             ));
         }
     }
@@ -1797,6 +1816,7 @@ mod tests {
         );
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn platform_commands_resolve_to_absolute_non_linked_files() {
         let name = if cfg!(windows) {
@@ -1818,6 +1838,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn platform_command_names_reject_paths_and_extensions() {
         for bad in [

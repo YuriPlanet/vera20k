@@ -26,7 +26,7 @@ const HELPER_STREAM_LIMIT: usize = 4;
 const MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// Per-file replay cap; larger replays are omitted and listed in README.txt so
 /// one large recording cannot consume the package budget.
-const MAX_REPLAY_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_REPLAY_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DUMP_FILE_BYTES: u64 = crate::util::crash::MAX_MINIDUMP_BYTES;
 /// Do not spend an unbounded amount of CPU expanding a user-controlled gzip
 /// archive just to retain its final 8 MiB tail.
@@ -2718,6 +2718,34 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
     }
 
     #[test]
+    fn export_includes_packed_vrep_replay() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let replays = temp.path().join("replays");
+        std::fs::create_dir_all(&replays).unwrap();
+        let relative = "replays/replay_tick42_1760000000.vrep";
+        std::fs::write(temp.path().join(relative), b"PACKEDVREP").unwrap();
+        std::fs::write(log_dir.join("replay.txt"), format!("replay={relative}\n")).unwrap();
+
+        let report = export_diagnostics(
+            &log_dir,
+            Some(&temp.path().join("out")),
+            ExportOptions {
+                include_replay: true,
+                include_dumps: false,
+            },
+        )
+        .expect("export");
+        assert!(
+            report.files.contains(&relative.to_owned()),
+            "{:?}",
+            report.files
+        );
+        assert_eq!(archive_bytes(&report.exported_to, relative), b"PACKEDVREP");
+    }
+
+    #[test]
     fn oversized_replay_file_is_omitted_and_documented() {
         let temp = tempfile::tempdir().expect("temp dir");
         let log_dir = temp.path().join("logs");
@@ -2744,7 +2772,11 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             report.files
         );
         let readme = archive_text(&report.exported_to, "README.txt");
-        assert!(readme.contains("up to 8 MiB per file"), "{readme}");
+        let replay_mib = MAX_REPLAY_FILE_BYTES / (1024 * 1024);
+        assert!(
+            readme.contains(&format!("up to {replay_mib} MiB per file")),
+            "{readme}"
+        );
         assert!(readme.contains("replays/huge.rep"), "{readme}");
         assert!(
             readme.contains("Live .log files larger than 8 MiB"),

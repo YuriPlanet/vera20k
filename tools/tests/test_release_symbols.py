@@ -197,6 +197,18 @@ class SymbolArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'directory exceeds the size limit'):
             SYMBOLS['_pdb_identity'](path)
 
+    def test_pdb_stream_rejects_oversized_stream_count(self):
+        page_size = 0x400
+        pdb = bytearray(page_size * 4)
+        pdb[:len(SYMBOLS['PDB_SIGNATURE'])] = SYMBOLS['PDB_SIGNATURE']
+        struct.pack_into('<IIIIII', pdb, 32, page_size, 0, 4, 4, 0, 1)
+        struct.pack_into('<I', pdb, page_size, 2)
+        struct.pack_into('<I', pdb, page_size * 2, SYMBOLS['MAX_PDB_STREAMS'] + 1)
+        path = self.root / 'oversized-streams.pdb'
+        path.write_bytes(pdb)
+        with self.assertRaisesRegex(ValueError, 'too many PDB streams'):
+            SYMBOLS['_pdb_identity'](path)
+
     def test_linux_extracts_debug_then_strips_the_shipped_binary(self):
         built = self.root / 'target' / 'vera20k'
         built.parent.mkdir(parents=True)

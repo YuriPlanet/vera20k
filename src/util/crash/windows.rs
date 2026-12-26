@@ -1023,6 +1023,8 @@ unsafe fn capture_fault(code: u32, address: *mut c_void) {
     } else {
         "durability_status=failed (FlushFileBuffers did not complete)\n"
     };
+    // Appended after the flush without another flush; this status line itself
+    // is best-effort, as documented for the crash report format.
     let _ = write_raw(report_handle, durability.as_bytes());
     CAPTURE_STATE.store(CAPTURE_DONE, Ordering::Release);
 }

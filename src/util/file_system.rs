@@ -70,17 +70,38 @@ fn resolve_system_root_links(path: &std::path::Path) -> std::io::Result<std::pat
     use std::os::unix::fs::MetadataExt;
     use std::path::{Component, PathBuf};
 
-    fn push_components(out: &mut VecDeque<OsString>, components: std::path::Components<'_>) {
+    fn push_components(
+        out: &mut VecDeque<OsString>,
+        components: std::path::Components<'_>,
+        path: &std::path::Path,
+    ) -> std::io::Result<()> {
         for component in components {
             match component {
                 Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
-                Component::ParentDir => out.push_back(OsString::from("..")),
+                Component::ParentDir => {
+                    // Lexically cancelling `..` here would resolve
+                    // `link/../file` differently from the kernel, which
+                    // enters `link` before applying `..`. Reject parent
+                    // components instead of guessing.
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("{} contains a parent component", path.display()),
+                    ));
+                }
                 Component::Normal(name) => out.push_back(name.to_os_string()),
             }
         }
+        Ok(())
     }
 
-    let absolute = std::path::absolute(path)?;
+    // Unlike `std::path::absolute`, keep `..` components intact (they are
+    // rejected by `push_components` below) instead of folding them lexically
+    // before symlink-aware path resolution.
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
     let mut components = absolute.components();
     if !matches!(components.next(), Some(Component::RootDir)) {
         return Err(std::io::Error::new(
@@ -89,19 +110,10 @@ fn resolve_system_root_links(path: &std::path::Path) -> std::io::Result<std::pat
         ));
     }
     let mut pending = VecDeque::new();
-    push_components(&mut pending, components);
+    push_components(&mut pending, components, path)?;
     let mut resolved = PathBuf::from("/");
     let mut followed = 0usize;
     while let Some(part) = pending.pop_front() {
-        if part.to_str() == Some("..") {
-            if !resolved.pop() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    format!("{} escapes the filesystem root", path.display()),
-                ));
-            }
-            continue;
-        }
         let candidate = resolved.join(&part);
         // macOS exposes /var and /tmp as root-owned links directly under /. They
         // are trusted system prefixes; every other parent link stays rejected by
@@ -120,7 +132,7 @@ fn resolve_system_root_links(path: &std::path::Path) -> std::io::Result<std::pat
                 resolved = PathBuf::from("/");
             }
             let mut target_parts = VecDeque::new();
-            push_components(&mut target_parts, target.components());
+            push_components(&mut target_parts, target.components(), path)?;
             while let Some(target_part) = target_parts.pop_back() {
                 pending.push_front(target_part);
             }
@@ -132,7 +144,9 @@ fn resolve_system_root_links(path: &std::path::Path) -> std::io::Result<std::pat
 }
 
 #[cfg(all(unix, not(target_os = "horizon")))]
-fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<std::fs::File> {
+fn open_anchored_parent(
+    path: &std::path::Path,
+) -> std::io::Result<(std::fs::File, std::ffi::CString)> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
@@ -154,7 +168,7 @@ fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<
     if root_fd < 0 {
         return Err(std::io::Error::last_os_error());
     }
-    let mut directories = vec![unsafe { std::fs::File::from_raw_fd(root_fd) }];
+    let mut parent = unsafe { std::fs::File::from_raw_fd(root_fd) };
     let mut remaining: Vec<_> = components.collect();
     let Some(last) = remaining.pop() else {
         return Err(not_regular_file(path));
@@ -177,7 +191,7 @@ fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<
         })?;
         let fd = unsafe {
             libc::openat(
-                directories.last().unwrap().as_raw_fd(),
+                parent.as_raw_fd(),
                 name.as_ptr(),
                 libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
             )
@@ -193,7 +207,7 @@ fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<
                 format!("{} has a non-regular parent directory", path.display()),
             ));
         }
-        directories.push(directory);
+        parent = directory;
     }
     let std::path::Component::Normal(last) = last else {
         return Err(not_regular_file(path));
@@ -204,6 +218,14 @@ fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<
             format!("{} contains NUL in the final component", path.display()),
         )
     })?;
+    Ok((parent, last))
+}
+
+#[cfg(all(unix, not(target_os = "horizon")))]
+fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+
+    let (parent, last) = open_anchored_parent(path)?;
     let (flags, mode_bits) = match mode {
         AnchoredOpen::Read => (
             libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
@@ -229,14 +251,7 @@ fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<
             0o666,
         ),
     };
-    let fd = unsafe {
-        libc::openat(
-            directories.last().unwrap().as_raw_fd(),
-            last.as_ptr(),
-            flags,
-            mode_bits,
-        )
-    };
+    let fd = unsafe { libc::openat(parent.as_raw_fd(), last.as_ptr(), flags, mode_bits) };
     if fd < 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -249,7 +264,9 @@ fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<
 }
 
 #[cfg(windows)]
-fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<std::fs::File> {
+fn open_anchored_parent_path(
+    path: &std::path::Path,
+) -> std::io::Result<(Vec<std::fs::File>, std::path::PathBuf)> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{FromRawHandle, RawHandle};
 
@@ -338,6 +355,12 @@ fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<
         return Err(not_regular_file(path));
     };
     let final_path = current.join(final_name);
+    Ok((directories, final_path))
+}
+
+#[cfg(windows)]
+fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<std::fs::File> {
+    let (directories, final_path) = open_anchored_parent_path(path)?;
     let mut options = std::fs::OpenOptions::new();
     match mode {
         AnchoredOpen::Read => {
@@ -358,6 +381,55 @@ fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<
     }
     drop(directories);
     Ok(file)
+}
+
+#[cfg(all(unix, not(target_os = "horizon")))]
+pub(crate) fn replace_regular_from_stage(
+    stage: &std::path::Path,
+    target: &std::path::Path,
+) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    let (stage_dir, stage_name) = open_anchored_parent(stage)?;
+    let (target_dir, target_name) = open_anchored_parent(target)?;
+    loop {
+        let result = unsafe {
+            libc::renameat(
+                stage_dir.as_raw_fd(),
+                stage_name.as_ptr(),
+                target_dir.as_raw_fd(),
+                target_name.as_ptr(),
+            )
+        };
+        if result == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(error);
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn replace_regular_from_stage(
+    stage: &std::path::Path,
+    target: &std::path::Path,
+) -> std::io::Result<()> {
+    // Holding every parent directory handle in a no-delete chain keeps
+    // ancestors from being renamed while the final rename traverses them.
+    let (_target_anchors, _) = open_anchored_parent_path(target)?;
+    let (_stage_anchors, _) = open_anchored_parent_path(stage)?;
+    std::fs::rename(stage, target)
+}
+
+#[cfg(not(any(all(unix, not(target_os = "horizon")), windows)))]
+pub(crate) fn replace_regular_from_stage(
+    stage: &std::path::Path,
+    target: &std::path::Path,
+) -> std::io::Result<()> {
+    std::fs::rename(stage, target)
 }
 
 #[cfg(all(
@@ -465,9 +537,27 @@ pub fn commit_storage() -> std::io::Result<()> {
     }
 }
 
+#[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+fn create_staged_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        return create_new_regular(path, false);
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+    }
+}
+
 /// Writes `bytes` to a new hidden file in `dir`, syncs it, and hands its path
 /// to `publish` to move it into place. The staged file is removed when the
 /// write or `publish` fails, so no partial file is published or left behind.
+/// Staging file creation uses anchored, no-follow exclusive creation; callers
+/// that need an anchored rename should use `write_regular_atomic` or
+/// `replace_regular_from_stage`.
 #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
 pub fn write_staged<E: From<std::io::Error>>(
     dir: &std::path::Path,
@@ -480,11 +570,7 @@ pub fn write_staged<E: From<std::io::Error>>(
     let (stage, mut file) = loop {
         let id = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
         let stage = dir.join(format!(".map-{}-{id}.tmp", std::process::id()));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&stage)
-        {
+        match create_staged_file(&stage) {
             Ok(file) => break (stage, file),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error.into()),
@@ -645,7 +731,7 @@ pub fn write_regular_atomic(
         #[cfg(not(target_os = "horizon"))]
         {
             reject_non_regular_target(path)?;
-            std::fs::rename(stage, path)
+            replace_regular_from_stage(stage, path)
         }
     })?;
     commit_storage()
@@ -1534,7 +1620,7 @@ mod horizon_noclobber_tests {
 
 #[cfg(all(test, tests_util, unix, not(target_os = "horizon")))]
 mod anchored_file_tests {
-    use super::{open_regular_write, regular_file};
+    use super::{open_regular_write, regular_file, replace_regular_from_stage};
     use std::io::Write;
 
     #[test]
@@ -1578,5 +1664,63 @@ mod anchored_file_tests {
             b"after"
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parent_components_do_not_bypass_symlink_checks() {
+        let root = std::env::current_dir()
+            .expect("current directory")
+            .join(".local_runtime")
+            .join(format!("file-system-parent-dotdot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("outside")).unwrap();
+        std::fs::write(root.join("outside/secret.txt"), b"secret").unwrap();
+        std::os::unix::fs::symlink(root.join("outside"), root.join("linked")).unwrap();
+        let escaped = root.join("linked/../outside/secret.txt");
+
+        assert_eq!(
+            regular_file(&escaped).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(open_regular_write(&escaped, false, true).is_err());
+        assert_eq!(
+            std::fs::read(root.join("outside/secret.txt")).unwrap(),
+            b"secret"
+        );
+
+        let stage = root.join("stage.tmp");
+        std::fs::write(&stage, b"new").unwrap();
+        let linked_target = root.join("linked/../outside/secret.txt");
+        assert!(replace_regular_from_stage(&stage, &linked_target).is_err());
+        assert_eq!(
+            std::fs::read(root.join("outside/secret.txt")).unwrap(),
+            b"secret"
+        );
+        std::fs::remove_file(&stage).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(all(
+    test,
+    tests_util,
+    not(target_os = "horizon"),
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+))]
+mod anchored_replace_tests {
+    use super::{replace_regular_from_stage, write_regular_atomic};
+
+    #[test]
+    fn anchored_stage_replace_updates_targets() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("settings.ini");
+        write_regular_atomic(&target, b"first").expect("create");
+        let stage = dir.path().join("stage.tmp");
+        std::fs::write(&stage, b"second").unwrap();
+        replace_regular_from_stage(&stage, &target).expect("replace");
+        assert_eq!(std::fs::read(&target).unwrap(), b"second");
+        assert!(!stage.exists());
+        write_regular_atomic(&target, b"third").expect("overwrite");
+        assert_eq!(std::fs::read(&target).unwrap(), b"third");
     }
 }

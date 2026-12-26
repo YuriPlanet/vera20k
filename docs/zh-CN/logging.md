@@ -129,7 +129,7 @@ x64 或 arm64 寄存器上下文，同步文件后重命名为
 并指明缺失的是信号、报告还是一般崩溃证据。因此转储卡住或阻塞时，信号与报告
 证据已经先写入文件。另有一行独立的 `durability_status=ok|failed` 记录最后
 `fsync`/`FlushFileBuffers` 是否完成；它与 `write_status` 分开，因为写入成功
-仍可能未能到达存储（该状态行本身为尽力写入）。信号映射为 Windows 异常码
+仍可能未能到达存储。该状态行在刷新之后追加，本身为尽力写入，刷新失败时可能缺失或未落盘。信号映射为 Windows 异常码
 （`0xC0000005` 访问冲突、
 `0xC0000006` 页内错误、`0xC000001D` 非法指令、`0xC0000094` 整数除零、
 `0xC0000409` fail-fast）。模板为 Linux/Android 预留 64 KiB 栈区，致命信号到来时
@@ -238,9 +238,9 @@ ZIP 文件，完成后才替换目标文件；失败时只清理临时文件，�
 导出拒绝符号链接形式的日志目录、日志/会话文件、崩溃目录入口、`replay.txt` 引用
 和 `VERA.INI`。输入文件通过逐级目录句柄锚定的不跟随链打开，因此导出期间把
 `logs/`、`crashes/` 或 `replays/` 的父目录重命名为符号链接/重解析点也无法把
-读取重定向到别处；暂存文件使用同样的最终句柄检查。Unix 上只预先解析根目录下
+读取重定向到别处；诊断暂存文件使用同样的最终句柄检查。Unix 上只预先解析根目录下
 由 root 管理的系统级链接（例如 macOS 的 `/var`、`/tmp`），其他父级符号链接
-仍会被拒绝。
+仍会被拒绝，包含 `..` 的路径会被直接拒绝而不会按词法折叠。
 
 诊断包收集当前运行的实时日志（`ra2.log`，或正在使用的
 `map-picture-<UTC>-<pid>.log`／`capture-<UTC>-<pid>.log`）、其他存在的固定日志流
@@ -259,11 +259,12 @@ minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
 边界开始，并在开头加上 `[diagnostics log head truncated]` 标记）；其他超过 8 MiB
 的文本文件保留前 8 MiB，并在末尾加上 `[diagnostics text truncated]` 标记。
 游戏每次保存 replay 时会把相对游戏根目录的路径（例如
-`replays/recent/.../match.json.gz` 或 `replays/replay_...json`）写入
+`replays/replay_tick123_1760000000.vrep`；旧版 `.json`、`.json.gz` 和 `.rep`
+引用仍可识别）写入
 `logs/replay.txt` 和当前崩溃目录的 `replay.txt`，并向本次运行的 `report.txt`
 追加 `replay=recorded (see replay.txt)` 作为状态提示；实际导出读取的是独立的
 `replay.txt` 中的路径，而不是 `report.txt`。只有指定 `--include-replay`
-才复制 replay 文件，单文件最大 8 MiB，并且同样受包总量上限约束；超过 8 MiB 的
+才复制 replay 文件，单文件最大 64 MiB，并且同样受包总量上限约束；超过 64 MiB 的
 replay 会被省略并列出在 `README.txt` 中，否则只保留该引用。导出只接受位于游戏
 自身 `replays/` 目录内的引用，拒绝绝对路径、`..`、符号链接和非 replay 后缀。
 `--no-dumps` 会省略二进制 minidump 与卡死转储，但仍保留文本

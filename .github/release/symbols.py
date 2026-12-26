@@ -180,6 +180,7 @@ MAX_PDB_FILE_BYTES = 512 * 1024 * 1024
 MAX_PDB_DIRECTORY_BYTES = 64 * 1024 * 1024
 MAX_PDB_DIRECTORY_PAGES = MAX_PDB_DIRECTORY_BYTES // 0x100
 MAX_PDB_INFO_STREAM_BYTES = 64 * 1024
+MAX_PDB_STREAMS = 1_000_000
 
 
 def _pdb_stream(path, stream_number):
@@ -231,15 +232,17 @@ def _pdb_stream(path, stream_number):
         if len(directory) < 4:
             raise ValueError(f'{path} has an empty PDB stream directory')
         stream_count = _u32(directory, 0)
+        if stream_count > MAX_PDB_STREAMS:
+            raise ValueError(f'{path} has too many PDB streams')
         sizes_offset = 4
         sizes_end = sizes_offset + stream_count * 4
         if sizes_end > len(directory) or stream_number < 0 or stream_number >= stream_count:
             raise ValueError(f'{path} has no requested PDB stream')
-        sizes = [_u32(directory, sizes_offset + index * 4) for index in range(stream_count)]
         cursor = sizes_end
         target_pages = None
         target_size = None
-        for index, size in enumerate(sizes):
+        for index in range(stream_count):
+            size = _u32(directory, sizes_offset + index * 4)
             if size == 0xFFFFFFFF:
                 continue
             if index == stream_number and size > MAX_PDB_INFO_STREAM_BYTES:

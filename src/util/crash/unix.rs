@@ -664,9 +664,13 @@ fn signal_address(info: *const libc::siginfo_t) -> u64 {
 }
 
 fn write_interrupted() -> bool {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "linux")]
     unsafe {
         return *libc::__errno_location() == libc::EINTR;
+    }
+    #[cfg(target_os = "android")]
+    unsafe {
+        return *libc::__errno() == libc::EINTR;
     }
     #[cfg(target_os = "macos")]
     unsafe {
@@ -715,8 +719,9 @@ fn fsync_fd(fd: libc::c_int) -> bool {
 /// Publish the fatal signal line, breadcrumbs and report event before the
 /// minidump is captured. Reading `/proc/self/mem`, fsyncing or waiting on a
 /// lock during the dump must not delay the evidence other processes read.
-/// `dump_status` is appended afterwards without fsyncing, and both descriptors
-/// are flushed at the end.
+/// `dump_status` and `write_status` are appended before one `fsync` per
+/// descriptor; `durability_status` is appended afterwards without another
+/// flush, so that final line is best-effort.
 fn publish_signal_then_dump(
     signal_fd: libc::c_int,
     report_fd: libc::c_int,
