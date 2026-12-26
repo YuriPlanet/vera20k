@@ -203,8 +203,7 @@ fn try_iron_curtain(
             if count >= MIN_IC_PUSH_UNITS
                 && value >= MIN_CLUSTER_VALUE
                 && best.is_none_or(|(v, c, cell)| {
-                    (value, count, std::cmp::Reverse(center))
-                        > (v, c, std::cmp::Reverse(cell))
+                    (value, count, std::cmp::Reverse(center)) > (v, c, std::cmp::Reverse(cell))
                 })
             {
                 best = Some((value, count, center));
@@ -303,8 +302,16 @@ fn try_chronosphere(
     let Some((src, squad_ids, value)) = find_friendly_chrono_cluster(view, profiles, main) else {
         return Vec::new();
     };
-    let offsets: Vec<_> = squad_ids.iter().filter_map(|&id|view.unit(id)).map(|u|
-        (i32::from(u.cell.0)-i32::from(src.0), i32::from(u.cell.1)-i32::from(src.1))).collect();
+    let offsets: Vec<_> = squad_ids
+        .iter()
+        .filter_map(|&id| view.unit(id))
+        .map(|u| {
+            (
+                i32::from(u.cell.0) - i32::from(src.0),
+                i32::from(u.cell.1) - i32::from(src.1),
+            )
+        })
+        .collect();
     let Some((target_id, target_cell, landing)) = find_chrono_landing(
         sim,
         rules,
@@ -613,28 +620,58 @@ fn is_clear_land_3x3(
         if e.kind.building() {
             building_overlaps_3x3(sim, rules, e.cell, e.type_id, center)
         } else {
-            (i32::from(e.cell.0) - cx).abs() <= 1 && (i32::from(e.cell.1) - cy).abs() <= 1
-                && (!crush || e.invulnerable || e.on_bridge ||
-                    !matches!(e.kind,Kind::Infantry|Kind::Vehicle|Kind::Harvester|Kind::Engineer|Kind::Mcv))
+            (i32::from(e.cell.0) - cx).abs() <= 1
+                && (i32::from(e.cell.1) - cy).abs() <= 1
+                && (!crush
+                    || e.invulnerable
+                    || e.on_bridge
+                    || !matches!(
+                        e.kind,
+                        Kind::Infantry
+                            | Kind::Vehicle
+                            | Kind::Harvester
+                            | Kind::Engineer
+                            | Kind::Mcv
+                    ))
         }
     })
 }
 
+// Compare the best approach to each building. Every 10 credits of net
+// landing value contribute one point alongside the strategic target score.
+fn destination_score(priority: i64, defense: i64, quality: i64) -> i64 {
+    priority * 1000 / (500 + defense) + quality / 10
+}
+
 /// Only the occupied source offsets land a vehicle. A victim in an empty
 /// corner of the square contributes nothing. Count return fire per arrival.
-fn landing_score(view:&View,profiles:&Profiles,center:(u16,u16),offsets:&[(i32,i32)]) -> i64 {
+fn landing_score(
+    view: &View,
+    profiles: &Profiles,
+    center: (u16, u16),
+    offsets: &[(i32, i32)],
+) -> i64 {
     let mut score = 0;
     for e in view.contacts() {
-        let Some(p) = profiles.get(e.type_id) else {continue};
-        let dx = i32::from(e.cell.0)-i32::from(center.0);
-        let dy = i32::from(e.cell.1)-i32::from(center.1);
-        if dx.abs()>32 || dy.abs()>32 {continue;}
-        if offsets.contains(&(dx,dy)) && !e.invulnerable && !e.on_bridge && !p.flies && !e.kind.building() {
+        let Some(p) = profiles.get(e.type_id) else {
+            continue;
+        };
+        let dx = i32::from(e.cell.0) - i32::from(center.0);
+        let dy = i32::from(e.cell.1) - i32::from(center.1);
+        if dx.abs() > 32 || dy.abs() > 32 {
+            continue;
+        }
+        if offsets.contains(&(dx, dy))
+            && !e.invulnerable
+            && !e.on_bridge
+            && !p.flies
+            && !e.kind.building()
+        {
             score += i64::from(p.cost.max(0));
-        } else if p.ground_range>0 {
-            for &(x,y) in offsets {
-                if (x-dx).pow(2)+(y-dy).pow(2) <= (p.ground_range+1).pow(2) {
-                    score -= i64::from(p.cost.clamp(100,3000))/12;
+        } else if p.ground_range > 0 {
+            for &(x, y) in offsets {
+                if (x - dx).pow(2) + (y - dy).pow(2) <= (p.ground_range + 1).pow(2) {
+                    score -= i64::from(p.cost.clamp(100, 3000)) / 12;
                 }
             }
         }
@@ -656,7 +693,7 @@ fn find_chrono_landing(
     state: &ArmyState,
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     squad_value: i64,
-    offsets: &[(i32,i32)],
+    offsets: &[(i32, i32)],
 ) -> Option<(u64, (u16, u16), (u16, u16))> {
     let mut best: Option<(i64, u64, (u16, u16), (u16, u16))> = None;
     for &(id, cell, type_id) in enemy_buildings {
@@ -706,12 +743,16 @@ fn find_chrono_landing(
                     let crush = tuning.next_gen && !rules.ares();
                     let score = if tuning.next_gen {
                         landing_score(view, profiles, cand, offsets)
-                            - i64::from((dx*dx + dy*dy).saturating_sub(49))*4
-                    } else {0};
+                            - i64::from((dx * dx + dy * dy).saturating_sub(49)) * 4
+                    } else {
+                        0
+                    };
                     if score > quality && is_clear_land_3x3(sim, rules, view, memory, cand, crush) {
                         quality = score;
                         landing = Some(cand);
-                        if !tuning.next_gen {break 'ring;}
+                        if !tuning.next_gen {
+                            break 'ring;
+                        }
                     }
                 }
             }
@@ -719,7 +760,7 @@ fn find_chrono_landing(
         let Some(landing) = landing else {
             continue;
         };
-        let score = priority * 1000 / (500 + local_def.value);
+        let score = destination_score(priority, local_def.value, quality);
         if best.is_none_or(|(s, other_id, _, _)| score > s || (score == s && id < other_id)) {
             best = Some((score, id, cell, landing));
         }
@@ -761,7 +802,10 @@ pub(super) fn is_pure_water_3x3_for_test(sim: &Simulation, center: (u16, u16)) -
 }
 
 #[cfg(all(test, tests_sim_commander))]
-#[allow(clippy::too_many_arguments, reason = "test wrapper mirroring try_iron_curtain")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "test wrapper mirroring try_iron_curtain"
+)]
 pub(super) fn try_iron_curtain_for_test(
     sim: &Simulation,
     rules: &RuleSet,
@@ -771,30 +815,59 @@ pub(super) fn try_iron_curtain_for_test(
     orders: &mut Orders<'_>,
     main: &[&Own],
 ) {
-    try_iron_curtain(sim, rules, view, profiles, state, orders, main, &mut Vec::new());
+    try_iron_curtain(
+        sim,
+        rules,
+        view,
+        profiles,
+        state,
+        orders,
+        main,
+        &mut Vec::new(),
+    );
 }
 
-#[cfg(all(test,tests_sim_commander))]
+#[cfg(all(test, tests_sim_commander))]
 #[test]
 fn warp_values_only_enemies_under_actual_tank_offsets() {
-    use crate::sim::arena_fixture::{clear_ground_ini,rival_arena_with_size};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     let rules=RuleSet::from_ini(&clear_ground_ini(
         "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nCost=900\nSpeed=5\n[InfantryTypes]\n0=GI\n[GI]\nStrength=100\nCost=200\nSpeed=4\n"
     )).unwrap();
-    let mut sim=rival_arena_with_size(&rules,5,64);
+    let mut sim = rival_arena_with_size(&rules, 5, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let profiles=Profiles::new(sim.interner(),&rules);
-    let mut view=super::tests::huts_view(500,vec![],vec![]);
-    for (id,name,kind,x) in [(1,"TANK",Kind::Vehicle,20),(2,"GI",Kind::Infantry,21)] {
-        view.seen.push(Seen{id,owner:sim.interner().get("Americans").unwrap(),type_id:sim.interner().get(name).unwrap(),
-            kind,cell:(x,20),hp:100,on_bridge:false,cargo:vec![],invulnerable:false});
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut view = super::tests::huts_view(500, vec![], vec![]);
+    for (id, name, kind, x) in [
+        (1, "TANK", Kind::Vehicle, 20),
+        (2, "GI", Kind::Infantry, 21),
+    ] {
+        view.seen.push(Seen {
+            id,
+            owner: sim.interner().get("Americans").unwrap(),
+            type_id: sim.interner().get(name).unwrap(),
+            kind,
+            cell: (x, 20),
+            hp: 100,
+            on_bridge: false,
+            cargo: vec![],
+            invulnerable: false,
+        });
     }
-    let allowed=|view:&View|is_clear_land_3x3(&sim,&rules,view,&Memory::default(),(20,20),true);
+    let allowed =
+        |view: &View| is_clear_land_3x3(&sim, &rules, view, &Memory::default(), (20, 20), true);
     assert!(allowed(&view));
-    assert_eq!(landing_score(&view,&profiles,(20,20),&[(0,0)]),900);
-    assert_eq!(landing_score(&view,&profiles,(20,20),&[(1,0)]),200);
-    assert_eq!(landing_score(&view,&profiles,(20,20),&[(0,0),(1,0)]),1100);
-    view.seen[0].invulnerable=true;
+    assert_eq!(landing_score(&view, &profiles, (20, 20), &[(0, 0)]), 900);
+    assert_eq!(landing_score(&view, &profiles, (20, 20), &[(1, 0)]), 200);
+    assert_eq!(
+        landing_score(&view, &profiles, (20, 20), &[(0, 0), (1, 0)]),
+        1100
+    );
+    let yard = destination_score(400, 0, 0);
+    let ore = destination_score(385, 0, landing_score(&view, &profiles, (20, 20), &[(0, 0)]));
+    assert!(ore > yard);
+    assert!(destination_score(385, 0, -500) < yard);
+    view.seen[0].invulnerable = true;
     assert!(!allowed(&view));
 }
