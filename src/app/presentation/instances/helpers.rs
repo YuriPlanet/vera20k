@@ -18,6 +18,7 @@ pub(crate) use crate::app::match_runtime::tactical_queries::{
 };
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;
+use crate::app::presentation::render::draw_plan_lowering::ObjectTexture;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
@@ -25,6 +26,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::terrain;
 use crate::render::batch::DepthAxis;
 use crate::render::native_z;
+use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::sim::intern::InternedId;
 use crate::sim::vision::FogState;
 use crate::ui::game_screen::GameScreen;
@@ -569,6 +571,36 @@ pub(crate) fn compute_sprite_depth_params_lifted(
 /// rather than whole levels: every native class folds `-AdjustForZ` in.
 pub(crate) fn lifted_z_adjust(lift_px: i32, class_term: i32) -> f32 {
     (class_term - lift_px) as f32
+}
+
+/// VERA-only (docs/en/hd-art.md): the soft edge of a building body or bib
+/// drawn as `body` from an HD page, as one more instance. The body stores its
+/// Z, so it is cut hard where it covers half a pixel; its edge draws after its
+/// shadow, without storing Z, by what it covers of the pixels outside
+/// ([`FX_EDGE`](crate::render::draw_state::FX_EDGE)). None for a body that is
+/// see-through itself.
+pub(super) fn soft_edge(
+    atlas: &crate::render::sprite_atlas::SpriteAtlas,
+    target: ObjectTexture,
+    render_z: RenderZPolicy,
+    body: &crate::render::batch::SpriteInstance,
+) -> Option<crate::render::batch::SpriteInstance> {
+    let ObjectTexture::ShpPage(page) = target else {
+        return None;
+    };
+    let state = &body.draw_state;
+    if render_z != RenderZPolicy::ReadWrite
+        || body.alpha != 1.0
+        || state.native_selector_bits() != 0
+        || state.fx_flags != 0
+        || state.fx_params[0] != 1.0
+        || !atlas.is_hd_page(page)
+    {
+        return None;
+    }
+    let mut edge = *body;
+    edge.draw_state.fx_flags = crate::render::draw_state::FX_EDGE;
+    Some(edge)
 }
 
 /// Only correct recessed pad pixels in columns covered by adjacent cliffs.

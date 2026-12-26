@@ -319,7 +319,8 @@ pub struct CameraUniform {
     pub world_origin_y: f32,
     /// Extent of the legacy world/sort scalar, in world rows.
     pub world_height: f32,
-    /// Padding for 16-byte alignment.
+    /// Debug and presentation modes, which no native value fills: 1 paints
+    /// depth (`RA2_DEBUG_DEPTH_VIEW`), [`HD_EDGES`] draws HD art's soft edges.
     pub _pad: f32,
     /// Tactical viewport origin in unscaled native row units. Dirty-clip
     /// rebasing cancels the dirty origin (005F4CD9..CED /00437C49..5C).
@@ -336,6 +337,10 @@ pub struct CameraUniform {
     /// Zero at `zoom <= 1.0` and on UI cameras.
     pub subpixel_offset: [f32; 2],
 }
+
+/// [`CameraUniform::_pad`] while HD art draws ([`BatchRenderer::set_hd_edges`];
+/// `sprite_source.wgsl` and `sprite_voxel_shader.wgsl` `hd_edges`).
+const HD_EDGES: f32 = 0.25;
 
 // 48 bytes: exact 16-byte WebGL2 uniform block alignment across all shaders.
 const _: () = assert!(std::mem::size_of::<CameraUniform>() == 48);
@@ -1440,6 +1445,8 @@ pub struct BatchRenderer {
     // progress repaints write it while the load holds the same renderer for
     // its uploads (`FreshMapLoadServices`); one thread only.
     uploaded_camera: std::cell::Cell<UploadedCameras>,
+    /// [`Self::set_hd_edges`]'s mode, 0 or [`HD_EDGES`].
+    hd_edges: std::cell::Cell<f32>,
     camera_buffer: wgpu::Buffer,
     /// World blitters use the shared A texture for source palette selection.
     camera_bind_group: wgpu::BindGroup,
@@ -2232,11 +2239,20 @@ impl BatchRenderer {
             true,
         );
         let zsprite_counted_pipelines = (!crate::render::gpu::webgl_fallback(device)).then(|| {
+            let unless_covered = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            };
             let targets = [
                 Some(zsprite_color.clone()),
+                // A body clears the count of a pixel it covers, or most of.
                 Some(wgpu::ColorTargetState {
                     format: SHADOW_COUNT_FORMAT,
-                    blend: None,
+                    blend: Some(wgpu::BlendState {
+                        color: unless_covered,
+                        alpha: unless_covered,
+                    }),
                     write_mask: wgpu::ColorWrites::ALL,
                 }),
             ];
@@ -2469,6 +2485,7 @@ impl BatchRenderer {
             voxel_passthrough_pipeline,
             camera_bind_group_layout,
             camera_buffer,
+            hd_edges: std::cell::Cell::new(0.0),
             uploaded_camera: std::cell::Cell::new(UploadedCameras {
                 world: camera_uniform,
                 ui: ui_camera(camera_uniform, 1.0),
@@ -3136,25 +3153,31 @@ impl BatchRenderer {
         );
     }
 
+    /// The index plane of a page without one of its own: a single texel, 1.
+    pub fn lone_index(&self) -> &wgpu::TextureView {
+        &self.default_source_indices
+    }
+
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): an indexed SHP HD
     /// page's binding (`hd_art::ShpHd`): the atlas's `palette_rows` and the
-    /// page's 1x `indices` as an ordinary indexed page binds them, and its
-    /// premultiplied mipmapped 2x `twin` in the house layer's place, sampled
-    /// linearly between levels; the house ramps stay the 1x1 placeholder,
-    /// which tells `sprite_source.wgsl` (`source_shp_hd`) the twin is an SHP
-    /// one.
+    /// page's `indices` as an ordinary indexed page binds them, and its colours
+    /// (`twin`, the same size) in the house layer's place; the house ramps stay
+    /// the 1x1 placeholder, which tells `sprite_source.wgsl`
+    /// (`source_shp_hd_for`) the page is an SHP HD one. A page of shadows has
+    /// no indices, which binds [`Self::lone_index`] and tells it that `twin`
+    /// holds covers alone.
     pub fn create_shp_hd_binding(
         &self,
         device: &wgpu::Device,
         palette_rows: &wgpu::TextureView,
-        indices: &wgpu::TextureView,
+        indices: Option<&wgpu::TextureView>,
         twin: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         self.hd_binding(
             device,
             "SHP HD binding",
             palette_rows,
-            indices,
+            indices.unwrap_or(self.lone_index()),
             twin,
             &self.default_source_ramps,
         )
@@ -3363,8 +3386,7 @@ impl BatchRenderer {
             zoom,
             world_origin_y: depth_axis.origin_y,
             world_height: depth_axis.world_height.max(1.0),
-            _pad: debug_depth_view,
-
+            _pad: self.hd_edges.get().max(debug_depth_view),
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
             subpixel_offset,
@@ -3397,6 +3419,29 @@ impl BatchRenderer {
 
     pub fn camera_uniform(&self) -> CameraUniform {
         self.uploaded_camera.get().world
+    }
+
+    /// VERA-only (docs/en/hd-art.md): whether the world draws the soft edges
+    /// HD art has: on its vehicles' pictures, and on vehicle shadows, which
+    /// are 1x stencils. The world camera carries it from now on.
+    pub fn set_hd_edges(&self, queue: &wgpu::Queue, on: bool) {
+        let mode = if on { HD_EDGES } else { 0.0 };
+        if self.hd_edges.replace(mode) == mode {
+            return;
+        }
+        let mut uploaded = self.uploaded_camera.get();
+        if uploaded.world._pad > 0.5 {
+            return;
+        }
+        uploaded.world._pad = mode;
+        self.uploaded_camera.set(uploaded);
+        let offset = std::mem::offset_of!(CameraUniform, _pad) as u64;
+        queue.write_buffer(&self.camera_buffer, offset, bytemuck::bytes_of(&mode));
+    }
+
+    /// [`Self::set_hd_edges`]'s mode.
+    pub fn hd_edges(&self) -> bool {
+        self.hd_edges.get() != 0.0
     }
 
     /// The UI camera's exact uploaded viewport, independent of world resolution.

@@ -1663,6 +1663,24 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         if entity.category() == EntityCategory::Structure
             && let (ShpDraw::Member(objects), Some(parent)) = (&mut draw, parent)
         {
+            for body in 0..building_pieces.len() {
+                let PlannedBuildingPieceInstance {
+                    policy,
+                    target,
+                    instance,
+                    ..
+                } = building_pieces[body];
+                if let Some(instance) =
+                    super::helpers::soft_edge(atlas, target, policy.render_z, &instance)
+                {
+                    building_pieces.push(PlannedBuildingPieceInstance {
+                        kind: BuildingPieceKind::SoftEdge,
+                        policy: BlitPolicy::z_read(policy.encoding),
+                        target,
+                        instance,
+                    });
+                }
+            }
             objects.building(parent, building_pieces.drain(..));
         }
     }

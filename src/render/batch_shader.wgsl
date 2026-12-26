@@ -14,7 +14,7 @@ struct Camera {
     zoom: f32,
     world_origin_y: f32,
     world_height: f32,
-    pad0: f32,
+    pad1: f32,
     native_z_origin_y: f32,
     native_z_pan: f32,
     subpixel_offset: vec2f,
@@ -252,7 +252,8 @@ fn shade_lit(input: VertexOutput, neutral_a: bool) -> vec4f {
         discard;
     }
     let out_alpha = src.color.a * input.alpha;
-    let final_light = opaque_palette(input.palette_light, select(out_alpha, input.alpha, source_cover()), input.fx_flags);
+    let final_light = opaque_palette(input.palette_light,
+        select(out_alpha, input.alpha, soft_cover(input.source_palette)), input.fx_flags);
     var lit: vec3f;
     if neutral_a {
         if camera.zoom < LIGHT_ZOOM_EXACT_MIN {

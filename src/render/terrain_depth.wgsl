@@ -33,7 +33,7 @@ fn depth_tested(input: VertexOutput, shadow: bool, wrapped: bool) -> DepthTested
     var output: DepthTestedOutput;
     output.depth = stored_native_depth(pixel.candidate);
     if shadow {
-        output.shadows = vec4f(1.0 / 255.0);
+        output.shadows = vec4f(SHADOW_COUNT_STEP);
     } else {
         output.color = vec4f(body_color(input, pixel.index), 1.0);
     }
@@ -47,6 +47,24 @@ fn fs_depth_shadow(input: VertexOutput) -> DepthTestedOutput { return depth_test
 fn fs_depth_body_wrapped(input: VertexOutput) -> DepthTestedOutput { return depth_tested(input, false, true); }
 @fragment
 fn fs_depth_shadow_wrapped(input: VertexOutput) -> DepthTestedOutput { return depth_tested(input, true, true); }
+
+// The soft edge of an HD page's shadow, past the pixels it covers half of, which
+// `fs_depth_shadow` darkens whole. It is a draw of its own that stores no Z: a
+// faint pixel's would keep out the whole shadow of another drawn there next.
+// A picture's own shadow, a tree's, is blurred for several pixels: it fades
+// out sooner, or its edge would close the gaps between leaves.
+@fragment
+fn fs_depth_shadow_edge(input: VertexOutput) -> DepthTestedOutput {
+    let cover = sprite_cover(input.uv, input.source_palette, true);
+    let clear = select(0.0, 0.2, source_twin());
+    let candidate = edit_z(input.world_pos.y, input.rect.yw, input.z_adjust, input.z_gradient,
+        input.fx_params.w);
+    if cover < clear + 0.02 || cover >= 0.5 || candidate > 65535 { discard; }
+    var output: DepthTestedOutput;
+    output.depth = stored_native_depth(max(candidate, 0));
+    output.shadows = vec4f((cover - clear) / (0.5 - clear) * SHADOW_COUNT_EDGE);
+    return output;
+}
 
 // A read-only body stores its packed word. A native palette body's colour is
 // already one (`resolve_palette`); only a compatibility body needs packing.

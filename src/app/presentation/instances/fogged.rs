@@ -457,6 +457,20 @@ fn building_picture_pieces(
             pieces.push(piece(entry, instance, RenderZPolicy::ReadWrite));
         }
     }
+    for body in 0..pieces.len() {
+        let ObjectPieceInstance {
+            target,
+            render_z,
+            ref instance,
+        } = pieces[body];
+        if let Some(instance) = super::helpers::soft_edge(input.atlas, target, render_z, instance) {
+            pieces.push(ObjectPieceInstance {
+                target,
+                render_z: RenderZPolicy::ReadOnly,
+                instance,
+            });
+        }
+    }
     for record in animations {
         if record.kind != FoggedDrawKind::Animation {
             continue;

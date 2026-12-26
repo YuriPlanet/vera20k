@@ -9,8 +9,7 @@
 struct PackedSource { @location(0) word: u32, @location(1) candidate: u32 };
 @fragment
 fn fs_packed(input: VertexOutput) -> PackedSource {
-    let texel = source_texel(input.uv);
-    let index = textureLoad(source_indices, texel, 0).r;
+    let index = stencil_index(input.uv, input.source_palette, false);
     if index == 0u { discard; }
     let candidate = native_candidate(input);
     // An HD twin's texel under the UV, or a mipmapped overlay/bridge atlas's

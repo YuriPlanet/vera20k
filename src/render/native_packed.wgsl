@@ -43,6 +43,16 @@ fn half_word(word: u32) -> u32 {
     return native_half_word(word);
 }
 
+// The word of a pixel that held `under`, where a sprite with a soft edge covers
+// `cover` of it and would leave `over`.
+fn covered_word(under: u32, over: u32, cover: f32) -> u32 {
+    if cover >= 0.998 { return over; }
+    let mixed = vec3u(round(mix(vec3f(word_to_rgb8_expanded(under)),
+        vec3f(word_to_rgb8_expanded(over)), cover)));
+    if ((under | over) & SMOOTH_WORD_BIT) != 0u { return pack_smooth_word(mixed); }
+    return native_rgb565_word(mixed);
+}
+
 fn blend_word(source: u32, destination: u32, selector_bits: u32) -> u32 {
     let selector = selector_bits & 6u;
     if ((source | destination) & SMOOTH_WORD_BIT) == 0u {

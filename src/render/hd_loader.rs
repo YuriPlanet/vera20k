@@ -26,8 +26,9 @@ pub struct Loaded {
 }
 
 /// Work a request does on the reader thread with the picture's RGBA once it
-/// is read, so the render thread only uploads the result.
-pub type Prepare = Box<dyn FnOnce(Vec<u8>) -> Vec<u8> + Send>;
+/// is read (`None` when the pack has no picture of the expected size), so the
+/// render thread only uploads the result.
+pub type Prepare = Box<dyn FnOnce(Option<Vec<u8>>) -> Option<Vec<u8>> + Send>;
 
 struct Job {
     key: u64,
@@ -42,7 +43,7 @@ impl Job {
         Loaded {
             key: self.key,
             rgba: match self.prepare {
-                Some(prepare) => rgba.map(prepare),
+                Some(prepare) => prepare(rgba),
                 None => rgba,
             },
         }
@@ -267,7 +268,9 @@ mod tests {
             .save(&path)
             .unwrap();
         let mut loader = HdLoader::new("HD test");
-        let prepare = || -> super::Prepare { Box::new(|rgba| vec![rgba[0]; rgba.len() / 2]) };
+        let prepare = || -> super::Prepare {
+            Box::new(|rgba| rgba.map(|rgba| vec![rgba[0]; rgba.len() / 2]))
+        };
         loader.request_prepared(1, path, [4, 2], prepare());
         loader.request_prepared(2, dir.join("missing.png"), [4, 2], prepare());
         let mut back = Vec::new();
