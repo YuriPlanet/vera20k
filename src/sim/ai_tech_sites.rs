@@ -255,6 +255,7 @@ pub(crate) struct Scene {
     pub keep: Vec<Keep>,
     /// The middles of its defenses.
     pub defenses: Vec<(i32, i32)>,
+    ground_defenses: Vec<(i32, i32)>,
     /// Where enemy ships can come, the water and their reach.
     pub shore: Option<Shore>,
 }
@@ -385,7 +386,7 @@ fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
         return None;
     }
     let scene = read_scene(test)?;
-    if !scene.defenses.iter().any(|&cell| distance(cell, scene.center) <= 12)
+    if !scene.ground_defenses.iter().any(|&cell| distance(cell, scene.center) <= 12)
         || !scene.raids.is_empty() {
         return None;
     }
@@ -403,7 +404,7 @@ fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
         }
         let (aw, ah) = foundation_size(airport);
         let at = (i32::from(entity.position.rx()) + aw / 2, i32::from(entity.position.ry()) + ah / 2);
-        if distance(at, scene.center) <= 14 || scene.defenses.iter().any(|&d| distance(at, d) <= 7) {
+        if distance(at, scene.center) <= 14 || scene.ground_defenses.iter().any(|&d| distance(at, d) <= 7) {
             continue;
         }
         let Some(&front) = scene.threats.iter().min_by_key(|&&t| distance(at, t)) else { continue };
@@ -546,7 +547,11 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
             scene.keep.push(Keep { at, size, gap });
         }
         if other.is_base_defense {
-            scene.defenses.push((at.0 + size.0 / 2, at.1 + size.1 / 2));
+            let middle = (at.0 + size.0 / 2, at.1 + size.1 / 2);
+            scene.defenses.push(middle);
+            if other.anti_armor_value > 0 || other.anti_infantry_value > 0 {
+                scene.ground_defenses.push(middle);
+            }
         }
     }
     let state = house.vera_commander();

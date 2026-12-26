@@ -20,7 +20,7 @@ fn tech_rules_with_mobile_base(mobile: bool) -> RuleSet {
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
-         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n10=BARR\n11=VAULT\n12=AIRPORT\n[AIRPORT]\nStrength=500\nNeedsEngineer=yes\nSuperWeapon=ParaDropSpecial\nBaseNormal=yes\n\
+         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n10=BARR\n11=VAULT\n12=AIRPORT\n13=AA\n[AA]\nStrength=500\nIsBaseDefense=yes\nAntiAirValue=10\n[AIRPORT]\nStrength=500\nNeedsEngineer=yes\nSuperWeapon=ParaDropSpecial\nBaseNormal=yes\n\
          [YARD]\nStrength=1000\nCost=3000\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
          [REFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\n\
          [WEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nFactory=UnitType\nTechLevel=1\n\
@@ -1679,6 +1679,8 @@ fn cover_a_forward_airport_only_after_guarding_home() {
     let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 5000);
     remember_enemy_base(&mut sim, owner, (60, 31));
     sim.spawn_object("AIRPORT", "Russians", 49, 31, 0, &rules).unwrap();
+    sim.spawn_object("AA", "Russians", 31, 35, 0, &rules).unwrap();
+    sim.spawn_object("AA", "Russians", 47, 32, 0, &rules).unwrap();
     let tower = rules.object_in_category(crate::rules::object_type::ObjectCategory::Building, "PILL").unwrap();
     assert!(tech_site(&sim, &rules, owner, tower).is_none());
     sim.spawn_object("PILL", "Russians", 34, 31, 0, &rules).unwrap();
