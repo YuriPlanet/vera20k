@@ -2383,6 +2383,35 @@ mod offline_async_tests {
         assert!(recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty());
     }
     #[test]
+    fn async_checkpoint_busy_refuses_save_and_resume_keeps_worker() {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        worker::install(&mut scene.sim, &scene.rules, 0, &quiet(), config()).unwrap();
+        wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Idle));
+        worker::pause_for_test(&scene.sim, 0, true);
+        tick(&mut scene);
+        wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Thinking));
+        let request = worker::request_checkpoint(&mut scene.sim, 0).unwrap();
+        assert_eq!(worker::request_checkpoint(&mut scene.sim, 0).unwrap(), request);
+        let frame = scene.sim.session().binary_frame();
+        for _ in 0..3 { tick(&mut scene); }
+        assert_eq!(scene.sim.session().binary_frame().wrapping_sub(frame), 3);
+        assert_eq!(worker::checkpoint_status(&scene.sim, 0).unwrap(), worker::CheckpointStatus::Waiting);
+        assert!(crate::util::save_codec::serialize(scene.sim.ext_modules()).is_err());
+        assert!(worker::resume_checkpoint(&mut scene.sim, 0));
+        worker::pause_for_test(&scene.sim, 0, false);
+        wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.callbacks > 0));
+        let request2 = worker::request_checkpoint(&mut scene.sim, 0).unwrap();
+        assert!(request2 > request);
+        wait_until(|| matches!(worker::checkpoint_status(&scene.sim, 0),
+            Ok(worker::CheckpointStatus::Ready { next_sequence: 0, .. })));
+        assert!(crate::util::save_codec::serialize(scene.sim.ext_modules()).is_ok());
+        assert!(worker::resume_checkpoint(&mut scene.sim, 0));
+        assert_eq!(worker::checkpoint_status(&scene.sim, 0).unwrap(), worker::CheckpointStatus::Running);
+        assert!(worker::stop(&mut scene.sim, 0));
+    }
+
+    #[test]
     fn async_short_game_elimination_revokes_vehicle_only_seat() {
         let mut scene = arena(BotSeatPolicy::StandardPlayer);
         offline(&mut scene);
@@ -2426,16 +2455,13 @@ mod offline_async_tests {
     }
     #[test]
     fn async_trap_falls_back_and_save_marker_refuses_resume() {
-        use crate::sim::{drivers::SimDrivers, snapshot::GameSnapshot};
         let mut scene = arena(BotSeatPolicy::StandardPlayer);
         offline(&mut scene);
         let guest = wat::parse_str(r#"(module (memory (export "memory") 1)
             (func (export "on_frame") unreachable))"#).unwrap();
         worker::install(&mut scene.sim, &scene.rules, 0, &guest, config()).unwrap();
-        let bytes = GameSnapshot::save_validated(&scene.sim, 0, scene.rules.simulation_config_hash(), "async marker", 0);
-        let mut snapshot = GameSnapshot::load(&bytes).expect("snapshot envelope");
-        snapshot.attach_drivers(SimDrivers { ext: Some(crate::sim::ext_modules::driver()), ..SimDrivers::NONE });
-        assert!(snapshot.sim.restore_after_snapshot_load().is_err(), "must not restore sentinel as synchronous AI");
+        let error = crate::util::save_codec::serialize(scene.sim.ext_modules()).unwrap_err();
+        assert!(error.to_string().contains("settled checkpoint"), "{error}");
         tick(&mut scene);
         wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Faulted));
         tick(&mut scene);

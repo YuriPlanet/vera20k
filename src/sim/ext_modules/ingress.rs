@@ -269,6 +269,12 @@ impl IngressOwner {
 }
 
 impl IngressProducer {
+    pub(super) fn try_empty_watermark(&self) -> Result<Option<u64>, MailError> {
+        let state = try_state(&self.shared)?;
+        if state.generation != self.generation { return Err(MailError::Revoked); }
+        Ok((state.journal.is_empty() && state.ready.is_empty()).then_some(state.next))
+    }
+
     pub fn try_submit(&self, sequence: u64, proposal: Proposal) -> Result<MailAdmission, MailError> {
         let mut state = try_state(&self.shared)?;
         if self.generation != state.generation { return Err(MailError::Revoked); }

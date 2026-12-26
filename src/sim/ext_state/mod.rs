@@ -402,7 +402,7 @@ pub trait ExtRuntimeBackend: Send + Sync {
     /// Each bot's [`BotHelp`] so far, in slot order; bots that never
     /// helped their house are left out.
     fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)>;
-    fn snapshot_slots(&self) -> Vec<SavedSlot>;
+    fn snapshot_slots(&self) -> Result<Vec<SavedSlot>, String>;
     /// Runtime-only diagnostics; not a deterministic guest read or saved state.
     fn record_order_receipt(&mut self, _receipt: OrderReceipt) {}
     fn slot_checksum_digests(&self) -> Vec<u32>;
@@ -673,7 +673,8 @@ impl serde::Serialize for ExtModules {
         let slots = self
             .runtime
             .get()
-            .map_or_else(Vec::new, ExtRuntimeBackend::snapshot_slots);
+            .map_or_else(|| Ok(Vec::new()), ExtRuntimeBackend::snapshot_slots)
+            .map_err(serde::ser::Error::custom)?;
         SavedExtModules {
             slots,
             modifiers: self.modifiers.clone(),

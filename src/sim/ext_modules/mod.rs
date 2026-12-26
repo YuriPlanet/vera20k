@@ -313,10 +313,11 @@ impl ExtRuntimeBackend for ExtRuntime {
         self.receipt_journal.push(receipt);
     }
 
-    fn snapshot_slots(&self) -> Vec<SavedSlot> {
+    fn snapshot_slots(&self) -> Result<Vec<SavedSlot>, String> {
         self.slots
             .iter()
-            .map(|slot| SavedSlot {
+            .map(|slot| {
+                let saved = SavedSlot {
                 source: slot.source,
                 name: slot.name.as_deref().map(str::to_owned),
                 bytes: slot.module.bytes().to_vec(),
@@ -330,6 +331,15 @@ impl ExtRuntimeBackend for ExtRuntime {
                 memory_seats: slot.memory_seats,
                 orders: slot.orders.clone(),
                 digests: slot.digests.clone(),
+                };
+                if slot.module.bytes() == ASYNC_SLOT_MARKER && slot.disabled.is_none() {
+                    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+                    if let ModuleSource::Bot(seat) = slot.source {
+                        if let Some(c) = self.async_workers.get(&seat) { return c.save_slot(saved); }
+                    }
+                    return Err("async slot has no settled worker checkpoint".into());
+                }
+                Ok(saved)
             })
             .collect()
     }

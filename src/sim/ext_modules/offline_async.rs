@@ -8,7 +8,7 @@ use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use vera20k_wasm_ext::{ActionParams, Export, Fault, FindPage, Invalid, Order, Query, SimHost,
-    SimModule, Status, property_name};
+    ModuleState, SimModule, Status, property_name};
 use vera20k_wasm_ext_abi::{async_v1 as codes, ingress_v1, snapshot_v1 as wire};
 use crate::sim::ext_state::{DispatchState, OrderReceipt, OrderTicket};
 use super::ingress::{self, IngressOwner, IngressProducer, MailError, MailOutcome, MailStatus, MailTicket, Proposal};
@@ -22,8 +22,24 @@ use super::{ASYNC_SLOT_MARKER, ModuleSource, SimExtModulesExt, REF_GLOBAL,
 const STARTING: u8 = 0;
 const IDLE: u8 = 1;
 const THINKING: u8 = 2;
-const FAULTED: u8 = 3;
-const STOPPED: u8 = 4;
+const CHECKPOINTED: u8 = 3;
+const FAULTED: u8 = 4;
+const STOPPED: u8 = 5;
+
+/// SavedSlot's existing bytes field carries this versioned offline-only
+/// envelope, not a synchronous Wasm module. No save-layout fields change.
+pub(super) const CHECKPOINT_MAGIC: &[u8] = b"VERA.ASYNC.CP\x01";
+const CHECKPOINT_HEADER: usize = 4 + 4 + 4 + 8 + 8 + 8 + 4 + 1;
+
+#[derive(Clone)]
+pub(super) struct WorkerCheckpoint {
+    request: u64,
+    next_sequence: u64,
+    observed_frame: Option<u32>,
+    started: bool,
+    state: ModuleState,
+    rng: SimRng,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
@@ -39,7 +55,14 @@ impl Default for Config {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorkerPhase { Starting, Idle, Thinking, Faulted, Stopped }
+pub enum WorkerPhase { Starting, Idle, Thinking, Checkpointed, Faulted, Stopped }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckpointStatus {
+    Running,
+    Waiting,
+    Ready { observed_frame: Option<u32>, next_sequence: u64, generation: u64 },
+}
 #[derive(Clone, Debug)]
 pub struct Diagnostics {
     pub phase: WorkerPhase,
@@ -78,6 +101,8 @@ struct Shared {
     #[cfg(all(test, tests_sim_ext))]
     pause: AtomicBool,
     failure: Mutex<Option<String>>,
+    checkpoint_request: AtomicU64,
+    checkpoint: Mutex<Option<Arc<WorkerCheckpoint>>>,
 }
 
 pub(super) struct Controller {
@@ -86,6 +111,7 @@ pub(super) struct Controller {
     bytes: Arc<[u8]>,
     generation: u64,
     restart_attempts: u8,
+    checkpoint_serial: u64,
     house: usize,
     config: Config,
     published: u64,
@@ -192,7 +218,7 @@ fn spawn_controller(sim: &Simulation, seat: u8, house: usize, config: Config,
             }
         }).map_err(|e| format!("cannot spawn async AI: {e}"))?;
     let controller = Controller { shared, thread: handle.thread().clone(), bytes, generation,
-        restart_attempts, house, config,
+        restart_attempts, checkpoint_serial: 0, house, config,
         published: 0, replaced: 0, publication_busy: 0, last_snapshot_frame: None,
         last_capture_attempt: None, last_snapshot_bytes: 0, snapshot_micros: 0, snapshot_refused: 0,
         inbox, start_frame, sealed: VecDeque::new(), inflight: Vec::new(),
@@ -209,6 +235,7 @@ pub fn diagnostics(sim: &Simulation, seat: u8) -> Option<Diagnostics> {
     Some(Diagnostics {
         phase: match c.shared.phase.load(Ordering::Acquire) {
             IDLE => WorkerPhase::Idle, THINKING => WorkerPhase::Thinking,
+            CHECKPOINTED => WorkerPhase::Checkpointed,
             FAULTED => WorkerPhase::Faulted, STOPPED => WorkerPhase::Stopped,
             STARTING => WorkerPhase::Starting,
             _ => WorkerPhase::Faulted,
@@ -223,6 +250,91 @@ pub fn diagnostics(sim: &Simulation, seat: u8) -> Option<Diagnostics> {
         native_queued: c.native_queued, native_refused: c.native_refused,
         completed: c.completed, mailbox_busy: c.mailbox_busy, stale: c.stale,
     })
+}
+
+/// Trusted owner-side request. This does not block or interrupt a callback.
+/// The worker keeps processing snapshots/acks until its mailbox is empty,
+/// then parks at a between-callback checkpoint. The caller may cancel.
+pub fn request_checkpoint(sim: &mut Simulation, seat: u8) -> Result<u64, String> {
+    let house = authority(sim, seat).ok_or("async checkpoint authority gone")?;
+    let c = ext_runtime_mut(sim.ext_modules_mut()).async_workers.get_mut(&seat)
+        .ok_or("async checkpoint seat absent")?;
+    if c.house != house || c.shared.phase.load(Ordering::Acquire) >= FAULTED {
+        return Err("async checkpoint seat inactive".into());
+    }
+    let current = c.shared.checkpoint_request.load(Ordering::Acquire);
+    if current != 0 { return Ok(current); }
+    c.checkpoint_serial = c.checkpoint_serial.checked_add(1).ok_or("checkpoint request exhausted")?;
+    c.shared.checkpoint_request.store(c.checkpoint_serial, Ordering::Release);
+    c.thread.unpark();
+    Ok(c.checkpoint_serial)
+}
+
+pub fn checkpoint_status(sim: &Simulation, seat: u8) -> Result<CheckpointStatus, String> {
+    let c = ext_runtime(sim.ext_modules()).and_then(|rt| rt.async_workers.get(&seat))
+        .ok_or("async checkpoint seat absent")?;
+    if authority(sim, seat) != Some(c.house) || c.shared.phase.load(Ordering::Acquire) >= FAULTED {
+        return Err("async checkpoint seat inactive".into());
+    }
+    if c.shared.checkpoint_request.load(Ordering::Acquire) == 0 {
+        return Ok(CheckpointStatus::Running);
+    }
+    let slot = ext_slots(sim.ext_modules()).iter().find(|s| s.source == ModuleSource::Bot(seat)
+        && s.module.bytes() == ASYNC_SLOT_MARKER && s.disabled.is_none())
+        .ok_or("async checkpoint slot absent")?;
+    if !slot.orders.is_empty() { return Ok(CheckpointStatus::Waiting); }
+    Ok(c.ready_checkpoint().map_or(CheckpointStatus::Waiting, |cp| CheckpointStatus::Ready {
+        observed_frame: cp.observed_frame, next_sequence: cp.next_sequence, generation: c.generation,
+    }))
+}
+
+/// Release/cancel a save barrier. There is never a synchronous join or
+/// wait on the simulation thread. A new request gets a new request token.
+pub fn resume_checkpoint(sim: &mut Simulation, seat: u8) -> bool {
+    let Some(c) = ext_runtime_mut(sim.ext_modules_mut()).async_workers.get_mut(&seat) else { return false; };
+    c.shared.checkpoint_request.store(0, Ordering::Release);
+    c.thread.unpark();
+    true
+}
+
+impl Controller {
+    fn ready_checkpoint(&self) -> Option<Arc<WorkerCheckpoint>> {
+        let request = self.shared.checkpoint_request.load(Ordering::Acquire);
+        if request == 0 || self.shared.phase.load(Ordering::Acquire) != CHECKPOINTED
+            || !self.sealed.is_empty() || !self.inflight.is_empty() || !self.completions.is_empty() {
+            return None;
+        }
+        let cp = self.shared.checkpoint.try_lock().ok()?.as_ref()?.clone();
+        if cp.request != request || self.inbox.try_empty_watermark() != Ok(Some(cp.next_sequence)) {
+            return None;
+        }
+        Some(cp)
+    }
+
+    pub(super) fn save_slot(&self, mut saved: super::SavedSlot) -> Result<super::SavedSlot, String> {
+        let cp = self.ready_checkpoint()
+            .ok_or_else(|| format!("async {:?} needs a settled checkpoint before saving", saved.source))?;
+        if !saved.orders.is_empty() || saved.disabled.is_some() {
+            return Err("async checkpoint has pending native orders or inactive slot".into());
+        }
+        let mut bytes = Vec::with_capacity(CHECKPOINT_MAGIC.len() + CHECKPOINT_HEADER + self.bytes.len());
+        bytes.extend_from_slice(CHECKPOINT_MAGIC);
+        bytes.extend_from_slice(&self.config.snapshot_interval.to_le_bytes());
+        bytes.extend_from_slice(&self.config.max_observation_lag.to_le_bytes());
+        bytes.extend_from_slice(&(self.config.mailbox_capacity as u32).to_le_bytes());
+        bytes.extend_from_slice(&self.generation.to_le_bytes());
+        bytes.extend_from_slice(&cp.next_sequence.to_le_bytes());
+        // Option encoded without reserving a valid u32 frame.
+        bytes.extend_from_slice(&cp.observed_frame.map_or(u64::MAX, u64::from).to_le_bytes());
+        bytes.extend_from_slice(&(u32::try_from(self.house).map_err(|_| "async house index overflow")?).to_le_bytes());
+        bytes.push(self.restart_attempts);
+        bytes.extend_from_slice(&self.bytes);
+        saved.bytes = bytes;
+        saved.state = cp.state.clone();
+        saved.rng = cp.rng.clone();
+        saved.started = cp.started;
+        Ok(saved)
+    }
 }
 
 /// The native drain must fail closed if the sentinel is orphaned, even
@@ -408,6 +520,8 @@ impl Controller {
     }
 
     fn publish(&mut self, sim: &Simulation, rules: &RuleSet, seat: u8) -> Result<(), String> {
+        if self.shared.checkpoint_request.load(Ordering::Acquire) != 0
+            && self.shared.phase.load(Ordering::Acquire) == CHECKPOINTED { return Ok(()); }
         let frame = sim.session().binary_frame();
         if self.last_capture_attempt.is_some_and(|prev| frame.saturating_sub(prev) < self.config.snapshot_interval) {
             return Ok(());
@@ -450,8 +564,24 @@ fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: Ing
     let mut rng = SimRng::new(seed);
     let mut started = false;
     let mut next_sequence = 0u64;
+    let mut observed_frame = None;
     while !shared.stop.load(Ordering::Acquire) {
         shared.phase.store(IDLE, Ordering::Release);
+        let request = shared.checkpoint_request.load(Ordering::Acquire);
+        if request != 0 && producer.try_empty_watermark() == Ok(Some(next_sequence)) {
+            // The single producer is between callbacks. No submit or ack can
+            // race this capture; the owner can only drain an already-empty
+            // transport. Copy guest memory on this worker, not the game thread.
+            let cp = Arc::new(WorkerCheckpoint { request, next_sequence, observed_frame,
+                started, state: module.state(), rng: rng.clone() });
+            *shared.checkpoint.lock().map_err(|_| "async checkpoint poisoned")? = Some(cp);
+            shared.phase.store(CHECKPOINTED, Ordering::Release);
+            while shared.checkpoint_request.load(Ordering::Acquire) == request
+                && !shared.stop.load(Ordering::Acquire) {
+                thread::park_timeout(Duration::from_millis(10));
+            }
+            continue;
+        }
         let image = shared.latest.lock().map_err(|_| "snapshot mailbox poisoned")?.take();
         let Some(image) = image else { thread::park_timeout(Duration::from_millis(10)); continue; };
         if shared.stop.load(Ordering::Acquire) { break; }
@@ -463,6 +593,7 @@ fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: Ing
         }
         if shared.stop.load(Ordering::Acquire) { break; }
         let start = Instant::now();
+        observed_frame = Some(image.frame());
         let mut host = WorkerHost { image, rng: &mut rng, shared, producer: &producer,
             next_sequence: &mut next_sequence };
         if !started {
