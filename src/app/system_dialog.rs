@@ -32,13 +32,20 @@ static FATAL_MESSAGE_SHOWN: AtomicBool = AtomicBool::new(false);
 /// main thread re-raises it ([`report_reraised_panic`]).
 static MAIN_THREAD: OnceLock<ThreadId> = OnceLock::new();
 
+/// Record the launcher thread before the panic hook is installed, so a panic
+/// during early startup is recognized as fatal instead of a recoverable worker
+/// panic. Call it from the main thread.
+pub fn mark_main_thread() {
+    let _ = MAIN_THREAD.set(std::thread::current().id());
+}
+
 /// Let fatal failures, and the software renderer's warning, show a message
 /// box. Only a launch a player is watching turns this on; captures, `-SPAWN`
 /// test runs and tests leave it off so that nothing unattended waits on a
 /// click.
 /// Call it from the main thread.
 pub fn enable_fatal_messages() {
-    let _ = MAIN_THREAD.set(std::thread::current().id());
+    mark_main_thread();
     FATAL_MESSAGES.store(true, Ordering::Release);
 }
 
@@ -970,6 +977,19 @@ mod tests {
         );
         // A main-thread panic still shows at once.
         assert_eq!(note_panic(true, report.clone(), &worker), Some(report));
+    }
+
+    #[test]
+    fn marking_the_main_thread_classifies_early_startup_panics_as_fatal() {
+        mark_main_thread();
+        assert_eq!(MAIN_THREAD.get(), Some(&std::thread::current().id()));
+        let worker = Mutex::new(None);
+        let on_main = MAIN_THREAD.get() == Some(&std::thread::current().id());
+        assert_eq!(
+            note_panic(on_main, "early startup panic".to_owned(), &worker),
+            Some("early startup panic".to_owned())
+        );
+        assert!(worker.lock().unwrap().is_none());
     }
 
     #[test]

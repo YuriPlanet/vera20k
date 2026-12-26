@@ -397,7 +397,12 @@ to stderr and the report sets `log_emergency_capped=true`.
 
 Failed log file writes increment `log_write_failures` and
 `log_lost_write_lines`; failed flushes increment `log_write_failures`. Either
-makes `log_incomplete=true`. The watchdog also writes an emergency alert when
+makes `log_incomplete=true`. A flush waits for the normal and priority queues
+separately, so priority errors written after the request cannot acknowledge
+earlier normal records that are still queued. If the writer thread panics, or
+the emergency log cannot be written at all, the report sets
+`log_writer_panicked=true` or `log_emergency_failed=true` and
+`log_incomplete=true`. The watchdog also writes an emergency alert when
 the log writer is stuck in a flush for more than two seconds, even if the queue
 is empty.
 

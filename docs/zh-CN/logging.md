@@ -311,7 +311,10 @@ vera20k --crash-history [--limit N] [--dir <logs/crashes>] [--json]
 `log_emergency_capped=true`。
 
 日志文件写入失败会增加 `log_write_failures` 与 `log_lost_write_lines`，刷盘失败会
-增加 `log_write_failures`，两者都会使 `log_incomplete=true`。即使队列为空，只要
+增加 `log_write_failures`，两者都会使 `log_incomplete=true`。刷盘会分别等待普通队列
+与优先队列：请求之后写入的优先错误记录不能顶替仍在排队的更早普通记录。日志写入线程
+panic 或应急日志完全无法写入时，报告会分别标记 `log_writer_panicked=true` 或
+`log_emergency_failed=true`，并使 `log_incomplete=true`。即使队列为空，只要
 日志写入线程在刷盘阶段卡住超过两秒，watchdog 也会写应急告警。
 
 正常退出刷盘最多等待 2 秒，panic hook 每次刷盘最多等待 5 秒；因此磁盘故障或卡死

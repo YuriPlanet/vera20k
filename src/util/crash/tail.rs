@@ -14,6 +14,36 @@ pub const MAX_TAIL_BYTES: u64 = 1024 * 1024;
 /// Bytes retained when trimming.
 pub const KEEP_TAIL_BYTES: usize = 256 * 1024;
 const FLUSH_THRESHOLD_BYTES: usize = 32 * 1024;
+/// Hard cap for lines kept in memory when the tail file cannot be written.
+const MAX_PENDING_TAIL_BYTES: usize = FLUSH_THRESHOLD_BYTES * 2;
+
+/// Refuse symlink or non-regular targets: opening with truncate/append must
+/// never modify a file outside the run's crash directory.
+fn ensure_regular_target(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => Ok(()),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing non-regular tail log path",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Start of the retained suffix when at least `raw_start` bytes are dropped.
+/// Prefer a complete line boundary, but a newline at the very end of an
+/// oversized single line must not discard that line's bytes.
+fn line_start_after(bytes: &[u8], raw_start: usize) -> usize {
+    if raw_start == 0 {
+        return 0;
+    }
+    let search_end = bytes.len().saturating_sub(1).max(raw_start);
+    bytes[raw_start..search_end]
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map_or(raw_start, |offset| raw_start + offset + 1)
+}
 
 pub struct TailMirror {
     file: Option<File>,
@@ -28,12 +58,14 @@ impl TailMirror {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
+        ensure_regular_target(path)?;
         let file = OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
             .open(path)?;
         drop(file);
+        ensure_regular_target(path)?;
         let file = OpenOptions::new().append(true).open(path)?;
         Ok(Self {
             file: Some(file),
@@ -48,7 +80,18 @@ impl TailMirror {
         self.buffer.extend_from_slice(line);
         if self.buffer.len() >= FLUSH_THRESHOLD_BYTES {
             let _ = self.flush();
+            self.trim_pending();
         }
+    }
+
+    /// Keep the pending buffer bounded when the tail file stays unwritable.
+    fn trim_pending(&mut self) {
+        if self.buffer.len() <= MAX_PENDING_TAIL_BYTES {
+            return;
+        }
+        let raw_start = self.buffer.len() - MAX_PENDING_TAIL_BYTES;
+        let start = line_start_after(&self.buffer, raw_start);
+        self.buffer.drain(..start);
     }
 
     /// Append buffered lines and trim the file if it exceeds [`MAX_TAIL_BYTES`].
@@ -72,6 +115,7 @@ impl TailMirror {
     }
 
     fn reopen(&mut self) -> io::Result<()> {
+        ensure_regular_target(&self.path)?;
         let file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -82,22 +126,17 @@ impl TailMirror {
     }
 
     fn trim(&mut self) -> io::Result<()> {
+        ensure_regular_target(&self.path)?;
         // Rust opens files with read/write sharing, so the contents can be read
         // while the append handle is still open; a failed read leaves it usable.
         let contents = fs::read(&self.path)?;
         let raw_start = contents.len().saturating_sub(KEEP_TAIL_BYTES);
-        let start = if raw_start == 0 {
-            0
-        } else {
-            contents[raw_start..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map_or(contents.len(), |offset| raw_start + offset + 1)
-        };
+        let start = line_start_after(&contents, raw_start);
         let kept = &contents[start..];
         // Close first: Windows refuses to truncate a file with an open handle.
         self.file = None;
         let rewritten = (|| -> io::Result<()> {
+            ensure_regular_target(&self.path)?;
             let mut file = OpenOptions::new()
                 .write(true)
                 .truncate(true)
@@ -177,5 +216,62 @@ mod tests {
         tail.flush().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "before\nafter\n");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn tail_mirror_trims_a_single_oversized_line_to_its_newest_bytes() {
+        let path = temp_file("long-line");
+        let mut tail = TailMirror::open(&path).unwrap();
+        let mut line = vec![b'a'; MAX_TAIL_BYTES as usize + 4096];
+        line.push(b'\n');
+        tail.write_line(&line);
+        tail.flush().unwrap();
+        let kept = fs::read(&path).unwrap();
+        assert_eq!(kept.len(), KEEP_TAIL_BYTES);
+        assert!(kept[..KEEP_TAIL_BYTES - 1].iter().all(|byte| *byte == b'a'));
+        assert_eq!(kept[KEEP_TAIL_BYTES - 1], b'\n');
+        assert_eq!(
+            kept.as_slice(),
+            &line[line.len() - KEEP_TAIL_BYTES..],
+            "trim keeps the newest bytes when the window has no line break"
+        );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn tail_mirror_pending_buffer_stays_bounded_when_flush_keeps_failing() {
+        let path = temp_file("bounded");
+        let mut tail = TailMirror::open(&path).unwrap();
+        tail.file = None;
+        tail.path = temp_file("missing-parent").join("nested").join("tail.log");
+        for index in 0..200 {
+            tail.write_line(format!("line-{index:04} {}\n", "x".repeat(8 * 1024)).as_bytes());
+            assert!(
+                tail.buffer.len() <= MAX_PENDING_TAIL_BYTES,
+                "pending tail buffer grew to {} bytes",
+                tail.buffer.len()
+            );
+        }
+        let pending = String::from_utf8_lossy(&tail.buffer);
+        assert!(
+            pending.contains("line-0199"),
+            "the newest pending line should be kept"
+        );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tail_mirror_refuses_to_truncate_or_append_a_symlink_target() {
+        use std::os::unix::fs::symlink;
+
+        let outside = temp_file("symlink-target");
+        fs::write(&outside, b"keep me\n").unwrap();
+        let link = temp_file("symlink-link");
+        symlink(&outside, &link).unwrap();
+        assert!(TailMirror::open(&link).is_err());
+        assert_eq!(fs::read(&outside).unwrap(), b"keep me\n");
+        fs::remove_file(link).unwrap();
+        fs::remove_file(outside).unwrap();
     }
 }

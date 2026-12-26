@@ -103,11 +103,42 @@ pub(crate) fn is_auxiliary_crash_run(run_id: &str) -> bool {
     run_id.starts_with("capture-") || run_id.starts_with("map-picture-")
 }
 
+/// Whether `path` is a real directory, not a symlink to one elsewhere.
+fn is_plain_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_type().is_dir() && !meta.file_type().is_symlink())
+}
+
+/// Whether `path` is a real regular file (symlinks are rejected).
+fn is_plain_file(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_type().is_file() && !meta.file_type().is_symlink())
+}
+
+/// Whether `path` is a real regular file or does not exist yet. Writing must
+/// not follow an existing symlink, including a dangling one.
+fn plain_file_or_missing(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => meta.file_type().is_file() && !meta.file_type().is_symlink(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+fn read_plain_text(path: &Path) -> Option<String> {
+    is_plain_file(path)
+        .then(|| fs::read_to_string(path).ok())
+        .flatten()
+}
+
 /// Whether a crash directory holds positive evidence of a crash, hang, panic,
 /// or unclean exit. Clean sessions leave their directory behind too, so export
-/// and history must not mistake them for crash records.
+/// and history must not mistake them for crash records. Symlinked directories
+/// and files are ignored so external files cannot pose as crash evidence.
 pub(crate) fn has_crash_evidence(crash_dir: &Path) -> bool {
-    let report = fs::read_to_string(crash_dir.join("report.txt")).unwrap_or_default();
+    if !is_plain_dir(crash_dir) {
+        return false;
+    }
+    let report = read_plain_text(&crash_dir.join("report.txt")).unwrap_or_default();
     for line in report.lines() {
         let line = line.trim();
         if matches!(line, "status=crash" | "status=panic" | "status=unclean") {
@@ -135,18 +166,18 @@ pub(crate) fn has_crash_evidence(crash_dir: &Path) -> bool {
             return false;
         };
         let path = entry.path();
-        let Ok(meta) = fs::metadata(&path) else {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
             return false;
         };
-        if !meta.is_file() {
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
             return false;
         }
         if name == "signal.txt" {
             // Every normal launch creates and truncates signal.txt before any
             // handler runs; only a handler actually writing a crash line makes
             // it evidence.
-            return fs::read_to_string(&path)
-                .is_ok_and(|text| text.chars().any(|ch| !ch.is_whitespace()));
+            return read_plain_text(&path)
+                .is_some_and(|text| text.chars().any(|ch| !ch.is_whitespace()));
         }
         if name.ends_with(".dmp") {
             return meta.len() > 0;
@@ -171,6 +202,10 @@ struct Runtime {
     session_path: PathBuf,
     crash_dir: PathBuf,
     tail_path: PathBuf,
+    /// False when `logs/crashes` or the run directory is not a real directory
+    /// (for example a symlink) or could not be created; crash capture then
+    /// stays off instead of writing somewhere outside the log folder.
+    crash_writes_allowed: bool,
     started_at: String,
     gpu: Mutex<Option<GpuInfo>>,
     panic_files: Mutex<Vec<String>>,
@@ -397,84 +432,229 @@ fn usable_run_id(run_id: &str) -> bool {
     )
 }
 
+/// Make sure `dir` is an existing real directory, not a symlink or a regular
+/// file. A missing directory is created; any other failure disables crash
+/// writes instead of following a link.
+fn ensure_plain_dir(dir: &Path, warnings: &mut Vec<String>) -> bool {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => return true,
+        Ok(_) => {
+            warnings.push(format!(
+                "Crash directory {} is not a plain directory; crash capture is disabled",
+                dir.display()
+            ));
+            return false;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            warnings.push(format!(
+                "Could not inspect crash directory {}: {error}; crash capture is disabled",
+                dir.display()
+            ));
+            return false;
+        }
+    }
+    if let Err(error) = fs::create_dir_all(dir) {
+        warnings.push(format!(
+            "Could not create crash directory {}: {error}; crash capture is disabled",
+            dir.display()
+        ));
+        return false;
+    }
+    if is_plain_dir(dir) {
+        true
+    } else {
+        warnings.push(format!(
+            "Crash directory {} is not a plain directory; crash capture is disabled",
+            dir.display()
+        ));
+        false
+    }
+}
+
+/// Create (or verify) the previous unclean run's real directory and its
+/// inferred metadata/report, without following symlinks. Returns true only
+/// when `crashes_dir/<run_id>` is a plain directory.
 fn ensure_previous_crash_artifacts(
     crashes_dir: &Path,
     run_id: &str,
     log_name: &str,
     warnings: &mut Vec<String>,
-) {
+) -> bool {
     if !usable_run_id(run_id) {
         warnings.push(format!(
             "previous session has an unusable run_id {run_id:?}"
         ));
-        return;
+        return false;
+    }
+    if !is_plain_dir(crashes_dir) {
+        return false;
     }
     let dir = crashes_dir.join(run_id);
-    if let Err(error) = fs::create_dir_all(&dir) {
+    match fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => {}
+        Ok(_) => {
+            warnings.push(format!(
+                "Previous crash directory {} is not a plain directory; leaving it alone",
+                dir.display()
+            ));
+            return false;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if let Err(error) = fs::create_dir(&dir) {
+                if error.kind() != io::ErrorKind::AlreadyExists {
+                    warnings.push(format!(
+                        "could not create previous crash directory {}: {error}",
+                        dir.display()
+                    ));
+                    return false;
+                }
+            }
+        }
+        Err(error) => {
+            warnings.push(format!(
+                "could not inspect previous crash directory {}: {error}",
+                dir.display()
+            ));
+            return false;
+        }
+    }
+    if !is_plain_dir(&dir) {
         warnings.push(format!(
-            "could not create previous crash directory {}: {error}",
+            "Previous crash directory {} is not a plain directory; leaving it alone",
             dir.display()
         ));
-        return;
+        return false;
     }
     let meta = dir.join("meta.json");
-    if !meta.exists() {
-        let document = serde_json::json!({
-            "run_id": run_id,
-            "log_name": log_name,
-            "inferred": "unclean session; no runtime metadata was written",
-        });
-        if let Err(error) = atomic_write(
-            &meta,
-            serde_json::to_string_pretty(&document)
-                .unwrap_or_default()
-                .as_bytes(),
-        ) {
-            warnings.push(format!(
-                "could not write previous meta.json {}: {error}",
-                meta.display()
-            ));
+    match fs::symlink_metadata(&meta) {
+        Ok(entry) if entry.file_type().is_file() && !entry.file_type().is_symlink() => {}
+        Ok(_) => warnings.push(format!(
+            "previous crash metadata {} is not a regular file; leaving it alone",
+            meta.display()
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let document = serde_json::json!({
+                "run_id": run_id,
+                "log_name": log_name,
+                "inferred": "unclean session; no runtime metadata was written",
+            });
+            let text = serde_json::to_string_pretty(&document).unwrap_or_default();
+            if let Err(error) = write_new_plain_file(&meta, text.as_bytes()) {
+                warnings.push(format!(
+                    "could not write previous meta.json {}: {error}",
+                    meta.display()
+                ));
+            }
         }
+        Err(error) => warnings.push(format!(
+            "could not inspect previous meta.json {}: {error}",
+            meta.display()
+        )),
     }
     let report = dir.join("report.txt");
     let note = "status=unclean\nsummary=Previous run did not exit cleanly; no native crash report was written before exit.\n";
-    if !report.exists() {
-        if let Err(error) = fs::write(&report, note) {
-            warnings.push(format!(
-                "could not write previous report.txt {}: {error}",
-                report.display()
-            ));
+    match fs::symlink_metadata(&report) {
+        Ok(entry) if entry.file_type().is_file() && !entry.file_type().is_symlink() => {
+            if let Ok(existing) = fs::read_to_string(&report)
+                && !existing.contains("status=unclean")
+                && !existing.contains("event=native-crash")
+                && !existing.contains("event=native-fastfail")
+                && !existing.contains("event=native-abrupt-exit")
+                && !existing.contains("event=native-signal")
+                && !existing.contains("event=panic")
+                && plain_file_or_missing(&report)
+                && let Err(error) = OpenOptions::new().append(true).open(&report).and_then(|mut f| {
+                    writeln!(f, "\nstatus=unclean\nsummary=Previous run did not exit cleanly; see signal.txt if present.")?;
+                    f.flush()
+                })
+            {
+                warnings.push(format!("could not update previous report.txt {}: {error}", report.display()));
+            }
         }
-    } else if let Ok(existing) = fs::read_to_string(&report)
-        && !existing.contains("status=unclean")
-        && !existing.contains("event=native-crash")
-        && !existing.contains("event=native-fastfail")
-        && !existing.contains("event=native-abrupt-exit")
-        && !existing.contains("event=native-signal")
-        && !existing.contains("event=panic")
-    {
-        if let Err(error) = OpenOptions::new().append(true).open(&report).and_then(|mut f| {
-            writeln!(f, "\nstatus=unclean\nsummary=Previous run did not exit cleanly; see signal.txt if present.")?;
-            f.flush()
-        }) {
-            warnings.push(format!("could not update previous report.txt {}: {error}", report.display()));
+        Ok(_) => warnings.push(format!(
+            "previous crash report {} is not a regular file; leaving it alone",
+            report.display()
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if let Err(error) = write_new_plain_file(&report, note.as_bytes()) {
+                warnings.push(format!(
+                    "could not write previous report.txt {}: {error}",
+                    report.display()
+                ));
+            }
+        }
+        Err(error) => warnings.push(format!(
+            "could not inspect previous report.txt {}: {error}",
+            report.display()
+        )),
+    }
+    true
+}
+
+/// Create a file that must not already exist, so a pre-existing symlink (even
+/// a dangling one) cannot redirect the write.
+fn write_new_plain_file(path: &Path, content: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    file.write_all(content)?;
+    file.flush()
+}
+
+/// Create a fresh run directory below the verified `crashes` directory. An
+/// existing path (directory, file or symlink) is never reused or followed;
+/// collisions get a numeric suffix.
+fn create_fresh_run_dir(crashes_dir: &Path, base_run_id: &str) -> io::Result<(String, PathBuf)> {
+    let mut last_error = None;
+    for attempt in 0..64u32 {
+        let run_id = if attempt == 0 {
+            base_run_id.to_owned()
+        } else {
+            format!("{base_run_id}-{}", attempt + 1)
+        };
+        let dir = crashes_dir.join(&run_id);
+        match fs::symlink_metadata(&dir) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                last_error = Some(error);
+                continue;
+            }
+        }
+        match fs::create_dir(&dir) {
+            Ok(()) => {
+                if is_plain_dir(&dir) {
+                    return Ok((run_id, dir));
+                }
+                last_error = Some(io::Error::other("created path is not a plain directory"));
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => last_error = Some(error),
         }
     }
+    Err(last_error.unwrap_or_else(|| io::Error::other("no unused crash directory name")))
 }
 
 fn directory_size(path: &Path) -> u64 {
+    if !is_plain_dir(path) {
+        return 0;
+    }
     let Ok(entries) = fs::read_dir(path) else {
         return 0;
     };
     let mut total: u64 = 0;
     for entry in entries.flatten() {
-        let Ok(meta) = entry.metadata() else {
+        let entry_path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&entry_path) else {
             continue;
         };
-        if meta.is_file() {
+        // Never follow nested symlinks out of the crash directory.
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.file_type().is_file() {
             total = total.saturating_add(meta.len());
-        } else if meta.is_dir() {
-            total = total.saturating_add(directory_size(&entry.path()));
+        } else if meta.file_type().is_dir() {
+            total = total.saturating_add(directory_size(&entry_path));
         }
     }
     total
@@ -485,6 +665,9 @@ fn directory_size(path: &Path) -> u64 {
 /// this never touches main crash evidence or a recent auxiliary run.
 fn prune_stale_aux_crash_dirs(dir: &Path, now: SystemTime) -> Vec<String> {
     let mut warnings = Vec::new();
+    if !is_plain_dir(dir) {
+        return warnings;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return warnings;
     };
@@ -500,10 +683,10 @@ fn prune_stale_aux_crash_dirs(dir: &Path, now: SystemTime) -> Vec<String> {
         if !is_auxiliary_crash_run(name) {
             continue;
         }
-        let Ok(metadata) = entry.metadata() else {
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if !metadata.is_dir() {
+        if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
             continue;
         }
         let modified = metadata
@@ -531,6 +714,9 @@ fn prune_crash_dirs(
     protected_run_id: Option<&str>,
 ) -> Vec<String> {
     let mut warnings = Vec::new();
+    if !is_plain_dir(dir) {
+        return warnings;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return warnings;
     };
@@ -550,14 +736,14 @@ fn prune_crash_dirs(
         if is_auxiliary_crash_run(name) {
             continue;
         }
-        let Ok(meta) = entry.metadata() else {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if !meta.is_dir() {
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
             continue;
         }
         if !has_crash_evidence(&path) {
-            let report = fs::read_to_string(path.join("report.txt")).unwrap_or_default();
+            let report = read_plain_text(&path.join("report.txt")).unwrap_or_default();
             let status = report
                 .lines()
                 .filter_map(|line| line.trim().strip_prefix("status="))
@@ -634,7 +820,7 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     let mut report = String::new();
-    let system_events = if runtime.crash_dir.join("system.txt").is_file() {
+    let system_events = if is_plain_file(&runtime.crash_dir.join("system.txt")) {
         "written (see system.txt)"
     } else {
         "pending (collected on next startup when available)"
@@ -645,7 +831,7 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         "panic" => "panic",
         _ => "crash",
     };
-    let replay = if runtime.crash_dir.join("replay.txt").is_file() {
+    let replay = if is_plain_file(&runtime.crash_dir.join("replay.txt")) {
         "recorded (see replay.txt)"
     } else {
         "none recorded yet"
@@ -671,13 +857,15 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
     ));
     let integrity = crate::util::logging::log_integrity();
     report.push_str(&format!(
-        "log_incomplete={}\nlog_dropped_records={}\nlog_error_overflow={}\nlog_write_failures={}\nlog_lost_write_lines={}\nlog_emergency_capped={}\n",
+        "log_incomplete={}\nlog_dropped_records={}\nlog_error_overflow={}\nlog_write_failures={}\nlog_lost_write_lines={}\nlog_emergency_capped={}\nlog_emergency_failed={}\nlog_writer_panicked={}\n",
         integrity.incomplete(),
         integrity.dropped,
         integrity.error_overflow,
         integrity.write_failures,
         integrity.lost_write_lines,
         integrity.emergency_capped,
+        integrity.emergency_failed,
+        integrity.writer_panicked,
     ));
     report.push_str("heartbeat=");
     report.push_str(&heartbeat);
@@ -703,11 +891,15 @@ fn refresh_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summa
 }
 
 fn write_report_locked(runtime: &Runtime, event: &str, dump_status: &str, panic_summary: &str) {
-    if fs::create_dir_all(&runtime.crash_dir).is_err() {
+    if !runtime.crash_dir_writable() {
+        return;
+    }
+    let path = runtime.crash_dir.join("report.txt");
+    if !plain_file_or_missing(&path) {
         return;
     }
     let report = build_report(runtime, event, dump_status, panic_summary);
-    let _ = fs::write(runtime.crash_dir.join("report.txt"), report);
+    let _ = fs::write(path, report);
 }
 
 /// Run `action` while holding the current run's report lock, so a panic report
@@ -728,6 +920,10 @@ pub(crate) fn with_report_lock(crash_dir: &Path, action: impl FnOnce()) {
 }
 
 impl Runtime {
+    fn crash_dir_writable(&self) -> bool {
+        self.crash_writes_allowed && is_plain_dir(&self.crash_dir)
+    }
+
     fn write_meta(&self) {
         let _guard = self
             .persist_lock
@@ -737,9 +933,16 @@ impl Runtime {
     }
 
     fn write_meta_locked(&self) {
+        if !self.crash_dir_writable() {
+            return;
+        }
+        let path = self.crash_dir.join("meta.json");
+        if !plain_file_or_missing(&path) {
+            return;
+        }
         let document = build_meta_json(self);
         if let Ok(text) = serde_json::to_string_pretty(&document)
-            && let Err(error) = atomic_write(&self.crash_dir.join("meta.json"), text.as_bytes())
+            && let Err(error) = atomic_write(&path, text.as_bytes())
         {
             log::warn!("Could not write crash metadata: {error}");
         }
@@ -794,7 +997,7 @@ impl Runtime {
         thread_name: &str,
         first: bool,
     ) -> Option<PathBuf> {
-        if fs::create_dir_all(&self.crash_dir).is_err() {
+        if !self.crash_dir_writable() {
             return None;
         }
         let now = SystemTime::now();
@@ -882,9 +1085,13 @@ impl Runtime {
     }
 
     fn write_except_copy(&self, report: &str) {
+        if !self.crash_dir_writable() {
+            return;
+        }
         let path = self.crash_dir.join("except.txt");
-        let _ = fs::create_dir_all(&self.crash_dir);
-        let _ = fs::write(path, report.as_bytes());
+        if plain_file_or_missing(&path) {
+            let _ = fs::write(path, report.as_bytes());
+        }
     }
 
     fn mark_clean(&self) {
@@ -984,6 +1191,7 @@ fn start_in_with(
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     let previous_last_seen = now_epoch;
     let mut warnings = Vec::new();
+    let crashes_root_ok = ensure_plain_dir(&crashes_dir, &mut warnings);
     let mut pending_system_events = None;
     let mut protect_previous: Option<String> = None;
     let previous = if retention == CrashRetention::Helper {
@@ -997,16 +1205,27 @@ fn start_in_with(
         PreviousSession::Missing | PreviousSession::Clean(_) => {}
         PreviousSession::Unclean(run_id) => {
             warnings.push(format!("Previous run {run_id} did not exit cleanly"));
-            ensure_previous_crash_artifacts(&crashes_dir, &run_id, log_name, &mut warnings);
-            if usable_run_id(&run_id) {
+            let recovered = crashes_root_ok
+                && ensure_previous_crash_artifacts(&crashes_dir, &run_id, log_name, &mut warnings);
+            if recovered && usable_run_id(&run_id) {
+                let previous_dir = crashes_dir.join(&run_id);
                 protect_previous = Some(run_id.clone());
-                pending_system_events = Some(crate::util::diagnostics::SystemEventRequest {
-                    run_id: run_id.clone(),
-                    crash_dir: crashes_dir.join(&run_id),
-                    trigger: "unclean-session".to_owned(),
-                    window_start: previous_last_seen.saturating_sub(60),
-                    window_end: now_epoch.saturating_add(30),
-                });
+                if plain_file_or_missing(&previous_dir.join("report.txt"))
+                    && plain_file_or_missing(&previous_dir.join("system.txt"))
+                {
+                    pending_system_events = Some(crate::util::diagnostics::SystemEventRequest {
+                        run_id: run_id.clone(),
+                        crash_dir: previous_dir,
+                        trigger: "unclean-session".to_owned(),
+                        window_start: previous_last_seen.saturating_sub(60),
+                        window_end: now_epoch.saturating_add(30),
+                    });
+                } else {
+                    warnings.push(format!(
+                        "Previous crash directory {} contains symlinked report files; skipping system event collection",
+                        previous_dir.display()
+                    ));
+                }
             }
         }
         PreviousSession::Corrupt(error) => {
@@ -1021,33 +1240,40 @@ fn start_in_with(
     // global crash directories; helpers leave retention to it, and captures
     // only expire their own old directories.
     match retention {
-        CrashRetention::Main => {
-            if crashes_dir.exists() {
-                warnings.extend(prune_crash_dirs(
-                    &crashes_dir,
-                    KEPT_CRASH_DIRS,
-                    MAX_CRASH_BYTES,
-                    protect_previous.as_deref(),
-                ));
-                // Helper and capture directories have their own budget and
-                // expiry, so they never push main-game crash evidence out.
-                warnings.extend(prune_stale_aux_crash_dirs(&crashes_dir, now));
-            }
-        }
-        CrashRetention::Helper => {}
-        CrashRetention::Capture => {
+        CrashRetention::Main if crashes_root_ok => {
+            warnings.extend(prune_crash_dirs(
+                &crashes_dir,
+                KEPT_CRASH_DIRS,
+                MAX_CRASH_BYTES,
+                protect_previous.as_deref(),
+            ));
+            // Helper and capture directories have their own budget and
+            // expiry, so they never push main-game crash evidence out.
             warnings.extend(prune_stale_aux_crash_dirs(&crashes_dir, now));
         }
+        CrashRetention::Main | CrashRetention::Helper => {}
+        CrashRetention::Capture if crashes_root_ok => {
+            warnings.extend(prune_stale_aux_crash_dirs(&crashes_dir, now));
+        }
+        CrashRetention::Capture => {}
     }
     let started_at = crate::util::logging::utc_timestamp(now);
-    let run_id = format!("{log_name}-{}-{}", utc_compact(now), std::process::id());
-    let crash_dir = crashes_dir.join(&run_id);
-    if let Err(error) = fs::create_dir_all(&crash_dir) {
-        warnings.push(format!(
-            "Could not create crash directory {}: {error}",
-            crash_dir.display()
-        ));
-    }
+    let base_run_id = format!("{log_name}-{}-{}", utc_compact(now), std::process::id());
+    let (run_id, crash_dir, crash_writes_allowed) = if crashes_root_ok {
+        match create_fresh_run_dir(&crashes_dir, &base_run_id) {
+            Ok((run_id, crash_dir)) => (run_id, crash_dir, true),
+            Err(error) => {
+                let crash_dir = crashes_dir.join(&base_run_id);
+                warnings.push(format!(
+                    "Could not create crash directory {}: {error}; crash capture is disabled",
+                    crash_dir.display()
+                ));
+                (base_run_id, crash_dir, false)
+            }
+        }
+    } else {
+        (base_run_id.clone(), crashes_dir.join(&base_run_id), false)
+    };
     let tail_path = crash_dir.join(format!("{log_name}-tail.log"));
     let runtime = Runtime {
         run_id,
@@ -1056,6 +1282,7 @@ fn start_in_with(
         session_path,
         crash_dir,
         tail_path,
+        crash_writes_allowed,
         started_at,
         gpu: Mutex::new(None),
         panic_files: Mutex::new(Vec::new()),
@@ -1070,8 +1297,8 @@ fn start_in_with(
     runtime.write_session(false);
     let run_start = RunStart {
         run_id: Some(runtime.run_id.clone()),
-        crash_dir: Some(runtime.crash_dir.clone()),
-        tail_path: Some(runtime.tail_path.clone()),
+        crash_dir: crash_writes_allowed.then(|| runtime.crash_dir.clone()),
+        tail_path: crash_writes_allowed.then(|| runtime.tail_path.clone()),
         warnings: warnings.clone(),
         system_events: pending_system_events,
     };
@@ -1196,6 +1423,20 @@ pub fn record_panic(
 }
 
 fn append_panic_notified(report_path: &Path) -> io::Result<()> {
+    if let Some(dir) = report_path.parent()
+        && !is_plain_dir(dir)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "report directory is not a plain directory",
+        ));
+    }
+    if !plain_file_or_missing(report_path) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "report path is not a regular file",
+        ));
+    }
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -1212,6 +1453,9 @@ pub fn note_panic_notified() {
     let Some(runtime) = RUNTIME.get() else {
         return;
     };
+    if !runtime.crash_dir_writable() {
+        return;
+    }
     if runtime.panic_notified.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -1258,7 +1502,10 @@ pub fn mark_run_clean() {
 
 /// Directory for the current run's crash artifacts, when one is active.
 pub fn crash_directory() -> Option<PathBuf> {
-    RUNTIME.get().map(|runtime| runtime.crash_dir.clone())
+    RUNTIME
+        .get()
+        .filter(|runtime| runtime.crash_dir_writable())
+        .map(|runtime| runtime.crash_dir.clone())
 }
 
 /// Whether a file name is a saved VERA replay that diagnostics may include.
@@ -1308,10 +1555,14 @@ fn replay_relative_reference(path: &Path, game_root: &Path) -> Option<String> {
 /// replaces it with the report's current `replay=` state.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn append_replay_recorded_to_report(crash_dir: &Path) {
-    let Ok(mut file) = OpenOptions::new()
-        .append(true)
-        .open(crash_dir.join("report.txt"))
-    else {
+    if !is_plain_dir(crash_dir) {
+        return;
+    }
+    let report = crash_dir.join("report.txt");
+    if !is_plain_file(&report) {
+        return;
+    }
+    let Ok(mut file) = OpenOptions::new().append(true).open(&report) else {
         return;
     };
     if let Err(error) =
@@ -1347,7 +1598,8 @@ pub fn record_replay_reference(replay_path: &Path) {
         log::warn!("Could not write logs/replay.txt: {error}");
     }
     if let Some(runtime) = RUNTIME.get()
-        && runtime.crash_dir.exists()
+        && runtime.crash_dir_writable()
+        && plain_file_or_missing(&runtime.crash_dir.join("replay.txt"))
     {
         match atomic_write(&runtime.crash_dir.join("replay.txt"), text.as_bytes()) {
             Ok(()) => with_report_lock(&runtime.crash_dir, || {
@@ -1389,10 +1641,10 @@ fn hang_dump_budget_reason_with(
         if !(name.starts_with("hang-") && name.ends_with(".dmp")) {
             continue;
         }
-        let Ok(meta) = entry.metadata() else {
+        let Ok(meta) = fs::symlink_metadata(&entry.path()) else {
             continue;
         };
-        if !meta.is_file() {
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
             continue;
         }
         count = count.saturating_add(1);
@@ -1447,12 +1699,12 @@ pub fn capture_hang(
     let runtime = RUNTIME
         .get()
         .ok_or_else(|| "no active crash session".to_owned())?;
-    fs::create_dir_all(&runtime.crash_dir).map_err(|error| {
-        format!(
-            "create hang directory {}: {error}",
+    if !runtime.crash_dir_writable() {
+        return Err(format!(
+            "crash directory {} is unavailable",
             runtime.crash_dir.display()
-        )
-    })?;
+        ));
+    }
     let seq = HANG_SEQ.fetch_add(1, Ordering::Relaxed);
     let report_path = runtime.crash_dir.join(format!("hang-{seq}.txt"));
     // Drain queued log lines so `ra2-tail.log` in this directory holds the
@@ -1468,7 +1720,13 @@ pub fn capture_hang(
         stall_line,
         &heartbeats,
     );
-    fs::write(&report_path, header)
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&report_path)
+        .map_err(|error| format!("create hang metadata {}: {error}", report_path.display()))?;
+    file.write_all(header.as_bytes())
+        .and_then(|()| file.flush())
         .map_err(|error| format!("write hang metadata {}: {error}", report_path.display()))?;
     #[cfg(windows)]
     let dump = windows::request_hang_dump(&runtime.crash_dir, seq);
@@ -1478,10 +1736,6 @@ pub fn capture_hang(
         .starts_with("ok (")
         .then(|| format!("dump_file=hang-{seq}.dmp\n"))
         .unwrap_or_default();
-    let mut file = OpenOptions::new()
-        .append(true)
-        .open(&report_path)
-        .map_err(|error| format!("append hang metadata {}: {error}", report_path.display()))?;
     writeln!(file, "{dump_file}dump_status={dump}")
         .map_err(|error| format!("write hang dump status {}: {error}", report_path.display()))?;
     let _ = file.flush();
@@ -1525,6 +1779,9 @@ pub fn install_native_handlers(show_dialog: bool) {
     let Some(runtime) = RUNTIME.get() else {
         return;
     };
+    if !runtime.crash_dir_writable() {
+        return;
+    }
     #[cfg(unix)]
     {
         let _ = show_dialog;
@@ -1708,6 +1965,161 @@ mod tests {
         assert!(!dir.join("crashes/meta.json").exists());
         assert!(!dir.join("crashes/report.txt").exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_crash_root_disables_capture_without_writing_through_it() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_log_dir("symlink-root");
+        let outside = temp_log_dir("symlink-root-outside");
+        let log_path = dir.join("ra2.log");
+        symlink(&outside, dir.join("crashes")).unwrap();
+        let (runtime, start) = start_in(&dir, "ra2", "ra2", &log_path, SystemTime::now());
+        assert!(!runtime.crash_writes_allowed);
+        assert!(start.crash_dir.is_none());
+        assert!(start.tail_path.is_none());
+        assert!(
+            start
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("not a plain directory")),
+            "{:?}",
+            start.warnings
+        );
+        runtime.write_meta();
+        refresh_report(&runtime, "running", "pending", "");
+        runtime.write_except_copy("exception");
+        assert!(
+            runtime
+                .record_panic_file("panic", "backtrace", "main", true)
+                .is_none()
+        );
+        assert!(
+            fs::read_dir(&outside).unwrap().next().is_none(),
+            "crash capture must not write into the symlink target"
+        );
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn previous_unclean_crash_run_symlink_is_not_followed() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_log_dir("symlink-previous-run");
+        let outside = temp_log_dir("symlink-previous-run-outside");
+        let crashes = dir.join("crashes");
+        fs::create_dir(&crashes).unwrap();
+        let previous = "ra2-20261226T000000Z-42";
+        symlink(&outside, crashes.join(previous)).unwrap();
+        fs::write(
+            session_path_for(&dir, "ra2"),
+            format!(r#"{{"run_id":"{previous}","clean":false}}"#),
+        )
+        .unwrap();
+        let (_runtime, start) =
+            start_in(&dir, "ra2", "ra2", &dir.join("ra2.log"), SystemTime::now());
+        assert!(start.system_events.is_none());
+        assert!(
+            start
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("is not a plain directory")),
+            "{:?}",
+            start.warnings
+        );
+        assert!(
+            fs::read_dir(&outside).unwrap().next().is_none(),
+            "previous run recovery must not write through a symlinked run directory"
+        );
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_crash_evidence_is_ignored_and_not_appended() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_log_dir("symlink-evidence");
+        let outside = temp_log_dir("symlink-evidence-outside");
+        let outside_report = outside.join("report.txt");
+        fs::write(&outside_report, "status=crash\n").unwrap();
+        let outside_dump = outside.join("dump.dmp");
+        fs::write(&outside_dump, [1u8; 8]).unwrap();
+
+        let linked_report_run = dir.join("linked-report");
+        fs::create_dir(&linked_report_run).unwrap();
+        symlink(&outside_report, linked_report_run.join("report.txt")).unwrap();
+        assert!(!has_crash_evidence(&linked_report_run));
+
+        let linked_dump_run = dir.join("linked-dump");
+        fs::create_dir(&linked_dump_run).unwrap();
+        symlink(&outside_dump, linked_dump_run.join("minidump.dmp")).unwrap();
+        assert!(!has_crash_evidence(&linked_dump_run));
+
+        let real_run = dir.join("real-run");
+        fs::create_dir(&real_run).unwrap();
+        symlink(&real_run, dir.join("linked-dir")).unwrap();
+        fs::write(real_run.join("signal.txt"), "signal=11\n").unwrap();
+        assert!(has_crash_evidence(&real_run));
+        assert!(
+            !has_crash_evidence(&dir.join("linked-dir")),
+            "a symlinked crash directory is not evidence"
+        );
+
+        // A previous unclean session whose report.txt is a symlink must not
+        // append to the target outside the crash directory.
+        let crashes = dir.join("crashes");
+        fs::create_dir(&crashes).unwrap();
+        let previous = real_run.clone();
+        let previous_id = previous.file_name().unwrap().to_string_lossy().into_owned();
+        symlink(&outside_dump, previous.join("minidump.dmp")).unwrap();
+        symlink(&outside_report, previous.join("report.txt")).unwrap();
+        fs::write(
+            session_path_for(&dir, "ra2"),
+            format!(r#"{{"run_id":"{previous_id}","clean":false}}"#),
+        )
+        .unwrap();
+        let (_runtime, start) =
+            start_in(&dir, "ra2", "ra2", &dir.join("ra2.log"), SystemTime::now());
+        assert!(start.system_events.is_none());
+        assert_eq!(
+            fs::read_to_string(&outside_report).unwrap(),
+            "status=crash\n"
+        );
+        assert_eq!(fs::read(&outside_dump).unwrap(), [1u8; 8]);
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_run_skips_a_precreated_run_directory_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_log_dir("symlink-new-run");
+        let outside = temp_log_dir("symlink-new-run-outside");
+        let crashes = dir.join("crashes");
+        fs::create_dir(&crashes).unwrap();
+        let now = SystemTime::now();
+        let base = format!("ra2-{}-{}", utc_compact(now), std::process::id());
+        symlink(&outside, crashes.join(&base)).unwrap();
+        let (runtime, start) = start_in(&dir, "ra2", "ra2", &dir.join("ra2.log"), now);
+        assert!(runtime.crash_writes_allowed);
+        assert_ne!(runtime.run_id, base);
+        assert!(runtime.run_id.starts_with(&base));
+        assert!(is_plain_dir(&runtime.crash_dir));
+        assert!(start.crash_dir.is_some());
+        assert!(
+            fs::read_dir(&outside).unwrap().next().is_none(),
+            "the collision suffix must not reuse the symlinked run directory"
+        );
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]

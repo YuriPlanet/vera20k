@@ -541,10 +541,20 @@ enum Destination {
 
 #[derive(Default)]
 struct QueueStats {
-    /// Records accepted by either bounded queue (the writer's flush target).
+    /// Records offered to either bounded queue, including ones resolved as
+    /// dropped or emergency-written; `enqueued - written` is the backlog.
     enqueued: AtomicU64,
-    /// Records processed by the writer (accepted minus still queued).
+    /// Records processed or resolved by the writer path.
     written: AtomicU64,
+    /// Per-queue offered and resolved counts. A flush must wait for the
+    /// normal and priority queues independently: draining priority errors may
+    /// not acknowledge a flush whose earlier normal records are still queued.
+    /// Counts are reserved before `try_send`, so a concurrent flush snapshot
+    /// cannot slip between accepting a record and accounting for it.
+    normal_enqueued: AtomicU64,
+    priority_enqueued: AtomicU64,
+    normal_written: AtomicU64,
+    priority_written: AtomicU64,
     /// Bytes of records and notices handed to the writer.
     written_bytes: AtomicU64,
     /// Normal records dropped since the last `dropped N` summary.
@@ -557,12 +567,34 @@ struct QueueStats {
     ever_error_overflow: AtomicBool,
     /// First stderr notice for a failed emergency append.
     emergency_failed: AtomicBool,
+    /// The log-writer thread panicked and stopped draining the queues.
+    writer_panicked: AtomicBool,
     /// Failed log file writes or flushes; the records may be missing on disk.
     write_failures: AtomicU64,
     /// Records in batches whose `RollingFile::write_lines` returned an error.
     lost_write_lines: AtomicU64,
     /// The emergency log reached its size cap and stopped accepting lines.
     emergency_capped: AtomicBool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FlushTargets {
+    normal: u64,
+    priority: u64,
+}
+
+impl QueueStats {
+    fn flush_targets(&self) -> FlushTargets {
+        FlushTargets {
+            normal: self.normal_enqueued.load(Ordering::Relaxed),
+            priority: self.priority_enqueued.load(Ordering::Relaxed),
+        }
+    }
+
+    fn flush_ready(&self, targets: FlushTargets) -> bool {
+        self.normal_written.load(Ordering::Relaxed) >= targets.normal
+            && self.priority_written.load(Ordering::Relaxed) >= targets.priority
+    }
 }
 
 /// Bounded queues and counters shared by logging threads and the writer.
@@ -607,24 +639,32 @@ impl LogQueues {
 
     fn enqueue(&self, level: Level, line: String) {
         if level <= Level::Error {
+            self.stats.priority_enqueued.fetch_add(1, Ordering::Relaxed);
+            self.stats.enqueued.fetch_add(1, Ordering::Relaxed);
             match self.priority.try_send(line) {
-                Ok(()) => {
-                    self.stats.enqueued.fetch_add(1, Ordering::Relaxed);
-                    self.wake();
-                }
+                Ok(()) => self.wake(),
                 Err(mpsc::TrySendError::Full(line) | mpsc::TrySendError::Disconnected(line)) => {
                     self.emergency(&line);
+                    // The overflow record was resolved synchronously; a flush
+                    // snapshot that saw it must not wait for the writer.
+                    self.stats.priority_written.fetch_add(1, Ordering::Relaxed);
+                    self.stats.written.fetch_add(1, Ordering::Relaxed);
+                    self.wake();
                 }
             }
         } else {
+            self.stats.normal_enqueued.fetch_add(1, Ordering::Relaxed);
+            self.stats.enqueued.fetch_add(1, Ordering::Relaxed);
             match self.normal.try_send(line) {
-                Ok(()) => {
-                    self.stats.enqueued.fetch_add(1, Ordering::Relaxed);
-                    self.wake();
-                }
+                Ok(()) => self.wake(),
                 Err(_) => {
                     self.stats.dropped.fetch_add(1, Ordering::Relaxed);
                     self.stats.total_dropped.fetch_add(1, Ordering::Relaxed);
+                    // Dropped records are resolved too: no writer will ever
+                    // process them, so they must not hold up a flush.
+                    self.stats.normal_written.fetch_add(1, Ordering::Relaxed);
+                    self.stats.written.fetch_add(1, Ordering::Relaxed);
+                    self.wake();
                 }
             }
         }
@@ -670,9 +710,10 @@ impl LogQueues {
 }
 
 enum LineControl {
-    /// Everything with this enqueued sequence or earlier is flushed.
+    /// Every record accepted into each queue at or before this snapshot is
+    /// written and flushed.
     Flush {
-        target: u64,
+        targets: FlushTargets,
         ack: mpsc::SyncSender<()>,
     },
     /// Drain queued records, flush and exit the writer thread.
@@ -734,6 +775,10 @@ impl LineWriter {
                     run_writer(file, tail, receivers, control_rx, &writer_queues);
                 }));
                 if result.is_err() {
+                    writer_queues
+                        .stats
+                        .writer_panicked
+                        .store(true, Ordering::Release);
                     let notice = format_log_line(
                         Level::Error,
                         "log-writer",
@@ -796,11 +841,11 @@ impl LineWriter {
         if IN_LOG_WRITER.get() {
             return;
         }
-        let target = self.queues.stats.enqueued.load(Ordering::Relaxed);
+        let targets = self.queues.stats.flush_targets();
         let (ack, wait) = mpsc::sync_channel(1);
         if self
             .control
-            .send(LineControl::Flush { target, ack })
+            .send(LineControl::Flush { targets, ack })
             .is_ok()
         {
             self.queues.wake();
@@ -887,16 +932,15 @@ fn run_writer(
         priority,
         wake,
     } = receivers;
-    let mut written = 0u64;
     let mut stop_ack: Option<mpsc::SyncSender<()>> = None;
-    let mut flush_requests: Vec<(u64, mpsc::SyncSender<()>)> = Vec::new();
+    let mut flush_requests: Vec<(FlushTargets, mpsc::SyncSender<()>)> = Vec::new();
     let mut last_flush = Instant::now();
     let mut dirty = false;
     let mut write_error_reported = false;
     loop {
         while let Ok(control) = control_rx.try_recv() {
             match control {
-                LineControl::Flush { target, ack } => flush_requests.push((target, ack)),
+                LineControl::Flush { targets, ack } => flush_requests.push((targets, ack)),
                 LineControl::Stop { ack } => stop_ack = Some(ack),
             }
         }
@@ -904,15 +948,17 @@ fn run_writer(
         let mut records: Vec<String> = Vec::new();
         let mut batch_bytes = 0usize;
         let mut lines = 0usize;
+        let mut normal_lines = 0u64;
+        let mut priority_lines = 0u64;
         let mut urgent = false;
         while lines < WRITER_BATCH_LINES && batch_bytes < WRITER_BATCH_BYTES {
-            let line = match priority.try_recv() {
+            let (line, is_priority) = match priority.try_recv() {
                 Ok(line) => {
                     urgent = true;
-                    line
+                    (line, true)
                 }
                 Err(mpsc::TryRecvError::Empty) => match normal.try_recv() {
-                    Ok(line) => line,
+                    Ok(line) => (line, false),
                     Err(_) => break,
                 },
                 Err(mpsc::TryRecvError::Disconnected) => break,
@@ -920,6 +966,11 @@ fn run_writer(
             batch_bytes += line.len();
             records.push(line);
             lines += 1;
+            if is_priority {
+                priority_lines += 1;
+            } else {
+                normal_lines += 1;
+            }
         }
 
         let mut notices = 0usize;
@@ -979,8 +1030,18 @@ fn run_writer(
                     tail.write_line(line.as_bytes());
                 }
             }
-            written = written.saturating_add(lines as u64);
-            queues.stats.written.store(written, Ordering::Relaxed);
+            queues
+                .stats
+                .normal_written
+                .fetch_add(normal_lines, Ordering::Relaxed);
+            queues
+                .stats
+                .priority_written
+                .fetch_add(priority_lines, Ordering::Relaxed);
+            queues
+                .stats
+                .written
+                .fetch_add(lines as u64, Ordering::Relaxed);
             queues
                 .stats
                 .written_bytes
@@ -995,17 +1056,17 @@ fn run_writer(
         if !flush_requests.is_empty() {
             let ready: Vec<bool> = flush_requests
                 .iter()
-                .map(|(target, _)| written >= *target)
+                .map(|(targets, _)| queues.stats.flush_ready(*targets))
                 .collect();
             if ready.iter().any(|ready| *ready) {
                 flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty, queues);
             }
             let mut remaining = Vec::with_capacity(flush_requests.len());
-            for ((target, ack), is_ready) in flush_requests.into_iter().zip(ready) {
+            for ((targets, ack), is_ready) in flush_requests.into_iter().zip(ready) {
                 if is_ready {
                     let _ = ack.send(());
                 } else {
-                    remaining.push((target, ack));
+                    remaining.push((targets, ack));
                 }
             }
             flush_requests = remaining;
@@ -1323,11 +1384,20 @@ pub struct LogIntegrity {
     pub lost_write_lines: u64,
     /// The emergency log stopped accepting records at its 1 MiB cap.
     pub emergency_capped: bool,
+    /// The emergency log could not be written at all.
+    pub emergency_failed: bool,
+    /// The log-writer thread panicked; queued and later records are missing.
+    pub writer_panicked: bool,
 }
 
 impl LogIntegrity {
     pub fn incomplete(self) -> bool {
-        self.dropped > 0 || self.error_overflow || self.write_failures > 0 || self.emergency_capped
+        self.dropped > 0
+            || self.error_overflow
+            || self.write_failures > 0
+            || self.emergency_capped
+            || self.emergency_failed
+            || self.writer_panicked
     }
 }
 
@@ -1338,6 +1408,8 @@ fn integrity_of(stats: &QueueStats) -> LogIntegrity {
         write_failures: stats.write_failures.load(Ordering::Relaxed),
         lost_write_lines: stats.lost_write_lines.load(Ordering::Relaxed),
         emergency_capped: stats.emergency_capped.load(Ordering::Relaxed),
+        emergency_failed: stats.emergency_failed.load(Ordering::Relaxed),
+        writer_panicked: stats.writer_panicked.load(Ordering::Relaxed),
     }
 }
 
@@ -1776,10 +1848,10 @@ mod tests {
     use crate::util::time::Instant;
 
     use super::{
-        CAPTURE_LOG_KEEP_SECS, EMERGENCY_LOG_MAX_BYTES, Filter, KEPT_LOG_RUNS, LogOnce, LogQueues,
-        LogRing, QueueStats, RateLimited, RollingFile, append_emergency, archive_live_log,
-        capture_stream_name, claim_exception_dump, format_log_line, helper_stream_name,
-        integrity_of, is_capture_stream, is_helper_stream, prune_old_logs,
+        CAPTURE_LOG_KEEP_SECS, EMERGENCY_LOG_MAX_BYTES, Filter, FlushTargets, KEPT_LOG_RUNS,
+        LogOnce, LogQueues, LogRing, QueueStats, RateLimited, RollingFile, append_emergency,
+        archive_live_log, capture_stream_name, claim_exception_dump, format_log_line,
+        helper_stream_name, integrity_of, is_capture_stream, is_helper_stream, prune_old_logs,
         prune_stale_capture_logs, utc_timestamp, utc_timestamp_millis,
     };
 
@@ -2372,12 +2444,28 @@ mod tests {
         queues.enqueue(Level::Trace, "trace 3 dropped\n".to_owned());
         assert_eq!(queues.stats.dropped.load(Ordering::Relaxed), 1);
         assert_eq!(queues.stats.total_dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(queues.stats.normal_enqueued.load(Ordering::Relaxed), 3);
+        assert_eq!(queues.stats.normal_written.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            queues.stats.enqueued.load(Ordering::Relaxed)
+                - queues.stats.written.load(Ordering::Relaxed),
+            2,
+            "dropped records do not count as queue backlog"
+        );
         assert_eq!(receivers.normal.try_recv().unwrap(), "info 1\n");
         assert_eq!(receivers.normal.try_recv().unwrap(), "debug 2\n");
         assert!(receivers.normal.try_recv().is_err());
 
         queues.enqueue(Level::Error, "error 1\n".to_owned());
         queues.enqueue(Level::Error, "error 2 emergency\n".to_owned());
+        assert_eq!(queues.stats.priority_enqueued.load(Ordering::Relaxed), 2);
+        assert_eq!(queues.stats.priority_written.load(Ordering::Relaxed), 1);
+        let backlog = queues.stats.enqueued.load(Ordering::Relaxed)
+            - queues.stats.written.load(Ordering::Relaxed);
+        assert_eq!(
+            backlog, 3,
+            "all queued records, including the priority error, count as backlog"
+        );
         assert_eq!(receivers.priority.try_recv().unwrap(), "error 1\n");
         assert!(receivers.priority.try_recv().is_err());
         assert!(queues.stats.error_overflow.load(Ordering::Acquire));
@@ -2427,6 +2515,41 @@ mod tests {
         let integrity = integrity_of(&capped);
         assert!(integrity.incomplete());
         assert!(integrity.emergency_capped);
+
+        let emergency_failed = QueueStats::default();
+        emergency_failed
+            .emergency_failed
+            .store(true, Ordering::Relaxed);
+        let integrity = integrity_of(&emergency_failed);
+        assert!(integrity.incomplete());
+        assert!(integrity.emergency_failed);
+
+        let panicked = QueueStats::default();
+        panicked.writer_panicked.store(true, Ordering::Relaxed);
+        let integrity = integrity_of(&panicked);
+        assert!(integrity.incomplete());
+        assert!(integrity.writer_panicked);
+    }
+
+    #[test]
+    fn a_flush_needs_both_queues_written_not_just_their_total() {
+        let stats = QueueStats::default();
+        stats.normal_enqueued.store(1, Ordering::Relaxed);
+        let targets = stats.flush_targets();
+        assert_eq!(
+            targets,
+            FlushTargets {
+                normal: 1,
+                priority: 0
+            }
+        );
+        // Priority records enqueued after the flush snapshot cannot satisfy
+        // its earlier normal record, even when their count exceeds the total.
+        stats.priority_enqueued.store(10, Ordering::Relaxed);
+        stats.priority_written.store(10, Ordering::Relaxed);
+        assert!(!stats.flush_ready(targets));
+        stats.normal_written.store(1, Ordering::Relaxed);
+        assert!(stats.flush_ready(targets));
     }
 
     #[test]
@@ -2484,6 +2607,9 @@ mod tests {
         let contents = std::fs::read_to_string(&emergency).unwrap();
         assert!(contents.contains("log writer panicked"));
         assert!(contents.contains("after panic"));
+        let integrity = integrity_of(&writer.queues.stats);
+        assert!(integrity.writer_panicked);
+        assert!(integrity.incomplete());
         // Ordinary records are counted as dropped once the writer is gone.
         writer.send(Level::Info, "dropped after panic\n".to_owned());
         writer.flush();

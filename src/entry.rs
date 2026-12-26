@@ -41,6 +41,15 @@ pub fn init_logging() -> Option<PathBuf> {
 /// removed `--settings-dir` and `--diagnostic` before calling it, so the
 /// interactive check below sees the same launch arguments as the game.
 pub fn init_logging_with_args(args: &[OsString]) -> Option<PathBuf> {
+    // The panic hook below is installed before the event loop exists, so mark
+    // the launcher thread and enable player-facing dialogs up front: an early
+    // startup panic must not be mistaken for a recoverable worker panic.
+    let interactive = is_interactive_invocation(args);
+    crate::app::system_dialog::mark_main_thread();
+    if interactive {
+        crate::app::system_dialog::enable_fatal_messages();
+        crate::i18n::init(None, None);
+    }
     // Main already resolved `--diagnostic`; this also covers Android and any
     // other entry that reaches logging through the environment.
     crate::util::diagnostics::configure_from_env_or_cli(false);
@@ -57,7 +66,6 @@ pub fn init_logging_with_args(args: &[OsString]) -> Option<PathBuf> {
         })
     });
     let take_instance_lock = name == "ra2" && !is_capture;
-    let interactive = is_interactive_invocation(args);
     let mut panic_hook_installed = false;
     let mut on_session_ready = |path: &Path| {
         crate::util::logging::install_panic_hook(
@@ -372,6 +380,8 @@ fn run_with(
     // A player started this launch and may have no console: a failure that
     // ends it shows a message box. Spawn, replay and capture launches come
     // from other programs and scripts, which must never wait on a click.
+    // Desktop `main` already did this before opening the log; this covers
+    // Android and callers that enter `run_with` directly.
     if matches!(launch_mode, AppLaunchMode::Interactive(_)) {
         crate::app::system_dialog::enable_fatal_messages();
         // Those messages read in the system's language until the settings
