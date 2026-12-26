@@ -2692,19 +2692,6 @@ impl RuleSet {
                         b"phobos-weapon-combat-settings-v1".hash(&mut hasher);
                         ambient_damage.hash(&mut hasher);
                     }
-                    let delayed_fire = Self::by_upper_id(
-                        self.weapon_entries()
-                            .filter_map(|(id, weapon)| {
-                                weapon
-                                    .phobos_delayed_fire
-                                    .as_deref()
-                                    .map(|config| (id, config))
-                            }),
-                    );
-                    if !delayed_fire.is_empty() {
-                        b"phobos-weapon-delayed-fire-v1".hash(&mut hasher);
-                        delayed_fire.hash(&mut hasher);
-                    }
                 }
                 // FireOnce.ResetSequence changes whether a FireOnce infantry
                 // shot resets its firing sequence (Do_Action). Only a
@@ -3957,7 +3944,6 @@ impl RuleSet {
         let mut phobos_anim_fire = Vec::new();
         let mut phobos_anim_elements = Vec::new();
         let mut phobos_crater_destroy = Vec::new();
-        let mut phobos_delayed_fire_anim = Vec::new();
         let mut kratos_anim_damage_types = Vec::new();
         for name in types {
             name.hash(hasher);
@@ -4054,9 +4040,6 @@ impl RuleSet {
                 if let Some(destroy) = config.phobos_crater_destroy_tiberium {
                     phobos_crater_destroy.push((name.clone(), destroy));
                 }
-                if config.phobos_delayed_fire_remove_on_no_delay {
-                    phobos_delayed_fire_anim.push(name.clone());
-                }
             }
         }
         if !phobos_anim_owners.is_empty() {
@@ -4074,10 +4057,6 @@ impl RuleSet {
         if !phobos_anim_elements.is_empty() {
             b"phobos-anim-elements-v1".hash(hasher);
             phobos_anim_elements.hash(hasher);
-        }
-        if self.phobos() && !phobos_delayed_fire_anim.is_empty() {
-            b"phobos-anim-delayed-fire-v1".hash(hasher);
-            phobos_delayed_fire_anim.hash(hasher);
         }
         if self.phobos()
             && (!self.general.anim_crater_destroy_tiberium || !phobos_crater_destroy.is_empty())
