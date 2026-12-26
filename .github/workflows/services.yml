@@ -1,14 +1,16 @@
 name: Online services
 
-# Pull requests that touch the relay, its protocol or the browser gateway run
-# those packages' own tests, which take a minute or two. The engine's library
-# tests stay in the manual platform workflows; relay changes also get
-# relay-compat.yml. The lobby Worker and its tests live in a private repository.
+# Run the relay, dedicated launcher and gateway tests. The Windows job
+# exercises the optional launcher's per-profile lock. Relay changes also
+# get relay-compat.yml. The lobby Worker has its own test suite.
 on:
   pull_request:
     paths:
       - 'services/**'
       - 'tools/wasm/gateway/**'
+      - 'tools/dedicated_lockstep/**'
+      - 'tools/spawn/relay_grant.mjs'
+      - 'src/util/single_instance.rs'
       - 'Cargo.lock'
       - '.github/workflows/services.yml'
   workflow_dispatch:
@@ -30,9 +32,27 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test -p vera20k-relay-protocol -p vera20k-relay --lib --no-fail-fast
+      - run: cargo test -p vera20k-relay-protocol -p vera20k-relay --lib --bins --no-fail-fast
       # The netsim runner and the load generator build only with test-support.
       - run: cargo check -p vera20k-relay-protocol --features test-support --examples
+
+  dedicated-lockstep:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      - name: Dedicated match and relay lifecycle
+        run: node --test tools/dedicated_lockstep/match.test.mjs tools/dedicated_lockstep/host.test.mjs
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - name: Windows launch profile isolation
+        run: cargo test --locked -p vera20k-util --lib -- util::single_instance::tests
 
   gateway:
     runs-on: ubuntu-24.04

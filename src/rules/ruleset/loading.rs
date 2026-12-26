@@ -289,8 +289,10 @@ impl RuleSet {
         }
         for (category, name, slots) in processed.weapon_slot_states() {
             if let Some(handle) = rules.object_handle_by_id(category, name) {
+                let select_at_front = slots.select_at_front(&rules);
                 let object = &mut rules.object_list[handle.0 as usize];
                 object.turret_count = slots.turret_count();
+                object.select_at_front = select_at_front;
                 object.weapon_count = slots.weapon_count();
                 object.weapon_list = slots.base();
                 object.elite_weapon_list = slots.elite();
@@ -2428,6 +2430,9 @@ impl RuleSet {
             phobos_super_weapon_metadata: BTreeMap::new(),
             parallel_ai_queues:
                 crate::rules::phobos_parallel_ai_queues::ParallelAiQueueRules::from_ini(ini),
+            dropship_loadout: crate::rules::phobos_dropship_loadout::DropshipLoadoutRules::from_ini(
+                ini,
+            ),
             ares_prerequisite_alternates: HashSet::new(),
             terrain_rules,
             tiberium_types,
@@ -2498,6 +2503,7 @@ impl RuleSet {
             source_ini_hash: processed.content_hash(),
         };
         rules.rebuild_animation_sequences();
+        rules.bind_dropship_sides();
         Ok(rules)
     }
 }
@@ -2716,6 +2722,21 @@ impl RuleSet {
         self.side_indices = projection.side_indices;
         self.country_sides = projection.country_sides;
         self.project_house_masks();
+        self.bind_dropship_sides();
+    }
+
+    /// The loadout's side sections follow [`Self::country_side_index`], as
+    /// the sidebar does.
+    fn bind_dropship_sides(&mut self) {
+        let sides: Vec<(String, String)> = self
+            .country_ids
+            .iter()
+            .filter_map(|country| {
+                let side = self.country_side_index(country)?;
+                Some((country.clone(), self.side_name(side)?.to_owned()))
+            })
+            .collect();
+        self.dropship_loadout.bind_country_sides(sides);
     }
 }
 
@@ -3004,6 +3025,174 @@ mod tests {
         );
     }
 
+    #[test]
+    fn ra2_reads_moved_audiovisual_lists_under_stock_and_ares_readers() {
+        struct Ra2OverrideGuard;
+        impl Drop for Ra2OverrideGuard {
+            fn drop(&mut self) {
+                crate::util::ra2_launch::clear_override();
+            }
+        }
+
+        let base = IniFile::from_str(
+            "[Animations]\n\
+             0=WCCLOUD1\n1=WCCLOUD2\n2=WCLBOLT1\n3=WCLBOLT3\n4=EXPLOLB\n5=TWLT026\n6=CUSTOMCLOUD\n\
+             [Warheads]\n0=IonWH\n\
+             [General]\nLightningWarhead=IonWH\n\
+             [AudioVisual]\n\
+             WeatherConClouds=WCCLOUD1,WCCLOUD2\n\
+             WeatherConBolts=WCLBOLT1,WCLBOLT3\n\
+             WeatherConBoltExplosion=EXPLOLB\n\
+             BridgeExplosions=TWLT026\n",
+        );
+        let override_layer = IniFile::from_str(
+            "[AudioVisual]\n\
+             ShakeScreen=400\n\
+             [General]\n\
+             WeatherConClouds=CUSTOMCLOUD\n",
+        );
+        let av_only_override = IniFile::from_str(
+            "[AudioVisual]\n\
+             WeatherConClouds=CUSTOMCLOUD\n\
+             WeatherConBolts=\n",
+        );
+
+        let _guard = Ra2OverrideGuard;
+        for ares_way in [false, true] {
+            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+
+            crate::util::ra2_launch::set_override(true);
+            let rules = RuleSet::from_ini(&base).expect("RA2 rules read");
+            assert_eq!(
+                rules.general.weather_con_clouds,
+                ["WCCLOUD1", "WCCLOUD2"],
+                "ares_way={ares_way}"
+            );
+            assert_eq!(
+                rules.general.weather_con_bolts,
+                ["WCLBOLT1", "WCLBOLT3"],
+                "ares_way={ares_way}"
+            );
+            assert_eq!(
+                rules.general.weather_con_bolt_explosion, "EXPLOLB",
+                "ares_way={ares_way}"
+            );
+            assert_eq!(
+                rules.bridge_rules.explosions,
+                ["TWLT026"],
+                "ares_way={ares_way}"
+            );
+
+            // A later pass with an unrelated [AudioVisual] section still falls
+            // back to [General] for a moved key absent from [AudioVisual].
+            let mut layers = RulesLayerStack::new(base.clone());
+            layers.push(
+                crate::rules::native_processing::RulesLayerKind::Scenario,
+                override_layer.clone(),
+            );
+            let overridden = RuleSet::from_rules_layers(&layers).expect("RA2 override reads");
+            assert_eq!(
+                overridden.general.weather_con_clouds,
+                ["CUSTOMCLOUD"],
+                "ares_way={ares_way}"
+            );
+
+            // A later pass with only [AudioVisual] (no [General]) still reads
+            // moved lists and retains the prior list on an empty Key= value.
+            let mut av_only_layers = RulesLayerStack::new(base.clone());
+            av_only_layers.push(
+                crate::rules::native_processing::RulesLayerKind::Scenario,
+                av_only_override.clone(),
+            );
+            let av_only = RuleSet::from_rules_layers(&av_only_layers).expect("RA2 AV-only reads");
+            assert_eq!(
+                av_only.general.weather_con_clouds,
+                ["CUSTOMCLOUD"],
+                "ares_way={ares_way}"
+            );
+            assert_eq!(
+                av_only.general.weather_con_bolts,
+                ["WCLBOLT1", "WCLBOLT3"],
+                "ares_way={ares_way}"
+            );
+
+            // YR mode never reads these moved keys from [AudioVisual].
+            crate::util::ra2_launch::set_override(false);
+            let yr_rules = RuleSet::from_ini(&base).expect("YR rules read");
+            assert!(
+                yr_rules.general.weather_con_clouds.is_empty(),
+                "ares_way={ares_way}"
+            );
+            assert!(
+                yr_rules.general.weather_con_bolts.is_empty(),
+                "ares_way={ares_way}"
+            );
+            assert!(
+                yr_rules.general.weather_con_bolt_explosion.is_empty(),
+                "ares_way={ares_way}"
+            );
+            assert!(
+                yr_rules.bridge_rules.explosions.is_empty(),
+                "ares_way={ares_way}"
+            );
+        }
+    }
+
+    #[test]
+    fn ra2_retail_rules_populate_lightning_storm_lists_under_stock_and_ares_readers() {
+        let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("rules.ini")
+        else {
+            return;
+        };
+        struct Ra2OverrideGuard;
+        impl Drop for Ra2OverrideGuard {
+            fn drop(&mut self) {
+                crate::util::ra2_launch::clear_override();
+            }
+        }
+        let ini = IniFile::from_bytes(&bytes).expect("RA2 rules.ini parses");
+        let _guard = Ra2OverrideGuard;
+        crate::util::ra2_launch::set_override(true);
+        for ares_way in [false, true] {
+            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+            let rules = RuleSet::from_ini(&ini).expect("RA2 retail rules read");
+            assert_eq!(
+                rules.general.weather_con_clouds,
+                ["WCCLOUD1", "WCCLOUD2", "WCCLOUD3"],
+                "ares_way={ares_way}"
+            );
+            // Retail RA2 [Animations] registers WCLBOLT1 and WCLBOLT3 (not
+            // WCLBOLT2), so Ares's Find-only reader keeps those two while the
+            // stock FindOrAllocate reader keeps all three.
+            let expected_bolts: &[&str] = if ares_way {
+                &["WCLBOLT1", "WCLBOLT3"]
+            } else {
+                &["WCLBOLT1", "WCLBOLT2", "WCLBOLT3"]
+            };
+            assert_eq!(
+                rules.general.weather_con_bolts, expected_bolts,
+                "ares_way={ares_way}"
+            );
+            assert_eq!(
+                rules.general.weather_con_bolt_explosion, "EXPLOLB",
+                "ares_way={ares_way}"
+            );
+            assert_eq!(
+                rules.general.lightning_warhead, "IonWH",
+                "ares_way={ares_way}"
+            );
+            assert!(
+                !rules.general.metallic_debris.is_empty(),
+                "ares_way={ares_way}"
+            );
+            assert_eq!(
+                rules.bridge_rules.explosions,
+                ["TWLT026", "TWLT036", "TWLT050", "TWLT070"],
+                "ares_way={ares_way}"
+            );
+        }
+    }
+
     /// A projectile allocates its `AirburstWeapon=` while the weapon sweep
     /// has already passed. The child weapon still reads its own fields
     /// (`Projectile=`, `Damage=`), as a Phobos airburst/splits child does.
@@ -3098,5 +3287,88 @@ mod tests {
             assert_eq!(first_handle.0 as usize, index, "{name} in weapon order");
         }
         assert_eq!(first.projectile_types.len(), COUNT);
+    }
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod deezire_compat {
+    use super::*;
+
+    #[test]
+    fn deezire_compat_free_unit_prefers_registered_infantry_family() {
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n0=MECHANIC\n[VehicleTypes]\n0=HARV\n[BuildingTypes]\n0=NADEPT\n\
+             [MECHANIC]\nStrength=100\n[HARV]\nStrength=500\n\
+             [NADEPT]\nStrength=1000\nFreeUnit=MECHANIC\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
+
+        assert_eq!(rules.type_array_ids(ObjectCategory::Infantry), &["MECHANIC"]);
+        assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["HARV"]);
+        assert_eq!(
+            rules.type_array_index(ObjectCategory::Infantry, "MECHANIC"),
+            Some(0)
+        );
+        assert_eq!(
+            rules.type_array_index(ObjectCategory::Vehicle, "MECHANIC"),
+            None,
+            "FreeUnit must not invent a duplicate VehicleTypes entry"
+        );
+        assert!(rules.object_in_category(ObjectCategory::Infantry, "MECHANIC").is_some());
+        assert!(rules.object_in_category(ObjectCategory::Vehicle, "MECHANIC").is_none());
+        let depot = rules.object_in_category(ObjectCategory::Building, "NADEPT").expect("NADEPT reads");
+        assert_eq!(depot.free_unit.as_deref(), Some("MECHANIC"));
+        assert_eq!(rules.building_free_unit("NADEPT"), Some("MECHANIC"));
+    }
+
+    #[test]
+    fn deezire_compat_free_unit_keeps_vehicle_resolution_for_vehicle_names() {
+        let ini = IniFile::from_str(
+            "[VehicleTypes]\n0=HARV\n[BuildingTypes]\n0=NAREFN\n\
+             [HARV]\nStrength=500\n[NAREFN]\nStrength=1000\nFreeUnit=HARV\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
+        let refinery = rules.object_in_category(ObjectCategory::Building, "NAREFN").expect("NAREFN reads");
+        assert_eq!(refinery.free_unit.as_deref(), Some("HARV"));
+        assert_eq!(rules.building_free_unit("NAREFN"), Some("HARV"));
+        assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["HARV"]);
+    }
+
+    #[test]
+    fn deezire_compat_small_visceroid_without_section_loads_gracefully() {
+        let ini = IniFile::from_str(
+            "[General]\nSmallVisceroid=VISC_SML\n[VehicleTypes]\n0=HARV\n[HARV]\nStrength=500\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read despite the missing section");
+        let vehicles = rules.type_array_ids(ObjectCategory::Vehicle);
+        assert!(vehicles.iter().any(|id| id == "VISC_SML"), "implicit allocation is retained: {vehicles:?}");
+        assert_eq!(rules.type_array_index(ObjectCategory::Vehicle, "VISC_SML"), Some(1));
+        assert!(
+            rules.object_in_category(ObjectCategory::Vehicle, "VISC_SML").is_some(),
+            "the implicit allocation still projects a readable object body"
+        );
+    }
+
+    #[test]
+    fn deezire_compat_registered_building_and_vehicle_types_survive_arrays() {
+        let ini = IniFile::from_str(
+            "[BuildingTypes]\n0=TESTYARD\n1=TESTDEPOT\n[VehicleTypes]\n0=TESTHARV\n1=TESTTANK\n\
+             [TESTYARD]\nStrength=1000\n[TESTDEPOT]\nStrength=800\n\
+             [TESTHARV]\nStrength=500\n[TESTTANK]\nStrength=400\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
+        assert_eq!(rules.type_array_ids(ObjectCategory::Building), &["TESTYARD", "TESTDEPOT"]);
+        assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["TESTHARV", "TESTTANK"]);
+        for (category, id) in [
+            (ObjectCategory::Building, "TESTYARD"),
+            (ObjectCategory::Building, "TESTDEPOT"),
+            (ObjectCategory::Vehicle, "TESTHARV"),
+            (ObjectCategory::Vehicle, "TESTTANK"),
+        ] {
+            assert!(rules.object_in_category(category, id).is_some(), "{id} object body");
+            assert!(rules.type_array_index(category, id).is_some(), "{id} array index");
+            assert!(rules.object(id).is_some(), "{id} build lookup");
+        }
+        assert_eq!(rules.object_count(), 4, "no registered entry dropped or duplicated");
     }
 }

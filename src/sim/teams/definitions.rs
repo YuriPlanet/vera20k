@@ -557,7 +557,6 @@ impl TeamDefinitions {
     }
 
     /// Every TeamType, in name order.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn team_types(
         &self,
     ) -> impl DoubleEndedIterator<Item = &TeamTypeDefinition> + ExactSizeIterator {

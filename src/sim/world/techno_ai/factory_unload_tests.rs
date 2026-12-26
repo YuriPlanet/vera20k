@@ -21,6 +21,7 @@ use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::DriveLocomotionRuntime;
 use crate::sim::movement::{factory_exit_track_coordinate, ground_pose};
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;

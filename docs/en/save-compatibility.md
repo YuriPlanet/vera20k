@@ -37,14 +37,25 @@ since adjacent releases can share both the layout ID and description.
 A change to the rules digest needs no conversion step: converted saves
 carry `CONVERTED_RULES_HASH` and skip the comparison.
 
+Every save layout has one `Writer` entry in `HISTORY` in
+[the save history](../../src/sim/snapshot/migration/history.rs). It names
+the layout it was built on, what it added, and what an added field reads as
+in an older save when that is not zero. What each older save lacks follows
+from the table. When the saved layout changes without an entry, a test fails
+and prints the entry to add at the end. Leave the older entries as they are:
+they describe files that players already have.
+
 Keep the published writers' inputs in the
 [release fixtures](../../tools/save_compatibility/fixtures/README.md). Add a
 frozen file from the new writer whenever the envelope or layout changes.
-Record the release or pre-release revision, build configuration and
-reproduction command. Register that file and its wire identity in
-[the matrix](../../src/sim/snapshot/release_save_tests.rs). Keep the older rows
-and verify each against the new build. Give each release its own row even
-when its writer shares a layout with a previous release.
+For the layout this build writes, one command in that README converts the
+newest frozen save into it, names the file for the layout and records its
+checksum; the tests find it by its layout, so it needs nothing else. For a
+released writer's file, record the release or pre-release revision, build
+configuration and reproduction command. Register that file and its wire
+identity in [the matrix](../../src/sim/snapshot/release_save_tests.rs). Keep
+the older rows and verify each against the new build. Give each release its
+own row even when its writer shares a layout with a previous release.
 
 For a change to a field's meaning, add a save containing that state and check
 what it does after load. For a change inside an optional or repeated value,

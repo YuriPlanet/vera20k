@@ -1066,3 +1066,147 @@ fn a_module_driven_houses_ares_pilot_guards() {
         );
     }
 }
+
+/// Every crewed vehicle without passengers leaves a crewman.
+fn certain_crew_rules() -> RuleSet {
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&RULES.replace("CrewEscape=50%", "CrewEscape=100%")),
+        &IniFile::from_str(ART),
+    )
+    .expect("certain crew escape rules")
+}
+
+/// A selected `kind` of `owner` dies through the damage receiver on the arena
+/// in `mode`, with `local` as the local player's House and Americans holding
+/// `PlayerControl=yes`; `before_kill` runs just before the kill. Returns the
+/// world and the one escapee on the map: the APC's passenger or the AMCV's
+/// crewman.
+fn kill_selected_unit(
+    rules: &RuleSet,
+    mode: crate::sim::scenario_session::ScenarioGameMode,
+    local: Option<&str>,
+    owner: &str,
+    kind: &str,
+    before_kill: impl FnOnce(&mut Simulation),
+) -> (Simulation, u64) {
+    use crate::sim::passenger::{BoardingArm, board_passenger};
+
+    let context = format!("{mode:?}, local {local:?}: the {kind} of {owner}");
+    let mut sim = sim_on_arena(9, rules);
+    sim.session.set_game_mode(mode);
+    let local = local.map(|name| sim.interner.intern(name));
+    sim.session.set_current_house_for_test(local);
+    let player_control = sim.interner.intern("Americans");
+    sim.houses
+        .get_mut(&player_control)
+        .unwrap()
+        .set_player_control_for_test(true);
+    let unit = spawn(&mut sim, rules, kind, owner, 10, 10);
+    let rider = (kind == "APC").then(|| {
+        let rider = spawn(&mut sim, rules, "E1", owner, 13, 10);
+        assert!(board_passenger(
+            &mut sim,
+            rules,
+            rider,
+            unit,
+            BoardingArm::InfantryTransport,
+            None,
+            &mut FrameEffects::default()
+        ));
+        rider
+    });
+    sim.substrate.entities.set_selected_for_test(unit, true);
+    before_kill(&mut sim);
+    let before = sim.substrate.entities.keys_sorted();
+    kill(&mut sim, rules, unit, ORDINARY);
+    let escapees = rider.map_or_else(|| new_ids(&sim, &before), |rider| vec![rider]);
+    assert_eq!(escapees.len(), 1, "{context}: one escapee");
+    let escapee = escapees[0];
+    assert!(
+        sim.entities().is_object_alive(escapee) && !sim.entities().in_limbo(escapee),
+        "{context}: the escapee is on the map"
+    );
+    (sim, escapee)
+}
+
+/// `UnitClass::ReceiveDamage` remembers a selected unit on entry when its
+/// owner passes `HouseClass::IsHumanPlayer @ 0x0050B6F0`
+/// (`0x00737C98..0x00737CB6`), then selects each passenger that steps out
+/// (`0x00738174..0x00738180`) and its crewman (`0x00738352..0x0073835E`). In
+/// a campaign IsHumanPlayer reads only the House's IsHuman and
+/// `PlayerControl=yes` flags, with or without a local House; in skirmish and
+/// network games only the local player's own House passes.
+#[test]
+fn campaign_player_control_unit_hands_its_selection_to_escapees_and_crew() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let rules = certain_crew_rules();
+    for mode in [
+        ScenarioGameMode::Campaign,
+        ScenarioGameMode::Skirmish,
+        ScenarioGameMode::Wol,
+    ] {
+        for local in [Some("AlliedHuman"), None] {
+            // The local player's own House (IsHuman); a PlayerControl House;
+            // another IsHuman House, which IsControlledByHuman (`0x0050B730`)
+            // would admit in every mode; and a plain computer House.
+            for (owner, flagged) in [
+                ("AlliedHuman", true),
+                ("Americans", true),
+                ("SovietHuman", true),
+                ("Russians", false),
+            ] {
+                let expected = if mode == ScenarioGameMode::Campaign {
+                    flagged
+                } else {
+                    local == Some(owner)
+                };
+                for kind in ["APC", "AMCV"] {
+                    let (sim, escapee) =
+                        kill_selected_unit(&rules, mode, local, owner, kind, |_| {});
+                    assert_eq!(
+                        sim.entities().is_selected(escapee),
+                        expected,
+                        "{mode:?}, local {local:?}: the {kind} of {owner}: the escapee's selection"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The escapee's Select is `ObjectClass::Select @ 0x005F4520`, which runs
+/// Unselect_All first unless both the selection's first object and the new
+/// one are the human player's (`0x005F45AF..0x005F45F8`,
+/// `select_unselects_all`). In a campaign a PlayerControl House's escapee
+/// therefore joins the player's own selection.
+#[test]
+fn campaign_player_control_escapee_joins_the_players_selection() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let rules = certain_crew_rules();
+    for kind in ["APC", "AMCV"] {
+        let mut own = None;
+        let (sim, escapee) = kill_selected_unit(
+            &rules,
+            ScenarioGameMode::Campaign,
+            Some("AlliedHuman"),
+            "Americans",
+            kind,
+            |sim| {
+                let id = spawn(sim, &rules, "E1", "AlliedHuman", 20, 10);
+                sim.substrate.entities.set_selected_for_test(id, true);
+                own = Some(id);
+            },
+        );
+        let own = own.expect("the player's own unit");
+        assert!(
+            sim.entities().is_selected(own),
+            "{kind}: the player's own unit stays selected"
+        );
+        assert!(
+            sim.entities().is_selected(escapee),
+            "{kind}: the escapee joins the selection"
+        );
+    }
+}

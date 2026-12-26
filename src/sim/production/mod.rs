@@ -34,7 +34,6 @@ mod production_placement;
 mod production_queue;
 mod production_refinery;
 mod production_repair;
-pub(crate) use production_repair::{AiSellRepair, RepairByte};
 mod production_sell;
 pub(crate) mod production_spawn;
 mod production_tech;
@@ -83,7 +82,8 @@ pub(crate) use self::production_placement::cycle_active_producer_for_owner_categ
 pub use self::production_placement::place_production_with_overlays;
 pub use self::production_placement::{
     BuildAreaProviders, build_area_foundation_cells, build_area_origin_cells_from_providers,
-    build_area_reach_cells, is_within_build_area, placement_preview_for_owner_with_overlays,
+    build_area_reach_cells, is_within_build_area, placement_preview_for_cheat_with_overlays,
+    placement_preview_for_owner_with_overlays,
 };
 pub(crate) use self::production_placement::entity_provides_build_area_for_owner;
 #[cfg(any(test, feature = "test-support"))]
@@ -145,7 +145,7 @@ pub(crate) use self::can_build::{RequirementStatus, requirements_met};
 pub use self::can_build::{buildable_by_player, owns_prerequisites, prerequisite_on_map};
 pub(crate) use self::can_build::{initialize_factory_primary, toggle_factory_primary};
 pub(crate) use self::factory_ai::{
-    AiPlacementTimer, detach_all as detach_building_factory, factory_ai, npatch_ai_limit_reached,
+    detach_all as detach_building_factory, factory_ai, npatch_ai_limit_reached,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use self::factory_lifecycle::complete_held_building_for_test;

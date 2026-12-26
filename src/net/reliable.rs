@@ -378,10 +378,16 @@ impl<D: Copy> SendQueue<D> {
     }
 
     /// Global `0x005402D0`; private failures deliberately keep their entries.
-    pub(super) fn discard_failed(&mut self) -> usize {
+    pub(super) fn discard_failed(&mut self, mut dropped: impl FnMut(D, u32)) -> usize {
         let before = self.entries.len();
-        self.entries
-            .retain(|entry| !entry.failed || entry.completed);
+        self.entries.retain(|entry| {
+            if entry.failed && !entry.completed {
+                dropped(entry.destination, sequence(&entry.frame));
+                false
+            } else {
+                true
+            }
+        });
         before - self.entries.len()
     }
 

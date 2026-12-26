@@ -66,10 +66,6 @@ pub struct RulesSettings {
     /// without it has the parts it had before the switch was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub building_production_queue: bool,
-    /// The Original AI switch (docs/en/vera-ai.md). Left out while off, so a
-    /// game without it has the parts it had before the switch was named here.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub original_ai: bool,
     /// The Fix Original Gameplay Bugs switch
     /// (docs/en/original-bug-fixes.md). Left out while off, so a game
     /// without it has the parts it had before the switch was named here.
@@ -151,7 +147,7 @@ pub type AgreedIni =
 /// rules digest covers: the launch settings (Ares, Kratos, NPatch, Phobos, RA2
 /// Mode)
 /// and the player's own rule switches that match plays (`spawn_launch::start_spawn`,
-/// which leaves the Building Production Queue and Original AI off). A new
+/// which leaves the Building Production Queue off). A new
 /// VERA.INI setting that changes the digest is named here in the same change.
 pub fn agreed_ini(
     ares: crate::util::ares_launch::AresSetting,
@@ -301,7 +297,6 @@ impl RulesParts {
                 terrain_deformation: false,
                 superweapon_limit: 0,
                 building_production_queue: false,
-                original_ai: false,
                 fix_original_bugs: false,
                 unit_rebalance: false,
                 retail_pathfinding: false,
@@ -438,7 +433,6 @@ mod tests {
     fn every_personal_rules_switch_is_a_setting() {
         let mut all = settings();
         all.building_production_queue = true;
-        all.original_ai = true;
         all.fix_original_bugs = true;
         all.unit_rebalance = true;
         all.retail_pathfinding = true;

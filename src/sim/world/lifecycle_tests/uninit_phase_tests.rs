@@ -357,7 +357,7 @@ fn non_unit_uninit_branches_clear_their_own_state_before_drain() {
         .expect("HasSpotlight building owns its light");
 
     let mut grid = crate::sim::smudge_grid::SmudgeGrid::new(4, 4);
-    grid.insert_object_for_test(70, 0);
+    grid.insert_object_for_test(70, 0, crate::sim::smudge_grid::SimCoord { x: 0, y: 0, z: 0 });
     sim.map.smudge_grid = Some(grid);
 
     sim.uninit(50);

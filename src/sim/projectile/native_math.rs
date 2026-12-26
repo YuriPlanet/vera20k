@@ -112,7 +112,7 @@ pub(super) fn turn_xy(mut v: Velocity, heading: u16, trig: &TrigTable) -> Veloci
     v
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

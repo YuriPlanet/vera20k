@@ -3389,9 +3389,11 @@ pub(crate) fn answer_batched_approaches(
                         | MissionType::Rescue
                 )
             );
-        let reach_block_due =
-            entity.navigation.nav_com().is_none() && teams.team_of(id).is_none();
         let queued_attack = actor_mission.queued().known() == Some(MissionType::Attack);
+        let reach_block_due = !handler_due
+            && !queued_attack
+            && entity.navigation.nav_com().is_none()
+            && teams.team_of(id).is_none();
         if !handler_due && !reach_block_due && !queued_attack {
             continue;
         }

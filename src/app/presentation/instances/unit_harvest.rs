@@ -4,6 +4,7 @@ use super::{
     pack_z_gradient,
 };
 use crate::render::native_z::SHP_DRAW_Z_ADJUST_PX;
+use crate::render::palette_light::PaletteLight;
 use crate::render::sprite_atlas::{
     HARVEST_OVERLAY_IMAGE, ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey,
 };
@@ -181,7 +182,7 @@ pub(super) fn emit_harvest_overlay(
     arm: (f32, f32),
     z: u8,
     tint: [f32; 3],
-    brightness: i32,
+    light: PaletteLight,
     depth_xyz: [i32; 3],
 ) -> Option<(usize, SpriteInstance)> {
     let sprite_atlas = scene.presentation.atlases().sprite_atlas()?;
@@ -205,7 +206,7 @@ pub(super) fn emit_harvest_overlay(
     );
     Some((
         page,
-        harvest_overlay_instance(entry, arm, depth, tint, brightness, unit_z_adjust),
+        harvest_overlay_instance(entry, arm, depth, tint, light, unit_z_adjust),
     ))
 }
 
@@ -217,7 +218,7 @@ fn harvest_overlay_instance(
     (draw_x, draw_y): (f32, f32),
     depth: f32,
     tint: [f32; 3],
-    brightness: i32,
+    light: PaletteLight,
     unit_z_adjust: i32,
 ) -> SpriteInstance {
     SpriteInstance {
@@ -228,7 +229,7 @@ fn harvest_overlay_instance(
         source_palette: entry.source_palette,
         depth,
         tint,
-        palette_light: crate::render::palette_light::PaletteLight::plain(53, brightness),
+        palette_light: light.as_plain_light(53),
         alpha: 1.0,
         draw_state: DrawState::default(),
         ..harvest_overlay_depth(unit_z_adjust)
@@ -355,14 +356,20 @@ mod tests {
             page: 0,
             source_palette: 0,
         };
-        let instance = harvest_overlay_instance(&entry, (100.0, 200.0), 0.5, [1.0; 3], 1000, -15);
+        let draw =
+            |light| harvest_overlay_instance(&entry, (100.0, 200.0), 0.5, [1.0; 3], light, -15);
+        let unit = PaletteLight::color_scheme([800, 850, 950], 1000);
+        let instance = draw(unit);
         assert_eq!(instance.draw_state, DrawState::default());
         assert_eq!(instance.position, [90.0, 192.0]);
         assert_eq!(instance.z_adjust, -17.0);
         assert_eq!(instance.z_gradient, pack_z_gradient(ZGradient::Flat, false));
+        assert_eq!(instance.palette_light, PaletteLight::plain(53, 1000));
+        let mode = crate::render::palette_light::SMOOTH_MODE_LIFT;
+        let lit = draw(unit.with_brightness(500).with_smooth(45, mode));
         assert_eq!(
-            instance.palette_light,
-            crate::render::palette_light::PaletteLight::plain(53, 1000)
+            lit.palette_light,
+            PaletteLight::plain(53, 500).with_smooth(45, mode)
         );
     }
 }

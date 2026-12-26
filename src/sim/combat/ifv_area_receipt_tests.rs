@@ -465,12 +465,14 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
                 "{name}"
             );
         }
-        let (_, result) = commit_area_with_dispatch(
+        let result = commit_area_with_dispatch_into(
             &mut world,
             &mut ReceiverRun::default(),
             &collected.receivers,
+            Some(collected.isolation_armed),
             &rules,
             None,
+            &mut DeathEffects::default(),
             &mut Vec::new(),
         );
         assert_eq!(
@@ -499,7 +501,14 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
     // isolation; 489A2F..489A57 then filters receivers across all cells.
     // Original full-function controls dispatch both records when only the
     // adjacent one is protected, and only the protected primary otherwise.
-    for protected_primary in [false, true] {
+    // The 80-lepton primary is outside AP's damage radius, but still
+    // cancels the projectile before it can hurt the adjacent vehicle.
+    for (protected_primary, distance, blocked) in [
+        (false, 20, false),
+        (true, 20, true),
+        (true, 80, true),
+        (true, 85, false),
+    ] {
         let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
         world.session.set_binary_frame_for_test(100);
         for cell in world
@@ -512,7 +521,7 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
             cell.level = 6;
         }
         let mut ids = Vec::new();
-        for (primary, x) in [(true, 2788), (false, 2828)] {
+        for (primary, x) in [(true, 2808 - distance), (false, 2828)] {
             let id = world
                 .spawn_object("MTNK", "Americans", (x / 256) as u16, 20, 0, &rules)
                 .unwrap();
@@ -568,8 +577,176 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
             let health = world.substrate.entities.health(id).unwrap().current();
             // Rust's actual receiver supplies these health effects; the native
             // controls establish dispatch, not ReceiveDamage health parity.
-            assert_eq!(health < 100, primary && !protected_primary);
+            assert_eq!(health < 100, primary != protected_primary && !blocked);
             assert!(health > 0);
         }
+    }
+}
+
+#[test]
+fn iron_curtain_isolation_precedes_ground_range_and_aircraft_damage_scaling() {
+    use InvulnKind::{ForceShield, IronCurtain};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    // The blast is eight leptons inside the primary cell. The unprotected
+    // neighbor is twenty leptons away, in the next cell.
+    for (air, warhead, distance, kind, blocked) in [
+        (false, "AP", 76, IronCurtain, true),
+        (false, "AP", 77, IronCurtain, true),
+        (false, "AP", 80, IronCurtain, true),
+        (false, "AP", 84, IronCurtain, true),
+        (false, "AP", 85, IronCurtain, false),
+        (false, "AP", 80, ForceShield, false),
+        (true, "AP", 76, IronCurtain, true),
+        (true, "AP", 80, IronCurtain, false),
+        (true, "HE", 84, IronCurtain, true),
+        (true, "HE", 85, IronCurtain, false),
+        (true, "HE", 96, IronCurtain, false),
+        (true, "HE", 64, ForceShield, false),
+    ] {
+        let mut world = crate::sim::arena_fixture::rival_arena(rules, 31);
+        world.session.set_binary_frame_for_test(100);
+        let (unit, height, z) = if air {
+            ("ORCA", 6, 624)
+        } else {
+            ("MTNK", 0, 0)
+        };
+        let mut place = |x: i32| {
+            let id = world
+                .spawn_object(unit, "Americans", (x / 256) as u16, 20, 0, rules)
+                .unwrap();
+            if air {
+                // Fixed-wing aircraft register on takeoff. Move the fixture
+                // off its ground list before supplying the precise flight pose.
+                assert!(Simulation::begin_fly_takeoff(
+                    &mut world.interner,
+                    &world.session,
+                    &mut world.substrate,
+                    &mut world.sound_events,
+                    &world.map.resolved_terrain,
+                    id,
+                    rules,
+                ));
+                world.remove_entity_occupancy(id);
+            }
+            let actor = world.substrate.entities.get_mut(id).unwrap();
+            actor.position.set_z_for_test(height);
+            actor
+                .position
+                .set_sub_x_for_test(SimFixed::from_num(x % 256));
+            actor.position.set_sub_y_for_test(SimFixed::from_num(128));
+            actor.position.set_exact_z_leptons_for_test(Some(z));
+            assert_eq!(actor.air_spatial_bucket().is_some(), air);
+            if air {
+                world.add_entity_occupancy(id);
+            }
+            id
+        };
+        let protected = place(2808 - distance);
+        let neighbor = place(2828);
+        world
+            .substrate
+            .entities
+            .get_mut(protected)
+            .unwrap()
+            .set_invulnerability(Some(InvulnerabilityState::new(
+                crate::sim::timer::CdTimer::started(100, 10),
+                kind,
+            )));
+        intern_rule_type_ids(&mut world.interner, rules);
+        world.resolve_type_handles(rules);
+        let wh = rules.warhead(warhead).unwrap();
+        let origin = (RAD_NO_ATTACKER, None, world.interner.intern(warhead));
+        let impact = ProjectileCoord::new(2808, 5248, z);
+        if air && distance == 96 {
+            let area = collect_area(
+                &mut world,
+                rules,
+                None,
+                (10, 20),
+                65,
+                wh,
+                true,
+                origin,
+                Some(combat_aoe::AoEAirImpact {
+                    sub_x: SimFixed::from_num(248),
+                    sub_y: SimFixed::from_num(128),
+                    z_leptons: z,
+                }),
+                6,
+                &mut FrameEffects::default(),
+            );
+            assert!(!area.isolation_armed);
+            assert!(area.receivers.iter().any(|receiver| matches!(
+                receiver, AreaDamageReceiver::Entity(event)
+                if event.target_id == protected && event.distance_leptons == 48
+            )));
+        }
+        let hp = |world: &Simulation| world.substrate.entities.health(neighbor).unwrap().current();
+        let before = hp(&world);
+        let result = apply_area_damage(
+            &mut world,
+            rules,
+            None,
+            impact,
+            65,
+            wh,
+            true,
+            origin,
+            &mut FrameEffects::default(),
+        );
+        let expected = if blocked {
+            AreaDamageResult::IronCurtain
+        } else {
+            AreaDamageResult::ReceiverDispatched
+        };
+        assert_eq!(
+            (result.area_result, hp(&world) < before),
+            (expected, !blocked),
+            "{unit} {warhead} {distance} {kind:?}"
+        );
+    }
+}
+
+#[test]
+fn protected_primary_outside_the_radius_cancels_even_without_receivers() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut world = crate::sim::arena_fixture::rival_arena(rules, 31);
+    let id = world
+        .spawn_object("MTNK", "Americans", 10, 20, 0, rules)
+        .unwrap();
+    let actor = world.substrate.entities.get_mut(id).unwrap();
+    actor.position.set_sub_x_for_test(SimFixed::from_num(128));
+    actor.position.set_sub_y_for_test(SimFixed::from_num(128));
+    actor.set_invulnerability(Some(InvulnerabilityState::new(
+        crate::sim::timer::CdTimer::started(100, 10),
+        InvulnKind::IronCurtain,
+    )));
+    intern_rule_type_ids(&mut world.interner, rules);
+    world.resolve_type_handles(rules);
+    let origin = (RAD_NO_ATTACKER, None, world.interner.intern("AP"));
+    let wh = rules.warhead("AP").unwrap();
+    for (frame, expected) in [
+        (109, AreaDamageResult::IronCurtain),
+        (110, AreaDamageResult::NoReceiver),
+    ] {
+        world.session.set_binary_frame_for_test(frame);
+        let result = apply_area_damage(
+            &mut world,
+            rules,
+            None,
+            ProjectileCoord::new(2688 + 80, 5248, 0),
+            65,
+            wh,
+            true,
+            origin,
+            &mut FrameEffects::default(),
+        );
+        assert_eq!(result.area_result, expected);
     }
 }

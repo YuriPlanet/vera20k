@@ -637,6 +637,8 @@ pub struct CheatReport {
     pub build_anywhere: bool,
     pub instant_superweapons: bool,
     pub infinite_ore: bool,
+    #[serde(default)]
+    pub auto_repair: bool,
     pub ai_income_pct: Option<u16>,
     pub owner: Option<String>,
     pub power_forced: bool,
@@ -796,7 +798,7 @@ impl Simulation {
                 crate::sim::house_state::HouseDifficulty::Easy => "easy",
             };
             houses.push(HousePopulation {
-                name: bounded_name(self.interner.resolve(house.name())),
+                name: bounded_name(self.house_display_name(*owner)),
                 side_index: house.side_index(),
                 side_name: None,
                 difficulty: difficulty.to_owned(),
@@ -990,9 +992,10 @@ impl Simulation {
                             build_anywhere: flags.build_anywhere,
                             instant_superweapons: flags.instant_superweapons,
                             infinite_ore: flags.infinite_ore,
+                            auto_repair: flags.auto_repair,
                             ai_income_pct: flags.ai_income_pct,
                             owner: trainer_owner(&self.debug_tools)
-                                .map(|owner| bounded_name(self.interner.resolve(owner))),
+                                .map(|owner| bounded_name(self.house_display_name(owner))),
                             power_forced: trainer_power_forced(
                                 &self.debug_tools,
                                 &self.power_states,
@@ -1013,7 +1016,7 @@ impl Simulation {
             .iter()
             .take(TELEMETRY_MAX_HOUSES)
             .map(|(owner, house)| ReportHouseRow {
-                name: bounded_name(self.interner.resolve(house.name())),
+                name: bounded_name(self.house_display_name(*owner)),
                 is_human: house.is_human(),
                 passive: telemetry_house_passive(&self.session, *owner, house),
                 structures: 0,

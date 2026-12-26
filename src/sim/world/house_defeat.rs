@@ -292,9 +292,14 @@ impl Simulation {
                 // only for PlayerPtr. Other humans receive its ABANDON records;
                 // they must not publish their own copy of that player's strip.
                 // Source: original gamemd.exe instructions.
-                generated.extend(crate::sim::production::recalculate_strips(
-                    self, rules, owner,
-                ));
+                if !self.replaying_recorded_commands {
+                    generated.extend(crate::sim::production::recalculate_strips(
+                        self,
+                        rules,
+                        owner,
+                        effects.production_sidebar(owner),
+                    ));
+                }
             }
             if self.houses[&owner].commander_uses_player_rules(self.session.rule_policy()) {
                 crate::sim::production::recheck_commander_orders(self, rules, owner, effects);
@@ -519,31 +524,33 @@ impl Simulation {
             // under Fix Original Gameplay Bugs of an Original AI one, clears
             // once ore lies in reach again (`miner::no_ore_rescan`).
             self.rescan_no_ore(rules, registry, owner, index);
-            crate::sim::ai_base_building::update_production_choices(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &self.substrate,
-                &self.interner,
-                &self.type_tech_levels,
-                &self.production,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &*self.team_script_vm,
-                &mut self.houses,
-                self.map.zone_grid.as_ref(),
-                self.map.path_grid.as_deref(),
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                &self.power_states,
-                &self.trigger_runtime,
-                &self.ext_modules,
-                rules,
-                owner,
-                registry,
-            );
+            self.computer_production(rules, owner, None, |sim| {
+                crate::sim::ai_base_building::update_production_choices(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &*sim.team_script_vm,
+                    &mut sim.houses,
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    rules,
+                    owner,
+                    registry,
+                );
+            });
             generated.extend(self.recheck_house_tech_tree(owner, rules, frame_effects));
             if let Some(house) = self.houses.get_mut(&owner) {
                 house.release_repair_latch(self.session.binary_frame());

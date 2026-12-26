@@ -50,6 +50,11 @@ HarmonyOS PC kullanıyorsanız IChuJianI'nin resmî olmayan [HRA20K sürümünü
 
 ## Katkıda bulunma
 
+VERA20K; kod yazarak, test ederek, çeviri yaparak, belge hazırlayarak, harita oluşturarak veya
+başka yollarla destek olabilecek her türden insana ihtiyaç duyuyor.
+[VERA20K Discord](https://discord.gg/kmjRUn5m5F) sunucusuna katılmanız yeterli; birbirimize
+yardımcı oluyoruz.
+
 **Değer verdiğimiz PR’lar** — kodun yeniden düzenlenmesi, performans, yol bulma, UI/UX, rastgele harita üreteci.
 
 Katkıda bulunanlar motorun belirli alanlarının sorumluluğunu üstlenebilir ve VERA20K'yi

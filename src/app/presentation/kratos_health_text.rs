@@ -530,7 +530,6 @@ mod tests {
         let viewport = StatusViewport {
             camera: [0.0, 0.0],
             size: [1000.0, 1000.0],
-            zoom: 1.0,
             ignore_visibility: false,
         };
         let built = build_text(

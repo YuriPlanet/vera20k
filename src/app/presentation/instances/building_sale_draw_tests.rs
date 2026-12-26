@@ -5,6 +5,7 @@ use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::render::draw_plan_lowering::{NativeDisplayOrder, ObjectTexture};
 use crate::sim::building_construction::BuildingUp;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::world::Simulation;
 

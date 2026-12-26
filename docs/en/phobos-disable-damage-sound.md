@@ -43,7 +43,9 @@ merely reuses a building's sound.
 
 `DisableDamageSound=yes` suppresses both owners even when the type also authors
 `DamageSound=`. Without the key, a building whose `DamageSound` is missing or
-unresolved still falls through to the global cue, as in the original.
+unresolved still falls through to the global cue, as in the original. The native
+result table and the two request sites are otherwise unchanged; this feature
+only gates their sound requests.
 
 ## Where VERA20K owns it
 
@@ -53,10 +55,6 @@ unresolved still falls through to the global cue, as in the original.
   building cue gate. Both requests are skipped before they emit a sound event.
 - `rules/phobos_switch.rs`: the key turns Phobos on for the scenario.
 
-## Residuals
-
-- The native result table and the two request sites are otherwise unchanged;
-  this feature only gates their sound requests.
-- A `DamageSound` that exists but resolves to no catalog entry remains
-  unresolved in VERA20K, so the stock global fallback still applies unless
-  `DisableDamageSound` is set.
+A `DamageSound` that exists but resolves to no catalog entry remains unresolved
+in VERA20K, so without `DisableDamageSound` the stock global-cue fallback still
+applies.

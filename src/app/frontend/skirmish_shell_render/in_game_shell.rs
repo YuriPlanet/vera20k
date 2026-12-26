@@ -61,6 +61,7 @@ pub fn native_in_game_shell_active(
                 | crate::ui::pause_menu::InGameMenuState::SavedGame(_)
                 | crate::ui::pause_menu::InGameMenuState::Diplomacy
                 | crate::ui::pause_menu::InGameMenuState::MissionBriefing
+                | crate::ui::pause_menu::InGameMenuState::DropshipLoadout
         )
         && (matches!(
             menus.in_game_menu(),

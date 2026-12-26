@@ -17,13 +17,13 @@ pub trait SnapshotObject: Sync {
     /// The object's location on the committed terrain, shared with the HUD.
     fn location(&self) -> crate::sim::components::DriveCoord;
     fn position(&self) -> &crate::sim::components::Position;
-    fn lifecycle(&self) -> &crate::sim::world::ObjectLifecycle;
-    fn disguise(&self) -> Option<&crate::sim::cloak_disguise::DisguiseRuntime>;
+    fn lifecycle(&self) -> &crate::sim::world::lifecycle_state::ObjectLifecycle;
+    fn disguise(&self) -> Option<&crate::sim::cloak_disguise_state::DisguiseRuntime>;
     /// The cloak's state (`CloakRuntime::state`), 0 without a cloak.
     fn cloak_state(&self) -> i32;
     /// The cloak's depth (`CloakRuntime::depth`), 0 without a cloak.
     fn cloak_depth(&self) -> i32;
-    fn veterancy(&self) -> &crate::sim::combat::veterancy::Veterancy;
+    fn veterancy(&self) -> &crate::sim::combat::veterancy_state::Veterancy;
     fn sinking(&self) -> bool;
     fn building_cloak_stage(&self) -> u8;
     fn is_warped_out(&self) -> bool;
@@ -39,6 +39,9 @@ pub trait SnapshotObject: Sync {
     /// Structures and disguises share the HUD and art records.
     fn radar_foundation(&self) -> Option<(u32, u32)>;
     fn radar_disguise_house(&self, allied: bool) -> Option<InternedId>;
+    /// A fogged civilian exterior can be painted without giving the player
+    /// a live target. Keep its navigation coordinate for lighting and layout.
+    fn radar_input_cell(&self) -> Option<(i16, i16)>;
     /// What the radar reads of it beyond its record.
     fn radar(&self) -> &crate::render::radar::RadarFacts;
 }

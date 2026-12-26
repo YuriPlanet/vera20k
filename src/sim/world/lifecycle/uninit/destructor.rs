@@ -18,7 +18,7 @@ use super::phases::{
     ObjectRegistrationsPhase, ObjectRemovalPhase,
 };
 use super::*;
-use crate::sim::entity_store::destructor_phase::{
+use super::entity_phases::{
     EntityDestructorPassengerPhase, EntityDestructorTeamLeavePhase,
 };
 use crate::sim::world::SimSoundEvent;
@@ -117,6 +117,10 @@ impl Simulation {
             infantry,
         );
         self.run_common_destructor_shared_teardown(stable_id, &mut context, kind);
+        if kind == Some(ObjectKind::Entity) {
+            let frame = self.session.binary_frame() as i32;
+            self.substrate.release_spawned_child(stable_id, frame);
+        }
         let removed = ObjectRemovalPhase {
             substrate: &mut self.substrate,
             production: &mut self.production,

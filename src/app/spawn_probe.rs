@@ -1235,10 +1235,10 @@ mod tests {
                 .all(|row| row.offline_rules_digest == row.rules_digest)
         );
         assert_eq!(read("PerFactoryQueues=yes\n"), baseline);
+        assert_eq!(read("OriginalAI=yes\n"), baseline);
         for settings in [
             "ExperimentalMaster=yes\nPerFactoryQueues=yes\n",
             "BuildingProductionQueue=yes\n",
-            "OriginalAI=yes\n",
             "RetailPathfinding=yes\n",
             "SuperweaponLimits=Test=2\n",
             "AutomationAllowed=yes\n",

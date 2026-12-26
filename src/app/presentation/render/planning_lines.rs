@@ -296,6 +296,27 @@ fn emit_graph_strokes(
             view,
         );
     }
+    // Keep the queued dots visible through the route strokes. Hover and
+    // selection outlines still draw last, around the shared waypoints.
+    if !graph.formation_slots.is_empty() {
+        let green = presentation
+            .and_then(MatchPresentationState::surface_palette)
+            .map(crate::app::presentation::target_lines::move_action_line_color)
+            .map(|rgb| rgb.map(|c| (255.0 * c).round() as u8))
+            .unwrap_or([0, 255, 0]);
+        let [left, top, width, height] = view.clip;
+        for &coord in &graph.formation_slots {
+            let [x, y] = project(coord, view);
+            if x + 3 <= left || x - 3 >= left + width || y + 3 <= top || y - 3 >= top + height {
+                continue;
+            }
+            // The live drag's six-pixel round dot, with a dark rim so
+            // queued positions stay legible on snow and bright paths.
+            emit_rect(out, [x - 3, y - 2, 6, 4], [0; 3], view);
+            emit_rect(out, [x - 2, y - 3, 4, 6], [0; 3], view);
+            emit_marker(out, [x, y], 4, green, view);
+        }
+    }
 }
 
 /// The patterned strokes' phase: 63D8B8 negates the presentation wall clock.
@@ -516,6 +537,176 @@ pub(super) fn emit_solid_segment(
 #[cfg(all(test, tests_app_presentation_render))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_formations_link_each_units_own_slots_through_clicks_loops_and_deletions() {
+        use crate::app::presentation::frame::PresentationFrame;
+        use crate::sim::command::{Command, CommandEnvelope, planning_batch};
+        use crate::sim::world::{FrameEffects, TickLane};
+
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nSpeed=8\nSpeedType=Track\n\
+             MovementZone=Normal\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [Clear]\nTrack=100%\n",
+        ))
+        .unwrap();
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 7, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Americans").unwrap();
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .short_game = false;
+        sim.set_input_delay_ticks(0);
+        let start = [(14, 10), (16, 10), (18, 10)];
+        let ids = start.map(|(x, y)| {
+            sim.spawn_object("TANK", "Americans", x, y, 0, &rules)
+                .unwrap()
+        });
+        let step = |sim: &mut Simulation| {
+            let out = sim
+                .advance_app_frame(
+                    &[],
+                    &rules,
+                    33,
+                    TickLane::Ordinary,
+                    &mut FrameEffects::empty(),
+                )
+                .unwrap();
+            assert!(out.tick.frame_committed);
+        };
+        let first = [(14, 14), (16, 14), (18, 14)];
+        let click = [(16, 16); 3];
+        // The two outside units trade sides. Pair by unit, not spatial order.
+        let last = [(18, 18), (16, 19), (14, 18)];
+        for (cells, formation) in [(first, true), (click, false), (last, true)] {
+            let orders = ids
+                .into_iter()
+                .zip(cells)
+                .map(|(entity_id, (target_rx, target_ry))| {
+                    let order = Command::Move {
+                        entity_id,
+                        target_rx,
+                        target_ry,
+                    };
+                    let record = sim
+                        .encode_planning_order_record(owner, &order, Some(cells[1]))
+                        .unwrap();
+                    CommandEnvelope::synchronized(record, sim.session().tick())
+                })
+                .collect();
+            assert!(sim.issue_local_commands(if formation {
+                planning_batch::pack_formation(orders)
+            } else {
+                planning_batch::pack(orders)
+            }));
+            step(&mut sim);
+        }
+        let view = TacticalViewport {
+            camera: [-180, 320],
+            clip: [0, 0, 480, 320],
+        };
+        let draw = |sim: &Simulation, route: &[[(u16, u16); 3]], patrol: bool| {
+            let frame = PresentationFrame::of_test(sim, &rules);
+            let graph = &frame.scene.planning.as_ref().unwrap().graph;
+            let expected: Vec<_> = route
+                .iter()
+                .filter(|&&row| row != click)
+                .flatten()
+                .copied()
+                .collect();
+            assert_eq!(graph.formation_slots.len(), expected.len());
+            assert_eq!(graph.nodes.len(), route.len());
+            let mut strokes = Vec::new();
+            let blue = [48, 96, 192];
+            emit_graph_strokes(&mut strokes, graph, |_| false, |_, _| blue, None, 0, view);
+            let cell = |(x, y)| DriveCoord::cell(x, y, 0);
+            let check_leg = |leg: &PlanningDrawSegment, from, to| {
+                assert_eq!((leg.source, leg.target), (cell(from), cell(to)));
+                let mut dashes = Vec::new();
+                emit_segment(
+                    &mut dashes,
+                    project(cell(from), view),
+                    project(cell(to), view),
+                    blue,
+                    0,
+                    1,
+                    view,
+                );
+                assert_eq!(dashes.len(), 1);
+                assert!(
+                    strokes.contains(&dashes[0]),
+                    "missing dashed stroke {from:?} to {to:?}"
+                );
+            };
+            for (i, id) in ids.iter().enumerate() {
+                let actor = graph
+                    .actors
+                    .iter()
+                    .find(|actor| actor.actor_id == *id)
+                    .unwrap();
+                check_leg(actor.connection.as_ref().unwrap(), start[i], route[0][i]);
+            }
+            for (index, node) in graph.nodes.iter().enumerate() {
+                assert_eq!(node.coord, cell(route[index][1]), "shared edit marker");
+                if index == 0 && !patrol {
+                    assert!(node.incoming.is_empty());
+                    continue;
+                }
+                let previous = route[(index + route.len() - 1) % route.len()];
+                assert_eq!(node.incoming.len(), ids.len());
+                for (i, leg) in node.incoming.iter().enumerate() {
+                    check_leg(leg, previous[i], route[index][i]);
+                }
+            }
+            let mut centers = Vec::new();
+            for stroke in strokes
+                .iter()
+                .filter(|s| s.word() == RGB565.pack_rgb8([0, 255, 0]))
+            {
+                stroke.for_each_rect(|[x, y, w, h]| centers.push([x + w / 2, y + h / 2]));
+            }
+            let points: Vec<_> = expected
+                .iter()
+                .map(|&(x, y)| {
+                    let at = project(DriveCoord::cell(x, y, 0), view);
+                    [at[0] + view.camera[0], at[1] + view.camera[1]]
+                })
+                .collect();
+            assert_eq!(centers, points);
+            graph.nodes.iter().map(|node| node.id).collect::<Vec<_>>()
+        };
+        let nodes = draw(&sim, &[first, click, last], false);
+        let connects = ids
+            .into_iter()
+            .map(|actor| {
+                let record = sim
+                    .encode_plan_connect_record(owner, actor, first[1])
+                    .unwrap();
+                CommandEnvelope::synchronized(record, sim.session().tick())
+            })
+            .collect();
+        assert!(sim.issue_local_commands(planning_batch::pack(connects)));
+        step(&mut sim);
+        draw(&sim, &[first, click, last], true);
+        let delete =
+            |sim: &mut Simulation, id| {
+                let record = sim
+                    .encode_plan_node_delete_record_for_node(owner, id)
+                    .unwrap();
+                assert!(sim.issue_local_command(CommandEnvelope::synchronized(
+                    record,
+                    sim.session().tick()
+                )));
+                step(sim);
+            };
+        delete(&mut sim, nodes[1]);
+        draw(&sim, &[first, last], false);
+        delete(&mut sim, nodes[0]);
+        draw(&sim, &[last], false);
+    }
 
     #[test]
     fn composed_planning_strokes_match_original_surface() {

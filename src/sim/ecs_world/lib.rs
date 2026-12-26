@@ -4,10 +4,15 @@
 
 //! Lean ECS world and component data substrate (`vera20k-sim-world`).
 //!
-//! Sits cleanly above Layer 0 (`vera20k-sim-base`, `vera20k-sim-pathfinding`,
-//! `vera20k-sim-bridge`) and below sibling phase/subsystem crates and the
-//! `vera20k-sim` tick orchestrator. Preserves exact `src/sim/...` file paths
-//! and `sim::...` module paths.
+//! Sits cleanly above Layer 0 (`vera20k-sim-base`, `vera20k-sim-command`,
+//! `vera20k-sim-pathfinding`, `vera20k-sim-bridge`) and below sibling
+//! phase/subsystem crates and the `vera20k-sim` tick orchestrator. The command
+//! vocabulary, command queues, retail checksum fold and network queue contract
+//! live in `vera20k-sim-command` and are re-exported here at their original
+//! `sim::...` paths; shared plain values (`TargetKind`, `NativeCellIdentity`)
+//! live in `vera20k-values`, `PaidSuperWeaponSelection` in
+//! `vera20k-sim-command`, and `NavTargetRef` in `vera20k-sim-base`. Preserves
+//! exact `src/sim/...` file paths and `sim::...` module paths.
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -41,7 +46,9 @@ use vera20k_rules::test_fixture;
 pub mod sim {
     pub use vera20k_sim_base::sim::*;
     pub use vera20k_sim_bridge::sim::{bridge_specs, bridge_state, overlay_grid};
+    pub use vera20k_sim_command::sim::{command, command_queue, multiplayer_checksum};
     pub use vera20k_sim_pathfinding::sim::pathfinding;
+    pub use vera20k_sim_storage::sim::{paged_index, touch_log};
 
     #[cfg(any(test, feature = "test-support"))]
     pub mod ai_team_oracle_fixture;
@@ -70,14 +77,15 @@ pub mod sim {
     pub mod capture_manager_state;
     pub mod cell_kernel_math;
     pub mod cell_neighbors_state;
+    pub mod cell_rect;
+    pub mod cell_rect_state;
     pub mod cloak_disguise_state;
-    pub mod command;
-    pub mod command_queue;
     pub mod components;
     pub mod credit_income_state;
     pub mod crew_survival_state;
     pub mod debug_event_log_state;
     pub mod deploy_state;
+    pub mod find_nearby_cell;
     pub mod flashing_state;
     pub mod game_entity_state;
     pub mod gate_runtime_state;
@@ -88,21 +96,31 @@ pub mod sim {
     pub mod infantry_state;
     pub mod limpet_state;
     pub mod locomotor_lift_state;
+    pub mod map;
     pub mod mcv_deploy_state;
+    pub mod native_identity_state;
+    pub mod occupancy;
     pub mod occupancy_buckets;
+    pub mod occupancy_state;
     pub mod passenger_state;
+    pub mod power_system;
     pub mod power_system_state;
     pub mod powered_by_state;
     pub mod powered_unit_state;
+    pub mod projectile;
     pub mod projectile_state;
     pub mod radar_jammer_state;
+    pub mod radar_state;
+    pub mod render_view;
     pub mod scenario_session_state;
     pub mod sensor_lifecycle_state;
     pub mod shield_state;
     pub mod slave_manager_state;
+    pub mod smudge_grid;
     pub mod spawn_manager_state;
     pub mod spy_infiltration_state;
     pub mod temporal_state;
+    pub mod terrain_object_state;
     pub mod tesla_charging_state;
     pub mod transport_unload_state;
     pub mod vehicle_theft_state;
@@ -131,12 +149,13 @@ pub mod sim {
         pub mod health_state;
         pub mod inviso_scatter;
         pub mod parasite_state;
+        pub mod radiation_beam_state;
         pub mod rof;
         pub mod state;
         pub mod tar_com;
-        pub mod target_kind;
         pub mod threat_mask;
         pub mod veterancy_state;
+        pub mod world_fire_state;
 
         pub use damage_event::{
             DamageWriteback, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
@@ -154,7 +173,7 @@ pub mod sim {
             WeaponSlot,
         };
         pub use tar_com::TarCom;
-        pub use target_kind::TargetKind;
+        pub use vera20k_sim_base::sim::combat::{TargetKind, target_kind};
         pub use veterancy_state::{
             LEVEL_ELITE, LEVEL_ROOKIE, LEVEL_UNSAMPLED, LEVEL_VETERAN, Promotion, RANK_ELITE_U16,
             RANK_ROOKIE_U16, RANK_VETERAN_U16, Veterancy, VeterancyRank,
@@ -203,10 +222,13 @@ pub mod sim {
     }
 
     pub mod movement {
+        pub mod air_movement_state;
         pub mod drive_state;
         pub mod facing_class;
         pub mod fly_height;
+        pub mod ground_pose_state;
         pub mod hover_state;
+        pub mod infantry_action_state;
         pub mod infantry_entry;
         pub mod jumpjet_state;
         pub use jumpjet_state::jumpjet_flight;
@@ -217,7 +239,9 @@ pub mod sim {
         }
         pub mod locomotor;
         pub mod movement_bridge;
+        pub mod movement_state;
         pub mod nav_state;
+        pub mod navcom_state;
         pub mod position;
         pub mod rocket_movement;
         pub mod slope_state;
@@ -250,26 +274,12 @@ pub mod sim {
         pub use track_state::{TrackFamily, TrackInvocation, TrackProgress, invocation_budget};
     }
 
-    pub mod multiplayer_checksum {
-        pub mod retail;
-
-        pub use retail::{
-            ChecksumObject, RTTI_ANIM, RetailChecksumAccumulator, SYNC_EXEMPT_ANIM_ID,
-        };
-    }
-
     pub mod production {
         pub use vera20k_sim_base::sim::production_types;
         pub mod state;
 
         pub use production_types::ProductionCategory;
         pub use state::{AiPlacementTimer, AiSellRepair, RepairByte};
-    }
-
-    pub mod projectile {
-        pub mod coord;
-
-        pub use coord::ProjectileCoord;
     }
 
     pub mod replay {
@@ -289,9 +299,8 @@ pub mod sim {
         pub mod invulnerability_state;
         pub mod state;
 
-        pub use state::{
-            ChronoScreenCommand, ChronoScreenState, DropPodFlight, PaidSuperWeaponSelection,
-        };
+        pub use state::{ChronoScreenCommand, ChronoScreenState, DropPodFlight};
+        pub use vera20k_sim_command::sim::superweapon::PaidSuperWeaponSelection;
     }
 
     pub mod teams {
@@ -303,15 +312,12 @@ pub mod sim {
         pub mod phobos_state;
     }
 
-    pub mod vision {
-        pub mod fog_objects_state;
-        pub mod shroud_knowledge_state;
-        pub mod vision_state;
-    }
+    pub mod vision;
 
     pub mod aircraft {
         pub mod aircraft_state;
         pub mod carryall_state;
+        pub mod kratos_attitude_state;
     }
 
     pub mod game_entity {
@@ -320,6 +326,7 @@ pub mod sim {
         pub mod emp_state;
         pub mod foot_air_state;
         pub mod gunner_state;
+        pub mod pip_fill_state;
         pub mod simple_deploy_state;
         pub mod voxel_recoil_state;
     }
@@ -351,6 +358,9 @@ pub mod sim {
         pub mod update_state;
     }
 
+    pub mod entity_store;
+    pub mod wave_state;
+
     pub mod world {
         pub mod ares_prism_forwarding_state;
         pub mod building_missions_state;
@@ -362,7 +372,6 @@ pub mod sim {
         pub mod lifecycle_state;
         pub mod move_sound_state;
         pub mod mover_facts_state;
-        pub mod network_queue;
         pub mod passive_scan_state;
         #[cfg(feature = "unit-ai-split")]
         pub mod per_cell_profile;
@@ -370,15 +379,18 @@ pub mod sim {
         pub mod selection_voice_state;
         pub mod sinking_state;
         pub mod sound_target;
+        pub mod substrate_state;
         pub mod turret_rotate_state;
         pub mod unit_post_state;
         pub mod world_orders_state;
+        pub mod world_spawn_state;
         pub mod world_state;
 
-        pub use network_queue::{
+        pub use sound_target::TriggerSoundTarget;
+        pub use vera20k_sim_command::sim::world::network_queue;
+        pub use vera20k_sim_command::sim::world::{
             NetworkInterruption, NetworkQueueContext, NetworkQueueError, NetworkQueuePass,
             NetworkQueues,
         };
-        pub use sound_target::TriggerSoundTarget;
     }
 }

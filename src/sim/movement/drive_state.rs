@@ -377,6 +377,15 @@ impl LocomotorState {
     }
 
     #[inline]
+    pub fn ship_end_permitted(&self) -> bool {
+        self.active_kind() != LocomotorKind::Ship
+            || self
+                .installed_track()
+                .and_then(TrackRuntime::retained)
+                .is_none_or(TrackMotion::end_permitted)
+    }
+
+    #[inline]
     pub fn store_track_destination(
         &mut self,
         family: TrackFamily,

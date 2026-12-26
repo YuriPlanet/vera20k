@@ -556,7 +556,7 @@ fn apply_damage(
             }
             CellObjectMember::Terrain(id) => {
                 // Terrain damage still carries no attacker for Ares Culling.
-                sim.commit_direct_terrain_damage_receiver(
+                sim.commit_direct_damage_receiver(
                     rules,
                     context.registry(),
                     TerrainDamageEvent {
@@ -568,8 +568,8 @@ fn apply_damage(
                         distance_leptons: distance,
                         warhead_ref: warhead,
                         near_center_ic_isolation_eligible: false,
+                        ignore_defenses: false,
                     },
-                    false,
                     context.effects(),
                 );
             }

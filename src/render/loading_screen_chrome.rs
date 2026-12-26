@@ -499,8 +499,8 @@ pub fn build_loading_screen_atlas_with_composition<'a>(
 /// `LS800BkgdPal` at either width. `0x0072B2F0/0x0072B310` select the title/bar
 /// strips; `0x0072B340/0x0072B380` provide LDSCRN/SPLDBR palettes. The progress
 /// source is SPLDBR with that same SPLDBR palette, without a house-color remap.
-/// Missing title/bar shapes remain optional so the drawing owner can fill the
-/// corresponding native rectangles. Empty background names return no atlas;
+/// A missing picture, title or bar remains optional so the drawing owner can
+/// fill the corresponding native rectangle. Empty background names return no atlas;
 /// the caller must preserve the campaign family and its empty-art branch.
 pub fn build_campaign_loading_screen_atlas(
     gpu: &GpuContext,
@@ -542,7 +542,7 @@ pub fn build_campaign_loading_screen_atlas(
             })
         }),
         wide_picture: None,
-        background: Some(*by_label.get(CAMPAIGN_BACKGROUND_LABEL)?),
+        background: by_label.get(CAMPAIGN_BACKGROUND_LABEL).copied(),
         progress_frame0: *by_label.get(CAMPAIGN_PROGRESS_LABEL)?,
         participants: Vec::new(),
         title_bar: by_label.get(CAMPAIGN_TITLE_LABEL).copied(),
@@ -607,20 +607,25 @@ fn render_campaign_entries(
     } else {
         background_palette_name
     };
-    let background_palette = load_named_ui_palette(assets, resolved_background_palette)?;
     let title_palette = load_named_ui_palette(assets, "LDSCRN.PAL")?;
     let bar_palette = load_named_ui_palette(assets, "SPLDBR.PAL")?;
-    let mut background = mandatory_shp(
-        assets,
-        background_name,
-        &background_palette,
-        0,
-        resolved_background_palette,
-    )?;
-    background.label = CAMPAIGN_BACKGROUND_LABEL.to_owned();
     let mut progress = mandatory_shp(assets, "SPLDBR.SHP", &bar_palette, 0, "SPLDBR.PAL")?;
     progress.label = CAMPAIGN_PROGRESS_LABEL.to_owned();
-    let mut rendered = vec![background, progress, solid_texel_entry()];
+    let mut rendered = vec![progress, solid_texel_entry()];
+    // A named picture that is missing leaves its area black; the title, bar,
+    // briefing and progress still draw.
+    match load_named_ui_palette(assets, resolved_background_palette)
+        .and_then(|palette| shp_file_piece(assets, background_name, background_name, &palette, 0))
+    {
+        Some(mut background) => {
+            background.label = CAMPAIGN_BACKGROUND_LABEL.to_owned();
+            rendered.push(background);
+        }
+        None => log::warn!(
+            "Campaign loading picture {background_name} ({resolved_background_palette}) is \
+             unavailable; loading continues without it"
+        ),
+    }
     let (title_name, bar_name) = match width {
         LoadingScreenWidth::W640 => ("TTLBR640.SHP", "SPLDBRS.SHP"),
         LoadingScreenWidth::W800 => ("TTLBR800.SHP", "SPLDBRL.SHP"),
@@ -934,6 +939,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_missing_campaign_picture_keeps_the_rest_of_the_loading_screen() {
+        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        assert!(assets.register_loading_archives().unwrap());
+        for (picture, palette) in [("NOSUCH.SHP", "LDSCRNA.PAL"), ("NOSUCH.SHP", "NOSUCH.PAL")] {
+            let rendered =
+                render_campaign_entries(&assets, LoadingScreenWidth::W800, picture, palette)
+                    .expect("the strips and progress bar do not need the picture");
+            let has = |label| rendered.iter().any(|entry| entry.label == label);
+            assert!(!has(CAMPAIGN_BACKGROUND_LABEL));
+            for label in [
+                CAMPAIGN_TITLE_LABEL,
+                CAMPAIGN_BAR_BACKGROUND_LABEL,
+                CAMPAIGN_PROGRESS_LABEL,
+            ] {
+                assert!(has(label), "{picture} {palette}: {label}");
+            }
+        }
+        assert!(render_campaign_entries(&assets, LoadingScreenWidth::W800, "", "").is_none());
     }
 
     #[test]

@@ -769,3 +769,21 @@ impl CloakRuntime {
         self.state == 2
     }
 }
+
+/// `BuildingClass::GetVisualState @ 0x004544A0` for a nonzero fade stage
+/// (`BuildingClass+0x6ED`): stages 1-5 are 1 and 6-10 are 2, then the fully
+/// cloaked answer. A stage of 0 is the Techno base, [`visual_character`].
+/// The stage is read before the type's `Invisible=`.
+pub fn building_stage_visual_character(
+    stage: u8,
+    owned_by_current_house: bool,
+    owner_present: bool,
+    query: VisualCharacterQuery,
+) -> u8 {
+    debug_assert!(stage != 0);
+    match stage {
+        ..=5 => 1,
+        6..=10 => 2,
+        _ => hidden_unless_sensed(owned_by_current_house, owner_present, query),
+    }
+}

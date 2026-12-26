@@ -1,6 +1,7 @@
 """Test groups: a filter's groups, and the cfg each test module carries."""
 from pathlib import Path
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -172,6 +173,41 @@ class TestGroupTests(unittest.TestCase):
             '[package]\nname = "vera20k"\n\n[workspace]\nmembers = ["src"]\n', encoding='utf-8')
         self.assertIn('src/util/Cargo.toml: lists test groups but is not in [workspace] members',
                       group_tests.problems(self.root))
+
+    def test_a_low_crate_may_not_reach_a_higher_one_in_production(self):
+        def crate(path, name, tail=''):
+            (self.root / path).mkdir(parents=True, exist_ok=True)
+            (self.root / path / 'Cargo.toml').write_text(f'[package]\nname = "{name}"\n{tail}', encoding='utf-8')
+
+        crate('.', 'vera20k', '[workspace]\nmembers = ["src/util", "src/values", "src/command", "src/net"]\n'
+              '[workspace.dependencies]\nupper = { path = "src/world" }\n')
+        crate('src/util', 'vera20k-util')
+        crate('src/values', 'vera20k-values', '[dependencies]\nserde = "1"\n')
+        crate('src/world', 'vera20k-sim-world')
+        crate('src/command', 'vera20k-sim-command',
+              '[dependencies]\nvera20k-util = { path = "../util" }\nvera20k-values = { path = "../values" }\n')
+        net = '[dependencies]\nvera20k-sim-command = { path = "../command" }\n'
+        crate('src/net', 'vera20k-net', net + '[dev-dependencies]\nvera20k-sim-world = { path = "../world" }\n')
+        self.assertEqual(group_tests.layer_problems(self.root), [])
+
+        # Through another crate, a renamed workspace entry, or one target's table.
+        crate('src/command', 'vera20k-sim-command', '[dependencies]\nupper.workspace = true\n')
+        found = group_tests.layer_problems(self.root)
+        self.assertEqual(len(found), 2)
+        self.assertIn('src/net/Cargo.toml: vera20k-net must not be built on vera20k-sim-world '
+                      '(vera20k-net -> vera20k-sim-command -> vera20k-sim-world)', found)
+        crate('src/command', 'vera20k-sim-command')
+        for table in ("target.'cfg(unix)'.dependencies", 'build-dependencies'):
+            crate('src/net', 'vera20k-net', net + f"[{table}]\nx = {{ path = '../world' }}\n")
+            self.assertEqual(len(group_tests.layer_problems(self.root)), 1)
+
+    def test_every_low_crate_is_a_workspace_member(self):
+        root = Path(group_tests.__file__).resolve().parents[1]
+
+        def manifest(folder):
+            return tomllib.loads((root / folder / 'Cargo.toml').read_text(encoding='utf-8'))
+        names = {manifest(member)['package']['name'] for member in manifest('.')['workspace']['members']}
+        self.assertEqual(set(group_tests.LOW_CRATES) - names, set())
 
     def test_a_long_borrower_list_is_written_the_way_rustfmt_writes_it(self):
         terms = ['test', 'any(tests_sim_world_c_o, tests_sim_world_a_b, tests_sim_world_p_s, tests_sim_world_t_z)']

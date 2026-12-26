@@ -2,7 +2,7 @@
 //! class destructor teardown. These hosts borrow only the owners each phase
 //! uses; `world::lifecycle::uninit::destructor` owns only the phase order.
 
-use super::EntityStore;
+use crate::sim::entity_store::EntityStore;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::houses::Houses;
@@ -154,35 +154,5 @@ impl EntityDestructorTeamLeavePhase<'_> {
             stable_id,
             false,
         );
-    }
-}
-
-impl EntityStore {
-    /// The class destructors' tail after a Foot's expiry announcement, which
-    /// the caller makes first: an infantry object (`infantry`) stops being
-    /// Alive (`Infantry517E75` announces expiry while still Alive;
-    /// `517F83` clears it only afterward, before delegated Foot517F89).
-    /// HP/kill state survive.
-    pub(crate) fn finish_foot_destructor_expiry(&mut self, stable_id: u64, infantry: bool) {
-        if infantry {
-            self.clear_object_alive(stable_id);
-        }
-    }
-
-    /// Whether the Infantry (`Infantry517E33..517E6C`) or Aircraft
-    /// (`Aircraft414110..414112`) destructor Limbos `stable_id` at this point:
-    /// an infantry (`infantry`) or aircraft object, under GameState's low byte.
-    /// Its caller makes that FootLimbo4DB260 ([`Simulation::techno_limbo_with_context`]).
-    #[must_use = "true owes techno_limbo_with_context"]
-    pub(crate) fn infantry_aircraft_destructor_limbo_due(
-        &self,
-        stable_id: u64,
-        game_state: i32,
-        infantry: bool,
-    ) -> bool {
-        let aircraft = self.get(stable_id).is_some_and(|entity| {
-            entity.category() == crate::map::entities::EntityCategory::Aircraft
-        });
-        (infantry || aircraft) && (game_state as u8) != 0
     }
 }

@@ -11,11 +11,11 @@ support:
 # Optional Phobos per-category AI clone limits
 
 These keys let a skirmish computer house clone-produce in parallel except for
-the categories or TechnoTypes you exclude. They work in every build: a
-`ForbidParallelAIQueues` key in the rules, mode or map turns Phobos on for the
-game ([the Phobos switch](phobos.md#the-phobos-switch)), and without Phobos on
-none of this runs. `AllowParallelAIQueues`, which Ares reads too, does not turn
-it on.
+the categories or TechnoTypes you exclude. They work in every build: enabling a
+`ForbidParallelAIQueues` key (`=yes`) in the rules, mode or map turns Phobos on
+for the game ([the Phobos switch](phobos.md#the-phobos-switch)), whereas setting
+`=no` (the vanilla default) leaves Phobos off; without Phobos on none of this
+runs. `AllowParallelAIQueues`, which Ares reads too, does not turn it on.
 
 ```ini
 [GlobalControls]

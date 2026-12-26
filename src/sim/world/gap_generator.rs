@@ -28,17 +28,6 @@ use crate::sim::world::shroud_refresh::fog_viewers;
 use crate::sim::{intern::InternedId, power_system, vision};
 
 pub(crate) use vera20k_sim_world::sim::world::gap_generator_state::GapGeneratorRuntime;
-pub use vera20k_sim_world::sim::world::gap_generator_state::LastOperational;
-
-impl crate::sim::game_entity::GameEntity {
-    /// The gap super-charge (`TechnoClass+0x268`), the flag GetSensorRange
-    /// (`0x004566B0`) passes to [`ObjectType::building_sensor_range`].
-    ///
-    /// [`ObjectType::building_sensor_range`]: crate::rules::object_type::ObjectType::building_sensor_range
-    pub fn gap_supercharged(&self) -> bool {
-        self.building.gap_generator.supercharged()
-    }
-}
 
 /// The client maps a gap writes. Gap add `0x006FB170` and remove
 /// `0x006FB470` test PlayerPtr (`0x00A83D4C`) and write only the running
@@ -313,7 +302,7 @@ pub(super) fn gap_operational_state(
 
 /// `0x0043FBEF`: Building43FB20 stores the sample an edge of
 /// [`visit_building_operational`] answered in `+0x6C8`
-/// ([`LastOperational`]) after the dispatcher returns, independently of the
+/// ([`LastOperational`](vera20k_sim_world::sim::world::gap_generator_state::LastOperational)) after the dispatcher returns, independently of the
 /// dispatcher's fresh vt350 read. Action36 also calls4549B0 but does not
 /// store6C8.
 pub(super) fn store_last_operational(entities: &mut EntityStore, id: u64, operational: bool) {
@@ -964,6 +953,49 @@ pub(super) fn reapply_building_gap_after_owner_change(
             id,
             viewer,
             operational,
+            radius,
+        );
+    }
+}
+
+/// Immediately activates a `GapGenerator=yes` shroud gap when a building
+/// opens onto the map while operational.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_building_gap_on_grand_opening(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    session: &ScenarioSession,
+    houses: &Houses,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    reveal_viewers: &RevealViewers,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some((true, radius)) = gap_operational_state(
+        &substrate.entities,
+        interner,
+        power_states,
+        session.binary_frame(),
+        id,
+        rules,
+    ) else {
+        return;
+    };
+    let viewers = gap_viewers(session, fog, houses, reveal_viewers);
+    for viewer in viewers {
+        Simulation::set_building_gap_for_viewer(
+            interner,
+            fog,
+            alliances,
+            substrate,
+            houses,
+            resolved_terrain,
+            id,
+            viewer,
+            true,
             radius,
         );
     }

@@ -37,6 +37,7 @@ pub mod gzip;
 pub mod import_status;
 pub mod ini_roots;
 pub mod ini_writer;
+pub mod input_device;
 pub mod kratos_launch;
 #[cfg(target_os = "android")]
 pub mod lan_network;
@@ -47,6 +48,8 @@ pub mod lepton;
 pub mod logging;
 pub mod lookup_hash;
 pub mod lzo;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub mod match_rejoin;
 pub mod mod_actions;
 pub mod mod_package;
 pub mod native_ballistics;

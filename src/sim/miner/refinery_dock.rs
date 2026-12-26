@@ -102,7 +102,6 @@ use crate::sim::world::gated::BaleEvents;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 
-pub use vera20k_sim_world::sim::miner::refinery_dock_state::UnloadImage;
 pub(crate) use vera20k_sim_world::sim::miner::refinery_dock_state::drain_first_slot;
 
 /// The body facing the Unload window centres on (`0x0073DF8A`).

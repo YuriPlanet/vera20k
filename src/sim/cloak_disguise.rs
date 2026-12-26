@@ -3,16 +3,16 @@
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 
+pub(crate) use vera20k_sim_world::sim::cloak_disguise_state::BuildingFadeEdge;
 pub use vera20k_sim_world::sim::cloak_disguise_state::DisguiseRuntime;
-pub(crate) use vera20k_sim_world::sim::cloak_disguise_state::StealthAbility;
-use vera20k_sim_world::sim::cloak_disguise_state::hidden_unless_sensed;
-pub(crate) use vera20k_sim_world::sim::cloak_disguise_state::{BuildingFadeEdge, visual_character};
+#[cfg(test)]
+pub(crate) use vera20k_sim_world::sim::cloak_disguise_state::visual_character;
 pub use vera20k_sim_world::sim::cloak_disguise_state::{
     CloakRuntime, CloakStepTimer, CloakTickFacts, CloakTickResult, VisualCharacterQuery,
 };
 
 /// Whether the constructor seeds `Techno+0x3D2` from the type's `Cloakable=`
-/// (`type_seed` of [`StealthAbility::active`]): the Unit and Infantry
+/// (`type_seed` of [`StealthAbility::active`](vera20k_sim_world::sim::cloak_disguise_state::StealthAbility::active)): the Unit and Infantry
 /// constructors copy it (`0x007355B4`, `0x00517D86`); Building and Aircraft
 /// Init do not. Ares 3.0 copies it there too: BuildingClass_Init_Cloakable
 /// (1005C4F0, hook 0x442CE0) and AircraftClass_Init_Cloakable (1005C2D0,
@@ -27,64 +27,6 @@ pub(crate) fn type_seeds_stealth(
     use crate::map::entities::EntityCategory;
     object.cloakable
         && (matches!(category, EntityCategory::Unit | EntityCategory::Infantry) || ares)
-}
-
-/// `BuildingClass::GetVisualState @ 0x004544A0` for a nonzero fade stage
-/// (`BuildingClass+0x6ED`): stages 1-5 are 1 and 6-10 are 2, then the fully
-/// cloaked answer. A stage of 0 is the Techno base, [`visual_character`].
-/// The stage is read before the type's `Invisible=`.
-pub(crate) fn building_stage_visual_character(
-    stage: u8,
-    owned_by_current_house: bool,
-    owner_present: bool,
-    query: VisualCharacterQuery,
-) -> u8 {
-    debug_assert!(stage != 0);
-    match stage {
-        ..=5 => 1,
-        6..=10 => 2,
-        _ => hidden_unless_sensed(owned_by_current_house, owner_present, query),
-    }
-}
-
-impl EntityStore {
-    pub(crate) fn cloak(&self, id: u64) -> Option<&CloakRuntime> {
-        self.get(id)?.cloak()
-    }
-
-    /// Keep a read-only tick from waking an actor. A changed cloak goes
-    /// through the same entity mutation boundary as other attachments.
-    pub(crate) fn update_cloak<T>(
-        &mut self,
-        id: u64,
-        update: impl FnOnce(&mut CloakRuntime) -> T,
-    ) -> Option<T> {
-        let old = *self.cloak(id)?;
-        let mut next = old;
-        let result = update(&mut next);
-        if next != old {
-            *self.get_mut(id)?.cloak_mut()? = next;
-        }
-        Some(result)
-    }
-
-    pub(crate) fn install_cloak_record(&mut self, id: u64, cloak: CloakRuntime) {
-        if let Some(entity) = self.get_mut(id) {
-            entity.install_cloak(Some(Box::new(cloak)));
-        }
-    }
-
-    pub(crate) fn install_cloak_state(&mut self, id: u64, current_frame: i32, fully_cloaked: bool) {
-        let mut cloak = match self.cloak(id) {
-            Some(_) if !fully_cloaked => return,
-            Some(&cloak) => cloak,
-            None => CloakRuntime::new(current_frame),
-        };
-        if fully_cloaked {
-            cloak.establish_unlimbo_fully_cloaked();
-        }
-        self.install_cloak_record(id, cloak);
-    }
 }
 
 /// `TechnoClass::Evaluate_Candidate @ 0x006F7DA9` — the whole cloak arm of the
@@ -137,102 +79,6 @@ pub fn is_disguised_to(
         return false;
     }
     !disguised_as_house_present || disguised_as_is_observer_or_ally
-}
-
-impl crate::sim::game_entity::GameEntity {
-    /// Only a worn disguise can affect targeting or the displayed identity.
-    /// The runtime also keeps timers and an earlier identity after it ends.
-    #[inline]
-    pub fn active_disguise(&self) -> Option<&DisguiseRuntime> {
-        self.disguise_state().filter(|d| d.is_disguised())
-    }
-
-    /// vtable `+0xC8` `IsDisguisedTo(observer)` for a represented object: the
-    /// inputs of [`is_disguised_to`] read from live state. `HouseClass::IsAlliedWith
-    /// @ 0x004F9A90` is one-way (the asker's ally bits): the object's owner asks
-    /// about the observer, then the observer about the house it wears (`+0x51C`).
-    /// Unit746750/Infantry5227F0; DrawExtras6F5357 also consumes this query.
-    /// Callers: `Evaluate_Candidate` (`0x006F84B1`), `ShouldRetaliate`
-    /// (`0x00708899`) and `UnitClass::Should_Crush_It` (`0x00743A26`).
-    pub fn is_disguised_to(
-        &self,
-        observer: InternedId,
-        fog: Option<&crate::sim::vision::FogState>,
-        alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
-        interner: &crate::sim::intern::StringInterner,
-    ) -> bool {
-        let Some(disguise) = self.active_disguise() else {
-            return false;
-        };
-        // Building and Aircraft keep the Techno base (`0x0041C020`): the raw
-        // `+0x1D8` flag, whoever asks.
-        if matches!(
-            self.category(),
-            crate::map::entities::EntityCategory::Structure
-                | crate::map::entities::EntityCategory::Aircraft
-        ) {
-            return disguise.disguised();
-        }
-        let allied = |asker: InternedId, other: InternedId| {
-            crate::sim::combat::combat_weapon::is_ally_by_object(alliances, interner, asker, other)
-        };
-        is_disguised_to(
-            disguise.disguised(),
-            allied(self.owner(), observer),
-            fog.is_some_and(|fog| {
-                fog.detects_disguise_for_house(observer, self.position.rx(), self.position.ry())
-            }),
-            disguise
-                .disguised_as_house()
-                .is_some_and(|fake| allied(observer, fake)),
-            disguise.disguised_as_house().is_some(),
-        )
-    }
-
-    /// vtable `+0xD0` `GetDisguiseHouse(skip_own)`: the house an observer
-    /// reads off this object.
-    /// - Unit `0x007465F0` and Infantry `0x005226C0` answer the owner when it
-    ///   is allied with the current player (`0x004F9A50`) and `skip_own` is
-    ///   false; otherwise the worn house (`+0x51C`), which Infantry replaces
-    ///   with the current player's when NULL. So a Mirage worn as terrain
-    ///   has none, a Spy always has one.
-    /// - Building and Aircraft keep the Techno base (`0x0041BE70`): NULL.
-    pub fn disguise_house(
-        &self,
-        skip_own: bool,
-        current_player: Option<InternedId>,
-        owner_allied_with_player: bool,
-    ) -> Option<InternedId> {
-        use crate::map::entities::EntityCategory;
-        let worn = self.disguise_state().and_then(DisguiseRuntime::house);
-        match self.category() {
-            EntityCategory::Unit | EntityCategory::Infantry
-                if owner_allied_with_player && !skip_own =>
-            {
-                Some(self.owner())
-            }
-            EntityCategory::Unit => worn,
-            EntityCategory::Infantry => worn.or(current_player),
-            EntityCategory::Structure | EntityCategory::Aircraft => None,
-        }
-    }
-
-    /// Whether `player` sees this object disguised with no house behind it:
-    /// `+0xC8` ([`Self::is_disguised_to`]) with `+0xD0(1)`
-    /// ([`Self::disguise_house`]) NULL, as for a Mirage worn as terrain to an
-    /// enemy that cannot see through it. DrawExtras then skips the hover
-    /// health bar (`0x006F5E4B..0x006F5E70`), Flash skips its write and
-    /// `ObjectClass::Is_Selectable` (`+0x138`, `0x005F6C30`) refuses.
-    pub fn disguise_hides_house_from(
-        &self,
-        player: InternedId,
-        fog: Option<&crate::sim::vision::FogState>,
-        alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
-        interner: &crate::sim::intern::StringInterner,
-    ) -> bool {
-        self.disguise_house(true, Some(player), false).is_none()
-            && self.is_disguised_to(player, fog, alliances, interner)
-    }
 }
 
 /// The disguise arm of `Evaluate_Candidate`, `0x006F84B1..0x006F854B`.

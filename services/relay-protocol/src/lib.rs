@@ -880,6 +880,19 @@ struct Admission {
     order_packets: RateBudget,
 }
 
+/// Local, credential-free view of one ordered room. This is not a game result
+/// or a snapshot of simulation state. No network message is added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalMatchStatus {
+    pub phase: &'static str,
+    pub head_frame: u32,
+    pub next_sequence: u64,
+    pub active_sources: u32,
+    pub ready_sources: u32,
+    /// Retained sources that the relay currently reports as silent.
+    pub silent_sources: u32,
+}
+
 pub struct ForwardDatagram {
     pub endpoint: SocketAddrV4,
     pub bytes: Vec<u8>,
@@ -908,6 +921,10 @@ pub struct OrderingCounts {
     /// Startups this relay cancelled because a Ready, on it or on another
     /// relay of the match, proved a different initial world.
     pub start_mismatches: u64,
+    /// Single-relay starts cancelled because one of the last two seats went silent.
+    pub start_silence: u64,
+    /// Single-relay starts cancelled because the last peer never finished loading.
+    pub start_loading_limit: u64,
     /// Reader downlink (spec §10.2). Pushed datagrams and their bytes by
     /// send-log kind: 0 status, 1 new pack, 2 repeat, 3 retransmission,
     /// 4 tail probe.
@@ -1028,6 +1045,13 @@ impl RelayServer {
             std::time::SystemTime::now(),
         )?);
         Ok(server)
+    }
+
+    /// Inspect the canonical timeline from a trusted local supervisor only.
+    pub fn local_match_status(&self, room: [u8; 16], now_ms: u64) -> Option<LocalMatchStatus> {
+        let room = self.rooms.get(&room)?;
+        let ordering = room.ordering.as_ref()?;
+        Some(ordering.local_status(room.federation.as_ref(), now_ms))
     }
 
     pub fn room_count(&self) -> usize {

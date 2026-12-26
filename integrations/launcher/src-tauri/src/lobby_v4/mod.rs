@@ -1,5 +1,6 @@
 mod auth;
 mod maps;
+pub(crate) mod rejoin;
 mod rooms;
 mod spawn_ini;
 #[cfg(test)]
@@ -227,7 +228,7 @@ pub struct RoomMapProbeResult {
     pub official_rules_digest: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct ActiveSession {
     lobby_url: String,
     player_id: String,
@@ -235,12 +236,15 @@ struct ActiveSession {
     token: String,
     account: bool,
     features: Vec<String>,
+    #[serde(skip)]
     motd: Option<String>,
     cursor: u64,
+    #[serde(skip)]
     stream_mode: String,
     active_match_id: Option<String>,
     room_tournament: i32,
     room_quick_coop: bool,
+    #[serde(skip)]
     watch_started: HashMap<String, Value>,
 }
 

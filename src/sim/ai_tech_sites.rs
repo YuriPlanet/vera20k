@@ -502,7 +502,8 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
         }
     }
     let state = house.vera_commander();
-    let frame = test.session.binary_frame();
+    // The commander's own clock.
+    let frame = test.session.battle_frame();
     let mut bases: BTreeMap<InternedId, (i64, i64, i64)> = BTreeMap::new();
     let mut ships = false;
     let mut reach = SHIP_RANGE;
@@ -793,7 +794,7 @@ pub(crate) fn tech_site(
         Some((rank, points, site)) => {
             log::debug!(
                 "{} sites {} at ({}, {}): {points} points, best open of {} sites ({rank} better ones refused)",
-                test.interner.resolve(test.owner),
+                test.houses.display_name(test.owner, test.interner),
                 ty.id,
                 site.0,
                 site.1,
@@ -804,7 +805,7 @@ pub(crate) fn tech_site(
         None => {
             log::debug!(
                 "{} finds no open site for {} within {SITE_REACH} cells",
-                test.interner.resolve(test.owner),
+                test.houses.display_name(test.owner, test.interner),
                 ty.id
             );
             None
@@ -1130,7 +1131,7 @@ pub(crate) fn plan_tech_walls(
         Err(reason) => {
             log::debug!(
                 "{} leaves {} at ({}, {}) unwalled: {reason}",
-                interner.resolve(owner),
+                houses.display_name(owner, interner),
                 ty.id,
                 site.0,
                 site.1
@@ -1160,7 +1161,7 @@ pub(crate) fn plan_tech_walls(
     }
     log::info!(
         "{} walls in {} at ({}, {}): {} walls, {} posts",
-        interner.resolve(owner),
+        houses.display_name(owner, interner),
         ty.id,
         site.0,
         site.1,

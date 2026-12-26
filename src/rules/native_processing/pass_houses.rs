@@ -435,7 +435,7 @@ impl RulesPassProcessor {
                     if initialized {
                         cursors.initialize_for_kind(kind);
                     }
-                    cursors.read_pass(&raw, &self.ares_mouse_cursors);
+                    cursors.read_pass(&raw, &mut self.ares_mouse_cursors);
                     let animation = self.resolve_existing_type_from(
                         &raw,
                         "SW.Animation",

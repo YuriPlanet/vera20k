@@ -8,9 +8,8 @@ use crate::app::PlatformState;
 use crate::app::frontend::shell_layout::{
     ShellLayout, load_saved_game_layout_for_mode, saved_browser_prompt, saved_browser_rows,
 };
-use crate::app::input::in_game_shell_layout;
+use crate::app::input::in_game_shell_layout::{self, InGameShellGeometry, InGameShellSurface};
 use crate::app::input::menus_state::MatchMenusState;
-use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -20,6 +19,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::map::rmg::SeedDescription;
+use crate::render::gpu::GpuContext;
 use crate::rules::campaign_loading::CampaignScenarioNames;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::snapshot::repository::{SaveEntry, SaveRepository};
@@ -28,7 +28,7 @@ use crate::ui::shell::page::PageCue;
 use crate::ui::shell::saved_file_input::{self, BrowserInputResult};
 use crate::ui::skirmish_shell::{
     SavedSeedBrowserRow, SavedSeedBrowserState, SavedSeedLayout, SavedSeedMode, SavedSeedOutcome,
-    SavedSeedPromptPurpose,
+    SavedSeedPrompt, SavedSeedPromptPurpose,
 };
 use std::path::{Path, PathBuf};
 use winit::keyboard::KeyCode;
@@ -42,19 +42,205 @@ pub enum SavedGameEffect {
     LeaveMainMenuLoadPage,
     OpenReplays,
     CloseInGameToMenu,
+    /// Save the running game; [`report_save_game_result`] takes the answer.
     WriteSaveGame {
         path: Option<PathBuf>,
         description: SeedDescription,
     },
-    ConvertSaveGame {
+    /// Work on the save folder, which [`run_file_work`] does.
+    Files(SaveFileWork),
+    RequestLoad(PathBuf),
+}
+
+/// Work on the save folder that the browser asks for. It is an effect so
+/// that the cues before it play first.
+#[derive(Debug)]
+pub enum SaveFileWork {
+    /// Show the saves again, with this one selected.
+    ListSaves { select: PathBuf },
+    /// Show the slots a copy of this older save can go to.
+    ListConversionSlots { source: PathBuf },
+    /// Copy an older save into a slot in the current format.
+    Convert {
         source: PathBuf,
         description: SeedDescription,
         target_path: Option<PathBuf>,
     },
-    DeleteSaveGame {
-        file_name: PathBuf,
+    Delete { file_name: PathBuf },
+}
+
+/// One input of the open browser.
+pub enum SavedGameInput<'a> {
+    Key {
+        code: Option<KeyCode>,
+        text: Option<&'a str>,
     },
-    RequestLoad(PathBuf),
+    /// A pointer message on the dialog over a running game (`None` moves).
+    /// The main menu's page takes its own pointer and passes `Results`.
+    InGamePointer(Option<bool>),
+    /// What the browser's widgets already asked for.
+    Results(Vec<BrowserInputResult<PathBuf>>),
+    /// Android's BACK: leave, or go back to the list from a conversion's
+    /// slots.
+    Close,
+}
+
+/// The open browser: Load Saved Game's on the main menu, or the dialog's
+/// over a running game.
+pub enum ActiveBrowser<'a> {
+    MainMenu(&'a mut SavedGamesPage),
+    InGame(&'a mut MatchMenusState),
+}
+
+impl<'a> ActiveBrowser<'a> {
+    pub fn on(
+        screen: &GameScreen,
+        saved_games: &'a mut SavedGamesPage,
+        menus: &'a mut MatchMenusState,
+    ) -> Self {
+        if *screen == GameScreen::MainMenu {
+            Self::MainMenu(saved_games)
+        } else {
+            Self::InGame(menus)
+        }
+    }
+
+    fn state(&self) -> Option<&SavedSeedBrowserState<PathBuf>> {
+        match self {
+            Self::MainMenu(page) => page.browser(),
+            Self::InGame(menus) => menus.saved_game_browser(),
+        }
+    }
+
+    fn on_main_menu(&self) -> bool {
+        matches!(self, Self::MainMenu(_))
+    }
+
+    fn show_prompt(
+        &mut self,
+        strings: &Strings,
+        purpose: SavedSeedPromptPurpose<PathBuf>,
+        body: String,
+        confirm: bool,
+    ) {
+        let prompt = saved_browser_prompt(strings, purpose, body, confirm);
+        match self {
+            Self::MainMenu(page) => page.show_prompt(prompt),
+            Self::InGame(menus) => {
+                if let Some(browser) = menus.saved_game_browser_mut() {
+                    browser.show_prompt(prompt);
+                }
+            }
+        }
+    }
+
+    fn take_prompt(&mut self) -> Option<SavedSeedPrompt<PathBuf>> {
+        match self {
+            Self::MainMenu(page) => page.take_prompt(),
+            Self::InGame(menus) => menus.saved_game_browser_mut()?.take_prompt(),
+        }
+    }
+
+    fn focus_name(&mut self) {
+        match self {
+            Self::MainMenu(page) => page.focus_name(),
+            Self::InGame(menus) => {
+                if let Some(browser) = menus.saved_game_browser_mut() {
+                    browser.focus_edit();
+                }
+            }
+        }
+    }
+
+    fn remove_save(&mut self, file_name: &PathBuf, visible_rows: usize) {
+        match self {
+            Self::MainMenu(page) => page.remove_save(file_name, visible_rows),
+            Self::InGame(menus) => {
+                if let Some(browser) = menus.saved_game_browser_mut() {
+                    browser.remove_entry(file_name, visible_rows);
+                }
+            }
+        }
+    }
+
+    /// Show `browser`'s rows in place of the open ones.
+    fn show_rows(
+        &mut self,
+        strings: &Strings,
+        browser: SavedSeedBrowserState<PathBuf>,
+        effects: &mut Vec<SavedGameEffect>,
+    ) {
+        match self {
+            Self::MainMenu(page) => {
+                let title = strings.text(browser.game_title_label().0);
+                page.show_rows(browser);
+                effects.push(SavedGameEffect::SetMainMenuTitle(title));
+                effects.push(SavedGameEffect::RefreshMainMenuHover);
+            }
+            Self::InGame(menus) => menus.set_saved_game_browser(Some(browser)),
+        }
+    }
+
+    /// Close the browser, or go back to the saves from a conversion's slots.
+    fn close(&mut self, effects: &mut Vec<SavedGameEffect>) {
+        let source = self
+            .state()
+            .and_then(|browser| browser.conversion_source())
+            .cloned();
+        effects.push(match (source, self) {
+            (Some(select), _) => SavedGameEffect::Files(SaveFileWork::ListSaves { select }),
+            (None, Self::MainMenu(_)) => SavedGameEffect::LeaveMainMenuLoadPage,
+            (None, Self::InGame(menus)) => {
+                menus.set_saved_game_browser(None);
+                SavedGameEffect::CloseInGameToMenu
+            }
+        });
+    }
+
+    /// The effect that writes `description`'s save: a copy of the older save
+    /// a conversion names, or the running game.
+    fn write(&self, path: Option<PathBuf>, description: SeedDescription) -> SavedGameEffect {
+        match self.state().and_then(|browser| browser.conversion_source()) {
+            Some(source) => SavedGameEffect::Files(SaveFileWork::Convert {
+                source: source.clone(),
+                description,
+                target_path: path,
+            }),
+            None => SavedGameEffect::WriteSaveGame { path, description },
+        }
+    }
+}
+
+/// Where the open browser draws, measured before its state is borrowed.
+#[derive(Clone, Copy)]
+pub enum BrowserPlace<'a> {
+    MainMenu {
+        gpu: &'a GpuContext,
+        shell_layout: &'a ShellLayout,
+    },
+    /// The active-game shell and the pointer on it; nothing without its art.
+    InGame(Option<InGameShellSurface>),
+}
+
+impl BrowserPlace<'_> {
+    /// The rows a list in `mode` shows here.
+    fn visible_rows(&self, mode: SavedSeedMode) -> usize {
+        match *self {
+            Self::MainMenu { gpu, shell_layout } => {
+                let layout = load_saved_game_layout_for_mode(gpu, shell_layout, mode);
+                saved_browser_rows(&layout.browser)
+            }
+            Self::InGame(surface) => surface.map_or(1, |surface| {
+                saved_browser_rows(&in_game_layout(surface.shell, mode))
+            }),
+        }
+    }
+}
+
+fn in_game_layout(shell: InGameShellGeometry, mode: SavedSeedMode) -> SavedSeedLayout {
+    shell.place(|width, height, layout, button_size| {
+        crate::ui::shell::saved_games::saved_game_layout(mode, width, height, layout, button_size)
+    })
 }
 
 /// Active-game saved-game browser layout over the in-game shell.
@@ -79,13 +265,7 @@ pub fn saved_game_layout(
         rules,
         settings,
     )?;
-    Some(crate::ui::shell::saved_games::saved_game_layout(
-        mode,
-        shell.width,
-        shell.height,
-        shell.layout,
-        shell.button_size,
-    ))
+    Some(in_game_layout(shell, mode))
 }
 
 /// Default save description for the current session (campaign mission title or
@@ -215,517 +395,73 @@ pub fn open_in_game_browser(
     true
 }
 
-fn active_browser<'a>(
-    screen: &GameScreen,
-    saved_games: &'a SavedGamesPage,
-    menus: &'a MatchMenusState,
-) -> Option<&'a SavedSeedBrowserState<PathBuf>> {
-    if *screen == GameScreen::MainMenu {
-        saved_games.browser()
-    } else {
-        menus.saved_game_browser()
-    }
-}
-
-fn browser_rows(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    sim_runtime: &SimHost,
-    presentation: &MatchPresentationState,
-    menus: &MatchMenusState,
-    rules: Option<&RuleSet>,
-    settings: &RetailOptionsProfile,
-    mode: SavedSeedMode,
-) -> usize {
-    if *screen == GameScreen::MainMenu {
-        let layout = load_saved_game_layout_for_mode(&renderer.gpu, shell_layout, mode);
-        saved_browser_rows(&layout.browser)
-    } else {
-        saved_game_layout(
-            platform,
-            renderer,
-            screen,
-            sim_runtime,
-            presentation,
-            menus,
-            rules,
-            settings,
-            mode,
-        )
-        .as_ref()
-        .map_or(1, saved_browser_rows)
-    }
-}
-
-fn replace_browser(
-    screen: &GameScreen,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    strings: &Strings,
-    browser: SavedSeedBrowserState<PathBuf>,
-    effects: &mut Vec<SavedGameEffect>,
-) {
-    if *screen == GameScreen::MainMenu {
-        let title = strings.text(browser.game_title_label().0);
-        saved_games.show_rows(browser);
-        effects.push(SavedGameEffect::SetMainMenuTitle(title));
-        effects.push(SavedGameEffect::RefreshMainMenuHover);
-    } else {
-        menus.set_saved_game_browser(Some(browser));
-    }
-}
-
-fn return_to_saved_game_list(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    session_mode: SessionMode,
-    campaign_names: &CampaignScenarioNames,
-    sim_runtime: &SimHost,
-    presentation: &MatchPresentationState,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
+/// Run one input on the open browser and return what the host does about
+/// it, in order.
+pub fn input(
+    mut browser: ActiveBrowser<'_>,
+    place: &BrowserPlace<'_>,
     repository: &SaveRepository,
-    rules: Option<&RuleSet>,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
-    selection: PathBuf,
-    effects: &mut Vec<SavedGameEffect>,
-) {
-    let rows = browser_rows(
-        platform,
-        renderer,
-        screen,
-        shell_layout,
-        sim_runtime,
-        presentation,
-        menus,
-        rules,
-        settings,
-        SavedSeedMode::Load,
-    );
-    let mut browser = open_saved_game_rows(
-        session_mode,
-        campaign_names,
-        strings,
-        repository,
-        SavedSeedMode::Load,
-        rows,
-        None,
-    );
-    browser.select_file(&selection, rows);
-    replace_browser(screen, saved_games, menus, strings, browser, effects);
-}
-
-/// Close the active saved-game browser (or exit conversion naming back to the
-/// load list), emitting host navigation effects.
-pub fn close_saved_game_browser(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    session_mode: SessionMode,
-    campaign_names: &CampaignScenarioNames,
-    sim_runtime: &SimHost,
-    presentation: &MatchPresentationState,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    repository: &SaveRepository,
-    rules: Option<&RuleSet>,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
+    input: SavedGameInput<'_>,
 ) -> Vec<SavedGameEffect> {
     let mut effects = Vec::new();
-    close_saved_game_browser_into(
-        platform,
-        renderer,
-        screen,
-        shell_layout,
-        session_mode,
-        campaign_names,
-        sim_runtime,
-        presentation,
-        saved_games,
-        menus,
-        repository,
-        rules,
-        strings,
-        settings,
-        &mut effects,
-    );
-    effects
-}
-
-fn close_saved_game_browser_into(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    session_mode: SessionMode,
-    campaign_names: &CampaignScenarioNames,
-    sim_runtime: &SimHost,
-    presentation: &MatchPresentationState,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    repository: &SaveRepository,
-    rules: Option<&RuleSet>,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
-    effects: &mut Vec<SavedGameEffect>,
-) {
-    if let Some(source) = active_browser(screen, saved_games, menus)
-        .and_then(|b| b.conversion_source())
-        .cloned()
-    {
-        return_to_saved_game_list(
-            platform,
-            renderer,
-            screen,
-            shell_layout,
-            session_mode,
-            campaign_names,
-            sim_runtime,
-            presentation,
-            saved_games,
-            menus,
-            repository,
-            rules,
-            strings,
-            settings,
-            source,
-            effects,
-        );
-    } else if *screen == GameScreen::MainMenu {
-        effects.push(SavedGameEffect::LeaveMainMenuLoadPage);
-    } else {
-        menus.set_saved_game_browser(None);
-        effects.push(SavedGameEffect::CloseInGameToMenu);
-    }
-}
-
-pub fn show_saved_game_prompt(
-    screen: &GameScreen,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    strings: &Strings,
-    purpose: SavedSeedPromptPurpose<PathBuf>,
-    body: String,
-    confirm: bool,
-) {
-    let prompt = saved_browser_prompt(strings, purpose, body, confirm);
-    if *screen == GameScreen::MainMenu {
-        saved_games.show_prompt(prompt);
-    } else if let Some(browser) = menus.saved_game_browser_mut() {
-        browser.show_prompt(prompt);
-    }
-}
-
-/// Show the Saved confirmation or Save Error prompt after a host `save_game`
-/// call finishes.
-pub fn report_save_game_result(
-    screen: &GameScreen,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    strings: &Strings,
-    result: Result<(), &str>,
-) {
-    match result {
-        Ok(()) => {
-            let body = strings.label("TXT_GAME_WAS_SAVED", "The game was saved.");
-            show_saved_game_prompt(
-                screen,
-                saved_games,
-                menus,
-                strings,
-                SavedSeedPromptPurpose::Saved,
-                body,
-                false,
-            );
-        }
-        Err(error) => {
-            log::warn!("Save browser: {error}");
-            let body = strings.label("TXT_ERROR_SAVING_GAME", "Error saving game.");
-            show_saved_game_prompt(
-                screen,
-                saved_games,
-                menus,
-                strings,
-                SavedSeedPromptPurpose::Error,
-                body,
-                false,
-            );
-        }
-    }
-}
-
-/// Apply the result of a host save conversion (`SaveRepository::migrate_to_slot`),
-/// returning to the Load list with the migrated file selected or showing an error prompt.
-pub fn report_convert_save_result(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    session_mode: SessionMode,
-    campaign_names: &CampaignScenarioNames,
-    sim_runtime: &SimHost,
-    presentation: &MatchPresentationState,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    repository: &SaveRepository,
-    rules: Option<&RuleSet>,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
-    source: &Path,
-    result: Result<PathBuf, crate::sim::snapshot::repository::SaveMigrationError>,
-) -> Vec<SavedGameEffect> {
-    let mut effects = Vec::new();
-    match result {
-        Ok(output) => return_to_saved_game_list(
-            platform,
-            renderer,
-            screen,
-            shell_layout,
-            session_mode,
-            campaign_names,
-            sim_runtime,
-            presentation,
-            saved_games,
-            menus,
-            repository,
-            rules,
-            strings,
-            settings,
-            output,
-            &mut effects,
-        ),
-        Err(error) => {
-            log::warn!("Convert save {}: {error}", source.display());
-            show_saved_game_prompt(
-                screen,
-                saved_games,
-                menus,
-                strings,
-                SavedSeedPromptPurpose::Error,
-                crate::i18n::tr(error.message_key()),
-                false,
-            );
-        }
-    }
-    effects
-}
-
-/// Apply the result of a host save deletion (`SaveRepository::delete`),
-/// removing the row (and closing the browser if empty) or showing an error prompt.
-pub fn report_delete_save_result(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    session_mode: SessionMode,
-    campaign_names: &CampaignScenarioNames,
-    sim_runtime: &SimHost,
-    presentation: &MatchPresentationState,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    repository: &SaveRepository,
-    rules: Option<&RuleSet>,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
-    file_name: &PathBuf,
-    result: std::io::Result<()>,
-) -> Vec<SavedGameEffect> {
-    let mut effects = Vec::new();
-    if let Err(error) = result {
-        log::warn!("Delete browser: {}: {error}", file_name.display());
-        if *screen == GameScreen::MainMenu && error.kind() != std::io::ErrorKind::NotFound {
-            let label = strings.label("GUI:Delete", "Delete");
-            show_saved_game_prompt(
-                screen,
-                saved_games,
-                menus,
-                strings,
-                SavedSeedPromptPurpose::Error,
-                format!("{label}\n\n{error}"),
-                false,
-            );
+    let results = match input {
+        SavedGameInput::Key { code, text } => match &mut browser {
+            ActiveBrowser::MainMenu(page) => page.key(code, text),
+            ActiveBrowser::InGame(menus) => menus
+                .saved_game_browser_mut()
+                .map_or_else(Vec::new, |browser| saved_file_input::key(browser, code, text)),
+        },
+        SavedGameInput::InGamePointer(down) => in_game_pointer(&mut browser, place, down),
+        SavedGameInput::Results(results) => results,
+        SavedGameInput::Close => {
+            browser.close(&mut effects);
             return effects;
         }
-    }
-    let mode = active_browser(screen, saved_games, menus)
-        .map_or(SavedSeedMode::Delete, |browser| browser.mode);
-    let rows = browser_rows(
-        platform,
-        renderer,
-        screen,
-        shell_layout,
-        sim_runtime,
-        presentation,
-        menus,
-        rules,
-        settings,
-        mode,
-    );
-    if *screen == GameScreen::MainMenu {
-        saved_games.remove_save(file_name, rows);
-    } else if let Some(browser) = menus.saved_game_browser_mut() {
-        browser.remove_entry(file_name, rows);
-    }
-    let empty = active_browser(screen, saved_games, menus)
-        .is_some_and(|browser| browser.entries.is_empty());
-    if empty {
-        close_saved_game_browser_into(
-            platform,
-            renderer,
-            screen,
-            shell_layout,
-            session_mode,
-            campaign_names,
-            sim_runtime,
-            presentation,
-            saved_games,
-            menus,
-            repository,
-            rules,
-            strings,
-            settings,
-            &mut effects,
-        );
+    };
+    for result in results {
+        match result {
+            BrowserInputResult::Outcome(outcome) => {
+                apply_outcome(&mut browser, repository, strings, outcome, &mut effects);
+            }
+            BrowserInputResult::PromptAnswer(affirmative) => {
+                answer_prompt(&mut browser, affirmative, &mut effects);
+                if browser.on_main_menu() {
+                    effects.push(SavedGameEffect::RefreshMainMenuHover);
+                }
+            }
+            BrowserInputResult::Cue(cue) => effects.push(SavedGameEffect::PlayCue(cue)),
+        }
     }
     effects
 }
 
-fn finish_saved_game_write(
-    screen: &GameScreen,
-    saved_games: &SavedGamesPage,
-    menus: &MatchMenusState,
-    path: Option<PathBuf>,
-    description: SeedDescription,
-    effects: &mut Vec<SavedGameEffect>,
-) {
-    if let Some(source) = active_browser(screen, saved_games, menus)
-        .and_then(|b| b.conversion_source())
-        .cloned()
-    {
-        effects.push(SavedGameEffect::ConvertSaveGame {
-            source,
-            description,
-            target_path: path,
-        });
-        return;
-    }
-    effects.push(SavedGameEffect::WriteSaveGame { path, description });
+fn in_game_pointer(
+    browser: &mut ActiveBrowser<'_>,
+    place: &BrowserPlace<'_>,
+    down: Option<bool>,
+) -> Vec<BrowserInputResult<PathBuf>> {
+    let (ActiveBrowser::InGame(menus), BrowserPlace::InGame(Some(surface))) = (browser, place)
+    else {
+        return Vec::new();
+    };
+    let Some(browser) = menus.saved_game_browser_mut() else {
+        return Vec::new();
+    };
+    let layout = in_game_layout(surface.shell, browser.mode);
+    let extent = (layout.screen.w as u32, layout.screen.h as u32);
+    saved_file_input::pointer(browser, &layout, extent, surface.pointer, down)
 }
 
-fn resolve_saved_game_prompt(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    session_mode: SessionMode,
-    campaign_names: &CampaignScenarioNames,
-    sim_runtime: &SimHost,
-    presentation: &MatchPresentationState,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
+fn apply_outcome(
+    browser: &mut ActiveBrowser<'_>,
     repository: &SaveRepository,
-    rules: Option<&RuleSet>,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
-    affirmative: bool,
-    effects: &mut Vec<SavedGameEffect>,
-) {
-    let prompt = if *screen == GameScreen::MainMenu {
-        saved_games.take_prompt()
-    } else {
-        menus
-            .saved_game_browser_mut()
-            .and_then(|browser| browser.take_prompt())
-    };
-    let Some(prompt) = prompt else {
-        return;
-    };
-    match prompt.purpose {
-        SavedSeedPromptPurpose::EmptyDescription => {
-            if *screen == GameScreen::MainMenu {
-                saved_games.focus_name();
-            } else if let Some(browser) = menus.saved_game_browser_mut() {
-                browser.focus_edit();
-            }
-        }
-        SavedSeedPromptPurpose::Saved => close_saved_game_browser_into(
-            platform,
-            renderer,
-            screen,
-            shell_layout,
-            session_mode,
-            campaign_names,
-            sim_runtime,
-            presentation,
-            saved_games,
-            menus,
-            repository,
-            rules,
-            strings,
-            settings,
-            effects,
-        ),
-        SavedSeedPromptPurpose::Overwrite {
-            file_name,
-            description,
-        } if affirmative => finish_saved_game_write(
-            screen,
-            saved_games,
-            menus,
-            Some(file_name),
-            description,
-            effects,
-        ),
-        SavedSeedPromptPurpose::Delete { file_name } if affirmative => {
-            effects.push(SavedGameEffect::DeleteSaveGame { file_name });
-        }
-        _ => {}
-    }
-}
-
-fn apply_saved_game_outcome(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    session_mode: SessionMode,
-    campaign_names: &CampaignScenarioNames,
-    sim_runtime: &SimHost,
-    presentation: &MatchPresentationState,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    repository: &SaveRepository,
-    rules: Option<&RuleSet>,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
     outcome: SavedSeedOutcome<PathBuf>,
     effects: &mut Vec<SavedGameEffect>,
 ) {
     match outcome {
-        SavedSeedOutcome::Close => close_saved_game_browser_into(
-            platform,
-            renderer,
-            screen,
-            shell_layout,
-            session_mode,
-            campaign_names,
-            sim_runtime,
-            presentation,
-            saved_games,
-            menus,
-            repository,
-            rules,
-            strings,
-            settings,
-            effects,
-        ),
+        SavedSeedOutcome::Close => browser.close(effects),
         SavedSeedOutcome::Save {
             file_name,
             description,
@@ -733,94 +469,47 @@ fn apply_saved_game_outcome(
             if description.is_empty() {
                 let body =
                     strings.label("TXT_MUSTENTER_DESCRIPTION", "You must enter a description!");
-                show_saved_game_prompt(
-                    screen,
-                    saved_games,
-                    menus,
-                    strings,
-                    SavedSeedPromptPurpose::EmptyDescription,
-                    body,
-                    false,
-                );
+                let purpose = SavedSeedPromptPurpose::EmptyDescription;
+                browser.show_prompt(strings, purpose, body, false);
             } else if let Some(file_name) = file_name.filter(|path| {
-                active_browser(screen, saved_games, menus)
-                    .is_some_and(|b| b.is_naming_conversion())
+                browser
+                    .state()
+                    .is_some_and(|browser| browser.is_naming_conversion())
                     || repository.exists(path)
             }) {
                 let body = strings.label("TXT_CONFIRM_SAVE", "Overwrite existing save game?");
-                show_saved_game_prompt(
-                    screen,
-                    saved_games,
-                    menus,
-                    strings,
-                    SavedSeedPromptPurpose::Overwrite {
-                        file_name,
-                        description,
-                    },
-                    body,
-                    true,
-                );
-            } else {
-                finish_saved_game_write(
-                    screen,
-                    saved_games,
-                    menus,
-                    None,
+                let purpose = SavedSeedPromptPurpose::Overwrite {
+                    file_name,
                     description,
-                    effects,
-                );
+                };
+                browser.show_prompt(strings, purpose, body, true);
+            } else {
+                effects.push(browser.write(None, description));
             }
         }
         SavedSeedOutcome::Load(path) => {
-            let loadable = active_browser(screen, saved_games, menus)
+            let loadable = browser
+                .state()
                 .and_then(|browser| browser.selected_entry())
                 .is_none_or(|row| row.loadable);
             if loadable {
                 effects.push(SavedGameEffect::RequestLoad(path));
             } else {
-                show_saved_game_prompt(
-                    screen,
-                    saved_games,
-                    menus,
-                    strings,
-                    SavedSeedPromptPurpose::Error,
-                    crate::i18n::tr("VERA:SaveFromOtherVersionText"),
-                    false,
-                );
+                let body = crate::i18n::tr("VERA:SaveFromOtherVersionText");
+                browser.show_prompt(strings, SavedSeedPromptPurpose::Error, body, false);
             }
         }
         SavedSeedOutcome::OpenReplays => {
-            if *screen == GameScreen::MainMenu {
+            if browser.on_main_menu() {
                 effects.push(SavedGameEffect::OpenReplays);
             }
         }
-        SavedSeedOutcome::BeginConvert(source) => {
-            let rows = browser_rows(
-                platform,
-                renderer,
-                screen,
-                shell_layout,
-                sim_runtime,
-                presentation,
-                menus,
-                rules,
-                settings,
-                SavedSeedMode::Save,
-            );
-            let browser = open_saved_game_rows(
-                session_mode,
-                campaign_names,
-                strings,
-                repository,
-                SavedSeedMode::Save,
-                rows,
-                Some(source),
-            );
-            replace_browser(screen, saved_games, menus, strings, browser, effects);
-        }
+        SavedSeedOutcome::BeginConvert(source) => effects.push(SavedGameEffect::Files(
+            SaveFileWork::ListConversionSlots { source },
+        )),
         SavedSeedOutcome::Delete(file_name) => {
             let prefix = strings.label("TXT_DELETE_FILE_QUERY", "Delete this file?");
-            let Some(entry) = active_browser(screen, saved_games, menus).and_then(|browser| {
+            let Some(entry) = browser.state().and_then(|browser| {
                 browser
                     .entries
                     .iter()
@@ -834,10 +523,7 @@ fn apply_saved_game_outcome(
             {
                 description = name.to_string_lossy().into_owned();
             }
-            show_saved_game_prompt(
-                screen,
-                saved_games,
-                menus,
+            browser.show_prompt(
                 strings,
                 SavedSeedPromptPurpose::Delete { file_name },
                 format!("{prefix}\n\n{description}"),
@@ -845,6 +531,125 @@ fn apply_saved_game_outcome(
             );
         }
     }
+}
+
+fn answer_prompt(
+    browser: &mut ActiveBrowser<'_>,
+    affirmative: bool,
+    effects: &mut Vec<SavedGameEffect>,
+) {
+    let Some(prompt) = browser.take_prompt() else {
+        return;
+    };
+    match prompt.purpose {
+        SavedSeedPromptPurpose::EmptyDescription => browser.focus_name(),
+        SavedSeedPromptPurpose::Saved => browser.close(effects),
+        SavedSeedPromptPurpose::Overwrite {
+            file_name,
+            description,
+        } if affirmative => effects.push(browser.write(Some(file_name), description)),
+        SavedSeedPromptPurpose::Delete { file_name } if affirmative => {
+            effects.push(SavedGameEffect::Files(SaveFileWork::Delete { file_name }));
+        }
+        _ => {}
+    }
+}
+
+/// Do `work` on the save folder for the open browser and return what
+/// follows, in order.
+pub fn run_file_work(
+    mut browser: ActiveBrowser<'_>,
+    place: &BrowserPlace<'_>,
+    session_mode: SessionMode,
+    campaign_names: &CampaignScenarioNames,
+    repository: &SaveRepository,
+    strings: &Strings,
+    work: SaveFileWork,
+) -> Vec<SavedGameEffect> {
+    let mut effects = Vec::new();
+    let list = |mode, conversion_source| {
+        open_saved_game_rows(
+            session_mode,
+            campaign_names,
+            strings,
+            repository,
+            mode,
+            place.visible_rows(mode),
+            conversion_source,
+        )
+    };
+    match work {
+        SaveFileWork::ListSaves { select } => {
+            let mut listed = list(SavedSeedMode::Load, None);
+            listed.select_file(&select, place.visible_rows(SavedSeedMode::Load));
+            browser.show_rows(strings, listed, &mut effects);
+        }
+        SaveFileWork::ListConversionSlots { source } => {
+            let listed = list(SavedSeedMode::Save, Some(source));
+            browser.show_rows(strings, listed, &mut effects);
+        }
+        SaveFileWork::Convert {
+            source,
+            description,
+            target_path,
+        } => match repository.migrate_to_slot(
+            &source,
+            &description.display_text(),
+            target_path.as_deref(),
+        ) {
+            Ok(select) => effects.push(SavedGameEffect::Files(SaveFileWork::ListSaves { select })),
+            Err(error) => {
+                log::warn!("Convert save {}: {error}", source.display());
+                let body = crate::i18n::tr(error.message_key());
+                browser.show_prompt(strings, SavedSeedPromptPurpose::Error, body, false);
+            }
+        },
+        SaveFileWork::Delete { file_name } => {
+            if let Err(error) = repository.delete(&file_name) {
+                log::warn!("Delete browser: {}: {error}", file_name.display());
+                if browser.on_main_menu() && error.kind() != std::io::ErrorKind::NotFound {
+                    let label = strings.label("GUI:Delete", "Delete");
+                    let body = format!("{label}\n\n{error}");
+                    browser.show_prompt(strings, SavedSeedPromptPurpose::Error, body, false);
+                    return effects;
+                }
+            }
+            let mode = browser
+                .state()
+                .map_or(SavedSeedMode::Delete, |browser| browser.mode);
+            browser.remove_save(&file_name, place.visible_rows(mode));
+            if browser
+                .state()
+                .is_some_and(|browser| browser.entries.is_empty())
+            {
+                browser.close(&mut effects);
+            }
+        }
+    }
+    effects
+}
+
+/// Show the Saved confirmation or Save Error prompt after the host's
+/// `save_game` call finishes.
+pub fn report_save_game_result(
+    mut browser: ActiveBrowser<'_>,
+    strings: &Strings,
+    result: Result<(), &str>,
+) {
+    let (purpose, body) = match result {
+        Ok(()) => (
+            SavedSeedPromptPurpose::Saved,
+            strings.label("TXT_GAME_WAS_SAVED", "The game was saved."),
+        ),
+        Err(error) => {
+            log::warn!("Save browser: {error}");
+            (
+                SavedSeedPromptPurpose::Error,
+                strings.label("TXT_ERROR_SAVING_GAME", "Error saving game."),
+            )
+        }
+    };
+    browser.show_prompt(strings, purpose, body, false);
 }
 
 /// Complete a saved-game load attempt: clear the browser on success (returning
@@ -883,199 +688,12 @@ pub fn report_saved_game_load_error(
         body.push_str("\n\n");
         body.push_str(detail);
     }
-    show_saved_game_prompt(
-        screen,
-        saved_games,
-        menus,
+    ActiveBrowser::on(screen, saved_games, menus).show_prompt(
         strings,
         SavedSeedPromptPurpose::Error,
         body,
         false,
     );
-}
-
-/// Apply `results` from the saved-game browser widgets and return host effects.
-pub fn apply_saved_game_input(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    session_mode: SessionMode,
-    campaign_names: &CampaignScenarioNames,
-    sim_runtime: &SimHost,
-    presentation: &MatchPresentationState,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    repository: &SaveRepository,
-    rules: Option<&RuleSet>,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
-    results: Vec<BrowserInputResult<PathBuf>>,
-) -> Vec<SavedGameEffect> {
-    let mut effects = Vec::new();
-    for result in results {
-        match result {
-            BrowserInputResult::Outcome(outcome) => apply_saved_game_outcome(
-                platform,
-                renderer,
-                screen,
-                shell_layout,
-                session_mode,
-                campaign_names,
-                sim_runtime,
-                presentation,
-                saved_games,
-                menus,
-                repository,
-                rules,
-                strings,
-                settings,
-                outcome,
-                &mut effects,
-            ),
-            BrowserInputResult::PromptAnswer(answer) => {
-                resolve_saved_game_prompt(
-                    platform,
-                    renderer,
-                    screen,
-                    shell_layout,
-                    session_mode,
-                    campaign_names,
-                    sim_runtime,
-                    presentation,
-                    saved_games,
-                    menus,
-                    repository,
-                    rules,
-                    strings,
-                    settings,
-                    answer,
-                    &mut effects,
-                );
-                if *screen == GameScreen::MainMenu {
-                    effects.push(SavedGameEffect::RefreshMainMenuHover);
-                }
-            }
-            BrowserInputResult::Cue(cue) => effects.push(SavedGameEffect::PlayCue(cue)),
-        }
-    }
-    effects
-}
-
-/// Route a keyboard event to the active saved-game browser and return host effects.
-pub fn saved_game_key(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    session_mode: SessionMode,
-    campaign_names: &CampaignScenarioNames,
-    sim_runtime: &SimHost,
-    presentation: &MatchPresentationState,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    repository: &SaveRepository,
-    rules: Option<&RuleSet>,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
-    code: Option<KeyCode>,
-    text: Option<&str>,
-) -> Vec<SavedGameEffect> {
-    let results = if *screen == GameScreen::MainMenu {
-        saved_games.key(code, text)
-    } else if let Some(browser) = menus.saved_game_browser_mut() {
-        saved_file_input::key(browser, code, text)
-    } else {
-        return Vec::new();
-    };
-    apply_saved_game_input(
-        platform,
-        renderer,
-        screen,
-        shell_layout,
-        session_mode,
-        campaign_names,
-        sim_runtime,
-        presentation,
-        saved_games,
-        menus,
-        repository,
-        rules,
-        strings,
-        settings,
-        results,
-    )
-}
-
-/// Route one pointer message (`down`: `None` for move) to the in-game saved-game
-/// browser and return host effects.
-pub fn saved_game_pointer(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    shell_layout: &ShellLayout,
-    session_mode: SessionMode,
-    campaign_names: &CampaignScenarioNames,
-    sim_runtime: &SimHost,
-    input: &MatchInputState,
-    presentation: &MatchPresentationState,
-    saved_games: &mut SavedGamesPage,
-    menus: &mut MatchMenusState,
-    repository: &SaveRepository,
-    rules: Option<&RuleSet>,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
-    down: Option<bool>,
-) -> Vec<SavedGameEffect> {
-    let Some(mode) = menus.saved_game_browser().map(|b| b.mode) else {
-        return Vec::new();
-    };
-    let Some(layout) = saved_game_layout(
-        platform,
-        renderer,
-        screen,
-        sim_runtime,
-        presentation,
-        menus,
-        rules,
-        settings,
-        mode,
-    ) else {
-        return Vec::new();
-    };
-    let extent = (layout.screen.w as u32, layout.screen.h as u32);
-    let pointer = in_game_shell_layout::in_game_shell_cursor(
-        platform,
-        renderer,
-        screen,
-        input,
-        presentation,
-        settings,
-    );
-    let results = if *screen == GameScreen::MainMenu {
-        saved_games.pointer(&layout, extent, pointer, down)
-    } else if let Some(browser) = menus.saved_game_browser_mut() {
-        saved_file_input::pointer(browser, &layout, extent, pointer, down)
-    } else {
-        return Vec::new();
-    };
-    apply_saved_game_input(
-        platform,
-        renderer,
-        screen,
-        shell_layout,
-        session_mode,
-        campaign_names,
-        sim_runtime,
-        presentation,
-        saved_games,
-        menus,
-        repository,
-        rules,
-        strings,
-        settings,
-        results,
-    )
 }
 
 /// Update in-game saved-game browser scroll repeat, thumb drag, and edit scroll.

@@ -5,6 +5,8 @@
 use super::*;
 
 pub(crate) struct FreshMapLoadServices<'a> {
+    pub(crate) world_only_preview: bool,
+    pub(crate) purpose: crate::sim::runtime::ScenarioPurpose,
     pub(crate) gpu: &'a GpuContext,
     pub(crate) batch: &'a BatchRenderer,
     pub(crate) asset_manager: &'a mut AssetManager,

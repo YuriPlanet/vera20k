@@ -17,6 +17,7 @@ already entered.
 | `/build` | Toggles instant build for your house. |
 | `/build anywhere open` | Toggles build-anywhere for your house (`close` turns it off; the bare form toggles). Placement still keeps occupancy and map bounds. |
 | `/power` | Toggles infinite power for your house; the panel's Infinite Power card is the same switch. |
+| `/repair` or `/autorepair` | Repairs your damaged buildings for free by 1% of maximum health per tick. While active, it replaces paid repairs. |
 | `/reveal` | Toggles persistent full-map visibility; `/spysat` is the one-shot reveal. |
 | `/ai easy` | Moves every computer player to that difficulty. |
 | `/ai hard Computer1` | Moves one computer; `/ai` alone lists them. |
@@ -28,7 +29,7 @@ already entered.
 | `/spawn ZEP 100` | Places up to 100 Kirov Airships where you click. |
 | `/help` | Lists the commands. |
 
-`/build` (including `/build anywhere`), `/power`, `/ore`, `/reveal`, `/elite`, `/ai`, and `/money` without an amount
+`/build` (including `/build anywhere`), `/power`, `/repair`, `/ore`, `/reveal`, `/elite`, `/ai`, and `/money` without an amount
 are trainer writes: they need **Allow cheat codes**, close replay recording for
 the match, and never enter a network match. `/money <amount>` stays a recorded
 cheat command that replays like `/spysat`.
@@ -48,9 +49,18 @@ the cell's ore or gem type while the cell keeps its density, and a density-0
 cell still yields nothing. `/reveal` also accepts `/map` and `/fullmap`;
 `/build` accepts `/instantbuild`; `/elite` accepts `/promote`.
 
-`/spawn` accepts infantry, vehicle, ship and aircraft IDs from the active rules,
-including units added by a mod. Both `/spawn` and `/rhino` accept 1 to 1,000
-units per order.
+`/spawn` accepts infantry, vehicle, ship, aircraft and building IDs from the
+active rules, including units and buildings added by a mod. Both `/spawn` and
+`/rhino` accept 1 to 2,000 objects per order.
+
+Building IDs (including walls and building upgrades) arm the same foundation
+placement cursor as ordinary construction, with its occupied-area grid and
+ghost preview. Cheat placement skips the completed factory product and the
+build-area proximity ring and shroud, but keeps the terrain, slope, bridge,
+occupancy and map-bounds checks. Unexplored cells show their foundation preview
+and accept placement. The first building aligns its foundation with the clicked
+cell; further buildings fill suitable origins around it. The Cheat Panel's
+**Unit Spawner** lists these buildings under the **BLD** filter.
 
 To place a group, type the command and press **Enter**. You can move the camera
 to find your spot, then **left-click the battlefield** to spawn the group.

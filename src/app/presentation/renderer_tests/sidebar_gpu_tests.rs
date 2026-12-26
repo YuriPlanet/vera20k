@@ -118,6 +118,8 @@ impl Gpu {
             });
         let (neutral_a, neutral_a_uniform) =
             crate::render::shroud_buffer::neutral_gpu_source(&self.device, &self.queue);
+        let neutral_smooth =
+            crate::render::smooth_lightmap::neutral_gpu_source(&self.device, &self.queue);
         let camera_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
@@ -133,6 +135,18 @@ impl Gpu {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: neutral_a_uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&neutral_smooth.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&neutral_smooth.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: neutral_smooth.uniform.as_entire_binding(),
                 },
             ],
         });

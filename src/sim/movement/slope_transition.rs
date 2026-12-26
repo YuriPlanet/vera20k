@@ -8,7 +8,7 @@
 //! helpers are `CDTimerClass::Start @ 0x0046B640` and `Remaining @ 0x004B4D70`.
 
 use crate::map::entities::EntityCategory;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity_state::GameEntity;
 
 pub use vera20k_sim_world::sim::movement::slope_state::{
     SLOPE_TRANSITION_FRAMES, SlopeRenderPhase, SlopeTransitionState,
@@ -55,7 +55,7 @@ fn state_for_entity_mut(entity: &mut GameEntity) -> Option<&mut SlopeTransitionS
 
 /// FootClass::Unlimbo @ `0x004D7170` dispatches the active locomotor force-
 /// slope slot at `0x004D71A9` only after TechnoClass::Unlimbo succeeds.
-pub(crate) fn snap_after_successful_unlimbo(
+pub fn snap_after_successful_unlimbo(
     entity: &mut GameEntity,
     on_bridge: bool,
     sampled_slope: u8,
@@ -68,11 +68,7 @@ pub(crate) fn snap_after_successful_unlimbo(
 }
 
 /// Whether [`sample_process_entry`] will change the locomotor-owned state.
-pub(crate) fn process_entry_changes(
-    entity: &GameEntity,
-    on_bridge: bool,
-    sampled_slope: u8,
-) -> bool {
+pub fn process_entry_changes(entity: &GameEntity, on_bridge: bool, sampled_slope: u8) -> bool {
     state_for_entity(entity).is_some_and(|state| {
         if on_bridge {
             // Cancel an unfinished approach tilt when reaching the deck.
@@ -85,7 +81,7 @@ pub(crate) fn process_entry_changes(
 
 /// Drive Process `0x004B050B..0x004B0557` and Ship Process
 /// `0x0069FC1B..0x0069FC67` sample before any track/movement branch.
-pub(crate) fn sample_process_entry(
+pub fn sample_process_entry(
     entity: &mut GameEntity,
     on_bridge: bool,
     sampled_slope: u8,
@@ -103,12 +99,12 @@ pub(crate) fn sample_process_entry(
     }
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_movement_core))]
 mod tests {
     use super::{SlopeRenderPhase, SlopeTransitionState};
     use crate::map::entities::EntityCategory;
     use crate::rules::locomotor_type::LocomotorKind;
-    use crate::sim::game_entity::GameEntity;
+    use crate::sim::game_entity_state::GameEntity;
     use crate::sim::movement::locomotion::LocomotorRuntimePayload;
     use crate::sim::movement::locomotor::LocomotorState;
 

@@ -108,6 +108,7 @@ use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::object_deselect;
 use crate::sim::world::techno_select;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
+pub use vera20k_sim_world::sim::powered_unit_state::Deactivation;
 
 pub use vera20k_sim_world::sim::powered_unit_state::PoweredCenter;
 
@@ -115,29 +116,6 @@ pub use vera20k_sim_world::sim::powered_unit_state::PoweredCenter;
 pub(crate) const EVA_ROBOT_TANKS_OFFLINE: &str = "EVA_RobotTanksOffline";
 /// String `0x00824FE4`.
 pub(crate) const EVA_ROBOT_TANKS_BACK_ONLINE: &str = "EVA_RobotTanksBackOnline";
-
-/// `TechnoClass+0x1C8`: offline for want of a powering building (a Robot
-/// Tank). `TechnoClass::Deactivate @ 0x0070FC90` raises it and `Reactivate @
-/// 0x0070FBE0` clears it; selection, orders, fire, the select voice and the
-/// voxel draw read it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct Deactivation {
-    offline: bool,
-}
-
-impl Deactivation {
-    /// The object is offline.
-    pub const fn is_offline(self) -> bool {
-        self.offline
-    }
-
-    /// Install a fixture's state.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, offline: bool) {
-        self.offline = offline;
-    }
-}
 
 /// The `PowersUnit=` arms of the operational-edge dispatcher
 /// (`0x004549B0`), which run before the rest of it: coming online, an
@@ -935,7 +913,7 @@ impl Simulation {
             .status_mut(id)
             .expect("same object")
             .deactivated_mut()
-            .offline = deactivated;
+            .latch(deactivated);
     }
 }
 

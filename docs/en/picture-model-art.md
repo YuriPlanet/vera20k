@@ -345,6 +345,16 @@ an animation plays by its own frame times. Presentation only.
   its count, `barrel` modulo its own without a turret, else frame 0. A
   projectile draws frame 0 (Bullet draw `46B0C0`); a debris piece, and its
   shadow, the rest pose, as VoxelAnim draw `749DCE` draws no HVA.
+- On a directional radar vehicle, the game supplies the live bearing and tilt.
+  A GLB turret follows the full heading of the beam. **Smooth unit movement**
+  interpolates both the turret and the field between ticks. The minimap and
+  detection follow the scan itself. Voxel turrets keep their 32 facings.
+  Keep the turret axis at the horizontal origin and place it with `TurretOffset=`.
+  Animate rotation on a direct child of `turret` named `ELEVATION` in the
+  turret clip. The angle selects a pose from the entire clip, from horizontal
+  at the first key to 60° at the last, so lift and cable nodes in that clip
+  follow the panel. Leave the bearing out of the clip. Other turret animations
+  use their normal frame counter.
 - Materials: the base colour texture or factor, the normal texture, the emissive
   texture or factor (emissive parts are unlit), `alphaMode`. Metallic and
   roughness are ignored; light follows the game's voxel light: a unit's and

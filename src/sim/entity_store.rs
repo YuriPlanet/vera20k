@@ -33,44 +33,45 @@
 //!   existing Cell geometry and bucket kernels, never app/presentation state.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-pub(crate) use vera20k_sim_storage::sim::slots::EntitySlot;
+pub use vera20k_sim_storage::sim::slots::EntitySlot;
 use vera20k_sim_storage::sim::slots::Slots;
 
 mod blocker_changes;
 mod classes;
 mod components;
-pub(crate) mod destructor_phase;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
 mod ground_motion;
 mod hot_status;
+pub mod hot_status_state;
 mod indexes;
 mod layout;
 mod mut_views;
+mod records;
 mod rest;
 mod turn;
 mod views;
 mod walks;
 
-pub(crate) use walks::DescendingIds;
+pub use walks::DescendingIds;
 pub use walks::LiveSlot;
 
 use components::HotComponents;
 pub use components::HotCore;
 pub use components::HotMut;
 pub use components::HotRow;
-pub(crate) use components::MovementHotMut;
-pub(crate) use ground_motion::{GroundPoseMut, GroundSteps};
+pub use components::MovementHotMut;
+pub use ground_motion::{GroundPoseMut, GroundSteps};
 pub use hot_status::HotStatus;
-pub(crate) use rest::{RestDecision, RestState};
+pub use rest::{RestDecision, RestState};
 pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::touch_log::{TouchLog, Touched};
 
-pub(crate) use vera20k_sim_world::sim::authority_tokens::{
+pub use crate::sim::authority_tokens::{
     AirMembershipAuthority, AnimHolderAuthority, OwnerChangeAuthority, UnreadNamesAuthority,
 };
 
@@ -245,7 +246,7 @@ impl EntityStore {
 
     /// The current plane chooses the sources for the next update. Switching
     /// overlay mode always rebuilds the plane before it consumes a narrower log.
-    pub(crate) fn take_blocker_sources(&mut self, buildings_only: bool) -> Touched {
+    pub fn take_blocker_sources(&mut self, buildings_only: bool) -> Touched {
         self.touched.buildings_only = buildings_only;
         self.touched.blockers.take()
     }
@@ -286,7 +287,7 @@ impl EntityStore {
 
     /// True asks for a full rebuild. The caller also discards its generation
     /// on a layout change, so marks predating compaction can never be reused.
-    pub(crate) fn drain_blocker_changes(&mut self, invalidate: impl FnMut(usize)) -> bool {
+    pub fn drain_blocker_changes(&mut self, invalidate: impl FnMut(usize)) -> bool {
         self.blocker_changes.drain(invalidate)
     }
 
@@ -299,7 +300,7 @@ impl EntityStore {
     /// index last read of it. Not a hand-out and no lookup for a caller:
     /// forgetting the transient note neither wakes an object nor notes it in
     /// the logs or the lookup counts.
-    pub(crate) fn take_unread_names(&mut self) -> Touched {
+    pub fn take_unread_names(&mut self) -> Touched {
         let logged = self.touched.expiry.take();
         let cols = &mut self.cols;
         match logged {
@@ -343,19 +344,19 @@ impl EntityStore {
     }
 
     /// Take the look log, leaving it empty.
-    pub(crate) fn take_looks(&mut self) -> Touched {
+    pub fn take_looks(&mut self) -> Touched {
         self.looks.take()
     }
 
     /// Note that an in-place write changed how `stable_id` draws: its type
     /// or a disguise it puts on.
-    pub(crate) fn note_look(&mut self, stable_id: u64) {
+    pub fn note_look(&mut self, stable_id: u64) {
         self.looks.note(stable_id, self.cols.slots.len());
     }
 
     /// Hint at an upcoming awake actor without touching its marks or focus.
     #[inline]
-    pub(crate) fn warm_at_slot(&self, slot: EntitySlot) {
+    pub fn warm_at_slot(&self, slot: EntitySlot) {
         if !crate::util::prefetch::ENABLED || !self.slot_matches(slot) {
             return;
         }
@@ -370,7 +371,7 @@ impl EntityStore {
 
     /// Use the same hint for a turn that has only an ID or a stale slot.
     #[inline]
-    pub(crate) fn warm_with_slot_hint(&self, hint: Option<EntitySlot>, stable_id: u64) {
+    pub fn warm_with_slot_hint(&self, hint: Option<EntitySlot>, stable_id: u64) {
         if crate::util::prefetch::ENABLED
             && let Some(slot) = hint
                 .filter(|&slot| self.slot_matches(slot))
@@ -386,7 +387,7 @@ impl EntityStore {
     /// unchanged: it reads no entity, counts as no lookup and leaves the focus
     /// alone.
     #[inline]
-    pub(crate) fn warm_movement_at(&self, slot: EntitySlot) {
+    pub fn warm_movement_at(&self, slot: EntitySlot) {
         if !crate::util::prefetch::ENABLED || !self.slot_matches(slot) {
             return;
         }
@@ -399,7 +400,7 @@ impl EntityStore {
 
     /// How many mutable hand-outs the store has made (test builds only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn hand_outs(&self) -> u64 {
+    pub fn hand_outs(&self) -> u64 {
         self.touched.hand_outs
     }
 
@@ -428,7 +429,7 @@ impl EntityStore {
     /// Monotonic counter bumped whenever [`Self::remove`] removes a live
     /// entity.
     #[inline]
-    pub(crate) const fn removals(&self) -> u64 {
+    pub const fn removals(&self) -> u64 {
         self.removals
     }
 
@@ -436,7 +437,7 @@ impl EntityStore {
     /// the objects (`Simulation::presentation_copy`): drawing reads them
     /// from its presentation frame. Debug builds panic on a read of it, so a
     /// reader still reaching for the world's objects shows up in any draw.
-    pub(crate) fn detached() -> Self {
+    pub fn detached() -> Self {
         Self {
             detached: true,
             ..Self::new()
@@ -455,7 +456,7 @@ impl EntityStore {
     /// Whether `slot` still refers to the same live entity (not removed,
     /// replaced, or shifted by compaction).
     #[inline]
-    pub(crate) fn slot_matches(&self, slot: EntitySlot) -> bool {
+    pub fn slot_matches(&self, slot: EntitySlot) -> bool {
         self.check_attached();
         self.cols.slots.matches(slot)
     }
@@ -479,14 +480,14 @@ impl EntityStore {
     /// Defer automatic slot compaction during a pass or delete drain so cached
     /// `EntitySlot` handles remain stable until [`Self::compact_if_needed`].
     #[inline]
-    pub(crate) fn set_defer_compaction(&mut self, defer: bool) {
+    pub fn set_defer_compaction(&mut self, defer: bool) {
         self.defer_compaction = defer;
     }
 
     /// Monotonic counter bumped whenever existing `EntitySlot` handles may
     /// shift or regenerate (compaction, out-of-order insert, replacement).
     #[inline]
-    pub(crate) fn slot_layout_version(&self) -> u64 {
+    pub fn slot_layout_version(&self) -> u64 {
         self.cols.slots.version()
     }
 
@@ -495,14 +496,14 @@ impl EntityStore {
     /// by slot can check a slot it kept against this, and slot order is id
     /// order. Reading it counts no lookup.
     #[inline]
-    pub(crate) fn slot_ids(&self) -> &[u64] {
+    pub fn slot_ids(&self) -> &[u64] {
         self.check_attached();
         self.cols.slots.ids()
     }
 
     /// Cache this object's slot or its absence for the rest of the turn.
     #[inline]
-    pub(crate) fn focus(&mut self, stable_id: u64) {
+    pub fn focus(&mut self, stable_id: u64) {
         self.cols.slots.focus(stable_id, None);
     }
 
@@ -510,11 +511,7 @@ impl EntityStore {
     /// optional cached slot hint when its generation still matches so hot grid
     /// walks avoid hashing `stable_id`.
     #[inline]
-    pub(crate) fn resolve_slot(
-        &self,
-        hint: Option<EntitySlot>,
-        stable_id: u64,
-    ) -> Option<EntitySlot> {
+    pub fn resolve_slot(&self, hint: Option<EntitySlot>, stable_id: u64) -> Option<EntitySlot> {
         if let Some(slot) = hint
             && self.slot_matches(slot)
         {
@@ -528,37 +525,37 @@ impl EntityStore {
     /// if the slot currently holds a live entity. Avoids the `slot_of(id)` index
     /// lookups during full-store scans such as `mark_resting_after_pass`.
     #[inline]
-    pub(crate) fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
+    pub fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
         Some((self.cols.slots.at(index)?, self.cols.slots.ids()[index]))
     }
 
     /// Whether `slot` still refers to the same live entity.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub(crate) fn is_live_slot(&self, slot: EntitySlot) -> bool {
+    pub fn is_live_slot(&self, slot: EntitySlot) -> bool {
         self.slot_matches(slot)
     }
 
     /// Return the `stable_id` stored at `slot` if its generation still matches.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub(crate) fn id_at_slot(&self, slot: EntitySlot) -> Option<u64> {
+    pub fn id_at_slot(&self, slot: EntitySlot) -> Option<u64> {
         self.slot_matches(slot)
             .then(|| self.cols.slots.ids()[slot.index()])
     }
 
     /// Reuse-checked immutable lookup by generational [`EntitySlot`] alone.
     #[inline]
-    pub(crate) fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
+    pub fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
         self.slot_matches(slot)
             .then(|| self.cols.entities[slot.index()].as_ref())
             .flatten()
     }
 
     /// Reuse-checked mutable lookup by generational [`EntitySlot`] alone.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub(super) fn get_slot_mut(&mut self, slot: EntitySlot) -> Option<&mut GameEntity> {
+    pub fn get_slot_mut(&mut self, slot: EntitySlot) -> Option<&mut GameEntity> {
         if !self.slot_matches(slot) {
             return None;
         }
@@ -571,14 +568,14 @@ impl EntityStore {
     /// Focus `stable_id` at a known `slot`, skipping the id-index hash lookup
     /// when `slot` still matches its live generation.
     #[inline]
-    pub(crate) fn focus_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+    pub fn focus_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         self.cols.slots.focus(stable_id, Some(slot));
     }
 
     /// Direct-slot immutable lookup of `stable_id`, skipping the id-index hash
     /// lookup when `slot` still matches its live generation.
     #[inline]
-    pub(crate) fn get_at_slot(
+    pub fn get_at_slot(
         &self,
         slot: EntitySlot,
         stable_id: u64,
@@ -588,7 +585,7 @@ impl EntityStore {
 
     /// Resolve a live handle. Repeated reads of the focused ID skip the index.
     #[inline]
-    pub(crate) fn slot_of(&self, stable_id: u64) -> Option<EntitySlot> {
+    pub fn slot_of(&self, stable_id: u64) -> Option<EntitySlot> {
         self.cols.slots.at(self.slot(stable_id)?)
     }
 
@@ -646,17 +643,6 @@ impl EntityStore {
     /// logically dead row from `begin_uninit` until the frame-tail
     /// pending-delete drain physically removes it.
     ///
-    /// Native evidence: `ObjectClass::UnInit @ 0x005F65F0` calls Defuse
-    /// (`0x004389B0`), `KillPassengers` (`0x00707CB0`) and
-    /// `DispatchPointerExpiredCleanup @ 0x007258D0` (`0x005F6616`) and only
-    /// then clears alive (`mov byte ptr [esi+0x90], 0` at `0x005F6625`); it
-    /// does not remove the object from the global Techno array (`0xA8EC78`).
-    /// That erase happens in the Techno destructor (`0x006F461C..0x006F463B`,
-    /// vector find + `erase @ 0x0063F000`). Action36 (`0x006E0B60`) walks the
-    /// raw array (`count 0xA8EC88`, `items 0xA8EC7C`) without an IsAlive
-    /// filter, so a native Techno-array scan still sees a half-dead row until
-    /// the destructor removes it.
-    ///
     /// Retained-coordinate readers and the native array/destructor walks may
     /// use this resolver. System passes that update, target, damage, trigger
     /// events or schedule work must use [`Self::get_if_object_alive`] /
@@ -673,7 +659,7 @@ impl EntityStore {
     /// system paths that must not treat a logically dead row awaiting
     /// pending delete as an ordinary object. Native-array scans and
     /// destructor/coordinate readers intentionally keep using [`Self::get`]
-    /// (see its native evidence).
+    /// for pending-delete rows.
     #[inline]
     pub fn get_if_object_alive(&self, stable_id: u64) -> Option<&GameEntity> {
         if !self.is_object_alive(stable_id) {
@@ -717,7 +703,7 @@ impl EntityStore {
 
     /// Suspend `Foot+0x6B6` raw occupation writing while a mover carries `stable_id`.
     #[inline]
-    pub(crate) fn suspend_foot_occupation(&mut self, stable_id: u64) {
+    pub fn suspend_foot_occupation(&mut self, stable_id: u64) {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
@@ -728,7 +714,7 @@ impl EntityStore {
 
     /// Direct-slot variant of [`Self::suspend_foot_occupation`] avoiding id hashing.
     #[inline]
-    pub(crate) fn suspend_foot_occupation_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+    pub fn suspend_foot_occupation_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.slots.ids()[idx], stable_id);
@@ -742,7 +728,7 @@ impl EntityStore {
 
     /// Resume `Foot+0x6B6` raw occupation writing on arrival, warp, or new locomotor.
     #[inline]
-    pub(crate) fn resume_foot_occupation(&mut self, stable_id: u64) {
+    pub fn resume_foot_occupation(&mut self, stable_id: u64) {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
@@ -753,7 +739,7 @@ impl EntityStore {
 
     /// IonBlast (`0x0053CF7F`) stores the ripple's signed pixel lift on `stable_id`.
     #[inline]
-    pub(crate) fn lift_by_ion_blast(&mut self, stable_id: u64, pixels: i8) {
+    pub fn lift_by_ion_blast(&mut self, stable_id: u64, pixels: i8) {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
@@ -763,7 +749,7 @@ impl EntityStore {
 
     /// FootAI (`0x004DAECA`) clears the transient draw lift if nonzero.
     #[inline]
-    pub(crate) fn clear_ion_blast_lift(&mut self, stable_id: u64) {
+    pub fn clear_ion_blast_lift(&mut self, stable_id: u64) {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
@@ -777,7 +763,7 @@ impl EntityStore {
     /// Direct-slot [`Self::clear_ion_blast_lift`] avoiding id-index hashing
     /// and cold entity loads.
     #[inline]
-    pub(crate) fn clear_ion_blast_lift_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+    pub fn clear_ion_blast_lift_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.slots.ids()[idx], stable_id);
@@ -818,7 +804,7 @@ impl EntityStore {
     /// `get_mut` for an entity `admit` accepts, which it reads first: one it
     /// refuses is not handed out, so it stays out of the touch logs. For walks
     /// that visit every entity and change few.
-    pub(super) fn get_mut_if(
+    pub fn get_mut_if(
         &mut self,
         stable_id: u64,
         admit: impl FnOnce(&GameEntity) -> bool,
@@ -837,7 +823,7 @@ impl EntityStore {
     /// `stable_id` without waking resting marks or recording touch-log
     /// hand-outs. In lockstep multiplayer, local control groups are UI-only
     /// state unread by simulation, hashes, blockers, or pointer expiry.
-    pub(crate) fn assign_local_control_group_without_waking(
+    pub fn assign_local_control_group_without_waking(
         &mut self,
         stable_id: u64,
         group: i32,
@@ -871,6 +857,6 @@ impl EntityStore {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 #[path = "entity_store_tests.rs"]
 mod tests;

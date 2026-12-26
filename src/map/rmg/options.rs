@@ -219,9 +219,9 @@ impl RmgOptions {
 
     /// Apply a `.SED`'s `[RandomMap]` keys over `self`.
     ///
-    /// A missing key leaves the existing field alone because the original
-    /// passes that field as the reader default. A present malformed value uses
-    /// native `atoi` semantics and therefore becomes zero. Does not normalize.
+    /// Missing original settings retain their current values. VERA options
+    /// omitted when off reset to their defaults. The caller normalizes after
+    /// applying the settings.
     /// `ares`: Ares.dll is loaded (the game is read the Ares way), so the
     /// Urban Areas box is read too.
     pub fn apply_sed(&mut self, ini: &IniFile, ares: bool) {
@@ -252,13 +252,14 @@ impl RmgOptions {
         // whatever `self` held.
         self.urban_enabled = section.read_bool(VERA_URBAN_KEY, false);
         self.fair_starts = section.read_bool(VERA_FAIR_KEY, false);
-        // VERA: the Advanced sliders; absent means the original's behaviour.
-        read(VERA_TECH_AMOUNT_KEY, &mut self.tech_building_amount);
-        read(VERA_DERELICT_KEY, &mut self.derelict_amount);
-        read(VERA_DAMAGE_KEY, &mut self.damage_amount);
-        read(VERA_CIVILIAN_KEY, &mut self.civilian_amount);
-        read(VERA_ANIMAL_KEY, &mut self.animal_amount);
-        read(VERA_WILD_KEY, &mut self.wild_amount);
+        // A saved map omits neutral sliders at zero, even when the editor
+        // currently has a different value for them.
+        self.tech_building_amount = section.read_int(VERA_TECH_AMOUNT_KEY, 0);
+        self.derelict_amount = section.read_int(VERA_DERELICT_KEY, 0);
+        self.damage_amount = section.read_int(VERA_DAMAGE_KEY, 0);
+        self.civilian_amount = section.read_int(VERA_CIVILIAN_KEY, 0);
+        self.animal_amount = section.read_int(VERA_ANIMAL_KEY, 0);
+        self.wild_amount = section.read_int(VERA_WILD_KEY, 0);
         for extra in super::extras::Extra::ALL {
             let value = section.read_int(extra.key(), 0).clamp(0, 255);
             self.extras.set(extra, value as u8);

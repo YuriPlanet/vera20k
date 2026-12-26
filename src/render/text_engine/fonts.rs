@@ -32,8 +32,37 @@
 //!
 //! An installer's build (`language_folder`, src/render_build.rs) embeds only Noto Sans
 //! and reads each of the others from the languages folder the first time text
-//! needs a character from it, so a font can be removed after the build. Other
-//! builds embed them all.
+//! needs a character from it, so a font can be removed after the build.
+//! Android follows the same lookup order with compressed, local font data.
+
+/// The preview service exits after one picture. Its start markers only
+/// need GAME.FNT, so it can skip the whole set of UI fonts.
+#[cfg(target_os = "android")]
+static MAP_PICTURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
+pub fn use_map_picture_fonts() {
+    MAP_PICTURE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn map_picture() -> bool {
+    MAP_PICTURE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(packed_fonts)]
+include!(concat!(env!("OUT_DIR"), "/packed_fonts.rs"));
+
+/// The size bound comes from the original font at build time. Each frame is
+/// checked against that file before it goes into the library.
+#[cfg(packed_fonts)]
+pub(super) fn unpack(file: &str) -> Vec<u8> {
+    let &(_, frame, size) = PACKED
+        .iter()
+        .find(|&&(name, ..)| name == file)
+        .expect("bundled font");
+    zstd::bulk::decompress(frame, size).expect("verified font resource")
+}
 
 /// One bundled font file.
 pub struct BundledFont {
@@ -47,11 +76,27 @@ pub struct BundledFont {
     pub baseline_shift: f32,
 }
 
+impl BundledFont {
+    /// Consumers outside the text engine, such as the replay exporter, need
+    /// the original font file even when registration is deferred.
+    pub fn embedded_bytes(&self) -> Option<std::borrow::Cow<'static, [u8]>> {
+        use std::borrow::Cow;
+        if let Some(data) = self.data {
+            return Some(Cow::Borrowed(data));
+        }
+        #[cfg(packed_fonts)]
+        return Some(Cow::Owned(unpack(self.file)));
+        #[cfg(not(packed_fonts))]
+        None
+    }
+}
+
 /// One embedded font file, as a `static` so the bytes exist once however many
 /// codegen units inline the function that asks for them. A browser build
 /// fetches its fonts (`web_fonts`), and the Android map-picture helper, built
 /// without `ui-fonts`, has none.
 #[cfg(not(any(
+    packed_fonts,
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
     all(target_os = "android", not(feature = "ui-fonts"))
 )))]
@@ -70,12 +115,14 @@ macro_rules! font {
         BundledFont {
             file: $file,
             #[cfg(not(any(
+                packed_fonts,
                 language_folder,
                 all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
                 all(target_os = "android", not(feature = "ui-fonts"))
             )))]
             data: Some(font_data!($file)),
             #[cfg(any(
+                packed_fonts,
                 language_folder,
                 all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
                 all(target_os = "android", not(feature = "ui-fonts"))
@@ -96,7 +143,18 @@ pub const NOTO_SANS_FILE: &str = "NotoSans-VF.ttf";
 /// browser build fetches it before the game starts
 /// ([`super::web_fonts::preloaded`]).
 pub fn noto_sans() -> &'static [u8] {
+    #[cfg(target_os = "android")]
+    if map_picture() {
+        return &[];
+    }
+    #[cfg(packed_fonts)]
+    {
+        static DATA: std::sync::LazyLock<Vec<u8>> =
+            std::sync::LazyLock::new(|| unpack(NOTO_SANS_FILE));
+        return &DATA;
+    }
     #[cfg(not(any(
+        packed_fonts,
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
         all(target_os = "android", not(feature = "ui-fonts"))
     )))]
