@@ -1703,6 +1703,19 @@ fn think_with_cache(
     let wanted_power_cell: std::cell::OnceCell<Option<i32>> = std::cell::OnceCell::new();
     let wanted_power = || {
         *wanted_power_cell.get_or_init(|| {
+            // Retail BuildPower omits the Soviet reactor. Use the regular
+            // plant for the reserve calculation, but prefer the legal
+            // advanced plant when choosing what to build.
+            if let Some(house) = sim.houses().get(&owner)
+                && house.side_index() == 1
+                && let Some(advanced) = rules.general.building_types.nod_advanced_power.as_deref()
+                && let Some(plant) = rules.object(advanced)
+                && plant.power > 0
+                && !site_failed(house, plant.base_plan_type_index)
+                && roster.can_build(sim, rules, plant)
+            {
+                return Some(plant.base_plan_type_index);
+            }
             wanted_from_roster(sim, rules, &view, Some(&roster), &rules.build_power_types)
         })
     };
