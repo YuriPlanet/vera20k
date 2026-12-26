@@ -41,6 +41,7 @@ const BUTTON_H: f32 = 32.0;
 const CONTENT_RIGHT: f32 = 632.0;
 const DETAILS_RIGHT: f32 = 614.0;
 const COPY_TIMER: usize = 1;
+const PROJECT_HOMEPAGE_URL: &str = "https://github.com/YuriPlanet/vera20k";
 
 const WS_POPUP: u32 = 0x8000_0000;
 const WS_CAPTION: u32 = 0x00C0_0000;
@@ -59,6 +60,7 @@ const WM_SIZE: u32 = 0x0005;
 const WM_PAINT: u32 = 0x000F;
 const WM_CLOSE: u32 = 0x0010;
 const WM_ERASEBKGND: u32 = 0x0014;
+const WM_SETCURSOR: u32 = 0x0020;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
@@ -89,6 +91,8 @@ const ICON_SMALL: usize = 0;
 const ICON_BIG: usize = 1;
 const IDI_APPLICATION: *const u16 = 32512 as *const u16;
 const IDC_ARROW: *const u16 = 32512 as *const u16;
+const IDC_HAND: *const u16 = 32649 as *const u16;
+const HTCLIENT: u32 = 1;
 const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
@@ -116,6 +120,8 @@ const COLOR_COPY_BORDER: u32 = 0xFFC9_C9CE;
 const COLOR_ACCENT: u32 = 0xFF00_67C0;
 const COLOR_ACCENT_HOVER: u32 = 0xFF11_70C8;
 const COLOR_ACCENT_PRESSED: u32 = 0xFF00_5A9E;
+const COLOR_LINK_HOVER: u32 = 0xFF00_5A9E;
+const COLOR_LINK_PRESSED: u32 = 0xFF00_44_78;
 const COLOR_WHITE: u32 = 0xFFFF_FFFF;
 
 const STRING_FORMAT_NO_WRAP: i32 = 0x1000;
@@ -286,6 +292,8 @@ unsafe extern "system" {
         flags: u32,
     ) -> i32;
     fn GetCursorPos(point: *mut Point) -> i32;
+    fn ScreenToClient(hwnd: Handle, point: *mut Point) -> i32;
+    fn SetCursor(cursor: Handle) -> Handle;
     fn MonitorFromPoint(point: Point, flags: u32) -> Handle;
     fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> i32;
     fn SendMessageW(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> isize;
@@ -447,6 +455,7 @@ enum Action {
     OpenCrashDir,
     OpenExportDir,
     Export,
+    OpenProjectHomepage,
 }
 
 struct ButtonLayout {
@@ -460,6 +469,7 @@ struct ButtonLayout {
 struct Layout {
     buttons: Vec<ButtonLayout>,
     copy: RectF,
+    project_link: RectF,
     /// Left edge of values; grows when a translation needs wider labels.
     value_x: f32,
 }
@@ -522,6 +532,7 @@ struct DialogState {
     exporting_label: String,
     open_export_dir: String,
     export_failed_heading: String,
+    project_link_label: String,
     fonts: Option<Fonts>,
     icon: Handle,
     small_icon: Handle,
@@ -532,6 +543,8 @@ struct DialogState {
     pressed: Option<usize>,
     copy_hover: bool,
     copy_pressed: bool,
+    project_hover: bool,
+    project_pressed: bool,
     copied: bool,
     focus: usize,
     keyboard_focus: bool,
@@ -576,6 +589,7 @@ impl DialogState {
             return Layout {
                 buttons: Vec::new(),
                 copy: RectF::new(0.0, 0.0, 0.0, 0.0),
+                project_link: RectF::new(0.0, 0.0, 0.0, 0.0),
                 value_x: VALUE_X,
             };
         };
@@ -651,9 +665,18 @@ impl DialogState {
             View::Exported(_) => PANEL_TOP + (48.0 - 26.0) / 2.0,
             View::Crashed | View::Exporting | View::ExportFailed(_) => 228.0 + (46.0 - 26.0) / 2.0,
         };
+        let buttons_left = buttons
+            .first()
+            .map_or(CONTENT_RIGHT, |button| button.rect.x);
+        let project_width = unsafe { canvas.measure(fonts.copy, &self.project_link_label) };
+        let project_width = (project_width + 8.0)
+            .max(24.0)
+            .min((buttons_left - PANEL_X).max(24.0))
+            .ceil();
         Layout {
             buttons,
             copy: RectF::new(DETAILS_RIGHT - copy_width, copy_y, copy_width, 26.0),
+            project_link: RectF::new(PANEL_X - 4.0, BUTTON_Y, project_width, BUTTON_H),
             value_x,
         }
     }
@@ -684,7 +707,7 @@ impl DialogState {
         let Some(action) = self
             .layout
             .as_ref()
-            .and_then(|layout| enabled_button_action(layout, index))
+            .and_then(|layout| focus_action(layout, index))
         else {
             return;
         };
@@ -701,6 +724,7 @@ impl DialogState {
                 }
             }
             Action::Export => self.start_export(hwnd),
+            Action::OpenProjectHomepage => open_target(PROJECT_HOMEPAGE_URL),
         }
     }
 
@@ -716,6 +740,8 @@ impl DialogState {
         self.pressed = None;
         self.copy_hover = false;
         self.copy_pressed = false;
+        self.project_hover = false;
+        self.project_pressed = false;
         self.keyboard_focus = false;
         self.view = View::Exporting;
         self.layout = None;
@@ -1094,19 +1120,23 @@ fn apply_dwm(hwnd: Handle) {
     }
 }
 
-fn open_folder(path: &str) {
+fn open_target(target: &str) {
     let operation = wide("open");
-    let path = wide(path);
+    let target = wide(target);
     unsafe {
         let _ = ShellExecuteW(
             ptr::null_mut(),
             operation.as_ptr(),
-            path.as_ptr(),
+            target.as_ptr(),
             ptr::null(),
             ptr::null(),
             SW_SHOWNORMAL,
         );
     }
+}
+
+fn open_folder(path: &str) {
+    open_target(path);
 }
 
 fn copy_to_clipboard(hwnd: Handle, text: &str) -> bool {
@@ -1161,8 +1191,24 @@ fn enabled_button_action(layout: &Layout, index: usize) -> Option<Action> {
         .map(|button| button.action)
 }
 
+fn hit_project_link(layout: &Layout, x: f32, y: f32) -> bool {
+    layout.project_link.w > 0.0 && layout.project_link.contains(x, y)
+}
+
+fn focus_count(layout: &Layout) -> usize {
+    layout.buttons.len() + usize::from(layout.project_link.w > 0.0)
+}
+
+fn focus_action(layout: &Layout, index: usize) -> Option<Action> {
+    if let Some(action) = enabled_button_action(layout, index) {
+        return Some(action);
+    }
+    (index == layout.buttons.len() && layout.project_link.w > 0.0)
+        .then_some(Action::OpenProjectHomepage)
+}
+
 fn next_enabled_focus(layout: &Layout, focus: usize, forward: bool) -> usize {
-    let count = layout.buttons.len();
+    let count = focus_count(layout);
     if count == 0 {
         return 0;
     }
@@ -1173,7 +1219,7 @@ fn next_enabled_focus(layout: &Layout, focus: usize, forward: bool) -> usize {
         } else {
             (index + count - 1) % count
         };
-        if !layout.buttons[index].disabled {
+        if focus_action(layout, index).is_some() {
             return index;
         }
     }
@@ -1380,6 +1426,55 @@ fn draw_path_block(
                 STRING_ALIGN_NEAR,
                 STRING_FORMAT_NO_WRAP,
                 STRING_TRIM_ELLIPSIS_PATH,
+            );
+        }
+    }
+}
+
+fn draw_project_link(
+    canvas: &Canvas,
+    fonts: &Fonts,
+    state: &DialogState,
+    rect: RectF,
+    focused: bool,
+) {
+    if rect.w <= 0.0 {
+        return;
+    }
+    let (color, underline_width) = if state.project_pressed {
+        (COLOR_LINK_PRESSED, 1.5)
+    } else if state.project_hover || focused {
+        (COLOR_LINK_HOVER, 1.5)
+    } else {
+        (COLOR_ACCENT, 1.0)
+    };
+    let text_rect = RectF::new(rect.x + 4.0, rect.y, (rect.w - 8.0).max(8.0), rect.h);
+    unsafe {
+        canvas.text_rect(
+            fonts.copy,
+            color,
+            &state.project_link_label,
+            text_rect,
+            STRING_ALIGN_NEAR,
+            STRING_ALIGN_CENTER,
+            STRING_FORMAT_NO_WRAP,
+            STRING_TRIM_ELLIPSIS_CHARACTER,
+        );
+        let y = rect.y + rect.h - 6.0;
+        canvas.line(
+            text_rect.x,
+            y,
+            text_rect.x + text_rect.w,
+            y,
+            color,
+            underline_width,
+        );
+        if focused {
+            canvas.stroke_round_rect(
+                RectF::new(rect.x + 0.5, rect.y + 0.5, rect.w - 1.0, rect.h - 1.0),
+                3.0,
+                COLOR_ACCENT,
+                1.0,
             );
         }
     }
@@ -1632,6 +1727,8 @@ fn draw(canvas: &Canvas, state: &DialogState) {
         let focused = state.keyboard_focus && state.focus == index;
         draw_button(canvas, fonts, button, hovered, pressed, focused);
     }
+    let project_focused = state.keyboard_focus && state.focus == layout.buttons.len();
+    draw_project_link(canvas, fonts, state, layout.project_link, project_focused);
 }
 
 fn state_ptr(hwnd: Handle) -> *mut DialogState {
@@ -1747,6 +1844,29 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             }
             0
         }
+        WM_SETCURSOR => {
+            if (lparam & 0xFFFF) as u32 == HTCLIENT {
+                if let Some(state) = unsafe { state_mut(hwnd) } {
+                    let mut point = Point { x: 0, y: 0 };
+                    let over_link = unsafe { GetCursorPos(&mut point) } != 0
+                        && unsafe { ScreenToClient(hwnd, &mut point) } != 0
+                        && state.layout.as_ref().is_some_and(|layout| {
+                            let scale = state.dpi.max(96) as f32 / 96.0;
+                            hit_project_link(layout, point.x as f32 / scale, point.y as f32 / scale)
+                        });
+                    if over_link {
+                        let hand = unsafe { LoadCursorW(ptr::null_mut(), IDC_HAND) };
+                        if !hand.is_null() {
+                            unsafe {
+                                SetCursor(hand);
+                            }
+                            return 1;
+                        }
+                    }
+                }
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_MOUSEMOVE => {
             if let Some(state) = unsafe { state_mut(hwnd) } {
                 unsafe {
@@ -1761,9 +1881,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                     .layout
                     .as_ref()
                     .is_some_and(|layout| layout.copy.contains(x, y));
-                let changed = state.hover != hover || state.copy_hover != copy_hover;
+                let project_hover = state
+                    .layout
+                    .as_ref()
+                    .is_some_and(|layout| hit_project_link(layout, x, y));
+                let changed = state.hover != hover
+                    || state.copy_hover != copy_hover
+                    || state.project_hover != project_hover;
                 state.hover = hover;
                 state.copy_hover = copy_hover;
+                state.project_hover = project_hover;
                 if !state.tracking_mouse {
                     let mut track = TrackMouseEventData {
                         cb_size: std::mem::size_of::<TrackMouseEventData>() as u32,
@@ -1788,6 +1915,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                 state.tracking_mouse = false;
                 state.hover = None;
                 state.copy_hover = false;
+                state.project_hover = false;
                 unsafe {
                     InvalidateRect(hwnd, ptr::null(), 0);
                 }
@@ -1811,15 +1939,26 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                 .layout
                 .as_ref()
                 .is_some_and(|layout| layout.copy.contains(x, y));
+            let project = state
+                .layout
+                .as_ref()
+                .is_some_and(|layout| hit_project_link(layout, x, y));
+            let project_focus = state
+                .layout
+                .as_ref()
+                .map_or(state.focus, |layout| layout.buttons.len());
             state.keyboard_focus = false;
-            if button.is_some() || copy {
+            if button.is_some() || copy || project {
                 unsafe {
                     SetCapture(hwnd);
                 }
                 state.pressed = button;
                 state.copy_pressed = copy && button.is_none();
+                state.project_pressed = project && button.is_none() && !copy;
                 if let Some(index) = button {
                     state.focus = index;
+                } else if project {
+                    state.focus = project_focus;
                 }
                 unsafe {
                     InvalidateRect(hwnd, ptr::null(), 0);
@@ -1840,6 +1979,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             let pressed = state.pressed.take();
             let copy_pressed = state.copy_pressed;
             state.copy_pressed = false;
+            let project_pressed = state.project_pressed;
+            state.project_pressed = false;
             let (x, y) = mouse_logical(lparam, state.dpi);
             let over_button = state
                 .layout
@@ -1849,6 +1990,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                 .layout
                 .as_ref()
                 .is_some_and(|layout| layout.copy.contains(x, y));
+            let over_project = state
+                .layout
+                .as_ref()
+                .is_some_and(|layout| hit_project_link(layout, x, y));
+            let project_focus = state
+                .layout
+                .as_ref()
+                .map_or(state.focus, |layout| layout.buttons.len());
             if let Some(index) = pressed {
                 if over_button == Some(index) {
                     state.focus = index;
@@ -1856,6 +2005,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                 }
             } else if copy_pressed && over_copy {
                 state.copy_path(hwnd);
+            } else if project_pressed && over_project {
+                state.focus = project_focus;
+                state.activate(hwnd, project_focus);
             }
             if !state.crash_dir.as_os_str().is_empty() {
                 unsafe {
@@ -1888,7 +2040,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             let count = state
                 .layout
                 .as_ref()
-                .map_or(0, |layout| layout.buttons.len());
+                .map_or(0, |layout| focus_count(layout));
             if count == 0 {
                 return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
             }
@@ -1902,6 +2054,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                     state.keyboard_focus = true;
                     state.hover = None;
                     state.pressed = None;
+                    state.project_hover = false;
+                    state.project_pressed = false;
                     unsafe {
                         InvalidateRect(hwnd, ptr::null(), 0);
                     }
@@ -1913,6 +2067,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
                     });
                     state.keyboard_focus = true;
                     state.hover = None;
+                    state.project_hover = false;
+                    state.project_pressed = false;
                     unsafe {
                         InvalidateRect(hwnd, ptr::null(), 0);
                     }
@@ -2120,6 +2276,7 @@ unsafe fn show_inner(crash_dir: PathBuf, text: NativeCrashText) -> bool {
         exporting_label: crate::i18n::tr("VERA:CrashDialogExporting"),
         open_export_dir: crate::i18n::tr("VERA:CrashDialogOpenExportDir"),
         export_failed_heading: crate::i18n::tr("VERA:CrashDialogExportFailedHeading"),
+        project_link_label: crate::i18n::tr("VERA:CrashDialogProjectHomepage"),
         fonts,
         icon,
         small_icon,
@@ -2130,6 +2287,8 @@ unsafe fn show_inner(crash_dir: PathBuf, text: NativeCrashText) -> bool {
         pressed: None,
         copy_hover: false,
         copy_pressed: false,
+        project_hover: false,
+        project_pressed: false,
         copied: false,
         focus: 2,
         keyboard_focus: false,
@@ -2236,6 +2395,7 @@ mod tests {
                 })
                 .collect(),
             copy: RectF::new(0.0, 0.0, 0.0, 0.0),
+            project_link: RectF::new(20.0, 20.0, 80.0, 32.0),
             value_x: 0.0,
         }
     }
@@ -2261,7 +2421,22 @@ mod tests {
         assert_eq!(next_enabled_focus(&layout, 2, false), 0);
 
         let exporting = make_layout([true, true, true]);
-        assert_eq!(next_enabled_focus(&exporting, 2, true), 2);
-        assert_eq!(next_enabled_focus(&exporting, 2, false), 2);
+        assert_eq!(next_enabled_focus(&exporting, 2, true), 3);
+        assert_eq!(next_enabled_focus(&exporting, 2, false), 3);
+        assert_eq!(next_enabled_focus(&exporting, 3, true), 3);
+    }
+
+    #[test]
+    fn project_link_is_in_keyboard_order_and_hit_test() {
+        let layout = make_layout([false, false, false]);
+        assert_eq!(focus_count(&layout), 4);
+        assert_eq!(next_enabled_focus(&layout, 2, true), 3);
+        assert_eq!(next_enabled_focus(&layout, 3, true), 0);
+        assert!(matches!(
+            focus_action(&layout, 3),
+            Some(Action::OpenProjectHomepage)
+        ));
+        assert!(hit_project_link(&layout, 30.0, 30.0));
+        assert!(!hit_project_link(&layout, 10.0, 30.0));
     }
 }

@@ -85,7 +85,9 @@ helper does not finish within 10 seconds, the crashing process writes a separate
 in the report, so a late helper rename cannot overwrite it. For an
 interactive player launch the helper then shows a native crash window listing
 the error type, crash address, thread id, crash dump and crash folder, with
-Close, Open crash folder and Export diagnostics actions; export builds the
+Close, Open crash folder and Export diagnostics actions; a Project homepage link
+in the bottom-left corner opens the repository in the default browser without
+uploading anything; export builds the
 `.zip` archive on a worker thread, showing an exporting message while the
 window stays responsive, and the same window then shows the archive path and
 size instead of opening a second message box. Captures, `-SPAWN` and
