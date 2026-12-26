@@ -1401,7 +1401,7 @@ fn think_with_cache(
             owner,
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         );
-    let mut situation = production::Situation {
+    let situation = production::Situation {
         approach: state.army.strategy.approach,
         enemy: planned.whole,
         enemy_units: planned.units,
@@ -1474,6 +1474,7 @@ fn think_with_cache(
                     || frame.saturating_sub(state.army.strategy.last_receipt) >= 600)
         },
     };
+    let mut situation = situation;
     let remote_tech = tuning.next_gen && !tuning.turtle && factories.war_factories > 0
         && state.army.tech_ride.is_none()
         && army::tech_rides::needs_crossing(sim, &view, &state.army);
