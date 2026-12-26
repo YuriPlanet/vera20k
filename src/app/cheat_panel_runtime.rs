@@ -70,6 +70,7 @@ struct CheatApplyContext<'a> {
     watching_whole_map: bool,
     spectator_map_view: bool,
     frame_stopped: bool,
+    session_mode: SessionMode,
     strings: &'a Strings,
     panel: &'a mut CheatPanelState,
     cheat_rpc: &'a mut CheatRpcOwner,
@@ -223,6 +224,7 @@ fn sync_sim_and_drain(
             watching_whole_map,
             spectator_map_view,
             frame_stopped: facts.frame_stopped,
+            session_mode: facts.session_mode,
             strings,
             panel,
             cheat_rpc,
@@ -1465,6 +1467,7 @@ fn service_cheat_rpc(
             watching_whole_map,
             spectator_map_view,
             frame_stopped: facts.frame_stopped,
+            session_mode: facts.session_mode,
             strings,
             panel,
             cheat_rpc,
@@ -1580,6 +1583,40 @@ fn rpc_spawn_at_cell(
             INVALID_PARAMS,
             "unknown type or invalid count for this match",
         ));
+    }
+    // Offline Campaign click-to-place spawns use the trainer path (the same as
+    // the local panel), while offline Skirmish keeps the replay-recorded cheat.
+    if ctx.session_mode == SessionMode::Campaign {
+        if let Some(home) = ctx.sim_runtime.home_runtime()
+            && let Err(error) = home.simulation.can_trainer_spawn_units(
+                &type_id,
+                count,
+                Some(cell),
+                None,
+                &home.resources.rules,
+            )
+        {
+            return Err(RpcError::new(SERVER_ERROR, error));
+        }
+        close_unmodified_recording(ctx);
+        let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
+            return Err(RpcError::new(SERVER_ERROR, "simulation busy"));
+        };
+        return match rt.simulation.trainer_spawn_units(
+            &type_id,
+            count,
+            Some(cell),
+            None,
+            &rt.resources.rules,
+        ) {
+            Ok(crate::sim::skirmish_cheats::CheatEffect::Spawned {
+                placed,
+                requested,
+                type_id,
+            }) => Ok(json!({ "placed": placed, "requested": requested, "type_id": type_id })),
+            Ok(_) => Err(RpcError::new(SERVER_ERROR, "unexpected cheat effect")),
+            Err(error) => Err(RpcError::new(SERVER_ERROR, error)),
+        };
     }
     let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Command) else {
         return Err(RpcError::new(SERVER_ERROR, "simulation busy"));
@@ -2937,6 +2974,7 @@ Color=00FFFF
             watching_whole_map: false,
             spectator_map_view: false,
             frame_stopped: false,
+            session_mode: SessionMode::Skirmish,
             strings: &strings,
             panel: &mut panel,
             cheat_rpc: &mut cheat_rpc,
