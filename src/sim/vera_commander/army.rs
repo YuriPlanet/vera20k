@@ -2109,7 +2109,7 @@ pub(crate) fn think_keeping(
     );
 
     if tuning.next_gen && state.mode != Mode::Retreat {
-        reinforce(view,sim,profiles,state,orders,&walkers,&mut defenders);
+        reinforce(view,sim,profiles,state,orders,&walkers,&air_guard,&mut defenders);
     }
     // Transports carry land units over the water.
     let free: Vec<&Own> = walkers
@@ -3950,6 +3950,7 @@ fn reinforce<'a>(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     walkers: &[&'a Own],
+    air_guard: &[u64],
     defenders: &mut Vec<&'a Own>,
 ) {
     let mut fights = Vec::new();
@@ -3981,7 +3982,7 @@ fn reinforce<'a>(
         return;
     }
     for &u in walkers {
-        if orders.held(u.id)
+        if air_guard.contains(&u.id) || orders.held(u.id)
             || u.docked
             || u.deployed
             || u.deploy_transitioning

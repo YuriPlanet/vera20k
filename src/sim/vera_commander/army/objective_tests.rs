@@ -524,6 +524,7 @@ fn mixed_home_guard_and_short_local_relief() {
     own[1].mission=Some(MissionType::Guard);
     own[2].mission=Some(MissionType::Guard);
     own[2].cell=(35,35);
+    own[3].mission=Some(MissionType::Guard);
     own[9].kind=Kind::Infantry;
     own[9].type_id=f.key("RIFLE");
     own[9].hp=100;
@@ -536,7 +537,8 @@ fn mixed_home_guard_and_short_local_relief() {
     let mut state=ArmyState::default();
     let mut orders=Orders::new(view.owner,1,1000);
     let mut defenders=vec![];
-    reinforce(&view,&f.sim,&f.profiles,&mut state,&mut orders,&group,&mut defenders);
+    reinforce(&view,&f.sim,&f.profiles,&mut state,&mut orders,&group,&[4],&mut defenders);
+    assert!(!orders.held(4));
     assert_eq!(state.orders[&2].target,60);
     assert!(!orders.held(3));
 }
