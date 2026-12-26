@@ -1433,18 +1433,51 @@ pub(crate) fn plan_with_roster(
             }
         }
     }
-    if tuning.next_gen && !situation.wants_mcv && !situation.income_inactive
+    if tuning.next_gen
+        && !situation.wants_mcv
+        && !situation.income_inactive
         && !needs_cover
         // Keep requested engineers, spies and detectors ahead of coil crews.
         && plan.lead[kind_slot(UnitChoiceKind::Infantry)] == 0
-        && super::army::supports_coil_charging(rules)
-        && let Some(trooper) = rules.object("SHK")
-        && can_build_obj(trooper)
-        && money >= situation.building_reserve.saturating_add(cost_of(sim.interner(), sim.houses(), owner, trooper, rules))
-        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "SHK")
     {
-        let count = |name| view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == name).count();
-        if count("SHK") < 2 * count("TESLA") {
+        let coils = view
+            .own
+            .iter()
+            .filter(|u| {
+                sim.interner()
+                    .object_type(u.type_id, rules)
+                    .is_some_and(super::army::is_overpowerable_coil)
+            })
+            .count();
+        let chargers = if coils > 0 {
+            view.own
+                .iter()
+                .filter(|u| {
+                    sim.interner()
+                        .object_type(u.type_id, rules)
+                        .is_some_and(|ty| super::army::is_coil_charger(ty, rules))
+                })
+                .count()
+        } else {
+            0
+        };
+        if chargers < 2 * coils
+            && let Some((index, _)) = rules
+                .all_objects()
+                .filter(|ty| super::army::is_coil_charger(ty, rules) && can_build_obj(ty))
+                .filter_map(|ty| {
+                    let cost = cost_of(sim.interner(), sim.houses(), owner, ty, rules);
+                    if money < situation.building_reserve.saturating_add(cost) {
+                        return None;
+                    }
+                    let index = rules.type_array_index(
+                        crate::rules::object_type::ObjectCategory::Infantry,
+                        &ty.id,
+                    )?;
+                    Some((index, cost))
+                })
+                .min_by_key(|&(index, cost)| (cost, index))
+        {
             plan.infantry.retain(|&id| id != index);
             plan.infantry.insert(0, index);
             plan.lead[2] = 1;

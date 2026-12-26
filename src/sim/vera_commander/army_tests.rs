@@ -5344,3 +5344,25 @@ fn cleanup_uses_the_current_survey_and_the_targets_own_losses() {
     view.remember(&mut memory);
     assert!(!cleanup(&sim, &memory, view.frame));
 }
+
+#[test]
+fn coil_charging_identifies_custom_named_coils_and_chargers_from_rules() {
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[BuildingTypes]\n0=MODCOIL\n1=PLAINDEF\n\
+         [InfantryTypes]\n0=MODSHK\n1=MODRIFLE\n\
+         [Warheads]\n0=ZapWH\n1=BulletWH\n\
+         [ZapWH]\nElectricAssault=yes\n\
+         [BulletWH]\nElectricAssault=no\n\
+         [ZapCharge]\nDamage=1\nROF=30\nRange=4\nWarhead=ZapWH\n\
+         [RifleGun]\nDamage=15\nROF=20\nRange=4\nWarhead=BulletWH\n\
+         [MODCOIL]\nStrength=600\nCost=1500\nOverpowerable=yes\n\
+         [PLAINDEF]\nStrength=600\nCost=1500\nOverpowerable=no\n\
+         [MODSHK]\nStrength=130\nCost=500\nPrimary=RifleGun\nSecondary=ZapCharge\n\
+         [MODRIFLE]\nStrength=100\nCost=200\nPrimary=RifleGun\n",
+    ))
+    .unwrap();
+    assert!(is_overpowerable_coil(rules.object("MODCOIL").unwrap()));
+    assert!(!is_overpowerable_coil(rules.object("PLAINDEF").unwrap()));
+    assert!(is_coil_charger(rules.object("MODSHK").unwrap(), &rules));
+    assert!(!is_coil_charger(rules.object("MODRIFLE").unwrap(), &rules));
+}
