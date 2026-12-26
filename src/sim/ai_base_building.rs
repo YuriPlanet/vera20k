@@ -557,9 +557,14 @@ pub(crate) fn update_production_choices(
     }
     // After a placement the commander takes an early turn. Let the
     // refreshed plan feed the next choice without waiting for tick 8.
-    let opening = house.vera_commander().is_some()
+    let opening = house.plays_commander()
         && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
         && session.battle_frame() < 3600;
+    // House production runs before the commander. A newly placed
+    // structure wakes it later this frame, so wait for the fresh plan.
+    if opening && house.vera_commander().is_some_and(|state| state.next_think <= session.battle_frame()) {
+        return;
+    }
     if !opening && !rules.ra2() && (session.binary_frame() as i32) % 8 != 0 {
         return;
     }
@@ -2096,6 +2101,7 @@ pub(crate) fn exit_building(
     }
     let result = exit_building_placement(sim, rules, owner, ty, product, registry, effects);
     if result == BuildingExit::Placed
+        && sim.session.battle_frame() < 3600
         && let Some(house) = sim.houses.get_mut(&owner)
         && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
         && let Some(state) = house.vera_commander_mut()

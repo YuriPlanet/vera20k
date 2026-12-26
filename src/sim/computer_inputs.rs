@@ -834,7 +834,11 @@ impl Simulation {
         }
         // Match ai_base_building::update_production_choices. The original
         // RA2 chooser runs every frame. A factory refusal is always immediate.
-        if kind.is_none() && !rules.ra2() && self.session.binary_frame() % 8 != 0 {
+        let opening = self.session.battle_frame() < 3600 && self.houses.get(&owner).is_some_and(|house| {
+            house.plays_commander()
+                && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+        });
+        if !opening && kind.is_none() && !rules.ra2() && self.session.binary_frame() % 8 != 0 {
             return;
         }
         if self.computer_inputs.capturing() {
