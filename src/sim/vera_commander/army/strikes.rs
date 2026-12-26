@@ -934,8 +934,9 @@ pub(super) fn screen_air(
 }
 
 /// An undefended building a single destroyer can hit from connected water.
-pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,origin:Option<(u16,u16)>)->Option<(u64,(u16,u16))> {
-    let ship=profiles.get(sim.interner().get("DEST")?)?;
+pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,ship:&Profile,origin:Option<(u16,u16)>)->Option<(u64,(u16,u16))> {
+    if ship.kind != Kind::Naval || ship.underwater || !ship.hits_land
+        || ship.rate_vs_buildings() <= 0 || !(4..14).contains(&ship.ground_range) {return None;}
     let from=origin.or_else(||view.own.iter().filter(|u|profiles.get(u.type_id).is_some_and(|p|p.naval_factory))
         .find_map(|u|zone_cell(sim,MovementZone::Water,u.cell)))?;
     let sea=reach_at(sim,MovementZone::Water,from)?;
@@ -1065,9 +1066,11 @@ pub(super) fn lead_navy(
         return;
     }
     let force = force_of(naval, profiles);
-    if tuning.next_gen && naval.len()==1 && sim.interner().resolve(naval[0].type_id)=="DEST"
+    if tuning.next_gen
+        && naval.len() == 1
+        && let Some(ship) = profiles.get(naval[0].type_id)
         && !orders.held(naval[0].id)
-        && let Some((id,at))=coastal_raid(sim,view,profiles,Some(naval[0].cell))
+        && let Some((id,at))=coastal_raid(sim,view,profiles,ship,Some(naval[0].cell))
         && let Some(target)=view.contact(id)
     {
         state.naval_target=Some(id);
