@@ -3559,6 +3559,11 @@ fn advance_with_team(
             .unwrap_or(next);
         state.step = next;
         state.step_frame = frame;
+        if tuning.next_gen && tuning.group_forces
+            && staging::regroup(sim, view, profiles, state, orders, &group, center)
+        {
+            return;
+        }
     }
     // Stragglers far behind catch up with the middle; the rest step on.
     let step = state.step;

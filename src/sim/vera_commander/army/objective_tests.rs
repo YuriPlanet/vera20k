@@ -191,7 +191,7 @@ fn shots(state: &ArmyState, id: u64) -> usize {
 fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
     let f = Field::new();
     let units = (1..=12).map(|id| Own {
-        cell: if id <= 6 { (20,20) } else { (10,20) }, ..f.tank(id)
+        cell: if id <= 6 { (20,12) } else { (20,28) }, ..f.tank(id)
     }).collect();
     let mut view = huts_view(1000, units, vec![]);
     view.seen.push(f.enemy(50,"TOWER",(29,20),500));
@@ -207,6 +207,16 @@ fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
     view.frame += 180;
     assert!(!run(&view,&mut state));
     view.frame = 1000;
+    view.owner = f.key("Americans");
+    view.enemies = vec![f.key("Russians")];
+    let (_,mut attack) = f.wave(view.seen.clone());
+    attack.step = (20,20);
+    attack.step_frame = 100;
+    attack.wave = (1..=12).collect();
+    f.decide(&view, &mut attack);
+    assert_eq!(attack.step, (28,20));
+    assert!(!attack.orders.is_empty());
+    assert!(attack.orders.values().all(|o| o.kind == MOVE && decode_cell_key(o.target).0 == 20));
     view.seen[0].cell = (24,20);
     assert!(!run(&view,&mut state));
 }
