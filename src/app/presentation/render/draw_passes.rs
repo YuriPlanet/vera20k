@@ -1256,6 +1256,7 @@ pub(super) fn dispatch_draw_passes<S>(
         );
     }
 
+    renderer.radar_coverage.draw_air_beams(&mut pass);
     // Contacts lie above terrain effects, but the deferred health strips,
     // map border and screen controls remain on top of them.
     if renderer.radar_coverage.has_contacts() {

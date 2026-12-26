@@ -851,7 +851,7 @@ fn narrowing_the_array_extends_real_contacts_and_the_minimap_front() {
         game.run(0.3);
         let selected = game.coverage.moment().selection.unwrap();
         assert!((selected.sweep_radius - reach as f32 * 2. / 3.).abs() < 0.001);
-        // At 2.5 seconds the decorative wave repeats for every width.
+        // By 2.5 seconds two decorative waves have passed for every width.
         // Only the narrow beam's 30-cell front has crossed the first tank.
         assert_eq!(game.reports().len(), usize::from(width == 60));
         let cover = &game.coverage.radars[&truck].cover;
@@ -871,7 +871,7 @@ fn narrowing_the_array_extends_real_contacts_and_the_minimap_front() {
         }
         assert_eq!(
             game.coverage.readout(true).unwrap().returns,
-            Some((reach, expected))
+            Some((reach as f32, expected))
         );
 
         game.coverage

@@ -101,7 +101,7 @@ impl Controls {
         };
         for id in &self.selection {
             if let Some(member) = arrays.get_mut(id) {
-                if order == Order::Mode(Mode::Auto) {
+                if matches!(order, Order::Mode(Mode::Auto | Mode::AirTrack)) {
                     member.order(Order::Tilt(None));
                 }
                 member.order(order);
@@ -128,6 +128,8 @@ impl Group {
             "PARTIAL"
         } else if self.air {
             "AIR TRACK"
+        } else if lead.mode == Mode::AirTrack {
+            "Air search"
         } else if self.ready == 0 {
             "SWEEP"
         } else {
@@ -140,26 +142,37 @@ pub(in crate::app::presentation) struct Readout<'a> {
     pub tracker: &'a Tracker,
     pub group: Group,
     pub pinned: bool,
-    pub returns: Option<(u32, usize)>,
+    pub returns: Option<(f32, usize)>,
 }
 
 impl RadarCoverage {
     pub(in crate::app::presentation) fn readout(&self, expanded: bool) -> Option<Readout<'_>> {
-        let id = self.controls.current?;
-        let tracker = self.arrays.get(&id)?;
+        let (id, tracker) = self.display_array(self.controls.current?)?;
         let returns = self.radars.get(&id).filter(|_| expanded).map(|radar| {
-            let reach = radar.source.reach();
+            let reach = if tracker.air_only() {
+                tracker.air_reach()
+            } else {
+                radar.source.reach()
+            };
             let count = self
                 .contacts
-                .values()
-                .filter(|mark| {
+                .iter()
+                .filter(|&(&contact_id, mark)| {
                     let [x, y, _] = mark.at;
                     mark.goes.is_none()
+                        && (!tracker.air_only() || mark.airborne)
                         && radar.source.emitter.distance([x, y]) <= reach
-                        && radar.cover.sees([x, y])
+                        && (radar.cover.sees([x, y])
+                            || (mark.airborne
+                                && tracker.receives_air(
+                                    radar.source.emitter,
+                                    &self.relief,
+                                    contact_id,
+                                    mark.at,
+                                )))
                 })
                 .count();
-            (reach.round() as u32, count)
+            (reach, count)
         });
         Some(Readout {
             tracker,
@@ -205,7 +218,6 @@ impl RadarCoverage {
                     frame,
                     now: f64::from(frame) * 0.02,
                     online: id != 9 || second_online,
-                    hull: 32768,
                     route: None,
                     base: None,
                     emitter: Emitter {
@@ -213,6 +225,7 @@ impl RadarCoverage {
                     },
                     neighbours: &[],
                     terrain: None,
+                    relief: None,
                     altitude: 0.,
                     air: &[],
                 },

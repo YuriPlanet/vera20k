@@ -21,7 +21,8 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::render::batch::CameraUniform;
 use crate::render::radar::visibility::radar_fresh_mode_one_membership;
 use crate::render::radar_coverage::{
-    ContactIcon, ContactInstance, CoverageMoment, CoverageView, SelectedRadar, world_point,
+    AirBeam, ContactIcon, ContactInstance, CoverageMoment, CoverageView, MAX_AIR_TRACKS,
+    SelectedRadar, world_point,
 };
 use crate::render::snapshot::SnapshotObject;
 use crate::rules::object_type::{Ability, ObjectType};
@@ -284,6 +285,7 @@ pub struct RadarCoverage {
     /// The last picture's airborne sightings. Anonymous returns retain the
     /// same measurement error as the marker seen by the player.
     air: Vec<AirReport>,
+    air_beams: [Option<AirBeam>; MAX_AIR_TRACKS],
     /// Changes with every picture that differs from the last.
     picture: u64,
     moved: bool,
@@ -402,6 +404,9 @@ impl RadarCoverage {
         self.moved |= network_changed || focus_changed;
         self.sweep.advance(self.now);
         self.follow(inputs, terrain, elapsed);
+        // Recheck the assigned track against this picture. Never point at an
+        // expired fix or look up the true coordinates of a radar-only contact.
+        self.air_beams = self.selected_air_beams(inputs.frame).unwrap_or_default();
         // One more picture after the last movement shows where it ended.
         let moves = self.map_changing();
         if moves || self.moved {
@@ -541,6 +546,21 @@ impl RadarCoverage {
                 swept: self.arrays.get(&id).map_or(0, |tracker| tracker.swept),
             })
             .collect();
+        // Keep air measurements independent of ground pulse timing. A lock
+        // has priority over another scanner sweeping through the same sky.
+        let mut air_receivers = Vec::new();
+        let mut locks = BTreeMap::new();
+        for receiver in &receivers {
+            let Some(tracker) = self.arrays.get(&receiver.id) else {
+                continue;
+            };
+            for aircraft in tracker.tracked_aircraft().into_iter().flatten() {
+                locks.insert(aircraft, (receiver.radar, tracker));
+            }
+            if tracker.mode == Mode::AirTrack {
+                air_receivers.push((receiver.radar, tracker));
+            }
+        }
         let airborne = |record: &ObjectRecord| {
             has_arrays
                 && !record.crashing
@@ -604,9 +624,19 @@ impl RadarCoverage {
                 continue;
             };
             let at = [location.x, location.y].map(|at| at as f32 / 256.0);
-            // The merged drawing is safe for early rejection only. Near
-            // touching edges it can look stronger than every actual station.
-            if !self.all.is.sees(at) {
+            // Ground coverage cannot reject a plane. Most concealed
+            // objects are ground units, so avoid testing them against
+            // every array or tracing terrain for a non-flying object.
+            use crate::rules::locomotor_type::LocomotorKind;
+            let lock = locks.get(&id).copied();
+            let search = !air_receivers.is_empty()
+                && (record.category() == EntityCategory::Aircraft
+                    || matches!(
+                        record.locomotor,
+                        Some(LocomotorKind::Fly | LocomotorKind::Jumpjet | LocomotorKind::Rocket)
+                    ));
+            let can_fly = (lock.is_some() || search) && airborne(record);
+            if !can_fly && !self.all.is.sees(at) {
                 continue;
             }
             let Some(object) = interner.object_type(record.type_ref(), inputs.rules) else {
@@ -623,8 +653,23 @@ impl RadarCoverage {
             {
                 continue;
             }
-            let Some((reading, receiver)) = self.sweep.read(id, at, &receivers, self.updates)
-            else {
+            // Only eligible contacts reach this point. Keep the same fog,
+            // cloaking, jamming and visibility gates for both kinds of radar.
+            let air_return = if can_fly {
+                let position = [at[0], at[1], location.z as f32];
+                lock.into_iter()
+                    .chain(air_receivers.iter().copied())
+                    .find(|(radar, tracker)| {
+                        tracker.receives_air(radar.source.emitter, &self.relief, id, position)
+                    })
+            } else {
+                None
+            };
+            let (reading, receiver) = if let Some((radar, _)) = air_return {
+                (Reading::Live, radar)
+            } else if let Some(result) = self.sweep.read(id, at, &receivers, self.updates) {
+                result
+            } else {
                 continue;
             };
             let mut handoff = None;
@@ -665,13 +710,32 @@ impl RadarCoverage {
                 let [ox, oy] = drift(id, frame).map(|offset| offset * onset);
                 // Keep measurement error on the observed side of a cliff.
                 Fix {
-                    at: receiver.cover.estimate(
-                        &self.relief,
-                        at,
-                        location.z as f32,
-                        [ox / 256.0, oy / 256.0],
-                    ),
-                    airborne: airborne(record),
+                    at: if let Some((radar, tracker)) = air_return {
+                        let emitter = radar.source.emitter;
+                        let reach = tracker.air_reach();
+                        // Air measurements drift at flight height. Keep the
+                        // estimate in range without snapping it to the ground.
+                        let mut sample = [at[0], at[1], location.z as f32];
+                        for i in (1..=6).rev() {
+                            let t = i as f32 / (6. * 256.);
+                            let candidate = [at[0] + ox * t, at[1] + oy * t, sample[2]];
+                            if emitter.distance([candidate[0], candidate[1]]) <= reach
+                                && emitter.clear_to_air(&self.relief, candidate)
+                            {
+                                sample = candidate;
+                                break;
+                            }
+                        }
+                        sample
+                    } else {
+                        receiver.cover.estimate(
+                            &self.relief,
+                            at,
+                            location.z as f32,
+                            [ox / 256.0, oy / 256.0],
+                        )
+                    },
+                    airborne: can_fly || airborne(record),
                 }
             };
             let place = fix.at;
@@ -756,11 +820,87 @@ impl RadarCoverage {
         });
     }
 
+    /// Show the group member actually tracking a plane, preferring the
+    /// lead when several do. The order of command stays unchanged.
+    fn display_array(&self, lead: u64) -> Option<(u64, &Tracker)> {
+        let tracker = self.arrays.get(&lead)?;
+        if self.controls.current == Some(lead)
+            && !tracker.following_air()
+            && self.controls.selection.len() > 1
+            && let Some(active) = self.controls.selection.iter().find_map(|&id| {
+                self.arrays
+                    .get(&id)
+                    .filter(|t| t.following_air())
+                    .map(|t| (id, t))
+            })
+        {
+            return Some(active);
+        }
+        Some((lead, tracker))
+    }
+
+    fn selected_air_beams(
+        &self,
+        frame: &PresentationFrame,
+    ) -> Option<[Option<AirBeam>; MAX_AIR_TRACKS]> {
+        let focus = self.focus.as_ref().filter(|f| !f.leaving)?;
+        let (id, tracker) = self.display_array(focus.selected_id?)?;
+        let source = self.radars.get(&id)?.source;
+        if !tracker.following_air() {
+            return None;
+        }
+        let vehicle = frame.object(id)?;
+        let [x, y] = source.emitter.center;
+
+        // Approximate the centre of the array face in leptons. The hull
+        // carries the bearing ring, while pitch and yaw move the panel.
+        let hull = steering::bearing_axis(vehicle.primary_facing);
+        let axis = steering::bearing_axis(tracker.displayed_bearing());
+        let (sin, cos) = f32::from(tracker.elevation).to_radians().sin_cos();
+        let forward = 25. + 14. * cos - 54. * sin;
+        let height = 131. + 54. * cos + 14. * sin;
+        let origin = [
+            x + (forward * axis[0] - 26. * hull[0]) / 256.,
+            y + (forward * axis[1] - 26. * hull[1]) / 256.,
+            (vehicle.hud.center().z as f32 + height) / 256.,
+        ];
+        Some(tracker.tracked_aircraft().map(|slot| {
+            let aircraft = slot?;
+            let fix = self.air.iter().find(|report| report.id == aircraft)?;
+            let [tx, ty, tz] = fix.at;
+            if source.emitter.distance([tx, ty]) > tracker.air_reach() {
+                return None;
+            }
+            // Electronic steering follows the report immediately, independently
+            // of mechanical slew. Blank the back lobe as the panel turns around.
+            let delta = [tx - origin[0], ty - origin[1], tz / 256. - origin[2]];
+            let range = delta[0].hypot(delta[1]).hypot(delta[2]);
+            let facing = ((axis[0] * delta[0] + axis[1] * delta[1]) * cos + sin * delta[2])
+                / range.max(0.01);
+            let strength = smooth((facing - 0.08) / 0.32);
+            (strength > 0. && range > 0.25).then_some(AirBeam {
+                origin,
+                contact: [tx, ty, tz / 256.],
+                strength,
+            })
+        }))
+    }
+
+    fn air_only(&self) -> bool {
+        self.focus
+            .as_ref()
+            .and_then(|focus| focus.selected_id)
+            .and_then(|id| self.display_array(id))
+            .is_some_and(|(_, tracker)| tracker.air_only())
+    }
+
     pub(super) fn moment(&self) -> CoverageMoment {
         let selection = self.focus.as_ref().and_then(|focus| {
             focus.selected_id?;
             let source = focus.radar.source;
             Some(SelectedRadar {
+                air_beams: self.air_beams,
+                air_only: self.air_only(),
                 center: source.emitter.center,
                 axis: source.sector.map_or([0.; 2], |sector| sector.axis()),
                 half_angle: source.sector.map_or(0., |sector| sector.half_angle()),
@@ -795,11 +935,19 @@ impl RadarCoverage {
         }
     }
 
+    // Match picking to the air-only picture. Keep the network's reports
+    // intact for other stations and for resuming ground search.
+    fn displayed_contacts(&self) -> impl Iterator<Item = (&u64, &Contact)> {
+        let air_only = self.air_only();
+        self.contacts
+            .iter()
+            .filter(move |(_, mark)| !air_only || mark.airborne)
+    }
+
     fn instances(&self) -> Vec<ContactInstance> {
         let mut out: Vec<_> = self
-            .contacts
-            .values()
-            .map(|contact| {
+            .displayed_contacts()
+            .map(|(_, contact)| {
                 let [r, g, b] = contact.color;
                 let age = self.since(contact.came);
                 let goes = contact
@@ -832,8 +980,7 @@ impl RadarCoverage {
 
     /// Where each contact that stands for an enemy shows, in world pixels.
     fn anchors(&self) -> impl Iterator<Item = (u64, [f32; 2], [f32; 2])> + '_ {
-        self.contacts
-            .iter()
+        self.displayed_contacts()
             .filter(|(_, contact)| contact.goes.is_none())
             .map(|(&id, contact)| {
                 let [x, y, height] = contact.at;
@@ -1065,12 +1212,12 @@ fn radars(inputs: &Inputs<'_>, view: &mut RadarCoverage) -> (BTreeMap<u64, Provi
                 frame: view.frame,
                 now: view.now,
                 online,
-                hull: record.primary_facing,
                 route: steering::course(record, center),
                 base,
                 emitter: source.emitter,
                 neighbours: &assignments,
                 terrain,
+                relief: Some(&view.relief),
                 altitude: record.hud.center().z as f32,
                 air: &view.air,
             },
