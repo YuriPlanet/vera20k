@@ -63,6 +63,7 @@ import type { SettingsTab } from '../features/settingsModal';
 import {
   aiDifficultyToOs,
   aiDifficultyToWireName,
+  countStartsNeeded,
   pickFreeColorIndex,
   roomStartOwners,
   wireNameToAiDifficulty,
@@ -86,6 +87,7 @@ import {
   isLiveOnline,
   mapText,
   state,
+  tr,
 } from '../state/store';
 import { formatTimeFromEpoch, showToast } from '../ui/dom';
 import {
@@ -219,15 +221,64 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return out;
   }
 
+  function hostRoster() {
+    const r = state.activeRoom;
+    const rm = state.online.room;
+    const mode = getActiveRoomMode();
+    const modeDef = resolveOnlineGameModeForEdition(mode.id, state.engine.liveProbeJson, rm.roomEdition);
+    const humanSeats = r.seats.filter((s) => !s.isAi);
+    const aiSeats = !rm.isQuickMatch && modeDef.allowsAi ? r.seats.filter((s) => s.isAi) : [];
+    const teams = r.teamsCount >= 2 && mode.class !== 'FreeForAll' && mode.class !== 'Cooperative' && !rm.isQuickMatch;
+    return { mode, modeDef, humanSeats, aiSeats, teams };
+  }
+
+  // Validate the seats that will actually be published. Spectators need rows,
+  // shared human armies need one start, and each computer keeps its own army.
+  function checkedHostMap(probe: RoomMapProbeResult | null): RoomMapProbeResult {
+    if (
+      !probe || probe !== state.online.room.localMapProbe ||
+      !Number.isInteger(probe.byteLength) || probe.byteLength < 1 || probe.byteLength > 8 * 1024 * 1024 ||
+      !Number.isInteger(probe.maxStartWaypoints) || probe.maxStartWaypoints < 1
+    ) {
+      // A later attempt must be able to reprobe the same selection.
+      if (probe && probe === state.online.room.localMapProbe) state.online.room.localMapProbe = null;
+      throw new Error(L(
+        'Choose a valid map before sharing room settings.',
+        '请先选择有效地图再同步房间设置。',
+        'Wähle eine gültige Karte, um die Raumeinstellungen zu teilen.',
+        'เลือกแผนที่ที่ถูกต้องก่อนแชร์การตั้งค่าห้อง',
+        'Chọn bản đồ hợp lệ trước khi chia sẻ cài đặt phòng.'
+      ));
+    }
+    const { mode, modeDef, humanSeats, aiSeats, teams } = hostRoster();
+    const people = [...humanSeats, ...state.activeRoom.spectators];
+    if (
+      !people.length || people.length + aiSeats.length > 30 ||
+      new Set(people.map((p) => p.name.toLowerCase())).size !== people.length
+    ) {
+      throw new Error(L(
+        'Check the room roster. Players, computers and spectators share 30 seats.',
+        '请检查房间名单。玩家、电脑和观众共用 30 个席位。',
+        'Prüfe die Raumbelegung. Spieler, Computer und Zuschauer teilen sich 30 Plätze.',
+        'ตรวจสอบรายชื่อในห้อง ผู้เล่น คอมพิวเตอร์ และผู้ชมใช้ที่นั่งร่วมกัน 30 ที่',
+        'Kiểm tra danh sách phòng. Người chơi, máy và khán giả dùng chung 30 chỗ.'
+      ));
+    }
+    const owners = roomStartOwners([...humanSeats, ...aiSeats], mode);
+    const needed = teams && modeDef.allies_allowed
+      ? countStartsNeeded(owners.map((s) => s.team))
+      : owners.length;
+    const capacity = Math.min(probe.maxStartWaypoints, 30);
+    if (needed > capacity) throw new Error(tr().room.tooManyStarts(needed, capacity));
+    return probe;
+  }
+
   function buildHostOptionsPayload(buildOpts?: { omitAutoReady?: boolean }): Record<string, unknown> {
     const r = state.activeRoom;
     const rm = state.online.room;
     const probe = rm.localMapProbe;
-    const mode = getActiveRoomMode();
-    const modeDef = resolveOnlineGameModeForEdition(mode.id, state.engine.liveProbeJson, rm.roomEdition);
+    const { mode, modeDef, humanSeats, aiSeats, teams } = hostRoster();
     const modeIsFfa = !modeDef.allies_allowed || r.teamsCount === 0;
-    const humanSeats = r.seats.filter((s) => !s.isAi);
-    const aiSeats = !rm.isQuickMatch && modeDef.allowsAi ? r.seats.filter((s) => s.isAi) : [];
     const allHumans = [
       ...humanSeats.map((s, idx) => ({
         name: s.name,
@@ -365,7 +416,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         !rm.isQuickMatch && typeof prevOpts.tiberium_grows === 'boolean' ? prevOpts.tiberium_grows : true,
       unit_count: r.options.unitCount,
     };
-    if (r.teamsCount >= 2 && mode.class !== 'FreeForAll' && mode.class !== 'Cooperative' && !rm.isQuickMatch) {
+    if (teams) {
       opts.teams = Math.min(15, r.teamsCount);
     }
     if (!rm.isQuickMatch) {
@@ -530,17 +581,15 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       rm.localMapProbeModeId = modeDef.id;
       return probed;
     } catch (err) {
-      showToast(
+      throw new Error(
         L(
           `Map probe failed: ${String(err)}`,
           `地图校验失败：${String(err)}`,
           `Kartenprüfung fehlgeschlagen: ${String(err)}`,
           `ตรวจสอบแผนที่ล้มเหลว: ${String(err)}`,
           `Kiểm tra bản đồ thất bại: ${String(err)}`
-        ),
-        'warning'
+        )
       );
-      return null;
     }
   }
 
@@ -610,16 +659,14 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
     const rm = state.online.room;
-    const prevStartSuppressed = rm.startSuppressedAutoReady;
-    rm.startSuppressedAutoReady = Boolean(publishOpts?.omitAutoReady);
-    const hadMapTarget = Boolean(
-      (!rm.localMapPath && rm.officialMapFileName) || resolveDefaultRoomMapPath()
-    );
-    const probed = await ensureHostMapProbed();
-    if (state.engine.veraBin && hadMapTarget && !probed) {
-      if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
+    try {
+      checkedHostMap(await ensureHostMapProbed());
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), 'warning');
       return;
     }
+    const prevStartSuppressed = rm.startSuppressedAutoReady;
+    rm.startSuppressedAutoReady = Boolean(publishOpts?.omitAutoReady);
     const payload = buildHostOptionsPayload(publishOpts);
     const accepted = state.online.room.hostOptions;
     state.online.room.hostOptions = payload;
@@ -1339,10 +1386,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     rm.startPending = true;
     applyLiveTickDomPatches({ roomLiveDirty: true });
     try {
-      const probed = await ensureHostMapProbed();
-      if (!probed) {
-        throw new Error('Select a valid local map before starting the online match.');
-      }
+      const probed = checkedHostMap(await ensureHostMapProbed());
       const room = roomForProbe(rm.hostOptions);
       const agreementMapTarget = rm.localMapPath || rm.officialMapFileName;
       const agreement =
