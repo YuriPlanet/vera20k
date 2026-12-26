@@ -4374,6 +4374,12 @@ fn match_cheat_b2_roundtrip(
 
 #[test]
 fn match_cheat_b2_saved_delivered_copy_no_repeat() {
+    // This fixture holds multiple complete worlds and Rules across save/load.
+    // Use the game's existing stack contract, not libtest's default 2 MiB.
+    vera20k_util::test_fixture::on_game_stack(match_cheat_b2_saved_delivered_copy_no_repeat_body);
+}
+
+fn match_cheat_b2_saved_delivered_copy_no_repeat_body() {
     use crate::sim::production::ProductionCategory;
     let (mut owner,rules,mut sim,_,_)=match_cheat_b2_world(true,false,false);
     let house=sim.houses().order()[0];
