@@ -201,10 +201,22 @@ pub(crate) struct Approach {
     pub meet: (u16, u16),
 }
 
+pub(crate) fn siege_column(view:&View,profiles:&Profiles,g:&EnemyGroup)->bool{
+    g.members.iter().any(|&id|view.contact(id).is_some_and(|e|e.kind==Kind::Vehicle &&
+        profiles.get(e.type_id).is_some_and(|p|p.ground_range>=9 && !p.flies)))
+}
+
+pub(crate) fn siege_inbound(view:&View,profiles:&Profiles,groups:&[EnemyGroup])->bool{
+    groups.iter().any(|g|g.seen==view.frame && siege_column(view,profiles,g)
+        && view.own.iter().filter(|u|u.kind.building()||u.kind==Kind::Harvester)
+            .any(|u|distance_sq(g.cell,u.cell)<=48*48 && (g.closing_on(u.cell)>=CLOSING_CELLS ||
+                distance_sq(g.cell,u.cell)<=16*16)))
+}
+
 /// The groups seen now, other than those of `skip`, that head for one of
 /// its buildings or miners within `MEET_CELLS`: each with the nearest such
 /// it came closer to, and where to meet it, halfway there.
-pub(crate) fn approaching(view: &View, groups: &[EnemyGroup], skip: &[usize]) -> Vec<Approach> {
+pub(crate) fn approaching(view: &View, groups: &[EnemyGroup], skip: &[usize], profiles:Option<&Profiles>) -> Vec<Approach> {
     let assets: Vec<&Own> = view
         .own
         .iter()
@@ -215,9 +227,11 @@ pub(crate) fn approaching(view: &View, groups: &[EnemyGroup], skip: &[usize]) ->
         if skip.contains(&index) || group.seen != view.frame || group.moved() < MOVED_CELLS {
             continue;
         }
+        let siege=profiles.is_some_and(|p| siege_column(view,p,group));
+        let radius=if siege{48}else{MEET_CELLS};
         let Some(asset) = assets
             .iter()
-            .filter(|asset| distance_sq(asset.cell, group.cell) <= MEET_CELLS * MEET_CELLS)
+            .filter(|asset| distance_sq(asset.cell, group.cell) <= radius * radius)
             .filter(|asset| group.closing_on(asset.cell) >= CLOSING_CELLS)
             .min_by_key(|asset| (distance_sq(asset.cell, group.cell), asset.id))
         else {
@@ -227,7 +241,7 @@ pub(crate) fn approaching(view: &View, groups: &[EnemyGroup], skip: &[usize]) ->
         found.push(Approach {
             group: index,
             asset: (asset.type_id, asset.cell),
-            meet: toward(asset.cell, group.cell, (distance / 2).min(MEET_OUT)),
+            meet: toward(asset.cell, group.cell, (distance / 2).min(if siege {16} else {MEET_OUT})),
         });
     }
     found

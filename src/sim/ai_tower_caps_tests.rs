@@ -596,3 +596,14 @@ fn towers_wait_for_power() {
     );
     assert!(base.allows("PILL", 0));
 }
+
+#[test]
+fn powered_tower_must_reach_incoming_siege_but_aa_is_still_available() {
+    let b=base();
+    let mut cap=Towers{spare_power:500,..Default::default()};
+    let prism=b.rules.object("PRISM").unwrap();
+    assert!(cap.allows(&b.rules,prism));
+    cap.incoming_range=12;
+    assert!(!cap.allows(&b.rules,prism));
+    assert!(cap.allows(&b.rules,b.rules.object("FLAK").unwrap()));
+}

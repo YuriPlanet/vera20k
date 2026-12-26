@@ -1145,6 +1145,7 @@ fn group_alarms<'a>(
     profiles: &Profiles,
     groups: &[EnemyGroup],
     intruders: &[&'a Seen],
+    adapt:bool,
 ) -> Vec<Alarm<'a>> {
     let worth = |enemies: &[&Seen]| {
         let mut force = Force::default();
@@ -1207,7 +1208,7 @@ fn group_alarms<'a>(
         });
     }
     raids.sort_by_key(|alarm| (std::cmp::Reverse(alarm.force.value), alarm.cell));
-    let mut coming: Vec<Alarm<'a>> = groups::approaching(view, groups, &raiding)
+    let mut coming: Vec<Alarm<'a>> = groups::approaching(view, groups, &raiding,adapt.then_some(profiles))
         .into_iter()
         .map(|approach| {
             let enemies = members(approach.group);
@@ -1811,7 +1812,7 @@ pub(crate) fn think_keeping(
     // What its units answer: the raid; with `ReadGroups=`, each enemy group
     // raiding apart, and each group on its way to its buildings or miners.
     let alarms: Vec<Alarm<'_>> = if tuning.read_groups {
-        group_alarms(view, profiles, &state.groups, &intruders)
+        group_alarms(view, profiles, &state.groups, &intruders,tuning.next_gen)
     } else {
         threat_cell
             .map(|cell| Alarm {
@@ -1824,6 +1825,15 @@ pub(crate) fn think_keeping(
             .into_iter()
             .collect()
     };
+
+    // Offer approaching artillery to the normal airstrike planner too.
+    let mut intruders=intruders;
+    if tuning.next_gen {
+        for e in alarms.iter().filter(|a|a.approach.is_some()).flat_map(|a|&a.enemies){
+            if e.kind==Kind::Vehicle && profiles.get(e.type_id).is_some_and(|p|p.ground_range>=9)
+                && !intruders.iter().any(|u|u.id==e.id){intruders.push(*e);}
+        }
+    }
 
     // Defenders: the army while it is home; while it is away, the units
     // still home, and the whole army back if a raid is too big.
@@ -1896,7 +1906,11 @@ pub(crate) fn think_keeping(
                     } else {
                         100
                     };
-                    if distance_sq(object.cell, cell) <= reach_sq {
+                    let outranged=tuning.next_gen && alarm.enemies.iter().any(|e|
+                        e.kind==Kind::Vehicle && profiles.get(e.type_id).is_some_and(|p|
+                            p.ground_range>=9 && p.ground_range>profile.ground_range &&
+                            distance_sq(object.cell,e.cell)>profile.ground_range.pow(2)));
+                    if !outranged && distance_sq(object.cell, cell) <= reach_sq {
                         static_defense.add_loaded(profiles, object.type_id, object.hp, &object.cargo);
                     }
                 }
