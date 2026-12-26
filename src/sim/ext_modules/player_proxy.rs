@@ -521,25 +521,6 @@ impl Copilot {
         self.authority.issue(sim,rules,&p.command)
     }
 
-    /// Network owner adapter: reuse exactly the same staged checks and
-    /// native encoder, then atomically arm the transport before admission.
-    /// Not exposed to a Wasm Guest.
-    pub(super) fn flush_with(&mut self, sim:&mut Simulation,rules:&RuleSet,
-        mut enqueue:impl FnMut(&mut Simulation,&CommandRecord)->Result<(),Refusal>)
-        ->Vec<ProposalResult> {
-        let mut results=Vec::with_capacity(self.staged.len());
-        while let Some(p)=self.staged.pop_front() {
-            let admission=match self.check_staged(sim,&p)
-                .and_then(|()| self.authority.encode(sim,rules,&p.command))
-                .and_then(|record| { enqueue(sim,&record)?; Ok(record) }) {
-                Ok(record)=>Admission::Queued(record),
-                Err(reason)=>Admission::Refused(reason),
-            };
-            results.push(ProposalResult { ticket:p.ticket, admission });
-        }
-        results
-    }
-
     /// Bounded drain with exactly one admission result per staged ticket.
     /// A returned Queued record is never retracted by this local object.
     /// Execution-stage epoch cancellation needs an agreed native wire design.
@@ -726,8 +707,6 @@ pub struct Session {
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     retiring: Option<super::offline_async::player_worker::Retiring>,
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    stopping_network: bool,
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     external_profile_lock:Option<super::bridge_policy::BridgeProfile>,
 }
 
@@ -735,7 +714,6 @@ impl Session {
     pub fn edit_intent(&mut self,sim:&Simulation,rules:&RuleSet,edit:PlayerEdit)->Result<String,String> {
         #[cfg(any(target_os="linux",target_os="windows",target_os="macos"))]
         {
-            if self.stopping_network {return Err("Copilot retiring".into());}
             self.worker.as_mut().ok_or("Enable Copilot first")?.edit_intent(sim,rules,edit)
         }
         #[cfg(not(any(target_os="linux",target_os="windows",target_os="macos")))]
@@ -790,46 +768,11 @@ impl Session {
             return Err("Previous Copilot still retiring".into());
         }
         self.retiring=None;
-        self.stopping_network=false;
         self.worker=Some(super::offline_async::player_worker::PlayerWorker::start_network(sim,live,bytes,Default::default())?);
         log::info!(target:"copilot","LAN enabled: certified Move only");
         Ok(())
     }
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    pub fn request_network_stop(&mut self,live:&mut vera20k_net::net::live_commands::LiveCommandSession)->Result<bool,String> {
-        self.stopping_network=true;
-        let Some(worker)=self.worker.as_mut() else { return Ok(true); };
-        match worker.revoke_network(live) {
-            Ok(false)=>Ok(false),
-            Ok(true)=>{ self.stop(); Ok(true) }
-            Err(error)=>{
-                // The transport has lost authority or is terminally invalid.
-                // An armed record cannot silently become an ordinary event.
-                live.retire_automation_authority();
-                self.stop();
-                Err(error)
-            }
-        }
-    }
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    pub fn before_network_frame(&mut self,sim:&mut Simulation,rules:&RuleSet,selected:BTreeSet<u64>,
-        manual_busy:bool,live:&mut vera20k_net::net::live_commands::LiveCommandSession) {
-        if self.stopping_network {
-            if let Err(error)=self.request_network_stop(live) {
-                log::warn!(target:"copilot","LAN retirement: {error}");
-            }
-        } else if let Some(worker)=self.worker.as_mut() {
-            if let Err(error)=worker.before_network_frame(sim,rules,selected,manual_busy,live) {
-                log::warn!(target:"copilot","LAN worker stopped: {error}");
-                if let Err(error)=self.request_network_stop(live) {
-                    log::warn!(target:"copilot","LAN retirement: {error}");
-                }
-            }
-        }
-    }
     pub fn stop(&mut self) {
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        { self.stopping_network=false; }
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         if let Some(worker) = self.worker.take() {
             log::info!(target: "copilot", "disabled: {:?}", worker.diagnostics());
