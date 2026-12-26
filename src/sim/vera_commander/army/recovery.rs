@@ -17,7 +17,19 @@ pub(super) fn pull_back(
     orders: &mut Orders<'_>,
 ) -> BTreeSet<u64> {
     let mut resting = BTreeSet::new();
-    let mut used = BTreeSet::new();
+    // Respect earlier trips, including an airfield jet already sent to
+    // the same facility but not yet in radio contact with it.
+    let mut used: BTreeSet<_> = state
+        .orders
+        .iter()
+        .filter_map(|(&id, o)| {
+            let actor = view.unit(id)?;
+            (actor.kind == Kind::Air
+                && view.frame.saturating_sub(o.frame) < 900
+                && view.unit(o.target).is_some_and(|b| b.kind.building()))
+            .then_some(o.target)
+        })
+        .collect();
     let fire = |cell, p: &Profile| {
         view.contacts()
             .filter_map(|e| {
@@ -46,28 +58,37 @@ pub(super) fn pull_back(
         .army()
         .filter_map(|u| {
             let p = profiles.get(u.type_id)?;
-            let chopper = p.flies && p.simple_deployer && p.deployed_range > 0;
             if u.hp >= p.hp
                 || p.organic
                 || u.invulnerable
                 || p.airport_bound
                 || u.in_team
-                || (!matches!(u.kind, Kind::Vehicle | Kind::Naval) && !chopper)
+                || p.flies
+                || !matches!(u.kind, Kind::Vehicle | Kind::Naval)
             {
                 return None;
             }
-            Some((u, p, chopper))
+            Some((u, p))
         })
         .collect();
-    wounded.sort_by_key(|(u, p, _)| (i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
-    for (u, p, chopper) in wounded {
+    wounded.sort_by_key(|(u, p)| (i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
+    for (u, p) in wounded {
         if u.docked || u.deploy_transitioning {
             resting.insert(u.id);
             orders.hold(u.id);
             continue;
         }
         let incoming = fire(u.cell, p);
+        let naval = u.kind == Kind::Naval || p.naval;
+        let engaged = u.mission == Some(MissionType::Attack)
+            || (naval
+                && state.naval_target.is_some()
+                && state
+                    .orders
+                    .get(&u.id)
+                    .is_some_and(|o| matches!(o.kind, ATTACK | ATTACK_MOVE | MOVE)));
         let quiet = incoming == 0
+            && !engaged
             && (!out_with_attack(state, u.id) || distance_sq(u.cell, view.base_center) <= 18 * 18);
         let returning = state.orders.get(&u.id).is_some_and(|o| {
             o.kind == ENTER
@@ -77,14 +98,12 @@ pub(super) fn pull_back(
         if !needs_service(u.hp, p.hp, incoming, quiet || returning) {
             continue;
         }
-        let naval = u.kind == Kind::Naval || p.naval;
         let reach = reach_of(sim, profiles, u);
         let reachable = |cell| reach.is_none_or(|r| reaches(sim, r, cell, 4));
         let bay = bays
             .iter()
             .filter(|(b, sea, e)| {
-                !chopper
-                    && *sea == naval
+                *sea == naval
                     && !used.contains(&b.id)
                     && e.seldom.radio_contacts.has_free_or(u.id)
                     && reachable(b.cell)
@@ -117,13 +136,7 @@ pub(super) fn pull_back(
             bay.is_none_or(|(b, _, _)| distance_sq(m.cell, u.cell) < distance_sq(b.cell, u.cell))
         }) {
             if distance_sq(u.cell, m.cell) > 9 || incoming > 0 {
-                if u.deployed && chopper {
-                    orders.toggle_simple_deploy(state, u);
-                } else {
-                    orders.move_to(state, &[u], toward(m.cell, u.cell, 1));
-                }
-            } else if chopper && !u.deployed {
-                orders.toggle_simple_deploy(state, u);
+                orders.move_to(state, &[u], toward(m.cell, u.cell, 1));
             } else {
                 if !u.deployed && matches!(u.mission, Some(MissionType::Attack | MissionType::Move))
                 {
@@ -153,11 +166,7 @@ pub(super) fn pull_back(
             else {
                 continue;
             };
-            if chopper && u.deployed {
-                orders.toggle_simple_deploy(state, u);
-            } else {
-                orders.move_to(state, &[u], cell);
-            }
+            orders.move_to(state, &[u], cell);
         } else {
             continue;
         }
@@ -223,4 +232,10 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert_eq!(resting, BTreeSet::from([80, 81]));
     assert_eq!(state.orders[&80].target, depot);
     assert_eq!(state.orders[&81].target, yard);
+    let mut view = view;
+    view.own[3].mission = Some(MissionType::Attack);
+    view.own[2].kind = Kind::Air;
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 100, 100);
+    assert!(pull_back(&sim, &rules, &view, &profiles, &mut state, &mut orders).is_empty());
 }
