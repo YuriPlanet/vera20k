@@ -704,3 +704,143 @@ fn gsi_05_02_graph_restore_allows_static_terrain_and_requires_fired_objects() {
         })
     );
 }
+
+#[test]
+fn phase_4a_laser_trail_sample_is_the_premove_bullet_state_and_does_not_change_the_frame() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::runtime::SimRuntime;
+    use crate::sim::world::{FrameEffects, LifecycleOutput, TickLane};
+
+    let run = |with_trails: bool, separate: bool| {
+        let rules_ini = IniFile::from_str("[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n");
+        let art_ini = IniFile::from_str(if with_trails {
+            "[LaserTrailTypes]\n0=Red\n\n[Red]\n"
+        } else {
+            ""
+        });
+        let mut rules =
+            RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &IniFile::from_str("")).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
+        rules.set_phobos_for_test(true);
+        assert!(rules.phobos());
+        assert_eq!(
+            !rules.art().laser_trails().is_empty(),
+            with_trails,
+            "fixture must install the LaserTrail registry only in the sampled run"
+        );
+        let mut sim = Simulation::new();
+        sim.separate_turn_streams(separate);
+        install_common_raw_terrain(&mut sim, 16, 16, 2, None);
+        let source_id = sim.substrate.allocate_stable_id();
+        insert_entity(&mut sim, source_id, EntityCategory::Unit);
+        let owner = sim.interner.intern("Americans");
+        let projectile_type = sim.interner.intern("ROCKET");
+        let origin = ProjectileCoord::new(5 * 256 + 64, 5 * 256 + 128, 0);
+        let velocity = ProjectileVelocity::new(64, 0, 0);
+        let mut shot = gsi_05_02_projectile(source_id, None);
+        shot.origin = origin;
+        shot.velocity = velocity;
+        shot.speed_leptons_per_frame = 64;
+        shot.payload = ProjectilePayload::new(
+            1,
+            sim.interner.intern("TESTWH"),
+            Some(projectile_type),
+            false,
+        );
+        let id = sim.substrate.allocate_stable_id();
+        admit_projectile(
+            &mut sim.substrate,
+            &mut sim.lifecycle_outputs,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.session.binary_frame(),
+            id,
+            shot,
+        );
+        let before = sim
+            .projectiles
+            .get(id)
+            .map(|projectile| (projectile.position(), projectile.velocity()))
+            .expect("admitted projectile is present before the frame");
+        let mut runtime = SimRuntime::from_simulation(sim);
+        runtime.resources_mut().rules = rules;
+        let output = runtime
+            .advance_frame(
+                &[],
+                16,
+                TickLane::Ordinary,
+                &mut FrameEffects::default(),
+            )
+            .expect("fixture frame must complete");
+        let sim = runtime.simulation;
+        let after = sim
+            .projectiles
+            .get(id)
+            .map(|projectile| (projectile.position(), projectile.velocity(), projectile.source_id()));
+        (
+            sim.state_hash(),
+            sim.main_rng.logical_state().native_state_hex(),
+            id,
+            before.0,
+            before.1,
+            owner,
+            projectile_type,
+            after,
+            output.lifecycle_outputs,
+        )
+    };
+
+    for separate in [false, true] {
+        let (
+            hash_with,
+            rng_with,
+            id,
+            origin,
+            velocity,
+            owner,
+            projectile_type,
+            after,
+            outputs_with,
+        ) = run(true, separate);
+        let (hash_without, rng_without, _, _, _, _, _, _, outputs_without) =
+            run(false, separate);
+        assert_eq!(
+            hash_with, hash_without,
+            "presentation sampling is read-only (separate={separate})"
+        );
+        assert_eq!(
+            rng_with, rng_without,
+            "presentation sampling draws no RNG (separate={separate})"
+        );
+        let samples: Vec<_> = outputs_with
+            .iter()
+            .filter_map(|output| match output {
+                LifecycleOutput::ProjectileLaserTrailSample(sample) => Some(*sample),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            samples.len(),
+            1,
+            "after={after:?} separate={separate} lifecycle_outputs={outputs_with:?}"
+        );
+        let sample = samples[0];
+        assert_eq!(sample.id, id);
+        assert_eq!(sample.position, origin, "sample must be pre-move");
+        assert_ne!(
+            after.map(|state| state.0),
+            Some(origin),
+            "the bullet must have moved after the pre-move sample"
+        );
+        assert_eq!(sample.velocity, velocity);
+        assert_eq!(sample.owner, Some(owner));
+        assert_eq!(sample.projectile_type, Some(projectile_type));
+        assert!(outputs_without.iter().all(|output| !matches!(
+            output,
+            LifecycleOutput::ProjectileLaserTrailSample(_)
+        )));
+    }
+}

@@ -33,6 +33,12 @@ pub struct PhobosClientSettings {
     /// per-mode IFV type selection. `[General] TypeSelectUseIFVMode` must also
     /// be on for an unlabelled mode to become its own group.
     pub type_select_use_ifv_mode: bool,
+    /// `[Phobos] HideLaserTrailEffects=`, default `no`: the client switch that
+    /// hides LaserTrail types with `IsHideable=yes`. Phobos reads it at launch
+    /// in `OptionsClass_LoadSettings` (`Phobos.INI.cpp:124`, section `Phobos`,
+    /// exact-case key, default false; the static `true` at `:71` is overwritten
+    /// before use). `LaserTrailClass::Update` returns early for hidden trails.
+    pub hide_laser_trail_effects: bool,
 }
 
 impl Default for PhobosClientSettings {
@@ -47,6 +53,7 @@ impl Default for PhobosClientSettings {
             show_power_plant_enhancer_range: false,
             show_weeds_counter: true,
             type_select_use_ifv_mode: true,
+            hide_laser_trail_effects: false,
         }
     }
 }
@@ -83,6 +90,8 @@ pub fn read(settings_dir: &Path) -> PhobosClientSettings {
         show_weeds_counter: section.read_bool("ShowWeedsCounter", defaults.show_weeds_counter),
         type_select_use_ifv_mode: section
             .read_bool("TypeSelectUseIFVMode", defaults.type_select_use_ifv_mode),
+        hide_laser_trail_effects: section
+            .read_bool("HideLaserTrailEffects", defaults.hide_laser_trail_effects),
     }
 }
 
@@ -109,6 +118,28 @@ mod tests {
         assert_eq!(read(&missing), PhobosClientSettings::default());
         let dir = profile_with("[Options]\nGameSpeed=1\n");
         assert_eq!(read(&dir), PhobosClientSettings::default());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hide_laser_trail_effects_defaults_no_and_reads_phobos_bool_values() {
+        let dir = profile_with("[Phobos]\nHideLaserTrailEffects=yes\n");
+        assert!(read(&dir).hide_laser_trail_effects);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let dir = profile_with("[Phobos]\nHideLaserTrailEffects=NO\n");
+        assert!(!read(&dir).hide_laser_trail_effects);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        // Phobos `ReadBool` is first-letter based; an unset key or an
+        // unparseable value keeps the source default (false).
+        let dir = profile_with("[Phobos]\nHideLaserTrailEffects=maybe\n");
+        assert!(!read(&dir).hide_laser_trail_effects);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        // Section and key names are exact-case in the native reader.
+        let dir = profile_with("[Phobos]\nhidelasertraileffects=yes\n");
+        assert!(!read(&dir).hide_laser_trail_effects);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

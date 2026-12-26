@@ -31,6 +31,7 @@ pub(crate) mod ion_blasts;
 pub(crate) mod kratos_damage_text;
 pub(crate) mod kratos_health_text;
 pub mod lasers;
+pub mod laser_trails;
 pub mod left_sw_bar;
 pub mod line_trails;
 pub(crate) mod messages_render;

@@ -305,6 +305,7 @@ pub use test_hooks::{
 pub(in crate::sim) mod voxel_meteor_tests;
 pub(crate) use display_registry::entity_layer;
 pub use lifecycle::LifecycleOutput;
+pub use lifecycle::ProjectileLaserTrailSample;
 pub(crate) use lifecycle::object_get_coords_cell;
 pub use lifecycle::{
     BuildingLight, ConcealOutcome, ObjectLifecycle, PlacementEvidence, RemovalFacts, RevealOutcome,

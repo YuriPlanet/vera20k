@@ -332,8 +332,10 @@ pub struct AttachEffectType {
     pub unkillable: bool,
     /// `LaserTrail.Type`: natively a `ValueableIdx<LaserTrailTypeClass>`
     /// resolved against `[LaserTrailTypes]` (`AttachEffectTypeClass.cpp:184`).
-    /// VERA has no LaserTrail owner or trail catalog yet, so the raw key text
-    /// is retained and no trail is spawned.
+    /// The ART registry is installed after the Rules passes, so the name is
+    /// kept here and resolved to a `LaserTrailRegistry` slot when the
+    /// presentation reads the live AttachEffect instances; empty and `none`
+    /// names are null (`None`) like `ValueableIdx`'s -1.
     pub laser_trail_type: Option<String>,
     /// `ExpireWeapon`: the weapon this effect fires when it ends. `.TriggerOn`
     /// is the flag mask of the ends that fire it, `.CumulativeOnlyOnce` fires
@@ -874,8 +876,7 @@ impl AttachEffectTypeCatalog {
             entry.disable_weapons = section.read_bool("DisableWeapons", entry.disable_weapons);
             entry.unkillable = section.read_bool("Unkillable", entry.unkillable);
             entry.laser_trail_type = section
-                .read_name("LaserTrail.Type", 2048)
-                .filter(|name| !name.is_empty())
+                .read_type_name("LaserTrail.Type", 2048)
                 .map(str::to_owned);
             // `ExpireWeapon.Read<true>` and friends: the type factories answer
             // null for an empty or `none` name, so an absent key keeps the
@@ -1188,18 +1189,23 @@ AllowTransfer.Convert=yes
         assert_eq!(catalog.index_of("SECOND"), Some(1));
     }
 
-    /// `LaserTrail.Type` resolves through a trail catalog natively; until that
-    /// owner exists the raw key text is kept and an absent or blank key stays
-    /// `None`.
+    /// `LaserTrail.Type` keeps the authored type name for runtime resolution
+    /// against `[LaserTrailTypes]`; an absent, blank or `<none>` key is null.
     #[test]
-    fn laser_trail_type_keeps_the_key_text() {
+    fn laser_trail_type_keeps_the_key_text_and_rejects_none() {
         let catalog = parse("[AttachEffectTypes]\n0=T\n[T]\nLaserTrail.Type=MyTrail\n");
         assert_eq!(
             catalog.entry("T").unwrap().laser_trail_type.as_deref(),
             Some("MyTrail")
         );
-        let catalog = parse("[AttachEffectTypes]\n0=U\n[U]\nLaserTrail.Type=\n");
-        assert_eq!(catalog.entry("U").unwrap().laser_trail_type, None);
+        for source in [
+            "[AttachEffectTypes]\n0=U\n[U]\nLaserTrail.Type=\n",
+            "[AttachEffectTypes]\n0=U\n[U]\nLaserTrail.Type=<none>\n",
+            "[AttachEffectTypes]\n0=U\n[U]\nLaserTrail.Type=none\n",
+        ] {
+            let catalog = parse(source);
+            assert_eq!(catalog.entry("U").unwrap().laser_trail_type, None);
+        }
     }
 
     /// `AffectsTarget` splits the four content classes and `none` admits

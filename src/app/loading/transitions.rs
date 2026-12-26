@@ -1688,6 +1688,7 @@ mod game_speed_tests {
                 show_power_plant_enhancer_range: false,
                 show_weeds_counter: false,
                 type_select_use_ifv_mode: false,
+                hide_laser_trail_effects: false,
                 superweapon_sidebar_required_significance: 0,
                 software_cursor: None,
                 ra2_shell_cursor: None,

@@ -20,12 +20,10 @@ pub use vera20k_sim_world::sim::attach_effect_state::range_with_attach_effects;
 
 use vera20k_sim_world::sim::attach_effect_state::paired;
 pub use vera20k_sim_world::sim::attach_effect_state::{
-    AttachAnimState, AttachEffectInstance, AttachEffectList, AttachEffectParams, AttachOutcome,
-    AttachPolicy, AttachSource, divide_i32, scale_i32,
+    AttachAnimState, AttachEffectDurationFactors, AttachEffectInstance, AttachEffectList,
+    AttachEffectParams, AttachOutcome, AttachPolicy, AttachSource, divide_i32, scale_i32,
 };
-pub(crate) use vera20k_sim_world::sim::attach_effect_state::{
-    AttachEffectDurationFactors, AttachEffectWeaponShot,
-};
+pub(crate) use vera20k_sim_world::sim::attach_effect_state::AttachEffectWeaponShot;
 
 mod combat;
 mod stats;

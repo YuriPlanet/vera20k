@@ -312,10 +312,7 @@ impl ObjectPlacementScope {
 impl Simulation {
     /// `operation` inside an [`ObjectPlacementScope::open`] bracket.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn with_object_placement_scope<R>(
-        &mut self,
-        operation: impl FnOnce(&mut Self) -> R,
-    ) -> R {
+    pub fn with_object_placement_scope<R>(&mut self, operation: impl FnOnce(&mut Self) -> R) -> R {
         let bracket = self.object_placement_scope.open();
         let result = operation(self);
         self.object_placement_scope.close(bracket);
@@ -478,6 +475,24 @@ pub enum ConcealOutcome {
     MissingOrDead,
 }
 
+/// One projectile's state immediately before its live-object bullet AI runs
+/// (batched Phase 4a or the serial live-object turn).
+///
+/// Phobos `Ext/Bullet/Hooks.cpp` updates a LaserTrail at the start of
+/// `BulletClass::AI` with the pre-move `location` and `location + Velocity`.
+/// VERA consumes presentation outputs after the frame, so the pre-move
+/// sample travels in the frame output instead of reading a post-move
+/// projectile (or missing one destroyed in the same frame). Copy-only and
+/// read-only: emitting it does not change simulation state, order or RNG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectileLaserTrailSample {
+    pub id: u64,
+    pub projectile_type: Option<InternedId>,
+    pub owner: Option<InternedId>,
+    pub position: crate::sim::projectile::ProjectileCoord,
+    pub velocity: crate::sim::projectile::ProjectileVelocity,
+}
+
 /// Release-visible lifecycle handoffs.  Consumers may be temporarily no-op,
 /// but the stream preserves the verified native relative ordering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -614,6 +629,9 @@ pub enum LifecycleOutput {
     LaserUpdate {
         frame: i32,
     },
+    /// Pre-move projectile state for Phobos LaserTrail sampling at the start
+    /// of `BulletClass::AI`, emitted before flight advances.
+    ProjectileLaserTrailSample(ProjectileLaserTrailSample),
     /// Copied LaserDraw54FE60 birth; no source/target pointer to detach.
     LaserCreated(crate::sim::combat::laser::LaserBirth),
     ElectricBoltCreated(crate::sim::combat::electric_bolt::ElectricBoltBirth),

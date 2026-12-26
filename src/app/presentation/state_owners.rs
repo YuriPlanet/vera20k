@@ -1209,6 +1209,7 @@ pub struct MatchEffectsPresentation {
     unit_motion: crate::app::presentation::unit_motion::UnitMotion,
     lighting: crate::app::presentation::lighting::MatchLighting,
     line_trails: crate::app::presentation::line_trails::LineTrails,
+    laser_trails: crate::app::presentation::laser_trails::LaserTrails,
     lasers: crate::app::presentation::lasers::Lasers,
     talk_bubble: crate::app::presentation::talk_bubble::TalkBubble,
     electric_bolts: crate::app::presentation::electric_bolts::ElectricBolts,
@@ -1240,6 +1241,7 @@ impl MatchEffectsPresentation {
             unit_motion: Default::default(),
             lighting: Default::default(),
             line_trails: Default::default(),
+            laser_trails: Default::default(),
             lasers: Default::default(),
             talk_bubble: Default::default(),
             electric_bolts: Default::default(),
@@ -1269,6 +1271,7 @@ impl MatchEffectsPresentation {
         self.airstrike_shades = Default::default();
         self.pixel_fx.clear_on_load();
         self.line_trails.clear_on_load();
+        self.laser_trails.clear_on_load();
     }
 
     pub fn reset_pause_and_narrative(&mut self) {
@@ -1312,6 +1315,24 @@ impl MatchEffectsPresentation {
 
     pub fn lasers_mut(&mut self) -> &mut crate::app::presentation::lasers::Lasers {
         &mut self.lasers
+    }
+
+    /// Phobos LaserTrail history and the three effect stores it submits
+    /// segments to, borrowed together for the per-tick update.
+    pub fn laser_trail_parts_mut(
+        &mut self,
+    ) -> (
+        &mut crate::app::presentation::laser_trails::LaserTrails,
+        &mut crate::app::presentation::lasers::Lasers,
+        &mut crate::app::presentation::electric_bolts::ElectricBolts,
+        &mut crate::app::presentation::radiation_beams::RadiationBeams,
+    ) {
+        (
+            &mut self.laser_trails,
+            &mut self.lasers,
+            &mut self.electric_bolts,
+            &mut self.radiation_beams,
+        )
     }
 
     pub fn talk_bubble(&self) -> &crate::app::presentation::talk_bubble::TalkBubble {
@@ -1526,6 +1547,7 @@ pub struct MatchDisplayToggles {
     show_power_plant_enhancer_range: bool,
     show_weeds_counter: bool,
     type_select_use_ifv_mode: bool,
+    hide_laser_trail_effects: bool,
     weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
     in_game_options: InGameOptionsState,
 }
@@ -1539,6 +1561,7 @@ impl MatchDisplayToggles {
         show_power_plant_enhancer_range: bool,
         show_weeds_counter: bool,
         type_select_use_ifv_mode: bool,
+        hide_laser_trail_effects: bool,
     ) -> Self {
         Self {
             superweapon_building_timers: false,
@@ -1551,6 +1574,7 @@ impl MatchDisplayToggles {
             show_power_plant_enhancer_range,
             show_weeds_counter,
             type_select_use_ifv_mode,
+            hide_laser_trail_effects,
             weeds_counter_ui: Default::default(),
             in_game_options,
         }
@@ -1593,6 +1617,12 @@ impl MatchDisplayToggles {
 
     pub fn type_select_use_ifv_mode(&self) -> bool {
         self.type_select_use_ifv_mode
+    }
+
+    /// Phobos `[Phobos] HideLaserTrailEffects`: loaded once at startup and
+    /// held for the match, like the native client-global option.
+    pub fn hide_laser_trail_effects(&self) -> bool {
+        self.hide_laser_trail_effects
     }
 
     pub fn weeds_counter_ui(&self) -> crate::rules::phobos_weeds_counter::WeedsCounterUi {
