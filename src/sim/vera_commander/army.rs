@@ -47,6 +47,7 @@ mod formation;
 use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
 pub(crate) mod expand;
+mod sniper;
 mod kite;
 mod home_guard;
 pub(crate) use home_guard::air_raid;
@@ -1351,6 +1352,9 @@ pub(crate) fn think_keeping(
         .retain(|id| memory.objects.contains_key(id));
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
+    }
+    if tuning.next_gen && state.mode != Mode::Retreat {
+        sniper::kite(sim, view, profiles, state, orders);
     }
     if tuning.kite_air {
         kite::kite_air(sim, view, profiles, state, orders, log);
