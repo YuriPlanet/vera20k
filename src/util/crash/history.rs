@@ -115,7 +115,7 @@ struct HistoryEntry {
 }
 
 fn read_preview(path: &Path) -> String {
-    let Ok(file) = fs::File::open(path) else {
+    let Ok(file) = crate::util::file_system::regular_file(path) else {
         return String::new();
     };
     let mut bytes = Vec::new();
@@ -191,17 +191,24 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with("hang-") && name.ends_with(".txt") {
-                hang_count += 1;
-                if let Some(sequence) = name
-                    .strip_prefix("hang-")
-                    .and_then(|rest| rest.strip_suffix(".txt"))
-                    .and_then(|rest| rest.parse::<u64>().ok())
-                {
-                    hang_events.push((sequence, entry.path()));
+                let plain = fs::symlink_metadata(entry.path())
+                    .is_ok_and(|meta| super::is_plain_file_metadata(&meta));
+                if plain {
+                    hang_count += 1;
+                    if let Some(sequence) = name
+                        .strip_prefix("hang-")
+                        .and_then(|rest| rest.strip_suffix(".txt"))
+                        .and_then(|rest| rest.parse::<u64>().ok())
+                    {
+                        hang_events.push((sequence, entry.path()));
+                    }
                 }
             }
             if name.ends_with(".dmp") {
-                let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+                let size = fs::symlink_metadata(entry.path())
+                    .ok()
+                    .filter(super::is_plain_file_metadata)
+                    .map_or(0, |meta| meta.len());
                 if size > 0 {
                     let rank = dump_rank(&name);
                     let better = dump_file
@@ -291,7 +298,7 @@ fn collect(dir: &Path) -> Result<Vec<HistoryEntry>, String> {
     })?;
     let mut history: Vec<_> = entries
         .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| super::is_plain_dir(&entry.path()))
         .filter_map(|entry| parse_entry(&entry.path()))
         .collect();
     history.sort_by(|left, right| {
@@ -618,6 +625,43 @@ mod tests {
             Some("minidump-fallback.dmp")
         );
         assert_eq!(entries[0].dump_bytes, 512);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn history_ignores_symlinked_files_in_crash_dirs() {
+        use std::os::unix::fs::symlink;
+
+        let root = fixture_root("symlinked-files");
+        let outside = root.join("outside.txt");
+        write(
+            &outside,
+            "started_at=2026-12-25T10:00:00Z\nstatus=crash\nevent=native-crash code=0xdeadbeef addr=0x1 tid=1\n",
+        );
+
+        let linked_only = root.join("ra2-20261225T100000Z-11");
+        fs::create_dir_all(&linked_only).unwrap();
+        symlink(&outside, linked_only.join("report.txt")).unwrap();
+        symlink(&outside, linked_only.join("signal.txt")).unwrap();
+        assert!(collect(&root).unwrap().is_empty());
+
+        fs::remove_dir_all(&linked_only).unwrap();
+        let run = root.join("ra2-20261225T110000Z-12");
+        write(
+            &run.join("report.txt"),
+            "started_at=2026-12-25T11:00:00Z\nstatus=crash\nevent=native-crash code=0xc0000005 addr=0x1234 tid=42\n",
+        );
+        let outside_dump = root.join("outside.dmp");
+        fs::write(&outside_dump, vec![0u8; 4096]).unwrap();
+        symlink(&outside_dump, run.join("minidump.dmp")).unwrap();
+        symlink(&outside, run.join("hang-1.txt")).unwrap();
+
+        let entries = collect(&root).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].hang_count, 0);
+        assert_eq!(entries[0].dump_file, None);
+        assert_eq!(entries[0].dump_bytes, 0);
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -82,39 +82,62 @@ pub fn spawn_system_event_collection(request: SystemEventRequest) {
         .name(thread_name)
         .spawn(move || {
             let result = query_platform(request.window_start, request.window_end);
-            let (text, status, summary) = format_system_report(&request, result, unix_now());
-            let system_path = request.crash_dir.join("system.txt");
-            if let Err(error) = crate::util::crash::write_text_file(
-                &request.crash_dir,
-                "system.txt",
-                text.as_bytes(),
-            ) {
-                log::warn!(
-                    target: "diagnostics",
-                    "could not write {}: {error}",
-                    system_path.display()
-                );
-            }
-            update_report(&request.crash_dir, &status, &summary);
+            finish_system_event_collection(&request, result, unix_now());
         });
     if let Err(error) = spawned {
         record_collection_start_failure(&failure_request, &error);
     }
 }
 
+fn finish_system_event_collection(
+    request: &SystemEventRequest,
+    result: Result<SystemEventBatch, String>,
+    collected_at: u64,
+) {
+    let (text, status, summary) = format_system_report(request, result, collected_at);
+    let system_path = request.crash_dir.join("system.txt");
+    let (status, summary) = match crate::util::crash::write_text_file(
+        &request.crash_dir,
+        "system.txt",
+        text.as_bytes(),
+    ) {
+        Ok(()) => (status, summary),
+        Err(error) => {
+            log::warn!(
+                target: "diagnostics",
+                "could not write {}: {error}",
+                system_path.display()
+            );
+            system_write_failure(&format!("could not write system.txt: {error}"))
+        }
+    };
+    update_report(&request.crash_dir, &status, &summary);
+}
+
+fn system_write_failure(reason: &str) -> (String, String) {
+    let reason = truncate_chars(&collapse_whitespace(reason), 160);
+    (format!("system_events=unavailable reason={reason}"), reason)
+}
+
 fn record_collection_start_failure(request: &SystemEventRequest, error: &dyn std::fmt::Display) {
     let reason = format!("could not start system-event collection thread: {error}");
     let (text, status, summary) = format_system_report(request, Err(reason.clone()), unix_now());
     let system_path = request.crash_dir.join("system.txt");
-    if let Err(error) =
-        crate::util::crash::write_text_file(&request.crash_dir, "system.txt", text.as_bytes())
-    {
-        log::warn!(
-            target: "diagnostics",
-            "could not write {}: {error}",
-            system_path.display()
-        );
-    }
+    let (status, summary) = match crate::util::crash::write_text_file(
+        &request.crash_dir,
+        "system.txt",
+        text.as_bytes(),
+    ) {
+        Ok(()) => (status, summary),
+        Err(error) => {
+            log::warn!(
+                target: "diagnostics",
+                "could not write {}: {error}",
+                system_path.display()
+            );
+            system_write_failure(&format!("{reason}; could not write system.txt: {error}"))
+        }
+    };
     update_report(&request.crash_dir, &status, &summary);
     if crate::util::crash::crash_directory().as_deref() == Some(request.crash_dir.as_path()) {
         CURRENT_RUN_REQUESTED.store(false, Ordering::Release);
@@ -1232,6 +1255,44 @@ mod tests {
             "system_summary=could not start system-event collection thread: resource limit"
         ));
         assert!(!report.contains("pending"));
+    }
+
+    #[test]
+    fn system_file_write_failure_replaces_written_status() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            dir.path().join("report.txt"),
+            "run_id=run-1\nstatus=finished\nsystem_events=pending\n",
+        )
+        .unwrap();
+        std::fs::create_dir(dir.path().join("system.txt")).unwrap();
+        let req = SystemEventRequest {
+            crash_dir: dir.path().to_path_buf(),
+            ..request()
+        };
+
+        finish_system_event_collection(
+            &req,
+            Ok(SystemEventBatch {
+                source: "test".to_owned(),
+                events: vec!["test event".to_owned()],
+                ..SystemEventBatch::default()
+            }),
+            1_796_743_000,
+        );
+
+        let report = std::fs::read_to_string(dir.path().join("report.txt")).unwrap();
+        assert!(
+            report.contains("system_events=unavailable reason=could not write system.txt:"),
+            "{report}"
+        );
+        assert!(
+            report.contains("system_summary=could not write system.txt:"),
+            "{report}"
+        );
+        assert!(!report.contains("system_events=written"), "{report}");
+        assert!(!report.contains("system_collection=written"), "{report}");
+        assert!(report.contains("status=finished"), "{report}");
     }
 
     #[test]

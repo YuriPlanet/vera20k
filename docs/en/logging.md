@@ -45,10 +45,12 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   `run_id` must be a single plain directory name below `logs/crashes/`; path
   separators, drive prefixes, `.` and Windows device names are refused with a
   warning instead of creating or writing a crash directory. Crash, session,
-  `system.txt`/`report.txt`, `replay.txt` and tail-mirror writes reject symlinks
-  and other reparse points: existing targets open without following a final
-  link, new files and atomic-write temporary names are created exclusively, and
-  previous session records are read through the same no-follow check.
+  `system.txt`/`report.txt`, `replay.txt`, tail-mirror and crash-handler/helper
+  files (`signal.txt`, `report.txt`, minidump and hang dump targets) reject
+  symlinks and other reparse points: existing targets open without following a
+  final link, new files and temporary names are created exclusively, previous
+  session records are read through the same no-follow check, and
+  `--crash-history` ignores symlinked crash files.
   Only directories with real crash evidence count toward crash retention and
   diagnostics export: a non-empty `signal.txt`, a non-zero `.dmp`, a `hang-*`
   or `panic-*` file, or a `report.txt` containing `status=crash`, `status=panic`

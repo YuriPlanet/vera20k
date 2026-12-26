@@ -14,7 +14,6 @@
 use std::collections::BTreeMap;
 #[cfg(target_os = "macos")]
 use std::ffi::CStr;
-use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
@@ -737,6 +736,18 @@ extern "C" fn signal_handler(
     unsafe { libc::_exit(128 + signal) }
 }
 
+fn open_signal_file(path: &Path) -> Option<std::fs::File> {
+    super::open_truncate_plain_file(path).ok()
+}
+
+fn open_report_file(path: &Path) -> Option<std::fs::File> {
+    super::open_append_plain_file(path, true).ok()
+}
+
+fn open_dump_template_file(path: &Path) -> Option<std::fs::File> {
+    super::open_truncate_plain_file(path).ok()
+}
+
 fn install_dump(crash_dir: &Path) {
     let architecture = current_architecture();
     let modules = collect_modules();
@@ -747,12 +758,7 @@ fn install_dump(crash_dir: &Path) {
     let layout = build_template(architecture, &modules, timestamp);
     let tmp_path = crash_dir.join("minidump.tmp");
     let final_path = crash_dir.join("minidump.dmp");
-    let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&tmp_path)
-    else {
+    let Some(mut file) = open_dump_template_file(&tmp_path) else {
         return;
     };
     if file.write_all(&layout.bytes).is_err() {
@@ -824,12 +830,7 @@ pub fn install(crash_dir: &Path) {
     #[cfg(target_os = "linux")]
     IMAGE_BIAS.store(image_bias(), Ordering::Release);
     let path = crash_dir.join("signal.txt");
-    if let Ok(file) = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&path)
-    {
+    if let Some(file) = open_signal_file(&path) {
         SIGNAL_FD.store(file.as_raw_fd(), Ordering::Release);
         // Keep the descriptor open for the lifetime of the process; the
         // signal handler writes to it directly.
@@ -839,11 +840,7 @@ pub fn install(crash_dir: &Path) {
     // the terminal status from the handler as well, using the same
     // async-signal-safe raw `write` on a pre-opened descriptor.
     let report_path = crash_dir.join("report.txt");
-    if let Ok(report) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&report_path)
-    {
+    if let Some(report) = open_report_file(&report_path) {
         REPORT_FD.store(report.as_raw_fd(), Ordering::Release);
         std::mem::forget(report);
     }
@@ -1005,5 +1002,41 @@ mod macos_tests {
         assert_eq!(unsafe { libc::pthread_threadid_np(0, &mut expected) }, 0);
         assert!(expected > 0);
         assert_eq!(current_tid(), expected);
+    }
+}
+
+#[cfg(all(test, tests_util, unix))]
+mod symlink_tests {
+    use super::{open_dump_template_file, open_report_file, open_signal_file};
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn install_files_refuse_symlinked_targets() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let outside = dir.path().join("outside.txt");
+        std::fs::write(&outside, b"keep me").unwrap();
+
+        let signal = dir.path().join("signal.txt");
+        symlink(&outside, &signal).unwrap();
+        assert!(open_signal_file(&signal).is_none());
+
+        let report = dir.path().join("report.txt");
+        symlink(&outside, &report).unwrap();
+        assert!(open_report_file(&report).is_none());
+
+        let dump = dir.path().join("minidump.tmp");
+        symlink(&outside, &dump).unwrap();
+        assert!(open_dump_template_file(&dump).is_none());
+
+        assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
+
+        let normal = dir.path().join("normal-signal.txt");
+        std::fs::write(&normal, b"old").unwrap();
+        drop(open_signal_file(&normal).expect("regular signal target"));
+        assert_eq!(std::fs::read(&normal).unwrap(), b"");
+
+        let fresh = dir.path().join("fresh-report.txt");
+        drop(open_report_file(&fresh).expect("fresh report target"));
+        assert!(fresh.is_file());
     }
 }

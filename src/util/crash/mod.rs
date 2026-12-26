@@ -281,8 +281,9 @@ fn read_plain_text(path: &Path) -> Option<String> {
         .flatten()
 }
 
-/// Crash-directory file helpers shared with diagnostics. Every path component
-/// owned by the crash system is checked and opened without following links.
+/// Crash-directory file helpers shared with diagnostics. The helpers check the
+/// crash directory and open or create the final file without following links;
+/// parent directory components are not held by handle across the open.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn write_text_file(crash_dir: &Path, name: &str, content: &[u8]) -> io::Result<()> {
     if !is_plain_dir(crash_dir) {

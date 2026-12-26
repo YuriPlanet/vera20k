@@ -30,6 +30,10 @@ const FILE_SHARE_DELETE: u32 = 0x0000_0004;
 const CREATE_ALWAYS: u32 = 2;
 const OPEN_ALWAYS: u32 = 4;
 const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+const ERROR_ACCESS_DENIED: u32 = 5;
 const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
 
 const PROCESS_VM_READ: u32 = 0x0010;
@@ -153,6 +157,20 @@ struct ProcessInformation {
     thread_id: u32,
 }
 
+#[repr(C)]
+struct ByHandleFileInformation {
+    file_attributes: u32,
+    creation_time: [u32; 2],
+    last_access_time: [u32; 2],
+    last_write_time: [u32; 2],
+    volume_serial_number: u32,
+    file_size_high: u32,
+    file_size_low: u32,
+    number_of_links: u32,
+    file_index_high: u32,
+    file_index_low: u32,
+}
+
 /// Fixed layout shared with the pre-started helper. All fields are plain
 /// integers so the crash handler can update them with volatile stores.
 #[repr(C)]
@@ -210,6 +228,7 @@ unsafe extern "system" {
     fn DeleteFileW(path: *const u16) -> i32;
     fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
     fn GetFileSizeEx(handle: *mut c_void, size: *mut i64) -> i32;
+    fn GetFileInformationByHandle(handle: *mut c_void, info: *mut ByHandleFileInformation) -> i32;
     fn SetFilePointerEx(
         handle: *mut c_void,
         distance: i64,
@@ -293,36 +312,51 @@ fn wide_path(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
-fn open_append(path: &Path, truncate: bool) -> Option<*mut c_void> {
-    if truncate {
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(path);
-    } else {
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path);
-    }
-    let path = wide_path(path);
+/// Open or create a plain file without following a final symlink or reparse
+/// point. The returned handle has already been checked through
+/// `GetFileInformationByHandle`, so it is safe to write through even if the
+/// path is replaced after this call.
+unsafe fn open_plain_file_handle(
+    path: &[u16],
+    access: u32,
+    creation: u32,
+) -> Result<*mut c_void, u32> {
     let handle = unsafe {
         CreateFileW(
             path.as_ptr(),
-            GENERIC_WRITE | FILE_APPEND_DATA,
+            access,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             std::ptr::null_mut(),
-            OPEN_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL,
+            creation,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
             std::ptr::null_mut(),
         )
     };
     if handle == INVALID_HANDLE_VALUE {
-        None
-    } else {
-        Some(handle)
+        return Err(unsafe { GetLastError() });
     }
+    let mut info: ByHandleFileInformation = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandle(handle, &mut info) };
+    if ok == 0 {
+        let error = unsafe { GetLastError() };
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        return Err(error);
+    }
+    if info.file_attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0 {
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        return Err(ERROR_ACCESS_DENIED);
+    }
+    Ok(handle)
+}
+
+fn open_append(path: &Path, truncate: bool) -> Option<*mut c_void> {
+    let path = wide_path(path);
+    let creation = if truncate { CREATE_ALWAYS } else { OPEN_ALWAYS };
+    unsafe { open_plain_file_handle(&path, GENERIC_WRITE | FILE_APPEND_DATA, creation) }.ok()
 }
 
 fn handle_from_atomic(value: &AtomicIsize) -> Option<*mut c_void> {
@@ -403,20 +437,11 @@ unsafe fn write_minidump_to(
         .into_iter()
         .enumerate()
     {
-        let file = unsafe {
-            CreateFileW(
-                wide_path.as_ptr(),
-                GENERIC_WRITE,
-                FILE_SHARE_READ,
-                std::ptr::null_mut(),
-                CREATE_ALWAYS,
-                FILE_ATTRIBUTE_NORMAL,
-                std::ptr::null_mut(),
-            )
+        let file = match unsafe { open_plain_file_handle(wide_path, GENERIC_WRITE, CREATE_ALWAYS) }
+        {
+            Ok(file) => file,
+            Err(error) => return (-1, flags, error, 0),
         };
-        if file == INVALID_HANDLE_VALUE {
-            return (-1, flags, unsafe { GetLastError() }, 0);
-        }
         let ok = unsafe {
             MiniDumpWriteDump(
                 process,
@@ -1410,10 +1435,7 @@ fn record_helper_abrupt_exit(
     exit_code: u32,
     dialog_requested: bool,
 ) -> Option<super::CrashDialogInfo> {
-    use std::io::Write;
-
-    let report_path = crash_dir.join("report.txt");
-    let existing = std::fs::read_to_string(&report_path).unwrap_or_default();
+    let existing = super::read_text_file(crash_dir, "report.txt").unwrap_or_default();
     if existing.contains("event=native-crash")
         || existing.contains("event=native-fastfail")
         || existing.contains("event=native-abrupt-exit")
@@ -1435,22 +1457,8 @@ fn record_helper_abrupt_exit(
     let event_line = format!("event={event} code=0x{exit_code:08x} addr=0x0 tid=0\n");
     let report_text =
         format!("status=crash\n{event_line}dump_status=unavailable reason={reason}\n");
-    if let Ok(mut report) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&report_path)
-    {
-        let _ = report.write_all(report_text.as_bytes());
-        let _ = report.flush();
-    }
-    if let Ok(mut signal) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(crash_dir.join("signal.txt"))
-    {
-        let _ = signal.write_all(event_line.as_bytes());
-        let _ = signal.flush();
-    }
+    let _ = super::append_text_file(crash_dir, "report.txt", report_text.as_bytes());
+    let _ = super::append_text_file(crash_dir, "signal.txt", event_line.as_bytes());
     dialog_requested.then(|| super::CrashDialogInfo {
         crash_dir: crash_dir.to_path_buf(),
         exception_code: exit_code,
@@ -1464,7 +1472,7 @@ fn record_helper_abrupt_exit(
 /// Read the stall kind and duration already written by the watchdog into
 /// `hang-<seq>.txt`. Missing or malformed metadata must not block the window.
 fn read_hang_metadata(path: &Path) -> (String, f64) {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Some(text) = super::read_plain_text(path) else {
         return ("unknown".to_owned(), 0.0);
     };
     let mut kind = None;
@@ -2024,6 +2032,56 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "header\nfirst\nsecond\n"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn plain_file_handle_refuses_directories_and_symlinks() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-open-plain-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let subdir = dir.join("subdir");
+        std::fs::create_dir(&subdir).unwrap();
+        let wide_subdir = wide_path(&subdir);
+        assert!(
+            unsafe { open_plain_file_handle(&wide_subdir, GENERIC_WRITE, CREATE_ALWAYS) }.is_err()
+        );
+
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, b"keep me").unwrap();
+        let link = dir.join("report.txt");
+        if std::os::windows::fs::symlink_file(&outside, &link).is_ok() {
+            let wide_link = wide_path(&link);
+            assert!(
+                unsafe {
+                    open_plain_file_handle(
+                        &wide_link,
+                        GENERIC_WRITE | FILE_APPEND_DATA,
+                        CREATE_ALWAYS,
+                    )
+                }
+                .is_err()
+            );
+            assert!(open_append(&link, false).is_none());
+            assert_eq!(std::fs::read(&outside).unwrap(), b"keep me");
+        }
+
+        let regular = dir.join("regular.txt");
+        std::fs::write(&regular, b"old").unwrap();
+        let handle = open_append(&regular, false).expect("open regular file");
+        write_raw(Some(handle), b"+new");
+        unsafe {
+            let _ = FlushFileBuffers(handle);
+            let _ = CloseHandle(handle);
+        }
+        assert_eq!(std::fs::read_to_string(&regular).unwrap(), "old+new");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
