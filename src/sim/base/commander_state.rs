@@ -713,6 +713,15 @@ impl std::hash::Hash for TeamCoordState {
     }
 }
 
+/// A refinery ordered for an incoming outpost. Bind the request to the
+/// actual factory product as soon as it exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OutpostRefinery {
+    pub goal: (u16, u16),
+    pub product: Option<u64>,
+    pub since: u32,
+}
+
 /// The commander's memory and plans, saved with its house.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CommanderState {
@@ -730,6 +739,8 @@ pub struct CommanderState {
     /// Alliance-level team coordination state (`TeamCommand=`).
     #[serde(default)]
     pub team: TeamCoordState,
+    #[serde(default)]
+    pub outpost_refinery: Option<OutpostRefinery>,
 }
 
 impl CommanderState {

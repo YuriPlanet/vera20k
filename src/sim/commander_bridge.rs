@@ -249,6 +249,7 @@ pub fn refinery_field_best_value(
         owner,
         building,
         min_value,
+        None,
     )
     .map(|(_, value)| value)
 }

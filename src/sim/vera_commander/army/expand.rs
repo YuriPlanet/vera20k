@@ -651,22 +651,21 @@ pub(crate) fn expansion_ore_site(
     best.map(|(_, y, x)| (x, y))
 }
 
-/// Start production on the final leg. The regular exit planner still picks
-/// a legal site at completion, even if the expansion has been lost.
+/// Reserve a refinery for the destination of this trip.
 pub(crate) fn arriving(
     sim: &Simulation, rules: &RuleSet, view: &View, memory: &Memory,
     profiles: &Profiles, state: &ArmyState,
-) -> bool {
-    view.own.iter().any(|unit| {
+) -> Option<(u16,u16)> {
+    view.own.iter().find_map(|unit| {
         if !matches!(unit.kind, Kind::Mcv | Kind::Transport) || unit.in_team {
-            return false;
+            return None;
         }
-        let Some(order) = state.orders.get(&unit.id) else { return false };
+        let Some(order) = state.orders.get(&unit.id) else { return None };
         if order.kind != super::MOVE || view.frame.saturating_sub(order.frame) > 600 {
-            return false;
+            return None;
         }
         let goal = super::decode_cell_key(order.target);
-        if !final_leg(unit.cell, goal, view.base_center) { return false; }
+        if !final_leg(unit.cell, goal, view.base_center) { return None; }
         let mcv = if unit.kind == Kind::Mcv {
             Some(unit.id)
         } else {
@@ -676,14 +675,14 @@ pub(crate) fn arriving(
                     sim.entities().get(id).and_then(|e| profiles.get(e.type_ref()))
                         .is_some_and(|p| p.kind == Kind::Mcv)
                 }));
-            if !loaded {return false;}
+            if !loaded {return None;}
             None
         };
-        let Some(yard) = house_yard_type(sim, rules, view) else {return false};
+        let Some(yard) = house_yard_type(sim, rules, view) else {return None};
         let reach = mcv.and_then(|_| reach_of(sim, profiles, unit));
         let enemy = enemy_home_hint(sim, rules, view, memory);
         expansion_ore_site(sim, view, memory, rules, state, reach, mcv, yard, enemy)
-            .is_some_and(|site| distance_sq(goal, site) <= 4)
+            .filter(|&site| distance_sq(goal, site) <= 4)
     })
 }
 
