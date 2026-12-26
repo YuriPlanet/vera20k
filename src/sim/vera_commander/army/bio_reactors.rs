@@ -6,7 +6,8 @@
 //! output is. When the commander wants a power plant for its spare power
 //! ([`super::super::power_margin`]), idle infantry at home goes into the
 //! free seats of its reactors first, the cheapest first, and the plant is
-//! wanted only while they do not cover the need. Affordable Initiates may cover the remaining seats. Only infantry costing no more than the power it adds would cost as
+//! wanted only while they do not cover the need. Affordable recruits may cover
+//! the remaining seats. Only infantry costing no more than the power it adds would cost as
 //! a new reactor goes in: 100 power of a $600 reactor giving 150 is worth
 //! $400, so an Initiate or a GI does, a Brute or a Yuri does not.
 //!
@@ -20,8 +21,10 @@ use super::{
     reaches,
 };
 use crate::rules::mission_data::MissionType;
+use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
+use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::vera_commander::model::{Kind, Profiles, distance_sq, isqrt};
 use crate::sim::vera_commander::power_margin::Need;
 use crate::sim::vera_commander::view::View;
@@ -36,6 +39,7 @@ const BUSY_CELLS: i32 = 10;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Reactor {
     pub id: u64,
+    type_id: InternedId,
     pub cell: (u16, u16),
     /// Its seats nobody sits in.
     pub free: i32,
@@ -44,6 +48,21 @@ pub(crate) struct Reactor {
     /// The most an infantryman that goes in may cost: what the power it
     /// adds would cost as a new reactor of this type.
     pub worth: i32,
+}
+
+impl Reactor {
+    /// Check the receiver's passenger rules before counting the seat as power.
+    fn accepts(&self, interner: &StringInterner, rules: &RuleSet, unit: &ObjectType) -> bool {
+        let Some(building) = interner.object_type(self.type_id, rules) else {
+            return false;
+        };
+        !unit.balloon_hover
+            && (unit.naval == building.naval
+                || unit.movement_zone == crate::rules::locomotor_type::MovementZone::Amphibious)
+            && crate::sim::passenger::PassengerCargo::size_within_limit(unit.size, building.size_limit)
+            && (!rules.ares_form()
+                || building.techno_combat().movement().passenger_allowed(unit.category, &unit.id))
+    }
 }
 
 /// Its reactors that take infantry now: its own buildings that absorb
@@ -66,6 +85,7 @@ pub(crate) fn reactors(sim: &Simulation, rules: &RuleSet, view: &View) -> Vec<Re
                 || kind.grinding
                 || extra <= 0
                 || kind.strength <= 0
+                || building.in_construction_bstate()
                 || !building.building_online()
             {
                 return None;
@@ -91,6 +111,7 @@ pub(crate) fn reactors(sim: &Simulation, rules: &RuleSet, view: &View) -> Vec<Re
             };
             Some(Reactor {
                 id: object.id,
+                type_id: object.type_id,
                 cell: object.cell,
                 free,
                 per_seat,
@@ -217,21 +238,22 @@ pub(crate) fn fill_bio_reactors(
         return power;
     }
     let home_radius = isqrt(distance_sq(state.rally, view.base_center)) + tuning.base_radius;
-    let mut idle: Vec<(&Own, i32)> = view
+    let mut idle: Vec<_> = view
         .army()
         .filter(|unit| unit.kind == Kind::Infantry)
         .filter(|unit| idle_at_home(view, state, unit, home_radius))
         .filter_map(|unit| {
             let profile = profiles.get(unit.type_id)?;
-            (!profile.spy && !profile.c4 && !profile.can_c4 && !profile.detect_disguise)
+            (!profile.spy && !profile.c4 && !profile.can_c4 && !profile.detect_disguise
+                && !profile.flies && !profile.no_manual_enter)
                 .then_some(())?;
             let ty = sim.interner().object_type(unit.type_id, rules)?;
-            Some((unit, sim.cost_of(view.owner, ty, rules)))
+            Some((unit, ty, sim.cost_of(view.owner, ty, rules)))
         })
         .collect();
-    idle.sort_by_key(|&(unit, cost)| (cost, unit.id));
+    idle.sort_by_key(|&(unit, _, cost)| (cost, unit.id));
     let mut sent = Vec::new();
-    for (unit, cost) in idle {
+    for (unit, ty, cost) in idle {
         if short <= 0 {
             break;
         }
@@ -240,6 +262,7 @@ pub(crate) fn fill_bio_reactors(
             .iter()
             .enumerate()
             .filter(|(_, reactor)| reactor.free > 0 && cost <= reactor.worth)
+            .filter(|(_, reactor)| reactor.accepts(sim.interner(), rules, ty))
             .filter(|(_, reactor)| reach.is_none_or(|reach| reaches(sim, reach, reactor.cell, 2)))
             .min_by_key(|(_, reactor)| (distance_sq(reactor.cell, unit.cell), reactor.id))
             .map(|(index, _)| index)
@@ -267,14 +290,14 @@ pub(crate) fn fill_bio_reactors(
 
 /// One paid batch at a time. A working vat can fill a second free seat.
 /// Defer a plant only when that batch covers the remaining margin.
-pub(crate) fn train_for_power(
+pub(crate) fn train_for_power<'r>(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
     state: &ArmyState,
     need: Need,
-    cost: i32,
-) -> Option<bool> {
+    candidates: impl Iterator<Item = (usize, &'r ObjectType)>,
+) -> Option<(usize, &'r ObjectType, bool)> {
     let mut seats = reactors(sim, rules, view);
     let mut short = need
         .drain
@@ -296,15 +319,31 @@ pub(crate) fn train_for_power(
                 .is_some_and(|e| e.building_online() && !e.in_construction_bstate())
     });
     seats.retain(|s| super::ground_connected(sim, view.base_center, s.cell));
-    batch(&seats, short, cost, vat)
+    if seats.is_empty() || short <= 0 {
+        return None;
+    }
+    candidates
+        .filter_map(|(index, ty)| {
+            let cost = sim.cost_of(view.owner, ty, rules);
+            let accepted = seats.iter().filter(|seat| seat.accepts(sim.interner(), rules, ty));
+            let enough = batch(accepted, short, cost, vat)?;
+            Some((cost, index, ty, enough))
+        })
+        .min_by_key(|&(cost, index, _, _)| (cost, index))
+        .map(|(_, index, ty, enough)| (index, ty, enough))
 }
 
-fn batch(seats: &[Reactor], short: i32, cost: i32, vat: bool) -> Option<bool> {
+fn batch<'a>(
+    seats: impl IntoIterator<Item = &'a Reactor>,
+    short: i32,
+    cost: i32,
+    vat: bool,
+) -> Option<bool> {
     if short <= 0 {
         return None;
     }
     let mut power: Vec<_> = seats
-        .iter()
+        .into_iter()
         .filter(|s| s.worth >= cost && s.free > 0)
         .flat_map(|s| std::iter::repeat_n(s.per_seat, s.free.min(2) as usize))
         .collect();
@@ -320,6 +359,7 @@ fn batch(seats: &[Reactor], short: i32, cost: i32, vat: bool) -> Option<bool> {
 fn a_clone_counts_only_when_a_second_seat_is_available() {
     let mut seat = Reactor {
         id: 1,
+        type_id: InternedId::from_index(0),
         cell: (5, 5),
         free: 2,
         per_seat: 100,
