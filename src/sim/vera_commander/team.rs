@@ -1316,6 +1316,7 @@ mod tests {
                 army_centroid: base,
                 retreat_frame: 0,
                 advancing: false,
+                drop_request: None,
             },
             min_attack: 5400,
             full_attack: 24000,
@@ -1615,9 +1616,11 @@ mod tests {
             .insert("AMERICANS".into(), ["RUSSIANS".into()].into());
         assert!(coordinate(&mut sim, &rules, 130, &[a, b]).is_empty());
 
+        assert!(crate::sim::commander_bridge::strike_partners(&sim,&rules,a).is_empty());
         // Mutual alliance: activates with exactly ONE canonical plan owner.
         sim.house_alliances_mut_for_test()
             .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
+        assert_eq!(crate::sim::commander_bridge::strike_partners(&sim,&rules,a),vec![b]);
         // Calling coordinate when no clique member is due does not evaluate or emit briefs.
         assert!(coordinate(&mut sim, &rules, 155, &[]).is_empty());
         let briefs = coordinate(&mut sim, &rules, 160, &[a]);
@@ -2276,6 +2279,7 @@ mod tests {
                     army_centroid: (16, 18),
                     retreat_frame: 3600,
                     advancing: false,
+                drop_request: None,
                 }),
                 plan: Some(TeamPlan {
                     posture: TeamPosture::Defend,

@@ -206,6 +206,21 @@ pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     })
 }
 
+/// The same ownership gate runs in the live planner and the recorded
+/// match. Recorded seats have no commander memory.
+pub fn strike_partners(sim:&Simulation,rules:&RuleSet,owner:InternedId)->Vec<InternedId>{
+    if rules.ares_form() || rules.phobos() || !sim.session().game_options().super_weapons { return Vec::new(); }
+    let eligible=|id| sim.houses().get(&id).is_some_and(|h| h.plays_commander() && !h.is_defeated()
+        && h.preferred_super_weapon_target()==(0,0)
+        && h.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.team_command && t.multi_tactics && !t.turtle)
+        && [vera20k_wasm_ext_abi::DOMAIN_FORCES,vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS].iter()
+           .all(|&d| !crate::sim::ext_modules::module_claims(sim.houses(),sim.ext_modules(),id,d)));
+    if !eligible(owner){return Vec::new();}
+    let allies=sim.house_alliances();
+    sim.houses().order().iter().copied().filter(|&id| id!=owner && eligible(id)
+        && allies.is_allied(sim.interner(),owner,id) && allies.is_allied(sim.interner(),id,owner)).collect()
+}
+
 /// Whether `building` counts as a refinery in VERA AI rules.
 #[inline]
 pub fn is_refinery(rules: &RuleSet, building: &ObjectType) -> bool {

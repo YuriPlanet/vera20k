@@ -267,6 +267,14 @@ pub(crate) fn try_fire(
         if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
             continue;
         }
+        // Team commanders issue player launch orders after comparing the
+        // two weapons. Do not spend the charge here first.
+        if matches!(sw.kind, SuperWeaponKind::MultiMissile | SuperWeaponKind::LightningStorm)
+            && !sw.use_charge_drain
+            && !crate::sim::commander_bridge::strike_partners(sim,rules,owner).is_empty()
+        {
+            continue;
+        }
         // VERA AI drops its paratroopers itself, where it sees fit, before
         // any target search draws on the RNG (`ParaDrops=`,
         // `vera_commander::paradrop`).

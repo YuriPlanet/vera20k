@@ -14,6 +14,8 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::superweapon_type::SuperWeaponKind;
 
+mod allied;
+
 /// Minimum vehicle cluster worth before launching Iron Curtain or Chronosphere.
 const MIN_CLUSTER_VALUE: i64 = 2400;
 /// Minimum friendly vehicles in a Chronosphere backdoor drop.
@@ -57,6 +59,7 @@ pub(super) fn manage_superweapons(
     }
 
     try_iron_curtain(sim, rules, view, profiles, state, orders, main, log);
+    allied::bombard(sim,rules,view,state,orders);
     try_chronosphere(
         sim,
         rules,
@@ -150,6 +153,9 @@ fn try_iron_curtain(
         return;
     };
 
+    if allied::shield_arrivals(sim,rules,view,profiles,orders,sw_type_id) {
+        return;
+    }
     // Priority 1: Shield an advancing armored spearhead closing on enemy fire.
     if state.mode == Mode::Advance {
         let candidates: Vec<&Own> = main

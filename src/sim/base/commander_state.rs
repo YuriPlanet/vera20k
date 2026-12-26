@@ -646,6 +646,9 @@ pub struct TeamReport {
     pub retreat_frame: u32,
     /// True while this member's active advance has a live progressing wave.
     pub advancing: bool,
+    /// Last friendly armor drop announced for allied protection.
+    #[serde(default)]
+    pub drop_request: Option<(u32, (u16, u16))>,
 }
 
 /// Per-member assignment in a [`TeamPlan`]: house id, role, and target sector cell.
