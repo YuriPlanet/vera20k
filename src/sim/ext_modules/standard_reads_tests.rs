@@ -2945,29 +2945,87 @@ mod player_proxy_tests {
 
     #[test]
     fn player_proxy_native_move_and_ordinary_input_converge_offline() {
+        use crate::sim::command::{CommandRecord, MegaMissionRecord, MegaMissionOrder};
+        use crate::sim::movement::ground_pose::position_world_xy;
+        use crate::sim::world::{FrameEffects, TickLane};
+
         let mut a = local_scene(false);
         let mut b = local_scene(false);
         let actor = a.hidden_enemy;
         assert_eq!(actor, b.hidden_enemy);
+        assert_eq!(a.sim.state_hash(), b.sim.state_hash());
         let mut pilot = enabled(&a, Permissions::FORCES, ForceScope::AllOwned);
         pilot.stage(pilot.generation(), a.sim.session().binary_frame(), movement(actor)).unwrap();
-        assert!(matches!(&pilot.flush(&mut a.sim, &a.rules)[0].admission, Admission::Queued(_)));
+        let mut results = pilot.flush(&mut a.sim, &a.rules);
+        assert_eq!(results.len(), 1);
+        let Admission::Queued(proxy_record) = results.remove(0).admission else {
+            panic!("expected proxy OutList admission");
+        };
         let owner = b.sim.houses().order()[1];
         let ordinary = b.sim.encode_megamission_record(owner, &movement(actor)).unwrap();
+        assert_eq!(proxy_record.as_bytes(), ordinary.as_bytes(), "native input bytes");
+        let source = ordinary.house_id();
         let tick = b.sim.session().tick();
         assert!(b.sim.issue_local_command(CommandEnvelope::synchronized(ordinary, tick)));
-        let start = {
+        let start_cell = {
             let e = a.sim.entities().get(actor).unwrap();
             (e.position.rx(), e.position.ry())
         };
-        for _ in 0..32 {
-            for scene in [&mut a, &mut b] {
-                scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+        let xy = |scene: &Arena| position_world_xy(&scene.sim.entities().get(actor)
+            .expect("move actor remains alive").position);
+        let start_xy = xy(&a);
+        assert_eq!(start_xy, xy(&b));
+        let mut receipts: [Vec<(u32, bool)>; 2] = Default::default();
+        let mut first_motion = None;
+        let mut first_crossing = None;
+        // Speed=4 is ten whole leptons/frame before acceleration/braking.
+        // A cell is 256 leptons; the 500-lepton slowdown distance and the
+        // 0.3 speed floor make a 32-frame cell-crossing deadline invalid.
+        // Keep 32 frames as a diagnostic point; require real receiver success,
+        // physical movement and a cell crossing by a bounded later deadline.
+        const FRAME_LIMIT: u32 = 256;
+        for step in 1..=FRAME_LIMIT {
+            for (scene, receipt) in [&mut a, &mut b].into_iter().zip(receipts.iter_mut()) {
+                let mut observe = |sim: &Simulation, record: &CommandRecord, applied: bool| {
+                    if let Some(move_record) = MegaMissionRecord::decode(record) {
+                        if move_record.house_id == source && u64::try_from(move_record.source_id).ok() == Some(actor)
+                            && matches!(move_record.order, MegaMissionOrder::Move { .. })
+                        {
+                            receipt.push((sim.session().binary_frame(), applied));
+                        }
+                    }
+                };
+                let out = scene.sim.advance_app_frame(&[], &scene.rules, 67, TickLane::Ordinary,
+                    &mut FrameEffects::empty().with_command_applied(&mut observe)).unwrap();
+                assert!(out.tick.frame_committed && out.network_failure.is_none(), "frame {step}");
             }
-            assert_eq!(a.sim.state_hash(), b.sim.state_hash());
+            assert_eq!(a.sim.state_hash(), b.sim.state_hash(), "frame {step}");
+            assert_eq!(receipts[0], receipts[1], "native receiver results at frame {step}");
+            assert!(receipts[0].len() <= 1, "native Move executed more than once");
+            assert!(receipts[0].iter().all(|&(_, applied)| applied), "native Move refused");
+            let pos = xy(&a);
+            assert_eq!(pos, xy(&b), "physical XY at frame {step}");
+            if pos != start_xy && first_motion.is_none() { first_motion = Some(step); }
+            let e = a.sim.entities().get(actor).unwrap();
+            if (e.position.rx(), e.position.ry()) != start_cell && first_crossing.is_none() {
+                first_crossing = Some(step);
+            }
+            if step == 32 {
+                eprintln!("proxy move at 32: start_xy={start_xy:?} xy={pos:?} cell=({},{}) receipts={:?} nav={:?}",
+                    e.position.rx(), e.position.ry(), receipts[0], e.navigation.nav_com());
+            }
+            // Always run the original 32 frames; extend only if needed.
+            if step >= 32 && first_crossing.is_some() { break; }
         }
+        let end_xy = xy(&a);
         let e = a.sim.entities().get(actor).unwrap();
-        assert_ne!((e.position.rx(), e.position.ry()), start, "native move must execute");
+        eprintln!("proxy move result: receipts={:?} first_motion={first_motion:?} first_crossing={first_crossing:?} start_xy={start_xy:?} end_xy={end_xy:?} cell=({},{}) nav={:?}",
+            receipts[0], e.position.rx(), e.position.ry(), e.navigation.nav_com());
+        assert_eq!(receipts[0].len(), 1, "native receiver must apply exactly one Move");
+        assert!(first_motion.is_some(), "native Move must produce physical lepton motion");
+        assert!(first_crossing.is_some(), "native Move must cross a cell within {FRAME_LIMIT} frames");
+        assert!(end_xy[0] > start_xy[0], "native Move must progress toward the east target");
+        assert_ne!((e.position.rx(), e.position.ry()), start_cell, "native move must leave its starting cell");
     }
 
     #[test]
