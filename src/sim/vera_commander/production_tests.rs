@@ -502,3 +502,44 @@ fn a_land_route_does_not_starve_the_first_bombardment_ship() {
     sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
     assert!(!decide(&sim, true, 0).naval_first);
 }
+
+#[test]
+fn a_replacement_mcv_keeps_the_shared_queue_ahead_of_a_bombardment_ship() {
+    // Enough money for either purchase, but not both. The yard has been lost.
+    let (rules, mut sim, owner) = arena_with(
+        3000,
+        "[VehicleTypes]\n6=MCV\n[BuildingTypes]\n3=YARD\n\
+         [YARD]\nStrength=600\nConstructionYard=yes\n\
+         [MCV]\nStrength=300\nSpeed=6\nCost=3000\nTechLevel=1\n\
+         Owner=Americans,Russians\nPrerequisite=GAWEAP\nDeploysInto=YARD\n",
+    );
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = Factories::of(&view, &profiles, &rules, &sim);
+    let foe = enemy(&sim, &profiles, "GOOD", 8);
+    let tuning = BrainTuning {
+        smart_macro: true,
+        next_gen: true,
+        ..Default::default()
+    };
+    let decide = |wants_mcv| {
+        let situation = Situation {
+            land_reach: true,
+            naval_reach: true,
+            wants_mcv,
+            save_for_mcv: false,
+            enemy: foe.clone(),
+            enemy_units: foe.clone(),
+            ..Default::default()
+        };
+        plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning).0
+    };
+    let ship = decide(false);
+    assert!(ship.naval_first);
+    assert_eq!(ship.naval[0], index(&rules, ObjectCategory::Vehicle, "SHELLER"));
+    let rebuild = decide(true);
+    assert!(!rebuild.naval_first);
+    assert_eq!(rebuild.unit[0], index(&rules, ObjectCategory::Vehicle, "MCV"));
+}

@@ -776,9 +776,15 @@ pub(crate) fn plan_with_roster(
     let mut saving_for_mcv = false;
     // A shared queue with land access otherwise always serves the war
     // factory first. Reserve one affordable shore bombardment ship.
-    let bombardment = |p: &Profile| p.kind == Kind::Naval && p.ground_range >= 14 && p.rate_vs_buildings() > 0;
-    let want_ship = tuning.next_gen && !rules.npatch() && situation.naval_reach && factories.naval_yards > 0
-        && !situation.save_for_mcv && situation.approach != Approach::LastStand
+    let bombardment = |p: &Profile| {
+        p.kind == Kind::Naval && p.ground_range >= 14 && p.rate_vs_buildings() > 0
+    };
+    let mut want_ship = tuning.next_gen
+        && !rules.npatch()
+        && situation.naval_reach
+        && factories.naval_yards > 0
+        && !situation.save_for_mcv
+        && situation.approach != Approach::LastStand
         && !land_raid(view, profiles)
         && !view.army().any(|u| profiles.get(u.type_id).is_some_and(bombardment));
     let mut first_ship = None;
@@ -1113,7 +1119,9 @@ pub(crate) fn plan_with_roster(
                 scored.retain(|entry| entry.4);
             }
         }
-        if want_ship && kind == UnitChoiceKind::NavalUnit && transport.is_none()
+        if want_ship
+            && kind == UnitChoiceKind::NavalUnit
+            && transport.is_none()
             && let Some(at) = scored.iter().position(|entry| {
                 profiles.get(entry.2).is_some_and(bombardment)
                     && rules.type_array_at(category, entry.1).is_some_and(|ty| {
@@ -1143,6 +1151,9 @@ pub(crate) fn plan_with_roster(
                 .unwrap_or(0);
         }
         if kind == UnitChoiceKind::Unit {
+            // The land queue is planned first. A buildable replacement MCV
+            // has priority even when the house is not saving for expansion.
+            want_ship &= mcv.is_none();
             // Keep payable combat choices if saving cannot make progress.
             saving_for_mcv = situation.save_for_mcv
                 && mcv.is_some_and(|index| {
@@ -1307,11 +1318,11 @@ pub(crate) fn plan_with_roster(
                 || plan.unit.is_empty()
                 || naval_value * 100 < (naval_value + land_value).max(1) * share
         };
-        // `RaidLandFirst=`: while enemy land units raid its base, a land
-        // unit goes before a ship.
         if first_ship.is_some() {
             plan.naval_first = true;
         }
+        // `RaidLandFirst=`: while enemy land units raid its base, a land
+        // unit goes before a ship.
         if under_raid {
             plan.naval_first = false;
         }

@@ -8,6 +8,7 @@ use crate::map::houses::HouseColorMap;
 use crate::render::batch::BatchRenderer;
 use crate::render::batch::InstanceBufferPool;
 use crate::render::batch::SpriteInstance;
+use crate::render::overlay_atlas::OverlayRadarColors;
 use crate::render::radar::helpers::COLOR_SHROUD;
 use crate::render::radar::helpers::MINIMAP_HEIGHT;
 use crate::render::radar::helpers::MINIMAP_WIDTH;
@@ -18,7 +19,6 @@ use crate::render::terrain_draw_gpu_tests::{Gpu, camera, clear};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::world::{FrameEffects, TickLane};
 use serde_json::Value;
-use std::collections::HashMap;
 
 const ORE: (u16, u16) = (123, 33);
 
@@ -136,7 +136,7 @@ struct Presented {
 }
 
 fn new_presentation(gpu: &Gpu, scene: &HeadlessScenario, format: wgpu::TextureFormat) -> Presented {
-    let overlay_colors = HashMap::new();
+    let overlay_colors = OverlayRadarColors::default();
     let overlay_data = crate::app::presentation::overlay_index::build_minimap_overlay_data(
         &scene.map.overlays,
         &scene.map.terrain_objects,
@@ -295,7 +295,7 @@ fn present_with_beacons(
         false,
     );
     let colors = HouseColorMap::new();
-    let overlay_colors = HashMap::new();
+    let overlay_colors = OverlayRadarColors::default();
     let mut first = None;
     for presented in presentations.iter_mut() {
         let commit = crate::app::presentation::render::minimap_transaction::present_minimap_frame(

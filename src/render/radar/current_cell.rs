@@ -4,9 +4,10 @@
 //! on one presentation-owned read contract. It never owns or serializes map
 //! state; successful save load supplies the restored simulation components.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::render::overlay_atlas::OverlayRadarColors;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::vision::ObjectSight;
@@ -172,7 +173,7 @@ impl<'a> CurrentRadarCellAuthority<'a> {
         rx: u16,
         ry: u16,
         structural_bridge_color: [u8; 3],
-        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+        overlay_radar_colors: &OverlayRadarColors,
     ) -> Option<([u8; 3], OverlayClassification)> {
         let resolved_cell = self
             .resolved_terrain
