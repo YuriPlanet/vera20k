@@ -491,9 +491,6 @@ fn an_mcv_goes_for_the_shore_by_a_broken_bridge_without_a_hut() {
     assert!(wants_shore_mcv(&sim, &rules, owner, true, &state));
 }
 
-/// `ShoreCheck=`: an isolated pond that happens to be the nearest water to
-/// the enemy (15..32 cells away, outside `ENEMY_WATER_CELLS`) must still be
-/// rejected by `coastal_mcv_site(..., enemy_water_only = true)`.
 #[test]
 fn ore_yard_needs_room_for_a_second_foundation() {
     let rules = RuleSet::from_ini_with_fixed_art_for_test(&clear_ground_ini(&format!(
@@ -529,6 +526,9 @@ fn ore_yard_needs_room_for_a_second_foundation() {
     }
 }
 
+/// `ShoreCheck=`: an isolated pond that happens to be the nearest water to
+/// the enemy (15..32 cells away, outside `ENEMY_WATER_CELLS`) must still be
+/// rejected by `coastal_mcv_site(..., enemy_water_only = true)`.
 #[test]
 fn coastal_mcv_site_rejects_a_distant_pond_nearest_the_enemy() {
     let rules = rules();
