@@ -1257,7 +1257,7 @@ impl MatchEffectsPresentation {
         self.airstrike_shades = Default::default();
         self.pixel_fx.clear_on_load();
         self.line_trails.clear_on_load();
-        self.laser_trails.clear();
+        self.laser_trails.clear_on_load();
     }
 
     pub fn reset_pause_and_narrative(&mut self) {
@@ -1533,6 +1533,7 @@ pub struct MatchDisplayToggles {
     show_power_plant_enhancer_range: bool,
     show_weeds_counter: bool,
     type_select_use_ifv_mode: bool,
+    hide_laser_trail_effects: bool,
     weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
     in_game_options: InGameOptionsState,
 }
@@ -1546,6 +1547,7 @@ impl MatchDisplayToggles {
         show_power_plant_enhancer_range: bool,
         show_weeds_counter: bool,
         type_select_use_ifv_mode: bool,
+        hide_laser_trail_effects: bool,
     ) -> Self {
         Self {
             superweapon_building_timers: false,
@@ -1558,6 +1560,7 @@ impl MatchDisplayToggles {
             show_power_plant_enhancer_range,
             show_weeds_counter,
             type_select_use_ifv_mode,
+            hide_laser_trail_effects,
             weeds_counter_ui: Default::default(),
             in_game_options,
         }
@@ -1600,6 +1603,12 @@ impl MatchDisplayToggles {
 
     pub fn type_select_use_ifv_mode(&self) -> bool {
         self.type_select_use_ifv_mode
+    }
+
+    /// Phobos `[Phobos] HideLaserTrailEffects`: loaded once at startup and
+    /// held for the match, like the native client-global option.
+    pub fn hide_laser_trail_effects(&self) -> bool {
+        self.hide_laser_trail_effects
     }
 
     pub fn weeds_counter_ui(&self) -> crate::rules::phobos_weeds_counter::WeedsCounterUi {

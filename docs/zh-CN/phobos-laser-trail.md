@@ -46,7 +46,7 @@ Bolt.ZAdjust=0                   ; 整数
 Beam.Color=                      ; R,G,B；默认取 [Radiation] Color
 Beam.Amplitude=40.0              ; 浮点数
 DropPodOnly=false                ; 布尔值，见下文
-IsHideable=true                  ; 布尔值，VERA 解析但不生效
+IsHideable=true                  ; 布尔值；HideLaserTrailEffects=yes 时隐藏
 
 [SOMEPROJECTILE]                 ; 抛射体 ART 图像节
 LaserTrail.Types=SOMETRAIL       ; 类型名列表
@@ -89,14 +89,14 @@ LaserTrail.Types=SOMETRAIL       ; ART 未给出列表时的回退
 - 首次只记录当前位置；之后仅当与上次位置的距离平方**严格大于** `SegmentLength²` 时才生成分段。超过阈值时无论是否实际绘制都会更新上次位置。
 - 仅在对象可见、未隐身，且（`IgnoreVertical=yes` 时）`|dx| > 16` 或 `|dy| > 16` 时绘制分段；纯垂直移动不绘制但仍推进历史位置。
 - **隐身**：`CloakVisible=no` 时隐身单位不绘制；`CloakVisible=yes` 且 `CloakVisible.DetectedOnly=yes` 时，仅对非观察者、非盟友且拥有该单位所在格传感器的观察者隐藏（盟友与观察者仍可见）。`Uncloaking` 且 `CloakVisible=no` 时把历史重置到当前位置而不绘制。进入运输工具/limbo 时清空历史。
-- **隧道**：Phobos 的 `FootExt::IsInTunnelState` 来自原生 FootClass `TunnelAI` 进/出钩子，而不是 VERA 自定义的 `TunnelRuntime` 运动器。VERA 将其映射到 `GameEntity::active_tube()` 暴露的原生 TubeClass 状态。入隧道时隐藏尾迹并清空 `LastLocation`；出隧道时再次清空，使第一个洞外样本重新起算，不会跨地图连线。
+- **隧道**：Phobos 的 `FootExt::IsInTunnelState` 只来自原生 `FootClass::TunnelAI` 进/出钩子（`UnitClass` `0x735A26`/`0x736005`，`InfantryClass` `0x51B389`/`0x51BA94`），位于地图管道路径（`UnitClass::TubeMovement` `0x7359F0`、`CellClass::GetTubeAtCell` `0x484F20`）。VERA 将其映射到同一原生 TubeClass 状态 `GameEntity::active_tube()`。VERA 的 `TunnelRuntime` 运动器是独立的 `TunnelLocomotionClass`（CLSID `{4A582743-9839-11D1-B709-00A024DDAFD1}`，`0x7E9A50`，构造 `0x728A00`，vtable `0x7F5A24`）；没有零售类型选用它，它也不会设置 Phobos 的 `IsInTunnelState`，因此明确不计入。入隧道时隐藏尾迹并清空 `LastLocation`；出隧道时再次清空，使第一个洞外样本重新起算，不会跨地图连线。
 - **类型变化**：单位类型转换（`FootExt::UpdateTypeData`）时按新类型的 `LaserTrailN` 槽位重建固有尾迹（含新 FLH 与 `IsOnTurret`），并把已有的非固有 AttachEffect 尾迹保留在其后。若新类型没有固有槽位且没有剩余 AttachEffect，则移除该 owner。抛射体类型变化时同样重建其尾迹列表。
 - **所属色**：单位 owner 改变（捕获、心灵控制、`ChangeOwner`）后，`IsHouseColor=yes` 的尾迹改用新 owner 的 house laser 颜色，对应 Phobos `HouseClass::ChangeOwnership` 钩子；非 house-color 尾迹保持类型颜色。
 - **绘制类型**：`laser` 生成 `LaserDrawClass` 分段，使用类型颜色（`IsHouseColor=yes` 且有 owner 时取所属色，无 owner 回退类型颜色）、`Thickness`（异常数据钳制到 `0..=64`）、`IsIntense` 作为 `supported`、`FadeDuration` 默认 64。`ebolt` 生成 EBolt，应用 `Bolt.DisableN`/`Bolt.ColorN`、`Bolt.Arcs`、`Bolt.ZAdjust`、`IsAlternateColor`，寿命为 `1 << (clamp(FadeDuration, 1, 31) - 1)`（默认 17 帧）；phase 来自表现层序列而非 sim 的 Main RNG。`radbeam` 生成辐射束，`FadeDuration` 默认 15，`Beam.Amplitude` 默认 40.0，`Beam.Color` 未设置时取规则辐射颜色。
 - **Projectile 采样时序**：Phobos 在 Bullet AI 开始、飞行移动之前用移动前的 `location` 与 `location + Velocity` 更新尾迹。VERA 在子弹飞行前（批量 Phase 4a；关闭 turn streams 时则在每个抛射体的串行 live-object 回合之前）发出只读 `ProjectileLaserTrailSample`（id、类型、owner、移动前位置、速度），表现层在整帧之后消费这些样本；采样不修改模拟状态、RNG、顺序、存档或哈希。首帧可生成第一段，同帧稍后被销毁的抛射体仍贡献最后一段。
-- **DropPodOnly**：仅对机动单位（Foot 类）生效：`DropPodOnly=yes` 时，只有使用 Ares DropPod 运动器的单位保留尾迹；建筑不是 Foot 类，因此不受过滤。Projectile 与 VoxelAnim 也不受 `DropPodOnly` 过滤。落地时 Phobos 的 `DropPodTypeClass` 会删除链接单位的 `DroppodOnly` 尾迹；VERA 采用等效清理：当单位既不在 DropPod 也不是 Structure 时清空该尾迹的 `LastLocation` 并隐藏，使下一次空投从新落点重新起算而不是从旧落点续画。
-- **历史与读档**：尾迹历史仅属于表现层，不写入存档或哈希。Phobos 会序列化 `LaserTrailClass` 状态（Visible、Cloaked、FLH、IsOnTurret、CurrentColor、LastLocation、Intrinsic）；VERA 在表现层重置时（例如读档）清空 owner，并根据实时模拟对象重建，历史重新开始。
-- **IsHideable**：Phobos 只在客户端全局设置 `HideLaserTrailEffects` 开启时读取该键；该设置来自 `RA2MD.INI [Phobos]`，未填写时默认 `false`。VERA 没有对应的全局客户端开关，因此该键会被解析保存，但运行期不生效，设置它不会隐藏任何尾迹；这是已记录的残余项。
+- **DropPodOnly**：仅对机动单位（Foot 类）生效：`DropPodOnly=yes` 时，只有使用 Ares DropPod 运动器的单位保留尾迹；建筑不是 Foot 类，因此不受过滤。Projectile 与 VoxelAnim 也不受 `DropPodOnly` 过滤。落地时 `DropPodTypeClass.cpp:155-157` 会从链接单位的尾迹列表真正删除所有类型为 `DropPodOnly` 的尾迹（无论来自固有槽位还是 AttachEffect）；VERA 执行同样的物理删除并保留其余固有/AttachEffect 尾迹，同一 AttachEffect 实例存活期间不会重建已被删除的尾迹。VERA 复用同一实体发起下一次 Ares DropPod 时，会在进入新空投时按类型附件恢复固有 `DropPodOnly` 槽位并清空历史，使新空投从自身落点起算（Phobos 在新建单位时初始化这些槽位）。
+- **历史与读档**：尾迹历史仅属于表现层，不写入存档或哈希。Phobos 会序列化 `LaserTrailClass` 状态（Visible、Cloaked、FLH、IsOnTurret、CurrentColor、LastLocation、Intrinsic）；VERA 在 `MatchEffectsPresentation::reset_for_load` 中调用 `LaserTrails::clear_on_load`，再根据读档后的实时模拟对象重建尾迹状态。读档后首个样本只记录起点，不会把读档前历史与读档后的世界连成一段。
+- **IsHideable**：客户端开关是导入后的配置文件（`VERA.INI`，内容来自 `RA2MD.INI`）中 `[Phobos] HideLaserTrailEffects`，启动时按精确大小写节名/键名读取，默认 `false`（`Phobos.INI.cpp:124`；`:71` 的静态 `true` 会被覆盖）。开关开启时，类型 `IsHideable=yes`（构造函数默认 `true`）的尾迹在 `LaserTrailClass::Update` 中提前返回，不改写 `LastLocation`；`IsHideable=no` 的类型继续更新。VERA 在 Techno、Projectile 与 VoxelAnim 更新中复现该提前返回，并保留原生 Bullet/VoxelAnim 在 `Update` 前填入样本、以及 Techno `Uncloaking` 绕过 `Update` 重置历史的行为。默认 `false` 时所有类型与既有行为一致，玩家现有数据不受影响。
 
 ## 开关与限制
 
@@ -104,8 +104,7 @@ LaserTrail.Types=SOMETRAIL       ; ART 未给出列表时的回退
 
 ## 残余项
 
-- `IsHideable` 在 VERA 无运行期效果：Phobos 的控制开关 `HideLaserTrailEffects` 是客户端全局设置（`RA2MD.INI [Phobos]`，未设置时默认 `false`），不是游戏规则数据，VERA 暂无等价客户端开关。
 - EBolt 的 `phase` 来自表现层序列，而非 Phobos 的进程级 Main RNG，因此表现层不会扰动模拟随机数。
-- VERA 自定义的 `TunnelRuntime` 运动器不被当作 `IsInTunnelState`。Phobos 的 `FootClass::TunnelAI` 钩子位于原生地图管道路径（`UnitClass` `0x7359F0`，进/出钩子 `0x735A26` / `0x736005`；`InfantryClass` `0x51B350`，钩子 `0x51B389` / `0x51BA94`），VERA 将其建模为 `GameEntity::active_tube()` 暴露的原生管道状态，由该状态驱动隧道隐藏。
-- `DropPodOnly` 落地清理通过清空尾迹历史实现，而不是把尾迹从单位列表物理删除；再次空投会重新起算，但槽位仍保留。
-- 尾迹历史不做序列化；读档时由模拟状态重建表现层并重新起算，而 Phobos 会序列化 `LaserTrailClass` 字段。
+- 尾迹历史不做序列化；读档时 `MatchEffectsPresentation::reset_for_load` 调用 `LaserTrails::clear_on_load`，再由实时模拟状态重新建立历史。这是有意的表现层设计差异：存档与模拟哈希不依赖表现层，且读档后首个样本不会画出跨读档边界的连线。Phobos 则会序列化 `LaserTrailClass` 字段。
+- 畸形数据保护上限是明确的设计限制：每个单位最多 64 个 `LaserTrailN` 槽位，`Thickness` 钳制到 `0..=64`（正常定义使用 1–4 个槽位、厚度 1–8），见“开关与限制”。
+- `TunnelRuntime` 与 `DropPodOnly` 不再有语义待办：前者基于原生地图管道证据明确排除在 `IsInTunnelState` 之外；后者已按落地物理删除尾迹，并采用上文记录的同实体复用映射。

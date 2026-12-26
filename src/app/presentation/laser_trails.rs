@@ -15,10 +15,12 @@
 //! logic frame (projectiles through the pre-move sample stream emitted by the
 //! live-object turn pass) and
 //! submits ordinary `LaserDraw`/`EBolt`/`RadBeam` effects to the existing
-//! presentation owners. Documented residual: the EBolt `phase` comes from a
-//! presentation-only sequence instead of the process Main RNG, `IsHideable`
-//! stays inert because Phobos gates it on its client-global
-//! `HideLaserTrailEffects` setting, and trail history is not serialized.
+//! presentation owners. `IsHideable` reads the client-global
+//! `[Phobos] HideLaserTrailEffects` switch loaded at startup, and
+//! `DropPodOnly` trails are physically removed on landing. Trail history stays
+//! presentation-only: loaded games rebuild it from live objects instead of
+//! serializing it. Documented residual: the EBolt `phase` comes from a
+//! presentation-only sequence instead of the process Main RNG.
 
 use std::collections::BTreeMap;
 
@@ -114,6 +116,16 @@ struct OwnerTrails {
     /// through `GameEntity::active_tube()`; VERA's separate `TunnelRuntime`
     /// locomotor is the subterranean Tunnel locomotor and is not this state.
     in_tunnel: bool,
+    /// Whether this owner was on a DropPod in the previous logic frame, so a
+    /// true→false edge is the landing that erases its `DropPodOnly` trails.
+    on_drop_pod: bool,
+    /// A landing removed intrinsic `DropPodOnly` slots; a later drop re-enters
+    /// a fresh pod and restores those slots from its type attachments.
+    droppod_intrinsics_removed: bool,
+    /// DroppodOnly AttachEffect trails erased on landing. Phobos only creates
+    /// one when its AttachEffect instance is constructed, so they never come
+    /// back while that same instance stays attached.
+    suppressed_attach_droppod: Vec<(usize, u32)>,
     trails: Vec<TrailRuntime>,
 }
 
@@ -139,6 +151,14 @@ impl LaserTrails {
         self.owners.clear();
     }
 
+    /// Phobos serializes each `LaserTrailClass` in saved games; VERA keeps the
+    /// trail history presentation-only and rebuilds it from the loaded live
+    /// objects. Clearing every owner on load drops stale pre-load history so
+    /// the first post-load sample starts each trail fresh.
+    pub fn clear_on_load(&mut self) {
+        self.clear();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.owners.is_empty()
     }
@@ -156,6 +176,7 @@ impl LaserTrails {
         lasers: &mut Lasers,
         electric_bolts: &mut ElectricBolts,
         radiation_beams: &mut RadiationBeams,
+        hide_laser_trail_effects: bool,
     ) {
         if !rules.phobos() || rules.art().laser_trails().is_empty() {
             self.owners.clear();
@@ -180,6 +201,7 @@ impl LaserTrails {
             viewer,
             house_laser_rgb,
             &mut spawned,
+            hide_laser_trail_effects,
         );
         self.update_projectiles(
             sim,
@@ -189,8 +211,17 @@ impl LaserTrails {
             projectile_samples,
             house_laser_rgb,
             &mut spawned,
+            hide_laser_trail_effects,
         );
-        self.update_voxel_anims(sim, rules, tick, registry, house_laser_rgb, &mut spawned);
+        self.update_voxel_anims(
+            sim,
+            rules,
+            tick,
+            registry,
+            house_laser_rgb,
+            &mut spawned,
+            hide_laser_trail_effects,
+        );
 
         self.owners.retain(|_, owner| owner.last_seen == tick);
 
@@ -236,6 +267,7 @@ impl LaserTrails {
         viewer: Viewer,
         house_laser_rgb: &impl Fn(InternedId) -> [u8; 3],
         spawned: &mut Vec<TrailSegment>,
+        hide_laser_trail_effects: bool,
     ) {
         let art = rules.art();
         let entities = sim.entities();
@@ -290,12 +322,16 @@ impl LaserTrails {
 
             let owner_id = slot.owner();
             let current_type = entity.type_ref();
+            let is_drop_pod = entity.ares_drop_pod().is_some();
             let owner = self.owners.entry(key).or_insert_with(|| OwnerTrails {
                 last_seen: tick,
                 object_type: Some(current_type),
                 projectile_type: None,
                 owner_house: Some(owner_id),
                 in_tunnel: false,
+                on_drop_pod: is_drop_pod,
+                droppod_intrinsics_removed: false,
+                suppressed_attach_droppod: Vec::new(),
                 trails: build_techno_trails(
                     intrinsic_attachments,
                     registry,
@@ -321,11 +357,23 @@ impl LaserTrails {
                 );
                 owner.trails = rebuilt;
                 owner.object_type = Some(current_type);
+                // UpdateTypeData recreates the new type's intrinsic slots,
+                // including any DropPodOnly slots that a landing had erased.
+                owner.droppod_intrinsics_removed = false;
             }
             if owner.owner_house != Some(owner_id) {
                 owner.owner_house = Some(owner_id);
                 refresh_house_colors(&mut owner.trails, registry, Some(owner_id), house_laser_rgb);
             }
+            // A suppressed AttachEffect trail stays gone until that effect instance is
+            // gone for a frame and later re-applied (a fresh constructor in Phobos).
+            owner
+                .suppressed_attach_droppod
+                .retain(|pair| desired_attach.contains(pair));
+            let desired_attach: Vec<(usize, u32)> = desired_attach
+                .into_iter()
+                .filter(|pair| !owner.suppressed_attach_droppod.contains(pair))
+                .collect();
             reconcile_attach_effect_trails(
                 &mut owner.trails,
                 &desired_attach,
@@ -333,13 +381,57 @@ impl LaserTrails {
                 Some(owner_id),
                 house_laser_rgb,
             );
+            if owner.on_drop_pod && !is_drop_pod {
+                // DropPodTypeClass.cpp:155-157 erases every trail whose type is
+                // DropPodOnly (intrinsic or AttachEffect) on landing.
+                let mut removed_intrinsic = false;
+                let mut suppressed = Vec::new();
+                for trail in &owner.trails {
+                    let Some(trail_type) = registry.get(trail.type_index) else {
+                        continue;
+                    };
+                    if !trail_type.drop_pod_only {
+                        continue;
+                    }
+                    match trail.origin {
+                        TrailOrigin::Intrinsic => removed_intrinsic = true,
+                        TrailOrigin::AttachEffect { attach_type_index } => {
+                            suppressed.push((attach_type_index, trail.type_index));
+                        }
+                    }
+                }
+                for pair in suppressed {
+                    if !owner.suppressed_attach_droppod.contains(&pair) {
+                        owner.suppressed_attach_droppod.push(pair);
+                    }
+                }
+                owner.trails.retain(|trail| {
+                    !registry
+                        .get(trail.type_index)
+                        .is_some_and(|trail_type| trail_type.drop_pod_only)
+                });
+                owner.droppod_intrinsics_removed |= removed_intrinsic;
+            } else if !owner.on_drop_pod && is_drop_pod && owner.droppod_intrinsics_removed {
+                // VERA reuses one entity across Ares DropPod launches where
+                // Phobos initializes trails for a freshly created unit: restore
+                // the type's intrinsic DropPodOnly slots when a new drop
+                // begins, so it starts at the new drop location.
+                owner.trails = rebuild_droppod_intrinsics(
+                    std::mem::take(&mut owner.trails),
+                    intrinsic_attachments,
+                    registry,
+                    Some(owner_id),
+                    house_laser_rgb,
+                );
+                owner.droppod_intrinsics_removed = false;
+            }
+            owner.on_drop_pod = is_drop_pod;
 
             let source =
                 FireSource::of_entity(entity, slot.body_facing(), slot.attack_target().target());
             let cloak_state = entity.cloak().map(|cloak| cloak.state()).unwrap_or(0);
             let rx = entity.position.rx();
             let ry = entity.position.ry();
-            let is_drop_pod = entity.ares_drop_pod().is_some();
             // FootClass::TunnelAI enter/exit (Phobos `FootExt::IsInTunnelState`)
             // at the native map-tube movement hooks, not the custom Tunnel
             // locomotor (`TunnelRuntime`).
@@ -369,11 +461,9 @@ impl LaserTrails {
                     && slot.category() != crate::map::entities::EntityCategory::Structure
                     && !is_drop_pod
                 {
-                    // DropPodTypeClass landing removes DropPodOnly trails; an
-                    // equivalent unset LastLocation makes a later drop start
-                    // from its new landing path instead of the old one.
-                    trail.last_location = None;
-                    trail.visible = false;
+                    // Phobos UpdateLaserTrails skips a DropPodOnly trail while
+                    // the Foot is not on the DropPod locomotor; its history
+                    // stays untouched (and landing already erased it).
                     continue;
                 }
                 trail.cloaked = false;
@@ -415,6 +505,13 @@ impl LaserTrails {
                     continue;
                 }
                 trail.visible = !in_tunnel;
+                // Phobos LaserTrailClass::Update returns before touching
+                // LastLocation when HideLaserTrailEffects is on and the type is
+                // IsHideable; Uncloaking's reset above bypasses Update like
+                // the native caller does.
+                if hide_laser_trail_effects && trail_type.is_hideable {
+                    continue;
+                }
                 if let Some(segment) = advance_trail(trail, trail_loc, trail_type) {
                     spawned.push(segment);
                 }
@@ -432,6 +529,7 @@ impl LaserTrails {
         samples: &BTreeMap<u64, ProjectileLaserTrailSample>,
         house_laser_rgb: &impl Fn(InternedId) -> [u8; 3],
         spawned: &mut Vec<TrailSegment>,
+        hide_laser_trail_effects: bool,
     ) {
         let art = rules.art();
         for sample in samples.values() {
@@ -468,6 +566,9 @@ impl LaserTrails {
                 projectile_type: Some(type_id),
                 owner_house,
                 in_tunnel: false,
+                on_drop_pod: false,
+                droppod_intrinsics_removed: false,
+                suppressed_attach_droppod: Vec::new(),
                 trails: build_type_index_trails(
                     &type_indices,
                     registry,
@@ -502,6 +603,9 @@ impl LaserTrails {
                 }
                 trail.visible = true;
                 trail.cloaked = false;
+                if hide_laser_trail_effects && trail_type.is_hideable {
+                    continue;
+                }
                 if let Some(segment) = advance_trail(trail, drawn, trail_type) {
                     spawned.push(segment);
                 }
@@ -517,6 +621,7 @@ impl LaserTrails {
         registry: &LaserTrailRegistry,
         house_laser_rgb: &impl Fn(InternedId) -> [u8; 3],
         spawned: &mut Vec<TrailSegment>,
+        hide_laser_trail_effects: bool,
     ) {
         let art = rules.art();
         for (&id, piece) in sim.voxel_anims().iter() {
@@ -542,6 +647,9 @@ impl LaserTrails {
                 projectile_type: None,
                 owner_house,
                 in_tunnel: false,
+                on_drop_pod: false,
+                droppod_intrinsics_removed: false,
+                suppressed_attach_droppod: Vec::new(),
                 trails: build_type_index_trails(
                     &type_indices,
                     registry,
@@ -564,6 +672,15 @@ impl LaserTrails {
                 };
                 trail.visible = visible;
                 trail.cloaked = false;
+                if trail.last_location.is_none() {
+                    // VoxelAnimExt's update hook seeds LastLocation before
+                    // LaserTrailClass::Update, so a hidden trail keeps the
+                    // current sample as its restart point.
+                    trail.last_location = Some(location);
+                }
+                if hide_laser_trail_effects && trail_type.is_hideable {
+                    continue;
+                }
                 if let Some(segment) = advance_trail(trail, location, trail_type) {
                     spawned.push(segment);
                 }
@@ -639,6 +756,46 @@ fn reconcile_attach_effect_trails(
     }
     intrinsic.extend(attach);
     *trails = intrinsic;
+}
+
+/// Restore the type's intrinsic `DropPodOnly` slots before a new drop while
+/// keeping every other intrinsic trail (and its history) and the
+/// AttachEffect trails in place. Slot order follows the type's attachments.
+fn rebuild_droppod_intrinsics(
+    trails: Vec<TrailRuntime>,
+    attachments: &[LaserTrailAttachment],
+    registry: &LaserTrailRegistry,
+    owner: Option<InternedId>,
+    house_laser_rgb: &impl Fn(InternedId) -> [u8; 3],
+) -> Vec<TrailRuntime> {
+    let mut old_intrinsic = Vec::new();
+    let mut attach = Vec::new();
+    for trail in trails {
+        match trail.origin {
+            TrailOrigin::Intrinsic => old_intrinsic.push(trail),
+            TrailOrigin::AttachEffect { .. } => attach.push(trail),
+        }
+    }
+    let mut old_intrinsic = old_intrinsic.into_iter();
+    let mut rebuilt = Vec::with_capacity(attachments.len() + attach.len());
+    for attachment in attachments {
+        let Some(trail_type) = registry.get(attachment.type_index) else {
+            continue;
+        };
+        if trail_type.drop_pod_only {
+            rebuilt.push(TrailRuntime::new(
+                attachment.type_index,
+                trail_color(trail_type, owner, house_laser_rgb),
+                attachment.flh,
+                attachment.on_turret,
+            ));
+        } else if let Some(trail) = old_intrinsic.next() {
+            rebuilt.push(trail);
+        }
+    }
+    rebuilt.extend(old_intrinsic);
+    rebuilt.extend(attach);
+    rebuilt
 }
 
 fn build_techno_trails(

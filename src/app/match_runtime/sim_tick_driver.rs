@@ -3990,6 +3990,11 @@ fn finish_simulation_frame(
                 LifecycleOutput::ProjectileLaserTrailSample(_) => {}
                 LifecycleOutput::LaserUpdate { frame } => {
                     let _laser = state.process_assets.shared_cell_dummy.detach();
+                    let hide_laser_trail_effects = state
+                        .match_state
+                        .match_presentation
+                        .toggles()
+                        .hide_laser_trail_effects();
                     let runtime = state.match_state.sim_runtime.runtime();
                     let (effects, colors) = state
                         .match_state
@@ -4010,6 +4015,7 @@ fn finish_simulation_frame(
                             lasers,
                             electric_bolts,
                             radiation_beams,
+                            hide_laser_trail_effects,
                         );
                         let dummy = sim.effective_shared_cell_dummy();
                         lasers.update_tracking(frame, |follow| {

@@ -48,7 +48,7 @@ Bolt.ZAdjust=0                   ; Ganzzahl
 Beam.Color=                      ; R,G,B; Standard [Radiation] Color
 Beam.Amplitude=40.0              ; Fließkommazahl
 DropPodOnly=false                ; Boolean
-IsHideable=true                  ; Boolean, in VERA ohne Wirkung
+IsHideable=true                  ; Boolean; verborgen bei HideLaserTrailEffects=yes
 
 [SOMEPROJECTILE]                 ; Projektil-ART-Bildabschnitt
 LaserTrail.Types=SOMETRAIL       ; Typnamenliste
@@ -136,13 +136,19 @@ Speicherstände, Hashes oder RNG.
   des Besitzers; Verbündete und Beobachter sehen sie. Beim `Uncloaking` mit
   `CloakVisible=no` wird die Historie auf die aktuelle Position zurückgesetzt,
   ohne Segment. Transport/Limbo leert die Historie.
-- **Tunnel**: Phobos' `FootExt::IsInTunnelState` stammt aus den nativen
-  FootClass-`TunnelAI`-Hooks, nicht aus VERAs eigenem `TunnelRuntime`-Locomotor.
-  VERA bildet ihn auf den nativen TubeClass-Zustand über
-  `GameEntity::active_tube()` ab. Beim Einfahren in den Tunnel werden die
-  Spuren unsichtbar gesetzt und `LastLocation` geleert; beim Ausfahren wird sie
-  erneut geleert, damit das erste Außen-Sample frisch beginnt und keine Linie
-  über die Karte zieht.
+- **Tunnel**: Phobos' `FootExt::IsInTunnelState` stammt ausschließlich aus den
+  nativen `FootClass::TunnelAI`-Hooks (`UnitClass` `0x735A26`/`0x736005`,
+  `InfantryClass` `0x51B389`/`0x51BA94`) der Kartenröhren-Bewegung
+  (`UnitClass::TubeMovement` `0x7359F0`, `CellClass::GetTubeAtCell` `0x484F20`).
+  VERA bildet ihn auf denselben nativen TubeClass-Zustand
+  `GameEntity::active_tube()` ab. VERAs `TunnelRuntime`-Locomotor ist der
+  eigene `TunnelLocomotionClass` (CLSID `{4A582743-9839-11D1-B709-00A024DDAFD1}`,
+  `0x7E9A50`, Konstruktor `0x728A00`, Vtable `0x7F5A24`); kein Retail-Typ
+  wählt ihn, und er setzt Phobos' `IsInTunnelState` nicht, daher bleibt er
+  bewusst ausgeschlossen. Beim Einfahren in den Tunnel werden die Spuren
+  unsichtbar gesetzt und `LastLocation` geleert; beim Ausfahren wird sie erneut
+  geleert, damit das erste Außen-Sample frisch beginnt und keine Linie über die
+  Karte zieht.
 - **Typwechsel**: Ein Techno-Typwechsel (`FootExt::UpdateTypeData`) baut die
   intrinsischen Spuren aus den `LaserTrailN`-Slots des neuen Typs neu auf
   (inklusive FLH und `IsOnTurret`) und behält bestehende nicht-intrinsische
@@ -176,22 +182,35 @@ Speicherstände, Hashes oder RNG.
 - **DropPodOnly**: betrifft nur mobile Foot-Techos; mit `DropPodOnly=yes` bleibt
   die Spur nur beim Ares-DropPod-Locomotor erhalten. Gebäude sind keine
   Foot-Klasse und werden nicht gefiltert; Projektile und VoxelAnims ebenfalls
-  nicht. Bei der Landung löscht Phobos' `DropPodTypeClass` die
-  `DroppodOnly`-Spuren der verknüpften Einheit; VERA bereinigt äquivalent,
-  indem sie `LastLocation` dieser Spur leert und sie verbirgt, solange die
-  Einheit weder im DropPod noch eine Structure ist. Ein späterer Drop beginnt
-  dadurch am neuen Landepunkt statt am alten.
+  nicht. Bei der Landung löscht `DropPodTypeClass.cpp:155-157` jede Spur mit
+  Typ `DropPodOnly` physisch aus der Liste der verknüpften Einheit, egal ob
+  intrinsisch oder per AttachEffect; VERA entfernt sie ebenso, behält alle
+  übrigen intrinsischen und AttachEffect-Spuren und baut eine gelöschte
+  AttachEffect-Spur nicht neu auf, solange dieselbe Effect-Instanz angehängt
+  bleibt. Wenn VERA dieselbe Einheit für einen späteren Ares-DropPod start
+  wiederverwendet, stellt sie beim Eintritt in den neuen Drop die intrinsischen
+  `DropPodOnly`-Slots des Typs mit frischer Historie wieder her, sodass der
+  neue Drop an seinem eigenen Ort beginnt (Phobos initialisiert diese Slots
+  beim Anlegen einer frischen Einheit).
 - **Historie und Laden**: Die Spurhistorie ist reiner Presentation-Zustand und
   wird nicht in Spielständen oder Hashes gespeichert. Phobos serialisiert
   `LaserTrailClass`-Zustand (Visible, Cloaked, FLH, IsOnTurret, CurrentColor,
-  LastLocation, Intrinsic); VERA leert den Owner beim Zurücksetzen der
-  Presentation (z. B. beim Laden) und baut ihn aus den Live-Simulationsobjekten
-  neu auf, sodass Historien neu beginnen.
-- **IsHideable**: Phobos wertet es nur mit dem globalen Client-Schalter
-  `HideLaserTrailEffects` aus, gelesen aus `RA2MD.INI [Phobos]` mit Standard
-  `false`, wenn er fehlt. VERA hat keinen solchen globalen Client-Schalter; der
-  Schlüssel wird gelesen, hat aber keine Laufzeitwirkung und verbirgt nichts.
-  Dies ist eine dokumentierte Restabweichung.
+  LastLocation, Intrinsic); VERA ruft stattdessen in
+  `MatchEffectsPresentation::reset_for_load` `LaserTrails::clear_on_load` auf
+  und baut den Zustand aus den geladenen Live-Simulationsobjekten neu auf. Das
+  erste Sample nach dem Laden setzt nur den Startpunkt; so entsteht kein
+  Segment zwischen Historie vor und Welt nach dem Laden.
+- **IsHideable**: Der Client-Schalter ist `[Phobos] HideLaserTrailEffects` im
+  importierten Profil (`VERA.INI`, importiert aus `RA2MD.INI`), beim Start mit
+  exakter Abschnitts-/Schlüssel-Schreibweise gelesen und Standard `false`
+  (`Phobos.INI.cpp:124`; das statische `true` bei `:71` wird überschrieben).
+  Ist er an, kehrt `LaserTrailClass::Update` für Typen mit `IsHideable=yes`
+  (Konstruktor-Standard `true`) vor jeder Änderung von `LastLocation` zurück;
+  nicht verbergbare Typen laufen weiter. VERA bildet diesen frühen Return in
+  Techno-, Projektil- und VoxelAnim-Updates nach, einschließlich des nativen
+  Vorab-Füllens von Bullet/VoxelAnim-Samples und des Techno-`Uncloaking`-
+  Resets, der `Update` umgeht. Mit Standard `false` verhalten sich alle Typen
+  wie zuvor, bestehende Spielerdaten bleiben unberührt.
 
 ## Schalter und Grenzen
 
@@ -204,23 +223,20 @@ Dicke 1–8).
 
 ## Restabweichungen
 
-- `IsHideable` wirkt in VERA zur Laufzeit nicht: Phobos' steuernder Schalter
-  `HideLaserTrailEffects` ist eine reine Client-Einstellung
-  (`RA2MD.INI [Phobos]`, Standard `false`), keine Spieldaten; VERA hat keinen
-  entsprechenden Client-Schalter.
 - Die EBolt-`phase` stammt aus einer Presentation-Sequenz statt aus Phobos'
   prozessweitem Main-RNG, damit die Presentation die Simulationszufälligkeit
   nie beeinflusst.
-- VERAs eigener `TunnelRuntime`-Locomotor wird nicht als `IsInTunnelState`
-  behandelt. Phobos' `FootClass::TunnelAI`-Hooks sitzen in der nativen
-  Kartenröhren-Bewegung (`UnitClass` `0x7359F0`, Ein-/Ausfahrts-Hooks
-  `0x735A26` / `0x736005`; `InfantryClass` `0x51B350`, Hooks `0x51B389` /
-  `0x51BA94`); VERA modelliert diesen nativen Röhrenzustand als
-  `GameEntity::active_tube()`, und dieser Zustand steuert die
-  Tunnelverbergung.
-- Die `DropPodOnly`-Landungsbereinigung leert die Spurhistorie, statt die Spur
-  physisch aus der Liste der Einheit zu entfernen; der nächste Drop beginnt
-  frisch, der Slot bleibt aber belegt.
-- Die Spurhistorie wird nicht serialisiert; beim Laden wird der
-  Presentation-Zustand aus der Simulation neu aufgebaut und Historien beginnen
-  neu, während Phobos `LaserTrailClass`-Felder serialisiert.
+- Die Spurhistorie wird nicht serialisiert; beim Laden ruft
+  `MatchEffectsPresentation::reset_for_load` `LaserTrails::clear_on_load` auf
+  und baut die Presentation aus der Live-Simulation mit frischen Historien neu
+  auf. Das ist eine bewusste Designabweichung: Spielstände und Sim-Hashes bleiben
+  unabhängig von der Presentation, und das erste Sample nach dem Laden zieht
+  keine Linie über die Ladegrenze. Phobos serialisiert dagegen
+  `LaserTrailClass`-Felder.
+- Die Schutzgrenzen für defekte Daten sind bewusste Robustheitsgrenzen: maximal
+  64 Techno-Slots `LaserTrailN` und `Thickness` auf `0..=64` begrenzt (üblich
+  sind 1–4 Slots und Dicke 1–8), siehe „Schalter und Grenzen“.
+- `TunnelRuntime` und `DropPodOnly` haben keine offenen Semantik-Punkte mehr:
+  Ersteres ist anhand der nativen Kartenröhren-Evidenz bewusst aus
+  `IsInTunnelState` ausgeschlossen; Letzteres löscht die Spuren bei der Landung
+  physisch und nutzt die oben dokumentierte Wiederverwendungs-Abbildung.
