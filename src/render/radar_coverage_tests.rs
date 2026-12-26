@@ -399,6 +399,7 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
                     air_only: false,
                     center: [-4.5, 0.5],
                     axis: [1., 0.],
+                    ground_axis: [1., 0.],
                     half_angle: if directional {
                         std::f32::consts::FRAC_PI_3
                     } else {
@@ -524,7 +525,9 @@ fn fan_shading_leaves_both_side_fades_alone() {
                     air_beams: [None; MAX_AIR_TRACKS],
                     air_only: false,
                     center: [-19.5, 0.5],
-                    axis: [cos, sin],
+                    // Keep the minimap bearing fixed as the displayed fan turns.
+                    axis: [1., 0.],
+                    ground_axis: [cos, sin],
                     half_angle: std::f32::consts::FRAC_PI_4,
                     sweep_radius: 12.,
                     pulse_phase: 0.,
@@ -585,6 +588,7 @@ fn air_beam_opens_near_the_dish_and_has_one_soft_highlight_per_cycle() {
                     air_only: true,
                     center: [0., 0.],
                     axis: [1., 0.],
+                    ground_axis: [1., 0.],
                     half_angle: 0.,
                     sweep_radius: 0.,
                     pulse_phase: phase,
@@ -704,6 +708,7 @@ fn minimap_front_reaches_the_far_sector_only_when_powered_and_unblocked() {
                     air_only: false,
                     center: [-6., 16.],
                     axis,
+                    ground_axis: [-1., 0.],
                     sweep_radius: radius,
                     pulse_phase: 0.,
                     half_angle: std::f32::consts::FRAC_PI_3,
