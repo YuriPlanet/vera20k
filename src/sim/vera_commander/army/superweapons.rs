@@ -815,16 +815,7 @@ pub(super) fn try_iron_curtain_for_test(
     orders: &mut Orders<'_>,
     main: &[&Own],
 ) {
-    try_iron_curtain(
-        sim,
-        rules,
-        view,
-        profiles,
-        state,
-        orders,
-        main,
-        &mut Vec::new(),
-    );
+    try_iron_curtain(sim, rules, view, profiles, state, orders, main, &mut Vec::new());
 }
 
 #[cfg(all(test, tests_sim_commander))]
