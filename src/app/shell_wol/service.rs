@@ -224,6 +224,7 @@ impl WolVisit {
                     self.last_error = None;
                     self.selected_server = 0;
                     self.locales.clear();
+                    self.clear_locale_queue();
                     // 0x0078061B..0x0078065F.
                     self.squad_id = 0;
                     self.squad_own_pending = false;

@@ -1085,6 +1085,15 @@ fn request_listed(
             ListedRequest::Ladder(names) => request_ladders(wol.as_deref_mut(), names),
         }
     }
+    // 0x007A73C8: queue listed users' locales for the lobby's locale table
+    // (`0xB765F8`) so `user_help` (`0x00780A90`) can display other users'
+    // `WOL:Locale%02d` entries.
+    if let Some(visit) = wol {
+        for member in listed {
+            visit.queue_locale(&member.name);
+        }
+        visit.flush_locale_queue();
+    }
 }
 
 /// API vt+0x14 and vt+0x38 with the same names.
