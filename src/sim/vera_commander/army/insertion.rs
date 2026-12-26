@@ -22,21 +22,15 @@ fn prize(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, e: &Seen) -> bo
         })
 }
 
-fn carrier(sim: &Simulation, u: &Own, spy: bool) -> bool {
-    !u.docked
-        && !u.in_team
-        && u.passengers == 0
-        && match sim.interner().resolve(u.type_id) {
-            "FV" => true,
-            "HTK" => !spy,
-            "SHAD" => spy,
-            _ => false,
-        }
+fn carrier(profiles: &Profiles, u: &Own, spy: bool) -> bool {
+    !u.docked && !u.in_team && u.passengers == 0 && profiles.get(u.type_id).is_some_and(|p|
+        p.passengers > 0 && !p.no_manual_enter && !p.naval && p.speed > 0
+            && if p.flies { spy && !p.airport_bound } else { !spy || p.gunner || p.passengers == 1 })
 }
 
 pub(crate) fn opportunity(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles) -> bool {
     v.own.iter().any(|u| {
-        carrier(sim, u, false)
+        carrier(p, u, false)
             && distance_sq(u.cell, v.base_center) <= 20 * 20
             && v.seen
                 .iter()
@@ -54,8 +48,8 @@ pub(super) fn can_fly(
 ) -> bool {
     v.contact(id).is_some_and(|target| {
         v.own.iter().any(|u| {
-            carrier(sim, u, true)
-                && sim.interner().resolve(u.type_id) == "SHAD"
+            carrier(p, u, true)
+                && p.get(u.type_id).is_some_and(|ty| ty.flies)
                 && distance_sq(u.cell, rider.cell) <= 18 * 18
                 && !s.drops.iter().any(|d| d.lift == u.id)
                 && !s.insertions.iter().any(|r| r.carrier == u.id)
@@ -183,7 +177,7 @@ pub(super) fn run(
                 .own
                 .iter()
                 .filter(|u| {
-                    carrier(sim, u, spy)
+                    carrier(p, u, spy)
                         && !o.held(u.id)
                         && !out_with_attack(s, u.id)
                         && !raids.iter().any(|r| r.carrier == u.id)
