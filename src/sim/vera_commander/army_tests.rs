@@ -5185,3 +5185,14 @@ fn home_rally_waits_at_the_edge_of_the_base() {
     let view = huts_view(3000, vec![building(1, (12, 10))], Vec::new());
     assert_eq!(rally_distance(&view, &on, (70, 10)), 10);
 }
+
+#[test]
+fn crossing_watch_uses_the_home_bank_or_the_middle_of_a_narrow_strip() {
+    let path: Vec<_> = (0..=20).rev().map(|i| (10 + 4 * i, 50)).collect();
+    let home = (10, 50);
+    assert_eq!(crossing_post(&path, home, 15, |c| c.0 == 46, |_| false), Some((42, 50)));
+    assert_eq!(crossing_post(&path, home, 15, |_| false, |(x, y)| {
+        (42..=58).contains(&x) && y.abs_diff(50) >= 5
+    }), Some((50, 50)));
+    assert_eq!(crossing_post(&path, home, 15, |_| false, |_| false), None);
+}

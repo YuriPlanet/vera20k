@@ -1624,7 +1624,7 @@ pub(crate) fn think_keeping(
                 &local
             }
         };
-        let gates = find_gates(sim, view, grid, reach, home, ring);
+        let gates = find_gates(sim, view, grid, reach, home, ring, tuning.next_gen);
         if gates != state.gates {
             log.push(format!(
                 "ways into the base from the enemy at {:?}: {:?}",
@@ -1769,6 +1769,17 @@ pub(crate) fn think_keeping(
                     .is_some_and(|p| p.refinery || p.factory.is_some())
         })
         .collect();
+    // A forward watch gives sight without treating a distant battle as
+    // a raid on the base. Use the same home ring as find_gates.
+    let alarm_ring = if tuning.next_gen {
+        let extent = view.own.iter()
+            .filter(|o| o.kind.building() && near_base(view, o.cell))
+            .map(|o| isqrt(distance_sq(o.cell, view.base_center)))
+            .max().unwrap_or(0).min(40);
+        (extent + GATE_MARGIN).max(tuning.base_radius)
+    } else {
+        0
+    };
     let protected = own_buildings
         .iter()
         .map(|b| (b.cell, tuning.base_radius))
@@ -1778,7 +1789,9 @@ pub(crate) fn think_keeping(
                 .filter(|u| u.kind == Kind::Harvester)
                 .map(|u| (u.cell, 6)),
         )
-        .chain(state.gates.iter().map(|&cell| (cell, GATE_WARN)));
+        .chain(state.gates.iter()
+            .filter(|&&cell| !tuning.next_gen || distance_sq(cell, view.base_center) <= alarm_ring * alarm_ring)
+            .map(|&cell| (cell, GATE_WARN)));
     let intruders = view.intruders(profiles, protected);
     let mut threat = Force::default();
     for enemy in &intruders {
@@ -3705,10 +3718,12 @@ fn find_gates(
     reach: Reach,
     from: (u16, u16),
     ring: i32,
+    forward: bool,
 ) -> Vec<(u16, u16)> {
     let fire = vec![0; dangers.threats.len()];
     let mut gates: Vec<(u16, u16)> = Vec::new();
     let mut shut: Vec<((u16, u16), i32)> = Vec::new();
+    let mut crossing = None;
     let mut shortest = 0;
     for _ in 0..GATES_MOST {
         let Some(way) = route::find(
@@ -3725,6 +3740,12 @@ fn find_gates(
         };
         if gates.is_empty() {
             shortest = way.path.len();
+            if forward {
+                crossing = crossing_post(&way.path, view.base_center, ring, |cell| {
+                    bridges::deck_at(sim, cell)
+                }, |cell| reach_at(sim, MovementZone::Water, cell).is_some())
+                    .and_then(|cell| reach_cell(sim, reach, cell, 2));
+            }
         } else if way.path.len() * 100 > shortest * GATE_DETOUR_PERCENT {
             break;
         }
@@ -3744,7 +3765,41 @@ fn find_gates(
         gates.push(gate);
         shut.push((gate, GATE_SHUT));
     }
+    if let Some(post) = crossing
+        && gates.iter().all(|&g| distance_sq(g, post) > PICKET_SKIP * PICKET_SKIP)
+    {
+        gates.push(post);
+    }
     gates
+}
+
+/// The home bank of a bridge or a narrow strip between two stretches of
+/// water on the home half of the route. Path tiles run from enemy to home.
+fn crossing_post(
+    path: &[(u16, u16)],
+    home: (u16, u16),
+    ring: i32,
+    deck: impl Fn((u16, u16)) -> bool,
+    water: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    let mut strip = None;
+    for pair in path[path.len() / 2..].windows(2).rev() {
+        let (x, y) = pair[0];
+        if distance_sq(pair[0], home) <= ring * ring {
+            continue;
+        }
+        if deck(pair[0]) && !deck(pair[1]) {
+            return Some(pair[1]);
+        }
+        let narrow = [(5, 0), (0, 5), (4, 4), (4, -4)].into_iter().any(|(dx, dy)| {
+            water((x.saturating_add_signed(dx), y.saturating_add_signed(dy)))
+                && water((x.saturating_add_signed(-dx), y.saturating_add_signed(-dy)))
+        });
+        if narrow && !deck(pair[0]) {
+            strip = Some(pair[0]);
+        }
+    }
+    strip
 }
 
 /// Pickets: a cheap armed unit from home keeps watch at each gate the rally
@@ -3789,6 +3844,7 @@ fn post_pickets(
         if state.picket_frame != 0 && frame.saturating_sub(state.picket_frame) < picket_frames {
             break;
         }
+        let forward = tuning.next_gen && distance_sq(gate, view.base_center) > home_radius * home_radius;
         let pick = land
             .iter()
             .filter(|unit| matches!(unit.kind, Kind::Infantry | Kind::Vehicle))
@@ -3806,6 +3862,7 @@ fn post_pickets(
             .filter(|unit| unit_reaches(sim, profiles, unit, gate, 3))
             .min_by_key(|unit| {
                 (
+                    forward && !profiles.get(unit.type_id).is_some_and(|p| p.deploys),
                     profiles.get(unit.type_id).map_or(0, |p| p.cost),
                     distance_sq(unit.cell, gate),
                     unit.id,
@@ -3827,7 +3884,16 @@ fn post_pickets(
             let cell = reach_of(sim, profiles, unit)
                 .and_then(|reach| reach_cell(sim, reach, *gate, 3))
                 .unwrap_or(*gate);
-            if distance_sq(unit.cell, cell) > 9 {
+            if tuning.next_gen && tuning.deploy_infantry
+                && distance_sq(*gate, view.base_center) > home_radius * home_radius
+                && distance_sq(unit.cell, cell) <= 9
+                && unit.kind == Kind::Infantry && !unit.deployed && !unit.deploy_transitioning
+                && !orders.held(unit.id) && state.mode != Mode::Retreat
+                && profiles.get(unit.type_id).is_some_and(|p| p.deploys && p.deployed_range > 0)
+            {
+                orders.deploy(state, unit);
+                orders.hold(unit.id);
+            } else if distance_sq(unit.cell, cell) > 9 {
                 if tuning.group_forces {
                     orders.attack_move(state, &[*unit], cell);
                 } else {
