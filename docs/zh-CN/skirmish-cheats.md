@@ -49,6 +49,12 @@ lang: zh-CN
 
 关闭作弊面板不会停服；退出对局或失去离线作弊资格时会自动停服并清空待处理请求。联机、回放与观战一律拒绝。端口开放的是与面板相同的离线作弊能力：写入走同一套权威入口与门控，因此录像类 `SkirmishCheat` 动作可重放，训练器动作会关闭本局录像。
 
+典型应用场景：
+
+1. **实机调试**：让 agent 直接从运行中的对局读取游戏内状态（`match.get_state`、`match.get_houses`、`match.get_entities`、`match.get_catalog`），无需截屏或读内存。
+2. **对接直播平台**：通过 Twitch.tv、Bilibili.com 的弹幕/礼物中间件，观众发言或触发礼物时往游戏里放单位、建筑或加钱。
+3. **agent 直接干预对局**：让 LLM / agent 通过面板同款作弊动作主动介入对局，与玩家互动。
+
 外部通过 `POST /rpc` 发送 JSON-RPC 2.0 请求，并在 `Authorization: Bearer <token>` 或 URL 查询参数 `?token=<token>` 中携带 token。先调用 `rpc.capabilities` 可获取完整方法清单：
 
 | 方法 | 用途 |

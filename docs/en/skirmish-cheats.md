@@ -92,6 +92,18 @@ same offline cheats as the panel — writes go through the same authority and
 admission gates, so recorded `SkirmishCheat` actions replay while trainer
 actions close the recording.
 
+Typical uses:
+
+1. **Live debugging** — let an agent read live in-game state (`match.get_state`,
+   `match.get_houses`, `match.get_entities`, `match.get_catalog`) directly from a
+   running match instead of scraping the screen or parsing memory.
+2. **Streaming middleware** — bridge Twitch.tv or Bilibili.com chat/gift events:
+   a viewer message or gift triggers an in-game effect such as spawning units or
+   buildings, or granting credits.
+3. **Direct agent intervention** — an LLM or agent can actively intervene in a
+   match through the same cheat actions as the panel, to play with or alongside
+   the player.
+
 Send JSON-RPC 2.0 `POST /rpc` with `Authorization: Bearer <token>` or
 `?token=<token>` in the URL. Call `rpc.capabilities` for the full method list:
 
