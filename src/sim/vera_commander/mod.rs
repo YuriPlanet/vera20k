@@ -1700,6 +1700,34 @@ fn think_with_cache(
         refineries,
         slave_miner_economy,
     );
+    // Idle infantry at home goes into its Bio Reactors first; a power plant
+    // only for what they do not cover (`FillBioReactors=`).
+    let power = if controls_forces
+        && tuning.fill_bio_reactors
+        && !module_claims(
+            sim.houses(),
+            sim.ext_modules(),
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
+        ) {
+        let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
+            .with_commander_control(tuning.commander_control);
+        let power = army::fill_bio_reactors(
+            sim,
+            rules,
+            &view,
+            profiles,
+            tuning,
+            &mut state.army,
+            &mut orders,
+            power,
+            &mut log,
+        );
+        groups.extend(orders.into_groups());
+        power
+    } else {
+        power
+    };
     let wanted_power_cell: std::cell::OnceCell<Option<i32>> = std::cell::OnceCell::new();
     let wanted_power = || {
         *wanted_power_cell.get_or_init(|| {

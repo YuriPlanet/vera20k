@@ -33,6 +33,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod bio_reactors;
+pub(crate) use bio_reactors::{fill_bio_reactors, on_the_way};
 mod transports;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod sorties;
@@ -1432,6 +1434,12 @@ pub(crate) fn think_keeping(
         .or_else(|| view.rival_start());
     if tuning.next_gen {
         fliers.retain(|unit| !orders.held(unit.id));
+    }
+    // Infantry on its way into its Bio Reactors leaves the army meanwhile
+    // (`FillBioReactors=`).
+    if tuning.fill_bio_reactors {
+        let away = on_the_way(sim, rules, view, state);
+        walkers.retain(|unit| !away.contains(&unit.id));
     }
     let land: Vec<&Own> = walkers.iter().chain(fliers.iter()).copied().collect();
 
