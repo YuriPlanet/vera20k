@@ -620,6 +620,8 @@ fn retail_specialists_yuri_production() {
             ..Default::default()
         };
         let (plan, notes) = plan(&sim, rules, &view, &profiles, &factories, &situation, on);
+        let kind = if id == "VIRUS" { UnitChoiceKind::Infantry } else { UnitChoiceKind::Unit };
+        assert_eq!(plan.near[kind_slot(kind)], 1);
         let choices = if id == "VIRUS" {
             plan.infantry
         } else {

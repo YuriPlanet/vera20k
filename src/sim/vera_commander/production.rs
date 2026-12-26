@@ -220,12 +220,18 @@ fn specialist_for_group(
     let Some(warhead) = rules.weapon_warhead(weapon) else {
         return false;
     };
+    if weapon.spawner || weapon.projectile.as_deref()
+        .and_then(|id| rules.projectile(id)).is_some_and(|projectile| !projectile.ag)
+    {
+        return false;
+    }
+    let range = weapon.range_leptons / 256;
     let controller = profile.kind == Kind::Vehicle
         && warhead.mind_control
         && (weapon.infinite_mind_control || weapon.damage > 1);
     let marksman = profile.kind == Kind::Infantry
         && !warhead.mind_control
-        && profile.ground_range >= 8
+        && range >= 8
         && weapon.damage > 0;
     if !controller && !marksman {
         return false;
@@ -236,21 +242,21 @@ fn specialist_for_group(
         let Some(target) = profiles.get(id) else {
             continue;
         };
-        if target.flies || profile.rate_vs(target) <= 0 {
+        let verses = warhead.verses_f64.get(target.armor).copied().unwrap_or(0.0);
+        if target.flies || profile.rate_vs(target) <= 0 || verses <= 0.0 {
             continue;
         }
         if (controller && target.kind == Kind::Vehicle && !target.immune_psionics)
             || (marksman
                 && target.kind == Kind::Infantry
-                && target.ground_range < profile.ground_range
-                && target.hp <= weapon.damage)
+                && target.ground_range < range
+                && f64::from(target.hp) <= f64::from(weapon.damage) * verses)
         {
             count += share;
         }
     }
     count >= if controller { 300 } else { 400 }
 }
-
 
 /// Whether a factory keeps a choice worth `worth` beside the best, worth
 /// `best`, with `SaveForBest=` at `percent`: one worth less than that share
@@ -1172,6 +1178,7 @@ pub(crate) fn plan_with_roster(
         if !favored.is_empty() && scored.iter().any(|entry| favored.contains(&entry.2)) {
             scored.retain(|entry| favored.contains(&entry.2));
         }
+        let mut specialist = None;
         if tuning.next_gen
             && !needs_cover
             && !prep
@@ -1196,6 +1203,7 @@ pub(crate) fn plan_with_roster(
             let top = scored[0].0.max(1);
             scored[..=at].rotate_right(1);
             scored[0].0 = top;
+            specialist = Some(scored[0].2);
         }
         if kind == UnitChoiceKind::Unit {
             best_vehicle = scored.first().map_or(0, |entry| entry.0);
@@ -1301,6 +1309,11 @@ pub(crate) fn plan_with_roster(
             .take(3)
             .take_while(|entry| best > 0 && entry.0 * 100 >= best * NEAR_UNIT_PERCENT)
             .count() as u8;
+        // A score tie ordinarily randomizes the factory order. Keep its
+        // mandatory orders ahead of this one, and the other troops behind.
+        if scored.first().is_some_and(|entry| Some(entry.2) == specialist) {
+            plan.near[kind_slot(kind)] = 1;
+        }
         // Keep even the cheapest payable fallback in a final push, when income
         // is inactive, or when SaveForBest relaxed after a bounded wait.
         let limit = if situation.approach == Approach::LastStand
