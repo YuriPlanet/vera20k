@@ -1306,18 +1306,12 @@ pub(crate) fn think(
     );
 }
 
-/// Mods may reuse the stock IDs without a charging weapon.
-pub(super) fn supports_coil_charging(rules: &RuleSet) -> bool {
-    let charges = |name: &str| {
-        rules.weapon(name)
-            .and_then(|weapon| rules.weapon_warhead(weapon))
-            .is_some_and(|warhead| warhead.electric_assault)
-    };
-    rules.object("TESLA").is_some_and(|coil| coil.overpowerable)
-        && rules.object("SHK").is_some_and(|trooper| {
-            trooper.weapon_at(1).is_some_and(charges)
-                && trooper.elite_weapon_at(1).is_none_or(charges)
-        })
+pub(super) fn charger(rules: &RuleSet, unit: &crate::rules::object_type::ObjectType) -> bool {
+    let charges = |name: &str| rules.weapon(name).and_then(|w| rules.weapon_warhead(w))
+        .is_some_and(|w| w.electric_assault);
+    unit.category == crate::rules::object_type::ObjectCategory::Infantry
+        && unit.weapon_at(1).is_some_and(charges)
+        && unit.elite_weapon_at(1).is_none_or(charges)
 }
 
 /// One think of the army; `memo` is what it keeps of its land reach from
@@ -1379,10 +1373,10 @@ pub(crate) fn think_keeping(
     } else {
         BTreeSet::new()
     };
-    if tuning.next_gen && supports_coil_charging(rules) {
-        for coil in view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == "TESLA") {
+    if tuning.next_gen {
+        for coil in view.own.iter().filter(|u| u.kind.building() && sim.interner().object_type(u.type_id,rules).is_some_and(|b|b.overpowerable)) {
             let mut nearby: Vec<_> = view.army().filter(|u|
-                !orders.held(u.id) && !u.docked && sim.interner().resolve(u.type_id) == "SHK"
+                !orders.held(u.id) && !u.docked && sim.interner().object_type(u.type_id,rules).is_some_and(|ty| charger(rules,ty))
                 && distance_sq(u.cell, coil.cell) <= 24 * 24
                 && reachable_near(sim, MovementZone::Infantry, u.cell, coil.cell, 2).is_some()).collect();
             nearby.sort_by_key(|u| (distance_sq(u.cell, coil.cell), u.id));
@@ -5095,3 +5089,11 @@ mod formation_tests;
 #[cfg(all(test, tests_sim_commander))]
 #[path = "army_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn renamed_charger_requires_an_electric_secondary() {
+    let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini("[InfantryTypes]\n0=NEW\n1=SHK\n[NEW]\nSecondary=Wire\n[SHK]\nPrimary=Wire\n[Wire]\nDamage=2\nWarhead=Feed\n[Feed]\nElectricAssault=yes\n")).unwrap();
+    assert!(charger(&rules, rules.object("NEW").unwrap()));
+    assert!(!charger(&rules, rules.object("SHK").unwrap()));
+}

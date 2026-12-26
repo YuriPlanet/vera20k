@@ -1370,14 +1370,16 @@ pub(crate) fn plan_with_roster(
         && !needs_cover
         // Keep requested engineers, spies and detectors ahead of coil crews.
         && plan.lead[kind_slot(UnitChoiceKind::Infantry)] == 0
-        && super::army::supports_coil_charging(rules)
-        && let Some(trooper) = rules.object("SHK")
-        && can_build_obj(trooper)
+        && view.own.iter().any(|u| u.kind.building() && sim.interner().object_type(u.type_id,rules).is_some_and(|b| b.overpowerable))
+        && let Some(trooper) = profiles.production_candidates(UnitChoiceKind::Infantry).iter()
+            .filter_map(|&(_,id,_)|sim.interner().object_type(id,rules))
+            .filter(|ty| super::army::charger(rules,ty) && can_build_obj(ty))
+            .min_by_key(|ty| (cost_of(sim.interner(), sim.houses(), owner, ty, rules), &ty.id))
         && money >= situation.building_reserve.saturating_add(cost_of(sim.interner(), sim.houses(), owner, trooper, rules))
-        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "SHK")
+        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, &trooper.id)
     {
-        let count = |name| view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == name).count();
-        if count("SHK") < 2 * count("TESLA") {
+        let owned = || view.own.iter().filter_map(|u|sim.interner().object_type(u.type_id,rules));
+        if owned().filter(|ty| super::army::charger(rules,ty)).count() < 2 * owned().filter(|b| b.overpowerable).count() {
             plan.infantry.retain(|&id| id != index);
             plan.infantry.insert(0, index);
             plan.lead[2] = 1;
