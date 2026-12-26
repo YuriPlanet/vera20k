@@ -70,6 +70,15 @@ impl RuleSet {
         rules.ares = processed.ares_inputs().decide(ares_global, &reads);
         rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        if crate::rules::ares_switch::ares_way() || rules.phobos {
+            for (name, supers) in processed.additional_super_weapon_states() {
+                if let Some(handle) = rules.type_handle_in_category(ObjectCategory::Building, name)
+                {
+                    let building = &mut rules.object_list[handle.0 as usize];
+                    building.project_additional_super_weapons(supers);
+                }
+            }
+        }
         if !rules.phobos {
             rules.phobos_visuals = Default::default();
             rules.anim_remap_default_color_scheme = crate::rules::house_colors::HouseColorIndex(0);
@@ -938,13 +947,6 @@ impl RuleSet {
                     .find(|sw| sw.id.eq_ignore_ascii_case(name))
                 {
                     sw.presentation = presentation.clone();
-                }
-            }
-            for (name, supers) in processed.additional_super_weapon_states() {
-                if let Some(handle) = rules.type_handle_in_category(ObjectCategory::Building, name)
-                {
-                    let building = &mut rules.object_list[handle.0 as usize];
-                    building.project_additional_super_weapons(supers);
                 }
             }
         }
@@ -2842,6 +2844,32 @@ mod tests {
         assert!(!off.phobos());
         assert_eq!(off.anim_remap_default_color_scheme.0, 0);
         assert!(!off.anim_remap_use_invoker_fallback);
+    }
+
+    #[test]
+    fn phobos_non_ares_reads_ares_superweapons_list() {
+        let parse = |switch: &str| {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nPhobos={switch}\n\
+                 [SuperWeaponTypes]\n0=SW1\n[SW1]\nType=MultiMissile\n\
+                 [BuildingTypes]\n0=TEST\n[TEST]\nStrength=1000\nSuperWeapons=SW1\n"
+            )))
+            .expect("the rules read")
+        };
+        let rules = parse("yes");
+        assert!(!rules.ares_form(), "Ares is not switched on by this read");
+        let building = rules
+            .object_in_category(ObjectCategory::Building, "TEST")
+            .expect("the building reads");
+        assert_eq!(building.additional_super_weapons(), ["SW1"]);
+        let off = parse("no");
+        let building = off
+            .object_in_category(ObjectCategory::Building, "TEST")
+            .expect("the building reads");
+        assert!(
+            building.additional_super_weapons().is_empty(),
+            "Phobos off keeps the shared Ares key dormant"
+        );
     }
 
     #[test]

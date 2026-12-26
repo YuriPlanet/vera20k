@@ -170,12 +170,11 @@ DigitalDisplay selbst fügt keinen Simulationsstatus hinzu: Es besteht aus Regel
 
 ## Reste
 
-- Die permanente Zulassung nutzt VERAs Gesundheitsleisten-Gate weiter und bildet nicht jede Verzweigungsreihenfolge bei `0x6F5E37` nach. Die sichtbaren Folgen, die die Quelle festlegt, stimmen: Eine permanente Leiste überlebt den Leerlauf, die native Shroud-Prüfung läuft weiter, und die Disguise-Prüfung wird wie beim Quellensprung umgangen.
-- `AutoDeath.OnOwnerChange.IgnoreRevertOnExit` erreicht seinen Revert-Zweig nur über Phobos `Passengers.SyncOwner` (`Ext/Techno/Hooks.Transport.cpp`); VERA besitzt keinen SyncOwner-Eigentümer, daher ist dieser Latch derzeit immer false. Die übrigen Besitzerwechsel-Schlüssel sind aktiv.
-- Phobos-Limbo-Liefergebäude von Superwaffen registrieren sich beim Ausliefern in `ScenarioExt::AutoDeathObjects` und starten ihren Countdown (`Ext/SWType/FireSuperWeapon.cpp:161-168`); VERA besitzt keinen Limbo-Liefer-Superwaffen-Eigentümer, daher fehlt diese Registrierung mit ihm.
-- VERA hat keinen Foot-Auswahlbox-Eigentümer zum Gates: Phobos `0x6D9076` wendet `HealthBar.Hide` auch auf eine gewählte mobile Einheit an; die Gebäudeauswahlbox folgt bereits, mobile Einheiten zeichnen in VERA aber keine eigene Box.
-- Nur Ares-`SuperWeapons=`-Namen sind nur in einem Spiel verfügbar, das nach der Ares-Art ([Ares](ares.md)) gelesen wird. `InfoIndex` 3+ zieht in keinem anderen Spiel ein Unentschieden.
-- Tiberiumbeträge summieren den `Value=` jedes ganzen Lagerballens aus VERAs `Storage`-Besitzer; native Float-Slots und gemischte Bruchteilbestände fehlen weiterhin.
+- Limbo-gelieferte Superwaffengebäude sind eine eigene Phobos-Funktion: Sie registrieren sich beim Ausliefern in `ScenarioExt::AutoDeathObjects` und starten ihren Countdown (`Ext/SWType/FireSuperWeapon.cpp:161-168`), VERA besitzt aber noch keinen `LimboDelivery`/`LimboKill`-Eigentümer.
+- VERA hat keinen Foot-Auswahlbox-Eigentümer: Phobos `0x6D9076` wendet `HealthBar.Hide` auch auf eine gewählte mobile Einheit an; die Gebäudeauswahlbox folgt bereits, mobile Einheiten zeichnen aber noch keine eigene Phobos-`SelectBoxTypes`-Box.
+
+## Quellenmaßgebliches Verhalten
+
 - Der `VisibleToHouses`-Standard des Konstruktors ist `All`. Die mitgelieferte Phobos-Dokumentation zeigt in ihrem Beispiel `owner`, aber der Quellkonstruktor ist hier maßgeblich.
 - Benutzerdefinierte `Shape=`-Frame-Ursprünge werden wie gespeichert (nicht zentriert) angewendet und entsprechen `BlitterFlags::None`; eine für zentrierte Zeichnungen erstellte Form kann anders aussehen.
 - `ValueAsTimer` Formtrenner verwenden den Zeichenrahmen `%`: Phobos `ShapeTextPrinter::SignSequence` hat kein `:` und die Basis des zusätzlichen Frames wird nach Gesundheitsfarbe und nicht nach Symbol ausgewählt. Eine Form, die ein separates `:`-Band aus dem UI-Dokument reserviert, wird es nicht zeichnen. Für diese Eigenart ist die Quelle des Dokuments maßgeblich.

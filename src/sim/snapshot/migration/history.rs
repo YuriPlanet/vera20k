@@ -1268,6 +1268,13 @@ const HISTORY: &[Writer] = &[
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
     },
+    // Phobos `Passengers.SyncOwner`: a carried object's original owner. Older
+    // saves had no revert-on-exit owner recorded.
+    Writer {
+        layout: 0xB4C2_9E71,
+        after: &[0x8FD1_415D],
+        adds: &[Fields("Seldom", &["phobos_original_passenger_owner"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

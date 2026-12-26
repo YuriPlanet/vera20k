@@ -489,6 +489,14 @@ pub struct GeneralRules {
     /// building can explode while it is being built or sold. A building type's
     /// own `Explodes.DuringBuildup` overrides it.
     pub explodes_during_buildup: bool,
+    /// Phobos `[General] Passengers.SyncOwner=` (default false): passengers
+    /// follow their transport's owner changes. A type's own
+    /// `Passengers.SyncOwner` overrides it.
+    pub passengers_sync_owner: bool,
+    /// Phobos `[General] Passengers.SyncOwner.RevertOnExit=` (default true):
+    /// a passenger synced to its transport returns to its entry owner when it
+    /// leaves or the transport is destroyed. A type's own key overrides it.
+    pub passengers_sync_owner_revert_on_exit: bool,
     /// Phobos `[General] Parasite.AllowWaterExit=` (nullable): whether a
     /// parasite let go in water may exit. `None` keeps the original answer,
     /// the owner type's `Naval=` byte; a type's own key overrides this value.
@@ -2766,6 +2774,8 @@ impl Default for GeneralRules {
             gain_self_heal_from_allies: false,
             explodes_kill_passengers: true,
             explodes_during_buildup: true,
+            passengers_sync_owner: false,
+            passengers_sync_owner_revert_on_exit: true,
             parasite_allow_water_exit: None,
             parasite_grapple_anim: None,
             crush_slowdown_multiplier: None,
@@ -4279,6 +4289,15 @@ impl GeneralRules {
             }),
             explodes_during_buildup: phobos_read(|| {
                 general.read_bool("Explodes.DuringBuildup", defaults.explodes_during_buildup)
+            }),
+            passengers_sync_owner: phobos_read(|| {
+                general.read_bool("Passengers.SyncOwner", defaults.passengers_sync_owner)
+            }),
+            passengers_sync_owner_revert_on_exit: phobos_read(|| {
+                general.read_bool(
+                    "Passengers.SyncOwner.RevertOnExit",
+                    defaults.passengers_sync_owner_revert_on_exit,
+                )
             }),
             parasite_allow_water_exit: phobos_read(|| {
                 general.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)

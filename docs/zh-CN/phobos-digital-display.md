@@ -170,12 +170,11 @@ DigitalDisplay 本身不新增模拟状态：它只是规则加绘制。它读�
 
 ## 残留
 
-- 常驻准入复用 VERA 的血条门控，没有逐条复刻 `0x6F5E37` 的分支顺序。源码所修复的可见结果已经对齐：常驻血条在空闲时保留、原生遮蔽检查仍会执行，且像源码跳转那样绕过伪装检查。
-- `AutoDeath.OnOwnerChange.IgnoreRevertOnExit` 的回归分支只通过 Phobos `Passengers.SyncOwner`（`Ext/Techno/Hooks.Transport.cpp`）到达；VERA 没有 SyncOwner 所有者，因此该锁存当前恒为 false。其余换主键可用。
-- Phobos 的 limbo 交付超武建筑会在交付时注册到 `ScenarioExt::AutoDeathObjects` 并启动倒计时（`Ext/SWType/FireSuperWeapon.cpp:161-168`）；VERA 没有 limbo 交付超武所有者，因此该注册随其缺失。
-- VERA 没有可门控的 Foot 选择框所有者：Phobos `0x6D9076` 也会对选中的机动单位应用 `HealthBar.Hide`，建筑选择框已遵守该键，但机动单位在 VERA 中本就不画选择框。
-- 仅 Ares 的 `SuperWeapons=` 名称只在按 Ares 方式读取的游戏里可用（[Ares](ares.md)）。`InfoIndex` 3 及以上在其他任何游戏中都不绘制。
-- 泰伯利亚数量按 VERA `Storage` 所有者中每个整包的 `Value=` 求和；原生的浮点额度槽位与混合小数储量仍不存在。
+- Limbo 交付超武建筑是独立的 Phobos 功能：它会在交付时注册到 `ScenarioExt::AutoDeathObjects` 并启动倒计时（`Ext/SWType/FireSuperWeapon.cpp:161-168`），但 VERA 目前还没有 `LimboDelivery`/`LimboKill` 所有者。
+- VERA 没有 Foot 选择框所有者：Phobos `0x6D9076` 也会对选中的机动单位应用 `HealthBar.Hide`，建筑选择框已遵守该键，但机动单位还不会绘制自己的 Phobos `SelectBoxTypes` 选择框。
+
+## 源码规定的行为
+
 - 构造函数的 `VisibleToHouses` 默认是 `All`。随附的 Phobos 文档示例写的是 `owner`，但此处以源码构造函数为准。
 - 自定义 `Shape=` 的帧原点按存储值应用（非居中），与 `BlitterFlags::None` 一致；按居中绘制设计的图形可能位置有偏差。
 - `ValueAsTimer` 的形状分隔符使用 `%` 号帧：Phobos 的 `ShapeTextPrinter::SignSequence` 没有 `:`，额外帧的基准按生命颜色而不是符号选择。若 UI 文档中的图形为 `:` 单独留了一条帧带，它不会被绘制。此处以源码为准，文档不作数。

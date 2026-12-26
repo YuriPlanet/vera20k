@@ -74,7 +74,9 @@
 
 mod departure;
 pub(crate) mod garrison_eject;
-pub(crate) use departure::{DepartureFailure, release_unloading_passenger};
+pub(crate) use departure::{
+    DepartureFailure, release_unloading_passenger, revert_dying_transport_passenger_owners,
+};
 pub use departure::{DepartureRoute, depart_cargo_head, exit_cell_position};
 #[cfg(any(test, feature = "test-support"))]
 pub use departure::{depart_cargo_head_at_for_test, reveal_unloaded_passenger};
@@ -956,12 +958,14 @@ pub fn board_passenger(
                 object.open_topped,
                 object.infantry_absorb,
                 object.extra_power.output() > 0,
+                object.passengers_sync_owner(rules)
+                    && object.passengers_sync_owner_revert_on_exit(rules),
             )
         })
     else {
         return false;
     };
-    let (carrier_owner, open_topped, infantry_absorb, extra_power) = carrier;
+    let (carrier_owner, open_topped, infantry_absorb, extra_power, sync_owner_revert) = carrier;
     // Infantry51A38A adds to every building that admitted DOCK_NOW, including
     // Hospital=yes with Passengers=0. The shared raw Cargo owner creates the
     // empty hold lazily; configured capacity remains an admission policy.
@@ -1116,6 +1120,16 @@ pub fn board_passenger(
             let _ = sim.try_reveal_entity_with_context(pax_id, request, context);
         }
         return false;
+    }
+    // Phobos `TechnoClass::EnterTransport` (`0x71067B`,
+    // `Ext/Techno/Hooks.Transport.cpp:66-89`): record the entry owner before
+    // any later transport owner change can sync the passenger.
+    if !arm.building()
+        && sync_owner_revert
+        && let Some(pax) = sim.substrate.entities.get_mut(pax_id)
+    {
+        let owner = pax.owner();
+        pax.seldom.phobos_original_passenger_owner = Some(owner);
     }
     // Boarding keeps the passenger's TarCom and passive flag: neither arm
     // nor Limbo writes them.

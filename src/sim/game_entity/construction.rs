@@ -170,6 +170,7 @@ impl GameEntity {
                 should_be_dead: Default::default(),
                 passenger_deletion_timer: Default::default(),
                 phobos_revert_on_exit_latch: Default::default(),
+                phobos_original_passenger_owner: None,
             }),
         };
         (entity, hot)

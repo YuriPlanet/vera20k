@@ -956,6 +956,12 @@ impl Simulation {
         dying: DyingTransport,
         effects: &mut FrameEffects<'_>,
     ) {
+        // Phobos `UnitClass_ReceiveDamage_Cargo_SyncOwner` (`0x737F80`,
+        // `Ext/Techno/Hooks.Transport.cpp:125-145`) runs before the
+        // open-topped clear and the survivor/kill loop below.
+        crate::sim::passenger::revert_dying_transport_passenger_owners(
+            self, rules, unit_id, registry, effects,
+        );
         let Some((unit, unit_status)) = self.substrate.entities.get_with_status(unit_id) else {
             return;
         };

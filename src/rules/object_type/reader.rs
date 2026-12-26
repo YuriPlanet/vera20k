@@ -837,6 +837,12 @@ impl ObjectType {
             } else {
                 None
             },
+            phobos_passengers_sync_owner: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Passengers.SyncOwner", None)
+            }),
+            phobos_passengers_sync_owner_revert_on_exit: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_bool("Passengers.SyncOwner.RevertOnExit", None),
+            ),
             // Phobos `BuildingTypeExt::SellBuildupLength`: a non-nullable
             // Valueable<int> with constructor default 23, read from rulesmd.ini.
             phobos_sell_buildup_length: if category == ObjectCategory::Building {

@@ -616,11 +616,17 @@ fn health_strip_visibility(
     } else {
         selected
     };
+    // 0x006F5E37's permanent hook sits after the selected branch: a selected
+    // object never reaches the shroud/disguise/permanent tests.
+    if selected {
+        return (true, true);
+    }
     // `player` is the frame's local player, whom `seen` answers for.
-    let hovered = (widened || hovered_id == Some(entity.stable_id()))
-        && (selected || !(player.is_some() && entity.seen.disguise_hides_house));
-    // Phobos' permanent hook still refuses a shrouded coordinate
-    // (`Hooks.Pips.cpp:28..31`, `!MapClass::IsLocationShrouded`). It tests the
+    let hovering = widened || hovered_id == Some(entity.stable_id());
+    let hovered = hovering && !(player.is_some() && entity.seen.disguise_hides_house);
+    // Phobos' permanent hook (`Hooks.Pips.cpp:28..31`,
+    // `!MapClass::IsLocationShrouded`) is tested instead of VERA's disguise
+    // gate, so a permanenced disguised object keeps its bar. It tests the
     // shroud, not current sight, so reveal-only cells keep the bar under fog.
     let permanent = permanent
         && player.is_none_or(|player| {
@@ -632,7 +638,7 @@ fn health_strip_visibility(
                 sim.resolved_terrain(),
             )
         });
-    status_visibility(selected, hovered || permanent)
+    status_visibility(false, hovered || permanent)
 }
 
 /// A building's health-bar geometry. BuildingType464AF0 owns Foundation*256

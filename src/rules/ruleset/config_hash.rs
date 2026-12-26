@@ -573,6 +573,60 @@ impl RuleSet {
                     .collect::<BTreeMap<_, _>>()
                     .hash(&mut hasher);
             }
+            // Phobos `Passengers.SyncOwner` changes which house owns a carried
+            // object through transport captures, exits and destruction. Fold
+            // the effective per-type answers only when one differs from the
+            // stock defaults, so an unused game keeps its old hash.
+            let sync_owner_changed = self.object_list.iter().any(|object| {
+                let sync = object
+                    .phobos_passengers_sync_owner
+                    .unwrap_or(self.general.passengers_sync_owner);
+                let revert = object
+                    .phobos_passengers_sync_owner_revert_on_exit
+                    .unwrap_or(self.general.passengers_sync_owner_revert_on_exit);
+                sync || !revert
+            });
+            if sync_owner_changed {
+                b"phobos-passengers-sync-owner-v1".hash(&mut hasher);
+                self.general.passengers_sync_owner.hash(&mut hasher);
+                self.general
+                    .passengers_sync_owner_revert_on_exit
+                    .hash(&mut hasher);
+                self.object_list
+                    .iter()
+                    .map(|object| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (
+                                object
+                                    .phobos_passengers_sync_owner
+                                    .unwrap_or(self.general.passengers_sync_owner),
+                                object
+                                    .phobos_passengers_sync_owner_revert_on_exit
+                                    .unwrap_or(self.general.passengers_sync_owner_revert_on_exit),
+                            ),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+                    .hash(&mut hasher);
+            }
+            // Phobos reads Ares' `SuperWeapons=` list without Ares switching
+            // on; only the non-Ares case needs its own digest entry because
+            // the Ares block already covers an Ares game.
+            if !self.ares
+                && self
+                    .object_list
+                    .iter()
+                    .any(|object| !object.additional_super_weapons().is_empty())
+            {
+                b"phobos-superweapons-list-v1".hash(&mut hasher);
+                self.object_list
+                    .iter()
+                    .filter(|object| !object.additional_super_weapons().is_empty())
+                    .map(|object| (&object.id, object.additional_super_weapons()))
+                    .collect::<Vec<_>>()
+                    .hash(&mut hasher);
+            }
             // Phobos `SellBuildupLength` changes when an archive-less
             // `UndeploysInto=` sale becomes ready. Fold it only when a type
             // authors a non-default length, so an unused game keeps its old

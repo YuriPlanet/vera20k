@@ -343,7 +343,7 @@ impl Simulation {
             .entities
             .get_with_core(id)
             .and_then(|(entity, core)| {
-            entity
+                entity
                 .building_power_health_sample()
                 .filter(|sample| *sample != core.health().current())
                 .map(|_| entity.owner())
@@ -1456,6 +1456,30 @@ impl Simulation {
             UninitContext::new(rules).with_effects(effects),
         );
         self.substrate.entities.change_owner(stable_id, new_owner);
+        // Phobos `TechnoClass_ChangeHouse_Passenger_SyncOwner` (hook
+        // `0x701881`, `Ext/Techno/Hooks.Transport.cpp:44-64`): after the
+        // transport's owner swap, every carried object follows it.
+        if rules.phobos()
+            && self
+                .substrate
+                .entities
+                .get(stable_id)
+                .and_then(|entity| self.object_type(entity.type_ref(), rules))
+                .is_some_and(|object| object.passengers_sync_owner(rules))
+        {
+            let passengers: Vec<u64> = self
+                .substrate
+                .entities
+                .get(stable_id)
+                .and_then(|entity| entity.passenger_role().cargo())
+                .map(|cargo| cargo.passengers().to_vec())
+                .unwrap_or_default();
+            for passenger in passengers {
+                if passenger != stable_id {
+                    self.change_owner_with_rules(passenger, new_owner, rules, registry, effects);
+                }
+            }
+        }
         phobos_attach_effects_on_owner_change(
             &mut self.substrate.entities,
             &self.session,

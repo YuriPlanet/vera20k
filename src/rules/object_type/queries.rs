@@ -1086,6 +1086,27 @@ impl ObjectType {
                 .unwrap_or(rules.general.explodes_during_buildup)
     }
 
+    /// Phobos `Passengers.SyncOwner`: the type's value, else `[General]`,
+    /// default false. Only a game with Phobos switched on reads it.
+    pub fn passengers_sync_owner(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        rules.phobos()
+            && self
+                .phobos_passengers_sync_owner
+                .unwrap_or(rules.general.passengers_sync_owner)
+    }
+
+    /// Phobos `Passengers.SyncOwner.RevertOnExit`: the type's value, else
+    /// `[General]`, default true. Only a game with Phobos switched on reads it.
+    pub fn passengers_sync_owner_revert_on_exit(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        !rules.phobos()
+            || self
+                .phobos_passengers_sync_owner_revert_on_exit
+                .unwrap_or(rules.general.passengers_sync_owner_revert_on_exit)
+    }
+
     /// Phobos `BuildingTypeExt::SellBuildupLength`: the number of buildup
     /// frames an archive-less `UndeploysInto=` sale plays before it becomes
     /// ready. The stock answer is 23; a game with Phobos off keeps it.

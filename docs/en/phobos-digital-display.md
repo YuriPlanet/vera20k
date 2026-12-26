@@ -276,26 +276,16 @@ registered object list as `phobos-auto-death-objects-v1`.
 
 ## Residuals
 
-- The permanent admission reuses VERA's health-strip gate rather than
-  reproducing every branch order at `0x6F5E37`. The visible consequence the
-  source consequences are matched: a permanent bar survives idle, the native
-  shroud test still runs, and the disguise test is bypassed as the source
-  jump does.
-- `AutoDeath.OnOwnerChange.IgnoreRevertOnExit` reaches its revert branch
-  only through Phobos `Passengers.SyncOwner` (`Ext/Techno/Hooks.Transport.cpp`);
-  VERA has no SyncOwner owner, so that latch is currently always false. The
-  rest of the owner-change keys are live.
-- Phobos limbo-delivered superweapon buildings register in
-  `ScenarioExt::AutoDeathObjects` and start their countdown at delivery
-  (`Ext/SWType/FireSuperWeapon.cpp:161-168`); VERA has no limbo-delivery
-  superweapon owner, so that registration is absent with it.
-- VERA has no foot select-box owner to gate: Phobos `0x6D9076` also
-  applies `HealthBar.Hide` to a selected mobile, and the building select box
-  already follows it, but mobiles draw no VERA box of their own.
-- Ares-only `SuperWeapons=` names are available only in a game read the Ares
-  way ([Ares](ares.md)). `InfoIndex` 3+ draws nothing in any other game.
-- Tiberium amounts sum each whole bale's `Value=` from VERA's `Storage` owner;
-  fractional native float slots and mixed fractional holds are absent.
+- Limbo-delivered superweapon buildings are a separate Phobos feature: they
+  register in `ScenarioExt::AutoDeathObjects` and start their countdown at
+  delivery (`Ext/SWType/FireSuperWeapon.cpp:161-168`), but VERA has no
+  limbo-delivery `LimboDelivery`/`LimboKill` owner yet.
+- VERA has no foot select-box owner: Phobos `0x6D9076` also applies
+  `HealthBar.Hide` to a selected mobile, and the building select box already
+  follows it, but mobiles draw no Phobos `SelectBoxTypes` box of their own.
+
+## Source-authoritative notes
+
 - The constructor’s `VisibleToHouses` default is `All`. The shipped Phobos
   documentation shows `owner` in its example, but the source constructor is
   authoritative here.

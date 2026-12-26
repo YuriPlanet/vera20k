@@ -1167,6 +1167,13 @@ pub struct ObjectType {
     /// Phobos `BuildingTypeExt::Explodes_DuringBuildup` (`Nullable<bool>`);
     /// `None` inherits `[General] Explodes.DuringBuildup`, default true.
     pub phobos_explodes_during_buildup: Option<bool>,
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner` (`Nullable<bool>`);
+    /// `None` inherits `[General] Passengers.SyncOwner`, default false.
+    pub phobos_passengers_sync_owner: Option<bool>,
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner_RevertOnExit`
+    /// (`Nullable<bool>`); `None` inherits
+    /// `[General] Passengers.SyncOwner.RevertOnExit`, default true.
+    pub phobos_passengers_sync_owner_revert_on_exit: Option<bool>,
     /// Phobos `BuildingTypeExt::SellBuildupLength`: the buildup stage at
     /// which an archive-less `UndeploysInto=` sale becomes ready. `None` keeps
     /// the stock 23; only a game with Phobos switched on reads the key.

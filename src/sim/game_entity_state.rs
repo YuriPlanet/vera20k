@@ -771,6 +771,12 @@ pub struct Seldom {
     /// (`Ext/House/Hooks.cpp:225`).
     #[serde(default)]
     pub phobos_revert_on_exit_latch: crate::sim::auto_death_state::RevertOnExitLatch,
+    /// Phobos `FootExt::OriginalPassengerOwner` (`Ext/Foot/Body.h:18`): the
+    /// owner a passenger had when entering a transport whose type asks
+    /// `Passengers.SyncOwner` + `Passengers.SyncOwner.RevertOnExit`. Saved
+    /// and hashed; Phobos does not clear it after an exit (`Hooks.Transport.cpp:111-118`).
+    #[serde(default)]
+    pub phobos_original_passenger_owner: Option<crate::sim::intern::InternedId>,
     /// Low word of the one raw Scenario RNG draw performed by the active-retail
     /// `TechnoClass` constructor (`0x006F3254`, stored at native `+0x3C8`).
     /// Later report-selection consumers read this persistent value; placement

@@ -1210,3 +1210,64 @@ fn campaign_player_control_escapee_joins_the_players_selection() {
         );
     }
 }
+
+#[test]
+fn phobos_passengers_sync_owner_follows_transport_and_reverts_on_exit() {
+    use crate::sim::passenger::{
+        BoardingArm, DepartureFailure, DepartureRoute, board_passenger, depart_cargo_head,
+    };
+
+    let (mut sim, rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Sides]\nGDI=Americans\nNod=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [General]\nPhobos=yes\nPassengers.SyncOwner=yes\n\
+         [InfantryTypes]\n0=PAX\n[PAX]\nStrength=125\nSpeed=4\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [VehicleTypes]\n0=HULL\n[HULL]\nStrength=300\nPassengers=2\n",
+    );
+    assert!(rules.phobos());
+    for (name, side) in [("Americans", 0), ("Russians", 1)] {
+        let owner = sim.interner.intern(name);
+        sim.houses
+            .register(HouseState::new(owner, side, None, false, 0, 10));
+    }
+    let american = sim.interner.intern("Americans");
+    let russian = sim.interner.intern("Russians");
+    let hull = spawn(&mut sim, &rules, "HULL", "Americans", 16, 15);
+    let pax = spawn(&mut sim, &rules, "PAX", "Americans", 17, 15);
+    assert!(board_passenger(
+        &mut sim,
+        &rules,
+        pax,
+        hull,
+        BoardingArm::InfantryTransport,
+        Some(&overlays),
+        &mut Default::default(),
+    ));
+    sim.change_owner_with_rules(
+        hull,
+        russian,
+        &rules,
+        Some(&overlays),
+        &mut Default::default(),
+    );
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), russian);
+    let result = depart_cargo_head(
+        &mut sim,
+        &rules,
+        hull,
+        DepartureRoute::Vehicle,
+        |sim, passenger, _| {
+            assert_eq!(
+                sim.substrate.entities.get(passenger).unwrap().owner(),
+                american,
+                "the departing passenger reverts before placement"
+            );
+            Err(DepartureFailure::Placement)
+        },
+        &mut Default::default(),
+    );
+    assert_eq!(result, Err(DepartureFailure::Placement));
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), american);
+}

@@ -35,6 +35,7 @@ mod npatch_tests;
 mod power;
 #[path = "building_art_storage.rs"]
 mod storage;
+pub(crate) use storage::storage_view;
 #[path = "building_art_super.rs"]
 mod super_anim;
 #[cfg(all(test, tests_sim_a_b))]

@@ -47,7 +47,11 @@ fn active_slot(tier: i32) -> Option<u8> {
 /// The building's storage as the art reads it: a store its House holds
 /// in game (only while the money takes its Ares form) comes from that
 /// House ([`Simulation::ares_ledger_store`]).
-fn storage_view(entities: &EntityStore, houses: &Houses, id: u64) -> Option<BuildingStorage> {
+pub(crate) fn storage_view(
+    entities: &EntityStore,
+    houses: &Houses,
+    id: u64,
+) -> Option<BuildingStorage> {
     let storage = *entities.get(id)?.building_art.storage();
     if let Some(store) = ares_ledger_store(entities, houses, id) {
         return Some(storage.with_amounts(store.amounts()));
