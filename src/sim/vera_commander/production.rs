@@ -659,6 +659,7 @@ pub(crate) fn plan_with_roster(
     roster: Option<&PlayerBuildRoster<'_>>,
 ) -> (Plan, Vec<String>) {
     let owner = view.owner;
+    let country = super::national::country(sim, owner);
     let can_build_obj = |object: &ObjectType| {
         roster.is_some_and(|r| r.can_build(sim, rules, object))
     };
@@ -737,7 +738,7 @@ pub(crate) fn plan_with_roster(
         && !situation.income_inactive && !needs_cover && !situation.wants_mcv
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
         && prism.is_some() && sim.session().game_options().super_weapons
-        && super::army::sphere_eta(sim, rules, owner).is_some_and(|eta| (1..=450).contains(&eta))
+        && super::army::sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 1800)
         && view.army().filter(|u|Some(u.type_id)==prism).count()<9;
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);
@@ -790,9 +791,16 @@ pub(crate) fn plan_with_roster(
     let bombardment = |p: &Profile| {
         p.kind == Kind::Naval && p.ground_range >= 14 && p.rate_vs_buildings() > 0
     };
+    let raid_coast = tuning.next_gen && !tuning.turtle && factories.naval_yards > 0 && !land_raid(view,profiles)
+        && !situation.save_for_mcv && situation.approach!=Approach::LastStand
+        && !view.army().any(|u|u.kind==Kind::Naval)
+        && rules.object("DEST").is_some_and(|ship| can_build_obj(ship)
+            && cost_of(sim.interner(), sim.houses(), owner, ship, rules)
+                <= money.saturating_sub(situation.building_reserve))
+        && super::army::coastal_raid(sim,view,profiles,None).is_some();
     let mut want_ship = tuning.next_gen
         && !rules.npatch()
-        && situation.naval_reach
+        && (situation.naval_reach || raid_coast)
         && factories.naval_yards > 0
         && !situation.save_for_mcv
         && situation.approach != Approach::LastStand
@@ -808,7 +816,7 @@ pub(crate) fn plan_with_roster(
         let has_factory = match kind {
             UnitChoiceKind::Unit => factories.war_factories > 0,
             UnitChoiceKind::NavalUnit => {
-                factories.naval_yards > 0 && (situation.naval_reach || situation.ferry)
+                factories.naval_yards > 0 && (situation.naval_reach || situation.ferry || raid_coast)
             }
             UnitChoiceKind::Infantry => factories.barracks > 0,
             UnitChoiceKind::Aircraft => factories.airfields > 0,
@@ -866,6 +874,7 @@ pub(crate) fn plan_with_roster(
                 continue;
             };
             let profile = profiles.profile_at(profile_idx);
+            if tuning.next_gen && super::national::skip(country,id){continue;}
             if profile.kind == Kind::Engineer {
                 if (situation.wants_engineer || situation.repair_engineer)
                     && engineer.is_none()
@@ -933,7 +942,7 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             // Warships only where water reaches the enemy.
-            if profile.kind == Kind::Naval && !situation.naval_reach {
+            if profile.kind == Kind::Naval && !situation.naval_reach && !(raid_coast && object.id=="DEST") {
                 continue;
             }
             // Land units only where they reach the enemy or transports carry
@@ -941,6 +950,7 @@ pub(crate) fn plan_with_roster(
             // (a Navy SEAL, a Robot Tank) gets there by itself.
             if matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
                 && !situation.land_reach
+                && !(prep && Some(type_id) == prism)
                 && !crosses_water(profile)
                 && (!situation.ferry || situation.ferry_full)
                 && army.value > home_army_most(situation)
@@ -1057,6 +1067,14 @@ pub(crate) fn plan_with_roster(
                     entry.4 = true;
                 }
             }
+            // The normal build check above must first confirm that a spy
+            // actually unlocked this infantry and all prerequisites hold.
+            if tuning.next_gen && tuning.multi_tactics && !needs_cover
+                && profile.kind==Kind::Infantry
+                && (object.requires_stolen_allied_tech || object.requires_stolen_soviet_tech || object.requires_stolen_third_tech)
+                && !view.own.iter().any(|u|u.type_id==type_id) {
+                entry.0=entry.0.saturating_mul(2);
+            }
             if needs_cover && profile.hits_air() && !profile.airport_bound {
                 entry.0 = entry.0.saturating_mul(3);
             } else if build_wing && Some(type_id) == gunship && profile.flies
@@ -1087,6 +1105,10 @@ pub(crate) fn plan_with_roster(
                 && ((line_vehicle(profile) && profile.speed >= 5 && profile.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE)
                     || (profile.airport_bound && profile.hits_ground() && !situation.hold_jets)) {
                 entry.0 = entry.0.saturating_mul(3);
+            }
+            if tuning.next_gen && country.eq_ignore_ascii_case("Alliance")
+                && id.eq_ignore_ascii_case("BEAG") && !needs_cover && !situation.hold_jets {
+                entry.0=entry.0.saturating_mul(3)/2;
             }
             let speed = i128::from(profile.speed.clamp(3, 10) - 3);
             let bonus = match situation.approach {
@@ -1148,7 +1170,7 @@ pub(crate) fn plan_with_roster(
             && kind == UnitChoiceKind::NavalUnit
             && transport.is_none()
             && let Some(at) = scored.iter().position(|entry| {
-                profiles.get(entry.2).is_some_and(bombardment)
+                (if raid_coast {sim.interner().resolve(entry.2)=="DEST"} else {profiles.get(entry.2).is_some_and(bombardment)})
                     && rules.type_array_at(category, entry.1).is_some_and(|ty| {
                         cost_of(sim.interner(), sim.houses(), owner, ty, rules)
                             <= money.saturating_sub(situation.building_reserve)
@@ -1350,6 +1372,51 @@ pub(crate) fn plan_with_roster(
         // unit goes before a ship.
         if under_raid {
             plan.naval_first = false;
+        }
+    }
+    if tuning.next_gen && !situation.wants_mcv && !situation.income_inactive
+        && !needs_cover
+        // Keep requested engineers, spies and detectors ahead of coil crews.
+        && plan.lead[kind_slot(UnitChoiceKind::Infantry)] == 0
+        && super::army::supports_coil_charging(rules)
+        && let Some(trooper) = rules.object("SHK")
+        && can_build_obj(trooper)
+        && money >= situation.building_reserve.saturating_add(cost_of(sim.interner(), sim.houses(), owner, trooper, rules))
+        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "SHK")
+    {
+        let count = |name| view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == name).count();
+        if count("SHK") < 2 * count("TESLA") {
+            plan.infantry.retain(|&id| id != index);
+            plan.infantry.insert(0, index);
+            plan.lead[2] = 1;
+            plan.near[2] = 0;
+        }
+    }
+    // Advertise the first amphibious tank only when there is a factory,
+    // a surface target and enough money for the unlock and the tank.
+    // The chooser checks prerequisites again before starting production.
+    if tuning.next_gen && !situation.land_reach && !situation.wants_mcv
+        && !needs_cover && !situation.income_inactive && factories.war_factories > 0
+        && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
+        && situation.enemy_static.value > 0
+        && let (Some(center), Some(robot)) = (rules.object("GAROBO"), rules.object("ROBO"))
+        && center.powers_unit.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("ROBO"))
+        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "ROBO")
+        && !view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "ROBO")
+    {
+        let ready = can_build_obj(robot);
+        let cost = |ty| cost_of(sim.interner(), sim.houses(), owner, ty, rules);
+        let extra = if ready { situation.building_reserve } else { cost(center) };
+        if (ready || can_build_obj(center)) && money >= cost(robot).saturating_add(extra) {
+            plan.unit.retain(|&id| id != index);
+            if ready {
+                plan.unit.insert(0, index);
+                plan.lead[0] = 1;
+                plan.near[0] = 0;
+                plan.naval_first = false;
+            } else {
+                plan.unit.push(index);
+            }
         }
     }
     (plan, notes)

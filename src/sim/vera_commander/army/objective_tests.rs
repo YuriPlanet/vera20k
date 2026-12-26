@@ -188,6 +188,28 @@ fn shots(state: &ArmyState, id: u64) -> usize {
 }
 
 #[test]
+fn deep_diagonal_ranks_stay_out_of_fire_behind_the_column() {
+    let f = Field::new();
+    let units = (1..=28).map(|id| Own {
+        cell: if id <= 14 { (30, 22) } else { (30, 38) },
+        ..f.tank(id)
+    }).collect();
+    let mut view = huts_view(1000, units, vec![]);
+    let mut state = ArmyState { step: (38, 38), step_frame: 970, ..Default::default() };
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    view.seen.push(f.enemy(50, "TOWER", (39, 39), 500));
+    view.seen.push(f.enemy(51, "TOWER", (15, 15), 500));
+    assert!(staging::regroup(
+        &f.sim, &view, &f.profiles, &mut state, &mut orders,
+        &view.army().collect::<Vec<_>>(), (30, 30),
+    ));
+    assert!(!state.orders.is_empty());
+    for order in state.orders.values().filter(|order| order.kind == MOVE) {
+        assert!(distance_sq(decode_cell_key(order.target), (15, 15)) > 6 * 6);
+    }
+}
+
+#[test]
 fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
     let mut f = Field::new();
     f.sim.spawn_object("TANK", "Americans", 12, 16, 0, &f.rules).unwrap();
@@ -208,6 +230,12 @@ fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
     for order in state.orders.values() {
         assert!(distance_sq(decode_cell_key(order.target),(29,20)) > 5*5);
     }
+    let mut diagonal=ArmyState {step:(28,28),step_frame:970,..Default::default()};
+    view.seen[0].cell=(29,29);
+    assert!(run(&view,&mut diagonal));
+    let goals:BTreeSet<_>=diagonal.orders.values().filter(|o|o.kind==MOVE).map(|o|o.target).collect();
+    assert_eq!(goals.len(),12);
+    view.seen[0].cell=(29,20);
     view.frame += 180;
     assert!(!run(&view,&mut state));
     view.frame = 1000;
@@ -220,7 +248,7 @@ fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
     f.decide(&view, &mut attack);
     assert_eq!(attack.step, (28,20));
     assert!(!attack.orders.is_empty());
-    assert!(attack.orders.values().all(|o| o.kind == MOVE && decode_cell_key(o.target).0 == 20));
+    assert!(attack.orders.values().all(|o| o.kind == MOVE && decode_cell_key(o.target).0 <= 20));
     view.seen.push(f.enemy(51, "POST", (23,20), 500));
     assert!(run(&view, &mut state), "empty garrison");
     view.seen[1].cargo.push(f.key("RIFLE"));

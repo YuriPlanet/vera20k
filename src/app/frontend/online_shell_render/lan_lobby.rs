@@ -82,6 +82,57 @@ fn paint_create_box(
     overlay.texts.extend(widgets.texts);
 }
 
+/// VERA's Direct Connect box (`LanShellRuntime::direct_connect`): the online
+/// box's art, then its buttons and its address edit as its widgets hold them.
+fn paint_direct_connect_box(
+    ime: &ImeState,
+    renderer: &RendererState,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
+    overlay: &mut ShellFrameOverlay,
+) {
+    use crate::app::shell_lan::{
+        CANCEL, DIRECT_CONNECT_ADDRESS, DIRECT_CONNECT_ADDRESS_CAPTION, MODAL, OK,
+    };
+    let layout = crate::app::shell_lan::direct_connect_box_layout(&renderer.gpu);
+    overlay.controls.extend(super::wol_lobby::online_box(
+        atlas,
+        layout.dialog,
+        layout.scale,
+    ));
+    let controller = dialogs;
+    let Some(root) = controller.root_in(MODAL) else {
+        return;
+    };
+    let ids = [
+        OK,
+        CANCEL,
+        DIRECT_CONNECT_ADDRESS,
+        DIRECT_CONNECT_ADDRESS_CAPTION,
+    ];
+    let style = super::gui_paint::GuiStyle::popup();
+    let widgets = super::gui_paint::paint_gui_ids(
+        ime,
+        &renderer.bit_font,
+        shell_art,
+        dialogs,
+        rules,
+        strings,
+        controller.gui(),
+        root,
+        ids,
+        layout.scale,
+        style,
+    );
+    overlay
+        .controls
+        .extend(widgets.lane(Material::Controls).copied());
+    overlay.texts.extend(widgets.texts);
+}
+
 /// BB's message box as it shows, when one is up.
 fn lan_notice(
     lan: &Option<LanShellRuntime>,
@@ -146,6 +197,7 @@ pub fn render_lan_lobby(
     let now = Instant::now();
     let layout = crate::app::shell_lan::layout(&renderer.gpu, shell_layout.wide())
         .with_touch_send(platform.touch_send());
+    let chat_send = crate::app::shell_lan::touch_send_rect(&layout, dialogs);
     let scale = layout.page.scale;
     let width = renderer.window_chrome_width(chrome.screen());
     let height = renderer.window_chrome_height(chrome.screen());
@@ -176,12 +228,8 @@ pub fn render_lan_lobby(
     } else {
         let gui = dialogs.gui();
         // VERA's send key answers the emote button's hint, whose tile it borrows.
-        let send_help = layout.touch_send && {
-            let (px, py) = input.cursor_px();
-            layout.chat_send().is_some_and(|rect| {
-                px >= rect.x && px < rect.x + rect.w && py >= rect.y && py < rect.y + rect.h
-            })
-        };
+        let (px, py) = input.cursor_px();
+        let send_help = chat_send.is_some_and(|rect| rect.contains(px, py));
         let help = if send_help {
             strings.text("STT:EmoteButton")
         } else {
@@ -378,9 +426,21 @@ pub fn render_lan_lobby(
             &mut overlay,
         );
     }
+    if runtime.direct_connect() {
+        paint_direct_connect_box(
+            &platform.ime,
+            renderer,
+            shell_art,
+            dialogs,
+            rules,
+            strings,
+            atlas,
+            &mut overlay,
+        );
+    }
     // VERA's send key beside the chat box. The host draws it, so it has to go
     // with the page's slide: otherwise it hangs over the next menu's entrance.
-    if !leaving && layout.touch_send && let Some(rect) = layout.chat_send() {
+    if !leaving && let Some(rect) = chat_send {
         super::push_chat_send_key(&mut overlay.controls, atlas, scale, rect);
     }
     in_game_shell::render_shell_frame(
