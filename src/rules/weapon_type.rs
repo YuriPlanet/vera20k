@@ -54,6 +54,63 @@ impl PhobosLaserPositionUpdate {
     }
 }
 
+/// Phobos `WeaponTypeExt` `DelayedFire.*` configuration
+/// (`Ext/WeaponType/Body.cpp:189-202`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PhobosDelayedFireConfig {
+    /// `DelayedFire.Duration=` (`Nullable<PartialVector2D<int>>`): delay in
+    /// frames before the shot fires; `None` disables DelayedFire.
+    pub duration: Option<crate::rules::ini_value::PartialIntPair>,
+    /// `DelayedFire.OnlyOnInitialBurst=` (`Valueable<bool>`, default `false`):
+    /// only delay when `current_burst_index == 0`.
+    pub only_on_initial_burst: bool,
+    /// `DelayedFire.SkipInTransport=` (`Valueable<bool>`, default `false`):
+    /// skip DelayedFire while firing from inside an `OpenTopped` transport.
+    pub skip_in_transport: bool,
+    /// `DelayedFire.Animation=` (`Nullable<AnimTypeClass*>`): animation spawned
+    /// when the delayed-fire countdown begins.
+    pub animation: Option<String>,
+    /// `DelayedFire.OpenToppedAnimation=` (`Nullable<AnimTypeClass*>`):
+    /// override animation while firing from inside an `OpenTopped` transport.
+    pub open_topped_animation: Option<String>,
+    /// `DelayedFire.AnimIsAttached=` (`Valueable<bool>`, default `false`):
+    /// attach the delayed-fire animation to the firer (`owner_entity`).
+    pub anim_is_attached: bool,
+    /// `DelayedFire.CenterAnimOnFirer=` (`Valueable<bool>`, default `false`):
+    /// spawn at the firer's world center instead of the weapon FLH.
+    pub center_anim_on_firer: bool,
+    /// `DelayedFire.RemoveAnimOnNoDelay=` (`Valueable<bool>`, default `false`):
+    /// remove the delayed-fire animation when the countdown resets or cancels.
+    pub remove_anim_on_no_delay: bool,
+    /// `DelayedFire.PauseFiringSequence=` (`Valueable<bool>`, default `false`):
+    /// hold the firer's firing sequence / counter while the countdown runs.
+    pub pause_firing_sequence: bool,
+    /// `DelayedFire.AnimOffset=` (`Nullable<CoordStruct>`): optional FLH
+    /// `[forward, lateral, height]` override for the delayed-fire animation.
+    pub anim_offset: Option<[i32; 3]>,
+    /// `DelayedFire.AnimOnTurret=` (`Valueable<bool>`, default `true`):
+    /// orient the FLH offset with the turret when present.
+    pub anim_on_turret: bool,
+}
+
+impl Default for PhobosDelayedFireConfig {
+    fn default() -> Self {
+        Self {
+            duration: None,
+            only_on_initial_burst: false,
+            skip_in_transport: false,
+            animation: None,
+            open_topped_animation: None,
+            anim_is_attached: false,
+            center_anim_on_firer: false,
+            remove_anim_on_no_delay: false,
+            pause_firing_sequence: false,
+            anim_offset: None,
+            anim_on_turret: true,
+        }
+    }
+}
+
 /// A weapon definition parsed from a rules.ini section.
 ///
 /// Weapons are the bridge between units and damage. A unit fires a weapon,
@@ -412,6 +469,10 @@ pub struct WeaponType {
     /// `Nullable<bool>`): whether this weapon's firing anim follows the
     /// firer every frame; `None` inherits `[AudioVisual] FiringAnim.Update`.
     pub phobos_anim_update: Option<bool>,
+    /// Phobos `DelayedFire.*` (`Ext/WeaponType/Body.cpp:189-202`): `Some` when
+    /// any `DelayedFire.*` key differs from its default. Only a Phobos game
+    /// honors it.
+    pub phobos_delayed_fire: Option<Box<PhobosDelayedFireConfig>>,
     /// Kratos `NoMoneyNoTalk` (`WeaponTypeExt::TypeData`): the shot needs this
     /// much available money (`can_fire` in `sim::combat::fire_error`); a
     /// negative value refuses while the house holds more than its magnitude.
@@ -482,6 +543,14 @@ impl WeaponType {
         } else {
             false
         }
+    }
+
+    /// Phobos `DelayedFire.*` configuration when `phobos` is active and the
+    /// weapon configures at least one non-default `DelayedFire.*` key.
+    pub fn delayed_fire(&self, phobos: bool) -> Option<&PhobosDelayedFireConfig> {
+        phobos
+            .then_some(self.phobos_delayed_fire.as_deref())
+            .flatten()
     }
 
     /// Phobos `WeaponTypeExt::SkipWeaponPicking`
@@ -920,6 +989,36 @@ impl WeaponType {
             attach_effect,
             rof_random_delay: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_partial_int_pair("ROF.RandomDelay", None)
+            }),
+            phobos_delayed_fire: crate::rules::phobos_switch::phobos_read(|| {
+                let config = PhobosDelayedFireConfig {
+                    duration: section
+                        .read_phobos_nullable_partial_int_pair("DelayedFire.Duration", None),
+                    only_on_initial_burst: section
+                        .read_phobos_bool("DelayedFire.OnlyOnInitialBurst", false),
+                    skip_in_transport: section
+                        .read_phobos_bool("DelayedFire.SkipInTransport", false),
+                    animation: section.read_phobos_nullable_with(
+                        "DelayedFire.Animation",
+                        None,
+                        |raw| Some(raw.to_owned()),
+                    ),
+                    open_topped_animation: section.read_phobos_nullable_with(
+                        "DelayedFire.OpenToppedAnimation",
+                        None,
+                        |raw| Some(raw.to_owned()),
+                    ),
+                    anim_is_attached: section.read_phobos_bool("DelayedFire.AnimIsAttached", false),
+                    center_anim_on_firer: section
+                        .read_phobos_bool("DelayedFire.CenterAnimOnFirer", false),
+                    remove_anim_on_no_delay: section
+                        .read_phobos_bool("DelayedFire.RemoveAnimOnNoDelay", false),
+                    pause_firing_sequence: section
+                        .read_phobos_bool("DelayedFire.PauseFiringSequence", false),
+                    anim_offset: section.read_phobos_nullable_coord3("DelayedFire.AnimOffset", None),
+                    anim_on_turret: section.read_phobos_bool("DelayedFire.AnimOnTurret", true),
+                };
+                (config != PhobosDelayedFireConfig::default()).then(|| Box::new(config))
             }),
             no_money_no_talk: crate::rules::kratos_switch::kratos_read(|| {
                 section.read_int("NoMoneyNoTalk", 0)

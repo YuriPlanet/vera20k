@@ -592,6 +592,42 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             {
                 sim.substrate.clear_spawn_manager_target(prepared.receiver);
             }
+            if sim
+                .substrate
+                .entities
+                .get(prepared.receiver)
+                .is_some_and(|e| e.seldom.phobos_delayed_fire.is_some())
+            {
+                let placement_depth = sim.object_placement_scope_depth();
+                crate::sim::combat::delayed_fire::reset_delayed_fire_timer(
+                    placement_depth,
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    prepared.receiver,
+                    None,
+                    self.rules,
+                );
+            }
             assign_target_fire_teardown(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,

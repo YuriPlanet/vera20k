@@ -1564,6 +1564,50 @@ fn firing_anim_tracking_survives_a_current_writer_save_round_trip() {
 }
 
 #[test]
+fn delayed_fire_state_survives_a_current_writer_save_round_trip() {
+    crate::test_fixture::on_game_stack(|| {
+        let (_, bytes) = crate::sim::snapshot::frozen_saves::of_layout(CURRENT)
+            .expect("the current writer's frozen player save");
+        let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
+        let entity_id =
+            crate::sim::snapshot_restore::add_legacy_test_entity_for_test(&mut snapshot.sim, false);
+        let expected = vera20k_sim_world::sim::game_entity_state::PhobosDelayedFireState {
+            timer: crate::sim::timer::CdTimer::started(42, 7),
+            weapon_index: 1,
+            sequence_paused: true,
+            current_anim: Some(9002),
+        };
+        snapshot
+            .sim
+            .entity_mut_for_test(entity_id)
+            .expect("entity")
+            .seldom
+            .phobos_delayed_fire = Some(Box::new(expected.clone()));
+        let expected_hash = snapshot.sim.state_hash();
+
+        let saved = GameSnapshot::save_validated(
+            &snapshot.sim,
+            snapshot.map_hash,
+            snapshot.rules_hash,
+            "delayed-fire round-trip",
+            12346,
+        );
+        let reloaded = GameSnapshot::deserialize_admitted(&saved).unwrap();
+        let restored = reloaded
+            .sim
+            .entities()
+            .get(entity_id)
+            .expect("restored entity")
+            .seldom
+            .phobos_delayed_fire
+            .as_deref()
+            .cloned();
+        assert_eq!(restored, Some(expected));
+        assert_eq!(reloaded.sim.state_hash(), expected_hash);
+    });
+}
+
+#[test]
 fn warhead_anim_counters_resume_with_zeroes_from_an_older_writer() {
     crate::test_fixture::on_game_stack(|| {
         let stored = crate::test_fixture::bytes(

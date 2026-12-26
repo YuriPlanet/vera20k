@@ -705,6 +705,42 @@ macro_rules! sparse_components {
 
 sparse_components!(BuildingPart, AresPart,);
 
+/// Phobos `TechnoExt` `DelayedFire.*` runtime state (`Ext/Techno/Body.h:62`):
+/// countdown timer, active weapon index, firing-sequence pause latch, and
+/// spawned delayed-fire animation id.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct PhobosDelayedFireState {
+    pub timer: crate::sim::timer::CdTimer,
+    pub weapon_index: i32,
+    pub sequence_paused: bool,
+    pub current_anim: Option<u64>,
+}
+
+impl Default for PhobosDelayedFireState {
+    fn default() -> Self {
+        Self {
+            timer: crate::sim::timer::CdTimer::default(),
+            weapon_index: -1,
+            sequence_paused: false,
+            current_anim: None,
+        }
+    }
+}
+
+impl PhobosDelayedFireState {
+    pub fn is_idle(&self) -> bool {
+        self.timer == crate::sim::timer::CdTimer::default()
+            && self.weapon_index == -1
+            && !self.sequence_paused
+            && self.current_anim.is_none()
+    }
+
+    #[inline]
+    pub fn has_started(&self) -> bool {
+        self.timer.start_frame() != crate::sim::timer::PAUSED_START_FRAME
+    }
+}
+
 /// The part of an object's record its own turn does not read each step:
 /// state read on orders, on events, by other objects or when drawing. It is
 /// stored apart from [`GameEntity`], so a turn's walk of the main part stays
@@ -921,6 +957,11 @@ pub struct Seldom {
     /// [`WarpInExtraDelay`]: crate::sim::movement::teleport_movement::WarpInExtraDelay
     #[serde(default)]
     pub warp_in_extra_delay: crate::sim::movement::teleport_state::WarpInExtraDelay,
+    /// Phobos `TechnoExt` `DelayedFire.*` timer, active weapon index,
+    /// firing-sequence pause latch, and spawned delayed-fire animation id.
+    /// Boxed: `None` until a techno uses a weapon with `DelayedFire.Duration=`.
+    #[serde(default)]
+    pub phobos_delayed_fire: Option<Box<PhobosDelayedFireState>>,
     /// The current weapon and turret (`TechnoClass+0x138`, `+0x124`) and the
     /// charge turret's saved rearm (`+0x2F8`), a [`TurretSelection`] that
     /// `game_entity::gunner` owns.

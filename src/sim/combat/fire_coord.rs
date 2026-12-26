@@ -424,6 +424,131 @@ pub fn turret_pivot_coordinate(
 /// building_prism.json::laser_flh; the voxel-turret arm and its precedence
 /// controls, plus the `BarrelAnimIsVoxel` rows: building_voxel_flh.json.
 ///
+/// Phobos `CreateDelayedFireAnim` (`Ext/Techno/Body.cpp:727-733`): computes the
+/// world coordinate for a weapon's `DelayedFire.Animation` /
+/// `DelayedFire.OpenToppedAnimation`, honoring `CenterAnimOnFirer`,
+/// `AnimOffset`, and `AnimOnTurret`.
+#[allow(clippy::too_many_arguments)]
+pub fn delayed_fire_anim_coordinate(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    snap: &FireSource,
+    obj: &ObjectType,
+    weapon_index: i32,
+    burst_index: i32,
+    center_anim_on_firer: bool,
+    anim_offset: Option<[i32; 3]>,
+    anim_on_turret: bool,
+) -> ProjectileCoord {
+    if center_anim_on_firer {
+        if let Some(transport_id) = entities
+            .get(snap.stable_id)
+            .and_then(|e| e.passenger_role().open_transport_id())
+            && let Some((transport, status)) = entities.get_with_status(transport_id)
+        {
+            let center =
+                crate::sim::movement::ground_pose::object_get_coords(transport, status.on_bridge(), terrain);
+            return ProjectileCoord::new(center.x, center.y, center.z);
+        }
+        let base = fire_coordinate_base(
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            rules,
+            snap,
+            obj,
+        );
+        return ProjectileCoord::new(base.x, base.y, base.z);
+    }
+    if matches!(
+        snap.category,
+        EntityCategory::Infantry | EntityCategory::Unit
+    ) && let Some(fire) = open_topped_port_coordinate(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        rules,
+        snap,
+    ) {
+        return fire.coord;
+    }
+    if anim_offset.is_none() && anim_on_turret {
+        return fire_coordinate(
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            rules,
+            snap,
+            obj,
+            weapon_index,
+            burst_index,
+            Flh::default(),
+        )
+        .coord;
+    }
+    let base = fire_coordinate_base(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        rules,
+        snap,
+        obj,
+    );
+    let flh = if let Some([forward, lateral, height]) = anim_offset {
+        Flh {
+            forward,
+            lateral,
+            height,
+        }
+    } else if let Some(entity) = entities.get(snap.stable_id) {
+        super::combat_weapon::get_weapon_record(entity, obj, weapon_index, entities, rules, interner)
+            .map_or_else(Flh::default, |record| record.flh)
+    } else {
+        super::combat_weapon::weapon_for_index(obj, snap.veterancy, weapon_index)
+            .map_or_else(Flh::default, |record| record.flh)
+    };
+    let lateral = if rules.phobos() && anim_offset.is_none() && weapon_index >= 0 {
+        crate::util::flh_transform::flh_lateral_for_burst(flh.lateral, burst_index as u8)
+    } else {
+        flh.lateral
+    };
+    let turret_space = flh_turret_space(rules, obj, snap.category, anim_on_turret);
+    let turret_offset = flh_turret_offset(rules, obj, &base, turret_space, burst_index);
+    let (turret_offset, flh_facings) = flh_space_transform(&base, turret_space, turret_offset);
+    let burst_parity = transform_burst_parity(rules, burst_index);
+    let flh_delta = crate::util::flh_transform::native_flh_world_delta_xyz(
+        flh.forward,
+        lateral,
+        flh.height,
+        [
+            turret_offset.forward as f32,
+            turret_offset.lateral as f32,
+            turret_offset.height as f32,
+        ],
+        flh_facings,
+        burst_parity,
+        base.locomotor_basis,
+    )
+    .unwrap_or((0, 0, 0));
+    ProjectileCoord::new(
+        base.x.wrapping_add(flh_delta.0),
+        base.y.wrapping_add(flh_delta.1),
+        base.z.wrapping_add(flh_delta.2),
+    )
+}
+
 /// A building's base GetFLH is TechnoClass::GetFLH's arm without a locomotor
 /// (`0x006F3C1A`): identity, world-X TurretOffset, then one turn by vt+0x2A8
 /// ([`building_fire_facings`]) less a quarter. The authored body heading does
