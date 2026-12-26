@@ -60,6 +60,7 @@ pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
+mod staging;
 mod superweapons;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
@@ -3409,6 +3410,11 @@ fn advance_with_team(
         let (back, away) = split_by_rally(sim, profiles, state, &group);
         orders.move_to(state, &back, state.rally);
         hold_elsewhere(sim, profiles, state, orders, &away, tuning);
+        return;
+    }
+    if tuning.next_gen && tuning.group_forces
+        && staging::regroup(sim, view, profiles, state, orders, &group, center)
+    {
         return;
     }
     if frame.saturating_sub(state.mode_frame) % 900 < 30 {
