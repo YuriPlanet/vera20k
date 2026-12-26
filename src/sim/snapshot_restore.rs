@@ -444,7 +444,7 @@ impl Simulation {
         process: crate::sim::world::SnapshotProcessState<'_>,
         rules: &crate::rules::ruleset::RuleSet,
         terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
         cells: PlayerSaveCells<'_, '_>,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
         self.restore_world(
@@ -467,7 +467,7 @@ impl Simulation {
         )>,
         rules: &crate::rules::ruleset::RuleSet,
         terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
         let overlay_registry = rules.overlay_registry();
         self.validate_saved_interned_ids()?;

@@ -96,7 +96,7 @@ fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
         terrain,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     loaded

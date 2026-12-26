@@ -1,7 +1,7 @@
 //! Original42D170/42C290 comparisons. Graphs, paths, costs and pop bits come
 //! from native execution; no expected path is calculated by another search.
 use crate::rules::locomotor_type::MovementZone;
-use crate::sim::pathfinding::zone::*;
+use crate::sim::pathfinding::test_support::*;
 use crate::util::native_x87::NativeF64Bits;
 use crate::map::resolved_terrain::test_flat_ground_grid;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};

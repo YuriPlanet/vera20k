@@ -42,7 +42,7 @@ use crate::sim::entity_store::EntityStore;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::pathfinding::PathGrid;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::rng::SimRng;
 pub(super) use vera20k_sim_world::sim::movement::movement_state::PathfindingContext;

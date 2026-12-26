@@ -855,7 +855,7 @@ fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it(
     let terrain_template = flat_terrain(2, 2);
     restored.rebuild_caches_after_load(
         terrain_template,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &crate::sim::runtime::SimResources::empty().rules,
     );
     let rebuilt_dummy = restored
@@ -1007,7 +1007,7 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         .expect("snapshot references restore");
     restored.rebuild_caches_after_load(
         pristine_load_template,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &crate::sim::runtime::SimResources::empty().rules,
     );
     let rebuilt_terrain = restored.map.resolved_terrain.as_ref().unwrap();

@@ -280,7 +280,7 @@ fn bridge_hierarchy_native_world_endpoint_lookup_retains_boundary_zone() {
         },
     );
     let path = PathGrid::from_resolved_terrain(&terrain);
-    let mut zones = crate::sim::pathfinding::zone::ZoneGrid::build_with_native_bridge_geometry(
+    let mut zones = crate::sim::pathfinding::test_support::ZoneGrid::build_with_native_bridge_geometry(
         &path,
         &terrain,
         &records,
@@ -314,7 +314,7 @@ fn bridge_hierarchy_native_world_endpoint_lookup_retains_boundary_zone() {
 // native graphs. Query ordering itself remains covered by the traced core test.
 #[test]
 fn live_world_navigation_and_sentinel_repair_match_native_hierarchy_graphs() {
-    use crate::sim::pathfinding::zone::{
+    use crate::sim::pathfinding::test_support::{
         PackedZoneCoord, ZoneRepairKind, ZoneRepairOutcome, repair_zone_cell,
     };
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(

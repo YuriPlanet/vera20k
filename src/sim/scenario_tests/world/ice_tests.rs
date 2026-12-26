@@ -576,7 +576,7 @@ fn post_user_load_action_40_recalc_clears_user_load_flag_and_expands_zones() {
         terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
         // Mark cell (9, 9) initially outside playfield in retained ZoneGrid,
         // on Ice (`Wheel=100%` in `naval_ice_rules`) so Action 40 admits it as GROUND.
-        let ice_land = crate::sim::pathfinding::passability::LandType::Ice.as_index();
+        let ice_land = crate::sim::pathfinding::LandType::Ice.as_index();
         let ice_costs = terrain.land_speed_costs(i32::from(ice_land));
         let cell = terrain.cell_mut_for_test(9, 9).unwrap();
         cell.land_type = ice_land;

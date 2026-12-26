@@ -1864,7 +1864,7 @@ mod tests {
             // selected dword with exactly7, independently of occupation.
             assert_eq!(zone, crate::map::resolved_terrain::zone_class::BUILDING);
             use crate::rules::locomotor_type::MovementZone;
-            use crate::sim::pathfinding::passability::is_passable_for_zone;
+            use crate::sim::pathfinding::is_passable_for_zone;
             assert!(is_passable_for_zone(zone, MovementZone::Infantry));
             assert!(!is_passable_for_zone(zone, MovementZone::Destroyer));
         };

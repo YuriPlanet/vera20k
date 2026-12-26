@@ -738,7 +738,7 @@ fn tibtre_active_stage_survives_snapshot_and_removal_clears_its_owner() {
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
         base_terrain,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &s.rules,
     );
     for _ in 0..40 {

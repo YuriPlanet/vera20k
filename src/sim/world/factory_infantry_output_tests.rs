@@ -646,7 +646,7 @@ fn ground_command_fixture(
         // This is an input/resolver comparison, not a map-load/zone-producer
         // parity claim. Actor/target Mark setup has completed before import.
         let navigation = &map["navigation"];
-        let mut zones: crate::sim::pathfinding::zone::ZoneGrid =
+        let mut zones: crate::sim::pathfinding::test_support::ZoneGrid =
             serde_json::from_value(json!({
                 "width": sim.session.map_width(),
                 "height": sim.session.map_height(),

@@ -11,7 +11,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::overlay_grid::damage_wall_overlay_with_runtime_host;
 use crate::sim::overlay_grid::recalc_overlay_passability;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::terrain_speed;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 use crate::sim::pathfinding::zone::ZoneRepairKind;
 
 use super::Simulation;
@@ -85,7 +85,7 @@ impl Simulation {
     pub fn rebuild_caches_after_load(
         &mut self,
         resolved_terrain: ResolvedTerrainGrid,
-        terrain_speed_config: terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: TerrainSpeedConfig,
         rules: &RuleSet,
     ) {
         crate::sim::house_tracking::settle_phobos_limbo_control(
@@ -127,9 +127,9 @@ pub fn rebuild_caches_after_load(
     shared_cell_dummy: &SharedCellDummy,
     bridge_explosions: &mut Vec<InternedId>,
     metallic_debris: &mut Vec<InternedId>,
-    terrain_speed_config_owner: &mut crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+    terrain_speed_config_owner: &mut crate::sim::pathfinding::TerrainSpeedConfig,
     mut resolved_terrain: ResolvedTerrainGrid,
-    terrain_speed_config: terrain_speed::TerrainSpeedConfig,
+    terrain_speed_config: TerrainSpeedConfig,
     rules: &RuleSet,
 ) {
     resolved_terrain.bind_shared_cell_dummy((*shared_cell_dummy).clone());

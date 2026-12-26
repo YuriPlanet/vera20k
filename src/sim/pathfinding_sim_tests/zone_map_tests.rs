@@ -1,6 +1,6 @@
 //! Tests for the zone map: native base topology, row projection and repair.
 
-use crate::sim::pathfinding::zone::*;
+use crate::sim::pathfinding::test_support::*;
 use crate::map::resolved_terrain::{
     BridgeDirection, BridgeLayer, ResolvedTerrainCell, ResolvedTerrainGrid, zone_class,
 };
@@ -14,9 +14,9 @@ use crate::sim::world::rebuild_zone_grid;
 
 fn clear_beach_water_row_terrain() -> ResolvedTerrainGrid {
     let land_types = [
-        crate::sim::pathfinding::passability::LandType::Clear.as_index(),
-        crate::sim::pathfinding::passability::LandType::Beach.as_index(),
-        crate::sim::pathfinding::passability::LandType::Water.as_index(),
+        crate::sim::pathfinding::LandType::Clear.as_index(),
+        crate::sim::pathfinding::LandType::Beach.as_index(),
+        crate::sim::pathfinding::LandType::Water.as_index(),
     ];
     let cells = land_types
         .into_iter()
@@ -24,8 +24,8 @@ fn clear_beach_water_row_terrain() -> ResolvedTerrainGrid {
         .map(|(rx, land_type)| ResolvedTerrainCell {
             land_type,
             zone_type: match land_type {
-                x if x == crate::sim::pathfinding::passability::LandType::Water.as_index() => 4,
-                x if x == crate::sim::pathfinding::passability::LandType::Beach.as_index() => 3,
+                x if x == crate::sim::pathfinding::LandType::Water.as_index() => 4,
+                x if x == crate::sim::pathfinding::LandType::Beach.as_index() => 3,
                 _ => 0,
             },
             ..crate::map::resolved_terrain::test_flat_cell(rx as u16, 0)
@@ -48,9 +48,9 @@ fn automatic_tube_shell_ground_terrain() -> ResolvedTerrainGrid {
         };
         cells.push(ResolvedTerrainCell {
             land_type: if is_low_bridge {
-                crate::sim::pathfinding::passability::LandType::Tunnel.as_index()
+                crate::sim::pathfinding::LandType::Tunnel.as_index()
             } else {
-                crate::sim::pathfinding::passability::LandType::Clear.as_index()
+                crate::sim::pathfinding::LandType::Clear.as_index()
             },
             zone_type: zone_class::GROUND,
             has_bridge_deck: is_low_bridge,

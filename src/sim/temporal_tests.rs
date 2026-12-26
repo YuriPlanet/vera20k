@@ -1192,7 +1192,7 @@ fn a_warp_in_progress_survives_a_snapshot() {
         .expect("temporal links resolve");
     restored.rebuild_caches_after_load(
         terrain,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     restored

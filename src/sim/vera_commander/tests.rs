@@ -3988,7 +3988,7 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::house_state::HouseDifficulty;
-    use crate::sim::pathfinding::{PathGrid, passability::LandType, zone::ZoneGrid};
+    use crate::sim::pathfinding::{LandType, PathGrid, test_support::ZoneGrid};
 
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n\
@@ -5786,7 +5786,7 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
 fn structure_avoidance_handles_special_buildings_water_and_halts() {
     use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
     use crate::sim::house_state::HouseState;
-    use crate::sim::pathfinding::{PathGrid, passability::LandType, zone::ZoneGrid};
+    use crate::sim::pathfinding::{LandType, PathGrid, test_support::ZoneGrid};
     use crate::sim::scenario_session::ScenarioGameMode;
     use army::obstacles::GroundCellBlock;
 

@@ -328,8 +328,8 @@ mod tube_hierarchy_native_tests {
     use crate::rules::terrain_rules::LandType;
     use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
     use crate::sim::pathfinding::PathGrid;
-    use crate::sim::pathfinding::zone::*;
-    use crate::sim::pathfinding::zone::{ZoneHierarchy, ZoneLevelGraph};
+    use crate::sim::pathfinding::test_support::*;
+    use crate::sim::pathfinding::test_support::{ZoneHierarchy, ZoneLevelGraph};
     use crate::sim::pathfinding::zone::ZoneId;
 
     fn redirect_terrain(

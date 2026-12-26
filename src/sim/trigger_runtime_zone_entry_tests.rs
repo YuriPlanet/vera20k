@@ -124,7 +124,7 @@ fn zone_entry_country_predicate_rejects_another_house() {
 /// Supply a different raw native zone label at one cell. This isolates the
 /// arrival consumer from the already-tested topology producer.
 fn separate_zone(sim: &mut Simulation, cell: (u16, u16)) {
-    let (x, y) = crate::sim::pathfinding::zone::native_zone_grid_position(
+    let (x, y) = crate::sim::pathfinding::test_support::native_zone_grid_position(
         map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height()).unwrap(),
         (cell.0 as i16, cell.1 as i16),
     )
@@ -132,7 +132,7 @@ fn separate_zone(sim: &mut Simulation, cell: (u16, u16)) {
     let zones = sim.map.zone_grid.as_mut().unwrap();
     let index = y as usize * 33 + x as usize;
     let topology = zones.base_topology_mut_for_test();
-    let cluster = crate::sim::pathfinding::zone::ZoneId::try_from(
+    let cluster = crate::sim::pathfinding::test_support::ZoneId::try_from(
         topology.raw_zone_ids_by_row()[0].len(),
     )
     .unwrap();
@@ -169,7 +169,7 @@ fn zone_entry_rejects_distinct_supplied_native_zone_labels() {
 #[test]
 fn zone_entry_uses_tag_as_source_for_the_asymmetric_fringe_shortcut() {
     use crate::rules::locomotor_type::MovementZone;
-    use crate::sim::pathfinding::zone::ZoneQueryCell;
+    use crate::sim::pathfinding::test_support::ZoneQueryCell;
     let (mut sim, rules, overlays, houses) = event_ingress_fixture();
     let actor = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (15, 15));
     install_event_ingress_map(

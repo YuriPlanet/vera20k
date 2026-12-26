@@ -17,7 +17,7 @@ use crate::sim::movement::current_speed_for_test;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::passability::LandType;
+use crate::sim::pathfinding::LandType;
 use crate::sim::rng::SimRngLogicalState;
 use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;

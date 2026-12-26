@@ -445,7 +445,7 @@ pub fn refinery_dock_world_with_for_test(
     use crate::sim::bridge_state::BridgeRuntimeState;
     use crate::sim::overlay_grid::OverlayGrid;
     use crate::sim::pathfinding::PathGrid;
-    use crate::sim::pathfinding::zone::ZoneGrid;
+    use crate::sim::pathfinding::test_support::ZoneGrid;
     use crate::sim::world::Simulation;
     use crate::sim::world::sim_construction::{intern_rule_type_ids, resolve_type_handles};
     use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;

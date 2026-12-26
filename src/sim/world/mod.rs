@@ -351,7 +351,7 @@ use crate::sim::overlay_grid::{
     OverlayGrid, WallDamageTransactionHost, WallDirtyStep, WallPointerTarget,
 };
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::terrain_speed;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 use crate::sim::pathfinding::zone::{
     PackedZoneCoord, ZoneRepairKind, repair_zone_cell,
 };
@@ -1390,7 +1390,7 @@ pub struct Simulation {
     /// Per-cell terrain speed modifier config (slope climb/descend).
     /// Built from [General] rules at map load.
     #[serde(skip)]
-    terrain_speed_config: terrain_speed::TerrainSpeedConfig,
+    terrain_speed_config: TerrainSpeedConfig,
     /// Negotiated lockstep ahead window. Offline producers stamp the current
     /// raw issue ordinal; a network transfer owner overwrites that stamp with
     /// `send_current + MaxAhead` before synchronized dispatch.

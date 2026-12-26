@@ -37,7 +37,7 @@ fn native_bridge_fresh_drive_ship_queries_survive_snapshot() {
             .sim;
         restored.rebuild_caches_after_load(
             terrain,
-            crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+            crate::sim::pathfinding::TerrainSpeedConfig::default(),
             &crate::sim::runtime::SimResources::empty().rules,
         );
         for state in [&sim, &restored] {

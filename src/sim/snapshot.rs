@@ -656,7 +656,7 @@ impl GameSnapshot {
         rules: &crate::rules::ruleset::RuleSet,
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
         terrain: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        speed: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        speed: crate::sim::pathfinding::TerrainSpeedConfig,
     ) -> Result<Simulation, SnapshotRestoreError> {
         let mut simulation = self.restore_references_for_test()?;
         simulation.rebuild_caches_after_load(terrain, speed, rules);
@@ -672,7 +672,7 @@ impl GameSnapshot {
         process: crate::sim::world::SnapshotProcessState<'_>,
         rules: &crate::rules::ruleset::RuleSet,
         terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
         cells: PlayerSaveCells<'_, '_>,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
         // The save's envelope parts name ids of the simulation's interner.

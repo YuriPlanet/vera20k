@@ -100,7 +100,7 @@ fn unit(
     // Map load wires the four [General] slope keys into the live config.
     let general = &rules.general;
     sim.terrain_speed_config =
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::from_general(
+        crate::sim::pathfinding::TerrainSpeedConfig::from_general(
             general.tracked_uphill,
             general.tracked_downhill,
             general.wheeled_uphill,

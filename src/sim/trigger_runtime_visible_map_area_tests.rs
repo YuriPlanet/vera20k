@@ -26,7 +26,7 @@ fn trigger_action_40_normalizes_and_refreshes_authority_same_frame() {
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::movement::locomotor::MovementLayer;
     use crate::sim::pathfinding::PathGrid;
-    use crate::sim::pathfinding::zone::ZONE_INVALID;
+    use crate::sim::pathfinding::test_support::ZONE_INVALID;
 
     // Stock all06umd-shaped payload: 40,0,0,2,41,56,38,A. With params equal
     // to chunk[1..], ParamType/Param3 are the first two zeroes and LocalSize

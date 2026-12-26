@@ -34,21 +34,3 @@ pub use super::zone_search::native_path_entry::{
     live_hierarchy_projection, resolve_bridge_endpoint,
 };
 pub use super::zone_search::{PathSearchFailure, find_layered_path_zoned_marker_detailed_with};
-
-// Test fixtures build arbitrary maps, hierarchies and searches. Keep the
-// broader internals available only when `test-support` (or pathfinding's own
-// tests) is on, so production builds still see the narrow surface above.
-#[cfg(any(test, feature = "test-support"))]
-pub use super::zone_build::hierarchy::*;
-#[cfg(any(test, feature = "test-support"))]
-pub use super::zone_build::*;
-#[cfg(any(test, feature = "test-support"))]
-pub use super::zone_hierarchy::*;
-#[cfg(any(test, feature = "test-support"))]
-pub use super::zone_incremental::*;
-#[cfg(any(test, feature = "test-support"))]
-pub use super::zone_map::*;
-#[cfg(any(test, feature = "test-support"))]
-pub use super::zone_search::native_path_entry::*;
-#[cfg(any(test, feature = "test-support"))]
-pub use super::zone_search::*;

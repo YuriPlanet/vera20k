@@ -188,7 +188,7 @@ pub(crate) mod snapshot_shim {
             process: crate::sim::world::SnapshotProcessState<'_>,
             rules: &RuleSet,
             terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-            terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+            terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
             cells: PlayerSaveCells<'_, '_>,
         ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
             self.sim.restore_player_world_state(

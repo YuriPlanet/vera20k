@@ -82,7 +82,7 @@ fn dynamic_navigation_publication_composes_structures_bibs_and_bridges() {
         .expect("normal movement zones");
     assert_ne!(
         normal_zones.zone_at(0, 0, MovementLayer::Ground),
-        crate::sim::pathfinding::zone::ZONE_INVALID,
+        crate::sim::pathfinding::test_support::ZONE_INVALID,
         "canonical publication must assign a reachable ground cell"
     );
 
@@ -442,7 +442,7 @@ fn gsi_04_10_in_tick_refresh_updates_the_tail_path_before_consumers() {
 fn gsi_04_10_zero_occupation_removal_forces_ground_zone_with_same_walkability() {
     use crate::map::resolved_terrain::zone_class;
     use crate::rules::locomotor_type::MovementZone;
-    use crate::sim::pathfinding::zone::ZONE_INVALID;
+    use crate::sim::pathfinding::test_support::ZONE_INVALID;
     use crate::sim::terrain_object::{mark_terrain_occupation, unmark_terrain_occupation};
 
     let mut sim = Simulation::new();

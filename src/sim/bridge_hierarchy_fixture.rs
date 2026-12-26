@@ -10,7 +10,7 @@ use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
 use crate::rules::terrain_rules::LandType;
 use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
-use crate::sim::pathfinding::zone::BaseZoneTopology;
+use crate::sim::pathfinding::test_support::BaseZoneTopology;
 use crate::sim::pathfinding::zone::ZoneHierarchy;
 use crate::sim::pathfinding::zone::ZoneId;
 

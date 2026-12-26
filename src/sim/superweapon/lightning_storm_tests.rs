@@ -495,7 +495,7 @@ fn a_strike_destroying_a_wall_publishes_navigation_and_radar_inline() {
     };
     assert_eq!(
         ground_zone(&sim),
-        crate::sim::pathfinding::zone::ZONE_INVALID
+        crate::sim::pathfinding::test_support::ZONE_INVALID
     );
 
     strike(&mut sim, &rules, (5, 5), Some(&registry));
@@ -507,7 +507,7 @@ fn a_strike_destroying_a_wall_publishes_navigation_and_radar_inline() {
     assert!(sim.path_grid().unwrap().is_walkable(5, 5));
     assert_ne!(
         ground_zone(&sim),
-        crate::sim::pathfinding::zone::ZONE_INVALID
+        crate::sim::pathfinding::test_support::ZONE_INVALID
     );
     assert_eq!(
         sim.dirty_cells.radar(),

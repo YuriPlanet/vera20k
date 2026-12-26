@@ -1413,7 +1413,7 @@ fn refinery_perched_on_cliff_relocates_and_travelling_miner_does_not_deploy_on_c
                 grid_mut.set_blocked(16, y, true);
             }
             let rebuilt =
-                crate::sim::pathfinding::zone::ZoneGrid::following_path_grid(grid_mut);
+                crate::sim::pathfinding::test_support::ZoneGrid::following_path_grid(grid_mut);
             assert!(
                 !rebuilt.can_reach(
                     crate::rules::locomotor_type::MovementZone::Normal,
