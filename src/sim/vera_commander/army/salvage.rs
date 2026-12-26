@@ -23,15 +23,13 @@ fn quiet(view: &View, profiles: &Profiles, cell: (u16, u16), range: i32) -> bool
     })
 }
 
-fn useful(unit: &Own, profiles: &Profiles) -> bool {
-    matches!(unit.kind, Kind::Mcv | Kind::Harvester | Kind::Engineer)
-        || unit.kind.building()
-        || profiles.get(unit.type_id).is_some_and(|p| {
-            p.spy
-                || p.c4
-                || p.can_c4
-                || ((p.hits_ground() || p.hits_air()) && (p.cost >= 600 || p.range >= 7))
-        })
+fn useful(kind: Kind, p: &super::super::model::Profile) -> bool {
+    matches!(kind, Kind::Mcv | Kind::Harvester | Kind::Engineer)
+        || kind.building()
+        || p.spy
+        || p.c4
+        || p.can_c4
+        || ((p.hits_ground() || p.hits_air()) && (p.cost >= 600 || p.range >= 7))
 }
 
 fn retreat(
@@ -46,6 +44,7 @@ fn retreat(
     let limit =
         crate::sim::commander_bridge::control_limit(sim.interner().object_type(u.type_id, rules)?);
     let manager = sim.entities().get(u.id)?.capture_manager()?;
+    let avoid = super::StructureAvoidance::new(sim, rules, view, profiles);
     std::iter::once(view.base_center)
         .chain(
             view.own
@@ -54,6 +53,7 @@ fn retreat(
                 .map(|b| b.cell),
         )
         .filter_map(|c| reach_cell(sim, reach, c, 5))
+        .filter_map(|c| avoid.snap_cell_for_unit(u, c))
         .filter(|&c| {
             !rules.phobos()
                 || limit <= 0
@@ -107,11 +107,25 @@ pub(crate) fn plan(
     let mut protect = BTreeSet::new();
     for u in &view.own {
         let controller = links.get(&u.id);
-        let spare = controller.is_some() && !useful(u, profiles);
+        let Some(p) = profiles.get(u.type_id) else {
+            continue;
+        };
+        let spare = controller.is_some() && !useful(u.kind, p);
         if let Some(&id) = controller
             && !spare
         {
             protect.insert(id);
+            // A stock disposal roll can precede our first think. Cancel it
+            // only for a healthy, useful captive outside a scripted team.
+            if u.in_team
+                && !u.docked
+                && !wounded(u.hp, p.hp)
+                && !crate::sim::commander_bridge::in_team(sim, u.id)
+                && super::super::capture_fate::bound_for_fate(sim, rules, view.owner, u.id)
+            {
+                orders.push([crate::sim::command::Command::Stop { entity_id: u.id }]);
+                reserve.insert(u.id);
+            }
         }
         // A reactor trip assigned at capture can yield to a legal sale.
         // Scripted teams and existing Grinder trips keep their orders.
@@ -142,9 +156,6 @@ pub(crate) fn plan(
         {
             continue;
         }
-        let Some(p) = profiles.get(u.type_id) else {
-            continue;
-        };
         if !spare
             && (!wounded(u.hp, p.hp)
                 || matches!(u.mission, Some(MissionType::Attack))
@@ -284,7 +295,7 @@ fn neutrals(
                     || t.naval
                     || p.rate_vs(t) == 0
                     || t.immune_psionics
-                    || t.hits_ground() && (t.cost >= 600 || t.range >= 7)
+                    || useful(t.kind, t)
                     || !reaches(sim, reach, cell, p.ground_range.clamp(1, 12))
                     || !quiet(view, profiles, cell, 8)
                 {

@@ -15,9 +15,13 @@ use crate::sim::world::Simulation;
 /// Power plants, a Grinder, a Bio Reactor that takes infantry, tanks and
 /// infantry.
 fn rules() -> RuleSet {
+    disposal_rules("Grinding=yes")
+}
+
+fn disposal_rules(service:&str) -> RuleSet {
     RuleSet::from_ini_with_fixed_art_for_test(
         &clear_ground_ini(
-            "[Countries]\n0=Americans\n1=Russians\n\
+            &"[Countries]\n0=Americans\n1=Russians\n\
              [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
              [Warheads]\n0=AP\n\
              [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
@@ -35,7 +39,7 @@ fn rules() -> RuleSet {
              [NAPOWR]\nStrength=600\nCost=800\nPower=200\nSight=14\n\
              [YAGRND]\nStrength=1000\nCost=800\nGrinding=yes\nPower=-50\n\
              [YAPOWR]\nStrength=750\nCost=600\nPower=150\nInfantryAbsorb=yes\nPassengers=5\n\
-             SizeLimit=15\nExtraPower=100\n",
+             SizeLimit=15\nExtraPower=100\n".replace("Grinding=yes",service),
         ),
         &crate::rules::ini_parser::IniFile::from_str(
             "[NAPOWR]\nFoundation=2x2\n[YAGRND]\nFoundation=2x2\n[YAPOWR]\nFoundation=2x2\n",
@@ -347,6 +351,7 @@ fn salvage_spares_a_tank_and_moves_its_controller_home() {
     let rules = rules();
     let mut a = arena(&rules, AiProfile::Adaptive);
     let controller = a.tanks[1];
+    send_to_grinder(&mut a.sim, &rules, a.tanks[0]);
     let mut manager = CaptureManagerState::constructed(2, false);
     for victim in [a.tanks[0], a.infantry] {
         manager.enlist(ControlNode::new(
@@ -366,6 +371,10 @@ fn salvage_spares_a_tank_and_moves_its_controller_home() {
         a.owner,
         AiProfile::Adaptive,
         &mut Default::default(),
+    );
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, Command::Stop{entity_id} if *entity_id==a.tanks[0]))
     );
     assert!(cmds.iter().any(|c|matches!(c,Command::Move{entity_id,target_ry,..} if *entity_id==controller && *target_ry<20)),"{cmds:?}");
     assert!(cmds.iter().any(|c|matches!(c,Command::MegaMission{entity_id,mission:MissionType::Eaten,..} if *entity_id==a.infantry)),"{cmds:?}");
@@ -437,8 +446,12 @@ fn salvage_prefers_nearby_neutral_refunds_and_skips_immune_units() {
     attach(&mut sim);
     let mut taken = false;
     let mut entered = false;
+    let mut refunded = false;
     for _ in 0..900 {
+        let before = crate::sim::credit_income::available_money(sim.houses(), owner);
         sim.advance_tick(&[], Some(rules), None, None, 33);
+        let after = crate::sim::credit_income::available_money(sim.houses(), owner);
+        refunded |= after - before >= 200;
         taken |= sim.entities().get(cow).is_some_and(|e| e.owner() == owner);
         entered |= mission(&sim, cow) == Some(MissionType::Eaten);
         if !sim.entities().is_alive(cow) {
@@ -451,4 +464,47 @@ fn salvage_prefers_nearby_neutral_refunds_and_skips_immune_units() {
         mission(&sim, controller),
         mission(&sim, cow)
     );
+    assert!(refunded);
+    assert!(
+        !sim.entities()
+            .get(controller)
+            .unwrap()
+            .capture_manager()
+            .unwrap()
+            .victims()
+            .any(|v| v == cow)
+    );
+}
+
+#[test]
+fn salvage_ra2_cloning_accepts_only_infantry() {
+    let mut rules = disposal_rules("Cloning=yes");
+    rules.set_ra2_for_test(true);
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    for id in [a.tanks[0], a.infantry] {
+        a.sim
+            .entities_mut_for_test()
+            .health_mut(id)
+            .unwrap()
+            .set_for_test(20);
+    }
+    let cmds = think_once(
+        &a.sim,
+        &rules,
+        a.owner,
+        AiProfile::Adaptive,
+        &mut Default::default(),
+    );
+    let ids: Vec<_> = cmds
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::MegaMission {
+                entity_id,
+                mission: MissionType::Eaten,
+                ..
+            } => Some(entity_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, vec![a.infantry]);
 }
