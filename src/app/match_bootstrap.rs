@@ -720,6 +720,22 @@ impl LoadingStartup {
         spec
     }
 
+    /// Whether this fresh scenario load retains unassigned trigger locals from
+    /// the resident world (`ReadLocal 0x00689B20`):
+    /// - Offline starts (`!topology.is_lockstep()`) always keep their resident
+    ///   process history.
+    /// - LAN/WOL co-op campaign continuations (`PreparedNetworkStartup::carry_over().is_some()`,
+    ///   frozen for a next mission or defeat retry) keep the shared resident
+    ///   world's unassigned locals because every continuing peer just finished
+    ///   the same deterministic lockstep mission.
+    /// - Fresh LAN/WOL room starts (`carry_over().is_none()`) and lockstep
+    ///   replays start clean because each peer may have played a different
+    ///   match beforehand.
+    pub fn retains_resident_local_variables(&self) -> bool {
+        !self.match_spec().topology().is_lockstep()
+            || matches!(self, Self::Network(startup) if startup.carry_over().is_some())
+    }
+
     /// The admitted map family controls construction even when a replay's
     /// recorded session mode is different. Execution still follows the record.
     pub fn match_spec_for_construction(&self, profile: BootstrapRuleProfile) -> MatchSpec {
