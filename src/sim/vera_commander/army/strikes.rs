@@ -86,6 +86,17 @@ pub(super) fn strike_air(
         );
         return;
     }
+    if tuning.next_gen {
+        for &jet in strike.iter().filter(|u| u.airborne && u.ammo_full) {
+            if let Some(last) = state.orders.get(&jet.id)
+                && matches!(last.kind, ATTACK | STRIKE_ATTACK)
+                && view.contact(last.target).is_some()
+                && crate::sim::commander_bridge::strike_sheltered(sim, rules, last.target)
+            {
+                orders.move_to_exact(state, jet, sorties::airfield(sim, view, jet));
+            }
+        }
+    }
     // Ready: armed and on the ground.
     let ready: Vec<&Own> = strike
         .iter()
@@ -163,7 +174,9 @@ pub(super) fn strike_air(
         let mut best: Option<((u8, i64), &Seen, bool)> = None;
         for object in &view.seen {
             let id = object.id;
-            if claimed.contains(&id) {
+            if claimed.contains(&id)
+                || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, id))
+            {
                 continue;
             }
             let Some(profile) = profiles.get(object.type_id) else {
@@ -393,7 +406,7 @@ fn strike_by_ways(
     log: &mut Vec<String>,
 ) {
     sorties::fly(
-        sim, dangers, profiles, view, memory, tuning, state, orders, strike,
+        sim, rules, dangers, profiles, view, memory, tuning, state, orders, strike,
     );
     // Only one detour destination fits the saved route state.
     if tuning.next_gen
@@ -920,6 +933,24 @@ pub(super) fn screen_air(
     });
 }
 
+/// An undefended building a single destroyer can hit from connected water.
+pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,origin:Option<(u16,u16)>)->Option<(u64,(u16,u16))> {
+    let ship=profiles.get(sim.interner().get("DEST")?)?;
+    let from=origin.or_else(||view.own.iter().filter(|u|profiles.get(u.type_id).is_some_and(|p|p.naval_factory))
+        .find_map(|u|zone_cell(sim,MovementZone::Water,u.cell)))?;
+    let sea=reach_at(sim,MovementZone::Water,from)?;
+    let map=sim.zone_grid()?.map_for(MovementZone::Water)?;
+    view.seen.iter().filter_map(|target|{
+        let ty=profiles.get(target.type_id)?;
+        if !target.kind.building() || target.invulnerable || ty.capturable_tech || ty.is_wall
+            || ty.is_insignificant || ship.rate_vs(ty)<=0 {return None;}
+        let at=firing_water(from,target.cell,ship.ground_range,|(x,y)|map.zone_at(x,y,MovementLayer::Ground)==sea.component())?;
+        if view.contacts().any(|e|profiles.get(e.type_id).is_some_and(|p|
+            (p.rate_vs(ship)>0 || !e.cargo.is_empty()) && distance_to_way_sq(e.cell,from,at)<=(p.ground_range.clamp(7,64)+2).pow(2))) {return None;}
+        Some((building_worth(profiles,target.type_id)*100/(30+i64::from(isqrt(distance_sq(from,at)))),target.id,at))
+    }).max_by_key(|(score,id,_)|(*score,std::cmp::Reverse(*id))).map(|(_,id,at)|(id,at))
+}
+
 /// Pick a point in the fleet's own water where a ship can reach the
 /// objective. A square search includes corners outside the true radius.
 /// Prefer the shortest move and then the most separation from shore.
@@ -1034,6 +1065,16 @@ pub(super) fn lead_navy(
         return;
     }
     let force = force_of(naval, profiles);
+    if tuning.next_gen && naval.len()==1 && sim.interner().resolve(naval[0].type_id)=="DEST"
+        && !orders.held(naval[0].id)
+        && let Some((id,at))=coastal_raid(sim,view,profiles,Some(naval[0].cell))
+        && let Some(target)=view.contact(id)
+    {
+        state.naval_target=Some(id);
+        if at==naval[0].cell {orders.attack(state,naval,target);}
+        else {orders.move_to_exact(state,naval[0],at);}
+        return;
+    }
     let Some(from) = naval.first().map(|unit| unit.cell) else {
         return;
     };
@@ -1158,7 +1199,10 @@ pub(super) fn lead_navy(
         }
     }
     match best.or(supporting) {
-        Some((_, id, water)) if force.value >= i64::from(tuning.min_attack_value) / 2 => {
+        Some((_, id, water)) if force.value >= i64::from(tuning.min_attack_value) / 2
+            || (tuning.next_gen && view.contact(id).is_some_and(|e| !e.invulnerable)
+                && formation::exposed_remnant(sim, memory, profiles, id, view.frame)
+                && enemy_near(memory, profiles, water, tuning.guard_radius, true).value == 0) => {
             if state.naval_target != Some(id) {
                 log.push(format!(
                     "navy {} ({} ships) attacks {} from {:?}",

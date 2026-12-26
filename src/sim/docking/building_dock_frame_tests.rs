@@ -385,3 +385,44 @@ fn p29_only_repairs_a_trapped_waiter_under_retail_rules() {
         assert_eq!(sim.houses[&owner].economy().credits() == credits, fix);
     }
 }
+
+#[test]
+fn a_computer_tank_waits_for_service_before_returning_to_its_post() {
+    let Some(mut retail) =
+        crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP26S6.MAP")
+    else {
+        return;
+    };
+    retail.rules.general.fix_original_bugs = true;
+    let rules = &retail.rules;
+    let (mut sim, depot, [tank]) = damaged_tanks_at_depot(rules, [19]);
+    let owner = sim.interner.intern("Americans");
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_is_human_for_test(false);
+    house.set_current_iq_for_test(rules.general.max_iq_levels);
+    sim.substrate
+        .entities
+        .get_mut(tank)
+        .unwrap()
+        .set_archive_target(Some(crate::sim::combat::TargetKind::Cell(19, 11)));
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::clicked_mission(
+            tank,
+            MissionType::Enter,
+            crate::sim::combat::TargetKind::Entity(depot),
+        ),
+        Some(rules)
+    ));
+    let mut admitted = false;
+    for _ in 0..1500 {
+        advance(&mut sim, rules);
+        let hp = sim.substrate.entities.health(tank).unwrap().current();
+        admitted |= linked(&sim, depot, tank);
+        if admitted && !linked(&sim, depot, tank) {
+            assert_eq!(hp, 300);
+            return;
+        }
+    }
+    panic!("tank did not finish service");
+}
