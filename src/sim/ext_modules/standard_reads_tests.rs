@@ -5066,7 +5066,7 @@ fn match_cheat_b2b2_fixture(
     assert!(!computer || !independent);
     let house_name=if computer {"Computer1"} else {"Player"};
     let other_name=if computer {"Player"} else {"Computer1"};
-    let ini=clear_ground_ini(&format!(
+    let mut ini=clear_ground_ini(&format!(
         "[General]\nBuildSpeed=0.1\nSeparateAircraft=yes\nPadAircraft=B2BPLANE\nRefundPercent=50%\nRepairStep=10\nRepairPercent=25%\n[IQ]\nProduction=100\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [BuildingTypes]\n0=B2BBAR\n1=B2BYARD\n2=B2BAIR\n3=B2BGRIND\n4=B2BDUMMY\n5=B2BVAT\n6=B2BLAND\n7=B2BDEPOT\n\
@@ -5100,7 +5100,12 @@ fn match_cheat_b2b2_fixture(
     // 3x3 geometry; retain the other fixtures' original ART.
     let repair_scene=category==C::Vehicle && computer;
     if repair_scene {
-        art.merge(&IniFile::from_str("[B2BDEPOT]\nFoundation=3x3\n"));
+        ini.merge(&IniFile::from_str("[B2BDEPOT]\nHasStupidGuardMode=false\n[B2BLAND]\nExitCoord=512,256,0\n"));
+        // Use the stock GAWEAP bay/Drive track geometry for this test
+        // that needs products to actually leave their factories before
+        // visiting a different structure. Other category tests need
+        // only their own delivery witnesses.
+        art.merge(&IniFile::from_str("[B2BDEPOT]\nFoundation=3x3\n[B2BLAND]\nFoundation=5x3\n"));
     }
     let mut owner=NativeRulesProcessOwner::from_cold_start_sources(
         ini,None,art.clone(),std::sync::Arc::default(),Default::default()).unwrap();
@@ -5123,6 +5128,13 @@ fn match_cheat_b2b2_fixture(
         let depot=rules.object("B2BDEPOT").expect("resolved repair depot");
         let pads:Vec<_>=depot.pads.iter().map(|p|p.lepton_offset).collect();
         assert_eq!(pads,vec![(0,0,0)],"native depot ART pad projection");
+        assert!(depot.unit_repair && !depot.has_stupid_guard_mode,
+            "stock repair depot must execute its Guard service scan");
+        assert_eq!(depot.foundation,"3x3");
+        let factory=rules.object("B2BLAND").expect("resolved land factory");
+        assert_eq!(factory.foundation,"5x3");
+        assert_eq!(factory.exit_coord,Some((512,256,0)));
+        eprintln!("R26-B2b2-C3 fixture: depot UnitRepair=true HasStupidGuardMode=false; factory foundation=5x3 ExitCoord={:?}",factory.exit_coord);
     }
     assert_eq!(rules.general.per_factory_queues,independent);
     descriptor.validate_countries(&rules).unwrap();
@@ -5413,9 +5425,48 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
         "stock Drive repair pad must be at a cell centre");
     assert!(sim.map_cell_in_bounds(((pad.x/256) as i16,(pad.y/256) as i16)));
     eprintln!("R26-B2b2-C2 depot pad: id={depot} xyz=({},{},{})",pad.x,pad.y,pad.z);
+    let money_before_production=sim.houses()[&owner].economy().available_money();
     let original=match_cheat_b2b2_ai_deliver(&mut sim,&rules,C::Vehicle,factories[0]);
+    assert_eq!(money_before_production-sim.houses()[&owner].economy().available_money(),540);
     let ids=match_cheat_b2b2_check(&sim,&rules,C::Vehicle,true,2,1);
     let copy=*ids.iter().find(|id|**id!=original).unwrap();
+    // ExitObject::Placed proves Unlimbo, not that the factory door /
+    // ForceTrack / radio clearance sequence has completed. A Repair
+    // command during that sequence may be queued by the factory exit
+    // arm or overwritten by Mission_Unload's initial Guard assignment.
+    // Require actual native release and settled navigation before
+    // damage or a new order; do not clear any contacts or force a move.
+    let money_after_production=sim.houses()[&owner].economy().available_money();
+    let released=|sim:&Simulation| {
+        ids.iter().all(|id|sim.entities().get_with_hot(*id).is_some_and(|(e,hot)|
+            hot.status().is_object_alive() && !hot.status().in_limbo()
+                && e.seldom.radio_contacts.is_empty() && e.seldom.tether.partner().is_none()
+                && e.navigation.nav_com().is_none()
+                && hot.mission().effective().known()==Some(MissionType::Guard)
+                && hot.mission().queued().known().is_none()))
+        && factories.iter().all(|id|sim.entities().get_with_hot(*id).is_some_and(|(e,hot)|
+            e.seldom.radio_contacts.is_empty()
+                && hot.mission().effective().known()==Some(MissionType::Guard)
+                && hot.mission().queued().known().is_none()))
+    };
+    for step in 0..2400 {
+        if released(&sim) {break;}
+        if step%100==0 {
+            for &id in ids.iter().chain(factories.iter()) {
+                let (e,hot)=sim.entities().get_with_hot(id).expect("native release actor");
+                let p=crate::sim::movement::ground_pose::object_get_coords(e,hot.status().on_bridge(),sim.resolved_terrain());
+                let contacts:Vec<_>=e.seldom.radio_contacts.iter_live().collect();
+                eprintln!("R26-B2b2-C3 factory clearance: step={step} id={id} mission={} queued={} handler={} xyz=({},{},{}) contacts={contacts:?} tether={:?} nav={:?}",
+                    hot.mission().current().raw(),hot.mission().queued().raw(),hot.mission().handler_state(),
+                    p.x,p.y,p.z,e.seldom.tether.partner(),e.navigation.nav_com());
+            }
+        }
+        assert!(sim.advance_tick(&[],Some(&rules),None,Some(rules.overlay_registry()),67).frame_committed);
+    }
+    assert!(released(&sim),"both native factory exits must fully release their products before Repair");
+    assert_eq!(match_cheat_b2b2_check(&sim,&rules,C::Vehicle,true,2,1),ids);
+    assert_eq!(sim.houses()[&owner].economy().available_money(),money_after_production);
+    eprintln!("R26-B2b2-C3 factory clearance complete: frame={} products={ids:?} factories={factories:?} money={money_after_production}",sim.session().binary_frame());
     for id in [copy,original] {
         // The native depot sale's useless latch is the declared scene
         // input. This is not a claim that a tank naturally becomes a
@@ -5457,9 +5508,11 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
             let service=dm.current().known()==Some(MissionType::Repair) && dm.handler_state()==1;
             service_seen|=service;
             let state=(m.current().raw(),m.queued().raw(),dm.current().raw(),dm.handler_state(),hp,e.is_useless(),contact_seen);
+            // ArchiveTarget and pending-entry are read-only witnesses:
+            // a nearby holding cell is not proof of a completed dock.
             if previous!=Some(state) || step%200==0 {
-                eprintln!("R26-B2b2-C2 repair trace: product={id} step={step} state={state:?} xyz=({},{},{}) pad_distance={distance} nav={:?} linked={} reciprocal={}",
-                    p.x,p.y,p.z,e.navigation.nav_com(),e.has_live_contact_with(depot),
+                eprintln!("R26-B2b2-C2 repair trace: product={id} step={step} state={state:?} xyz=({},{},{}) pad_distance={distance} nav={:?} archive={:?} pending={:?} linked={} reciprocal={}",
+                    p.x,p.y,p.z,e.navigation.nav_com(),e.archive_target(),e.pending_entry(),e.has_live_contact_with(depot),
                     sim.entities().get(depot).unwrap().has_live_contact_with(id));
                 previous=Some(state);
             }
