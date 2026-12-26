@@ -72,7 +72,6 @@ pub(crate) fn self_detonation(
     object_id: u64,
     weapon_name: &str,
     damage_override: Option<i32>,
-    reason: crate::sim::projectile::ProjectileDetonationReason,
     rules: &RuleSet,
 ) -> Option<crate::sim::projectile::ProjectileDetonation> {
     let weapon = rules.weapon(weapon_name)?;
@@ -103,7 +102,7 @@ pub(crate) fn self_detonation(
         )
         .with_installed_weapon(Some(weapon_ref))
         .with_source_house(Some(owner)),
-        reason,
+        reason: crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon,
     })
 }
 

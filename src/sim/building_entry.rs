@@ -623,7 +623,6 @@ impl Simulation {
             building_id,
             weapon_name,
             None,
-            crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon,
             rules,
         ) {
             self.commit_projectile_detonations(rules, registry, &[hit], effects);

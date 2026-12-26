@@ -1545,13 +1545,9 @@ pub enum ProjectileDetonationReason {
     /// `WarheadTypeExt::DetonateAt` builds a bullet with no weapon type and
     /// explodes it at the target (`Ext/WarheadType/Body.cpp:102..110`).
     CritWarhead,
-    /// Phobos `TechnoExt::FireWeaponAtSelf`: a grinder's `Grinding.Weapon`
-    /// is created at the building and detonated there at once.
+    /// Instant self-detonation for grinder and warp weapons. Keep the
+    /// historical name and position for saved projectile handoffs.
     GrindingWeapon,
-    /// Phobos `WarpInWeapon=` / `WarpOutWeapon=`: `WeaponTypeExt::DetonateAt`
-    /// at the warping object, exploded at once with the same instant-bullet
-    /// path as a grinder weapon.
-    WarpWeapon,
     /// A Wasm module's `DetonateWeapon`, exploded at once like an
     /// [`Self::AttachEffectShot`]. The payload's source house counts with
     /// any extension on or off.

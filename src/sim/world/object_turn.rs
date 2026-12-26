@@ -782,7 +782,6 @@ impl Simulation {
                     stable_id,
                     weapon,
                     None,
-                    crate::sim::projectile::ProjectileDetonationReason::WarpWeapon,
                     rules,
                 ) {
                     sim.commit_projectile_detonations(rules, overlay_registry, &[hit], &mut ctx.effects);
@@ -965,7 +964,6 @@ impl Simulation {
                         stable_id,
                         &weapon,
                         damage,
-                        crate::sim::projectile::ProjectileDetonationReason::WarpWeapon,
                         rules,
                     ) {
                         sim.commit_projectile_detonations(rules, overlay_registry, &[hit], &mut ctx.effects);
