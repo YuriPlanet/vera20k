@@ -215,7 +215,7 @@ const fn plans(kind: i32) -> bool {
 /// The same house authority applies when accepting an order and when
 /// draining it. Domain claims describe native AI decisions that yield;
 /// they do not grant a guest another seat or revoke a live seat by themselves.
-fn order_house_allowed(
+pub(super) fn order_house_allowed(
     houses: &Houses,
     claims: &DomainClaims,
     source: ModuleSource,

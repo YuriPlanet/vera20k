@@ -106,6 +106,15 @@ pub mod client_reads;
 mod standard_reads;
 pub mod snapshot_view;
 pub mod ingress;
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+pub mod offline_async;
+
+/// Reserved inert slot identity. A missing worker fails closed (the export
+/// traps); saves carrying this marker cannot be resumed as synchronous AI.
+pub(super) const ASYNC_SLOT_MARKER: &[u8] = &[
+    0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1, 7, 21, 2, 6, 109, 101, 109, 111, 114, 121, 2, 0, 8, 111, 110, 95, 102, 114, 97, 109, 101, 0, 0, 10, 5, 1, 3, 0, 0, 11, 0, 15, 14, 118, 101, 114, 97, 46, 97, 115, 121, 110, 99, 46, 114, 49, 55,
+];
+
 pub mod decide;
 mod events;
 pub mod held;
@@ -256,6 +265,8 @@ pub(crate) struct ExtRuntime {
     /// Only trusted native observers can read this bounded runtime journal.
     /// It never feeds a deterministic guest or saved/hash state.
     pub(crate) receipt_journal: ingress::ReceiptJournal,
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    async_workers: std::collections::BTreeMap<u8, offline_async::Controller>,
     /// (frame, lines shown) for [`MAX_SHOWN_LOG_LINES`]; it only limits
     /// what the players see.
     pub(crate) shown_log: (u32, u32),
@@ -2811,8 +2822,17 @@ impl SimExtRuntime for Simulation {
         self.poll_module_events(rules, frame_effects);
         self.raise_module_timers(rules, frame_effects);
         self.ext_modules_mut().messages_mut().prune(frame);
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        offline_async::drive(self, rules);
         for index in 0..ext_slots(self.ext_modules()).len() {
             if ext_slots(self.ext_modules())[index].disabled.is_some() {
+                continue;
+            }
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+            if ext_slots(self.ext_modules())[index].module.bytes() == ASYNC_SLOT_MARKER
+                && matches!(ext_slots(self.ext_modules())[index].source, ModuleSource::Bot(seat)
+                    if ext_runtime(self.ext_modules()).is_some_and(|rt| rt.async_workers.contains_key(&seat)))
+            {
                 continue;
             }
             if !ext_slots(self.ext_modules())[index].started {
@@ -3014,7 +3034,11 @@ pub fn restore_ext_modules(
     triggers: &mut TriggerRuntime,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
 ) -> Result<(), String> {
-    for saved in ext_modules.take_pending_slots() {
+    let slots = ext_modules.take_pending_slots();
+    if slots.iter().any(|saved| saved.bytes.as_slice() == ASYNC_SLOT_MARKER) {
+        return Err("experimental offline async AI save/restore requires A4".into());
+    }
+    for saved in slots {
         let limits = saved.source.limits().with_seats(saved.memory_seats);
         let module = SimModule::restore(&saved.bytes, limits, &saved.state)
             .map_err(|e| format!("{:?} module: {e}", saved.source))?;
