@@ -868,9 +868,8 @@ mod automation_i3 {
     use super::*;
     use crate::net::lan_messages::SessionScope;
     use crate::net::live_commands::automation::{
-        AutomationPolicy, AutomationError, CommittedLedger, Execution, Provenance, Receipt, Ticket,
+        AutomationPolicy, AutomationError,
     };
-    use crate::sim::command::{MegaMissionOrder, MegaMissionRecord, MegaMissionTarget};
 
     const GUEST: &[u8] = b"\0asm\x01\0\0\0";
 
@@ -886,26 +885,12 @@ mod automation_i3 {
             NonZeroU32::new(5).unwrap(), 0, 0, "", "").unwrap()
     }
 
-    fn record(frame: u32, actor: i32) -> CommandRecord {
-        let mut record = CommandRecord::encode(crate::sim::command::MEGAMISSION_OPCODE,
-            0, frame as i32, &[]).unwrap();
-        MegaMissionRecord { house_id: 0, frame: frame as i32, source_id: actor,
-            order: MegaMissionOrder::Move { target_x: 12, target_y: 10 },
-            auxiliary: MegaMissionTarget::Null }.write_into(&mut record).unwrap();
-        record
-    }
-
-    fn item(sequence: u64, frame: u32, index: u32) -> Provenance {
-        Provenance { identity: [42; 32], sender: 0, ticket: Ticket { epoch: 1, sequence },
-            frame, index, record: record(frame, 17) }
-    }
-
     #[test]
     fn automation_i3_policy_default_and_full_roster() {
         let base = agreement();
         assert!(base.automation().is_none());
         let enabled = base.clone().with_automation(policy()).unwrap();
-        assert_ne!(base.automation_identity(), enabled.automation_identity());
+        assert!(enabled.automation().is_some());
         assert!(base.clone().with_automation(AutomationPolicy { authority_row: 1, ..policy() }).is_err());
         assert!(base.with_automation(AutomationPolicy { guest_sha256: [0;32], ..policy() }).is_err());
         let narrowed = StartupAgreement::new([(0,0),(1,1),(2,2)], [0,1], 73, 10, 30,
@@ -947,7 +932,6 @@ mod automation_i3 {
                 NonZeroU32::new(5).unwrap(), LiveCommandMode::Lan, None).unwrap()
         ).collect::<Vec<_>>();
         assert!(matches!(clients[0].claim_automation_authority(GUEST), Err(AutomationError::Unreleased)));
-        assert!(clients[0].automation_ledger_mut().is_none());
         assert_eq!(clients[1].install_local_automation_guest(GUEST.to_vec()),Err(AutomationError::Authority));
         assert_eq!(clients[0].install_local_automation_guest(b"wrong guest".to_vec()),Err(AutomationError::GuestMismatch));
         clients[0].install_local_automation_guest(GUEST.to_vec()).unwrap();
@@ -971,14 +955,11 @@ mod automation_i3 {
         }
         assert_eq!(passes, [NetworkQueuePass::SkipDispatch;2]);
         assert!(clients.iter().all(|client| !client.startup_pending()));
-        assert!(clients[0].automation_ledger_mut().is_some());
-        assert!(clients[1].automation_ledger_mut().is_some());
         assert!(matches!(clients[1].claim_automation_authority(GUEST), Err(AutomationError::Authority)));
         assert!(matches!(clients[0].claim_automation_authority(b"wrong guest"), Err(AutomationError::GuestMismatch)));
         let lease = clients[0].claim_automation_authority(GUEST).unwrap();
         assert!(lease.valid());
         assert_eq!(lease.sender(), 0);
-        assert_eq!(lease.identity(), agreed.automation_identity());
         assert!(matches!(clients[0].claim_automation_authority(GUEST), Err(AutomationError::Revoked)));
         assert!(clients[0].remove_peer(1));
         assert!(!lease.valid());
@@ -995,212 +976,10 @@ mod automation_i3 {
             NonZeroU32::new(5).unwrap(), LiveCommandMode::Wol, None).is_err());
         let lease = {
             let mut owner = crate::net::live_commands::automation::LeaseOwner::default();
-            let lease = owner.issue([42;32], policy(), 0, GUEST).unwrap();
+            let lease = owner.issue(policy(), 0, GUEST).unwrap();
             assert!(lease.valid());
             lease
         };
         assert!(!lease.valid());
-    }
-
-    #[test]
-    fn automation_i3_provenance_codec_and_source_epoch_checks() {
-        let mut ledger = CommittedLedger::new([42;32], policy());
-        let p = item(1,10,0);
-        let encoded = p.encode();
-        assert_eq!(Provenance::decode(&encoded).unwrap(), p);
-        assert!(Provenance::decode(&encoded[..encoded.len()-1]).is_err());
-        assert_eq!(ledger.register(1,10,0,&p.record,p.clone()), Err(AutomationError::Authority));
-        let mut forged = p.clone();
-        forged.identity[0] ^= 1;
-        assert_eq!(ledger.register(0,10,0,&p.record,forged), Err(AutomationError::WrongMatch));
-        let mut stale = p.clone();
-        stale.ticket.epoch = 0;
-        assert_eq!(ledger.register(0,10,0,&p.record,stale), Err(AutomationError::StaleEpoch));
-        let mut gap = p.clone();
-        gap.ticket.sequence = 2;
-        assert_eq!(ledger.register(0,10,0,&p.record,gap), Err(AutomationError::Sequence));
-        assert_eq!(ledger.register(0,10,0,&record(10,18),p.clone()), Err(AutomationError::InvalidRecord));
-        ledger.register(0,10,0,&p.record,p.clone()).unwrap();
-        assert_eq!(ledger.register(0,10,0,&p.record,p.clone()), Err(AutomationError::Sequence));
-        let next = item(2,10,0);
-        assert_eq!(ledger.register(0,10,0,&next.record,next.clone()), Err(AutomationError::CommitOrder));
-        assert_eq!(ledger.pending(),1);
-    }
-
-    #[test]
-    fn automation_i3_receipts_distinguish_identical_records_by_commit_index() {
-        let mut a = CommittedLedger::new([42;32], policy());
-        let mut b = CommittedLedger::new([42;32], policy());
-        let first = item(1,10,0);
-        let second = item(2,10,1);
-        let third = item(3,10,2);
-        assert_eq!(first.record.as_bytes(), second.record.as_bytes());
-        for ledger in [&mut a,&mut b] {
-            for p in [&first,&second,&third] {
-                ledger.register(0,10,p.index,&p.record,(*p).clone()).unwrap();
-            }
-            assert_eq!(ledger.acknowledge(first.ticket), Err(AutomationError::NotExecuted));
-            assert_eq!(ledger.executed(first.ticket,10,1,&first.record,true), Err(AutomationError::InvalidRecord));
-            ledger.executed(first.ticket,10,0,&first.record,true).unwrap();
-            ledger.executed(second.ticket,10,1,&second.record,false).unwrap();
-            assert_eq!(ledger.executed(first.ticket,10,0,&first.record,true), Err(AutomationError::DuplicateReceipt));
-            ledger.finish_frame(10);
-        }
-        for (p, expected) in [(&first,Execution::Applied),(&second,Execution::Refused),(&third,Execution::Indeterminate)] {
-            assert_eq!(a.receipt(p.ticket),Some(Receipt::Executed(expected)));
-            assert_eq!(a.receipt(p.ticket),b.receipt(p.ticket));
-            assert_eq!(a.acknowledge(p.ticket),Ok(expected));
-            assert_eq!(b.acknowledge(p.ticket),Ok(expected));
-        }
-        eprintln!("automation_i3 ledger: identical bytes at separate committed indices -> Applied/Refused/Indeterminate");
-    }
-
-    #[test]
-    fn automation_i3_ledger_capacity_and_ordered_revocation() {
-        let mut ledger = CommittedLedger::new([42;32], policy());
-        for i in 0..64 {
-            let p = item(i+1,10,i as u32);
-            ledger.register(0,10,p.index,&p.record,p.clone()).unwrap();
-        }
-        let p = item(65,11,0);
-        assert_eq!(ledger.register(0,11,0,&p.record,p.clone()), Err(AutomationError::Capacity));
-        ledger.finish_frame(10);
-        assert_eq!(ledger.acknowledge(Ticket { epoch:1,sequence:1 }),Ok(Execution::Indeterminate));
-        ledger.register(0,11,0,&p.record,p.clone()).unwrap();
-        ledger.revoke();
-        let next = item(66,12,0);
-        assert_eq!(ledger.register(0,12,0,&next.record,next.clone()), Err(AutomationError::Revoked));
-        // The already committed native event may still settle exactly once.
-        ledger.executed(p.ticket,11,0,&p.record,true).unwrap();
-        assert_eq!(ledger.acknowledge(p.ticket),Ok(Execution::Applied));
-    }
-}
-
-
-mod tagged_lan {
-    use super::*;
-    use crate::net::event_packet::{EventPacketCodec,EventPacketHeader,NATIVE_EVENT_PACKET_CAPACITY};
-    use crate::net::live_commands::automation::{AutomationPolicy,AutomationError,LeaseOwner,Execution};
-    use crate::net::live_commands::automation_transport::TaggedStream;
-    use crate::sim::command::{MegaMissionRecord,MegaMissionOrder,MegaMissionTarget,MEGAMISSION_OPCODE};
-
-    const ID:[u8;32]=[77;32];
-    const GUEST:&[u8]=b"test guest";
-    fn policy()->AutomationPolicy {
-        AutomationPolicy {room_nonce:[1;16],room_revision:2,authority_row:0,sender:0,
-            guest_sha256:crate::util::sha256::sha256_bytes(GUEST)}
-    }
-    fn movement(frame:i32)->CommandRecord {
-        let mut record=CommandRecord::encode(MEGAMISSION_OPCODE,0,frame,&[]).unwrap();
-        MegaMissionRecord {house_id:0,frame,source_id:17,order:MegaMissionOrder::Move {target_x:12,target_y:10},
-            auxiliary:MegaMissionTarget::Null}.write_into(&mut record).unwrap();
-        record
-    }
-    fn packet(record:&CommandRecord,frame:i32)->crate::net::event_packet::EncodedEventPacket {
-        EventPacketCodec::default().encode_packet(&[record],EventPacketHeader::Vera {
-            frame_info:FrameInfo {house_id:0,event_frame:frame,checksum:7,timing_word:1,delay:10},
-            command_frontier:1,
-        },frame-10,NATIVE_EVENT_PACKET_CAPACITY).unwrap()
-    }
-
-    #[test]
-    fn tagged_lan_envelope_authenticates_source_ordinal_and_retimed_bytes() {
-        let mut owner=LeaseOwner::default();
-        let lease=owner.issue(ID,policy(),0,GUEST).unwrap();
-        let mut sender=TaggedStream::new(ID,policy(),0);
-        let mut peer=TaggedStream::new(ID,policy(),1);
-        let original=movement(5);
-        let ticket=sender.arm(&lease,&original).unwrap();
-        sender.validate_head(Some(&original)).unwrap();
-        let encoded=packet(&original,20);
-        let (wire,p)=sender.prepare(3,&encoded.bytes,&encoded.mirrors[0]).unwrap();
-        assert_eq!(p.ticket,ticket);
-        assert_eq!(p.frame,20);
-        assert_eq!(p.index,3);
-        assert_eq!(p.record.frame_stamp(),20);
-        // No sequence advance when the reliable owner hasn't accepted.
-        let (retry,again)=sender.prepare(3,&encoded.bytes,&encoded.mirrors[0]).unwrap();
-        assert_eq!(retry,wire);assert_eq!(again,p);
-        assert!(peer.decode(1,3,&wire).is_err());
-        assert!(peer.decode(0,2,&wire).is_err());
-        assert!(peer.decode(0,3,&wire[..wire.len()-1]).is_err());
-        let mut corrupt=wire.clone();
-        corrupt[4+4]^=1;
-        assert!(peer.decode(0,3,&corrupt).is_err());
-        let (body,received)=peer.decode(0,3,&wire).unwrap();
-        assert_eq!(body,encoded.bytes.as_slice());
-        assert_eq!(received,p);
-        sender.commit(p.clone()).unwrap();peer.commit(received).unwrap();
-        assert!(peer.decode(0,3,&wire).is_err());
-        assert!(sender.finish(19).unwrap().is_none());
-        assert!(peer.finish(19).unwrap().is_none());
-        // Unit test of exact receiver evidence contract, not a native run.
-        for stream in [&mut sender,&mut peer] { stream.observe(20,&p.record,true); }
-        let local=sender.finish(20).unwrap().unwrap();
-        assert_eq!(peer.finish(20).unwrap(),Some(local));
-        assert_eq!(local.result,Execution::Applied);
-        assert_eq!(sender.take_receipt(),Some(local));assert!(peer.take_receipt().is_none());
-    }
-
-    #[test]
-    fn tagged_lan_armed_head_still_goes_out_tagged_after_its_lease_retires() {
-        let mut owner=LeaseOwner::default();
-        let lease=owner.issue(ID,policy(),0,GUEST).unwrap();
-        let mut stream=TaggedStream::new(ID,policy(),0);
-        let record=movement(1);
-        let ticket=stream.arm(&lease,&record).unwrap();
-        assert!(stream.validate_head(None).is_err());
-        assert!(stream.validate_head(Some(&movement(2))).is_err());
-        stream.cancel_unqueued(ticket).unwrap();
-        assert!(!stream.armed());
-        assert_eq!(stream.arm(&lease,&record).unwrap(),ticket);
-        assert_eq!(stream.revoke_wire(&lease),Err(AutomationError::Capacity));
-        assert!(lease.valid(),"a deferred revoke must retain armed authority until send");
-        owner.revoke();
-        // Another player left. The event queued before that is sent with its
-        // tag, never as an ordinary one, and settles on every machine.
-        assert!(!lease.valid());
-        stream.validate_head(Some(&record)).unwrap();
-        assert!(stream.armed());
-        let mut peer=TaggedStream::new(ID,policy(),1);
-        let encoded=packet(&record,20);
-        let (wire,p)=stream.prepare(0,&encoded.bytes,&encoded.mirrors[0]).unwrap();
-        let (_,remote)=peer.decode(0,0,&wire).unwrap();
-        stream.commit(p.clone()).unwrap();peer.commit(remote).unwrap();
-        for side in [&mut stream,&mut peer] { side.observe(20,&p.record,true); }
-        let local=stream.finish(20).unwrap().unwrap();
-        assert_eq!(local.result,Execution::Applied);
-        assert_eq!(peer.finish(20).unwrap(),Some(local));
-        assert_eq!(stream.take_receipt(),Some(local));
-        assert_eq!(stream.arm(&lease,&record),Err(AutomationError::Revoked));
-    }
-
-    #[test]
-    fn tagged_lan_collision_and_revoke_preserve_already_committed_receipt() {
-        let mut owner=LeaseOwner::default();
-        let lease=owner.issue(ID,policy(),0,GUEST).unwrap();
-        let mut sender=TaggedStream::new(ID,policy(),0);
-        let mut peer=TaggedStream::new(ID,policy(),1);
-        let record=movement(5);
-        sender.arm(&lease,&record).unwrap();
-        let encoded=packet(&record,20);
-        let (wire,p)=sender.prepare(0,&encoded.bytes,&encoded.mirrors[0]).unwrap();
-        let (_,remote)=peer.decode(0,0,&wire).unwrap();
-        sender.commit(p.clone()).unwrap();peer.commit(remote).unwrap();
-        let revoke=sender.revoke_wire(&lease).unwrap();
-        assert!(peer.receive_revoke(1,&revoke).is_err());
-        sender.receive_revoke(0,&revoke).unwrap();peer.receive_revoke(0,&revoke).unwrap();
-        assert!(peer.revoked());
-        assert_eq!(peer.decode(0,0,&wire),Err(AutomationError::Revoked));
-        // Existing commands still settle, but an identical manual event
-        // must not turn a missing proxy callback into a false success.
-        for stream in [&mut sender,&mut peer] {
-            stream.ordinary(&p.record);
-            stream.observe(20,&p.record,true);
-        }
-        let local=sender.finish(20).unwrap().unwrap();
-        assert_eq!(local.result,Execution::Indeterminate);
-        assert_eq!(peer.finish(20).unwrap(),Some(local));
-        assert_eq!(sender.arm(&lease,&record),Err(AutomationError::Revoked));
     }
 }

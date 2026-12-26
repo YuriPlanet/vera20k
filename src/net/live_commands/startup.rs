@@ -8,7 +8,7 @@
 
 use crate::net::reliable::Delivery;
 use std::num::NonZeroU32;
-use super::automation::{AutomationPolicy, CommittedLedger};
+use super::automation::AutomationPolicy;
 
 const MAGIC: &[u8; 4] = b"VSA1";
 const HELLO: u8 = 1;
@@ -138,10 +138,6 @@ impl StartupAgreement {
     }
 
     pub fn automation(&self) -> Option<AutomationPolicy> { self.automation }
-
-    pub(super) fn automation_identity(&self) -> [u8; 32] {
-        crate::util::sha256::sha256_bytes(&self.identity())
-    }
 
     pub(super) fn original_houses(&self) -> usize {
         self.houses.len()
@@ -297,12 +293,6 @@ impl StartupHandshake {
     }
 
     pub(super) fn automation(&self) -> Option<AutomationPolicy> { self.agreement.automation() }
-    pub(super) fn automation_identity(&self) -> [u8; 32] { self.agreement.automation_identity() }
-    pub(super) fn automation_ledger(&self) -> Option<CommittedLedger> {
-        if !self.released() { return None; }
-        self.automation().map(|policy| CommittedLedger::new(self.automation_identity(), policy))
-    }
-
     pub(super) fn pending(&self) -> bool {
         self.phase == Phase::Pending
     }

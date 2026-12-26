@@ -217,10 +217,6 @@ pub enum NetworkCommandError {
 /// A frame borrows that owner at the native post-Logic queue boundary; no
 /// history or transport state is copied into Simulation.
 pub trait NetworkCommandBoundary {
-    /// Actual receiver evidence for the transport owner. This does not
-    /// replace diagnostics or allow a transport to mutate the world.
-    fn observe_native_command(&mut self, _frame:u32, _record:&CommandRecord, _applied:bool) {}
-
     /// `None` keeps diagnostic/replay's already-admitted event route. A live
     /// transport must return its Queue_AI decision and own all local transfer.
     fn exchange_commands(
@@ -616,9 +612,6 @@ impl<'a> FrameEffects<'a> {
         command: &CommandRecord,
         applied: bool,
     ) {
-        if let Some(network) = self.network() {
-            network.observe_native_command(sim.session().binary_frame(), command, applied);
-        }
         if let Some(observer) = self.command_applied.as_deref_mut() {
             observer(sim, command, applied);
         } else if let Some(client) = self.client.as_deref_mut() {

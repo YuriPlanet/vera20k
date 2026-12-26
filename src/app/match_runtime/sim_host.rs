@@ -88,14 +88,6 @@ pub trait CopilotDriver: Send {
         _live:&mut crate::net::live_commands::LiveCommandSession)->Result<String,String> {
         Err("Network Copilot unavailable".into())
     }
-    /// True means retirement completed; false means keep polling transport,
-    /// but do not admit further proposals. Never join the Guest thread.
-    fn request_network_stop(&mut self, _live:&mut crate::net::live_commands::LiveCommandSession)->Result<bool,String> {
-        self.stop(); Ok(true)
-    }
-    fn before_network_frame(&mut self, _sim:&mut crate::sim::world::Simulation,
-        _rules:&crate::rules::ruleset::RuleSet, _selected:std::collections::BTreeSet<u64>,
-        _manual_busy:bool, _live:&mut crate::net::live_commands::LiveCommandSession) {}
     fn before_frame(&mut self, sim: &mut crate::sim::world::Simulation,
         rules: &crate::rules::ruleset::RuleSet, selected: std::collections::BTreeSet<u64>, manual_busy: bool);
     fn observe_native(&mut self, sim: &crate::sim::world::Simulation,
@@ -107,14 +99,12 @@ pub trait CopilotDriver: Send {
 pub struct LocalCopilot {
     driver: Option<Box<dyn CopilotDriver>>,
     manual_pending: bool,
-    network_retiring: bool,
 }
 impl LocalCopilot {
     pub fn active(&self) -> bool { self.driver.as_ref().is_some_and(|d| d.active()) }
     pub fn stop(&mut self) {
         if let Some(driver) = self.driver.as_mut() { driver.stop(); }
         self.manual_pending = false;
-        self.network_retiring = false;
     }
     fn mark_manual(&mut self) { if self.active() { self.manual_pending = true; } }
     pub fn before_frame(&mut self, sim: &mut crate::sim::world::Simulation,
@@ -123,27 +113,6 @@ impl LocalCopilot {
         // `||` can short circuit; do not carry a consumed barrier to the next frame.
         self.manual_pending = false;
         if let Some(driver) = self.driver.as_mut() { driver.before_frame(sim, rules, selected, manual_busy); }
-    }
-    pub fn request_network_stop(&mut self, live:&mut crate::net::live_commands::LiveCommandSession)->Result<bool,String> {
-        self.network_retiring=true;
-        let result = match self.driver.as_mut() {
-            Some(driver)=>driver.request_network_stop(live),
-            None=>Ok(true),
-        };
-        if !matches!(result,Ok(false)) { self.stop(); }
-        result
-    }
-    pub fn before_network_frame(&mut self,sim:&mut crate::sim::world::Simulation,
-        rules:&crate::rules::ruleset::RuleSet,selected:std::collections::BTreeSet<u64>,
-        manual_busy:bool,live:&mut crate::net::live_commands::LiveCommandSession) {
-        let busy=std::mem::take(&mut self.manual_pending) || manual_busy;
-        if self.network_retiring {
-            if let Err(error)=self.request_network_stop(live) {
-                log::warn!(target:"copilot","LAN retirement: {error}");
-            }
-        } else if let Some(driver)=self.driver.as_mut() {
-            driver.before_network_frame(sim,rules,selected,busy,live);
-        }
     }
     pub fn observe_native(&mut self, sim: &crate::sim::world::Simulation, record: &crate::sim::command::CommandRecord, applied: bool) {
         if let Some(driver) = self.driver.as_mut() { driver.observe_native(sim, record, applied); }
@@ -751,7 +720,7 @@ impl SimHost {
 
     pub fn copilot_active(&self) -> bool { self.copilot.active() }
     pub fn edit_copilot(&mut self,edit:CopilotEdit)->Result<String,String> {
-        if self.copilot.network_retiring || !self.copilot.active() {return Err("Enable Copilot first".into());}
+        if !self.copilot.active() {return Err("Enable Copilot first".into());}
         self.reclaim(true);
         let rt=self.runtime.as_ref().ok_or("No live match")?;
         self.copilot.driver.as_mut().ok_or("No Copilot driver")?
@@ -772,31 +741,25 @@ impl SimHost {
 
     /// Only the higher app layer supplies the Wasm implementation. The
     /// match layer stays free of the extension runtime dependency.
-    pub fn toggle_copilot(&mut self, make: impl FnOnce() -> Box<dyn CopilotDriver>) -> Result<String, String> {
+    /// In a network match `live` is its session: only a room whose players all
+    /// accepted the module can start one.
+    pub fn toggle_copilot(&mut self, live: Option<&mut crate::net::live_commands::LiveCommandSession>,
+        make: impl FnOnce() -> Box<dyn CopilotDriver>) -> Result<String, String> {
         if self.copilot.active() {
             self.copilot.stop();
             return Ok("Copilot OFF — manual control".into());
         }
-        self.reclaim(true);
-        let runtime = self.runtime.as_ref().ok_or("No live match")?;
-        self.copilot.driver.get_or_insert_with(make).start(&runtime.simulation)
-    }
-
-    /// Production frame owner uses the exact certified live network session.
-    /// An unapproved session cannot grant a Worker.
-    pub fn toggle_network_copilot(&mut self, live:&mut crate::net::live_commands::LiveCommandSession,
-        make:impl FnOnce()->Box<dyn CopilotDriver>)->Result<String,String> {
-        if self.copilot.active() || self.copilot.network_retiring {
-            return self.copilot.request_network_stop(live).map(|done|
-                if done {"Copilot OFF — LAN authority retired".into()}
-                else {"Copilot stopping — waiting for reliable retirement".into()});
-        }
-        if live.automation_policy().is_none() || live.startup_pending() || live.restoring_match() {
+        if live.as_ref().is_some_and(|live| live.automation_policy().is_none()
+            || live.startup_pending() || live.restoring_match()) {
             return Err("No released LAN automation agreement".into());
         }
         self.reclaim(true);
-        let runtime=self.runtime.as_ref().ok_or("No live match")?;
-        self.copilot.driver.get_or_insert_with(make).start_network(&runtime.simulation,live)
+        let runtime = self.runtime.as_ref().ok_or("No live match")?;
+        let driver = self.copilot.driver.get_or_insert_with(make);
+        match live {
+            Some(live) => driver.start_network(&runtime.simulation, live),
+            None => driver.start(&runtime.simulation),
+        }
     }
 
     /// [`Self::tick_parts`] for a tick about to be lent ([`Self::lend`]):
@@ -1140,25 +1103,10 @@ mod tests {
     use crate::sim::world::Simulation;
 
     #[test]
-    fn copilot_host_network_retirement_retries_without_new_proposals() {
+    fn copilot_host_needs_the_rooms_agreement_on_a_lan() {
         use crate::net::{live_commands::{StartupAgreement,LiveCommandSession,LiveCommandMode},
             reliable::{LanConnectionConfig,LanConnections,RetryTiming},udp::{LanUdpTransport,UdpBindConfig}};
-        use std::{net::{Ipv4Addr,SocketAddrV4},num::NonZeroU32,sync::atomic::{AtomicUsize,Ordering}};
-        struct Probe { active:bool, stops:Arc<AtomicUsize>, attempts:Arc<AtomicUsize> }
-        impl CopilotDriver for Probe {
-            fn active(&self)->bool { self.active }
-            fn start(&mut self,_:&Simulation)->Result<String,String> { Err("offline only".into()) }
-            fn stop(&mut self) { if self.active { self.stops.fetch_add(1,Ordering::SeqCst); } self.active=false; }
-            fn request_network_stop(&mut self,_:&mut LiveCommandSession)->Result<bool,String> {
-                Ok(self.attempts.fetch_add(1,Ordering::SeqCst)>0)
-            }
-            fn before_frame(&mut self,_:&mut Simulation,_:&crate::rules::ruleset::RuleSet,
-                _:std::collections::BTreeSet<u64>,_:bool) { panic!("retirement must not propose"); }
-            fn before_network_frame(&mut self,_:&mut Simulation,_:&crate::rules::ruleset::RuleSet,
-                _:std::collections::BTreeSet<u64>,_:bool,_:&mut LiveCommandSession) { panic!("retirement must not propose"); }
-            fn observe_native(&mut self,_:&Simulation,_:&crate::sim::command::CommandRecord,_:bool) {}
-            fn finish_frame(&mut self,_:bool) {}
-        }
+        use std::{net::{Ipv4Addr,SocketAddrV4},num::NonZeroU32};
         let bind=SocketAddrV4::new(Ipv4Addr::LOCALHOST,0);
         let transport=LanUdpTransport::bind(UdpBindConfig {primary:bind,alternate:bind},
             LanConnections::new(LanConnectionConfig::default(),RetryTiming::LAN_GUEST_COMPLETED_GLOBAL)).unwrap();
@@ -1167,19 +1115,8 @@ mod tests {
         let mut live=LiveCommandSession::new(agreement,transport,0,77,rate,LiveCommandMode::Lan,None).unwrap();
         let mut host=SimHost::without_drivers_for_test();
         host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-        // Default/unapproved rooms do not construct a driver.
-        assert!(host.toggle_network_copilot(&mut live,||panic!("unapproved room cannot construct Worker")).is_err());
-        let stops=Arc::new(AtomicUsize::new(0));
-        let attempts=Arc::new(AtomicUsize::new(0));
-        host.copilot.driver=Some(Box::new(Probe {active:true,stops:Arc::clone(&stops),attempts:Arc::clone(&attempts)}));
-        assert!(!host.copilot.request_network_stop(&mut live).unwrap());
-        assert!(host.copilot_active());
-        assert_eq!(stops.load(Ordering::SeqCst),0);
-        let (runtime,_,driver)=host.frame_parts_with_copilot(false).unwrap();
-        driver.before_network_frame(&mut runtime.simulation,&runtime.resources.rules,Default::default(),false,&mut live);
-        assert!(!driver.active());
-        assert_eq!(attempts.load(Ordering::SeqCst),2);
-        assert_eq!(stops.load(Ordering::SeqCst),1);
+        assert!(host.toggle_copilot(Some(&mut live),||panic!("unapproved room cannot construct Worker")).is_err());
+        assert!(!host.copilot_active());
     }
 
     #[test]
@@ -1205,7 +1142,7 @@ mod tests {
         host.install(Some(SimRuntime::from_simulation(Simulation::new())));
         let manual = Arc::new(AtomicBool::new(false));
         let stops = Arc::new(AtomicUsize::new(0));
-        host.toggle_copilot(|| Box::new(Probe { active: false, manual: Arc::clone(&manual), stops: Arc::clone(&stops) })).unwrap();
+        host.toggle_copilot(None, || Box::new(Probe { active: false, manual: Arc::clone(&manual), stops: Arc::clone(&stops) })).unwrap();
         assert!(host.copilot_active());
         assert_eq!(host.edit_copilot(CopilotEdit::SetCell(12,10)).unwrap(),"beacon forwarded");
         assert!(host.write_sim(SimWrite::Command).is_some());

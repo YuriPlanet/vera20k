@@ -2606,7 +2606,7 @@ fn advance_one_simulation_frame(
         }
     }
     let copilot_active = state.match_state.sim_runtime.copilot_active();
-    let observing_commands = state.match_state.match_diagnostics.observes_commands() || copilot_active || certified_lan;
+    let observing_commands = state.match_state.match_diagnostics.observes_commands() || copilot_active;
     // docs/en/sim-thread.md: a network frame lent to the simulation thread runs
     // there up to Queue_AI. Restoring players and catching-up watchers replay
     // many frames per pass inline without lending or copying the world.
@@ -2625,7 +2625,7 @@ fn advance_one_simulation_frame(
             .is_some_and(|live| !live.restoring_match());
     // docs/en/sim-thread.md: a frame that can run without the lent client
     // owners takes what it reads from them now and records its writes.
-    let deferred = (!copilot_active && !certified_lan && (queue_handoff
+    let deferred = (!copilot_active && (queue_handoff
         || super::deferred_effects::DeferredClientEffects::applies(
             &state.match_state.sim_runtime,
             state.match_state.live_network.is_some(),
@@ -2708,20 +2708,17 @@ fn advance_one_simulation_frame(
     // Delay-zero AnimClass construction can emit StartSound during the
     // final map-load sweep. Keep it until this first tactical drain;
     // `drain(..)` below still consumes every event exactly once.
-    // A lent frame takes its due commands on the simulation thread, after
-    // its frame is published: taken here, the published world would have a
-    // selection or control group neither queued nor applied.
+    // The local Copilot's orders follow the player's own input of this frame.
     if copilot.active() && !threaded && !replaying && !resuming && tick_lane == TickLane::Ordinary {
         let selected = crate::app::input::dispatch::selected_stable_ids_in_order(
             Some(sim), Some(&rt.resources.rules), state.match_state.input.selection_order(),
             state.match_state.input.selection_order_pending()).into_iter().collect();
         let manual_busy=other_local_pause || state.match_state.input.planning().active();
-        if let Some(live)=state.match_state.live_network.as_mut() {
-            copilot.before_network_frame(sim,&rt.resources.rules,selected,manual_busy,live);
-        } else {
-            copilot.before_frame(sim, &rt.resources.rules, selected,manual_busy);
-        }
+        copilot.before_frame(sim, &rt.resources.rules, selected, manual_busy);
     }
+    // A lent frame takes its due commands on the simulation thread, after
+    // its frame is published: taken here, the published world would have a
+    // selection or control group neither queued nor applied.
     let due_commands = if !threaded && !replaying && !resuming && tick_lane == TickLane::Ordinary {
         sim.take_due_commands()
     } else {
@@ -3064,19 +3061,6 @@ fn advance_one_simulation_frame(
         }
     };
     copilot.finish_frame(output.tick.frame_committed);
-    if output.tick.frame_committed && certified_lan {
-        if let Some(live)=state.match_state.live_network.as_mut() {
-            match live.finish_automation_frame(native_frame) {
-                Ok(Some(receipt))=>log::debug!(target:"copilot","client LAN committed receipt: {receipt:?}"),
-                Ok(None)=>{},
-                Err(error)=>{
-                    log::error!(target:"copilot","LAN receipt settlement failed: {error:?}");
-                    live.retire_automation_authority();
-                    copilot.stop();
-                }
-            }
-        }
-    }
     // The thread's part of a handed-off frame counted its cost; the exchange
     // adds no second sample.
     let tick_cost = (resume != FrameResume::QueueHandoff).then(|| advance_started.elapsed());

@@ -1290,10 +1290,9 @@ pub(crate) fn dispatch_retail_hotkey(
             let result = if !active && (match_state.match_diagnostics.is_replay_playback()
                 || match_state.is_watching() || match_state.is_input_locked()) {
                 Err("Copilot is unavailable in this match state".to_owned())
-            } else if let Some(live)=match_state.live_network.as_mut() {
-                match_state.sim_runtime.toggle_network_copilot(live,|| Box::new(WasmCopilot::default()))
             } else {
-                match_state.sim_runtime.toggle_copilot(|| Box::new(WasmCopilot::default()))
+                match_state.sim_runtime.toggle_copilot(match_state.live_network.as_mut(),
+                    || Box::new(WasmCopilot::default()))
             };
             let message = result.unwrap_or_else(|error| format!("Copilot OFF: {error}"));
             log::info!(target: "copilot", "{message}");
@@ -2097,19 +2096,6 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
         }
         #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         { let _=(sim,live); Err("Copilot requires a desktop runtime".into()) }
-    }
-    fn request_network_stop(&mut self,live:&mut crate::net::live_commands::LiveCommandSession)->Result<bool,String> {
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        { self.0.request_network_stop(live) }
-        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-        { let _=live; self.0.stop(); Ok(true) }
-    }
-    fn before_network_frame(&mut self,sim:&mut crate::sim::world::Simulation,rules:&crate::rules::ruleset::RuleSet,
-        selected:std::collections::BTreeSet<u64>,manual_busy:bool,live:&mut crate::net::live_commands::LiveCommandSession) {
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        self.0.before_network_frame(sim,rules,selected,manual_busy,live);
-        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-        let _=(sim,rules,selected,manual_busy,live);
     }
     fn stop(&mut self) { self.0.stop(); }
     fn before_frame(&mut self, sim: &mut crate::sim::world::Simulation, rules: &crate::rules::ruleset::RuleSet,

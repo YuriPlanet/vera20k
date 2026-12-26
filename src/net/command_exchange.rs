@@ -11,7 +11,6 @@ use super::event_packet::{
     encode_live_frame_sync, live_command_frontier,
 };
 use super::lockstep::NetworkSendPolicy;
-use super::live_commands::{automation::AutomationError, automation_transport::{self, TaggedStream}};
 
 #[cfg(all(test, tests_net))]
 #[path = "command_exchange_tests.rs"]
@@ -112,8 +111,6 @@ pub enum CommandExchangeError {
     UnsupportedLocalEvent(EncodeBlock),
     #[error("a retained network send cannot change frames")]
     UnfinishedSend,
-    #[error("automation transport rejected: {0:?}")]
-    Automation(AutomationError),
     #[error("the multiplayer command counter overflowed")]
     CounterOverflow,
 }
@@ -137,7 +134,6 @@ pub struct CommandExchange {
     peers: Vec<CommandPeerProgress>,
     sent_commands: u64,
     sending: Option<SendingFrame>,
-    automation: Option<TaggedStream>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -171,9 +167,6 @@ impl CommandExchange {
         Ok(exchange)
     }
 
-    pub(crate) fn install_automation(&mut self, stream: TaggedStream) { self.automation = Some(stream); }
-    pub(crate) fn automation_mut(&mut self) -> Option<&mut TaggedStream> { self.automation.as_mut() }
-
     pub fn peers(&self) -> &[CommandPeerProgress] {
         &self.peers
     }
@@ -203,7 +196,6 @@ impl CommandExchange {
         }
         self.sent_commands = 0;
         self.sending = None;
-        self.automation = None;
     }
 
     pub fn remove_peer(&mut self, house_id: i8) -> bool {
@@ -308,16 +300,6 @@ impl CommandExchange {
             }
             let records = queues.local_records()?;
             let records = &records[..records.len().min(sending.remaining)];
-            let tagged = self.automation.as_ref().is_some_and(TaggedStream::armed);
-            let records = if tagged {
-                self.automation.as_ref().expect("armed").validate_head(records.first().copied())
-                    .map_err(CommandExchangeError::Automation)?;
-                &records[..1]
-            } else { records };
-            let mut tag_error = None;
-            let mut accepted_tag = None;
-            let ordinal = self.sent_commands;
-            let automation = &self.automation;
             let Some(encoded) = self.codec.encode_packet_if_accepted(
                 records,
                 EventPacketHeader::Vera {
@@ -326,29 +308,13 @@ impl CommandExchange {
                 },
                 frame as i32,
                 NATIVE_EVENT_PACKET_CAPACITY,
-                |packet| {
-                    if !tagged { return broadcast_and_service(&packet.bytes, packet.consumed_records()!=0); }
-                    let Some(mirror)=packet.mirrors.first().filter(|_| packet.mirrors.len()==1) else {
-                        tag_error=Some(AutomationError::InvalidRecord); return false;
-                    };
-                    match automation.as_ref().expect("tagged").prepare(ordinal,&packet.bytes,mirror) {
-                        Ok((wire,p)) => {
-                            if broadcast_and_service(&wire,true) { accepted_tag=Some(p); true } else { false }
-                        }
-                        Err(error)=>{ tag_error=Some(error); false }
-                    }
-                },
+                |packet| broadcast_and_service(&packet.bytes, packet.consumed_records() != 0),
             )?
             else {
-                if let Some(error)=tag_error { return Err(CommandExchangeError::Automation(error)); }
                 return Ok(SendPoll::Backpressure);
             };
             let count = encoded.consumed_records();
             queues.commit_local_mirrors(&encoded.mirrors)?;
-            if let Some(stream)=self.automation.as_mut() {
-                if let Some(p)=accepted_tag { stream.commit(p).map_err(CommandExchangeError::Automation)?; }
-                else { for record in &encoded.mirrors { stream.ordinary(record); } }
-            }
             self.sent_commands = self
                 .sent_commands
                 .checked_add(count as u64)
@@ -390,15 +356,6 @@ impl CommandExchange {
             .iter_mut()
             .find(|peer| peer.house_id == source_house)
             .ok_or(CommandExchangeError::UnknownPeer(source_house))?;
-        if automation_transport::is_revoke(packet) {
-            return self.automation.as_mut().ok_or(CommandExchangeError::Automation(AutomationError::Disabled))?
-                .receive_revoke(source_house,packet).map_err(CommandExchangeError::Automation);
-        }
-        let (packet,tag) = if automation_transport::is_tag(packet) {
-            let (native,p)=self.automation.as_ref().ok_or(CommandExchangeError::Automation(AutomationError::Disabled))?
-                .decode(source_house,peer.received_commands,packet).map_err(CommandExchangeError::Automation)?;
-            (native,Some(p))
-        } else { (packet,None) };
         let info = decode_frame_info(packet)
             .or_else(|| decode_frame_sync(packet))
             .ok_or(CommandExchangeError::InvalidHeader)?;
@@ -431,16 +388,9 @@ impl CommandExchange {
             peer.response_elapsed_buckets = wait_elapsed_buckets;
             return Ok(());
         }
-        let stream = &mut self.automation;
-        let decoded = self.codec.decode_packet(packet, |record| {
-            if tag.is_none() {
-                if let Some(stream)=stream.as_mut() { stream.ordinary(&record); }
-            }
-            queues.admit_received(record)
-        })?;
-        if let Some(p)=tag {
-            self.automation.as_mut().expect("validated tag").commit(p).map_err(CommandExchangeError::Automation)?;
-        }
+        let decoded = self
+            .codec
+            .decode_packet(packet, |record| queues.admit_received(record))?;
         peer.received_commands = peer
             .received_commands
             .checked_add(decoded.command_count(packet) as u64)
