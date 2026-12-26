@@ -80,10 +80,15 @@ pub(super) fn reserve(
     ships: &[&Own],
 ) -> Option<u64> {
     if let Some(&ship) = ships.iter().find(|s| aboard(sim, profiles, s)) {
-        let reach = reach_of(sim, profiles, ship)?;
-        let goal = site(sim, rules, view, memory, state)
+        let Some(reach) = reach_of(sim, profiles, ship) else {
+            return Some(ship.id);
+        };
+        let Some(goal) = site(sim, rules, view, memory, state)
             .filter(|&cell| reaches(sim, reach, cell, 0))
-            .or_else(|| reach_cell(sim, reach, view.base_center, 8))?;
+            .or_else(|| reach_cell(sim, reach, view.base_center, 8))
+        else {
+            return Some(ship.id);
+        };
         let land = reach_at(sim, MovementZone::Normal, ship.cell);
         if land.is_some()
             && land == zone(sim, MovementZone::Normal, goal)
@@ -103,27 +108,56 @@ pub(super) fn reserve(
     {
         return None;
     }
+    // Reserve as soon as the factory accepts the MCV. Otherwise the
+    // combat ferry planner can take its ride during production.
     let mcv = view
         .own
         .iter()
-        .find(|o| o.kind == Kind::Mcv && !o.in_team && !o.docked)?;
+        .find(|o| o.kind == Kind::Mcv && !o.in_team && !o.docked);
+    let pending = || {
+        sim.production()
+            .factories()
+            .holders_insertion_ordered()
+            .filter(|(_, f)| f.owner() == view.owner)
+            .flat_map(|(_, f)| {
+                f.object()
+                    .map(|o| o.type_id)
+                    .into_iter()
+                    .chain(f.queue().iter().map(|q| q.type_id))
+            })
+            .find(|&id| profiles.get(id).is_some_and(|p| p.kind == Kind::Mcv))
+    };
+    let kind = mcv.map(|unit| unit.type_id).or_else(pending)?;
     let home = zone(sim, MovementZone::Normal, view.base_center)?;
-    if !reaches(sim, home, mcv.cell, 0) {
+    let pickup = mcv.map_or(view.base_center, |unit| unit.cell);
+    if mcv.is_some() && !reaches(sim, home, pickup, 0) {
         return None;
     }
     let goal = site(sim, rules, view, memory, state)?;
-    let size = profiles.get(mcv.type_id)?.size;
-    let ship = ships
+    let size = profiles.get(kind)?.size;
+    let available = ships
         .iter()
         .copied()
         .filter(|s| {
-            s.passengers == 0
-                && !state.trips.iter().any(|trip| trip.transport == s.id)
-                && profiles.get(s.type_id).is_some_and(|p| carries(p, size))
+            profiles.get(s.type_id).is_some_and(|p| carries(p, size))
                 && reach_of(sim, profiles, s)
-                    .is_some_and(|r| reaches(sim, r, mcv.cell, 1) && reaches(sim, r, goal, 0))
+                    .is_some_and(|r| reaches(sim, r, pickup, 4) && reaches(sim, r, goal, 0))
         })
-        .min_by_key(|s| (distance_sq(s.cell, mcv.cell), s.id))?;
+        .collect::<Vec<_>>();
+    let ship = available
+        .iter()
+        .copied()
+        .filter(|s| s.passengers == 0 && !state.trips.iter().any(|t| t.transport == s.id))
+        .min_by_key(|s| (distance_sq(s.cell, pickup), s.id));
+    let Some(ship) = ship else {
+        if let Some(unit) = mcv
+            && !available.is_empty()
+        {
+            orders.hold(unit.id);
+        }
+        return None;
+    };
+    let Some(mcv) = mcv else { return Some(ship.id) };
     if reaches(sim, home, ship.cell, 0) && distance_sq(ship.cell, mcv.cell) <= 36 {
         orders.enter(state, &[mcv], ship.id);
     } else {

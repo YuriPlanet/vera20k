@@ -605,6 +605,14 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
         let mcv = sim.spawn_object("SMCV", "Russians", 18, 28, 0, &rules).unwrap();
         let ship = sim.spawn_object("FERRY", "Russians", 20, 28, 0, &rules).unwrap();
         let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        // If another trip took the craft before production began, wait
+        // instead of deploying the MCV at the factory.
+        let mut busy = view.unit(ship).unwrap().clone();
+        busy.passengers = 1;
+        let mut waiting = super::Orders::new(owner, 7170, 7170);
+        assert_eq!(island_ore::reserve(&sim, &rules, &view, &state.memory, &profiles,
+            &mut state.army, &mut waiting, &[&busy]), None);
+        assert!(waiting.held(mcv));
         let mut orders = super::Orders::new(owner, 7200, 7200);
         assert_eq!(island_ore::reserve(&sim, &rules, &view, &state.memory, &profiles,
             &mut state.army, &mut orders, &[view.unit(ship).unwrap()]), Some(ship));
