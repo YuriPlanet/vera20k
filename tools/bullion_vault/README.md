@@ -46,7 +46,9 @@ A $600 Fuel Truck starts empty. Its own engine can always drive to a powered Oil
 
 Every faction can build an Oil Refinery after a War Factory. Each powered refinery stores six loads and makes one every 240 simulation frames. An owned Oil Derrick adds 50% production, up to two. Select the refinery to see its stock. War Factories, Service Depots and captured Oil Derricks can still service ordinary vehicles locally. The Treasury handles bonds and loans.
 
-Map authors can set `Fuel.Initial` to the initial fill percentage. Use `Fuel.Cargo` in vehicle loads, `Fuel.Radius` for base service range or 1 for a truck, `Fuel.Production` in frames per load and `Fuel.Well` on oil producers. The mod declares the fuel variables in `rules/vera.json`. Load the matching engine and mod together.
+Build a **Fuel Storage Bunker** for $600 after your first refinery. Within eight cells of the nearest powered refinery you own, each bunker takes up to six spare loads once the refinery is full. The reserve automatically feeds the pumps as trucks load. Measure the distance between building centres. Select the bunker to check its stock and connection. A disconnected bunker keeps its fuel. Capturing it takes its contents too, while destroying it loses the stored fuel.
+
+Map authors can set `Fuel.Initial` to the initial fill percentage. Use `Fuel.Cargo` in vehicle loads, `Fuel.Radius` for base service range or 1 for a truck, `Fuel.Production` in frames per load and `Fuel.Well` on oil producers. A building with only `Fuel.Cargo` and no production, pump radius or well acts as a reserve. The mod declares the fuel variables in `rules/vera.json`. Load the matching engine and mod together.
 
 ## Rebuild the modules
 
