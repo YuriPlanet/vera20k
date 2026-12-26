@@ -6,8 +6,7 @@
 //! output is. When the commander wants a power plant for its spare power
 //! ([`super::super::power_margin`]), idle infantry at home goes into the
 //! free seats of its reactors first, the cheapest first, and the plant is
-//! wanted only while they do not cover the need. It builds no infantry for
-//! this. Only infantry costing no more than the power it adds would cost as
+//! wanted only while they do not cover the need. Affordable Initiates may cover the remaining seats. Only infantry costing no more than the power it adds would cost as
 //! a new reactor goes in: 100 power of a $600 reactor giving 150 is worth
 //! $400, so an Initiate or a GI does, a Brute or a Yuri does not.
 //!
@@ -261,6 +260,75 @@ pub(crate) fn fill_bio_reactors(
         ));
     }
     if short <= 0 { None } else { power }
+}
+
+/// One paid batch at a time. A working vat can fill a second free seat.
+/// Defer a plant only when that batch covers the remaining margin.
+pub(crate) fn train_for_power(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    state: &ArmyState,
+    need: Need,
+    cost: i32,
+) -> Option<bool> {
+    let mut seats = reactors(sim, rules, view);
+    let mut short = need
+        .drain
+        .saturating_add(need.reserve)
+        .saturating_sub(need.output);
+    for (_, i) in coming(view, state, &seats) {
+        short -= seats[i].per_seat;
+        seats[i].free -= 1;
+    }
+    let vat = view.own.iter().any(|u| {
+        u.kind.building()
+            && sim
+                .interner()
+                .object_type(u.type_id, rules)
+                .is_some_and(|t| t.cloning)
+            && sim
+                .entities()
+                .get(u.id)
+                .is_some_and(|e| e.building_online() && !e.in_construction_bstate())
+    });
+    seats.retain(|s| super::ground_connected(sim, view.base_center, s.cell));
+    batch(&seats, short, cost, vat)
+}
+
+fn batch(seats: &[Reactor], short: i32, cost: i32, vat: bool) -> Option<bool> {
+    if short <= 0 {
+        return None;
+    }
+    let mut power: Vec<_> = seats
+        .iter()
+        .filter(|s| s.worth >= cost && s.free > 0)
+        .flat_map(|s| std::iter::repeat_n(s.per_seat, s.free.min(2) as usize))
+        .collect();
+    power.sort_unstable_by(|a, b| b.cmp(a));
+    if power.is_empty() {
+        return None;
+    }
+    Some(power.into_iter().take(if vat { 2 } else { 1 }).sum::<i32>() >= short)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_clone_counts_only_when_a_second_seat_is_available() {
+    let mut seat = Reactor {
+        id: 1,
+        cell: (5, 5),
+        free: 2,
+        per_seat: 100,
+        worth: 400,
+    };
+    assert_eq!(batch(&[seat], 150, 200, false), Some(false));
+    assert_eq!(batch(&[seat], 150, 200, true), Some(true));
+    seat.free = 1;
+    assert_eq!(batch(&[seat], 150, 200, true), Some(false));
+    assert_eq!(batch(&[seat], 50, 500, true), None);
+    seat.free = 0;
+    assert_eq!(batch(&[seat], 50, 200, true), None);
 }
 
 #[cfg(all(test, tests_sim_commander))]

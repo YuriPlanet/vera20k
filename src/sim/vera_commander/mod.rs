@@ -1702,6 +1702,7 @@ fn think_with_cache(
     );
     // Idle infantry at home goes into its Bio Reactors first; a power plant
     // only for what they do not cover (`FillBioReactors=`).
+    let mut train_initiate = None;
     let power = if controls_forces
         && tuning.fill_bio_reactors
         && !module_claims(
@@ -1724,7 +1725,24 @@ fn think_with_cache(
             &mut log,
         );
         groups.extend(orders.into_groups());
-        power
+        let mut covered=false;
+        if let Some(need)=power && tuning.next_gen && factories.barracks>0
+            && !situation.wants_engineer && !situation.repair_engineer && !situation.wants_spy
+            && situation.detector.is_none() && !matches!(situation.approach,Approach::LastStand|Approach::Defend)
+            && let Some(ty)=rules.object("INIT")
+            && money>=ty.cost && roster.can_build(sim,rules,ty)
+            && let Some(index)=rules.type_array_ids(crate::rules::object_type::ObjectCategory::Infantry)
+                .iter().position(|name|name.eq_ignore_ascii_case("INIT"))
+            && let Some(enough)=army::train_for_power(sim,rules,&view,&state.army,need,ty.cost)
+        {
+            let pending=sim.production().factories().holders_insertion_ordered()
+                .filter(|(_,f)|f.owner()==owner).filter_map(|(_,f)|f.object())
+                .filter_map(|o|sim.interner().object_type(o.type_id,rules))
+                .find(|t|t.category==crate::rules::object_type::ObjectCategory::Infantry);
+            if pending.is_none(){train_initiate=Some(index as i32);}
+            covered=enough && pending.is_none_or(|t| t.id.eq_ignore_ascii_case("INIT"));
+        }
+        if covered {None} else {power}
     } else {
         power
     };
@@ -1830,6 +1848,12 @@ fn think_with_cache(
         &own_army,
         Some(&roster),
     );
+    if let Some(index)=train_initiate {
+        plan.infantry.retain(|&i|i!=index);
+        plan.infantry.insert(0,index);
+        plan.lead[2]=1;
+        plan.near[2]=0;
+    }
     // The factories leave the credits the base's next building needs, unless
     // it is a defense or a wall. Under `SmartMacro=yes`, never freeze combat
     // production for superweapons, and once the core economy is online, only

@@ -759,8 +759,9 @@ reactor's `ExtraPower=` at its health. Only infantry that costs no more than
 that power would cost as a new reactor goes in (an Initiate or a GI, not a
 Brute or a Yuri), and never spies, engineers or C4 carriers. Infantry on its
 way counts toward the spare power and leaves the army for up to 900 frames.
-The plant is still wanted for what they do not cover; it trains no infantry
-for this.
+With a free barracks and no urgent infantry task, it can train an Initiate
+for a cost-effective seat. A working Cloning Vat can supply a second seat.
+It still wants a plant when a single batch cannot cover the shortfall.
 
 ### VERA AI’s last stand
 
