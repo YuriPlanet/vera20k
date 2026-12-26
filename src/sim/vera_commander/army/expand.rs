@@ -845,6 +845,16 @@ pub(crate) fn wants_expansion_mcv(
     };
     let reach = reach_at(sim, MovementZone::Normal, view.base_center);
 
+    // Slave Miners can move, but they do not extend a crowded build area.
+    if tuning.next_gen && slave_miner_economy && money >= 6000 && own_army_value >= 4000
+        && view.own.iter().filter(|u| u.kind.building()).count() >= 10
+        && view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "YAGRND")
+        && deployable_mcv_cell(sim, rules, reach, None, building_ty, view.base_center, 12, 20)
+            .is_some_and(|at| !view.contacts().any(|e| distance_sq(e.cell, at) < 12 * 12))
+    {
+        return true;
+    }
+
     // 1. Coastal MCV: enemy is across water, no Naval Yard yet, standing yard
     //    cannot reach water, and a reachable coastal deploy site exists
     //    (`ShoreCheck=`: and no way by land to the enemy can be opened; with
@@ -978,6 +988,13 @@ pub(super) fn manage_mcv(
         let here_reaches_water = shipyard_footprint(sim, rules, view.owner)
             .is_some_and(|fp| shipyard_water_near(sim, rules, mcv.cell, fp).is_some());
         let mut ore_trip = false;
+        let inland = || {
+            if yards.is_empty() || !tuning.next_gen || sim.interner().resolve(mcv.type_id) != "PCV" {
+                return None;
+            }
+            deployable_mcv_cell(sim, rules, reach, Some(mcv.id), building_ty, view.base_center, 12, 20)
+                .filter(|&site| !view.contacts().any(|e| distance_sq(e.cell, site) < 12 * 12))
+        };
         let (dest, reason) = if needs_coastal_yard {
             if yards.is_empty() && !has_buildings && can_here && here_reaches_water {
                 (Some(mcv.cell), "coastal naval yard")
@@ -1027,11 +1044,15 @@ pub(super) fn manage_mcv(
                         "home base rebuild",
                     )
                 } else {
-                    (None, "")
+                    ore_trip = true;
+                    (inland(), "extend build area")
                 }
             }
         } else if !yards.is_empty() {
-            if let Some(site) = expansion_ore_site(
+            if let Some(site) = inland() {
+                ore_trip = true;
+                (Some(site), "extend build area")
+            } else if let Some(site) = expansion_ore_site(
                 sim,
                 view,
                 memory,

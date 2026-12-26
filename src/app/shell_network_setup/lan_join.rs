@@ -310,3 +310,160 @@ fn queue_confirmed(
     );
     Ok(())
 }
+
+#[cfg(all(test, tests_app_online, not(target_arch = "wasm32")))]
+mod direct_connect_tests {
+    use super::*;
+    use crate::app::match_runtime::session::NetworkReturnContext;
+    use crate::app::shell_lan::resolve_direct_target;
+    use crate::assets::asset_manager::MediaArchiveMode;
+    use crate::net::lan_messages::{
+        LanCompatibility, LanJoinRequest, LanPayload, LanVersionInterval,
+    };
+    use crate::net::udp::UdpBindConfig;
+    use crate::ui::multiplayer_setup::{SetupDialog, SetupFlavor};
+    use std::net::Ipv4Addr;
+
+    fn client() -> LanService {
+        let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        LanService::open_on(
+            UdpBindConfig {
+                primary: local,
+                alternate: local,
+            },
+            &[],
+            "test-build".into(),
+        )
+        .unwrap()
+    }
+
+    #[track_caller]
+    fn deliver(from: &mut LanService, to: &mut LanService, now: u32) -> LanMessage {
+        let source = from.test_transport().primary_addr().unwrap();
+        let sent = from.test_transport().service(now);
+        assert!(sent.sent_datagrams > 0, "join send failed at {now}: {sent:?}");
+        crate::net::udp::test_support::settle_loopback();
+        let received = to.test_transport().service(now);
+        let packet = to
+            .pop_global_received()
+            .unwrap_or_else(|| panic!("join receive failed at {now}: {received:?}"));
+        assert_eq!(packet.source, source);
+        LanMessage::decode(&packet.payload).unwrap()
+    }
+
+    #[test]
+    fn direct_connect_admits_a_guest_over_udp_without_discovery() {
+        let mut host = client();
+        let mut guest = client();
+        let host_addr = host.test_transport().primary_addr().unwrap();
+        let guest_addr = guest.test_transport().primary_addr().unwrap();
+        let endpoint = resolve_direct_target(&format!("localhost:{}", host_addr.port())).unwrap();
+        assert_eq!(endpoint, host_addr);
+        assert_eq!(resolve_direct_target(&host_addr.to_string()), Ok(endpoint));
+        assert!(guest.game_rows().is_empty());
+
+        let fixture = crate::test_fixture::json("tools/map_observation.command-bar.example.json");
+        let mut launch: crate::skirmish_launch::SkirmishLaunchSession =
+            serde_json::from_value(fixture["launch"].clone()).unwrap();
+        launch.opponents.clear();
+        launch.ai_player_count = 0;
+        launch.humans[0].name = "Host".into();
+        let mut room = MatchSession::default();
+        room.enter_network(NetworkReturnContext::LanLobby);
+        room.accept_network_setup(launch, true, None, false)
+            .unwrap();
+        let mut protocol = Some(NetworkSetupProtocol::new(
+            SetupDialog {
+                host: true,
+                flavor: SetupFlavor::Lan,
+                modern: false,
+            },
+            false,
+        ));
+        let runtime = MultiplayerShellRuntime::pending_startup(1);
+        let assets = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        let request = LanJoinRequest {
+            country: -2,
+            color: -2,
+            version: LanVersionInterval::RETAIL,
+            compatibility: LanCompatibility {
+                field_0x43: 1,
+                field_0x47: 2,
+                field_0x4b: 3,
+                field_0x4f: crate::ui::wol_lobby::EX_INFO_VERSION as u32,
+            },
+            observer_request: 0,
+        };
+        guest
+            .queue_join_request("Guest", endpoint, request)
+            .unwrap();
+        assert_eq!(guest.pending_host(), Some(host_addr));
+        // A fresh reliable send is first eligible after one retry interval.
+        let start = guest.test_transport().global().retry_delta() + 1;
+        let join = deliver(&mut guest, &mut host, start);
+        let LanPayload::JoinRequest(fields) = join.payload() else {
+            panic!("expected join")
+        };
+        assert_eq!(fields, request);
+        lan_service::offer_join(
+            true,
+            "Host",
+            Some(&mut host),
+            &room,
+            &assets,
+            guest_addr,
+            &join,
+            fields,
+            start,
+        )
+        .unwrap();
+        let offer = deliver(&mut host, &mut guest, start + 1);
+        assert!(matches!(offer.payload(), LanPayload::JoinAccepted(_)));
+        let proof = offer.session_proof().unwrap().unwrap();
+        guest
+            .answer_join_challenge(guest_addr, "Guest", &proof)
+            .unwrap();
+        assert_eq!(guest.admission_nonce(), None);
+        guest
+            .answer_join_challenge(host_addr, "Guest", &proof)
+            .unwrap();
+        let confirmation = deliver(&mut guest, &mut host, start + 2);
+        assert!(matches!(confirmation.payload(), LanPayload::JoinConfirm));
+        assert_eq!(room.network_endpoint_source(guest_addr), None);
+        let mut host = Some(host);
+        let LanJoinOutcome::Joins { human, peer } = confirm_join(
+            &mut host,
+            &mut room,
+            &mut protocol,
+            &runtime,
+            &assets,
+            guest_addr,
+            &confirmation,
+            start + 2,
+        )
+        .unwrap() else {
+            panic!("expected host admission")
+        };
+        assert_eq!(human.name, "Guest");
+        let row = human.raw_slot_index.unwrap();
+        let index = room.add_network_participant(human).unwrap();
+        assert!(matches!(
+            admit_lan_peer(&mut host, &mut room, peer).unwrap(),
+            LanPeerThen::Confirm
+        ));
+        assert_eq!(room.network_endpoint_source(guest_addr), Some(index));
+
+        let accepted = deliver(host.as_mut().unwrap(), &mut guest, start + 3);
+        let LanPayload::JoinConfirmed(fields) = accepted.payload() else {
+            panic!("expected acceptance")
+        };
+        assert_eq!(fields.assigned_row, i32::from(row));
+        let proof = accepted.session_proof().unwrap().unwrap();
+        assert!(guest.accepts_join_reply(host_addr, &proof));
+        assert_eq!(guest.admission_nonce(), Some(proof.admission_nonce));
+        guest.accept_join_confirmed(proof.scope, host_addr, accepted.name());
+        assert_eq!(guest.admitted_host(), Some(("Host", host_addr)));
+        assert_eq!(guest.pending_host(), None);
+        assert!(guest.game_rows().is_empty());
+    }
+}

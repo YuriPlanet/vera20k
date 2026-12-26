@@ -17,6 +17,8 @@ pub const CREATE: u16 = 0x6CC;
 pub const JOIN: u16 = 0x6CD;
 /// The dedicated Observe button is hidden in the original BB resource.
 pub const OBSERVE: u16 = 0x6CE;
+/// VERA's Direct Connect button: its own control id and stacked slot.
+pub const DIRECT_CONNECT: u16 = 0x6CF;
 pub const BACK: u16 = 0x5C0;
 pub const NAME: u16 = 0x541;
 /// The name edit's limit: 16 units, each a code-page byte in gamemd.
@@ -38,6 +40,12 @@ pub const PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
         MenuPageButtonSpec::new(CREATE, 122, "GUI:New", "STT:LobbyButtonNew"),
         MenuPageButtonSpec::new(JOIN, 149, "GUI:Join", "STT:LobbyButtonJoin"),
+        MenuPageButtonSpec::new(
+            DIRECT_CONNECT,
+            176,
+            "VERA:DirectConnect",
+            "VERA:DirectConnectTooltip",
+        ),
     ],
     back: MenuPageButtonSpec::new(BACK, 346, "GUI:MainMenu", "STT:LobbyButtonBack"),
 };
@@ -48,6 +56,7 @@ pub fn tooltip_key(control: u16) -> Option<&'static str> {
         CREATE => "STT:LobbyButtonNew",
         JOIN => "STT:LobbyButtonJoin",
         OBSERVE => "STT:LobbyButtonObserve",
+        DIRECT_CONNECT => "VERA:DirectConnectTooltip",
         BACK => "STT:LobbyButtonBack",
         CHAT => "STT:LobbyEditInput",
         NAME => "STT:LobbyEditYourName",
@@ -168,6 +177,8 @@ pub enum LanLobbyAction {
         game_id: Option<u64>,
         observe: bool,
     },
+    /// VERA's Direct Connect button: open the address box, then join that host.
+    DirectConnect,
     Back,
     NameChanged(String),
     SendChat(Vec<u16>),
@@ -630,6 +641,7 @@ impl LanLobbyState {
                 game_id: self.selected_game().map(|row| row.id),
                 observe: control == OBSERVE || observer,
             },
+            DIRECT_CONNECT => LanLobbyAction::DirectConnect,
             BACK => LanLobbyAction::Back,
             OBSERVER_IMAGE | OBSERVER_TOGGLE => {
                 return Some(LanLobbyAction::ObserverChanged(!observer));
@@ -1170,5 +1182,68 @@ mod tests {
         for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
             assert!(LanLobbyLayout::wide(w, h).is_none(), "{w}x{h}");
         }
+    }
+}
+
+#[cfg(all(test, tests_ui))]
+mod direct_connect_tests {
+    use super::*;
+
+    #[test]
+    fn direct_connect_has_a_separate_click_target_and_usable_dialog_at_both_widths() {
+        use crate::ui::shell::{geom, modal, page};
+        for (w, h) in [(800, 600), (1600, 900)] {
+            let scale = geom::shell_scale(w, h);
+            let layout =
+                LanLobbyLayout::wide(w, h).unwrap_or_else(|| LanLobbyLayout::new(w, h, scale));
+            let join = layout.widget_rect(JOIN).unwrap();
+            let button = layout.widget_rect(DIRECT_CONNECT).unwrap();
+            assert!(join.y + join.h <= button.y);
+            assert!(button.y + button.h <= layout.widget_rect(BACK).unwrap().y);
+            let mut dialogs = DialogController::default();
+            dialogs.push(PAGE.dialog);
+            let root = dialogs.root_in(PAGE.dialog).unwrap();
+            page::ensure_built(dialogs.gui_mut(), root, spec);
+            page::sync_rects(dialogs.gui_mut(), root, |id| layout.widget_rect(id));
+            let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
+            dialogs.on_pointer_down(x, y);
+            dialogs.on_pointer_up(x, y);
+            let events = dialogs.drain_events();
+            assert!(
+                page::page_events(dialogs.gui(), events)
+                    .contains(&page::PageEvent::Activated(DIRECT_CONNECT))
+            );
+
+            let popup = modal::lan_direct_connect_layout_on(w, h, scale);
+            for rect in [popup.address_label, popup.address, popup.ok, popup.cancel] {
+                assert!(rect.w > 0 && rect.h > 0);
+                assert!(popup.dialog.contains(rect.x, rect.y));
+                assert!(
+                    popup
+                        .dialog
+                        .contains(rect.x + rect.w - 1, rect.y + rect.h - 1)
+                );
+            }
+            assert!(popup.address_label.y + popup.address_label.h <= popup.address.y);
+            assert!(popup.address.y + popup.address.h <= popup.ok.y.min(popup.cancel.y));
+            assert!(popup.ok.x + popup.ok.w <= popup.cancel.x);
+        }
+    }
+
+    #[test]
+    fn direct_connect_button_is_on_the_lan_lobby_page() {
+        assert!(PAGE.button(DIRECT_CONNECT).is_some());
+        assert_eq!(
+            tooltip_key(DIRECT_CONNECT),
+            Some("VERA:DirectConnectTooltip")
+        );
+        let mut lobby = LanLobbyState::new("Tester");
+        assert_eq!(
+            lobby.activate(DIRECT_CONNECT, false),
+            Some(LanLobbyAction::DirectConnect)
+        );
+        assert!(lobby.pending_command);
+        lobby.set_enabled(true);
+        assert!(!lobby.pending_command);
     }
 }

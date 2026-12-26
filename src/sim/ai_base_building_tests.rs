@@ -2513,3 +2513,32 @@ fn exit_building_promotes_only_on_placed_and_abandon_clears_queue() {
     );
     assert!(sim.houses[&owner].ai_production().queued_buildings().is_empty());
 }
+
+#[test]
+fn an_unneeded_robot_center_waits_without_blocking_the_next_node() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n[Americans]\nSide=Allied\n\
+         [VehicleTypes]\n0=ROBO\n[ROBO]\nStrength=180\n\
+         [BuildingTypes]\n0=POWR\n1=GAROBO\n[POWR]\nStrength=600\n\
+         [GAROBO]\nStrength=600\nPowersUnit=ROBO",
+    )).unwrap();
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let owner = sim.interner.intern("AIHouse");
+    let mut house = HouseState::new(owner, 0, None, false, 5000, 10);
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    house.base_plan_mut().set_nodes_for_test(["GAROBO", "POWR"].into_iter().map(|name| BasePlanNode {
+        type_or_control: rules.building_type_index(name).unwrap(),
+        packed_cell: 0, filled: false, retry_count: 0,
+    }).collect());
+    sim.houses.register(house);
+    let next = |sim: &mut Simulation| find_node(
+        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, -1, None
+    );
+    assert_eq!(next(&mut sim), Some(1));
+    sim.vera_commander_mut(owner).unwrap().army.land_reach = Some(false);
+    assert_eq!(next(&mut sim), Some(1));
+    sim.vera_commander_mut(owner).unwrap().plan_mut_for_test().unit.push(0);
+    assert_eq!(next(&mut sim), Some(0));
+}

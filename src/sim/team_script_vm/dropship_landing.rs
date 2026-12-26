@@ -192,7 +192,7 @@ fn ground_free(sim: &Simulation, cell: (i16, i16), own: impl Fn(u64) -> bool) ->
 }
 
 /// The free 3x3 cells nearest to `start`, the ones on `ship`'s side first,
-/// that ground units can walk to `start` from.
+/// in the land zone of `start`.
 fn roomy_landing_near(sim: &Simulation, start: (i16, i16), ship: u64) -> Option<(i16, i16)> {
     let from = sim.entities().get(ship).map(|entity| {
         (
@@ -233,7 +233,7 @@ fn free_cell_near(sim: &Simulation, start: (i16, i16)) -> Option<(i16, i16)> {
 }
 
 /// The first corner of `side` by `side` free cells near `seed`, connected to
-/// `start` by land.
+/// `start` by land. Buildings do not part a zone.
 fn free_ground(
     sim: &Simulation,
     start: (i32, i32),
