@@ -2118,3 +2118,26 @@ fn exit_building_promotes_only_on_placed_and_abandon_clears_queue() {
     );
     assert!(sim.houses[&owner].ai_production().queued_buildings().is_empty());
 }
+
+#[test]
+fn a_remote_outpost_extends_ordinary_placement_when_home_has_no_space() {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[BuildingTypes]\n0=POST\n1=POWER\n2=LAB\n[POST]\nStrength=500\nNeedsEngineer=yes\nBaseNormal=yes\nUnitRepair=yes\n[POWER]\nPower=100\nStrength=500\n[LAB]\nPower=-100\nStrength=500\n",
+    )).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 3, 72);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    house.set_base_center((12, 12));
+    house.anchor_base_plan((12, 12));
+    sim.spawn_object("POST", "Russians", 49, 34, 0, &rules).unwrap();
+    let site = |ty| super::open_site(sim.playfield_bounds(), sim.object_placement_scope_depth(),
+        &sim.substrate, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools,
+        &sim.house_alliances, &sim.houses, &sim.map, &rules, owner, rules.object(ty).unwrap());
+    let at = site("POWER").unwrap();
+    assert!(at.0 > 40 && sim.player_build_area_admits(&rules, owner, rules.object("POWER").unwrap(), at));
+    assert_eq!(site("LAB"), None);
+}
