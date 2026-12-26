@@ -261,9 +261,12 @@ fn air_threat_of(
         let Some(ty) = interner.object_type(object.type_id, rules) else {
             continue;
         };
+        let land_payload = |child:&ObjectType| child.missile_spawn || (child.spawned && flies(child)
+            && child.land_targeting != 1 && child.naval_targeting != 2 && ground_reach(rules,child).is_some());
+        if ty.spawned && !land_payload(ty) { continue; }
         let launcher = warn_bombers && !object.lost
             && ty.naval && ty.spawns_number>0 && ty.spawns.as_deref()
-                .and_then(|id|rules.object(id)).is_some_and(|child|child.missile_spawn || child.spawned && flies(child));
+                .and_then(|id|rules.object(id)).is_some_and(land_payload);
         if !flies(ty) && !launcher {
             continue;
         }

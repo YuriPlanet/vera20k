@@ -686,3 +686,13 @@ fn france_can_build_a_second_cannon_and_keep_power_in_reserve(){
     cap.cannons=2;
     assert!(!cap.allows(&b.rules,b.ty("GTGCAN")));
 }
+
+#[test]
+fn an_asw_aircraft_and_its_ship_do_not_threaten_land(){
+    let mut b=base_with_rules(&RULES.replace("[HORNET]","[HORNET]\nLandTargeting=1\nNavalTargeting=2"));
+    b.remember(1,"CARRIER",(10,6),800);
+    b.remember(2,"HORNET",(6,8),100);
+    let memory=&b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+    let own=own_buildings(b.sim.entities(),b.sim.interner(),&b.rules,b.owner);
+    assert_eq!(air_threat_of(true,memory,b.sim.interner(),&b.rules,&own).value,0);
+}
