@@ -846,6 +846,18 @@ fn think_and_route(
     groups
 }
 
+fn can_train_for_power(money:i32,reserve:i32,cost:i32)->bool{
+    money.saturating_sub(reserve)>=cost
+}
+
+#[cfg(all(test,tests_sim_commander))]
+#[test]
+fn power_margin_keeps_construction_credits_before_ordering_an_initiate(){
+    assert!(!can_train_for_power(700,600,200));
+    assert!(can_train_for_power(800,600,200));
+}
+
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -1702,6 +1714,37 @@ fn think_with_cache(
     );
     // Idle infantry at home goes into its Bio Reactors first; a power plant
     // only for what they do not cover (`FillBioReactors=`).
+    // The factories leave the credits the base's next building needs, unless
+    // it is a defense or a wall. Under `SmartMacro=yes`, never freeze combat
+    // production for superweapons, and once the core economy is online, only
+    // reserve for power while the standing army is depleted.
+    let construction_reserve = sim.houses().get(&owner).map_or(0, |house| {
+        let choice = house.ai_production().building_choice();
+        let Some(ty) = rules
+            .building_type_at(choice)
+            .filter(|ty| !ty.is_base_defense && !ty.wall && !ty.gate)
+        else {
+            return 0;
+        };
+        if tuning.smart_macro {
+            // Only skip reserve for actual tactical/offensive superweapon
+            // structures — not Radars/Battle Labs that carry support
+            // `SuperWeapon=` powers (Force Shield, Spy Plane, ParaDrop, etc.).
+            if is_tactical_superweapon_building(rules, ty)
+                || is_offensive_superweapon_building(rules, ty)
+            {
+                return 0;
+            }
+            if factories.war_factories > 0
+                && refineries >= first_refineries
+                && own_army_value < 4000
+                && ty.power <= 0
+            {
+                return 0;
+            }
+        }
+        ty.cost.max(0)
+    });
     let mut train_initiate = None;
     let power = if controls_forces
         && tuning.fill_bio_reactors
@@ -1730,7 +1773,7 @@ fn think_with_cache(
             && !situation.wants_engineer && !situation.repair_engineer && !situation.wants_spy
             && situation.detector.is_none() && !matches!(situation.approach,Approach::LastStand|Approach::Defend)
             && let Some(ty)=rules.object("INIT")
-            && money>=ty.cost && roster.can_build(sim,rules,ty)
+            && can_train_for_power(money,construction_reserve,ty.cost) && roster.can_build(sim,rules,ty)
             && let Some(index)=rules.type_array_ids(crate::rules::object_type::ObjectCategory::Infantry)
                 .iter().position(|name|name.eq_ignore_ascii_case("INIT"))
             && let Some(enough)=army::train_for_power(sim,rules,&view,&state.army,need,ty.cost)
@@ -1854,37 +1897,7 @@ fn think_with_cache(
         plan.lead[2]=1;
         plan.near[2]=0;
     }
-    // The factories leave the credits the base's next building needs, unless
-    // it is a defense or a wall. Under `SmartMacro=yes`, never freeze combat
-    // production for superweapons, and once the core economy is online, only
-    // reserve for power while the standing army is depleted.
-    plan.reserve = sim.houses().get(&owner).map_or(0, |house| {
-        let choice = house.ai_production().building_choice();
-        let Some(ty) = rules
-            .building_type_at(choice)
-            .filter(|ty| !ty.is_base_defense && !ty.wall && !ty.gate)
-        else {
-            return 0;
-        };
-        if tuning.smart_macro {
-            // Only skip reserve for actual tactical/offensive superweapon
-            // structures — not Radars/Battle Labs that carry support
-            // `SuperWeapon=` powers (Force Shield, Spy Plane, ParaDrop, etc.).
-            if is_tactical_superweapon_building(rules, ty)
-                || is_offensive_superweapon_building(rules, ty)
-            {
-                return 0;
-            }
-            if factories.war_factories > 0
-                && refineries >= first_refineries
-                && own_army_value < 4000
-                && ty.power <= 0
-            {
-                return 0;
-            }
-        }
-        ty.cost.max(0)
-    });
+    plan.reserve = construction_reserve;
     let tops = |plan: &Plan| {
         (
             plan.unit.first().copied(),
