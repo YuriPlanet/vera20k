@@ -94,7 +94,7 @@
 //! takes over if the bot stops. With bots the run prints the modules' log
 //! lines as `module_log tick=N` lines after each frame, and ends with a
 //! `bot` line per seat (file, SHA-256, whether and when it stopped and
-//! why, its `on_frame` host-call operations' p50, p99 and largest, its house's
+//! why, its `on_frame` operations' p50, p99 and largest, its house's
 //! `ControlDomains` at the end and over the run) and a `bot_audit` line
 //! (how often it gave its house money or switched `IgnorePrerequisites` or
 //! `InstantProduction` on, and those controls at the end); see
@@ -2572,9 +2572,8 @@ mod bot_seat_tests {
     /// A bot. `on_scenario_start` reads its house (`SeatHouse`, property
     /// 240) into 0 and logs a line; its second `on_frame` gives the house
     /// [`BONUS`] credits (`AddMoney`, action 1015) and sets its
-    /// `InstantProduction` (property 233) to 1; every `on_frame` runs a
-    /// 200-iteration pure Wasm loop (not host-call metered) and traps on
-    /// call `trap_at`.
+    /// `InstantProduction` (property 233) to 1; every `on_frame` spends
+    /// some operations in a loop and traps on call `trap_at`.
     fn bot(trap_at: i32) -> Vec<u8> {
         let global = 4i64 << 48;
         wat::parse_str(format!(
@@ -2897,11 +2896,10 @@ mod bot_seat_tests {
         let ops: Vec<u64> = ["ops_p50", "ops_p99", "ops_max"]
             .map(|key| field(&alpha_line, key).parse().unwrap())
             .to_vec();
-        // Only frame 2 makes host calls; the 200 Wasm loop iterations are not
-        // counted, so p50 is 0 and p99/max are the two host calls in frame 2.
-        assert_eq!(ops[0], 0, "pure Wasm loop must not be meter-counted");
-        assert!(ops[1] > 0, "frame 2's host calls must be reported");
-        assert_eq!(ops[1], ops[2], "only frame 2 made host calls");
+        assert!(
+            ops[0] > 200 && ops[0] <= ops[1] && ops[1] <= ops[2],
+            "{ops:?}"
+        );
         assert_eq!(field(&alpha_line, "domains"), "0xf");
         assert_eq!(field(&alpha_line, "domains_seen"), "0xf");
 

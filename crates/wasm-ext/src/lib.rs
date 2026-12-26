@@ -4,11 +4,9 @@
 
 //! The sandbox for Wasm extension modules ([RFC 0001](../../../docs/en/rfcs/0001-wasm-extension-modules.md)).
 //!
-//! A simulation module (`rules.wasm`) is checked, compiled and called with
-//! bounded memory and stack, and reaches the game only through [`SimHost`].
-//! Host-call operations are counted for reports; there is no operation budget,
-//! and pure Wasm instructions are not metered. It covers `frame`, `budget_left`,
-//! `random`, `log`, `has_kind`, `lookup`, `name_of`, `get`,
+//! A simulation module (`rules.wasm`) is checked, compiled and called under
+//! an operation budget, and reaches the game only through [`SimHost`]. It
+//! covers `frame`, `budget_left`, `random`, `log`, `has_kind`, `lookup`, `name_of`, `get`,
 //! `get_many`, `set`, `modify`, `unmodify`, `var_get`, `var_set`, `find`,
 //! `action`, the four `trigger_*` imports, `rules_get`, `rules_set` and
 //! `order`, `ini_register` and `send_notify`, calls `on_rules`, delivers

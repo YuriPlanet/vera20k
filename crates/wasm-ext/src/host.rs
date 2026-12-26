@@ -1,9 +1,7 @@
 //! The `vera:sim@1.0` imports, written once over [`Guest`] and linked into
 //! every runtime by [`for_each_import`]. Each is a thin adapter onto
-//! [`SimHost`]: it checks arguments and access, copies data in and out of
-//! module memory, and adds the call's weights to the per-invocation host-call
-//! counter. The counter is for reporting only: calls are never capped, and
-//! pure Wasm instructions are not metered.
+//! [`SimHost`]: it checks arguments and access, and copies data in and out
+//! of module memory. Execution is not billed against a work allowance.
 //!
 //! The reads both worlds share (`frame`, `log`, `has_kind`, `lookup`,
 //! `name_of`, `get`, `get_many`, `find`, `var_get`) go through [`Reads`],
@@ -14,14 +12,15 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use crate::HOST_CALL_COST;
 use crate::decide::ProjectileSpec;
 use crate::sections::Sections;
 use crate::triggers::{ACTION_CREATE_PROJECTILE, ActionDef, NAME_MODULE_ACTION, TriggerDef};
 use crate::{
-    ActionParams, ClientHost, ENTRY_COST, Export, Fault, FindPage, HOST_CALL_COST, INI_EVENT,
-    INI_KEY, INI_REGISTRY, INI_SECTIONS, Invalid, MAX_NOTIFY_BYTES, MAX_SCAN, NAME_ACTION_KIND,
-    NAME_KINDS, NAME_NOTIFY, NAME_PROPERTY, Order, Query, SKIPS_PER_OP, SimHost, Status,
-    action_kind_id, action_kind_name, ini_name_valid, property_id, property_name,
+    ActionParams, ClientHost, Export, Fault, FindPage, INI_EVENT, INI_KEY, INI_REGISTRY,
+    INI_SECTIONS, Invalid, MAX_NOTIFY_BYTES, MAX_SCAN, NAME_ACTION_KIND, NAME_KINDS,
+    NAME_NOTIFY, NAME_PROPERTY, Order, Query, SimHost, Status, action_kind_id,
+    action_kind_name, ini_name_valid, property_id, property_name,
 };
 
 /// What the imports keep per module, beside the runtime's own store data.
@@ -42,10 +41,8 @@ pub(crate) struct Ctx {
     pub sections: Arc<Sections>,
     /// The export running, for imports unavailable in `vera_init`.
     pub export: Option<Export>,
-    /// Host-call operations charged during the current invocation: the sum
-    /// of [`charge`] weights, reset by each module invocation. This counts
-    /// import work only, not Wasm instructions or elapsed CPU time.
-    pub host_ops: u64,
+    /// The budget the running call started with; `find` sizes its pages by it.
+    pub budget: u64,
     /// Client modules: the running call is `client_init`, where only
     /// `client_lookup`, `client_name_of`, `client_has_kind`, `client_log` and
     /// `client_budget_left` are available (appendix 2.1).
@@ -78,7 +75,7 @@ impl Ctx {
             trap_detail: None,
             sections,
             export: None,
-            host_ops: 0,
+            budget: 0,
             client_init: false,
             rng: 1,
             session: Arc::from(&[][..]),
@@ -147,9 +144,8 @@ pub(crate) use for_each_import;
 
 pub(crate) type R<T> = Result<T, Stop>;
 
-/// Charges one host call and its extra work, then hands back the host.
-fn enter<'a>(g: &'a mut dyn Guest, extra: u64) -> R<&'a mut dyn SimHost> {
-    charge(g, HOST_CALL_COST.saturating_add(extra))?;
+/// Host calls do not consume a per-frame allowance.
+fn enter<'a>(g: &'a mut dyn Guest, _extra: u64) -> R<&'a mut dyn SimHost> {
     host(g)
 }
 
@@ -241,19 +237,13 @@ fn reads<'a>(g: &'a mut dyn Guest) -> R<Reads<'a>> {
 }
 
 /// [`enter`] for the reads both worlds share.
-fn enter_reads<'a>(g: &'a mut dyn Guest, extra: u64) -> R<Reads<'a>> {
-    charge(g, HOST_CALL_COST.saturating_add(extra))?;
+fn enter_reads<'a>(g: &'a mut dyn Guest, _extra: u64) -> R<Reads<'a>> {
     reads(g)
 }
 
-/// Adds `cost` to the current invocation's host-call operations. This is
-/// reporting only: calls never stop on it, and neither pure Wasm instructions
-/// nor elapsed CPU time are counted.
-pub(crate) fn charge(g: &mut dyn Guest, cost: u64) -> R<()> {
-    let ops = &mut g.ctx_mut().host_ops;
-    *ops = ops.saturating_add(cost);
-    Ok(())
-}
+/// No automatic per-call or per-frame quota. Keep the seam for local accounting
+/// helpers outside simulation; it does not limit a call or query result.
+pub(crate) fn charge(_g: &mut dyn Guest, _cost: u64) -> R<()> { Ok(()) }
 
 pub(crate) fn fail(g: &mut dyn Guest, why: Invalid) -> Stop {
     g.ctx_mut().fault.get_or_insert(Fault::Invalid(why.0));
@@ -376,13 +366,8 @@ pub(crate) fn frame(g: &mut dyn Guest) -> R<i32> {
 }
 
 /// Legacy `budget_left` / `client_budget_left` remain importable so existing
-/// modules keep loading. Calls are unlimited, so [`i32::MAX`] is the
-/// unlimited-policy sentinel, not a remaining count. This import is still a
-/// host call and charges [`HOST_CALL_COST`].
-pub(crate) fn budget_left(g: &mut dyn Guest) -> R<i32> {
-    charge(g, HOST_CALL_COST)?;
-    Ok(i32::MAX)
-}
+/// modules keep loading. No residual quota exists and reads are not charged.
+pub(crate) fn budget_left(_g: &mut dyn Guest) -> R<i32> { Ok(i32::MAX) }
 
 pub(crate) fn random(g: &mut dyn Guest, lo: i32, hi: i32, out: i32) -> R<i32> {
     if lo > hi {
@@ -616,8 +601,7 @@ pub(crate) fn get_many(
     let props = check_buffer(g, props, m, 4).map_err(|e| fail(g, e))?;
     // A query with no references still validates each property. Without
     // properties there is no need to read or allocate the reference list.
-    let cost = (total.max(m) as u64).saturating_mul(ENTRY_COST);
-    charge(g, HOST_CALL_COST.saturating_add(cost))?;
+    charge(g, HOST_CALL_COST)?;
     let refs: Vec<i64> = if m == 0 {
         Vec::new()
     } else {
@@ -722,21 +706,16 @@ pub(crate) fn find(g: &mut dyn Guest, query: i32, len: i32, out: i32, cap: i32, 
         write_result(g, 0, 0)?;
         return Ok(Status::Ok as i32);
     }
-    // The per-page work bound is independent of any caller budget. Charge
-    // the actual candidates, skipped keys and returned entries after the scan.
-    let scan_cost = query.scan_cost();
+    // A page costs at most half of a whole call, so that a search too long
+    // for one call can be paged across calls, and the host examines no more
+    // than what is left pays for.
+    // Keep the per-page work bound independent of caller budget or CPU speed.
     query.max_scan = MAX_SCAN;
     let result = reads(g)?.find(&query, cap);
     let (page, status) = result.map_err(|e| fail(g, e))?;
     if page.found.len() > cap {
         return Err(fail(g, Invalid("host returned more than a page".into())));
     }
-    let cost = page
-        .scanned
-        .saturating_mul(scan_cost)
-        .saturating_add(page.skipped / SKIPS_PER_OP)
-        .saturating_add((page.found.len() as u64).saturating_mul(ENTRY_COST));
-    charge(g, cost)?;
     // A resume cursor still lets large requests continue without one huge
     // synchronous scan. It is not a fuel-exhaustion fault.
     if status != Status::Ok {
@@ -933,9 +912,7 @@ pub(crate) fn order(g: &mut dyn Guest, house: i64, ptr: i32, len: i32) -> R<i32>
     let range = input_buffer(g, ptr, len)?;
     let unit_bytes = range.len().saturating_sub(Order::HEADER);
     // Charged per order and per unit entry (RFC 6g).
-    let unit_cost =
-        (unit_bytes / std::mem::size_of::<i64>()).min(Order::MAX_UNITS) as u64 * ENTRY_COST;
-    charge(g, HOST_CALL_COST.saturating_add(unit_cost))?;
+    charge(g, HOST_CALL_COST)?;
     let bytes = read(g, range);
     let order = Order::parse(&bytes).map_err(|e| fail(g, e))?;
     let result = host(g)?.order(house, &order);

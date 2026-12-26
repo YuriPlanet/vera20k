@@ -1,12 +1,11 @@
-//! The load-time rewrite decides stopping points, call depth, NaN bits, float
-//! globals and memory growth, so the browser's WebAssembly engine and the
-//! desktop's Wasmtime agree (RFC 0001 open question 1). The browser side is
-//! checked in a browser; here Wasmtime runs the rewritten bytes. Host-call
-//! operations are counted separately by `host::charge`.
+//! The load-time rewrite decides operation counts, stopping points, call
+//! depth, NaN bits, float globals and memory growth, so the browser's
+//! WebAssembly engine and the desktop's Wasmtime agree (RFC 0001 open
+//! question 1). The browser side is checked in a browser; here Wasmtime runs
+//! the rewritten bytes.
 
 use crate::{
-    ActionParams, Export, Fault, FindPage, HOST_CALL_COST, Invalid, Limits, Query, SimHost,
-    SimModule, Status,
+    ActionParams, Export, Fault, FindPage, Invalid, Limits, Query, SimHost, SimModule, Status,
 };
 
 /// Records every call a module makes, in order.
@@ -252,11 +251,7 @@ fn host_calls_do_not_spend_a_finite_allowance() {
         (drop (call $var_set (i64.const 0) (i32.const 1) (i64.load (i32.const 72))))))"#;
     // Calls execute every step, irrespective of an old allowance value.
     let full = run(wat, &[100_000]);
-    // 22 host calls and the four bytes copied for `log`.
-    assert_eq!(
-        *full.results[0].as_ref().expect("call completes"),
-        22 * HOST_CALL_COST + 4
-    );
+    assert_eq!(*full.results[0].as_ref().expect("call completes"), 0);
     for budget in [0, 1, 37] {
         let limited = run(wat, &[budget]);
         assert_eq!(limited.results, full.results);

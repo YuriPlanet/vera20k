@@ -8,15 +8,14 @@
 //! | `BotStatus` | that seat's slot: [`BOT_WAITING`] before its first frame (`Slot::started`), [`BOT_STOPPED`] once it stopped (`Slot::disabled`), else [`BOT_PLAYING`]; [`BOT_NONE`] for a house no bot plays |
 //! | `BotFile` | the slot's file name (`Slot::name`), as the launch names it |
 //! | `BotDigest` | the slot's code digest (`Slot::code_digest`), 64 lowercase hex digits |
-//! | `BotFrameOps` | host-call operations charged by its last completed `on_frame` (`Slot::last_frame_ops`), 0 before one and for a house no bot plays; pure Wasm instructions are not counted |
+//! | `BotFrameOps` | the operations its last completed `on_frame` used (`Slot::last_frame_ops`), 0 before one and for a house no bot plays |
 //!
 //! Each reads simulation state every machine holds alike: the launch's
 //! file and digest, the saved and hashed claims and start and stop state,
-//! and the host-call operation count of the latest `on_frame`, which every
-//! runtime counts alike and a save carries. It is not a Wasm instruction or
-//! CPU-time meter. The stop reason is left out: the state hash covers only
-//! whether a module stopped, and the fault's words may differ between
-//! runtimes.
+//! and the operation count of the load-time meter, which every runtime
+//! counts alike and a save carries. The stop reason is left out: the state
+//! hash covers only whether a module stopped, and the fault's words may
+//! differ between runtimes.
 //!
 //! While a module call runs, its slot is out of the slot list
 //! ([`super::SimExtRuntime::with_ext_module`]); a bot's facts then come

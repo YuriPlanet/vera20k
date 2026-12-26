@@ -7,10 +7,7 @@ use crate::decide::{
     ProjectileSpec, ProjectileStep, ResultArea, result_area_bytes, result_len,
 };
 use crate::triggers::{EVENT_FIRE, EVENT_TAKE_DAMAGE, EventRecord};
-use crate::{
-    ActionParams, Fault, FindPage, HOST_CALL_COST, Invalid, Limits, Query, SimHost, SimModule,
-    Status,
-};
+use crate::{ActionParams, Fault, FindPage, Invalid, Limits, Query, SimHost, SimModule, Status};
 
 /// Records `var_set` calls; every read answers empty.
 #[derive(Default)]
@@ -231,8 +228,5 @@ fn budget_left_is_available_in_on_decide() {
         .decide(&record(1), &mut ResultArea::none(), DECIDE_BUDGET, &mut host)
         .expect("budget_left is allowed in on_decide");
     assert_eq!(answer, Some(i64::from(i32::MAX)));
-    assert_eq!(
-        used, HOST_CALL_COST,
-        "respond normally and report the one budget_left host call"
-    );
+    assert_eq!(used, 0, "respond normally instead of reporting a spent allowance");
 }

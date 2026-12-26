@@ -72,9 +72,7 @@ pub(super) fn decoder_machine_code_engine() -> Option<&'static Engine> {
     }
 }
 
-/// The settings every engine here shares. `consume_fuel(false)` leaves pure
-/// Wasm instructions, loops and CPU time unmetered; host-call operations are
-/// counted separately for reports and never capped.
+/// The settings every engine here shares.
 fn config() -> Config {
     let mut config = Config::new();
     config.consume_fuel(false);

@@ -6,9 +6,9 @@
 //! `vera20k-play --bot` does, so every file must be in one folder. After
 //! each frame, outside the timed advance, the run prints the modules' log
 //! lines (`module_log`), so none is lost to the kept log's
-//! [`LOG_KEPT`] lines, and samples each running bot's `on_frame` host-call
-//! operations (pure Wasm instructions are not metered). At the end it prints
-//! one `bot` and one `bot_audit` line per seat ([`BotWatch::report`]).
+//! [`LOG_KEPT`] lines, and samples each running bot's `on_frame`
+//! operations. At the end it prints one `bot` and one `bot_audit` line per
+//! seat ([`BotWatch::report`]).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -111,7 +111,7 @@ struct Watched {
     raw_slot_index: u8,
     file: String,
     sha256: String,
-    /// Host-call operations charged by every `on_frame` the bot ran.
+    /// `on_frame` operations of every frame the bot ran.
     ops: Vec<u64>,
     /// The frame it stopped in, counted from 1, and why.
     stopped: Option<(u64, String)>,

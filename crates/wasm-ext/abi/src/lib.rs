@@ -744,9 +744,7 @@ pub struct ModuleState {
     pub globals: Vec<u64>,
 }
 
-/// Host-call reporting units charged for each host call, on top of the
-/// call's own copy, scan and entry work. These units are not an execution
-/// quota: no call is capped, and pure Wasm instructions are not counted.
+/// Operations charged for each host call, on top of the call's own work.
 pub const HOST_CALL_COST: u64 = 50;
 
 /// RFC appendix "Status".

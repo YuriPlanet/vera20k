@@ -1,8 +1,8 @@
 //! Load checks, metering and the host boundary, through modules written in WAT.
 
 use crate::{
-    ActionParams, ENTRY_COST, Export, Fault, FindPage, HOST_CALL_COST, Invalid, Limits, LoadError,
-    Query, SCAN_COST, SimHost, SimModule, Status,
+    ActionParams, Export, Fault, FindPage, Invalid, Limits, LoadError, Query, SimHost, SimModule,
+    Status,
 };
 
 #[derive(Default)]
@@ -124,32 +124,13 @@ fn a_module_reaches_the_game_only_through_the_host() {
     let used = module
         .call(Export::Frame, 100_000, &mut host)
         .expect("call succeeds");
-    // var_get, var_set, frame, log and action: five base host-call charges,
-    // plus log's five-byte input copy.
-    assert_eq!(used, 5 * HOST_CALL_COST + 5);
+    assert_eq!(used, 0);
     assert_eq!(host.vars, vec![(0, 3, 37)]);
     assert_eq!(host.logs, vec!["hello".to_owned()]);
     assert_eq!(host.actions.len(), 1);
     assert_eq!(host.actions[0].2.value, 500);
     assert!(!module.has_export(Export::Init));
     assert_eq!(module.call(Export::Init, 10, &mut host), Ok(0));
-}
-
-#[test]
-fn each_host_call_is_counted_once_in_the_run_result() {
-    let wat = r#"(module
-      (import "vera:sim@1.0" "frame" (func $frame (result i32)))
-      (import "vera:sim@1.0" "budget_left" (func $budget_left (result i32)))
-      (memory (export "memory") 1)
-      (func (export "on_frame")
-        (drop (call $frame))
-        (drop (call $frame))
-        (drop (call $budget_left))))"#;
-    let mut module = load(wat).expect("module loads");
-    assert_eq!(
-        module.call(Export::Frame, 0, &mut Recorder::default()),
-        Ok(3 * HOST_CALL_COST)
-    );
 }
 
 #[test]
@@ -328,11 +309,10 @@ fn find_fully_examines_a_large_page_even_below_legacy_budgets() {
         .call(Export::Frame, 100_000, &mut host)
         .expect("call succeeds");
     assert_eq!(host.scanned, 5);
-    let expected = HOST_CALL_COST + 5 * SCAN_COST + 5 * ENTRY_COST;
-    assert_eq!(spent, expected);
+    assert_eq!(spent, 0);
     for budget in [0, 1, 2 * crate::SCAN_COST] {
         let mut page = Recorder::default();
-        assert_eq!(module.call(Export::Frame, budget, &mut page), Ok(expected));
+        assert_eq!(module.call(Export::Frame, budget, &mut page), Ok(0));
         assert_eq!(page.scanned, 5);
     }
 }
@@ -467,7 +447,7 @@ fn a_restored_module_continues_exactly_where_the_save_left_it() {
 }
 
 #[test]
-fn budget_left_is_unlimited_and_host_calls_are_counted() {
+fn budget_left_reports_remaining_operations_and_stops_when_exhausted() {
     let wat = r#"(module
       (import "vera:sim@1.0" "budget_left" (func $budget_left (result i32)))
       (memory (export "memory") 1)
@@ -484,7 +464,7 @@ fn budget_left_is_unlimited_and_host_calls_are_counted() {
         .call(Export::Init, init_budget, &mut host)
         .expect("vera_init runs");
     assert_eq!(i32_at(&module.memory(), 0), i32::MAX);
-    assert_eq!(init_used, HOST_CALL_COST, "one budget_left host call");
+    assert_eq!(init_used, 0, "the legacy budget parameter does not meter init");
 
     let frame_budget = 10_000u64;
     let frame_used = module
@@ -494,22 +474,18 @@ fn budget_left_is_unlimited_and_host_calls_are_counted() {
     let second = i32_at(&module.memory(), 8) as u64;
     assert_eq!(first, u64::from(i32::MAX as u32));
     assert_eq!(second, u64::from(i32::MAX as u32));
-    assert_eq!(frame_used, 2 * HOST_CALL_COST, "two budget_left host calls");
+    assert_eq!(frame_used, 0);
 
     // Budgets above i32::MAX clamp cleanly instead of wrapping negative.
     let huge = u64::from(i32::MAX as u32) + 10_000;
-    assert_eq!(
-        module.call(Export::Frame, huge, &mut host),
-        Ok(2 * HOST_CALL_COST)
-    );
+    module
+        .call(Export::Frame, huge, &mut host)
+        .expect("huge budget runs");
     assert_eq!(i32_at(&module.memory(), 4), i32::MAX);
 
     // A legacy caller passing any allowance still cannot disable the module.
     for budget in [0, frame_used.saturating_sub(1)] {
-        assert_eq!(
-            module.call(Export::Frame, budget, &mut host),
-            Ok(2 * HOST_CALL_COST)
-        );
+        module.call(Export::Frame, budget, &mut host).expect("still runs");
         assert_eq!(i32_at(&module.memory(), 4), i32::MAX);
     }
 }

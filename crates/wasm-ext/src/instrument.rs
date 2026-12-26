@@ -1,8 +1,6 @@
 //! Rewrites shared by every runtime: recursion and float results are made
 //! deterministic. AI performance is the module designer's responsibility;
 //! this pass does not meter instructions or stop calls for using CPU time.
-//! Host-call operations are counted separately for reports; this pass adds
-//! no instruction meter or fuel.
 //! - **Call depth.** Each function adds its weight ([`FRAME_WEIGHT`] +
 //!   parameters + declared locals) to [`DEPTH`] on entry and traps with
 //!   [`STOP_DEPTH`] past [`MAX_STACK_SLOTS`]; each call site puts the
@@ -493,3 +491,4 @@ fn stop_if(f: &mut Function, ids: Ids, why: i32) {
     f.instruction(&Instruction::Unreachable);
     f.instruction(&Instruction::End);
 }
+
