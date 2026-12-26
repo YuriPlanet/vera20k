@@ -197,6 +197,7 @@ pub fn render_lan_lobby(
     let now = Instant::now();
     let layout = crate::app::shell_lan::layout(&renderer.gpu, shell_layout.wide())
         .with_touch_send(platform.touch_send());
+    let chat_send = crate::app::shell_lan::touch_send_rect(&layout, dialogs);
     let scale = layout.page.scale;
     let width = renderer.window_chrome_width(chrome.screen());
     let height = renderer.window_chrome_height(chrome.screen());
@@ -227,12 +228,8 @@ pub fn render_lan_lobby(
     } else {
         let gui = dialogs.gui();
         // VERA's send key answers the emote button's hint, whose tile it borrows.
-        let send_help = layout.touch_send && {
-            let (px, py) = input.cursor_px();
-            layout.chat_send().is_some_and(|rect| {
-                px >= rect.x && px < rect.x + rect.w && py >= rect.y && py < rect.y + rect.h
-            })
-        };
+        let (px, py) = input.cursor_px();
+        let send_help = chat_send.is_some_and(|rect| rect.contains(px, py));
         let help = if send_help {
             strings.text("STT:EmoteButton")
         } else {
@@ -443,7 +440,7 @@ pub fn render_lan_lobby(
     }
     // VERA's send key beside the chat box. The host draws it, so it has to go
     // with the page's slide: otherwise it hangs over the next menu's entrance.
-    if !leaving && layout.touch_send && let Some(rect) = layout.chat_send() {
+    if !leaving && let Some(rect) = chat_send {
         super::push_chat_send_key(&mut overlay.controls, atlas, scale, rect);
     }
     in_game_shell::render_shell_frame(

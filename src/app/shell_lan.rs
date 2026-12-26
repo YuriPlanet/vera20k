@@ -1814,6 +1814,9 @@ pub fn sync_gui(
             DIRECT_CONNECT_ADDRESS_CAPTION => Some(direct.address_label),
             _ => None,
         });
+        if let Some(edit) = gui.find_id(boxed, DIRECT_CONNECT_ADDRESS.into()) {
+            let _ = gui.keep_caret_in_view(edit, &|text| font.text_width(text));
+        }
     }
 }
 
@@ -1840,6 +1843,15 @@ pub fn list_top(controller: &DialogController, id: u16) -> usize {
 /// Whether BB itself takes the pointer: no box covers it.
 pub fn on_top(controller: &DialogController) -> bool {
     controller.top_id() == Some(PAGE.dialog)
+}
+
+/// The touch chat shortcut sends Enter outside the widget tree. It must
+/// disappear with its hit target whenever a dialog covers the lobby.
+pub fn touch_send_rect(
+    layout: &LanLobbyLayout,
+    dialogs: &DialogController,
+) -> Option<crate::ui::shell::geom::RectPx> {
+    layout.chat_send().filter(|_| on_top(dialogs))
 }
 
 /// What the lobby makes of control `id`'s activation; its step is returned.
@@ -2070,9 +2082,8 @@ pub fn input(
             sync_gui(renderer, &surface.screen, observer, lan, dialogs, shell_layout);
             // VERA's send key: a platform without Enter sends from the chat box.
             if pressed
-                && layout(&renderer.gpu, shell_layout.wide())
-                    .with_touch_send(platform.touch_send())
-                    .chat_send()
+                && platform.touch_send()
+                && touch_send_rect(&layout(&renderer.gpu, shell_layout.wide()), dialogs)
                     .is_some_and(|rect| rect.contains(x, y))
             {
                 work.push_back(Work::Press(Some(KeyCode::Enter), None));
@@ -2524,6 +2535,19 @@ mod tests {
 mod direct_connect_tests {
     use super::*;
     use std::net::Ipv4Addr;
+
+    #[test]
+    fn direct_connect_modal_blocks_the_touch_chat_enter_shortcut() {
+        let layout = LanLobbyLayout::new(800, 600, crate::ui::shell::geom::RETAIL_SCALE)
+            .with_touch_send(true);
+        let mut dialogs = DialogController::default();
+        dialogs.push(PAGE.dialog);
+        let send = touch_send_rect(&layout, &dialogs).unwrap();
+        dialogs.push_modal(MODAL);
+        assert_eq!(touch_send_rect(&layout, &dialogs), None);
+        dialogs.pop();
+        assert_eq!(touch_send_rect(&layout, &dialogs), Some(send));
+    }
 
     #[test]
     fn direct_connect_edit_accepts_a_port_and_routes_enter_and_escape() {
