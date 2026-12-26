@@ -1722,6 +1722,30 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        self.fire_weapon_with_sensors(
+            id,
+            target,
+            weapon_index,
+            false,
+            rules,
+            overlay_registry,
+            frame_effects,
+        )
+    }
+
+    /// Pass the same sensor information to the range and targeting checks
+    /// as the caller used for acquisition. Module commands keep their
+    /// existing sight-independent admission rules.
+    pub(super) fn fire_weapon_with_sensors(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_index: i32,
+        use_sensors: bool,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
         use crate::sim::combat::fire_error::FireError;
         use crate::sim::combat::fire_error_world::FireSubject;
         let sim = &*self;
@@ -1749,7 +1773,7 @@ impl Simulation {
                             overlays: sim.map.overlay_grid.as_ref(),
                             power_states: &sim.power_states,
                             rules,
-                            fog: None,
+                            fog: use_sensors.then(|| sim.fog.fire_view(&sim.house_alliances)),
                             firer,
                             obj,
                             target: Some(target),

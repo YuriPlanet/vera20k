@@ -364,11 +364,11 @@ impl Simulation {
                 let registry = Some(rules.overlay_registry());
                 if let Some(target) =
                     self.direct_greatest_threat(rules, registry, id, ScanMission::AirGuard)
-                    && self.fire_weapon_now(id, target, 0, rules, registry, effects)
+                    && self.fire_weapon_with_sensors(id, target, 0, true, rules, registry, effects)
                     && let Some(ammo) = self
                         .substrate
                         .entities
-                        .get_mut(id)
+                        .get_mut_if_object_alive(id)
                         .and_then(GameEntity::ammo_mut)
                 {
                     // Aircraft settle their ammunition after mission promotion.
@@ -696,6 +696,59 @@ mod tests {
             Some(TargetKind::Entity(foe))
         );
         sim.session.set_binary_frame_for_test(INTERVAL);
+        sim.service_flight(jet, &rules, &mut FrameEffects::default());
+        assert!(sim.projectiles.iter().any(|(_, missile)| {
+            missile.source_id() == jet && missile.target() == ProjectileTarget::Entity(foe)
+        }));
+    }
+
+    #[test]
+    fn aa_patrol_fires_at_a_cloaked_aircraft_only_under_sensor_coverage() {
+        use crate::sim::cloak_disguise::CloakRuntime;
+        use crate::sim::combat::TargetKind;
+        use crate::sim::projectile::ProjectileTarget;
+        let (mut sim, rules, _, jet) = flight_fixture();
+        arm_jet(&mut sim, &rules, jet, FlightLoad::Air);
+        sim.substrate
+            .entities
+            .get_mut(jet)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(1500));
+        let owner = sim.interner.intern("Americans");
+        sim.session.set_current_house_for_test(Some(owner));
+        sim.fog = crate::sim::vision::FogState::new(64, 64);
+        let foe = air_contact(&mut sim, &rules, "Russians", 20, 12);
+        let mut cloak = CloakRuntime::new(0);
+        cloak.set_state_for_test(2);
+        sim.substrate
+            .entities
+            .get_mut(foe)
+            .unwrap()
+            .set_cloak_for_test(Some(Box::new(cloak)));
+        sim.session.set_binary_frame_for_test(INTERVAL);
+        sim.service_flight(jet, &rules, &mut FrameEffects::default());
+        assert!(sim.projectiles.iter().next().is_none());
+        sim.fog.increment_sensor_at(owner, 20, 12);
+        sim.session.set_binary_frame_for_test(INTERVAL * 2);
+        assert_eq!(
+            sim.direct_greatest_threat(
+                &rules,
+                Some(rules.overlay_registry()),
+                jet,
+                ScanMission::AirGuard
+            ),
+            Some(TargetKind::Entity(foe))
+        );
+        // A module's direct command still has no sensor context.
+        assert!(!sim.fire_weapon_now(
+            jet,
+            TargetKind::Entity(foe),
+            0,
+            &rules,
+            Some(rules.overlay_registry()),
+            &mut FrameEffects::default()
+        ));
         sim.service_flight(jet, &rules, &mut FrameEffects::default());
         assert!(sim.projectiles.iter().any(|(_, missile)| {
             missile.source_id() == jet && missile.target() == ProjectileTarget::Entity(foe)

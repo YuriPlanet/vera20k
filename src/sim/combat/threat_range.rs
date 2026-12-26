@@ -147,8 +147,8 @@ pub enum ScanMission {
     /// Guard, Move, Harvest — the plain passive-acquire missions. All of them
     /// take the same mask, so they share one variant.
     Guard,
-    /// A player jet's AA loadout scans only the airborne buckets within
-    /// its guard range, even while following a move order.
+    /// A player jet scans for airborne targets within the loaded AA
+    /// missile's range, even while following a move order.
     AirGuard,
     /// Mask2, shared by Area Guard and Aircraft Patrol. The scanner's current
     /// mission independently selects Patrol's seven-cell radius floor.
