@@ -1876,7 +1876,7 @@ fn think_with_cache(
     let oil_barracks = || {
         if !tuning.next_gen || factories.barracks < 1 || factories.war_factories == 0
             || money < 4000 || !econ_ready || situation.income_inactive
-            || !view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "CAOILD"
+            || !view.own.iter().any(|u| profiles.get(u.type_id).is_some_and(|p|p.cash_site)
                 && model::distance_sq(u.cell, view.base_center) > 18 * 18)
             || !state.memory.objects.values().any(|e| e.building)
             || state.memory.objects.values().any(|e| !e.building && !e.lost
@@ -1891,7 +1891,7 @@ fn think_with_cache(
         }
         // Only request a tower after the remote barracks actually stands.
         // A blocked shore must not keep filling the home base with towers.
-        if !view.own.iter().any(|oil| sim.interner().resolve(oil.type_id) == "CAOILD"
+        if !view.own.iter().any(|oil| profiles.get(oil.type_id).is_some_and(|p|p.cash_site)
             && model::distance_sq(oil.cell, view.base_center) > 18 * 18
             && view.own.iter().any(|u| model::distance_sq(u.cell, oil.cell) <= 8 * 8
                 && sim.interner().object_type(u.type_id, rules).is_some_and(|t|
@@ -1899,13 +1899,12 @@ fn think_with_cache(
             && !view.own.iter().any(|u| u.kind == model::Kind::Defense
                 && model::distance_sq(u.cell, oil.cell) <= 8 * 8))
         { return None; }
-        ["GAPILL", "NALASR", "YAGGUN"].iter().find_map(|name| {
-            let ty = rules.object(name)?;
-            let index = ty.base_plan_type_index;
-            (roster.can_build(sim, rules, ty) && !site_failed(house, index)
-                && view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == *name).count() < 2)
-                .then_some(index)
-        })
+        rules.all_objects().filter(|ty| ty.category==crate::rules::object_type::ObjectCategory::Building
+            && ty.cost<=800 && ty.power>=-50 && ty.is_base_defense
+            && sim.interner().get(&ty.id).and_then(|id|profiles.get(id)).is_some_and(|p|p.hits_ground())
+            && roster.can_build(sim,rules,ty) && !site_failed(house,ty.base_plan_type_index)
+            && view.own.iter().filter(|u| sim.interner().resolve(u.type_id)==ty.id).count()<2)
+            .min_by_key(|ty|(ty.cost,ty.base_plan_type_index)).map(|ty|ty.base_plan_type_index)
     };
     // Secure the PCV prerequisite before late-game structures consume
     // the remaining build area. A Slave Miner needs no refinery chain.

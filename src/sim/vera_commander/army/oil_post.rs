@@ -12,27 +12,26 @@ fn barracks(profiles: &Profiles, u: &Own) -> bool {
         .is_some_and(|p| p.factory == Some(FactoryType::InfantryType))
 }
 
-fn oil(sim: &Simulation, id: InternedId) -> bool {
-    sim.interner().resolve(id) == "CAOILD"
+fn oil(profiles: &Profiles, id: InternedId) -> bool {
+    profiles.get(id).is_some_and(|p|p.cash_site)
 }
 
-fn guard(sim: &Simulation, u: &Own) -> bool {
-    !u.in_team
-        && !u.docked
-        && matches!(
-            sim.interner().resolve(u.type_id),
-            "E1" | "E2" | "INIT" | "GGI"
-        )
+fn guard(profiles:&Profiles,id:InternedId)->bool{
+    profiles.get(id).is_some_and(|p|p.kind==Kind::Infantry && !p.flies && !p.c4 && !p.spy
+        && !p.detect_disguise && p.cost<=400 && p.hits_ground())
 }
 
 pub(super) fn defend(
     sim: &Simulation,
     view: &View,
+    profiles: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
 ) {
     for derrick in view.own.iter().filter(|u| {
-        u.kind.building() && oil(sim, u.type_id) && distance_sq(u.cell, view.base_center) > 25 * 25
+        u.kind.building()
+            && oil(profiles, u.type_id)
+            && distance_sq(u.cell, view.base_center) > 25 * 25
     }) {
         let Some(reach) = infantry_reach_near(sim, derrick.cell) else {
             continue;
@@ -41,7 +40,9 @@ pub(super) fn defend(
             .army()
             .filter(|u| {
                 u.kind == Kind::Infantry
-                    && guard(sim, u)
+                    && !u.in_team
+                    && !u.docked
+                    && guard(profiles, u.type_id)
                     && distance_sq(u.cell, derrick.cell) <= 12 * 12
                     && reaches(sim, reach, u.cell, 0)
             })
@@ -65,11 +66,11 @@ pub(super) fn defend(
     }
 }
 
-pub(super) fn local(sim: &Simulation, view: &View, profiles: &Profiles, b: &Own) -> bool {
+pub(super) fn local(_sim: &Simulation, view: &View, profiles: &Profiles, b: &Own) -> bool {
     barracks(profiles, b)
         && distance_sq(b.cell, view.base_center) > 25 * 25
         && view.own.iter().any(|u| {
-            u.kind.building() && oil(sim, u.type_id) && distance_sq(u.cell, b.cell) <= 16 * 16
+            u.kind.building() && oil(profiles, u.type_id) && distance_sq(u.cell, b.cell) <= 16 * 16
         })
 }
 
@@ -124,7 +125,7 @@ pub(in super::super) fn train(
                 && sim
                     .entities()
                     .get(id)
-                    .is_some_and(|e| oil(sim, e.type_ref()))
+                    .is_some_and(|e| oil(profiles, e.type_ref()))
                 && !hut_given_up(state, id, view.frame)
                 && !state.hut_trips.values().any(|t| t.hut == id)
                 && !view.contacts().any(|e| {
@@ -136,7 +137,7 @@ pub(in super::super) fn train(
             .any(|u| u.kind == Kind::Engineer && nearby(u.cell));
         let guards = view
             .army()
-            .filter(|u| u.kind == Kind::Infantry && guard(sim, u) && nearby(u.cell))
+            .filter(|u| u.kind == Kind::Infantry && !u.in_team && !u.docked && guard(profiles,u.type_id) && nearby(u.cell))
             .count();
         if emergency || (!needs_engineer && (guards >= 3 || cash < 1500 && queue.is_none())) {
             continue;
@@ -149,7 +150,7 @@ pub(in super::super) fn train(
                 let wanted = if needs_engineer {
                     profiles.get(id)?.kind == Kind::Engineer
                 } else {
-                    matches!(obj.id.as_str(), "E1" | "E2" | "INIT")
+                    guard(profiles, id)
                 };
                 (wanted
                     && roster.can_build(sim, rules, obj)
@@ -192,7 +193,7 @@ pub(in super::super) fn train(
 #[test]
 fn remote_barracks_trains_an_engineer_then_a_guard() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
-    let rules=RuleSet::from_ini(&clear_ground_ini("[Countries]\n0=Americans\n1=Russians\n[BuildingTypes]\n0=NAHAND\n1=CAOILD\n[NAHAND]\nStrength=500\nFactory=InfantryType\nTechLevel=1\nOwner=Americans,Russians\n[CAOILD]\nStrength=1000\nNeedsEngineer=yes\n[InfantryTypes]\n0=E2\n1=SENGINEER\n[E2]\nStrength=125\nTechLevel=1\nOwner=Americans,Russians\nSpeed=4\nPrerequisite=NAHAND\nCost=100\n[SENGINEER]\nStrength=75\nSpeed=4\nPrerequisite=NAHAND\nEngineer=yes\nTechLevel=1\nOwner=Americans,Russians\nCost=500\n")).unwrap();
+    let rules=RuleSet::from_ini(&clear_ground_ini("[Countries]\n0=Americans\n1=Russians\n[BuildingTypes]\n0=NAHAND\n1=CAOILD\n[NAHAND]\nStrength=500\nFactory=InfantryType\nTechLevel=1\nOwner=Americans,Russians\n[CAOILD]\nProduceCashAmount=20\nProduceCashDelay=30\nStrength=1000\nNeedsEngineer=yes\n[InfantryTypes]\n0=E2\n1=SENGINEER\n[E2]\nPrimary=Rifle\nStrength=125\nTechLevel=1\nOwner=Americans,Russians\nSpeed=4\nPrerequisite=NAHAND\nCost=100\n[SENGINEER]\nStrength=75\nSpeed=4\nPrerequisite=NAHAND\nEngineer=yes\nTechLevel=1\nOwner=Americans,Russians\nCost=500\n[Rifle]\nDamage=20\nROF=15\nRange=4\nProjectile=Shot\nWarhead=AP\n[Shot]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n")).unwrap();
     let mut sim = rival_arena_with_size(&rules, 3, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);

@@ -134,6 +134,7 @@ pub(crate) struct Profile {
     pub factory: Option<FactoryType>,
     /// The kind of a building: a naval yard.
     pub naval_factory: bool,
+    pub cash_site: bool,
     pub capturable_tech: bool,
     /// A building that takes in ore ([`is_refinery`]).
     pub refinery: bool,
@@ -534,6 +535,10 @@ impl Profile {
             zone: object.movement_zone,
             factory: object.factory_type(),
             naval_factory: object.category == ObjectCategory::Building && object.naval,
+            cash_site: object.category == ObjectCategory::Building
+                && object.needs_engineer
+                && object.produce_cash_amount > 0
+                && object.produce_cash_delay > 0,
             capturable_tech: object.category == ObjectCategory::Building
                 && object.capturable
                 && object.needs_engineer,

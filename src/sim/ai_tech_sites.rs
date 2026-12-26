@@ -421,7 +421,7 @@ fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
             continue;
         }
         let Some(airport) = test.interner.object_type(entity.type_ref(), test.rules) else { continue };
-        let oil = airport.id.eq_ignore_ascii_case("CAOILD") && airport.base_normal;
+        let oil = airport.needs_engineer && airport.produce_cash_amount>0 && airport.produce_cash_delay>0 && airport.base_normal;
         if !oil && (!guarded || barracks || !provides_paradrop(test.rules, airport)) {
             continue;
         }

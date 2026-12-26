@@ -20,7 +20,7 @@ fn tech_rules_with_mobile_base(mobile: bool) -> RuleSet {
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
-         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n10=BARR\n11=VAULT\n12=AIRPORT\n13=AA\n14=SILO\n15=PROTECTED\n16=CAOILD\n[CAOILD]\nStrength=500\nNeedsEngineer=yes\nBaseNormal=yes\n\
+         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n10=BARR\n11=VAULT\n12=AIRPORT\n13=AA\n14=SILO\n15=PROTECTED\n16=CAOILD\n[CAOILD]\nProduceCashAmount=20\nProduceCashDelay=30\nStrength=500\nNeedsEngineer=yes\nBaseNormal=yes\n\
          [SuperWeaponTypes]\n0=ParaDropSpecial\n1=NukeSpecial\n\
          [ParaDropSpecial]\nType=ParaDrop\n[NukeSpecial]\nType=MultiMissile\n\
          [PROTECTED]\nStrength=400\nIsBaseDefense=yes\nAntiInfantryValue=10\nSuperWeapon=NukeSpecial\n\

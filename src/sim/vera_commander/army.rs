@@ -1376,7 +1376,7 @@ pub(crate) fn think_keeping(
         .unreachable
         .retain(|id| memory.objects.contains_key(id));
     if tuning.next_gen {
-        oil_post::defend(sim, view, state, orders);
+        oil_post::defend(sim, view, profiles, state, orders);
     }
     let resting = if tuning.next_gen {
         recovery::pull_back(sim, rules, view, profiles, state, orders)
