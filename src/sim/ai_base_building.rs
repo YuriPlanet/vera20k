@@ -562,7 +562,8 @@ pub(crate) fn update_production_choices(
         && session.battle_frame() < 3600;
     // House production runs before the commander. A newly placed
     // structure wakes it later this frame, so wait for the fresh plan.
-    if opening && house.vera_commander().is_some_and(|state| state.next_think <= session.battle_frame()) {
+    if opening && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.think_frames > 1)
+        && house.vera_commander().is_some_and(|state| state.next_think <= session.battle_frame()) {
         return;
     }
     if !opening && !rules.ra2() && (session.binary_frame() as i32) % 8 != 0 {
