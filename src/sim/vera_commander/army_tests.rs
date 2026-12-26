@@ -850,6 +850,32 @@ fn multi_tactics_siege_chopper_deploys_at_standoff_and_undeploys_on_retreat() {
         "undeployed Siege Chopper over clear land within artillery range must deploy"
     );
 
+    let mobile = BrainTuning {
+        multi_tactics: true,
+        next_gen: true,
+        kite_air: true,
+        ..Default::default()
+    };
+    // A pair of flying choppers must not qualify the group for the
+    // two-artillery shortcut to launching an assault.
+    let second = Own { id: 2, ..chopper.clone() };
+    let pair = [&chopper, &second];
+    assert!(formation::has_siege_pair(&pair, &profiles, &tuning));
+    assert!(!formation::has_siege_pair(&pair, &profiles, &mobile));
+    let mut air_orders = Orders::new(view.owner, 500, 500);
+    let mut flying = ArmyState::default();
+    tactics::manage_siege_choppers(
+        &sim, &view, &profiles, &mobile, &mut flying, &mut air_orders, &mut Vec::new(),
+    );
+    assert!(air_orders.groups().is_empty() && !air_orders.held(1));
+    view.own[0].deployed = true;
+    tactics::manage_siege_choppers(
+        &sim, &view, &profiles, &mobile, &mut flying, &mut air_orders, &mut Vec::new(),
+    );
+    assert!(air_orders.held(1));
+    assert!(air_orders.groups().iter().flatten().any(|env|
+        matches!(env.payload, Command::DeployMcv { entity_id: 1 })));
+
     // On Retreat, a deployed Siege Chopper must pack back up.
     state.mode = Mode::Retreat;
     let mut deployed_chopper = chopper;

@@ -584,6 +584,15 @@ pub(super) fn manage_siege_choppers(
             orders.hold(unit.id);
             continue;
         }
+        // Mobile gunships stay available to the flier group and its
+        // flank wing. A loaded game may still have one in artillery mode.
+        if profile.stays_mobile(tuning) {
+            if unit.deployed {
+                orders.toggle_simple_deploy(state, unit);
+                orders.hold(unit.id);
+            }
+            continue;
+        }
         let range = profile.deployed_range;
         let targets = || {
             view.seen.iter().filter(|enemy| {
