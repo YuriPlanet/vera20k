@@ -61,6 +61,7 @@ pub(crate) mod obstacles;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
 mod superweapons;
+pub(crate) use superweapons::sphere_eta;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
 pub(crate) use bridges::{blew, hut_given_up};

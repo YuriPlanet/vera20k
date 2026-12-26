@@ -9,6 +9,7 @@
 //!   water, or warps a friendly armored strike group behind enemy lines onto a
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
+mod grid;
 use super::tactics::friendly_infantry_in_3x3;
 use super::*;
 use crate::map::entities::EntityCategory;
@@ -56,7 +57,7 @@ pub(super) fn manage_superweapons(
         return Vec::new();
     }
 
-    try_iron_curtain(sim, rules, view, profiles, state, orders, main, log);
+    try_iron_curtain(sim, rules, view, profiles, state, orders, main, tuning.next_gen, log);
     try_chronosphere(
         sim,
         rules,
@@ -70,6 +71,18 @@ pub(super) fn manage_superweapons(
         enemy_buildings,
         log,
     )
+}
+
+/// Start buying the strike group while the sphere is charging.
+pub(crate) fn sphere_eta(sim:&Simulation, rules:&RuleSet, owner:InternedId) -> Option<i32> {
+    let supers=sim.super_weapons().get(&owner)?;
+    let frame=sim.session().binary_frame() as i32;
+    rules.super_weapon_order.iter().filter_map(|name|{
+        let ty=rules.super_weapon(name)?;
+        if ty.kind != SuperWeaponKind::ChronoSphere || ty.use_charge_drain || (rules.ares_form() && ty.money_amount!=0) {return None;}
+        let instance=supers.get(&sim.interner().get(name)?)?;
+        (instance.is_active() && !instance.is_suspended()).then(|| instance.charge_remaining(frame).max(0))
+    }).min()
 }
 
 /// Finds a ready, launchable superweapon of `kind` owned by `view.owner`.
@@ -142,6 +155,7 @@ fn try_iron_curtain(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     main: &[&Own],
+    assemble: bool,
     log: &mut Vec<String>,
 ) {
     let Some((sw_type_id, _)) =
@@ -170,6 +184,9 @@ fn try_iron_curtain(
             })
             .collect();
 
+        if assemble && grid::gather(sim, view, profiles, state, orders, &candidates, false) {
+            return;
+        }
         let mut best: Option<(i64, usize, (u16, u16))> = None;
         for &anchor in &candidates {
             let center = anchor.cell;
@@ -212,6 +229,13 @@ fn try_iron_curtain(
         }
         if let Some((value, count, cell)) = best {
             orders.launch_super_weapon(sw_type_id, cell);
+            if assemble {
+                let push: Vec<_> = candidates.iter().copied()
+                    .filter(|u| grid::inside(u.cell, cell)).collect();
+                for u in &push { state.orders.remove(&u.id); }
+                orders.attack_move(state, &push, state.target_cell);
+                for u in push { orders.hold(u.id); }
+            }
             log.push(format!(
                 "superweapon: Iron Curtain on {} advancing vehicles worth {} at {:?}",
                 count, value, cell
@@ -280,6 +304,18 @@ fn try_chronosphere(
     let Some((sphere_id, sphere_sw)) =
         find_ready_super(sim, rules, view.owner, SuperWeaponKind::ChronoSphere)
     else {
+        if tuning.next_gen && !enemy_buildings.is_empty()
+            && sphere_eta(sim,rules,view.owner).is_some_and(|eta| eta<=450)
+            && state.mode != Mode::Retreat
+        {
+            let waiting: Vec<_> = main.iter().copied().filter(|u| !state.wave.contains(&u.id)
+                && distance_sq(u.cell,view.base_center)<=32*32).collect();
+            if !grid::gather(sim,view,profiles,state,orders,&waiting,true)
+                && let Some((_,ids,_))=find_friendly_chrono_cluster(view,profiles,&waiting,sim.interner().get("SREF"))
+                && ids.len()==9 {
+                for id in ids { orders.hold(id); }
+            }
+        }
         return Vec::new();
     };
     let Some(warp_id) = find_chrono_warp(sim, rules, sphere_sw) else {
@@ -300,7 +336,14 @@ fn try_chronosphere(
     }
 
     // Priority 2: Chrono-drop a friendly vehicle cluster onto an enemy backdoor.
-    let Some((src, squad_ids, value)) = find_friendly_chrono_cluster(view, profiles, main) else {
+    let available: Vec<_> = main.iter().copied().filter(|u| !orders.held(u.id)).collect();
+    let main = if tuning.next_gen { &available[..] } else { main };
+    if tuning.next_gen && !enemy_buildings.is_empty()
+        && grid::gather(sim, view, profiles, state, orders, main, true)
+    {
+        return Vec::new();
+    }
+    let Some((src, squad_ids, value)) = find_friendly_chrono_cluster(view, profiles, main, if tuning.next_gen { sim.interner().get("SREF") } else { None }) else {
         return Vec::new();
     };
     let Some((target_id, target_cell, landing)) = find_chrono_landing(
@@ -470,6 +513,7 @@ fn find_friendly_chrono_cluster(
     view: &View,
     profiles: &Profiles,
     main: &[&Own],
+    preferred: Option<InternedId>,
 ) -> Option<((u16, u16), Vec<u64>, i64)> {
     let vehicles: Vec<&Own> = main
         .iter()
@@ -482,7 +526,7 @@ fn find_friendly_chrono_cluster(
                 && !u.invulnerable
         })
         .collect();
-    let mut best: Option<(i64, usize, (u16, u16), Vec<u64>)> = None;
+    let mut best: Option<(usize, i64, usize, (u16, u16), Vec<u64>)> = None;
     for &anchor in &vehicles {
         let center = anchor.cell;
         // CRITICAL: Chronosphere kills infantry and organic units in the 3x3 box!
@@ -509,10 +553,12 @@ fn find_friendly_chrono_cluster(
         if bystander_inside {
             continue;
         }
+        let mut prisms = 0;
         let mut ids = Vec::new();
         let mut value: i64 = 0;
         for &u in &vehicles {
             if (i32::from(u.cell.0) - cx).abs() <= 1 && (i32::from(u.cell.1) - cy).abs() <= 1 {
+                prisms += usize::from(Some(u.type_id) == preferred);
                 ids.push(u.id);
                 value += i64::from(profiles.get(u.type_id).map_or(0, |p| p.cost));
             }
@@ -520,14 +566,14 @@ fn find_friendly_chrono_cluster(
         ids.sort_unstable();
         if ids.len() >= MIN_CHRONO_DROP_UNITS
             && value >= MIN_CLUSTER_VALUE
-            && best.as_ref().is_none_or(|&(v, c, cell, _)| {
-                (value, ids.len(), std::cmp::Reverse(center)) > (v, c, std::cmp::Reverse(cell))
+            && best.as_ref().is_none_or(|&(p, v, c, cell, _)| {
+                (prisms, value, ids.len(), std::cmp::Reverse(center)) > (p, v, c, std::cmp::Reverse(cell))
             })
         {
-            best = Some((value, ids.len(), center, ids));
+            best = Some((prisms, value, ids.len(), center, ids));
         }
     }
-    best.map(|(v, _, cell, ids)| (cell, ids, v))
+    best.map(|(_, v, _, cell, ids)| (cell, ids, v))
 }
 
 fn building_overlaps_3x3(
@@ -703,7 +749,7 @@ pub(super) fn find_friendly_chrono_cluster_for_test(
     profiles: &Profiles,
     main: &[&Own],
 ) -> Option<((u16, u16), Vec<u64>, i64)> {
-    find_friendly_chrono_cluster(view, profiles, main)
+    find_friendly_chrono_cluster(view, profiles, main, None)
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -733,5 +779,5 @@ pub(super) fn try_iron_curtain_for_test(
     orders: &mut Orders<'_>,
     main: &[&Own],
 ) {
-    try_iron_curtain(sim, rules, view, profiles, state, orders, main, &mut Vec::new());
+    try_iron_curtain(sim, rules, view, profiles, state, orders, main, true, &mut Vec::new());
 }

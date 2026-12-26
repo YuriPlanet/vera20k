@@ -727,6 +727,13 @@ pub(crate) fn plan_with_roster(
     let mut notes = Vec::new();
     // Infantry's share of the army's worth, in percent: cheap infantry
     // crowd, die to splash and crushing, and cannot break a base alone.
+    let prism = sim.interner().get("SREF");
+    let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle
+        && !situation.income_inactive && !needs_cover && !situation.wants_mcv
+        && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
+        && prism.is_some() && sim.session().game_options().super_weapons
+        && super::army::sphere_eta(sim,rules,owner).is_some()
+        && view.army().filter(|u|Some(u.type_id)==prism).count()<9;
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);
     // Infantry the barracks may build for the carriers that fire with it
@@ -1045,6 +1052,9 @@ pub(crate) fn plan_with_roster(
                 entry.0 = entry.0.saturating_mul(2);
             } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
                 entry.0 = entry.0.saturating_mul(2);
+            }
+            if prep && Some(type_id)==prism && money >= cost {
+                entry.0=entry.0.saturating_mul(4);
             }
             // Mobility pays more on short-lived openings. Cheap units can
             // get out of a threatened factory before the enemy reaches it.
