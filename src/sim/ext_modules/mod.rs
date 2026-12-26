@@ -109,8 +109,10 @@ pub mod ingress;
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub mod offline_async;
 
+/// Offline checkpoint envelope family, not a valid Wasm binary.
+pub(super) const ASYNC_CHECKPOINT_PREFIX: &[u8] = b"VERA.ASYNC.CP";
 /// Reserved inert slot identity. A missing worker fails closed (the export
-/// traps); saves carrying this marker cannot be resumed as synchronous AI.
+/// traps); an active marker alone is not a valid checkpoint.
 pub(super) const ASYNC_SLOT_MARKER: &[u8] = &[
     0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1, 7, 21, 2, 6, 109, 101, 109, 111, 114, 121, 2, 0, 8, 111, 110, 95, 102, 114, 97, 109, 101, 0, 0, 10, 5, 1, 3, 0, 0, 11, 0, 15, 14, 118, 101, 114, 97, 46, 97, 115, 121, 110, 99, 46, 114, 49, 55,
 ];
@@ -3039,26 +3041,52 @@ fn insert_ext_slot(
 /// Instantiates the modules a save carried and puts back their state.
 /// An error means this game cannot continue the save.
 pub fn restore_ext_modules(
+    session: &crate::sim::scenario_session::ScenarioSession,
     entities: &mut EntityStore,
     houses: &mut crate::sim::houses::Houses,
     triggers: &mut TriggerRuntime,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
 ) -> Result<(), String> {
     let slots = ext_modules.take_pending_slots();
-    if slots.iter().any(|saved| saved.bytes.as_slice() == ASYNC_SLOT_MARKER) {
-        return Err("experimental offline async AI save/restore requires A4".into());
+    // Pre-A4 active markers have no guest or checkpoint; never run them
+    // as synchronous AI. Stopped markers can retain their disabled status.
+    if slots.iter().any(|saved| saved.bytes.as_slice() == ASYNC_SLOT_MARKER
+        && (saved.disabled.is_none() || !saved.orders.is_empty() || !saved.source.is_bot())) {
+        return Err("legacy async marker has no restorable checkpoint".into());
+    }
+    for saved in &slots {
+        if (saved.bytes.starts_with(ASYNC_CHECKPOINT_PREFIX) || saved.bytes.as_slice() == ASYNC_SLOT_MARKER)
+            && slots.iter().filter(|other| other.source == saved.source).count() != 1 {
+            return Err("duplicate saved async module source".into());
+        }
     }
     for saved in slots {
         let limits = saved.source.limits().with_seats(saved.memory_seats);
-        let module = SimModule::restore(&saved.bytes, limits, &saved.state)
-            .map_err(|e| format!("{:?} module: {e}", saved.source))?;
+        let is_checkpoint = saved.bytes.starts_with(ASYNC_CHECKPOINT_PREFIX);
+        let module = if is_checkpoint {
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+            {
+                let marker = SimModule::load(ASYNC_SLOT_MARKER, limits)
+                    .map_err(|e| format!("async marker: {e}"))?;
+                let (seat, controller) = offline_async::restore_controller(session, houses, ext_modules.claims(), &saved)?;
+                ext_runtime_mut(ext_modules).async_workers.insert(seat, controller);
+                marker
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+            { return Err("offline async checkpoints are unavailable on this platform".into()); }
+        } else {
+            SimModule::restore(&saved.bytes, limits, &saved.state)
+                .map_err(|e| format!("{:?} module: {e}", saved.source))?
+        };
         ext_slots_mut(ext_modules).push(Slot {
             source: saved.source,
             name: saved.name.map(std::sync::Arc::from),
             code_digest: bot_code_digest(saved.source, &module),
             module,
-            rng: saved.rng,
-            started: saved.started,
+            rng: if is_checkpoint {
+                SimRng::new(session.seed() ^ (0x5645_5241_0000_0000 | saved.source.tag()))
+            } else { saved.rng },
+            started: !is_checkpoint && saved.started,
             disabled: saved.disabled,
             last_frame_ops: saved.last_frame_ops,
             frame_budget: u64::MAX,

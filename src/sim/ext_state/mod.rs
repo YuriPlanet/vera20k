@@ -556,6 +556,7 @@ pub struct ExtDriverVTable {
     ),
     pub receive_message: ReceiveMessageFn,
     pub restore: fn(
+        &ScenarioSession,
         &mut EntityStore,
         &mut Houses,
         &mut TriggerRuntime,
@@ -670,11 +671,15 @@ struct SavedExtModules {
 
 impl serde::Serialize for ExtModules {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if !self.pending.is_empty() {
+            return Err(<S::Error as serde::ser::Error>::custom(
+                "extension slots must be restored before saving again"));
+        }
         let slots = self
             .runtime
             .get()
             .map_or_else(|| Ok(Vec::new()), ExtRuntimeBackend::snapshot_slots)
-            .map_err(serde::ser::Error::custom)?;
+            .map_err(<S::Error as serde::ser::Error>::custom)?;
         SavedExtModules {
             slots,
             modifiers: self.modifiers.clone(),
@@ -1405,6 +1410,7 @@ impl Simulation {
                 );
             };
             return (vtable.restore)(
+                &self.session,
                 &mut self.substrate.entities,
                 &mut self.houses,
                 &mut self.trigger_runtime,

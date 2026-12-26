@@ -25,6 +25,10 @@ struct SeatJournal { sequence: u64, recent: VecDeque<SequencedReceipt> }
 pub(super) struct ReceiptJournal { by_seat: BTreeMap<u8, SeatJournal> }
 
 impl ReceiptJournal {
+    pub(super) fn latest_cursor(&self, seat: u8) -> u64 {
+        self.by_seat.get(&seat).map_or(0, |journal| journal.sequence)
+    }
+
     pub(super) fn push(&mut self, receipt: OrderReceipt) {
         let ModuleSource::Bot(seat) = receipt.ticket.source else { return; };
         let journal = self.by_seat.entry(seat).or_default();

@@ -2398,6 +2398,10 @@ mod offline_async_tests {
         assert_eq!(scene.sim.session().binary_frame().wrapping_sub(frame), 3);
         assert_eq!(worker::checkpoint_status(&scene.sim, 0).unwrap(), worker::CheckpointStatus::Waiting);
         assert!(crate::util::save_codec::serialize(scene.sim.ext_modules()).is_err());
+        let save_error = crate::sim::snapshot::GameSnapshot::save_validated_with_presentation(
+            &scene.sim, 0, scene.rules.simulation_config_hash(), "busy async checkpoint", 0,
+            &[], &[], None, None, None, None).unwrap_err();
+        assert!(save_error.to_string().contains("settled checkpoint"), "{save_error}");
         assert!(worker::resume_checkpoint(&mut scene.sim, 0));
         worker::pause_for_test(&scene.sim, 0, false);
         wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.callbacks > 0));
@@ -2409,6 +2413,234 @@ mod offline_async_tests {
         assert!(worker::resume_checkpoint(&mut scene.sim, 0));
         assert_eq!(worker::checkpoint_status(&scene.sim, 0).unwrap(), worker::CheckpointStatus::Running);
         assert!(worker::stop(&mut scene.sim, 0));
+    }
+
+    // Two native moves with an explicit guest-side sequence and init
+    // sentinel. Save after first ack, before phase 1 can submit. After load
+    // the guest must not rerun Init or reissue ticket 1.
+    fn checkpoint_mover(actor: u64, second_frame: u32) -> Vec<u8> {
+        let target1 = cell_ref(5, 5);
+        let target2 = cell_ref(7, 7);
+        wat::parse_str(format!(r#"(module
+          (import "vera:sim@1.0" "frame" (func $frame (result i32)))
+          (import "vera:sim@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
+          (import "vera:sim@1.0" "async_receipt" (func $receipt (param i64 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (global $phase (mut i32) (i32.const 0))
+          (global $ticket (mut i64) (i64.const 0))
+          (func (export "vera_init")
+            (i32.store (i32.const 64) (i32.add (i32.load (i32.const 64)) (i32.const 1))))
+          (func (export "on_frame")
+            (if (i32.ne (i32.load (i32.const 64)) (i32.const 1)) (then unreachable))
+            (if (i32.ge_u (global.get $phase) (i32.const 2)) (then (return)))
+            (if (i32.and (i32.eq (global.get $phase) (i32.const 1))
+                         (i32.lt_u (call $frame) (i32.const {second_frame})))
+                (then (return)))
+            (if (i64.eqz (global.get $ticket))
+              (then
+                (i32.store (i32.const 256) (i32.const 0))
+                (i32.store (i32.const 260) (i32.const 1))
+                (i64.store (i32.const 264)
+                    (select (i64.const {target1}) (i64.const {target2}) (i32.eqz (global.get $phase))))
+                (i64.store (i32.const 272) (i64.const 0))
+                (i64.store (i32.const 280) (i64.const {actor}))
+                (if (call $submit (i32.const 256) (i32.const 32) (i32.const 8)) (then unreachable))
+                (if (i64.gt_s (i64.load (i32.const 8)) (i64.const 0))
+                  (then
+                    (if (i64.ne (i64.load (i32.const 8))
+                           (i64.add (i64.extend_i32_u (global.get $phase)) (i64.const 1)))
+                        (then unreachable))
+                    (global.set $ticket (i64.load (i32.const 8))))))
+              (else
+                (if (call $receipt (global.get $ticket) (i32.const 0) (i32.const 16)) (then unreachable))
+                (if (i64.ge_s (i64.load (i32.const 16)) (i64.const 4))
+                  (then
+                    (if (i64.ne (i64.load (i32.const 16)) (i64.const 4)) (then unreachable))
+                    (if (call $receipt (global.get $ticket) (i32.const 1) (i32.const 24)) (then unreachable))
+                    (if (i64.eq (i64.load (i32.const 24)) (i64.const 4))
+                      (then
+                        (global.set $phase (i32.add (global.get $phase) (i32.const 1)))
+                        (global.set $ticket (i64.const 0))))))))))"#)).unwrap()
+    }
+
+    #[test]
+    fn async_checkpoint_roundtrip_restores_guest_and_next_native_ticket() {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        // Keep the second proposal well after the explicit save barrier.
+        let second_frame = scene.sim.session().binary_frame().saturating_add(100);
+        let guest = checkpoint_mover(scene.own, second_frame);
+        worker::install(&mut scene.sim, &scene.rules, 0, &guest, config()).unwrap();
+        drive_until_ack(&mut scene, &[0]);
+        worker::request_checkpoint(&mut scene.sim, 0).unwrap();
+        wait_until(|| matches!(worker::checkpoint_status(&scene.sim, 0),
+            Ok(worker::CheckpointStatus::Ready { next_sequence: 1, generation: 1, .. })));
+        assert!(scene.sim.session().binary_frame() < second_frame);
+        let original = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
+        assert_eq!(original.receipts.len(), 1);
+        assert_eq!((original.receipts[0].receipt.applied, original.receipts[0].receipt.refused), (1, 0));
+        use crate::sim::{drivers::SimDrivers, snapshot::GameSnapshot};
+        let terrain = scene.sim.resolved_terrain().unwrap().clone();
+        let speed = scene.sim.terrain_speed_config().clone();
+        let bytes = GameSnapshot::save_validated(&scene.sim, 0, scene.rules.simulation_config_hash(),
+            "settled async checkpoint", 0);
+        let mut snapshot = GameSnapshot::load(&bytes).unwrap();
+        snapshot.attach_drivers(SimDrivers { ext: Some(crate::sim::ext_modules::driver()), ..SimDrivers::NONE });
+        scene.sim = snapshot.restore_checkpoint_map_for_test(
+            &scene.rules, scene.rules.overlay_registry(), terrain, speed).unwrap();
+        scene.sim.resolve_type_handles(&scene.rules);
+        let restored = live_diagnostics(&scene, 0);
+        assert_eq!((restored.generation, restored.submitted, restored.acknowledged), (2, 1, 1));
+        assert!(recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while live_diagnostics(&scene, 0).acknowledged != 2 {
+            assert!(Instant::now() < deadline, "restored guest did not complete ticket 2");
+            tick(&mut scene);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let d = live_diagnostics(&scene, 0);
+        assert_eq!((d.submitted, d.acknowledged, d.native_queued, d.completed), (2, 2, 1, 1));
+        let after = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
+        assert_eq!(after.receipts.len(), 1, "only the second proposal can enter the restored native receiver");
+        assert_eq!((after.receipts[0].receipt.applied, after.receipts[0].receipt.refused), (1, 0));
+        worker::request_checkpoint(&mut scene.sim, 0).unwrap();
+        wait_until(|| matches!(worker::checkpoint_status(&scene.sim, 0),
+            Ok(worker::CheckpointStatus::Ready { next_sequence: 2, generation: 2, .. })));
+    }
+
+    #[test]
+    fn async_checkpoint_unacked_native_receipt_blocks_save_and_fault_falls_back() {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        let actor = scene.own;
+        let target = cell_ref(5, 5);
+        let trap_frame = scene.sim.session().binary_frame().saturating_add(80);
+        let guest = wat::parse_str(format!(r#"(module
+            (import "vera:sim@1.0" "frame" (func $frame (result i32)))
+            (import "vera:sim@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (global $sent (mut i32) (i32.const 0))
+            (func (export "on_frame")
+              (if (i32.ge_u (call $frame) (i32.const {trap_frame})) (then unreachable))
+              (if (global.get $sent) (then (return)))
+              (i32.store (i32.const 256) (i32.const 0))
+              (i32.store (i32.const 260) (i32.const 1))
+              (i64.store (i32.const 264) (i64.const {target}))
+              (i64.store (i32.const 272) (i64.const 0))
+              (i64.store (i32.const 280) (i64.const {actor}))
+              (if (call $submit (i32.const 256) (i32.const 32) (i32.const 8)) (then unreachable))
+              (if (i64.gt_s (i64.load (i32.const 8)) (i64.const 0))
+                (then (global.set $sent (i32.const 1))))))"#)).unwrap();
+        worker::install(&mut scene.sim, &scene.rules, 0, &guest, config()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while live_diagnostics(&scene, 0).completed != 1 {
+            assert!(Instant::now() < deadline);
+            tick(&mut scene);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        worker::request_checkpoint(&mut scene.sim, 0).unwrap();
+        assert_eq!(worker::checkpoint_status(&scene.sim, 0).unwrap(), worker::CheckpointStatus::Waiting);
+        assert!(crate::util::save_codec::serialize(scene.sim.ext_modules()).is_err());
+        assert_eq!(live_diagnostics(&scene, 0).acknowledged, 0);
+        while worker::diagnostics(&scene.sim, 0).is_some() {
+            assert!(Instant::now() < deadline, "worker with a possibly executed command must fall back");
+            tick(&mut scene);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let page = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
+        assert_eq!(page.receipts.len(), 1);
+        assert_eq!((page.receipts[0].receipt.applied, page.receipts[0].receipt.refused), (1, 0));
+        assert!(scene.sim.ext_modules().status().iter().any(|(source, reason)| *source == ModuleSource::Bot(0)
+            && reason.as_deref().is_some_and(|s| s.contains("generation 1") && s.contains("unreachable"))));
+    }
+
+    #[test]
+    fn async_checkpoint_recovery_uses_new_epoch_and_retained_guest_state() {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        let trap_start = scene.sim.session().binary_frame().saturating_add(16);
+        let trap_end = trap_start + 16;
+        let guest = wat::parse_str(format!(r#"(module
+            (import "vera:sim@1.0" "frame" (func $frame (result i32)))
+            (memory (export "memory") 1)
+            (global $count (mut i32) (i32.const 0))
+            (func (export "vera_init") (i32.store (i32.const 64) (i32.const 42)))
+            (func (export "on_frame")
+              (if (i32.ne (i32.load (i32.const 64)) (i32.const 42)) (then unreachable))
+              (if (i32.and (i32.ge_u (call $frame) (i32.const {trap_start}))
+                           (i32.lt_u (call $frame) (i32.const {trap_end}))) (then unreachable))
+              (if (i32.ge_u (call $frame) (i32.const {trap_end}))
+                (then (if (i32.eqz (global.get $count)) (then unreachable))))
+              (global.set $count (i32.add (global.get $count) (i32.const 1)))))"#)).unwrap();
+        worker::install(&mut scene.sim, &scene.rules, 0, &guest, config()).unwrap();
+        tick(&mut scene);
+        wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.callbacks > 0));
+        worker::request_checkpoint(&mut scene.sim, 0).unwrap();
+        wait_until(|| matches!(worker::checkpoint_status(&scene.sim, 0),
+            Ok(worker::CheckpointStatus::Ready { next_sequence: 0, .. })));
+        assert!(worker::resume_checkpoint(&mut scene.sim, 0));
+        wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Idle));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let before = live_diagnostics(&scene, 0);
+            if before.phase == worker::WorkerPhase::Faulted { break; }
+            assert!(Instant::now() < deadline, "expected real guest trap");
+            tick(&mut scene);
+            // Observe each published callback's completion or fault before
+            // the next owner tick could consume the fault and restart.
+            if live_diagnostics(&scene, 0).published > before.published {
+                wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d|
+                    d.phase == worker::WorkerPhase::Faulted || d.callbacks > before.callbacks));
+            }
+        }
+        // The next owner safe point is after the transient bad frame range.
+        // This fixture advances the binary clock; the trap itself and the
+        // restored guest callback are both actual Wasm execution.
+        scene.sim.session_mut_for_test().set_binary_frame_for_test(trap_end + 1);
+        tick(&mut scene);
+        let replacement = live_diagnostics(&scene, 0);
+        assert_eq!((replacement.generation, replacement.restart_attempts), (2, 1));
+        tick(&mut scene);
+        wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.callbacks > 0));
+        assert!(scene.sim.ext_modules().status().iter().any(|(source, reason)|
+            *source == ModuleSource::Bot(0) && reason.is_none()));
+        assert!(recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty());
+    }
+
+    #[test]
+    fn async_stopped_marker_roundtrip_keeps_native_fallback() {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        worker::install(&mut scene.sim, &scene.rules, 0, &quiet(), config()).unwrap();
+        assert!(worker::stop(&mut scene.sim, 0));
+        let loaded = restored_arena(&scene);
+        assert!(worker::diagnostics(&loaded, 0).is_none());
+        assert!(loaded.ext_modules().status().iter().any(|(source, reason)|
+            *source == ModuleSource::Bot(0) && reason.as_deref().is_some_and(|r| r.contains("offline async AI stopped"))));
+    }
+
+    #[test]
+    fn async_checkpoint_restore_rejects_wrong_version_and_grant() {
+        use crate::sim::ext_modules::{ExtRuntimeBackend, ext_runtime};
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        worker::install(&mut scene.sim, &scene.rules, 0, &quiet(), config()).unwrap();
+        worker::request_checkpoint(&mut scene.sim, 0).unwrap();
+        wait_until(|| matches!(worker::checkpoint_status(&scene.sim, 0),
+            Ok(worker::CheckpointStatus::Ready { .. })));
+        let mut saved = ExtRuntimeBackend::snapshot_slots(ext_runtime(scene.sim.ext_modules()).unwrap()).unwrap().remove(0);
+        let version = b"VERA.ASYNC.CP".len();
+        saved.bytes[version] = 255;
+        assert!(worker::restore_controller(scene.sim.session(), scene.sim.houses(),
+            scene.sim.ext_modules().claims(), &saved).is_err());
+        saved.bytes[version] = 1;
+        saved.source = ModuleSource::Bot(1);
+        assert!(worker::restore_controller(scene.sim.session(), scene.sim.houses(),
+            scene.sim.ext_modules().claims(), &saved).is_err());
+        saved.source = ModuleSource::Bot(0);
+        scene.sim.install_session_mode(ScenarioGameMode::Lan);
+        assert!(worker::restore_controller(scene.sim.session(), scene.sim.houses(),
+            scene.sim.ext_modules().claims(), &saved).is_err());
     }
 
     #[test]

@@ -28,7 +28,7 @@ const STOPPED: u8 = 5;
 
 /// SavedSlot's existing bytes field carries this versioned offline-only
 /// envelope, not a synchronous Wasm module. No save-layout fields change.
-pub(super) const CHECKPOINT_MAGIC: &[u8] = b"VERA.ASYNC.CP\x01";
+const CHECKPOINT_MAGIC: &[u8] = b"VERA.ASYNC.CP\x01";
 const CHECKPOINT_HEADER: usize = 4 + 4 + 4 + 8 + 8 + 8 + 4 + 1;
 
 #[derive(Clone)]
@@ -112,6 +112,7 @@ pub(super) struct Controller {
     generation: u64,
     restart_attempts: u8,
     checkpoint_serial: u64,
+    last_checkpoint: Option<Arc<WorkerCheckpoint>>,
     house: usize,
     config: Config,
     published: u64,
@@ -172,57 +173,74 @@ fn authority(sim: &Simulation, seat: u8) -> Option<usize> {
 pub fn install(sim: &mut Simulation, rules: &RuleSet, seat: u8, bytes: &[u8],
     config: Config) -> Result<(), String> {
     let house = authority(sim, seat).ok_or("offline async AI requires a standard computer seat in offline skirmish")?;
-    if config.snapshot_interval == 0 || config.snapshot_interval > 120 {
-        return Err("snapshot interval must be 1..=120 frames".into());
-    }
-    if config.max_observation_lag < config.snapshot_interval || config.max_observation_lag > 600
-        || config.mailbox_capacity == 0 || config.mailbox_capacity > 4096
-    {
-        return Err("invalid async mailbox or lag limits".into());
-    }
+    validate_config(config)?;
     if bytes == ASYNC_SLOT_MARKER || ext_slots(sim.ext_modules()).iter().any(|s| s.source == ModuleSource::Bot(seat)) {
         return Err("offline async AI requires an unoccupied seat module slot".into());
     }
     if bytes.is_empty() || bytes.len() > crate::map::ext_module_pack::MAX_MODULE_BYTES {
         return Err("async guest violates module source size limit".into());
     }
-    let controller = spawn_controller(sim, seat, house, config, Arc::from(bytes), 1, 0)?;
+    let controller = spawn_controller(sim.session(), seat, house, config, Arc::from(bytes), 1, 0, None, 0)?;
     sim.install_ext_module(rules, ModuleSource::Bot(seat), ASYNC_SLOT_MARKER)?;
     ext_runtime_mut(sim.ext_modules_mut()).async_workers.insert(seat, controller);
     Ok(())
 }
 
-fn spawn_controller(sim: &Simulation, seat: u8, house: usize, config: Config,
+fn validate_config(config: Config) -> Result<(), String> {
+    if config.snapshot_interval == 0 || config.snapshot_interval > 120 {
+        return Err("snapshot interval must be 1..=120 frames".into());
+    }
+    if config.max_observation_lag < config.snapshot_interval || config.max_observation_lag > 600
+        || config.mailbox_capacity == 0 || config.mailbox_capacity > 4096 {
+        return Err("invalid async mailbox or lag limits".into());
+    }
+    Ok(())
+}
+
+fn spawn_controller(session: &ScenarioSession, seat: u8, house: usize, config: Config,
     bytes: Arc<[u8]>, generation: u64, restart_attempts: u8,
+    checkpoint: Option<Arc<WorkerCheckpoint>>, receipt_cursor: u64,
 ) -> Result<Controller, String> {
-    let start_frame = sim.session().binary_frame();
+    let start_frame = session.binary_frame();
+    let watermark = checkpoint.as_ref().map_or(0, |cp| cp.next_sequence);
     let (inbox, producer) = IngressOwner::new_with_watermark(
-        config.mailbox_capacity, start_frame, generation, 0)
+        config.mailbox_capacity, start_frame, generation, watermark)
         .map_err(|e| format!("async mailbox: {e:?}"))?;
     let shared = Arc::new(Shared::default());
+    // All tickets below this watermark were settled and acknowledged at the
+    // checkpoint. Preserve totals/IDs; native per-instance counters restart.
+    shared.submitted.store(watermark, Ordering::Relaxed);
+    shared.acknowledged.store(watermark, Ordering::Relaxed);
     let thread_shared = Arc::clone(&shared);
     let thread_bytes = Arc::clone(&bytes);
-    let seed = sim.session().seed() as u64 ^ (u64::from(seat) + 1).wrapping_mul(0x9e3779b97f4a7c15);
+    let thread_checkpoint = checkpoint.clone();
+    let seed = session.seed() as u64 ^ (u64::from(seat) + 1).wrapping_mul(0x9e3779b97f4a7c15);
     let handle = thread::Builder::new().name(format!("vera-ai-seat-{seat}-g{generation}"))
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                worker_main(&thread_bytes, seat, seed, &thread_shared, producer)
+                worker_main(&thread_bytes, seat, seed, &thread_shared, producer, thread_checkpoint)
             }));
             match result {
                 Ok(Ok(())) => thread_shared.phase.store(STOPPED, Ordering::Release),
                 other => {
-                    let reason = match other { Ok(Err(e)) => e, _ => "worker panic".into() };
+                    let reason = match other {
+                        Ok(Err(e)) => e,
+                        Err(payload) => payload.downcast_ref::<String>().cloned()
+                            .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                            .map_or_else(|| "worker panic".to_owned(), |s| format!("worker panic: {s}")),
+                        Ok(Ok(())) => "worker ended".into(),
+                    };
                     if let Ok(mut failure) = thread_shared.failure.lock() { *failure = Some(reason); }
                     thread_shared.phase.store(FAULTED, Ordering::Release);
                 }
             }
         }).map_err(|e| format!("cannot spawn async AI: {e}"))?;
     let controller = Controller { shared, thread: handle.thread().clone(), bytes, generation,
-        restart_attempts, checkpoint_serial: 0, house, config,
+        restart_attempts, checkpoint_serial: 0, last_checkpoint: checkpoint, house, config,
         published: 0, replaced: 0, publication_busy: 0, last_snapshot_frame: None,
         last_capture_attempt: None, last_snapshot_bytes: 0, snapshot_micros: 0, snapshot_refused: 0,
         inbox, start_frame, sealed: VecDeque::new(), inflight: Vec::new(),
-        completions: VecDeque::new(), receipt_cursor: 0, native_queued: 0,
+        completions: VecDeque::new(), receipt_cursor, native_queued: 0,
         native_refused: 0, completed: 0, mailbox_busy: 0, stale: 0 };
     // No join, including on failed install or replacement.
     drop(handle);
@@ -292,6 +310,9 @@ pub fn checkpoint_status(sim: &Simulation, seat: u8) -> Result<CheckpointStatus,
 /// wait on the simulation thread. A new request gets a new request token.
 pub fn resume_checkpoint(sim: &mut Simulation, seat: u8) -> bool {
     let Some(c) = ext_runtime_mut(sim.ext_modules_mut()).async_workers.get_mut(&seat) else { return false; };
+    if let Some(cp) = c.ready_checkpoint() {
+        c.last_checkpoint = Some(cp);
+    }
     c.shared.checkpoint_request.store(0, Ordering::Release);
     c.thread.unpark();
     true
@@ -335,6 +356,58 @@ impl Controller {
         saved.started = cp.started;
         Ok(saved)
     }
+}
+
+/// Decode only the versioned, settled offline checkpoint envelope. The
+/// saved guest is loaded/restored on a new worker, never on the simulation
+/// thread. The native slot remains the inert marker and has no saved orders.
+pub(super) fn restore_controller(
+    session: &ScenarioSession, houses: &crate::sim::houses::Houses,
+    claims: &super::claims::DomainClaims, saved: &super::SavedSlot,
+) -> Result<(u8, Controller), String> {
+    let ModuleSource::Bot(seat) = saved.source else { return Err("async checkpoint is not a bot".into()); };
+    if !session_allowed(session) || saved.disabled.is_some() || !saved.orders.is_empty()
+        || saved.memory_seats != 0 {
+        return Err("async checkpoint needs an active settled offline bot".into());
+    }
+    let data = saved.bytes.strip_prefix(CHECKPOINT_MAGIC).ok_or("unsupported async checkpoint version")?;
+    if data.len() <= CHECKPOINT_HEADER { return Err("truncated async checkpoint".into()); }
+    // Header width checked above; slices below have fixed, known lengths.
+    let u32_at = |offset: usize| -> Result<u32, String> {
+        Ok(u32::from_le_bytes(data[offset..offset+4].try_into().map_err(|_| "async u32 header")?))
+    };
+    let u64_at = |offset: usize| -> Result<u64, String> {
+        Ok(u64::from_le_bytes(data[offset..offset+8].try_into().map_err(|_| "async u64 header")?))
+    };
+    let config = Config { snapshot_interval: u32_at(0)?, max_observation_lag: u32_at(4)?,
+        mailbox_capacity: u32_at(8)? as usize };
+    validate_config(config)?;
+    let generation = u64_at(12)?.checked_add(1).filter(|&g| g > 1).ok_or("invalid async generation")?;
+    let next_sequence = u64_at(20)?;
+    if next_sequence > i64::MAX as u64 { return Err("invalid async sequence".into()); }
+    let observed = u64_at(28)?;
+    let observed_frame = if observed == u64::MAX { None } else {
+        Some(u32::try_from(observed).map_err(|_| "invalid async observation frame")?)
+    };
+    if observed_frame.is_some_and(|f| f > session.binary_frame())
+        || saved.started != observed_frame.is_some()
+        || (!saved.started && next_sequence != 0) || !saved.rng.valid_checkpoint() {
+        return Err("invalid async checkpoint state or observation frame".into());
+    }
+    let house = u32_at(36)? as usize;
+    let restart_attempts = data[40];
+    let bytes = &data[CHECKPOINT_HEADER..];
+    if restart_attempts > 1 || bytes == ASYNC_SLOT_MARKER
+        || bytes.len() > crate::map::ext_module_pack::MAX_MODULE_BYTES
+        || !claims.bot_policy_of_seat(seat).is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player)
+        || !order_house_allowed(houses, claims, saved.source, house) {
+        return Err("invalid async checkpoint grant, guest size or retry budget".into());
+    }
+    let checkpoint = Arc::new(WorkerCheckpoint { request: 0, next_sequence, observed_frame,
+        started: saved.started, state: saved.state.clone(), rng: saved.rng.clone() });
+    let controller = spawn_controller(session, seat, house, config, Arc::from(bytes), generation,
+        restart_attempts, Some(checkpoint), 0)?;
+    Ok((seat, controller))
 }
 
 /// The native drain must fail closed if the sentinel is orphaned, even
@@ -382,14 +455,19 @@ pub(super) fn drive(sim: &mut Simulation, rules: &RuleSet) {
         match result {
             Ok(()) => { ext_runtime_mut(sim.ext_modules_mut()).async_workers.insert(seat, c); }
             Err(reason) => {
-                // Clean init may be retried once only if no proposal has ever
-                // been accepted, no native order is outstanding and the grant
-                // still matches. Otherwise the existing fallback owns the seat.
+                let reason = format!("async seat {seat} generation {} guest {:08x} at frame {}: {reason}",
+                    c.generation, super::fnv1a(c.bytes.iter().copied()), sim.session().binary_frame());
+                // A clean init or a settled checkpoint is safe only if no
+                // proposal has been accepted since that recovery point.
+                // Never replay a possibly paid/executed command from a
+                // stale checkpoint. The native fallback handles the rest.
+                let checkpoint = c.last_checkpoint.clone();
+                let watermark = checkpoint.as_ref().map_or(0, |cp| cp.next_sequence);
                 let retry = authority(sim, seat) == Some(c.house)
                     && c.shared.phase.load(Ordering::Acquire) == FAULTED
                     && c.restart_attempts == 0
-                    && c.shared.submitted.load(Ordering::Acquire) == 0
-                    && c.inbox.try_empty_watermark() == Ok(Some(0))
+                    && c.shared.submitted.load(Ordering::Acquire) == watermark
+                    && c.inbox.try_empty_watermark() == Ok(Some(watermark))
                     && c.sealed.is_empty() && c.inflight.is_empty() && c.completions.is_empty()
                     && ext_slots(sim.ext_modules())[index].orders.is_empty();
                 if retry {
@@ -397,6 +475,8 @@ pub(super) fn drive(sim: &mut Simulation, rules: &RuleSet) {
                     let config = c.config;
                     let bytes = Arc::clone(&c.bytes);
                     let next = c.generation.checked_add(1);
+                    let cursor = ext_runtime(sim.ext_modules()).map_or(0,
+                        |rt| rt.receipt_journal.latest_cursor(seat));
                     drop(c);
                     let notice = format!("async seat {seat} fault at frame {}: {reason}; trying one fresh instance",
                         sim.session().binary_frame());
@@ -404,7 +484,8 @@ pub(super) fn drive(sim: &mut Simulation, rules: &RuleSet) {
                     sim.ext_modules_mut().keep_log(notice.clone());
                     sim.post_module_notice(notice);
                     let replacement = next.ok_or_else(|| "async generation exhausted".to_owned())
-                        .and_then(|generation| spawn_controller(sim, seat, house, config, bytes, generation, 1));
+                        .and_then(|generation| spawn_controller(sim.session(), seat, house, config,
+                            bytes, generation, 1, checkpoint, cursor));
                     match replacement {
                         Ok(new) => { ext_runtime_mut(sim.ext_modules_mut()).async_workers.insert(seat, new); }
                         Err(error) => super::disable_ext_module(sim, index, Export::Frame,
@@ -555,16 +636,23 @@ impl Controller {
     }
 }
 
-fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: IngressProducer) -> Result<(), String> {
-    let mut module = SimModule::load(bytes, ModuleSource::Bot(seat).limits()).map_err(|e| e.to_string())?;
+fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: IngressProducer,
+    checkpoint: Option<Arc<WorkerCheckpoint>>,
+) -> Result<(), String> {
+    let limits = ModuleSource::Bot(seat).limits();
+    let mut module = match checkpoint.as_ref() {
+        Some(cp) => SimModule::restore(bytes, limits, &cp.state),
+        None => SimModule::load(bytes, limits),
+    }.map_err(|e| e.to_string())?;
     if !module.has_export(Export::Frame) || [Export::Rules, Export::Events, Export::Decide, Export::Message].iter()
         .any(|&export| module.has_export(export)) {
         return Err("offline async guest must export on_frame and no live-world callbacks".into());
     }
-    let mut rng = SimRng::new(seed);
-    let mut started = false;
-    let mut next_sequence = 0u64;
-    let mut observed_frame = None;
+    let mut rng = checkpoint.as_ref().map_or_else(|| SimRng::new(seed), |cp| cp.rng.clone());
+    let mut started = checkpoint.as_ref().is_some_and(|cp| cp.started);
+    let mut next_sequence = checkpoint.as_ref().map_or(0, |cp| cp.next_sequence);
+    let mut observed_frame = checkpoint.as_ref().and_then(|cp| cp.observed_frame);
+    drop(checkpoint);
     while !shared.stop.load(Ordering::Acquire) {
         shared.phase.store(IDLE, Ordering::Release);
         let request = shared.checkpoint_request.load(Ordering::Acquire);
@@ -580,6 +668,9 @@ fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: Ing
                 && !shared.stop.load(Ordering::Acquire) {
                 thread::park_timeout(Duration::from_millis(10));
             }
+            // Discard the pre-barrier image. After resume the owner will
+            // publish a new legal projection; no retained world reference.
+            let _ = shared.latest.lock().map_err(|_| "snapshot mailbox poisoned")?.take();
             continue;
         }
         let image = shared.latest.lock().map_err(|_| "snapshot mailbox poisoned")?.take();

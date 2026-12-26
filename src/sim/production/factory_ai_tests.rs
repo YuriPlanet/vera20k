@@ -835,7 +835,7 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
                 take_due_orders: |_, _, _, _, _, _, _, _| Vec::new(),
                 raise_command_outcome: |_, _, _, _, _, _| {},
                 receive_message: |_, _, _, _, _, _| Ok(()),
-                restore: |_, _, _, _| Ok(()),
+                restore: |_, _, _, _, _| Ok(()),
             };
         f.sim.attach_ext_driver(&VETO_DRIVER);
         let (tank, next) = (
