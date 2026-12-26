@@ -49,11 +49,11 @@ pub(super) fn gather(
                     .is_some_and(|p| !p.organic && !p.flies && p.speed > 0 && !p.naval)
         })
         .collect();
-    let prism = sim.interner().get("SREF");
+    let artillery = |id| profiles.get(id).is_some_and(|p| p.warp_artillery());
     tanks.sort_by_key(|u| {
         (
             saved(u).is_none(),
-            warp && Some(u.type_id) != prism,
+            warp && !artillery(u.type_id),
             if warp {
                 0
             } else {
@@ -109,7 +109,7 @@ pub(super) fn gather(
                         .min(9),
                     warp && tanks
                         .iter()
-                        .any(|u| u.cell == c && Some(u.type_id) == prism),
+                        .any(|u| u.cell == c && artillery(u.type_id)),
                     std::cmp::Reverse(c),
                 )
             })
@@ -244,7 +244,7 @@ pub(super) fn gather(
 fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::vera_commander::army::tests::{engineer_at, huts_view};
-    let rules=RuleSet::from_ini(&clear_ground_ini("[VehicleTypes]\n0=SREF\n1=TANK\n[SREF]\nStrength=200\nCost=1200\nSpeed=5\n[TANK]\nStrength=300\nCost=800\nSpeed=6\n")).unwrap();
+    let rules=RuleSet::from_ini(&clear_ground_ini("[VehicleTypes]\n0=LONG_GUN\n1=TANK\n[LONG_GUN]\nPrimary=Beam\nStrength=200\nCost=1200\nSpeed=5\n[TANK]\nStrength=300\nCost=800\nSpeed=6\n[Beam]\nRange=10\nROF=40\nDamage=100\nProjectile=Ray\nWarhead=Burn\n[Ray]\nAG=yes\n[Burn]\nWall=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n")).unwrap();
     let mut sim = rival_arena_with_size(&rules, 4, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
@@ -257,7 +257,7 @@ fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
                 category: EntityCategory::Unit,
                 type_id: sim
                     .interner()
-                    .get(if i == 4 { "SREF" } else { "TANK" })
+                    .get(if i == 4 { "LONG_GUN" } else { "TANK" })
                     .unwrap(),
                 ..engineer_at(i as u64 + 1, (20 + 3 * (i % 3), 20 + 3 * (i / 3)))
             })
@@ -350,6 +350,6 @@ fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
             .unwrap()
             .1
     };
-    assert_eq!(pick(None).len(), 6);
-    assert_eq!(pick(sim.interner().get("SREF")), vec![4, 5, 6]);
+    assert_eq!(pick(false).len(), 6);
+    assert_eq!(pick(true), vec![4, 5, 6]);
 }

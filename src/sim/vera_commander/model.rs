@@ -152,6 +152,7 @@ pub(crate) struct Profile {
     /// the bridge when that damage beats a roll of up to
     /// `BridgeStrength=` (`sim::bridge_state::damage_dispatch`). 0: none.
     pub bridge_blow: i32,
+    pub direct_fire: bool,
     /// Infantry that deploys to fire another weapon (`Deployer=`,
     /// `DeployFire=`): a GI, a Guardian GI. A Desolator's radiation and a
     /// psychic wave hurt the house's own infantry too; those deploy as the
@@ -543,6 +544,7 @@ impl Profile {
                 && object.undeploys_into.is_some(),
             bridge_hut: object.bridge_repair_hut,
             bridge_blow: 0,
+            direct_fire: object.spawns.is_none(),
             power: if object.category == ObjectCategory::Building {
                 object.power
             } else {
@@ -981,6 +983,16 @@ impl Profile {
             && self.deployed_range > 0
             && self.flies
             && self.walking_vs.iter().any(|&rate| rate > 0)
+    }
+
+    pub(crate) fn warp_artillery(&self) -> bool {
+        self.kind == Kind::Vehicle
+            && !self.organic
+            && !self.flies
+            && self.speed > 0
+            && self.ground_range >= 8
+            && self.rate_vs_buildings() > 0
+            && self.direct_fire
     }
 
     pub(crate) fn siege_breaker(&self, tuning: &crate::rules::vera_ai::BrainTuning) -> bool {
