@@ -7,7 +7,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::is_primary_crash_dump;
+use super::{MINIDUMP_FALLBACK_NAME, is_primary_crash_dump};
 
 const DEFAULT_LIMIT: usize = 10;
 const MAX_LIMIT: usize = 100;
@@ -123,9 +123,13 @@ fn read_preview(path: &Path) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Prefer the crash dump; among hang dumps choose the highest numeric sequence
-/// instead of depending on `read_dir` order.
+/// Prefer the crash dump; the in-process fallback is preferred over a late
+/// helper dump when both exist, and among hang dumps choose the highest
+/// numeric sequence instead of depending on `read_dir` order.
 fn dump_rank(name: &str) -> (u8, u64) {
+    if name == MINIDUMP_FALLBACK_NAME {
+        return (3, 0);
+    }
     if is_primary_crash_dump(name) {
         return (2, 0);
     }
@@ -592,6 +596,28 @@ mod tests {
             Some("minidump-fallback.dmp")
         );
         assert_eq!(entries[0].dump_bytes, 256);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fallback_dump_outranks_a_late_helper_dump_in_history() {
+        assert!(dump_rank(MINIDUMP_FALLBACK_NAME) > dump_rank("minidump.dmp"));
+        let root = fixture_root("fallback-over-helper");
+        let run = root.join("ra2-20261225T090000Z-10");
+        write(
+            &run.join("report.txt"),
+            "started_at=2026-12-25T09:00:00Z\nstatus=crash\nevent=native-crash code=0xc0000005 addr=0x1234 tid=42\ndump_status=ok (in-process best-effort fallback; helper timeout, dump_file=minidump-fallback.dmp)\n",
+        );
+        fs::write(run.join("minidump.dmp"), vec![0u8; 2048]).unwrap();
+        fs::write(run.join("minidump-fallback.dmp"), vec![0u8; 512]).unwrap();
+
+        let entries = collect(&root).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].dump_file.as_deref(),
+            Some("minidump-fallback.dmp")
+        );
+        assert_eq!(entries[0].dump_bytes, 512);
         let _ = fs::remove_dir_all(&root);
     }
 

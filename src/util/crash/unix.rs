@@ -108,6 +108,13 @@ pub fn current_tid() -> u64 {
     }
     #[cfg(target_os = "macos")]
     {
+        // `pthread_self` is a pointer on macOS, not the kernel thread id.
+        // `pthread_threadid_np` reads the id cached in the pthread structure
+        // without allocating or taking locks, so it is safe in a signal handler.
+        let mut tid = 0u64;
+        if unsafe { libc::pthread_threadid_np(0, &mut tid) } == 0 && tid != 0 {
+            return tid;
+        }
         return unsafe { libc::pthread_self() as u64 };
     }
     #[allow(unreachable_code)]
@@ -632,6 +639,22 @@ fn capture_stack_memory(
     true
 }
 
+fn signal_address(info: *const libc::siginfo_t) -> u64 {
+    if info.is_null() {
+        return 0;
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        return unsafe { (*info).si_addr() as usize as u64 };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return unsafe { (*info).si_addr as usize as u64 };
+    }
+    #[allow(unreachable_code)]
+    0
+}
+
 extern "C" fn signal_handler(
     signal: libc::c_int,
     info: *mut libc::siginfo_t,
@@ -659,14 +682,7 @@ extern "C" fn signal_handler(
     };
     push_bytes(&mut buffer, &mut len, b" code=");
     push_i64(&mut buffer, &mut len, code);
-    #[cfg(target_os = "linux")]
-    let address = if info.is_null() {
-        0
-    } else {
-        unsafe { (*info).si_addr() as usize as u64 }
-    };
-    #[cfg(not(target_os = "linux"))]
-    let address = 0u64;
+    let address = signal_address(info);
     push_bytes(&mut buffer, &mut len, b" addr=");
     push_hex(&mut buffer, &mut len, address);
     push_bytes(&mut buffer, &mut len, b" tid=");
@@ -863,9 +879,47 @@ pub fn install(crash_dir: &Path) {
     }
 }
 
+#[cfg(all(
+    test,
+    tests_util,
+    any(target_os = "linux", target_os = "android"),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod fault_address_tests {
+    #[repr(C)]
+    struct FaultInfo {
+        signo: libc::c_int,
+        errno: libc::c_int,
+        code: libc::c_int,
+        #[cfg(target_pointer_width = "64")]
+        pad: libc::c_int,
+        addr: *mut libc::c_void,
+    }
+
+    #[test]
+    fn signal_address_reads_the_fault_address() {
+        let info = FaultInfo {
+            signo: libc::SIGSEGV,
+            errno: 0,
+            code: 1,
+            #[cfg(target_pointer_width = "64")]
+            pad: 0,
+            addr: 0x1234_5678 as *mut libc::c_void,
+        };
+        assert_eq!(
+            super::signal_address((&info as *const FaultInfo).cast()),
+            0x1234_5678
+        );
+        assert_eq!(super::signal_address(std::ptr::null()), 0);
+    }
+}
+
 #[cfg(all(test, tests_util, target_os = "linux"))]
 mod tests {
-    use super::{collect_modules, image_bias, pwrite_all, windows_exception_code};
+    use super::{
+        collect_modules, current_tid, image_bias, pwrite_all, signal_address,
+        windows_exception_code,
+    };
 
     #[test]
     fn main_image_bias_is_page_aligned() {
@@ -896,6 +950,14 @@ mod tests {
     }
 
     #[test]
+    fn current_tid_is_the_kernel_thread_id() {
+        let tid = current_tid();
+        let expected = unsafe { libc::syscall(libc::SYS_gettid) } as u64;
+        assert_eq!(tid, expected);
+        assert!(tid > 0);
+    }
+
+    #[test]
     fn pwrite_all_patches_bytes_at_an_offset() {
         let temp = tempfile::tempdir().expect("temp dir");
         let path = temp.path().join("patch.bin");
@@ -911,7 +973,7 @@ mod tests {
 
 #[cfg(all(test, tests_util, target_os = "macos"))]
 mod macos_tests {
-    use super::collect_modules;
+    use super::{collect_modules, current_tid, signal_address};
 
     #[test]
     fn module_list_contains_the_main_executable() {
@@ -927,5 +989,21 @@ mod macos_tests {
             current.display(),
             modules.len()
         );
+    }
+
+    #[test]
+    fn signal_address_reads_the_fault_address() {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        info.si_addr = 0x1234_5678 as *mut libc::c_void;
+        assert_eq!(signal_address(&info), 0x1234_5678);
+        assert_eq!(signal_address(std::ptr::null()), 0);
+    }
+
+    #[test]
+    fn current_tid_is_the_numeric_system_thread_id() {
+        let mut expected = 0u64;
+        assert_eq!(unsafe { libc::pthread_threadid_np(0, &mut expected) }, 0);
+        assert!(expected > 0);
+        assert_eq!(current_tid(), expected);
     }
 }
