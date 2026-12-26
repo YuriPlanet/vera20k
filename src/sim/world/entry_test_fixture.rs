@@ -30,6 +30,33 @@ pub fn fixture_with_rules(
     fixture_with_rules_and_fixed_art(extra, &IniFile::from_str(""))
 }
 
+/// Phobos gattling vehicle whose stage-1 weapon (`Weapon3`) can damage walls
+/// while its primary (`Weapon1`) cannot, with OverlayTypes id 0 as a wooden
+/// wall. Used by the Phobos wall-hook call-site regression tests.
+pub fn gattling_wall_fixture() -> (
+    Simulation,
+    RuleSet,
+    crate::rules::overlay_types::OverlayTypeRegistry,
+) {
+    fixture_with_rules(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=GAT\n\
+         [GAT]\nStrength=100\nSpeedType=Track\nSpeed=5\nTurretCount=1\n\
+         IsGattling=yes\nWeaponCount=4\n\
+         Weapon1=W0\nWeapon2=W1\nWeapon3=W2\nWeapon4=W3\n\
+         [WeaponTypes]\n0=W0\n1=W1\n2=W2\n3=W3\n\
+         [W0]\nDamage=10\nROF=20\nRange=5\nProjectile=P\nWarhead=SA\n\
+         [W1]\nDamage=10\nROF=20\nRange=5\nProjectile=P\nWarhead=SA\n\
+         [W2]\nDamage=10\nROF=20\nRange=5\nProjectile=P\nWarhead=Super\n\
+         [W3]\nDamage=10\nROF=20\nRange=5\nProjectile=P\nWarhead=Super\n\
+         [SA]\nWall=no\nWood=no\n\
+         [Super]\nWall=yes\nWood=yes\n\
+         [Projectiles]\n0=P\n\
+         [P]\nAG=yes\nAA=no\n\
+         [O0]\nWall=yes\nArmor=Wood\n",
+    )
+}
+
 /// Build the ordinary entry fixture with explicit ART available to native type reads.
 pub fn fixture_with_rules_and_fixed_art(
     extra: &str,

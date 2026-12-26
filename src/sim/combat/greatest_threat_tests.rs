@@ -426,6 +426,73 @@ fn gattling_multi_weapon_scan_bound_uses_multi_weapon_range() {
     );
 }
 
+/// Phobos `0x6F8C9D` captures EvaluateCell's `SelectWeapon(cell)` index and
+/// makes `0x6F8CE3`/`0x6F8DD2` read that slot's warhead and range. A computer
+/// scanner whose primary cannot damage walls must see an enemy wall through
+/// its wall-capable secondary.
+#[test]
+fn phobos_wall_threat_uses_the_selected_secondary_weapon() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [CombatDamage]\nAllowWeaponSelectAgainstWalls=yes\n\
+         [VehicleTypes]\n0=SCAN\n\
+         [SCAN]\nStrength=100\nSpeedType=Track\nSpeed=5\nPrimary=W0\nSecondary=W1\n\
+         [WeaponTypes]\n0=W0\n1=W1\n\
+         [W0]\nRange=10\nDamage=10\nROF=20\nProjectile=P\nWarhead=WH0\n\
+         [W1]\nRange=10\nDamage=10\nROF=20\nProjectile=P\nWarhead=WH1\n\
+         [Warheads]\n0=WH0\n1=WH1\n\
+         [WH0]\nWall=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [WH1]\nWall=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Projectiles]\n0=P\n[P]\nAG=yes\nAA=no\n\
+         [OverlayTypes]\n0=WALL\n[WALL]\nWall=yes\nLand=Clear\nNoUseTileLandType=no\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 23);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    let scanner = sim
+        .spawn_object("SCAN", "Russians", 10, 16, 0, &rules)
+        .expect("scanner spawns");
+    let americans = sim.intern("Americans");
+    {
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
+        grid.place_overlay(14, 16, 0, 0);
+        grid.cell_mut_for_test(14, 16).wall_owner = Some(americans);
+    }
+    let pick = crate::sim::world::greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &*sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        Some(rules.overlay_registry()),
+        scanner,
+        super::super::ScanMission::Guard,
+        None,
+    );
+    assert_eq!(
+        pick,
+        Some(crate::sim::combat::TargetKind::Cell(14, 16)),
+        "Phobos 0x6F8C9D threat evaluation uses WH1 from the secondary slot"
+    );
+}
+
 #[test]
 fn air_prepass_mask_uses_resolved_ifv_slot_elite_fallback_and_gattling_pair() {
     let rules = RuleSet::from_ini(&IniFile::from_str(

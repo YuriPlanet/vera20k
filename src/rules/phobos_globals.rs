@@ -97,10 +97,13 @@ pub struct PhobosGlobals {
     /// default **no** (`Body.cpp:235`, `Body.h:698`).
     pub force_aa_weapon_in_range_apply_range_modifiers: bool,
     /// `[CombatDamage] AllowWeaponSelectAgainstWalls=`, constructor default
-    /// **no** (`Ext/Rules/Body.h:175,720`, read at `Body.cpp:259`): a
-    /// non-turret, non-gattling type may select its secondary weapon against
-    /// an intact wall (`Ext/Techno/WeaponHelpers.cpp:169..230`). A TechnoType's
-    /// `AllowWeaponSelectAgainstWalls` overrides this.
+    /// **no** (`Ext/Rules/Body.h:175,720`, read at `Body.cpp:259`): when on,
+    /// a type other than a non-Gattling turret (`TurretCount > 0 &&
+    /// !IsGattling`) may select its secondary weapon against an intact wall
+    /// (`Ext/Techno/WeaponHelpers.cpp:169..230`); Gattling types are not
+    /// excluded. When off, `GetWeaponIndexAgainstWall` still returns the
+    /// current weapon index. A TechnoType's `AllowWeaponSelectAgainstWalls`
+    /// overrides this.
     pub allow_weapon_select_against_walls: bool,
     /// `[General] VeteranRange=`, constructor default `1.0`
     /// (`Ext/Rules/Body.h:297,830`, read at `Body.cpp:394`): the range

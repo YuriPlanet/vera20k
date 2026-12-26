@@ -2006,7 +2006,7 @@ pub struct ObjectType {
     pub veteran_crit_chance: Option<f64>,
     /// Phobos `TechnoTypeExt::VeteranRange`; `None` inherits
     /// `[General] VeteranRange`. Read only when the firer's `RANGE` rank
-    /// ability holds (`Ext/Techno/Body.cpp:76..82`,
+    /// ability holds (`Ext/Techno/Body.cpp:178..194`,
     /// `Ext/WeaponType/Body.cpp:424..468`).
     pub veteran_range: Option<f64>,
     /// The five Phobos rank abilities read from the same

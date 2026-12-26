@@ -1920,15 +1920,13 @@ fn full_foot_entry_inner<'a>(
             let allied = live_overlay
                 .wall_owner
                 .is_some_and(|o| mover.allied_with(live, o));
-            let allow_wall_selection = live.rules.phobos()
-                && obj
-                    .phobos_weapon_selection
-                    .allow_weapon_select_against_walls
-                    .unwrap_or(live.rules.phobos_globals.allow_weapon_select_against_walls);
-            let warhead = if allow_wall_selection {
+            let warhead = if live.rules.phobos() {
                 // Phobos hooks 0x51C1F1 (Infantry) / 0x73F495 (Unit)
-                // (`Ext/Techno/Hooks.TargetEvaluation.cpp:91..113`) replace the
-                // primary weapon lookup with `GetWeaponIndexAgainstWall`.
+                // (`Ext/Techno/Hooks.TargetEvaluation.cpp:91..113`) always
+                // replace the primary weapon lookup with
+                // `GetWeaponIndexAgainstWall`, which itself returns the
+                // current weapon index (Gattling stage / turret selection)
+                // when `AllowWeaponSelectAgainstWalls` is off.
                 let attacker = combat_weapon::attacker_facts(e, *mover.mission_com, obj);
                 let index = combat_weapon::weapon_index_against_wall(
                     live.rules,

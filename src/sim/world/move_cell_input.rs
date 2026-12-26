@@ -1100,14 +1100,11 @@ pub fn cell_attack_rung_admits_with(
             enemy_owned
                 && overlay.wall
                 && {
-                    let allow_wall_selection = rules.phobos()
-                        && object
-                            .phobos_weapon_selection
-                            .allow_weapon_select_against_walls
-                            .unwrap_or(rules.phobos_globals.allow_weapon_select_against_walls);
-                    if allow_wall_selection {
+                    if rules.phobos() {
                         // Phobos hook 0x70095A (`TechnoClass_WhatAction_WallWeapon`)
-                        // selects through `GetWeaponIndexAgainstWall`.
+                        // always selects through `GetWeaponIndexAgainstWall`,
+                        // which returns the current weapon index when wall
+                        // selection is off.
                         entities
                             .get_in_hot_slot(id)
                             .and_then(|(slot, _)| {
