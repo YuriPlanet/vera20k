@@ -238,6 +238,347 @@ fn exit_fixture() -> (Simulation, RuleSet, InternedId, u64, u64) {
     (sim, rules, owner, yard, product)
 }
 
+#[test]
+fn planned_upgrades_install_once_per_host_and_advance_the_yard() {
+    let (mut sim, rules, owner, yard, hosts) = upgrade_fixture(2);
+    let upgrade = rules.building_type_index("TURBINE").unwrap();
+    // The first site has no host. Keep it available for a later rebuild.
+    let nodes = [9, 16, 19].map(|x| BasePlanNode {
+        type_or_control: upgrade,
+        packed_cell: pack_base_plan_cell(x, 16),
+        filled: false,
+        retry_count: 0,
+    });
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(nodes.to_vec());
+    for (i, host) in hosts.into_iter().enumerate() {
+        let mut effects = crate::sim::world::FrameEffects::default();
+        let product = sim
+            .construct_object_limbo_at_height(
+                "TURBINE",
+                "AIHouse",
+                0,
+                0,
+                0,
+                0,
+                &rules,
+                &mut effects,
+            )
+            .unwrap();
+        assert_eq!(
+            exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+            BuildingExit::Placed,
+        );
+        // The factory records the temporary before the end-of-frame delete pass.
+        assert!(sim.pending_delete().contains_object(&product));
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(host)
+                .unwrap()
+                .building_upgrades()
+                .count(),
+            1
+        );
+        assert_eq!(
+            find_node(
+                &sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                sim.map.overlay_grid.as_ref(),
+                &rules,
+                owner,
+                upgrade,
+                None
+            ),
+            (i == 0).then_some(2),
+        );
+    }
+    sim.assess_power_for_test(&rules);
+    assert_eq!(sim.power_states()[&owner].effective_totals(), (700, 0));
+    sim.spawn_object("PLAIN", "AIHouse", 9, 16, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            -1,
+            None,
+        ),
+        Some(0),
+    );
+}
+
+fn upgrade_fixture(slots: i32) -> (Simulation, RuleSet, InternedId, u64, [u64; 2]) {
+    let ini = EXIT_RULES
+        .replace("1=PLAIN", "1=PLAIN\n2=TURBINE\n3=RADAR\n4=COIL")
+        .replace("[PLAIN]", &format!("[PLAIN]\nPower=200\nUpgrades={slots}"));
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&format!(
+            "{ini}\n[TURBINE]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=-1\nPower=150\n[COIL]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=-1\n[RADAR]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=1\n"
+        )),
+        &IniFile::from_str("[YARD]\nFoundation=2x2\n[PLAIN]\nFoundation=2x2\n"),
+    )
+    .unwrap();
+    let (mut sim, owner) = computer_house(false);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let yard = sim
+        .spawn_object("YARD", "AIHouse", 12, 12, 0, &rules)
+        .unwrap();
+    let hosts = [16, 19].map(|x| {
+        sim.spawn_object("PLAIN", "AIHouse", x, 16, 0, &rules)
+            .unwrap()
+    });
+    (sim, rules, owner, yard, hosts)
+}
+
+#[test]
+fn an_aircraft_blocks_fixed_upgrades_but_a_generated_order_can_use_another_host() {
+    use crate::sim::occupancy::CellListInsertion;
+
+    let (mut sim, rules, owner, yard, [blocked, free]) = upgrade_fixture(2);
+    let turbine = rules.building_type_index("TURBINE").unwrap();
+    let fixed = pack_base_plan_cell(16, 16);
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([turbine, turbine]);
+    plan.assign_site(0, fixed);
+    let next = |sim: &mut Simulation| {
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            turbine,
+            None,
+        )
+    };
+    assert_eq!(next(&mut sim), Some(0));
+    let aircraft = 60;
+    let plane = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+        aircraft,
+        16,
+        16,
+        0,
+        0,
+        owner,
+        crate::sim::combat::Health::new(100),
+        sim.interner.intern("PARKED"),
+        EntityCategory::Aircraft,
+        0,
+        10,
+        true,
+    );
+    sim.substrate.entities.insert_pair(plane);
+    sim.substrate.occupancy.add(
+        16, 16, aircraft, MovementLayer::Ground, None, CellListInsertion::PrependNonBuilding,
+    );
+    assert_eq!(next(&mut sim), Some(1));
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let product = sim
+        .construct_object_limbo_at_height("TURBINE", "AIHouse", 0, 0, 0, 0, &rules, &mut effects)
+        .unwrap();
+    assert_eq!(
+        exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+        BuildingExit::Placed
+    );
+    assert_eq!(sim.substrate.entities.get(blocked).unwrap().building_upgrades().count(), 0);
+    assert_eq!(sim.substrate.entities.get(free).unwrap().building_upgrades().count(), 1);
+    assert_eq!(sim.houses[&owner].base_plan().nodes()[0].packed_cell, fixed);
+    assert_eq!(next(&mut sim), None);
+    sim.substrate.occupancy.remove(16, 16, aircraft);
+    assert_eq!(next(&mut sim), Some(0));
+}
+
+#[test]
+fn unplaced_upgrade_uses_one_free_host_and_respects_the_next_fixed_site() {
+    let (mut sim, rules, owner, yard, [reserved, free]) = upgrade_fixture(2);
+    let upgrade = rules.building_type_index("TURBINE").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([upgrade, upgrade]);
+    plan.assign_site(1, pack_base_plan_cell(16, 16));
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let product = sim
+        .construct_object_limbo_at_height("TURBINE", "AIHouse", 0, 0, 0, 0, &rules, &mut effects)
+        .unwrap();
+    assert_eq!(
+        exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+        BuildingExit::Placed
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(reserved)
+            .unwrap()
+            .building_upgrades()
+            .count(),
+        0
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(free)
+            .unwrap()
+            .building_upgrades()
+            .count(),
+        1
+    );
+    assert_eq!(
+        sim.houses[&owner].base_plan().nodes()[0].packed_cell,
+        pack_base_plan_cell(19, 16)
+    );
+    sim.spawn_object("PLAIN", "AIHouse", 9, 16, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            upgrade,
+            None
+        ),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_different_fixed_upgrade_keeps_its_required_first_slot() {
+    let (mut sim, rules, owner, _, _) = upgrade_fixture(2);
+    let turbine = rules.building_type_index("TURBINE").unwrap();
+    let radar = rules.building_type_index("RADAR").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([turbine, radar]);
+    plan.assign_site(1, pack_base_plan_cell(16, 16));
+    let selected = planned_upgrade_site(
+        &sim.substrate,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        owner,
+        0,
+        rules.building_type_at(turbine).unwrap(),
+    );
+    assert_eq!(selected, Some(pack_base_plan_cell(19, 16)));
+}
+
+#[test]
+fn repeated_fixed_orders_each_install_one_upgrade_up_to_capacity() {
+    let (mut sim, rules, owner, yard, [host, _]) = upgrade_fixture(2);
+    let turbine = rules.building_type_index("TURBINE").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([turbine; 3]);
+    for index in 0..3 {
+        plan.assign_site(index, pack_base_plan_cell(16, 16));
+    }
+    for count in 0..=2 {
+        let next = find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            turbine,
+            None,
+        );
+        assert_eq!(next, (count < 2).then_some(count));
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(host)
+                .unwrap()
+                .building_upgrades()
+                .count() as usize,
+            count
+        );
+        if next.is_some() {
+            let mut effects = crate::sim::world::FrameEffects::default();
+            let product = sim
+                .construct_object_limbo_at_height(
+                    "TURBINE",
+                    "AIHouse",
+                    0,
+                    0,
+                    0,
+                    0,
+                    &rules,
+                    &mut effects,
+                )
+                .unwrap();
+            assert_eq!(
+                exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+                BuildingExit::Placed
+            );
+        }
+    }
+}
+
+#[test]
+fn a_partly_filled_fixed_order_reserves_its_remaining_slot() {
+    let (mut sim, rules, owner, yard, _) = upgrade_fixture(2);
+    let turbine = rules.building_type_index("TURBINE").unwrap();
+    let coil = rules.building_type_index("COIL").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([coil, turbine, turbine]);
+    for index in [1, 2] {
+        plan.assign_site(index, pack_base_plan_cell(16, 16));
+    }
+    for kind in ["TURBINE", "COIL", "TURBINE"] {
+        let mut effects = crate::sim::world::FrameEffects::default();
+        let product = sim
+            .construct_object_limbo_at_height(kind, "AIHouse", 0, 0, 0, 0, &rules, &mut effects)
+            .unwrap();
+        assert_eq!(
+            exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+            BuildingExit::Placed,
+            "{kind}",
+        );
+    }
+    assert_eq!(
+        sim.houses[&owner].base_plan().nodes()[0].packed_cell,
+        pack_base_plan_cell(19, 16)
+    );
+}
+
+#[test]
+fn a_host_without_upgrade_slots_does_not_keep_the_yard_busy() {
+    let (mut sim, rules, owner, _, _) = upgrade_fixture(0);
+    let turbine = rules.building_type_index("TURBINE").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([turbine, turbine]);
+    plan.assign_site(1, pack_base_plan_cell(16, 16));
+    assert_eq!(
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            -1,
+            None,
+        ),
+        None,
+    );
+}
+
 fn node_state(sim: &Simulation, owner: InternedId) -> Vec<((i16, i16), i32)> {
     sim.houses[&owner]
         .base_plan()
@@ -245,6 +586,24 @@ fn node_state(sim: &Simulation, owner: InternedId) -> Vec<((i16, i16), i32)> {
         .iter()
         .map(|node| (unpack_base_plan_cell(node.packed_cell), node.retry_count))
         .collect()
+}
+
+#[test]
+fn only_an_opening_placement_wakes_the_adaptive_commander() {
+    for (frame, expected) in [(3599, 3599), (3600, 3620)] {
+        let (mut sim, rules, owner, yard, product) = exit_fixture();
+        sim.session.set_binary_frame_for_test(frame);
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        house.vera_commander_mut().unwrap().next_think = 3620;
+        let mut effects = crate::sim::world::FrameEffects::default();
+        assert_eq!(
+            exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+            BuildingExit::Placed
+        );
+        assert_eq!(sim.houses[&owner].vera_commander().unwrap().next_think, expected);
+    }
 }
 
 #[test]
@@ -325,6 +684,42 @@ fn a_human_yard_places_nothing() {
     assert_eq!(exit, BuildingExit::Failed);
     assert!(sim.substrate.entities.in_limbo(product));
     assert_eq!(node_state(&sim, owner), [((16, 16), 0)]);
+}
+
+#[test]
+fn a_remote_outpost_extends_ordinary_placement_when_home_has_no_space() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[SuperWeaponTypes]\n0=Storm\n[Storm]\nType=LightningStorm\n\
+         [BuildingTypes]\n0=POST\n1=POWER\n2=LAB\n3=STORMPOWER\n\
+         [POST]\nStrength=500\nNeedsEngineer=yes\nBaseNormal=yes\nUnitRepair=yes\n\
+         [POWER]\nPower=100\nStrength=500\n[LAB]\nPower=-100\nStrength=500\n\
+         [STORMPOWER]\nPower=100\nStrength=500\nSuperWeapons=Storm\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 3, 72);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    house.set_base_center((12, 12));
+    house.anchor_base_plan((12, 12));
+    sim.spawn_object("POST", "Russians", 49, 34, 0, &rules).unwrap();
+    let site = |ty| super::open_site(sim.playfield_bounds(), sim.object_placement_scope_depth(),
+        &sim.substrate, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools,
+        &sim.house_alliances, &sim.houses, &sim.map, &rules, owner, rules.object(ty).unwrap());
+    let at = site("POWER").unwrap();
+    assert!(at.0 > 40 && sim.player_build_area_admits(&rules, owner, rules.object("POWER").unwrap(), at));
+    assert_eq!(site("LAB"), None);
+    // This power plant has no primary or secondary grant. Its only grant
+    // comes from the Ares list, and it needs the same protection.
+    let protected = rules.object("STORMPOWER").unwrap();
+    assert!(protected.super_weapon.is_none() && protected.super_weapon2.is_none());
+    assert_eq!(protected.additional_super_weapons().len(), 1);
+    assert!(!crate::sim::ai_tech_sites::is_tech_building(protected));
+    assert_eq!(site("STORMPOWER"), None);
 }
 
 #[test]

@@ -141,7 +141,9 @@ impl OreSites {
             let middle = middle((entity.position.rx(), entity.position.ry()), ty);
             let cell = (i32::from(middle.0), i32::from(middle.1));
             buildings.push(cell);
-            if ty.construction_yard {
+            // Captured tech buildings can extend the build area. Placement still
+            // checks the exact footprint and the live build-area providers.
+            if ty.construction_yard || (ty.base_normal && ty.needs_engineer) {
                 yards.push((cell, level(world.terrain, cell.0, cell.1)));
             }
             if crate::sim::commander_bridge::is_refinery(world.rules, ty) {

@@ -566,9 +566,10 @@ In a LAN game, turns between command frames run at the next one.
   seat in an IFV against walking beside it as though the IFV fired nothing,
   and walking infantry by its speed's share of the carrier's: what an IFV's
   missiles give up to its gunner is for its anti-aircraft and unit mix to
-  answer, so a Sniper boards its IFV against tanks too. Only a Sniper, a
-  Navy SEAL or Tanya without a charge to plant, or a Shock Trooper mans an
-  IFV, besides the engineers that mend; a GI or a Guardian GI never does.
+  answer, so a Sniper boards its IFV against tanks too. GIs, Guardian GIs,
+  Chrono Legionnaires, Snipers and Shock Troopers can man an IFV. Navy
+  SEALs and Tanya can too when they have no charge to plant. Engineers
+  ride as repairers.
   With more than ten IFVs more than half stay empty for their missiles, and
   the factories pair a carrier only with infantry that would board it.
   Its Terror Drones wait behind the army, out

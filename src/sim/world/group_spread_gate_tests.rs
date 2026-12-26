@@ -13,6 +13,7 @@ use crate::sim::world::group_orders::adjust_staged_megamission_destinations;
 use crate::sim::world::planning::encode_plan_commit_record;
 use crate::sim::world::planning::encode_planning_order_record;
 use crate::sim::world::planning::planning_draw_graph;
+use crate::sim::world::planning::publish_planning_commands;
 use crate::sim::world::world_commands::decode_native_command_record;
 use crate::sim::world::world_commands::encode_megamission_record;
 
@@ -490,7 +491,14 @@ fn planning_flags_use_the_production_group_destination_distributor() {
     .unwrap();
     assert!(sim.apply_command("Americans", &command.payload, Some(&rules)));
     // This component fixture closes the post-DoList publication rung.
-    sim.publish_planning_commands_for_test();
+    publish_planning_commands(
+        &sim.session,
+        &mut sim.pending_commands,
+        &sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        &mut sim.planning,
+    );
     let due = take_frame_commands_for_test(
         &sim.substrate.entities,
         &sim.session,

@@ -181,8 +181,8 @@ fn group_controls_apply_to_selected_tracks_only_and_survive_reselection() {
         key(&mut v, 2);
         update(&mut v, 66, true);
         for id in [7, 9] {
-            assert_eq!(v.radio.arrays[&id].mode, Mode::Forward);
-            assert_eq!(v.radio.arrays[&id].bearing, 32768);
+            assert_eq!(v.radio.arrays[&id].mode, Mode::AirTrack);
+            assert!(v.radio.arrays[&id].scanning());
         }
         aim_up(&mut v);
         update(&mut v, 140, true);
@@ -217,7 +217,7 @@ fn selection_copies_the_first_trucks_command_and_width_in_both_orders() {
         v.radio.controls.current = None;
         v.resolve(&[99, first, second]);
         assert_eq!(v.radio.controls.current, Some(first));
-        assert_eq!(v.radio.arrays[&second].mode, Mode::Forward);
+        assert_eq!(v.radio.arrays[&second].mode, Mode::AirTrack);
         assert_eq!(v.radio.arrays[&second].width, Some(90));
         assert_eq!(v.radio.arrays[&12].mode, Mode::Auto);
         for width in [Some(60), None, Some(120), Some(90)] {
@@ -641,8 +641,8 @@ fn drawer_with_no_room_to_expand_preserves_access_to_all_commands() {
     click(&mut v, center(l, l.toggle_rect()));
     assert!(!v.panel.layout.unwrap().expanded);
     click(&mut v, center(l, l.action_rect(2)));
-    assert_eq!(v.radio.arrays[&7].mode, Mode::Forward);
-    assert_eq!(v.radio.arrays[&9].mode, Mode::Forward);
+    assert_eq!(v.radio.arrays[&7].mode, Mode::AirTrack);
+    assert_eq!(v.radio.arrays[&9].mode, Mode::AirTrack);
 }
 
 #[test]

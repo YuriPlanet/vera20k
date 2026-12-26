@@ -124,14 +124,10 @@ pub(super) fn garrison_entry_orders(
 ///   asks it.
 ///
 /// A player's deployed `Deployer=` infantryman (Doing 27..30) answers NoMove
-/// (2) for a Move before the rows (`0x0051EB81..0x0051EBD7`).
-///
-/// RESIDUAL: Ctrl+Alt skips the rows also where its guard rung refuses (an
-/// Aircraft, `0x007001B4..0x007001BA`) and Alt's Move answers, or where the
-/// campaign shroud rung rewrites it; natively the rows that take Alt's Move
-/// take those. Cursor and click skip them alike. Trigger: Ctrl+Alt by an
-/// Aircraft over a friendly object it may enter, or over a shrouded carrier
-/// in a campaign; rare.
+/// (2) for a Move before the rows (`0x0051EB81..0x0051EBD7`). When Ctrl+Alt's
+/// guard rung refuses (an Aircraft, `0x007001B4..0x007001BA`) or the campaign
+/// shroud rung rewrites its answer (`object_key_action_with` returns `Move` or
+/// `NoMove`), the passenger rows that take Alt's Move still run.
 ///
 /// [`Simulation::entry_click_action`]: crate::sim::world::Simulation::entry_click_action
 #[cfg(test)]
@@ -235,9 +231,6 @@ fn entry_action_with(
             .entities()
             .get(target_id)
             .is_some_and(|target| target.category() == EntityCategory::Structure);
-    if modifier == OrderModifier::GuardArea && !ra2_unit_guard_area {
-        return None;
-    }
     let key = object_key_action_with(
         sim,
         control,
@@ -248,7 +241,10 @@ fn entry_action_with(
         modifier,
         force_move_key,
     );
-    let force_fire = modifier == OrderModifier::ForceFire;
+    let force_fire = matches!(
+        modifier,
+        OrderModifier::ForceFire | OrderModifier::GuardArea
+    );
     let (base, moves) = match key {
         Some(ObjectKeyAction::ToggleSelect) => return None,
         Some(ObjectKeyAction::GuardArea) => {

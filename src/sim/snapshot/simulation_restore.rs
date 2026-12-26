@@ -405,6 +405,9 @@ impl Simulation {
         );
         self.terrain_objects.configure_cell_grid(cell_grid);
         self.houses.configure_cell_grid(cell_grid);
+        for (&owner, house) in self.houses.iter() {
+            self.interner.bind_house_passivity(owner, house.multiplay_passive());
+        }
         self.terrain_objects
             .validate_membership()
             .map_err(|reason| SnapshotRestoreError::InvalidCellMembership { reason })?;

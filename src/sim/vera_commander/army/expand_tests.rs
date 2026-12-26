@@ -491,6 +491,71 @@ fn an_mcv_goes_for_the_shore_by_a_broken_bridge_without_a_hut() {
     assert!(wants_shore_mcv(&sim, &rules, owner, true, &state));
 }
 
+#[test]
+fn an_idle_ore_mcv_retries_the_last_cells_but_a_moving_one_keeps_its_order() {
+    use super::{ArmyState, Orders};
+    use crate::rules::mission_data::MissionType;
+    let owner = crate::sim::intern::StringInterner::new().intern("Russians");
+    let mut mcv = super::super::tests::engineer_at(1, (20, 20));
+    mcv.kind = Kind::Mcv;
+    let goal = (26, 20);
+    let mut state = ArmyState::default();
+    Orders::new(owner, 1, 1).move_to_exact(&mut state, &mcv, goal);
+    for (frame, x, mission, count) in [
+        (2, 23, MissionType::Move, 0),
+        (3, 23, MissionType::Guard, 1),
+        (4, 25, MissionType::Guard, 1),
+        (5, 26, MissionType::Guard, 0),
+    ] {
+        mcv.cell = (x, 20);
+        mcv.mission = Some(mission);
+        let mut turn = Orders::new(owner, frame.into(), frame);
+        turn.move_to_exact(&mut state, &mcv, goal);
+        assert_eq!(turn.groups().len(), count);
+        if count > 0 {
+            assert!(matches!(
+                turn.groups()[0][0].payload,
+                Command::Move { entity_id: 1, target_rx: 26, target_ry: 20 }
+            ));
+        }
+    }
+}
+
+#[test]
+fn ore_yard_needs_room_for_a_second_foundation() {
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&clear_ground_ini(&format!(
+        "[BuildingTypes]\n0=NACNST\n1=NAREFN\n[Water]\nFloat=100%\n\
+         [NACNST]\nBaseNormal=yes\nStrength=1000\nConstructionYard=yes\nFactory=BuildingType\n\
+         [NAREFN]\nAdjacent=2\nStrength=1000\nRefinery=yes\n{}",
+        crate::sim::tiberium::test_support::tiberium_rules_text()
+    )), &crate::rules::ini_parser::IniFile::from_str("[NACNST]\nFoundation=3x3\n[NAREFN]\nFoundation=3x3\n")).unwrap();
+    let yard = rules.object("NACNST").unwrap();
+    let refinery = rules.object("NAREFN").unwrap();
+    let (w,h) = yard.foundation.dimensions();
+    let (rw,rh) = refinery.foundation.dimensions();
+    assert_eq!((w,h,rw,rh), (3,3,3,3));
+    for gap in [0, 1] {
+        let mut sim = rival_arena_with_size(&rules, 17, SIZE);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Russians").unwrap();
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+        flood(&mut sim, &rules, SIZE, (20..40).flat_map(|x| (20..40).map(move |y| (x,y)))
+            .filter(|&(x,y)| x < 29 || y < 29 || x >= 29+w as u16+rw as u16+gap || y >= 29+h.max(rh) as u16));
+        let site = |other| super::yard_site(&sim, &rules, None, None, yard, (30,30), 0..=0, other);
+        assert!(site(None).is_some());
+        assert_eq!(site(Some(refinery)).is_some(), gap == 1);
+        if gap == 1 {
+            sim.spawn_object("NACNST","Russians",29,29,0,&rules).unwrap();
+            crate::sim::commander_bridge::fixtures::place_ore(&mut sim, [(29+w as u16,29)]);
+            assert!(crate::sim::commander_bridge::refinery_field_best_value(
+                &sim, &rules, owner, refinery, 0).is_some());
+        }
+    }
+}
+
 /// `ShoreCheck=`: an isolated pond that happens to be the nearest water to
 /// the enemy (15..32 cells away, outside `ENEMY_WATER_CELLS`) must still be
 /// rejected by `coastal_mcv_site(..., enemy_water_only = true)`.

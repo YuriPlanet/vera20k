@@ -40,7 +40,7 @@ pub struct PlanningInputState {
     /// (0x0063B02F) for Delete (0x00731A10). Local display state, never
     /// synchronized; a destroyed node's id no longer resolves.
     highlighted_node: Option<u64>,
-    /// AC4CCC: the last node admitted by Planning_Hover. Only a change
+    /// The last valid node under the cursor. Only a change
     /// of node checks the selection again. Independent of the Del highlight.
     hovered_node: Option<u64>,
     /// AC4C90: the append's message for the next frame pass (0x006383BF).
@@ -52,7 +52,7 @@ pub struct PlanningInputState {
     /// AC4C68/AC4C6C: the right press point 0x0063AAC0 keeps for the
     /// highlight's release test, -1 when it keeps none.
     right_press: [i32; 2],
-    /// AC4CB0 freezes the hover until right release.
+    /// Hold the hover until the right mouse button is released.
     right_down: bool,
     /// Only a left press on an admitted node can connect on release.
     pressed_node: Option<u64>,
@@ -142,7 +142,7 @@ impl PlanningInputState {
         commit
     }
 
-    /// PlanMgr 638E60 runs before the frame's forced deselection. A rejected
+    /// Hover runs before the frame's forced deselection. A rejected
     /// node leaves the cache empty, so the next pass may admit it. Changing
     /// selection over an admitted node does not invalidate the hover.
     fn update_hover(
@@ -166,7 +166,7 @@ impl PlanningInputState {
         }
     }
 
-    /// Hover_Node_At: a cached admission never stands in for hit testing.
+    /// A cached hover still needs a live hit test.
     pub(super) fn hover_hit(
         &self,
         sim: &crate::sim::world::Simulation,

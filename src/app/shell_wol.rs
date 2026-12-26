@@ -439,6 +439,11 @@ pub struct WolVisit {
     /// tooltip `0x00780A90` looks up with (`0x007B5B30`); `0x00780110`
     /// clears it.
     locales: std::collections::HashMap<String, i32>,
+    /// The lobby's locale queue `0xB765F8` (filled at `0x007A73C8` and
+    /// `0x007A6495`) and FIFO in-flight batches (ASCII-lowered names) so a
+    /// partial server reply still releases every name in its batch.
+    locale_queue: std::collections::VecDeque<String>,
+    locale_in_flight_batches: std::collections::VecDeque<(Option<u64>, Vec<String>)>,
     /// The custom lobby runner; kept hidden while C2/C9 run over it.
     lobby: Option<Box<lobby::WolLobby>>,
     /// A chat lobby was joined earlier in this visit: the picker passes
@@ -516,6 +521,8 @@ impl WolVisit {
             relogin: None,
             locate_name: None,
             locales: Default::default(),
+            locale_queue: Default::default(),
+            locale_in_flight_batches: Default::default(),
             lobby: None,
             lobby_joined_before: false,
             squad_id: 0,
@@ -531,6 +538,75 @@ impl WolVisit {
     /// Whether the visit's pages go wide: the normal online visit's.
     pub fn wide_pages(&self) -> bool {
         self.wide_menus && self.modern_ui()
+    }
+
+    /// Enqueues `name` in the lobby's locale queue (`0xB765F8`) when the
+    /// WOLAPI object is live and its locale is neither known nor already
+    /// pending.
+    pub(super) fn queue_locale(&mut self, name: &str) {
+        if !self.api || name.is_empty() {
+            return;
+        }
+        let key = name.to_ascii_lowercase();
+        if self.locales.contains_key(&key)
+            || self
+                .locale_in_flight_batches
+                .iter()
+                .any(|(_, batch)| batch.iter().any(|pending| pending == &key))
+            || self
+                .locale_queue
+                .iter()
+                .any(|queued| queued.eq_ignore_ascii_case(name))
+        {
+            return;
+        }
+        self.locale_queue.push_back(name.to_owned());
+    }
+
+    /// Drains the lobby's locale queue (`0xB765F8`) into bounded
+    /// `RequestLocales` batches.
+    pub(super) fn flush_locale_queue(&mut self) {
+        const LOCALE_BATCH_LIMIT: usize = 20;
+        while !self.locale_queue.is_empty() {
+            let count = self.locale_queue.len().min(LOCALE_BATCH_LIMIT);
+            let names: Vec<String> = self.locale_queue.drain(..count).collect();
+            self.request_locales(names);
+        }
+    }
+
+    /// Login, profile refresh and lobby requests share one response stream.
+    /// Track every request, including forced refreshes of already known names.
+    fn request_locales(&mut self, names: Vec<String>) {
+        self.locale_in_flight_batches
+            .push_back((None, names.iter().map(|name| name.to_ascii_lowercase()).collect()));
+        self.requests.push(WolServiceRequest::RequestLocales { names });
+    }
+
+    /// Successful replies arrive as ordered events. An HTTP failure can
+    /// overtake events, so associate it with the exact outgoing batch.
+    pub fn bind_locale_request(&mut self, names: &[String], id: u64) {
+        if let Some((pending, _)) = self.locale_in_flight_batches.iter_mut().find(|(id, batch)| {
+            id.is_none() && batch.len() == names.len()
+                && batch.iter().zip(names).all(|(a, b)| a.eq_ignore_ascii_case(b))
+        }) {
+            *pending = Some(id);
+        }
+    }
+
+    pub fn refuse_locale_request(&mut self, id: u64) {
+        self.locale_in_flight_batches.retain(|(pending, _)| *pending != Some(id));
+    }
+
+    /// Clears queued and in-flight locale requests on reset, disconnect, or logout.
+    pub(super) fn clear_locale_queue(&mut self) {
+        self.locale_queue.clear();
+        self.locale_in_flight_batches.clear();
+    }
+
+    /// Releases the oldest in-flight locale batch when a `UserLocales` reply
+    /// arrives (even if the server omitted offline users from the reply).
+    pub(super) fn finish_locale_batch(&mut self) {
+        let _ = self.locale_in_flight_batches.pop_front();
     }
 
     pub fn set_wide_menus(&mut self, wide: bool) {
@@ -916,6 +992,7 @@ pub fn start_aborted(
 /// only after 7 s.
 fn logout(visit: &mut WolVisit) {
     visit.connected = false;
+    visit.clear_locale_queue();
     visit.requests.push(service::WolServiceRequest::Logout);
     visit.page_received = None;
 }

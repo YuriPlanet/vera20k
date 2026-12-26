@@ -850,6 +850,32 @@ fn multi_tactics_siege_chopper_deploys_at_standoff_and_undeploys_on_retreat() {
         "undeployed Siege Chopper over clear land within artillery range must deploy"
     );
 
+    let mobile = BrainTuning {
+        multi_tactics: true,
+        next_gen: true,
+        kite_air: true,
+        ..Default::default()
+    };
+    // A pair of flying choppers must not qualify the group for the
+    // two-artillery shortcut to launching an assault.
+    let second = Own { id: 2, ..chopper.clone() };
+    let pair = [&chopper, &second];
+    assert!(formation::has_siege_pair(&pair, &profiles, &tuning));
+    assert!(!formation::has_siege_pair(&pair, &profiles, &mobile));
+    let mut air_orders = Orders::new(view.owner, 500, 500);
+    let mut flying = ArmyState::default();
+    tactics::manage_siege_choppers(
+        &sim, &view, &profiles, &mobile, &mut flying, &mut air_orders, &mut Vec::new(),
+    );
+    assert!(air_orders.groups().is_empty() && !air_orders.held(1));
+    view.own[0].deployed = true;
+    tactics::manage_siege_choppers(
+        &sim, &view, &profiles, &mobile, &mut flying, &mut air_orders, &mut Vec::new(),
+    );
+    assert!(air_orders.held(1));
+    assert!(air_orders.groups().iter().flatten().any(|env|
+        matches!(env.payload, Command::DeployMcv { entity_id: 1 })));
+
     // On Retreat, a deployed Siege Chopper must pack back up.
     state.mode = Mode::Retreat;
     let mut deployed_chopper = chopper;
@@ -5184,4 +5210,15 @@ fn home_rally_waits_at_the_edge_of_the_base() {
     // A small base: at least RallyDistance=.
     let view = huts_view(3000, vec![building(1, (12, 10))], Vec::new());
     assert_eq!(rally_distance(&view, &on, (70, 10)), 10);
+}
+
+#[test]
+fn crossing_watch_uses_the_home_bank_or_the_middle_of_a_narrow_strip() {
+    let path: Vec<_> = (0..=20).rev().map(|i| (10 + 4 * i, 50)).collect();
+    let home = (10, 50);
+    assert_eq!(crossing_post(&path, home, 15, |c| c.0 == 46, |_| false), Some((42, 50)));
+    assert_eq!(crossing_post(&path, home, 15, |_| false, |(x, y)| {
+        (42..=58).contains(&x) && y.abs_diff(50) >= 5
+    }), Some((50, 50)));
+    assert_eq!(crossing_post(&path, home, 15, |_| false, |_| false), None);
 }

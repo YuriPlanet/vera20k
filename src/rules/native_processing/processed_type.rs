@@ -1037,6 +1037,20 @@ pub struct WeaponSlots {
     pub(super) turret_count: i32,
     pub(super) weapon_count: i32,
     pub(super) clear_all_weapons: bool,
+    /// Phobos `MultiWeapon=` (`Valueable<bool>`, default `false`): enables
+    /// `Weapon1..WeaponCount` / `EliteWeapon1..WeaponCount` and numbered
+    /// `Weapon%dFLH` / `Weapon%dFLH.BurstN` without requiring `TurretCount > 0`.
+    #[serde(default)]
+    pub(super) multi_weapon: bool,
+    /// Phobos `MultiWeapon.SelectCount=` (`Valueable<int>`, default `2`):
+    /// number of leading weapon slots evaluated by automatic weapon selection
+    /// and multi-weapon guard range. `None` means omitted (resolves to `2`).
+    #[serde(default)]
+    pub(super) multi_weapon_select_count: Option<i32>,
+    /// Phobos `MultiWeapon.IsSecondary=` (`ValueableVector<int>`): zero-based
+    /// weapon slot indices treated as secondary weapons during selection.
+    #[serde(default)]
+    pub(super) multi_weapon_is_secondary: Vec<i32>,
     /// Whether a successful selection puts this actor first. A missing value
     /// means the type has never been read or the save predates this flag.
     #[serde(default)]
@@ -1081,6 +1095,22 @@ impl WeaponSlots {
 
     pub fn weapon_count(&self) -> i32 {
         self.weapon_count
+    }
+
+    pub fn multi_weapon(&self) -> bool {
+        self.multi_weapon
+    }
+
+    pub fn multi_weapon_select_count(&self) -> i32 {
+        self.multi_weapon_select_count.unwrap_or(2)
+    }
+
+    pub fn multi_weapon_is_secondary(&self) -> &[i32] {
+        &self.multi_weapon_is_secondary
+    }
+
+    pub(crate) fn uses_numbered_weapons(&self) -> bool {
+        self.turret_count > 0 || (self.multi_weapon && self.weapon_count > 0)
     }
 
     pub fn base(&self) -> Vec<Option<String>> {

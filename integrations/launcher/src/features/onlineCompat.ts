@@ -1,5 +1,5 @@
 import type { ProbeResult } from '../backend/tauriBridge';
-import type { RoomAiSeatMetadata, RoomBotSeat } from '../state/catalog';
+import type { RoomAiSeatMetadata, RoomBotSeat, RoomSeat } from '../state/catalog';
 
 /**
  * All 30 selectable player colors in VERA20k (`docs/en/skirmish-colors.md`):
@@ -810,6 +810,7 @@ export function stripPreservedHostOptionsForReset(
     if (nextLaunch.options && typeof nextLaunch.options === 'object' && !Array.isArray(nextLaunch.options)) {
       const nextOpts: Record<string, unknown> = { ...(nextLaunch.options as Record<string, unknown>) };
       delete nextOpts.host_rules;
+      delete nextOpts.seat_credits;
       delete nextOpts.shroud;
       delete nextOpts.tiberium_grows;
       delete nextOpts.default_ai_difficulty;
@@ -818,6 +819,22 @@ export function stripPreservedHostOptionsForReset(
     next.launch = nextLaunch;
   }
   return next;
+}
+
+/** Match native seat credits by the incoming raw row and exact occupant.
+ * An absent player identifies an AI. Never infer a missing row from array order.
+ */
+export function seatCreditsFor(raw: unknown, row: unknown, player?: string): RoomSeat['seatCredits'] {
+  if (!Array.isArray(raw) || raw.length > 120) return;
+  if (typeof row !== 'number' || !Number.isInteger(row) || row < 0 || row >= 120) return;
+  const entries = raw.filter((entry) => entry?.row === row);
+  if (entries.length !== 1) return;
+  const entry = entries[0];
+  if (entry.player !== player) return;
+  if (player !== undefined && (!player || new TextEncoder().encode(player).length > 64)) return;
+  if (!Number.isInteger(entry.credits) || entry.credits < 0 || entry.credits > 1_000_000) return;
+  if (Object.keys(entry).some((key) => key !== 'row' && key !== 'player' && key !== 'credits')) return;
+  return player === undefined ? { credits: entry.credits } : { player, credits: entry.credits };
 }
 
 const BOT_FILE_NAME_MAX_BYTES = 64;

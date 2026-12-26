@@ -309,6 +309,44 @@ pub(crate) fn deployable_mcv_cell(
     min_radius: i32,
     max_radius: i32,
 ) -> Option<(u16, u16)> {
+    yard_site(sim, rules, reach, mcv_id, building_ty, target, min_radius..=max_radius, None)
+}
+
+// Leave the one-cell clearance OpenSiteTest requires around the future
+// yard, and the normal terrain and occupancy checks still apply.
+fn room_for_refinery(
+    sim: &Simulation, rules: &RuleSet, yard: &ObjectType, refinery: &ObjectType,
+    cell: (u16, u16), lifted: Option<&LiftedUnit>,
+) -> bool {
+    let (x, y) = mcv_deploy_origin(cell);
+    let (w, h) = yard.foundation.dimensions();
+    let (rw, rh) = refinery.foundation.dimensions();
+    let (w, h, rw, rh) = (w as i16, h as i16, rw as i16, rh as i16);
+    let Some(terrain) = sim.resolved_terrain() else { return false };
+    let fits = |x: i16, y: i16| {
+        x >= 0 && y >= 0
+            && can_deploy_at(sim, rules, refinery, ((x+1) as u16, (y+1) as u16), lifted)
+            && (x-1..=x+rw).all(|cx| (y-1..=y+rh).all(|cy| {
+                let at = (cx as u16, cy as u16);
+                if (x..x+rw).contains(&cx) && (y..y+rh).contains(&cy) {
+                    terrain.cell(at.0, at.1).is_some_and(|c| c.land_type != LandType::Tiberium.as_index())
+                } else {
+                    sim.occupancy().first_building_on_layer(at.0, at.1, MovementLayer::Ground).is_none()
+                        && !sim.terrain_objects().cell_index().contains_key(&at)
+                }
+            }))
+    };
+    (1-rw..w).any(|dx| fits(x+dx, y-rh-1) || fits(x+dx, y+h+1))
+        || (1-rh..h).any(|dy| fits(x-rw-1, y+dy) || fits(x+w+1, y+dy))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn yard_site(
+    sim: &Simulation, rules: &RuleSet, reach: Option<Reach>, mcv_id: Option<u64>,
+    building_ty: &ObjectType, target: (u16,u16), radius: std::ops::RangeInclusive<i32>,
+    refinery: Option<&ObjectType>,
+) -> Option<(u16,u16)> {
+    let (min_radius, max_radius) = (*radius.start(), *radius.end());
     let terrain = sim.resolved_terrain()?;
     let width = terrain.width();
     let height = terrain.height();
@@ -335,7 +373,9 @@ pub(crate) fn deployable_mcv_cell(
             {
                 continue;
             }
-            if can_deploy_at(sim, rules, building_ty, cell, lifted.as_ref()) {
+            if can_deploy_at(sim, rules, building_ty, cell, lifted.as_ref())
+                && refinery.is_none_or(|r| room_for_refinery(sim, rules, building_ty, r, cell, lifted.as_ref()))
+            {
                 best = Some((d_sq, y, x));
             }
         }
@@ -595,6 +635,12 @@ pub(crate) fn expansion_ore_site(
     building_ty: &ObjectType,
     enemy_home: Option<(u16, u16)>,
 ) -> Option<(u16, u16)> {
+    let house = sim.houses().get(&view.owner)?;
+    let refinery = crate::sim::ai_buildable::first_buildable_from_array(
+        rules, &rules.build_refinery_types,
+        sim.interner().resolve(house.country().unwrap_or_else(|| house.house_type_id())),
+        house.side_index(), sim.session().game_options().super_weapons,
+    ).filter(|t| t.refinery && t.undeploys_into.is_none());
     let own_anchors: Vec<(u16, u16)> = view
         .own
         .iter()
@@ -607,6 +653,10 @@ pub(crate) fn expansion_ore_site(
         })
         .map(|object| object.cell)
         .collect();
+    // Do not pay for an MCV for the field a legal refinery already
+    // reaches from a captured tech building. Check the actual site, not just
+    // ownership of a nearby building.
+    let open = std::cell::OnceCell::new();
     // An empty survey means there is no remote field left. The
     // harvester and bridge planners use the same remaining bales.
     let mut best: Option<(i32, u16, u16)> = None;
@@ -642,8 +692,32 @@ pub(crate) fn expansion_ore_site(
         if best.is_some_and(|(d, _, _)| home_d >= d) {
             continue;
         }
+        let direct = open.get_or_init(|| {
+            if !view.own.iter().any(|unit| unit.kind.building()
+                && sim.interner().object_type(unit.type_id, rules)
+                    .is_some_and(|ty| ty.base_normal && ty.needs_engineer)) {
+                return None;
+            }
+            let house = sim.houses().get(&view.owner)?;
+            let ty = crate::sim::ai_buildable::first_buildable_from_array(
+                rules, &rules.build_refinery_types,
+                sim.interner().resolve(house.country().unwrap_or_else(|| house.house_type_id())),
+                house.side_index(),
+                sim.session().game_options().super_weapons,
+            )?;
+            let mut centers = Vec::new();
+            crate::sim::commander_bridge::refinery_field_site(
+                sim, rules, view.owner, ty, 4000, Some(&mut centers),
+            )?;
+            Some(centers)
+        });
+        if direct.as_ref().is_some_and(|centers| {
+            crate::sim::commander_bridge::refinery_serves_ore(centers, ore_cell)
+        }) {
+            continue;
+        }
         if let Some(site) =
-            deployable_mcv_cell(sim, rules, reach, mcv_id, building_ty, ore_cell, 4, 10)
+            yard_site(sim, rules, reach, mcv_id, building_ty, ore_cell, 4..=10, refinery)
         {
             best = Some((home_d, site.1, site.0));
         }
@@ -903,6 +977,7 @@ pub(super) fn manage_mcv(
         let can_here = can_deploy_at(sim, rules, building_ty, mcv.cell, Some(&lifted));
         let here_reaches_water = shipyard_footprint(sim, rules, view.owner)
             .is_some_and(|fp| shipyard_water_near(sim, rules, mcv.cell, fp).is_some());
+        let mut ore_trip = false;
         let (dest, reason) = if needs_coastal_yard {
             if yards.is_empty() && !has_buildings && can_here && here_reaches_water {
                 (Some(mcv.cell), "coastal naval yard")
@@ -967,6 +1042,7 @@ pub(super) fn manage_mcv(
                 building_ty,
                 enemy_home,
             ) {
+                ore_trip = true;
                 (Some(site), "remote ore expansion")
             } else {
                 (
@@ -1017,7 +1093,7 @@ pub(super) fn manage_mcv(
         let d_sq = distance_sq(mcv.cell, dest);
         let ready_to_deploy = can_here
             && (d_sq == 0
-                || (!needs_coastal_yard && d_sq <= 6 * 6)
+                || (!ore_trip && !needs_coastal_yard && d_sq <= 6 * 6)
                 || (needs_coastal_yard && here_reaches_water && d_sq <= 6 * 6));
         if ready_to_deploy {
             if super::super::logging_enabled() {
@@ -1041,7 +1117,11 @@ pub(super) fn manage_mcv(
                 mcv.id, dest, reason
             ));
         }
-        orders.move_to(state, &[mcv], step);
+        if ore_trip && step == dest {
+            orders.move_to_exact(state, mcv, dest);
+        } else {
+            orders.move_to(state, &[mcv], step);
+        }
     }
 }
 

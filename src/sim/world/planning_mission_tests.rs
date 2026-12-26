@@ -15,7 +15,10 @@ use crate::sim::world::world_commands::encode_megamission_record;
 
 fn scene() -> Option<(Simulation, crate::rules::ruleset::RuleSet, InternedId)> {
     let retail = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")?;
-    let rules = retail.rules;
+    Some(planning_arena(retail.rules))
+}
+
+fn planning_arena(rules: crate::rules::ruleset::RuleSet) -> (Simulation, crate::rules::ruleset::RuleSet, InternedId) {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 638120, 64);
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
@@ -28,7 +31,7 @@ fn scene() -> Option<(Simulation, crate::rules::ruleset::RuleSet, InternedId)> {
             owner, 0, None, true, 50_000, 10,
         ));
     sim.session.set_current_house_for_test(Some(owner));
-    Some((sim, rules, owner))
+    (sim, rules, owner)
 }
 
 #[test]
@@ -610,10 +613,24 @@ fn check_defense_loop(send_rate: Option<std::num::NonZeroU8>) {
         }
     }
 
-    let Some((mut sim, rules, owner)) = scene() else {
-        return;
-    };
-    let interval = send_rate.map_or(1, |rate| u32::from(rate.get()));
+    // Exercise the command boundary even on workers without retail assets.
+    let (mut sim, rules, owner) = scene().unwrap_or_else(|| {
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n1=HTNK\n[InfantryTypes]\n0=E2\n\
+             [BuildingTypes]\n0=GAPILL\n[Warheads]\n0=AP\n\
+             [GAPILL]\nStrength=400\nPrimary=Gun\nSight=10\nIsBaseDefense=yes\n\
+             [MTNK]\nStrength=300\nSpeed=6\nPrimary=Gun\nSight=8\n\
+             [HTNK]\nStrength=500\nSpeed=6\nArmor=heavy\n\
+             [E2]\nStrength=125\nSpeed=4\nArmor=none\n\
+             [Gun]\nDamage=20\nROF=30\nSpeed=100\nRange=5\nProjectile=Shell\nWarhead=AP\n\
+             [Shell]\nAG=yes\nInviso=yes\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        planning_arena(crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap())
+    });
+    let interval = send_rate.map_or(5, |rate| u32::from(rate.get()));
     let mut boundary = SendBoundary(interval);
     if let Some(rate) = send_rate {
         let rival = sim.interner.get("Russians").unwrap();
@@ -713,8 +730,11 @@ fn check_defense_loop(send_rate: Option<std::num::NonZeroU8>) {
             assert_eq!(shot.target, TargetKind::Entity(near));
             assert_eq!(approach_flash, Some(due));
             let [first, second, third] = first_flash.map(Option::unwrap);
-            assert_eq!(first, due + interval);
-            assert_eq!([second, third], [first + interval, first + 2 * interval]);
+            // An unreachable target advances on a later send boundary, just
+            // like the initial order. No loop leg can jump ahead of dispatch.
+            let flashes = [due, first, second, third];
+            assert!(flashes.windows(2).all(|pair| pair[0] < pair[1]), "{flashes:?}");
+            assert!(flashes.iter().all(|&frame| frame.is_multiple_of(interval)), "{flashes:?}");
             return;
         }
     }

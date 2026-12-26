@@ -1401,7 +1401,8 @@ fn think_with_cache(
             owner,
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         );
-    let situation = production::Situation {
+    let mut situation = production::Situation {
+        building_reserve: 0,
         approach: state.army.strategy.approach,
         enemy: planned.whole,
         enemy_units: planned.units,
@@ -1752,7 +1753,32 @@ fn think_with_cache(
     // Low power first (AA defenses go dark without it), then the first war
     // factory, a lost barracks and anti-aircraft defense, then spare power, a
     // field's refinery, and the building its MCV lacks ahead of tech.
+    // Establish the core before spare power, defenses and tech. Only
+    // promote legal orders, so alternative tech trees can still progress.
+    let opening = || {
+        if frame >= crate::sim::commander_bridge::OPENING_FRAMES
+            || !tuning.next_gen || !tuning.smart_macro || !has_yard
+            || factories.war_factories > 0 || war_factory_in_production
+        {
+            return None;
+        }
+        let powered = view.own.iter().any(|unit| {
+            profiles.get(unit.type_id).is_some_and(|p| p.is_power_plant)
+        });
+        let pick = |list: &[String]| {
+            wanted_from_roster(sim, rules, &view, Some(&roster), list)
+                .filter(|&idx| !site_failed(&sim.houses()[&owner], idx))
+        };
+        if !powered && let Some(idx) = pick(&rules.build_power_types) {
+            return Some(idx);
+        }
+        if factories.barracks == 0 && let Some(idx) = pick(&rules.build_barracks_types) {
+            return Some(idx);
+        }
+        if refineries == 0 { refinery() } else { first_war_factory() }
+    };
     state.wanted_building = power_plant(true)
+        .or_else(opening)
         .or_else(first_war_factory)
         .or_else(lost_barracks)
         .or_else(air_defense)
@@ -1791,22 +1817,11 @@ fn think_with_cache(
             ));
         }
     }
-    let (mut plan, notes) = production::plan_with_roster(
-        sim,
-        rules,
-        &view,
-        profiles,
-        &factories,
-        &situation,
-        tuning,
-        &own_army,
-        Some(&roster),
-    );
     // The factories leave the credits the base's next building needs, unless
     // it is a defense or a wall. Under `SmartMacro=yes`, never freeze combat
     // production for superweapons, and once the core economy is online, only
     // reserve for power while the standing army is depleted.
-    plan.reserve = sim.houses().get(&owner).map_or(0, |house| {
+    situation.building_reserve = sim.houses().get(&owner).map_or(0, |house| {
         let choice = house.ai_production().building_choice();
         let Some(ty) = rules
             .building_type_at(choice)
@@ -1833,6 +1848,18 @@ fn think_with_cache(
         }
         ty.cost.max(0)
     });
+    let (mut plan, notes) = production::plan_with_roster(
+        sim,
+        rules,
+        &view,
+        profiles,
+        &factories,
+        &situation,
+        tuning,
+        &own_army,
+        Some(&roster),
+    );
+    plan.reserve = situation.building_reserve;
     let tops = |plan: &Plan| {
         (
             plan.unit.first().copied(),

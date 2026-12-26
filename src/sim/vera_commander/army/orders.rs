@@ -201,6 +201,18 @@ impl<'a> Orders<'a> {
         self.move_with_kind(state, units, MOVE, cell);
     }
 
+    /// Deployment requires the chosen cell, even if an obstruction stopped
+    /// the vehicle within the usual three-cell arrival tolerance.
+    pub(super) fn move_to_exact(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
+        if unit.cell != cell {
+            self.issue(state, &[unit], MOVE, cell_key(cell), None, |entity_id| Command::Move {
+                entity_id,
+                target_rx: cell.0,
+                target_ry: cell.1,
+            });
+        }
+    }
+
     pub(super) fn watch_move(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
         self.move_with_kind(state, &[unit], WATCH_MOVE, cell);
     }

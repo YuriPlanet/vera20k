@@ -604,6 +604,167 @@ pub(super) fn hunt_with_drones(
     sent.into_iter().map(|(drone, _)| drone).collect()
 }
 
+/// Check each cell on the intended course. A ship already under fire can
+/// leave a gun's arc, but cannot approach it or enter a different arc.
+fn safe_course(
+    from: (u16, u16),
+    to: (u16, u16),
+    threats: &[((u16, u16), i32)],
+    wet: impl Fn((u16, u16)) -> bool,
+) -> bool {
+    let n = u32::from(from.0.abs_diff(to.0).max(from.1.abs_diff(to.1)));
+    (1..=n).all(|i| {
+        let between = |a: u16, b: u16| {
+            ((u32::from(a) * (n - i) + u32::from(b) * i + n / 2) / n) as u16
+        };
+        let cell = (between(from.0, to.0), between(from.1, to.1));
+        wet(cell) && threats.iter().all(|&(gun, r)| {
+            distance_sq(cell, gun) >= distance_sq(from, gun).min(r * r)
+        })
+    })
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_safe_endpoint_across_a_gun_is_not_a_retreat() {
+    let guns = [((11, 10), 5)];
+    assert!(!safe_course((10, 10), (18, 10), &guns, |_| true));
+    assert!(safe_course((10, 10), (3, 10), &guns, |_| true));
+    assert!(!safe_course((10, 10), (3, 10), &guns, |c| c.0 != 6));
+}
+
+/// Give AA ships a reachable firing position independently of the fleet's
+/// shore target. Retreat has precedence even during an interception.
+pub(super) fn screen_air(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    naval: &mut Vec<&Own>,
+) {
+    if naval.is_empty() || view.seen.is_empty() {
+        return;
+    }
+    let Some(map) = sim.zone_grid().and_then(|g| g.map_for(MovementZone::Water)) else {
+        return;
+    };
+    let cells = sim
+        .resolved_terrain()
+        .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+    let mut air = Vec::new();
+    let mut guns = Vec::new();
+    for enemy in view.contacts() {
+        let Some(p) = profiles.get(enemy.type_id) else {
+            continue;
+        };
+        if p.flies {
+            if !enemy.invulnerable
+                && sim
+                    .entities()
+                    .get_with_status(enemy.id)
+                    .is_none_or(|(unit, status)| {
+                        cells.as_ref().is_some_and(|cells| {
+                            crate::sim::movement::air_movement::is_high_flying_in_query(
+                                unit, status, cells, None,
+                            )
+                        })
+                    })
+            {
+                air.push((enemy, p));
+            }
+        } else if p.ground_range > 0 && p.hits_ships {
+            guns.push((enemy.cell, p));
+        }
+    }
+    naval.retain(|&ship| {
+        let Some(p) = profiles.get(ship.type_id) else {
+            return true;
+        };
+        if !p.hits_air() || p.air_range <= 0 || ship.docked || orders.held(ship.id) {
+            return true;
+        }
+        let mut contacts: Vec<_> = air
+            .iter()
+            .filter_map(|&(enemy, target)| {
+                let d = distance_sq(ship.cell, enemy.cell);
+                (d <= 40 * 40 && p.rate_vs(target) > 0).then_some((d, enemy))
+            })
+            .collect();
+        // Dual-purpose ships keep their surface orders outside an intercept.
+        if contacts.is_empty() && p.hits_ground() {
+            return true;
+        }
+        let Some(water) = reach_at(sim, MovementZone::Water, ship.cell) else {
+            return true;
+        };
+        let wet = |cell: (u16, u16)| {
+            water.stands(map, cell.0, cell.1) && !orders.blocks_ground_cell(cell, false)
+        };
+        let threats: Vec<_> = guns
+            .iter()
+            .filter_map(|&(at, gun)| {
+                let reach = gun.ground_range.clamp(1, 64) + 2;
+                (distance_sq(ship.cell, at) <= (reach + 40).pow(2) && gun.rate_vs(p) > 0)
+                    .then_some((at, reach))
+            })
+            .collect();
+        let exposure = |cell| {
+            threats
+                .iter()
+                .map(|&(at, r)| i64::from((r * r - distance_sq(cell, at)).max(0)))
+                .sum::<i64>()
+        };
+        let here = exposure(ship.cell);
+        if here > 0 {
+            let (x, y) = ship.cell;
+            let mut best = None;
+            for row in y.saturating_sub(9)..=y.saturating_add(9) {
+                for col in x.saturating_sub(9)..=x.saturating_add(9) {
+                    let at = (col, row);
+                    if !wet(at) {
+                        continue;
+                    }
+                    let danger = exposure(at);
+                    let key = (
+                        danger,
+                        distance_sq(at, view.base_center),
+                        distance_sq(at, ship.cell),
+                        at,
+                    );
+                    if danger < here && best.is_none_or(|old| key < old)
+                        && safe_course(ship.cell, at, &threats, wet)
+                    {
+                        best = Some(key);
+                    }
+                }
+            }
+            if let Some((_, _, _, at)) = best {
+                orders.move_to_exact(state, ship, at);
+                return false;
+            }
+        }
+        contacts.sort_by_key(|&(d, e)| (d, e.hp, e.id));
+        for (d, enemy) in contacts.into_iter().take(6) {
+            if d <= p.air_range.min(64).pow(2) {
+                orders.attack(state, &[ship], enemy);
+                return false;
+            }
+            if let Some(at) = firing_water(ship.cell, enemy.cell, (p.air_range - 1).max(1), |at| {
+                wet(at) && exposure(at) == 0
+            }) {
+                // A safe endpoint beyond a shore gun is a bad intercept.
+                if !safe_course(ship.cell, at, &threats, wet) {
+                    continue;
+                }
+                orders.attack_move(state, &[ship], at);
+                return false;
+            }
+        }
+        true
+    });
+}
+
 /// Pick a point in the fleet's own water where a ship can reach the
 /// objective. A square search includes corners outside the true radius.
 /// Prefer the shortest move and then the most separation from shore.

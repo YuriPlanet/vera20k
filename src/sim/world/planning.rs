@@ -2162,7 +2162,7 @@ impl Simulation {
     }
 }
 
-/// The initial hover test (0x00638E60). The native drawn list tests the
+/// On first hover, the original game tests the
 /// first node before the owner check; here we find the first editable node.
 pub fn planning_hover_node(
     entities: &EntityStore,
@@ -2242,7 +2242,7 @@ fn planning_invalid_node_reason(
 }
 
 impl Simulation {
-    /// Selection gate for a newly hit, editable node (0x0063AC70).
+    /// Selection gate for a newly hit, editable node.
     pub fn planning_accepts_hover(&self, selected: &[u64], node: u64) -> bool {
         planning_invalid_node_reason(&self.planning, selected, node).is_none()
     }
@@ -4143,7 +4143,6 @@ pub fn publish_planning_commands_for_test(
     planning: &mut crate::sim::world::planning::PlanningState,
 ) {
     publish_planning_commands(
-        None,
         session,
         pending_commands,
         local_commands,
@@ -4157,7 +4156,6 @@ pub fn publish_planning_commands_for_test(
 /// reverse pending traversal and ring prepend retain generation order
 /// ahead of existing DoList events. Stamp only the independent copy.
 pub(super) fn publish_planning_commands(
-    before_dispatch: Option<&EntityStore>,
     session: &ScenarioSession,
     pending_commands: &mut DoList<
         crate::sim::world::queued_command::QueuedCommand,
@@ -4172,26 +4170,9 @@ pub(super) fn publish_planning_commands(
     planning: &mut crate::sim::world::planning::PlanningState,
 ) {
     let frame = session.generated_event_frame() as i32;
-    // Lockstep skips dispatch at startup and between send boundaries.
-    // A flag-2 event stamped on a skipped frame would be retired as late
-    // without ever acknowledging the leg, leaving the building stuck.
-    let now = session.binary_frame();
-    let before_dispatch = before_dispatch.filter(|_| {
-        !session.execution_topology().is_lockstep()
-            || (now != 0
-                && session.network_command_timing().is_some_and(|timing| {
-                    now.is_multiple_of(u32::from(timing.frame_send_rate().get()))
-                }))
-    });
     while let Some(next) = planning.pending_publication.last() {
         let mut record = next.clone();
-        // A defense dropping an unreachable attack target in Logic must
-        // try the next one on its next AI visit. Waiting for a send boundary
-        // here makes a local loop visit only one target every five frames.
-        // Only the pre-dispatch pass can still use this frame's DoList.
-        let immediate = before_dispatch
-            .is_some_and(|entities| is_building_attack_loop(entities, planning, next));
-        record.set_frame_stamp(if immediate { now as i32 } else { frame });
+        record.set_frame_stamp(frame);
         if !admit_queued_command(
             session,
             pending_commands,
@@ -4214,46 +4195,6 @@ pub(super) fn publish_planning_commands(
         }
         planning.pending_publication.pop();
     }
-}
-
-fn is_building_attack_loop(
-    entities: &EntityStore,
-    planning: &PlanningState,
-    record: &CommandRecord,
-) -> bool {
-    let Some((mission, 2)) = MegaMissionRecord::decode_planned(record) else {
-        return false;
-    };
-    let MegaMissionOrder::Attack {
-        target: MegaMissionTarget::Object { .. },
-    } = mission.order
-    else {
-        return false;
-    };
-    let Ok(actor) = u64::try_from(mission.source_id) else {
-        return false;
-    };
-    if !entities
-        .get(actor)
-        .is_some_and(|entity| entity.category() == EntityCategory::Structure)
-    {
-        return false;
-    }
-    let Some(path) = planning.paths.get(&actor) else {
-        return false;
-    };
-    // consume() also sets loop_start to zero after the last non-loop
-    // approach order. Only an actual loop leg rotated to the tail.
-    path.executing
-        && path.current.as_ref() == Some(record)
-        && path.loop_start == Some(0)
-        && path
-            .nodes
-            .last()
-            .and_then(|id| planning.nodes.get(id))
-            .and_then(|node| node.order(actor))
-            .and_then(MegaMissionRecord::decode_planned)
-            == Some((mission, 1))
 }
 
 /// A plan's dispatch: the node's MEGAMISSION copy with planning flag 2 that

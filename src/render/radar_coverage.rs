@@ -8,6 +8,8 @@ use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 const SHADER: &str = concat!(
     include_str!("native_z.wgsl"),
     "\n",
+    include_str!("radar_current.wgsl"),
+    "\n",
     include_str!("radar_coverage.wgsl")
 );
 
@@ -75,17 +77,37 @@ pub struct ContactInstance {
     pub echo: f32,
 }
 
+/// Independent beam slots on one array. Keep in sync with View in the shader.
+pub const MAX_AIR_TRACKS: usize = 3;
+
+/// A selected array's displayed antenna and current air report, in cells on all axes.
+#[derive(Clone, Copy, Debug)]
+pub struct AirBeam {
+    pub origin: [f32; 3],
+    pub contact: [f32; 3],
+    pub strength: f32,
+}
+
 /// Map-space origin and scan phase of the selected receiver. The station
 /// texture owns the limits of both the sector and its terrain shadows.
 #[derive(Clone, Copy, Debug)]
 pub struct SelectedRadar {
+    pub air_beams: [Option<AirBeam>; MAX_AIR_TRACKS],
+    /// Suppress both coverage sheets, including while searching for a plane.
+    pub air_only: bool,
     pub center: [f32; 2],
     pub axis: [f32; 2],
     /// Zero for omnidirectional stations.
     pub half_angle: f32,
     pub sweep_radius: f32,
-    /// Decorative ground rings cycle independently of actual detection.
+    /// Decorative pulse cycles. The whole part drives the array's slower ground effects.
     pub pulse_phase: f32,
+}
+
+impl SelectedRadar {
+    fn has_air_beams(&self) -> bool {
+        self.air_beams.iter().any(Option::is_some)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -149,6 +171,13 @@ pub fn world_point([x, y]: [f32; 2], height: f32) -> [f32; 2] {
     ]
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct BeamUniform {
+    origin: [f32; 4],
+    contact: [f32; 4],
+}
+
 /// `View` in the shader.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -169,8 +198,9 @@ struct ViewUniform {
     panel: [f32; 4],
     aperture: [f32; 4],
     satellite: [f32; 4],
+    beams: [BeamUniform; MAX_AIR_TRACKS],
 }
-const _: () = assert!(std::mem::size_of::<ViewUniform>() == 160);
+const _: () = assert!(std::mem::size_of::<ViewUniform>() == 256);
 
 /// Each view has its own camera and surface projection.
 struct Look {
@@ -188,7 +218,24 @@ impl Look {
         windows: [[i32; 4]; 3],
     ) {
         let [front, tail, top, bottom, left, right] = moment.satellite.unwrap_or_default();
+        let beams = moment.selection.map(|s| s.air_beams).unwrap_or_default();
+        // Multiple beams overlap near the face. Keep the whole fan subdued.
+        let gain = match beams.iter().flatten().count() {
+            0 | 1 => 1.,
+            2 => 0.9,
+            _ => 0.8,
+        };
         let row = ViewUniform {
+            beams: beams.map(|beam| {
+                beam.map_or(BeamUniform::default(), |b| {
+                    let [x, y, z] = b.origin;
+                    let [tx, ty, tz] = b.contact;
+                    BeamUniform {
+                        origin: [x, y, z, b.strength * gain],
+                        contact: [tx, ty, tz, 256. / GROUND_LEVEL_HEIGHT_LEPTONS as f32],
+                    }
+                })
+            }),
             target_size: view.target_size,
             origin: view.origin,
             cell: view.cell,
@@ -304,6 +351,7 @@ struct Resources {
     depth_layout: wgpu::BindGroupLayout,
     depth: Option<(wgpu::TextureView, wgpu::BindGroup)>,
     glyph_pipeline: wgpu::RenderPipeline,
+    beam_pipeline: wgpu::RenderPipeline,
     contacts: Option<wgpu::Buffer>,
 }
 
@@ -355,7 +403,7 @@ impl Resources {
                         fragment,
                         layouts: &[Option<&wgpu::BindGroupLayout>],
                         buffers: &[Option<wgpu::VertexBufferLayout>],
-                        depth_attachment: bool| {
+                        depth_compare: Option<wgpu::CompareFunction>| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Radar coverage pipeline layout"),
                 bind_group_layouts: layouts,
@@ -381,10 +429,10 @@ impl Resources {
                     compilation_options: Default::default(),
                 }),
                 primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: depth_attachment.then(|| wgpu::DepthStencilState {
+                depth_stencil: depth_compare.map(|compare| wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    depth_compare: Some(compare),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -403,9 +451,15 @@ impl Resources {
             let groups = [Some(&layout), Some(&fields_layout), Some(&depth_layout)];
             Look {
                 sheet: if sidebar {
-                    pipeline("vs_surface", "fs_minimap", &groups[..2], &[], true)
+                    pipeline(
+                        "vs_surface",
+                        "fs_minimap",
+                        &groups[..2],
+                        &[],
+                        Some(wgpu::CompareFunction::Always),
+                    )
                 } else {
-                    pipeline("vs_surface", "fs_ground", &groups, &[], false)
+                    pipeline("vs_surface", "fs_ground", &groups, &[], None)
                 },
                 bindings: device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("Radar coverage camera"),
@@ -429,6 +483,13 @@ impl Resources {
             fields_binding: None,
             depth_layout,
             depth: None,
+            beam_pipeline: pipeline(
+                "vs_air_beam",
+                "fs_air_beam",
+                &[Some(&layout)],
+                &[],
+                Some(wgpu::CompareFunction::LessEqual),
+            ),
             // Both views already have a depth attachment when drawing contacts.
             // Share the same non-writing pipeline and the same instance buffer.
             glyph_pipeline: pipeline(
@@ -442,7 +503,7 @@ impl Resources {
                         0 => Float32x3, 1 => Uint32, 2 => Float32x4, 3 => Float32x3
                     ],
                 })],
-                true,
+                Some(wgpu::CompareFunction::Always),
             ),
             contacts: None,
         }
@@ -557,9 +618,19 @@ impl RadarCoverageRenderer {
         contacts: &[ContactInstance],
     ) {
         self.count = contacts.len() as u32;
-        self.windows = fields.map(CoverageField::window);
+        // A dedicated air view has no field to project on either surface.
+        // Keep the uniform live even if the aircraft is directly visible
+        // and there are no contact glyphs or ground sheets to draw.
+        self.windows = if moment.selection.is_some_and(|s| s.air_only) {
+            [[0; 4]; 3]
+        } else {
+            fields.map(CoverageField::window)
+        };
         self.moment = Some(moment);
-        if !self.has_minimap_sheet() && !self.has_contacts() {
+        if !self.has_minimap_sheet()
+            && !self.has_contacts()
+            && !moment.selection.is_some_and(|s| s.has_air_beams())
+        {
             return;
         }
         let gpu = self
@@ -634,6 +705,19 @@ impl RadarCoverageRenderer {
         pass.set_bind_group(1, fields, &[]);
         pass.set_bind_group(2, &gpu.depth.as_ref().unwrap().1, &[]);
         pass.draw(0..3, 0..1);
+    }
+
+    pub fn draw_air_beams(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(gpu) = &self.gpu
+            && self
+                .moment
+                .and_then(|m| m.selection)
+                .is_some_and(|s| s.has_air_beams())
+        {
+            pass.set_pipeline(&gpu.beam_pipeline);
+            pass.set_bind_group(0, &gpu.battlefield.bindings, &[]);
+            pass.draw(0..6, 0..MAX_AIR_TRACKS as u32);
+        }
     }
 
     pub fn draw_contacts(&self, pass: &mut wgpu::RenderPass<'_>) {
