@@ -51,7 +51,7 @@ Bolt.ZAdjust=0                   ; integer
 Beam.Color=                      ; R,G,B; default [Radiation] Color
 Beam.Amplitude=40.0              ; floating point
 DropPodOnly=false                ; boolean; see below
-IsHideable=true                  ; boolean; parsed, inert in VERA
+IsHideable=true                  ; boolean; hidden while HideLaserTrailEffects=yes
 
 [SOMEPROJECTILE]                 ; Projectile image section
 LaserTrail.Types=SOMETRAIL       ; type-name list
@@ -146,12 +146,18 @@ frame, and never write `Simulation`, saves, hashes or RNG.
   owner's cell; an allied viewer or observer sees it. While `Uncloaking` with
   `CloakVisible=no`, the history resets to the current location and no segment
   is drawn. Entering a transport/limbo clears the history.
-- **Tunnels**: Phobos' `FootExt::IsInTunnelState` comes from the native
-  FootClass `TunnelAI` enter/exit hooks, not from VERA's custom `TunnelRuntime`
-  locomotor. VERA maps it to the native TubeClass state exposed by
-  `GameEntity::active_tube()`. Entering a tube sets the trails invisible and
-  clears `LastLocation`; leaving a tube clears it again so the first outside
-  sample starts a fresh history and cannot draw a line across the map.
+- **Tunnels**: Phobos' `FootExt::IsInTunnelState` comes only from the native
+  `FootClass::TunnelAI` enter/exit hooks (`UnitClass` `0x735A26`/`0x736005`,
+  `InfantryClass` `0x51B389`/`0x51BA94`) inside the map-tube movement
+  (`UnitClass::TubeMovement` `0x7359F0`, `CellClass::GetTubeAtCell` `0x484F20`).
+  VERA maps it to the same native TubeClass state exposed by
+  `GameEntity::active_tube()`. VERA's `TunnelRuntime` locomotor is the separate
+  `TunnelLocomotionClass` (CLSID `{4A582743-9839-11D1-B709-00A024DDAFD1}`,
+  `0x7E9A50`, constructor `0x728A00`, vtable `0x7F5A24`); no retail type selects
+  it, and it does not set Phobos' `IsInTunnelState`, so it is deliberately
+  excluded. Entering a tube sets the trails invisible and clears
+  `LastLocation`; leaving a tube clears it again so the first outside sample
+  starts a fresh history and cannot draw a line across the map.
 - **Type changes**: a Techno type change (`FootExt::UpdateTypeData`) rebuilds
   the intrinsic trails from the new type's `LaserTrailN` slots, including its
   FLH and `IsOnTurret`, and keeps existing non-intrinsic AttachEffect trails
@@ -185,21 +191,33 @@ frame, and never write `Simulation`, saves, hashes or RNG.
 - **DropPodOnly**: on mobile Technos (Foot classes), `DropPodOnly=yes` skips the
   trail unless the unit uses the Ares DropPod locomotor; buildings are not Foot
   classes and therefore keep the trail. Projectiles and VoxelAnims are not
-  filtered by `DropPodOnly`. On landing, Phobos' `DropPodTypeClass` deletes the
-  linked unit's `DroppodOnly` trails; VERA performs the equivalent cleanup by
-  clearing that trail's `LastLocation` and hiding it while the unit is neither
-  in a DropPod nor a Structure, so a later drop starts from its new landing
-  path instead of continuing from the old one.
+  filtered by `DropPodOnly`. On landing, `DropPodTypeClass.cpp:155-157` erases
+  every trail whose type is `DropPodOnly` from the linked unit's list,
+  intrinsic or AttachEffect; VERA performs that removal instead of just
+  clearing history, keeps all other intrinsic and AttachEffect trails, and does
+  not recreate an erased AttachEffect trail while the same effect instance
+  remains attached. When VERA reuses one entity for a later Ares DropPod
+  launch, it restores the type's intrinsic `DropPodOnly` slots on entering the
+  new drop with fresh history, so the new drop starts at its own location
+  (Phobos initialises those slots when a fresh unit is created).
 - **History and loads**: trail history is presentation-only and is not stored
   in saves or hashes. Phobos serialises `LaserTrailClass` state (Visible,
   Cloaked, FLH, IsOnTurret, CurrentColor, LastLocation, Intrinsic); VERA
-  rebuilds trail state from live simulation objects and clears the owner when
-  presentation state resets (for example on load), so histories restart.
-- **IsHideable**: Phobos only consults this key through its client global
-  `HideLaserTrailEffects`, read from `RA2MD.INI [Phobos]` with a default of
-  `false` when absent. VERA has no equivalent global client toggle, so the key
-  is parsed and carried but has no runtime effect; setting it does not hide
-  anything. This is a documented residual.
+  instead calls `LaserTrails::clear_on_load` from
+  `MatchEffectsPresentation::reset_for_load` and rebuilds trail state from the
+  loaded live simulation objects. The first post-load sample only seeds each
+  trail, so no segment can connect pre-load history to the loaded world.
+- **IsHideable**: the client switch is
+  `[Phobos] HideLaserTrailEffects` in the imported profile (`VERA.INI`, imported
+  from `RA2MD.INI`), read at startup with exact-case section/key and default
+  `false` (`Phobos.INI.cpp:124`; the static `true` at `:71` is overwritten).
+  When it is on, `LaserTrailClass::Update` returns before touching
+  `LastLocation` for types with `IsHideable=yes` (constructor default `true`);
+  non-hideable types keep updating. VERA mirrors the early return in Techno,
+  Projectile and VoxelAnim updates, including Bullet/VoxelAnim sample seeding
+  and the Techno Uncloaking reset that bypass `Update` natively. With the
+  default `false` every type behaves as before and existing player data is
+  unaffected.
 
 ## Switch and limits
 
@@ -212,22 +230,17 @@ thickness 1–8.
 
 ## Residuals
 
-- `IsHideable` has no runtime effect in VERA because Phobos' controlling
-  `HideLaserTrailEffects` is a client-only global setting (`RA2MD.INI [Phobos]`,
-  default `false` when unset), not game rules data; VERA has no equivalent
-  client toggle.
 - EBolt `phase` is derived from a presentation-only sequence instead of
   Phobos' process-wide Main RNG, so the presentation never perturbs simulation
   randomness.
-- VERA's custom `TunnelRuntime` locomotor is not treated as
-  `IsInTunnelState`. Phobos' `FootClass::TunnelAI` hooks sit in the native
-  map-tube movement (`UnitClass` `0x7359F0`, enter/exit hooks `0x735A26` /
-  `0x736005`; `InfantryClass` `0x51B350`, hooks `0x51B389` / `0x51BA94`),
-  which VERA models as the native tube state exposed by
-  `GameEntity::active_tube()`; that state drives tunnel hiding.
-- `DropPodOnly` landing cleanup clears the trail history instead of physically
-  removing the trail from the unit's list; the next drop therefore starts
-  fresh, but the slot remains allocated.
 - Trail history is not serialised; a load rebuilds presentation state from the
-  simulation and starts histories fresh, whereas Phobos serialises
-  `LaserTrailClass` fields.
+  live simulation with fresh histories, whereas Phobos serialises
+  `LaserTrailClass` fields. This keeps saves and simulation hashes independent
+  of presentation and starts the first loaded sample without a cross-load line.
+- Malformed-data caps are deliberate robustness limits: at most 64 Techno
+  `LaserTrailN` slots and `Thickness` clamped to `0..=64` (normal definitions
+  use 1–4 slots and thickness 1–8), as noted under Switch and limits.
+- `TunnelRuntime` and `DropPodOnly` have no remaining semantic to-do: the
+  former is deliberately excluded from `IsInTunnelState` (native map-tube
+  evidence above), and the latter erases the trails on landing with the
+  reuse mapping documented above.

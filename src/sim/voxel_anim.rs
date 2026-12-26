@@ -86,6 +86,11 @@ impl VoxelAnimObject {
         self.location = value.to_array();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_in_limbo_for_test(&mut self, in_limbo: bool) {
+        self.lifecycle.set_in_limbo_for_test(in_limbo);
+    }
+
     pub const fn stable_id(&self) -> u64 {
         self.stable_id
     }
