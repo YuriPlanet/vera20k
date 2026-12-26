@@ -436,3 +436,11 @@ fn ra2_cloak_generator_keys_sites_from_the_centre() {
         }
     }
 }
+
+#[test]
+fn a_ground_tower_prefers_an_approach_over_an_empty_rear_quadrant() {
+    let key = SiteKey::Approach { gates: &[(42, 30), (30, 44)], grid: None };
+    let rear = key.key(0, (20, 30), (30, 30));
+    assert!(key.key(1, (40, 30), (30, 30)) < rear);
+    assert!(key.key(2, (30, 40), (30, 30)) < rear);
+}
