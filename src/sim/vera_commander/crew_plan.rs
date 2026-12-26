@@ -20,9 +20,8 @@
 //! is not; this share holds for a Battle Fortress (`OpenTopped=`) too.
 //!
 //! Most infantry has no place in an IFV's seat: empty, the IFV keeps its
-//! missiles against tanks and aircraft. Only a Sniper, a Navy SEAL, Tanya or
-//! a Shock Trooper ([`GUNNER_CREW`]) mans one by this test, and an engineer
-//! as a repairer; a GI or a Guardian GI never does, it holds ground dug in.
+//! missiles against tanks and aircraft. Only infantry in [`GUNNER_CREW`]
+//! compete for the seat. Engineers ride as repairers.
 //! With more than ten `Gunner=` carriers, more than half of them stay empty
 //! ([`may_crew`]). The factories plan a carrier with a crew and build
 //! infantry for a free seat only where that same test boards it
@@ -48,11 +47,9 @@ const BOARD_GAIN: i128 = 1;
 const CREW_BUILD_LIMIT: i32 = 50;
 
 /// The infantry that mans a `Gunner=` carrier with `CrewPlan=`
-/// ([`super::model::Profile::gunner_crew`]), by its rules name, the same in
-/// Red Alert 2 and Yuri's Revenge: a Sniper, a Navy SEAL and Tanya against
-/// infantry, a Shock Trooper against vehicles. A SEAL or Tanya with a charge
-/// to plant stays out.
-pub(crate) const GUNNER_CREW: [&str; 4] = ["SNIPE", "GHOST", "TANY", "SHK"];
+/// ([`super::model::Profile::gunner_crew`]), by rules name. A SEAL or
+/// Tanya with a charge to plant stays out.
+pub(crate) const GUNNER_CREW: [&str; 7] = ["SNIPE", "GHOST", "TANY", "SHK", "E1", "GGI", "CLEG"];
 
 /// With more `Gunner=` carriers than this, more than half of them stay
 /// empty.

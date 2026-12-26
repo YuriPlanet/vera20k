@@ -164,6 +164,7 @@ fn random_map_preview_cells(
                 theater_ext,
                 &map_file.header.theater,
                 rules.rules.art(),
+                rules.rules.ares(),
             )
         }
         _ => Default::default(),
@@ -173,7 +174,7 @@ fn random_map_preview_cells(
         |id: crate::rules::overlay_types::OverlayId, stage: u8, ground: ([u8; 3], [u8; 3])| {
             let flags = preview_rules?.rules.overlay_registry().flags(id)?;
             let declared = format.pack_rgb8(flags.radar_color.unwrap_or([0; 3]));
-            let header = format.pack_rgb8(headers.get(&(id, stage)).copied().unwrap_or([0; 3]));
+            let header = format.pack_rgb8(headers.color_or_black(id, stage));
             let (source, amount) = if flags.tiberium {
                 let source = if declared > 5 { declared } else { header };
                 (
@@ -2727,5 +2728,150 @@ mod tests {
             crate::sim::rng::SimRng::from_mapgen_continuation(transported).logical_state(),
             cold
         );
+    }
+
+    /// `Preview641140` (`0x006413E2`) calls `OverlayTypeClass::GetRadarColor`
+    /// (`0x005FED00`). Under Ares (`1006ACC0`), non-Tiberium overlays use
+    /// `RadarColor=` instead of their SHP frame header, and an absent
+    /// `RadarColor=` produces black (falling through to TMP ground).
+    #[test]
+    fn ares_random_map_preview_uses_overlay_radar_color_instead_of_shp_header() {
+        use crate::assets::asset_manager::AssetManager;
+        use crate::map::map_file::{AuthoredOverlayPackSlot, MapCell, MapFile, MapHeader};
+        use crate::map::overlay::OverlayEntry;
+        use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        let make_shp = |[r, g, b]: [u8; 3]| {
+            let mut bytes = vec![0u8; 32];
+            bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+            bytes[4..6].copy_from_slice(&1u16.to_le_bytes());
+            bytes[6..8].copy_from_slice(&1u16.to_le_bytes());
+            bytes[8 + 4..8 + 6].copy_from_slice(&1u16.to_le_bytes());
+            bytes[8 + 6..8 + 8].copy_from_slice(&1u16.to_le_bytes());
+            bytes[8 + 8] = 1;
+            bytes[8 + 12] = r;
+            bytes[8 + 13] = g;
+            bytes[8 + 14] = b;
+            bytes[8 + 20..8 + 24].copy_from_slice(&32u32.to_le_bytes());
+            bytes.push(1);
+            bytes
+        };
+
+        let dir = crate::map::source::test_support::TestDirectory::new("ares-rmg-overlay-radar");
+        std::fs::write(dir.path().join("PALET01.SHP"), make_shp([252, 0, 252])).unwrap();
+        std::fs::write(dir.path().join("WALL01.SHP"), make_shp([0, 252, 0])).unwrap();
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+
+        let ground = [100u8, 120, 80];
+        let mut cell = crate::map::resolved_terrain::test_flat_cell(16, 16);
+        cell.radar_left = ground;
+        cell.radar_right = ground;
+        let resolved =
+            ResolvedTerrainGrid::from_cells(32, 32, vec![ResolvedTerrainCell { ..cell }]);
+
+        let make_map = |overlay_id: u16| MapFile {
+            header: MapHeader {
+                theater: "TEMPERATE".to_string(),
+                fill: "Clear".to_string(),
+                level: 0,
+                width: 16,
+                height: 16,
+                local_left: 2,
+                local_top: 2,
+                local_width: 12,
+                local_height: 12,
+            },
+            basic: Default::default(),
+            ranking: Default::default(),
+            preview: Default::default(),
+            cells: vec![MapCell {
+                rx: 16,
+                ry: 16,
+                tile_index: 0,
+                sub_tile: 0,
+                z: 0,
+                legacy_ice_byte: 0,
+            }],
+            iso_map_pack_lookups: Vec::new(),
+            entities: Vec::new(),
+            overlays: vec![OverlayEntry {
+                rx: 16,
+                ry: 16,
+                overlay_id,
+                frame: 0,
+            }],
+            authored_overlay_packs: AuthoredOverlayPackSlot::empty(),
+            smudges: Vec::new(),
+            terrain_objects: Vec::new(),
+            waypoints: Default::default(),
+            tags: Default::default(),
+            triggers: Default::default(),
+            events: Default::default(),
+            actions: Default::default(),
+            local_variables: Default::default(),
+            special_flags: Default::default(),
+            ini: IniFile::empty(),
+        };
+
+        let rules_ini = |ares_value: &str| {
+            format!(
+                "[General]\nAres={ares_value}\n\
+                 [OverlayTypes]\n0=PALET01\n1=WALL01\n\
+                 [PALET01]\nRadarColor=16,44,0\n\
+                 [WALL01]\nWall=yes\n"
+            )
+        };
+        let stock_rules = RandomMapPreviewRules {
+            rules: RuleSet::from_ini(&IniFile::from_str(&rules_ini("no"))).unwrap(),
+        };
+        let ares_rules = RandomMapPreviewRules {
+            rules: RuleSet::from_ini(&IniFile::from_str(&rules_ini("yes"))).unwrap(),
+        };
+        assert!(!stock_rules.rules.ares());
+        assert!(ares_rules.rules.ares());
+
+        let format = crate::render::native_surface_format::RGB565;
+        let quantize = |rgb: [u8; 3]| format.unpack_rgb8(format.pack_rgb8(rgb));
+
+        // PALET01: SHP header magenta vs INI RadarColor=16,44,0.
+        let palet_map = make_map(0);
+        let stock_palet = random_map_preview_cells(
+            &palet_map,
+            &resolved,
+            Some(&stock_rules),
+            Some(&assets),
+            "tem",
+        );
+        let ares_palet = random_map_preview_cells(
+            &palet_map,
+            &resolved,
+            Some(&ares_rules),
+            Some(&assets),
+            "tem",
+        );
+        assert_eq!(stock_palet[0].left, quantize([252, 0, 252]));
+        assert_eq!(ares_palet[0].left, quantize([16, 44, 0]));
+
+        // WALL01: SHP header bright green, no INI RadarColor -> falls through to ground under Ares.
+        let wall_map = make_map(1);
+        let stock_wall = random_map_preview_cells(
+            &wall_map,
+            &resolved,
+            Some(&stock_rules),
+            Some(&assets),
+            "tem",
+        );
+        let ares_wall = random_map_preview_cells(
+            &wall_map,
+            &resolved,
+            Some(&ares_rules),
+            Some(&assets),
+            "tem",
+        );
+        let ground_only = random_map_preview_cells(&wall_map, &resolved, None, None, "tem");
+        assert_eq!(stock_wall[0].left, quantize([0, 252, 0]));
+        assert_eq!(ares_wall[0].left, ground_only[0].left);
     }
 }

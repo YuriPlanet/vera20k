@@ -56,7 +56,7 @@ fn field_row(
     moment: CoverageMoment,
 ) -> Vec<u8> {
     let focus_strength = moment.focus_strength;
-    let target = gpu.target(SIZE, FORMAT);
+    let target = gpu.target(SIZE, renderer.format);
     let color = target.create_view(&Default::default());
     let depth = gpu
         .target(SIZE, wgpu::TextureFormat::Depth32Float)
@@ -102,6 +102,8 @@ fn field_row(
         renderer.draw_minimap(&mut begin_main_load_pass(&mut encoder, &color, &depth));
     } else if renderer.has_ground_sheet() {
         renderer.draw_sheet(&gpu.device, &mut encoder, &color, &depth, area);
+    } else if moment.selection.is_some_and(|s| s.has_air_beams()) {
+        renderer.draw_air_beams(&mut begin_main_load_pass(&mut encoder, &color, &depth));
     }
     let read = gpu.read(&mut encoder, &target);
     gpu.finish(encoder, &[read], SIZE)[0]
@@ -363,7 +365,15 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
         icon_radius: 1.,
         z_origin: 0,
     };
-    let mut scan = |revision, own, network, phase, directional, idle, satellite| {
+    let draw = |renderer: &mut RadarCoverageRenderer,
+                view,
+                revision,
+                own,
+                network,
+                phase,
+                directional,
+                idle,
+                satellite| {
         let field = CoverageField {
             origin: [0; 2],
             width: 1,
@@ -376,7 +386,7 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
         };
         field_row(
             &gpu,
-            &mut renderer,
+            renderer,
             view,
             31,
             field,
@@ -385,6 +395,8 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
             CoverageMoment {
                 satellite,
                 selection: Some(SelectedRadar {
+                    air_beams: [None; MAX_AIR_TRACKS],
+                    air_only: false,
                     center: [-4.5, 0.5],
                     axis: [1., 0.],
                     half_angle: if directional {
@@ -403,6 +415,19 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
             },
         )
     };
+    let mut scan = |revision, own, network, phase, directional, idle, satellite| {
+        draw(
+            &mut renderer,
+            view,
+            revision,
+            own,
+            network,
+            phase,
+            directional,
+            idle,
+            satellite,
+        )
+    };
     let full = [255; 4];
     let dark = [0; 4];
     let ramp = [0, 255, 0, 255];
@@ -412,16 +437,18 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
         edge[16] < edge[21] && edge[21] < edge[28],
         "soft inside fade {edge:?}"
     );
-    assert!(edge.iter().all(|&v| v <= 5), "bright stroke {edge:?}");
+    assert!((3..=4).contains(&edge[29]), "directional falloff {edge:?}");
+    assert!(edge.iter().all(|&v| v <= 4), "bright stroke {edge:?}");
     let crest = scan(2, full, full, 0., true, 0., None);
-    let shoulder = scan(3, full, full, 0.25, true, 0., None);
-    let trough = scan(4, full, full, 0.5, true, 0., None);
-    // The selected field uses 11.5% alpha. Only the green channel
-    // changes as a wave passes, from 0.245 to 0.293 in linear colour.
-    assert_eq!(trough[15], 7);
-    assert_eq!(crest[15], 9);
-    assert!(trough[15] < shoulder[15] && shoulder[15] < crest[15]);
-    assert_eq!(scan(5, full, full, 0., false, 0., None), crest);
+    // The slow currents continue through successive crests.
+    assert_ne!(scan(3, full, full, 1., true, 0., None), crest);
+    assert_eq!(scan(5, full, full, 0., false, 0., None)[15], 9);
+    assert_eq!(scan(11, full, full, 0.5, false, 0., None)[15], 7);
+    let fixed_edge = scan(12, ramp, ramp, 0., false, 0., None);
+    assert!(
+        fixed_edge.iter().all(|&v| v <= 5),
+        "fixed edge {fixed_edge:?}"
+    );
     let allied = scan(6, dark, full, 0., true, 0., None);
     assert_eq!(allied[15], 2, "subdued allied fill");
     assert_eq!(scan(7, dark, full, 0.5, true, 0., None), allied);
@@ -429,6 +456,88 @@ fn only_the_selected_footprint_pulses_and_blind_spots_stay_clear() {
     assert_eq!(scan(9, full, dark, 0., true, 1., None), [0; 30]);
     let satellite = Some([0., -8., -2., 2., -9., 9.]);
     assert_eq!(scan(10, full, full, 0., true, 0., satellite), crest);
+
+    // At strategic zoom only the base wave remains. Use sRGB so that
+    // the smaller crest and trough still resolve to distinct bytes.
+    let mut srgb = RadarCoverageRenderer::new(wgpu::TextureFormat::Bgra8UnormSrgb);
+    let far = CoverageView {
+        cell: [6., 3.],
+        level: 3.,
+        ..view
+    };
+    let mut pulse = |phase| draw(&mut srgb, far, 1, full, full, phase, true, 0., None);
+    let crest = pulse(0.);
+    let shoulder = pulse(0.125);
+    let trough = pulse(0.25);
+    assert!(trough[15] < shoulder[15] && shoulder[15] < crest[15]);
+    assert!((2..=4).contains(&(crest[15] - trough[15])));
+    assert_eq!(pulse(0.5), crest);
+    assert_eq!(pulse(1.), crest);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter for the air beam pass"]
+fn air_beam_has_one_soft_highlight_per_cycle_with_staggered_slots() {
+    let gpu = Gpu::new();
+    let mut renderer = RadarCoverageRenderer::new(FORMAT);
+    // Pixel 15 is halfway from the antenna to the aircraft on the beam axis.
+    let mut sample = |slot: usize, phase| {
+        let mut beams = [None; MAX_AIR_TRACKS];
+        beams[slot] = Some(AirBeam {
+            origin: [0., 1., 0.],
+            contact: [1., 0., 0.],
+            strength: 1.,
+        });
+        field_row(
+            &gpu,
+            &mut renderer,
+            CoverageView {
+                target_size: [30., 1.],
+                origin: [15.5, -14.5],
+                cell: [30., 15.],
+                level: 15.,
+                ui_scale: 1.,
+                icon_radius: 1.,
+                z_origin: 0,
+            },
+            0,
+            CoverageField {
+                origin: [0; 2],
+                width: 0,
+                corners: &[],
+                revision: 1,
+            },
+            None,
+            &[],
+            CoverageMoment {
+                satellite: None,
+                selection: Some(SelectedRadar {
+                    air_beams: beams,
+                    air_only: true,
+                    center: [0., 1.],
+                    axis: [1., 0.],
+                    half_angle: 0.,
+                    sweep_radius: 0.,
+                    pulse_phase: phase,
+                }),
+                network_strength: 0.,
+                mobile_network: false,
+                change: 1.,
+                focus_strength: 1.,
+                focus_idle: 0.,
+            },
+        )[15]
+    };
+    let steady = sample(0, 0.);
+    let crest = sample(0, 0.48);
+    assert!((35..=38).contains(&steady), "steady beam {steady}");
+    assert!(
+        (13..=17).contains(&(crest.saturating_sub(steady))),
+        "crest {crest}"
+    );
+    assert_eq!(sample(0, 0.98), steady);
+    assert_eq!(sample(1, 0.48), steady);
+    assert_eq!(sample(1, 0.48 - 1. / 3.), crest);
 }
 
 #[test]
@@ -508,6 +617,8 @@ fn minimap_front_reaches_the_far_sector_only_when_powered_and_unblocked() {
             CoverageMoment {
                 satellite: None,
                 selection: Some(SelectedRadar {
+                    air_beams: [None; MAX_AIR_TRACKS],
+                    air_only: false,
                     center: [-6., 16.],
                     axis,
                     sweep_radius: radius,

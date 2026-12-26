@@ -33,6 +33,9 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{FrameEffects, Simulation, TypeTechLevels};
 
+/// Faster Adaptive production is limited to the opening battle frames.
+pub const OPENING_FRAMES: u32 = 3600;
+
 /// Tick entry point provided by `vera20k-sim-commander`.
 pub type CommanderTickFn = fn(&mut Simulation, &RuleSet, &mut FrameEffects<'_>) -> bool;
 
@@ -234,6 +237,29 @@ pub fn refinery_field_best_value(
     building: &ObjectType,
     min_value: i64,
 ) -> Option<i64> {
+    refinery_field_site(sim, rules, owner, building, min_value, None)
+}
+
+/// Only a field inside the refinery planner's actual harvest circle
+/// is served. The wider MCV search radius does not extend this circle.
+pub fn refinery_serves_ore(centers: &[(u16, u16)], ore: (u16, u16)) -> bool {
+    let radius = i64::from(crate::sim::ai_ore_sites::ORE_RADIUS);
+    centers.iter().any(|&(x, y)| {
+        let dx = i64::from(x) - i64::from(ore.0);
+        let dy = i64::from(y) - i64::from(ore.1);
+        dx * dx + dy * dy <= radius * radius
+    })
+}
+
+/// Optionally report legal centers for the ore expansion planner.
+pub fn refinery_field_site(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    building: &ObjectType,
+    min_value: i64,
+    field_centers: Option<&mut Vec<(u16, u16)>>,
+) -> Option<i64> {
     crate::sim::ai_base_building::refinery_ore_site_and_value(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
@@ -249,6 +275,7 @@ pub fn refinery_field_best_value(
         owner,
         building,
         min_value,
+        field_centers,
     )
     .map(|(_, value)| value)
 }

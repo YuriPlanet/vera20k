@@ -134,6 +134,7 @@ pub fn prepare_replay_recording(
                     .unwrap_or_default(),
                 phobos_setting: Some(process_assets.active_phobos_setting()),
                 campaign_carry_over: session.network_campaign_carry_over(),
+                continuation_locals: session.network_continuation_locals(),
             },
             session,
         );

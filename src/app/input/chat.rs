@@ -1953,25 +1953,16 @@ pub fn open_box(
     chat_box.open(tab);
     chat_box.set_players(box_player_names(session));
     chat_box.set_own_name(&box_own_name(session));
-    let font = ctx.bit_font;
+    let draft = chat_box.draft().to_owned();
     let (list, chat) = ctx.messages.list_and_chat_mut();
-    if list.editing() {
-        // Already typing: the box's draft replaces the line, as a click on
-        // a name or a tab may have changed it.
-        let typed = list.edit_typed().map_or(0, <[u16]>::len);
-        for _ in 0..typed {
-            list.input(EditKey::Delete, &|text| font.text_width(text) as i32);
+    if !list.editing() {
+        if !list.add_edit("", rgb, false) {
+            ctx.messages.chat_box_mut().cancel(ctx.now_ms);
+            return true;
         }
-    } else if list.add_edit("", rgb, false) {
         chat.begin_line(ChatTarget::Box);
-    } else {
-        ctx.messages.chat_box_mut().cancel(ctx.now_ms);
-        return true;
     }
-    let draft = ctx.messages.chat_box().draft().to_owned();
-    if !draft.is_empty() {
-        retype(ctx, &draft);
-    }
+    list.restore_box_draft(&draft);
     true
 }
 
@@ -2090,15 +2081,6 @@ fn box_mute_notice(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, name: &str, 
     box_system_line(ctx, sounds, &text);
 }
 
-/// Types `text` into the open edit, as if keyed.
-fn retype(ctx: &mut MessageCtx<'_>, text: &str) {
-    let font = ctx.bit_font;
-    let list = ctx.messages.list_mut();
-    for unit in text.encode_utf16() {
-        list.input(EditKey::Unit(unit), &|text| font.text_width(text) as i32);
-    }
-}
-
 /// The other connected players, by participant and name.
 fn box_players(session: &MatchSession) -> Vec<(usize, String)> {
     let local = crate::app::match_runtime::network_match::local_source(session);
@@ -2123,11 +2105,17 @@ fn box_own_name(session: &MatchSession) -> String {
         .unwrap_or_default()
 }
 
-/// The names `/w` can take, for the label in front of the box's input.
+/// Parse private addresses against the frozen launch roster. A disconnect
+/// drops a source from the live set, but its name must still match on retry
+/// and on touch keyboards that submit a whole line without opening the edit.
 pub fn box_player_names(session: &MatchSession) -> Vec<String> {
-    box_players(session)
+    let local = crate::app::match_runtime::network_match::local_source(session);
+    session
+        .network_setup()
         .into_iter()
-        .map(|(_, name)| name)
+        .flat_map(|launch| launch.humans.iter().enumerate())
+        .filter(|(source, _)| Some(*source) != local)
+        .map(|(_, human)| human.name.clone())
         .collect()
 }
 
@@ -2169,9 +2157,9 @@ fn box_input(
 }
 
 /// VERA's chat box: a whole line from a touch screen's own keyboard, sent as
-/// one typed in the box is. A refused line is dropped, or it would lead the
-/// next one; a bare `/w Name` waits in the input for its text, as after a
-/// click on the name.
+/// one typed in the box is. A bare `/w Name` or a PM whose recipient became
+/// unavailable stays visible for editing. Drop other refused lines so they
+/// cannot lead the next one.
 fn box_line(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
@@ -2185,17 +2173,22 @@ fn box_line(
         ctx.messages.chat_mut().target = ChatTarget::None;
     }
     let line = text.replace(char::is_control, " ");
-    ctx.messages.chat_box_mut().type_line(line.trim());
-    match box_submit(ctx, session, session_mode, strings, effects) {
-        Ok(()) => {}
-        Err(ChatBoxError::Empty) => {
-            let tab = Some(ctx.messages.chat_box().tab());
-            open_box(ctx, session, strings, tab, effects);
+    let chat_box = ctx.messages.chat_box_mut();
+    chat_box.set_players(box_player_names(session));
+    chat_box.type_line(line.trim());
+    let keep = match box_submit(ctx, session, session_mode, strings, effects) {
+        Ok(()) => return,
+        Err(ChatBoxError::Empty | ChatBoxError::AmbiguousPlayer(_)) => true,
+        Err(ChatBoxError::UnknownPlayer(name)) => {
+            ctx.messages.chat_box().label() == ChatDestination::Player(name)
         }
-        Err(_) => {
-            let now_ms = ctx.now_ms;
-            ctx.messages.chat_box_mut().cancel(now_ms);
-        }
+        Err(_) => false,
+    };
+    if keep {
+        let tab = Some(ctx.messages.chat_box().tab());
+        open_box(ctx, session, strings, tab, effects);
+    } else {
+        ctx.messages.chat_box_mut().cancel(ctx.now_ms);
     }
 }
 
@@ -2339,8 +2332,7 @@ fn send_box(
                     return false;
                 }
                 _ => {
-                    let text = crate::i18n::tr("VERA:ChatBoxSameName").replace("{name}", to);
-                    box_system_line(ctx, sounds, &text);
+                    box_error(ctx, sounds, &ChatBoxError::AmbiguousPlayer(to.clone()));
                     return false;
                 }
             }
@@ -2377,6 +2369,9 @@ fn box_error(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, error: &ChatBoxErr
     let text = match error {
         ChatBoxError::UnknownPlayer(name) => {
             crate::i18n::tr("VERA:ChatBoxUnknownPlayer").replace("{name}", name)
+        }
+        ChatBoxError::AmbiguousPlayer(name) => {
+            crate::i18n::tr("VERA:ChatBoxSameName").replace("{name}", name)
         }
         ChatBoxError::Yourself => crate::i18n::tr("VERA:ChatBoxYourself"),
         ChatBoxError::MissingPlayer => crate::i18n::tr("VERA:ChatBoxMissingPlayer"),

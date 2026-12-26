@@ -2138,15 +2138,8 @@ pub(crate) fn planning_node_at_cell(
 }
 
 impl Simulation {
-    /// PlanMgr 0x00638E60's hover AC4CCC: the node under `point`
-    /// ([`Self::planning_node_id_at_screen`]'s half-open 16x16 box), kept only
-    /// when Planning__GetInvalidNodeReason admits it for `selected`. A refused
-    /// node goes to AC4C3C, which nothing reads. Residuals: the press-held
-    /// node AC4C38 gate is not kept (it only holds between an admitted press
-    /// and its release); 638E60 re-runs the gate only when the node under the
-    /// mouse changes, while this re-checks it each frame against the current
-    /// selection; and it hit-tests the first node in AC4C18 before its owner
-    /// test, while this finds the first own node (allied plans only).
+    /// Eligibility on entering a node. The client retains an admitted
+    /// hover across selection changes until the cursor leaves that node.
     pub fn planning_hover_node(
         &self,
         owner: InternedId,
@@ -2169,15 +2162,8 @@ impl Simulation {
     }
 }
 
-/// PlanMgr 0x00638E60's hover AC4CCC: the node under `point`
-/// ([`planning_node_id_at_screen`]'s half-open 16x16 box), kept only
-/// when Planning__GetInvalidNodeReason admits it for `selected`. A refused
-/// node goes to AC4C3C, which nothing reads. Residuals: the press-held
-/// node AC4C38 gate is not kept (it only holds between an admitted press
-/// and its release); 638E60 re-runs the gate only when the node under the
-/// mouse changes, while this re-checks it each frame against the current
-/// selection; and it hit-tests the first node in AC4C18 before its owner
-/// test, while this finds the first own node (allied plans only).
+/// On first hover, the original game tests the
+/// first node before the owner check; here we find the first editable node.
 pub fn planning_hover_node(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -2256,6 +2242,11 @@ fn planning_invalid_node_reason(
 }
 
 impl Simulation {
+    /// Selection gate for a newly hit, editable node.
+    pub fn planning_accepts_hover(&self, selected: &[u64], node: u64) -> bool {
+        planning_invalid_node_reason(&self.planning, selected, node).is_none()
+    }
+
     /// PlanMgr 0x0063A8E0 on the left release: a node under it that 63AC70
     /// refuses consumes the release (0x0063AA65..0x0063AA7E), which then
     /// neither connects nor orders.
@@ -3321,7 +3312,11 @@ pub(super) fn apply_planning_record(
                 .and_then(|actor| planning.paths.get(actor))
                 .and_then(|path| {
                     let index = path.nodes.iter().position(|id| *id == node)?;
-                    path.node_at(i32::try_from(index + 1).ok()?)
+                    // A single-node loop wraps to itself. The entire node
+                    // (including repeated occurrences) is about to disappear.
+                    (1..=path.nodes.len())
+                        .filter_map(|offset| path.node_at(i32::try_from(index + offset).ok()?))
+                        .find(|&next| next != node)
                 });
             let members: Vec<_> = planning.nodes[&node]
                 .live_members

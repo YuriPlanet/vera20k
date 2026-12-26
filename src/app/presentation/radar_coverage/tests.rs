@@ -22,7 +22,9 @@ impl Match {
     fn new() -> Self {
         let mut ini = IniFile::from_str("[Clear]\nBuildable=yes\n");
         ini.merge(&IniFile::from_str(
-            "[VehicleTypes]\n0=HTNK\n1=SNEAK\n2=RELAY\n3=ARRAY\n[BuildingTypes]\n0=GAAIRC\n\
+            "[VehicleTypes]\n0=HTNK\n1=SNEAK\n2=RELAY\n3=ARRAY\n\
+             [AircraftTypes]\n0=JET\n[JET]\nStrength=200\nSpeed=9\nAirportBound=no\n\
+             [BuildingTypes]\n0=GAAIRC\n\
              [HTNK]\nStrength=400\nSpeed=5\n\
              [RELAY]\nStrength=230\nSpeed=7\nRadar=yes\n[ARRAY]\nStrength=230\nSpeed=7\nTurret=yes\nRadar=yes\nRadar.Arc=120\n\
              [SNEAK]\nStrength=400\nSpeed=5\nRadarInvisible=yes\n\
@@ -851,7 +853,7 @@ fn narrowing_the_array_extends_real_contacts_and_the_minimap_front() {
         game.run(0.3);
         let selected = game.coverage.moment().selection.unwrap();
         assert!((selected.sweep_radius - reach as f32 * 2. / 3.).abs() < 0.001);
-        // At 2.5 seconds the decorative wave repeats for every width.
+        // By 2.5 seconds two decorative waves have passed for every width.
         // Only the narrow beam's 30-cell front has crossed the first tank.
         assert_eq!(game.reports().len(), usize::from(width == 60));
         let cover = &game.coverage.radars[&truck].cover;
@@ -871,7 +873,7 @@ fn narrowing_the_array_extends_real_contacts_and_the_minimap_front() {
         }
         assert_eq!(
             game.coverage.readout(true).unwrap().returns,
-            Some((reach, expected))
+            Some((reach as f32, expected))
         );
 
         game.coverage
@@ -1008,6 +1010,27 @@ fn only_a_pure_friendly_array_selection_opens_the_console() {
 }
 
 #[test]
+fn only_ground_arrays_keep_phase_across_slow_shimmer_cycles() {
+    let (mut game, _) = Match::with_radar();
+    let truck = game.spawn("ARRAY", "Americans", [32, 32]);
+    game.sim
+        .entities_mut_for_test()
+        .set_selected_for_test(truck, true);
+    game.run(0.6);
+    let phase = |game: &Match| game.coverage.moment().selection.unwrap().pulse_phase;
+    game.coverage.now = 3.75;
+    assert_eq!(phase(&game), 1.5);
+    game.coverage.now += 240.;
+    assert_eq!(phase(&game), 1.5);
+    game.coverage
+        .arrays
+        .get_mut(&truck)
+        .unwrap()
+        .order(steering::Order::Mode(Mode::AirTrack));
+    assert_eq!(phase(&game), 0.5);
+}
+
+#[test]
 fn selected_fixed_array_redraws_both_views_without_rebuilding_coverage() {
     let (mut game, _) = Match::with_radar();
     let truck = game.spawn("ARRAY", "Americans", [32, 32]);
@@ -1037,6 +1060,72 @@ fn selected_fixed_array_redraws_both_views_without_rebuilding_coverage() {
     assert_eq!(game.coverage.array_pose(truck).unwrap().1, 0);
     assert_eq!(game.coverage.picture(), stopped);
     assert!(!game.coverage.in_motion());
+}
+
+fn airborne_target(game: &mut Match, cell: [u16; 2]) -> u64 {
+    let id = game.spawn("JET", "Russians", cell);
+    game.sim
+        .entities_mut_for_test()
+        .get_mut_for_test(id)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(800));
+    id
+}
+
+#[test]
+fn opposite_aircraft_keep_two_visible_beams_when_the_panel_settles() {
+    let (mut game, _) = Match::with_radar();
+    let truck = game.spawn("ARRAY", "Americans", [32, 32]);
+    game.sim
+        .entities_mut_for_test()
+        .set_selected_for_test(truck, true);
+    for cell in [[12, 32], [52, 32]] {
+        airborne_target(&mut game, cell);
+        game.show(cell, true);
+    }
+    game.run(2.);
+    let radar = game.coverage.moment().selection.unwrap();
+    assert!(radar.air_only);
+    assert_eq!(radar.air_beams.iter().flatten().count(), 2);
+    let [Some(a), Some(b), None] = radar.air_beams else {
+        unreachable!()
+    };
+    assert!(a.strength > 0. && b.strength > 0.);
+    assert!(a.contact[0].min(b.contact[0]) < radar.center[0]);
+    assert!(a.contact[0].max(b.contact[0]) > radar.center[0]);
+}
+
+#[test]
+fn a_held_mark_after_landing_cannot_keep_an_air_beam_alive() {
+    let (mut game, _) = Match::with_radar();
+    let truck = game.spawn("ARRAY", "Americans", [32, 32]);
+    game.sim
+        .entities_mut_for_test()
+        .set_selected_for_test(truck, true);
+    let plane = airborne_target(&mut game, [48, 32]);
+    game.run(2.3);
+    assert!(game.coverage.moment().selection.unwrap().air_beams[0].is_some());
+    game.sim
+        .entities_mut_for_test()
+        .get_mut_for_test(plane)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(0));
+    game.run(0.02);
+    assert!(
+        game.coverage
+            .moment()
+            .selection
+            .unwrap()
+            .air_beams
+            .iter()
+            .all(Option::is_none)
+    );
+    assert!(game.coverage.air.is_empty());
+    assert!(game.coverage.contacts[&plane].goes.is_none());
+    game.run(0.02);
+    assert!(!game.coverage.moment().selection.unwrap().air_only);
 }
 
 #[test]
@@ -1284,10 +1373,10 @@ fn joining_a_target_behind_the_pulse_waits_for_a_real_crossing() {
 #[test]
 fn surveys_catch_a_stationary_target_on_the_first_turn_at_both_speeds() {
     use steering::Order;
-    for (order, start, ms, crossing) in [
-        (Order::Scan, 49152, 32, 128),
-        (Order::Mode(Mode::Spin), 40960, 16, 160),
-        (Order::Mode(Mode::Spin), 40960, 32, 160),
+    for (order, start, ms, turn, crossing) in [
+        (Order::Scan, 49152, 32, 256, 128),
+        (Order::Mode(Mode::Spin), 40960, 16, 384, 240),
+        (Order::Mode(Mode::Spin), 40960, 32, 384, 240),
     ] {
         let (mut game, _) = Match::with_radar();
         let id = game.spawn("ARRAY", "Americans", [32, 32]);
@@ -1304,7 +1393,7 @@ fn surveys_catch_a_stationary_target_on_the_first_turn_at_both_speeds() {
         game.coverage.arrays.get_mut(&id).unwrap().order(order);
         let frame = PresentationFrame::of_test(&game.sim, &game.rules);
         let mut first = None;
-        for tick in 1..=256 {
+        for tick in 1..=turn {
             game.tick(&frame, ms);
             if let Some(contact) = game
                 .coverage

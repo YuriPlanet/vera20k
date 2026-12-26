@@ -1190,6 +1190,47 @@ mod direct_connect_tests {
     use super::*;
 
     #[test]
+    fn direct_connect_has_a_separate_click_target_and_usable_dialog_at_both_widths() {
+        use crate::ui::shell::{geom, modal, page};
+        for (w, h) in [(800, 600), (1600, 900)] {
+            let scale = geom::shell_scale(w, h);
+            let layout =
+                LanLobbyLayout::wide(w, h).unwrap_or_else(|| LanLobbyLayout::new(w, h, scale));
+            let join = layout.widget_rect(JOIN).unwrap();
+            let button = layout.widget_rect(DIRECT_CONNECT).unwrap();
+            assert!(join.y + join.h <= button.y);
+            assert!(button.y + button.h <= layout.widget_rect(BACK).unwrap().y);
+            let mut dialogs = DialogController::default();
+            dialogs.push(PAGE.dialog);
+            let root = dialogs.root_in(PAGE.dialog).unwrap();
+            page::ensure_built(dialogs.gui_mut(), root, spec);
+            page::sync_rects(dialogs.gui_mut(), root, |id| layout.widget_rect(id));
+            let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
+            dialogs.on_pointer_down(x, y);
+            dialogs.on_pointer_up(x, y);
+            let events = dialogs.drain_events();
+            assert!(
+                page::page_events(dialogs.gui(), events)
+                    .contains(&page::PageEvent::Activated(DIRECT_CONNECT))
+            );
+
+            let popup = modal::lan_direct_connect_layout_on(w, h, scale);
+            for rect in [popup.address_label, popup.address, popup.ok, popup.cancel] {
+                assert!(rect.w > 0 && rect.h > 0);
+                assert!(popup.dialog.contains(rect.x, rect.y));
+                assert!(
+                    popup
+                        .dialog
+                        .contains(rect.x + rect.w - 1, rect.y + rect.h - 1)
+                );
+            }
+            assert!(popup.address_label.y + popup.address_label.h <= popup.address.y);
+            assert!(popup.address.y + popup.address.h <= popup.ok.y.min(popup.cancel.y));
+            assert!(popup.ok.x + popup.ok.w <= popup.cancel.x);
+        }
+    }
+
+    #[test]
     fn direct_connect_button_is_on_the_lan_lobby_page() {
         assert!(PAGE.button(DIRECT_CONNECT).is_some());
         assert_eq!(

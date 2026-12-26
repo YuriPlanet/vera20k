@@ -110,6 +110,33 @@ pub(super) struct Formation {
 const SECTOR: u16 = 24;
 type Cell = (u16, u16);
 
+/// A local index for planners that query many positions in the same think.
+/// It includes individual formation members as well as strategic sightings.
+pub(super) struct ContactGrid<'a> {
+    rows: std::collections::BTreeMap<Cell, Vec<&'a Seen>>,
+}
+
+impl<'a> ContactGrid<'a> {
+    pub(super) fn new(contacts: impl Iterator<Item = &'a Seen>) -> Self {
+        let mut rows = std::collections::BTreeMap::<Cell, Vec<&Seen>>::new();
+        for unit in contacts {
+            rows.entry((unit.cell.0 / SECTOR, unit.cell.1 / SECTOR))
+                .or_default().push(unit);
+        }
+        Self { rows }
+    }
+
+    pub(super) fn within(&self, at: Cell, radius: i32) -> impl Iterator<Item = &'a Seen> + '_ {
+        let r = u16::try_from(radius.max(0)).unwrap_or(u16::MAX);
+        let lo = (at.0.saturating_sub(r) / SECTOR, at.1.saturating_sub(r) / SECTOR);
+        let hi = (at.0.saturating_add(r) / SECTOR, at.1.saturating_add(r) / SECTOR);
+        self.rows.range(lo..=hi)
+            .filter(move |((_, y), _)| (lo.1..=hi.1).contains(y))
+            .flat_map(|(_, units)| units.iter().copied())
+            .filter(move |unit| distance_sq(unit.cell, at) <= radius.saturating_mul(radius))
+    }
+}
+
 /// Contacts that share a report still have exact positions. The whole
 /// group of commanders uses this index to check raids at buildings,
 /// gates and harvesters. The rows stay in encounter order.
@@ -337,6 +364,14 @@ pub(crate) struct View {
 }
 
 impl View {
+    #[cfg(all(test, tests_sim_commander))]
+    pub(super) fn add_grouped_contact(&mut self, unit: Seen) {
+        let members = Arc::make_mut(&mut self.formation.members);
+        let sector = (unit.cell.0 / SECTOR, unit.cell.1 / SECTOR);
+        members.sectors.entry(sector).or_default().push(members.rows.len() as u32);
+        members.rows.push((unit.id, Some(unit)));
+    }
+
     /// Before any enemy has built a yard, face the nearest rival MCV.
     /// Without a sighting use the closest other start, never slot order.
     pub(super) fn rival_start(&self) -> Option<Cell> {

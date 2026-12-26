@@ -185,6 +185,18 @@ impl LanShellRuntime {
         }
     }
 
+    fn queue_direct_join(&mut self, endpoint: SocketAddrV4, observe: bool) {
+        self.pending_join = Some(PendingJoin {
+            game_id: crate::app::lan_service::endpoint_id(endpoint),
+            observe,
+            expires: Instant::now() + JOIN_TIMEOUT,
+            canceling: false,
+        });
+        self.lobby.selection_enabled = false;
+        self.lobby.set_enabled(false);
+        self.requests.push(LanServiceRequest::DirectJoin { endpoint, observe });
+    }
+
     pub fn take_service_requests(&mut self) -> Vec<LanServiceRequest> {
         std::mem::take(&mut self.requests)
     }
@@ -642,6 +654,18 @@ fn box_spec(buttons: &[u16]) -> NodeSpec {
     NodeSpec::new(NodeKind::Dialog).children(buttons.iter().map(button))
 }
 
+fn direct_connect_spec() -> NodeSpec {
+    let align = crate::ui::shell::geom::ShellAlign::H_RIGHT
+        | crate::ui::shell::geom::ShellAlign::V_CENTER;
+    let caption = crate::ui::wol_page::static_text(
+        DIRECT_CONNECT_ADDRESS_CAPTION,
+        Some("VERA:DirectConnectAddress"),
+        align,
+    );
+    let edit = NodeSpec::new(NodeKind::Edit).id(DIRECT_CONNECT_ADDRESS.into());
+    box_spec(&[OK, CANCEL]).child(edit).child(caption)
+}
+
 /// Pushes the box `0xCE` with its widgets over BB, which lets go of the
 /// pointer.
 fn push_box(
@@ -1064,14 +1088,6 @@ pub fn dispatch(
         LanLobbyAction::DirectConnect => {
             let lan = targets.lan.as_deref_mut().expect("active BB slot");
             lan.as_mut().expect("active BB").direct_connect = true;
-            let align = crate::ui::shell::geom::ShellAlign::H_RIGHT
-                | crate::ui::shell::geom::ShellAlign::V_CENTER;
-            let caption = crate::ui::wol_page::static_text(
-                DIRECT_CONNECT_ADDRESS_CAPTION,
-                Some("VERA:DirectConnectAddress"),
-                align,
-            );
-            let edit = NodeSpec::new(NodeKind::Edit).id(DIRECT_CONNECT_ADDRESS.into());
             push_box(
                 renderer,
                 screen,
@@ -1079,7 +1095,7 @@ pub fn dispatch(
                 lan,
                 dialogs,
                 shell_layout,
-                box_spec(&[OK, CANCEL]).child(edit).child(caption),
+                direct_connect_spec(),
             );
             dialogs.focus_control(MODAL, Some(DIRECT_CONNECT_ADDRESS));
             None
@@ -1584,23 +1600,7 @@ fn apply_direct_target(
     runtime.direct_resolve = None;
     runtime.direct_resolve_expires = None;
     match result {
-        Ok(endpoint) => {
-            let game_id = crate::app::lan_service::endpoint_id(endpoint);
-            runtime.pending_join = Some(PendingJoin {
-                game_id,
-                observe: observer,
-                expires: Instant::now() + JOIN_TIMEOUT,
-                canceling: false,
-            });
-            runtime.lobby.selection_enabled = false;
-            runtime.lobby.set_enabled(false);
-            runtime
-                .requests
-                .push(LanServiceRequest::DirectJoin {
-                    endpoint,
-                    observe: observer,
-                });
-        }
+        Ok(endpoint) => runtime.queue_direct_join(endpoint, observer),
         Err(key) => {
             runtime.lobby.set_enabled(true);
             show_modal(renderer, screen, observer, lan, dialogs, shell_layout, key);
@@ -2518,6 +2518,65 @@ mod tests {
 mod direct_connect_tests {
     use super::*;
     use std::net::Ipv4Addr;
+
+    #[test]
+    fn direct_connect_edit_accepts_a_port_and_routes_enter_and_escape() {
+        for (key, action) in [(KeyCode::Enter, OK), (KeyCode::Escape, CANCEL)] {
+            let mut dialogs = DialogController::default();
+            dialogs.push(PAGE.dialog);
+            dialogs.push_modal(MODAL);
+            let root = dialogs.root_in(MODAL).unwrap();
+            page::ensure_built(dialogs.gui_mut(), root, direct_connect_spec);
+            dialogs.focus_control(MODAL, Some(DIRECT_CONNECT_ADDRESS));
+            let address = "localhost:5000";
+            for (code, text) in [(None, Some(address)), (Some(key), None)] {
+                for input in crate::ui::shell::controller::gui_inputs(code, false, text) {
+                    dialogs.on_input(input);
+                }
+            }
+            assert_eq!(dialogs.text(MODAL, DIRECT_CONNECT_ADDRESS), address);
+            let events = dialogs.drain_events();
+            assert!(
+                page::page_events(dialogs.gui(), events)
+                    .contains(&page::PageEvent::Activated(action))
+            );
+        }
+    }
+
+    #[test]
+    fn direct_connect_waits_for_the_typed_endpoint_and_preserves_observer_mode() {
+        let mut runtime = LanShellRuntime::new("Guest");
+        let endpoint = resolve_direct_target("127.0.0.1:5000").unwrap();
+        runtime.queue_direct_join(endpoint, true);
+        assert_eq!(
+            runtime.take_service_requests(),
+            vec![
+                LanServiceRequest::Refresh,
+                LanServiceRequest::DirectJoin {
+                    endpoint,
+                    observe: true
+                },
+            ]
+        );
+        assert!(!runtime.lobby.enabled);
+        let mut lan = Some(runtime);
+        let local = MultiplayerShellRuntime::pending_startup(1).local_participant();
+        let acceptance = |port| LanJoinAcceptance {
+            game_id: crate::app::lan_service::endpoint_id(SocketAddrV4::new(
+                Ipv4Addr::LOCALHOST,
+                port,
+            )),
+            local: local.clone(),
+            host: local.clone(),
+            observer_row: None,
+        };
+        assert!(join_accepted(ShellRoute::LanLobby, &mut lan, acceptance(1234)).is_none());
+        assert!(matches!(
+            join_accepted(ShellRoute::LanLobby, &mut lan, acceptance(5000)),
+            Some(LanLobbyStep::JoinAccepted(_))
+        ));
+        assert!(join_accepted(ShellRoute::LanLobby, &mut lan, acceptance(5000)).is_none());
+    }
 
     #[test]
     fn direct_target_hands_raw_input_to_the_os_resolver() {

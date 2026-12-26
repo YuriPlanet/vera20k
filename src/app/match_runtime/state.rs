@@ -1191,7 +1191,7 @@ impl MatchState {
 
     /// Ask, with the world home, every kept question a draw answers beside a
     /// lent tick (`sim_host::home_answer`): cursor targets/feedback, ferry and
-    /// guard-zone clicks, planning hover, and tactical tooltip. Reuse the
+    /// guard-zone clicks, and tactical tooltip. Reuse the
     /// cursor's selection order for the unit panel in this same frame.
     #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
     pub(crate) fn answer_kept_questions(
@@ -1218,16 +1218,6 @@ impl MatchState {
         );
         crate::app::input::ferry::armed_click_accepted(&self.input, &self.sim_runtime);
         crate::app::input::guard_zone::armed_click_accepted(&self.input, &self.sim_runtime);
-        crate::app::input::planning_mode::hover_node(
-            platform,
-            renderer,
-            frontend.chrome.screen(),
-            &self.input,
-            &self.sim_runtime,
-            self.match_presentation.sidebar_layout_spec(),
-            rules,
-            settings,
-        );
         crate::app::input::tooltips::answer_kept_tactical_tip(
             platform,
             config,
