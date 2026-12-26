@@ -1080,6 +1080,11 @@ pub(super) fn lead_navy(
     };
     // Targets the ships reach: enemy buildings and ships near water.
     let mut best: Option<(i64, u64, (u16, u16))> = None;
+    let mut supporting = None;
+    let push = support::Push::current(view, state, profiles, tuning);
+    let fleet_center = centroid(naval).unwrap_or(from);
+    let fleet_speed = naval.iter().filter_map(|u| profiles.get(u.type_id))
+        .map(|p|p.speed.max(1)).min().unwrap_or(1);
     let water_map = sim
         .zone_grid()
         .and_then(|grid| grid.map_for(MovementZone::Water));
@@ -1160,6 +1165,42 @@ pub(super) fn lead_navy(
         let defense = enemy_near(memory, profiles, water, tuning.guard_radius, true);
         let odds = ratio(&force, &defense, profiles);
         if odds < i64::from(tuning.attack_percent) {
+            // Only reconsider a rejected coastal attack when the army
+            // reaches this front with us and can actually hit its guards.
+            let Some(push) = &push else {continue};
+            let eta = i64::from(isqrt(distance_sq(fleet_center, water))) * 128 / i64::from(fleet_speed);
+            if view.contact(id).is_none_or(|e| e.invulnerable) || !push.overlaps(cell, eta) || odds < 65
+                || !naval.iter().any(|u| profiles.get(u.type_id).is_some_and(|p|
+                    p.ground_range >= 12 && profiles.get(type_id).is_some_and(|t|p.rate_vs(t)>0))) {
+                continue;
+            }
+            // A column on shore cannot absorb fire from ships beyond its guns.
+            let guards: Vec<_> = view.seen.iter().filter_map(|enemy| {
+                let p = profiles.get(enemy.type_id)?;
+                (!enemy.invulnerable && (enemy.kind.fights() || enemy.kind == Kind::Defense)
+                    && distance_sq(enemy.cell, water) <= tuning.guard_radius.saturating_pow(2))
+                    .then_some((enemy.cell, p))
+            }).collect();
+            let nearby: Vec<_> = push.troops.iter().filter_map(|&id| view.unit(id))
+                .filter(|u| distance_sq(u.cell, push.center) <= 12 * 12)
+                .filter(|u| profiles.get(u.type_id).is_some_and(|gun| {
+                    guards.iter().any(|&(at, guard)| {
+                        let range = if guard.flies { gun.air_range } else { gun.ground_range };
+                        range > 0 && gun.rate_vs(guard) > 0
+                            && distance_sq(u.cell, at) <= range.saturating_pow(2)
+                    })
+                })).collect();
+            if nearby.is_empty() {
+                continue;
+            }
+            let mut combined = force.clone();
+            combined.merge(&force_of(&nearby, profiles));
+            if ratio(&combined, &defense, profiles) >= i64::from(tuning.attack_percent) {
+                let score = building_worth(profiles,type_id);
+                if supporting.is_none_or(|(s,b,_)|score>s || (score==s && id<b)){
+                    supporting=Some((score,id,water));
+                }
+            }
             continue;
         }
         let worth = building_worth(profiles, type_id);
@@ -1174,7 +1215,7 @@ pub(super) fn lead_navy(
             best = Some((score, id, water));
         }
     }
-    match best {
+    match best.or(supporting) {
         Some((_, id, water)) if force.value >= i64::from(tuning.min_attack_value) / 2
             || (tuning.next_gen && view.contact(id).is_some_and(|e| !e.invulnerable)
                 && formation::exposed_remnant(sim, memory, profiles, id, view.frame)

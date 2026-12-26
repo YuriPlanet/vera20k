@@ -9,8 +9,7 @@ pub(crate) fn same_sea(sim: &Simulation, from: (u16, u16), to: (u16, u16)) -> bo
 #[test]
 fn a_nearby_boomer_across_a_strip_of_land_is_unreachable() {
     use crate::sim::arena_fixture::{flood, rival_arena_with_size};
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP26S6.MAP")
-    else {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
     let rules = &retail.rules;

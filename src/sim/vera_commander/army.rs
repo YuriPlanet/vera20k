@@ -39,6 +39,7 @@ use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
 mod sorties;
 mod strikes;
+mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 pub(crate) mod counterbattery;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
@@ -66,6 +67,7 @@ mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
 mod recovery;
+mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
 pub(crate) mod rewards;
@@ -1751,10 +1753,16 @@ pub(crate) fn think_keeping(
 
     // A bridge with the enemy on its deck falls under its fire
     // (`BlowBridges=`).
-    if tuning.blow_bridges {
+    let open_channel = tuning.next_gen && !tuning.turtle && !naval.is_empty();
+    if tuning.blow_bridges || open_channel {
+        let mut guns = if tuning.blow_bridges { land.clone() } else { Vec::new() };
+        if open_channel {
+            guns.extend(naval.iter().copied().filter(|ship| !ship.docked && !orders.held(ship.id)));
+        }
         blow_bridges(
-            sim, view, profiles, state, orders, dangers, home_reach, enemy_home, &land, log,
+            sim, view, profiles, state, orders, dangers, home_reach, enemy_home, &guns, tuning.blow_bridges, log,
         );
+        naval.retain(|ship| !orders.held(ship.id));
     } else {
         state.blowing = None;
     }
