@@ -2620,5 +2620,5 @@ mod home_rally_tests;
 fn tech_power(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     sim.entities().get(id)
         .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
-        .is_some_and(|ty| ty.needs_engineer && (ty.super_weapon.is_some() || ty.super_weapon2.is_some()))
+        .is_some_and(|ty| ty.needs_engineer && (ty.super_weapon.is_some() || ty.super_weapon2.is_some() || !ty.additional_super_weapons().is_empty()))
 }
