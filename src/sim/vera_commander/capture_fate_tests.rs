@@ -511,6 +511,15 @@ fn salvage_ra2_cloning_accepts_only_infantry() {
 
 #[test]
 fn overload_fights_past_the_safe_count_without_drawing_in_the_army() {
+    check_overload(false);
+}
+
+#[test]
+fn other_controllers_can_clear_an_unarmed_overload_without_becoming_targets() {
+    check_overload(true);
+}
+
+fn check_overload(need_help: bool) {
     let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
     else {
         return;
@@ -538,11 +547,23 @@ fn overload_fights_past_the_safe_count_without_drawing_in_the_army() {
     let friend = sim
         .spawn_object("MTNK", "Russians", 14, 15, 0, rules)
         .unwrap();
+    let mut helpers = Vec::new();
+    if need_help {
+        for (ty, y) in [("MIND", 16), ("YURI", 17)] {
+            let other = sim.spawn_object(ty, "Russians", 12, y, 0, rules).unwrap();
+            let id = sim
+                .spawn_object("MTNK", "Americans", 14, y, 0, rules)
+                .unwrap();
+            assert!(sim.capture_unit_for_test(other, id, rules, None, &mut Default::default()));
+            helpers.push(id);
+        }
+    }
+    let group_type = if need_help { "CAR" } else { "MTNK" };
     let mut victims = Vec::new();
     let mut state = Default::default();
     for (x, y) in [(15, 15), (16, 15), (15, 18), (16, 18)] {
         let id = sim
-            .spawn_object("MTNK", "Americans", x, y, 0, rules)
+            .spawn_object(group_type, "Americans", x, y, 0, rules)
             .unwrap();
         assert!(sim.capture_unit_for_test(ctrl, id, rules, None, &mut Default::default()));
         victims.push(id);
@@ -555,7 +576,9 @@ fn overload_fights_past_the_safe_count_without_drawing_in_the_army() {
                 target_ry,
             } = cmd
             {
-                assert!(victims.contains(&attacker_id));
+                let shooters = if need_help { &helpers } else { &victims };
+                assert!(shooters.contains(&attacker_id));
+                assert!(!attackers.contains(&attacker_id));
                 assert!(victims.iter().any(|&id| {
                     let pos = &sim.entities().get(id).unwrap().position;
                     id != attacker_id && (pos.rx(), pos.ry()) == (target_rx, target_ry)
@@ -563,8 +586,18 @@ fn overload_fights_past_the_safe_count_without_drawing_in_the_army() {
                 attackers.push(attacker_id);
             }
         }
-        assert_eq!(attackers.len(), if victims.len() == 4 { 4 } else { 0 });
+        assert_eq!(
+            attackers.len(),
+            if victims.len() < 4 {
+                0
+            } else if need_help {
+                2
+            } else {
+                4
+            }
+        );
     }
+    let allowed = usize::from(!need_help);
     attach(&mut sim);
     for _ in 0..900 {
         sim.advance_tick(&[], Some(rules), None, None, 33);
@@ -572,7 +605,7 @@ fn overload_fights_past_the_safe_count_without_drawing_in_the_army() {
             .iter()
             .filter(|&&id| sim.entities().is_alive(id))
             .count()
-            <= 1
+            <= allowed
         {
             break;
         }
@@ -583,11 +616,12 @@ fn overload_fights_past_the_safe_count_without_drawing_in_the_army() {
         .count();
     assert!(sim.entities().is_alive(ctrl));
     assert!(sim.entities().is_alive(friend));
-    assert!(left <= 1, "{left} survivors");
+    assert!(helpers.iter().all(|&id| sim.entities().is_alive(id)));
+    assert!(left <= allowed, "{left} survivors");
     for _ in 0..90 {
         sim.advance_tick(&[], Some(rules), None, None, 33);
     }
-    for &id in &victims {
+    for &id in victims.iter().chain(&helpers) {
         assert!(!matches!(
             sim.entities().attack_target_of(id),
             Some(crate::sim::combat::TargetKind::Cell(..))

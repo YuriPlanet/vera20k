@@ -102,15 +102,7 @@ pub(crate) fn plan(
             plants.push((u, t.grinding));
         }
     }
-    let mut reserve = overload::resolve(
-        sim,
-        rules,
-        view,
-        profiles,
-        state,
-        orders,
-        links.values().copied().collect(),
-    );
+    let mut reserve = overload::resolve(sim, rules, view, profiles, state, orders, &links);
     if plants.is_empty() && links.is_empty() && reserve.is_empty() {
         return;
     }

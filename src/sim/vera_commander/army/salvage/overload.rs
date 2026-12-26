@@ -1,12 +1,13 @@
-//! An overloaded controller turns its own captives on each other. Remember
-//! the participants by controller, not by target, so a kill does not end
-//! the fight or draw in fresh captures below the overload threshold.
+//! All captives can help. Only captives linked to an overloaded controller
+//! become targets, and they remain targets while that link lasts and a
+//! viable attack exists.
 use super::super::LastOrder;
 use super::{ArmyState, Orders, Own, Profiles, RuleSet, Simulation, View, distance_sq};
 use crate::sim::{combat::TargetKind, command::Command};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const INFIGHT: u8 = 22;
+const ASSIST: u8 = 23;
 
 fn can_hit(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, a: &Own, b: &Own) -> bool {
     if a.id == b.id || b.airborne {
@@ -28,14 +29,20 @@ pub(super) fn resolve(
     profiles: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
-    controllers: BTreeSet<u64>,
+    links: &BTreeMap<u64, u64>,
 ) -> BTreeSet<u64> {
     let mut active = BTreeSet::new();
     let mut firing = BTreeSet::new();
-    if controllers.is_empty() && !state.orders.values().any(|o| o.kind == INFIGHT) {
+    if links.is_empty()
+        && !state
+            .orders
+            .values()
+            .any(|o| matches!(o.kind, INFIGHT | ASSIST))
+    {
         return active;
     }
-    for controller in controllers {
+    let mut hot = BTreeSet::new();
+    for controller in links.values().copied().collect::<BTreeSet<_>>() {
         let Some(manager) = sim
             .entities()
             .get(controller)
@@ -54,37 +61,45 @@ pub(super) fn resolve(
             .overload_row(count)
             .and_then(|i| table.overload_damage.get(i))
             .is_some_and(|&damage| damage > 0);
-        let group: Vec<_> = manager
-            .victims()
-            .filter_map(|id| view.unit(id))
-            .filter(|u| {
-                !u.docked
-                    && !u.deploy_transitioning
-                    && !crate::sim::commander_bridge::in_team(sim, u.id)
-            })
-            .filter(|u| {
-                overloaded
-                    || state
-                        .orders
-                        .get(&u.id)
-                        .is_some_and(|o| o.kind == INFIGHT && o.target == controller)
-            })
-            .collect();
-        if group.len() < 2 {
-            continue;
+        if overloaded {
+            hot.insert(controller);
         }
+    }
+    let captives: Vec<_> = links
+        .keys()
+        .filter_map(|&id| view.unit(id))
+        .filter(|u| {
+            !u.docked
+                && !u.deploy_transitioning
+                && !crate::sim::commander_bridge::in_team(sim, u.id)
+        })
+        .collect();
+    let targets: Vec<_> = captives
+        .iter()
+        .copied()
+        .filter(|u| {
+            let controller = links[&u.id];
+            hot.contains(&controller)
+                || state
+                    .orders
+                    .get(&u.id)
+                    .is_some_and(|o| o.kind == INFIGHT && o.target == controller)
+        })
+        .collect();
+    if !targets.is_empty() {
+        let target_ids: BTreeSet<_> = targets.iter().map(|u| u.id).collect();
         // An object attack on a friendly is dropped. Use the player's
         // forced ground attack, following the captive each think. Do not
         // aim at a cell shared with troops outside this group.
         let occupied: BTreeSet<_> = view
             .own
             .iter()
-            .filter(|u| !u.airborne && !group.iter().any(|v| v.id == u.id))
+            .filter(|u| !u.airborne && !target_ids.contains(&u.id))
             .map(|u| u.cell)
             .chain(view.allies.iter().map(|u| u.cell))
             .collect();
-        for &actor in &group {
-            let Some(target) = group
+        for &actor in &captives {
+            let Some(target) = targets
                 .iter()
                 .copied()
                 .filter(|b| can_hit(sim, rules, profiles, actor, b))
@@ -110,13 +125,17 @@ pub(super) fn resolve(
             }
             firing.insert(actor.id);
         }
-        for u in group {
+        for u in captives {
             if active.contains(&u.id) {
                 state.orders.insert(
                     u.id,
                     LastOrder {
-                        kind: INFIGHT,
-                        target: controller,
+                        kind: if target_ids.contains(&u.id) {
+                            INFIGHT
+                        } else {
+                            ASSIST
+                        },
+                        target: links[&u.id],
                         frame: view.frame,
                     },
                 );
@@ -126,7 +145,11 @@ pub(super) fn resolve(
     // A kill or a broken control link can leave a forced attack firing
     // indefinitely at an empty cell. Stop it before normal orders resume.
     for u in &view.own {
-        if !state.orders.get(&u.id).is_some_and(|o| o.kind == INFIGHT) {
+        if !state
+            .orders
+            .get(&u.id)
+            .is_some_and(|o| matches!(o.kind, INFIGHT | ASSIST))
+        {
             continue;
         }
         if !active.contains(&u.id) {
