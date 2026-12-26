@@ -596,9 +596,14 @@ impl ReplayLog {
         let mut data = writer.encoder.finish()?;
         let journal = Part::compressed(&data, writer.raw);
         let map = Part::append(&mut data, map, &[], MAX_MAP)?;
-        // Reserve the entire allowed directory before selecting optional
-        // checkpoints. A large seek table must never displace the match.
-        let budget = MAX_FILE.saturating_sub(PREFIX + MAX_INDEX + data.len());
+        // Live recordings may omit checkpoints to make room for the index.
+        // A conversion needs every checkpoint, so use the actual directory
+        // length in the final size check before publishing.
+        let budget = if require_all {
+            MAX_FILE
+        } else {
+            MAX_FILE.saturating_sub(PREFIX + MAX_INDEX + data.len())
+        };
         let mut minutes = Vec::new();
         minutes.resize_with((records - 1) / interval, || None);
         let count = store.stored.len();

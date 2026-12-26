@@ -484,6 +484,7 @@ impl LoadingRequest {
                     name,
                     &session.mode,
                     &loaded.map_data().ini,
+                    map_additions,
                     expected,
                 )
             } else {

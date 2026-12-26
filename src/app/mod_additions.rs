@@ -128,10 +128,26 @@ impl MapAdditions {
         name: &str,
         mode: &crate::skirmish_launch::SkirmishLaunchMode,
         original: &IniFile,
+        later: Option<&Self>,
         expected: u64,
     ) -> Option<Self> {
         let client = assets.client_install()?;
-        if original.content_hash() == expected {
+        // Match the loader's order. A mod can add its own INIs after
+        // the client options, including on an unrelated external map.
+        let matches = |code: Option<&Self>| {
+            if code.is_none() && later.is_none() {
+                return original.content_hash() == expected;
+            }
+            let mut merged = original.clone();
+            for layer in code.into_iter().chain(later) {
+                for file in layer.files() {
+                    merged.merge_source_sections(file, true);
+                }
+                merged.remove_digest_for_checked_load();
+            }
+            merged.content_hash() == expected
+        };
+        if matches(None) {
             return None;
         }
         client
@@ -146,12 +162,7 @@ impl MapAdditions {
             })
             .find_map(|entry| {
                 let code = Self::for_catalog_entry(assets, client, entry, mode).ok()??;
-                let mut merged = original.clone();
-                for file in code.files() {
-                    merged.merge_source_sections(file, true);
-                }
-                merged.remove_digest_for_checked_load();
-                (merged.content_hash() == expected).then_some(code)
+                matches(Some(&code)).then_some(code)
             })
     }
 
@@ -478,13 +489,32 @@ mod tests {
             .ini
             .content_hash();
         let recover = |name, hash| {
-            MapAdditions::replay_client_mode(&assets, name, &mode, &original.ini, hash)
+            MapAdditions::replay_client_mode(&assets, name, &mode, &original.ini, None, hash)
         };
         let restored = recover("DELTA.map", expected).unwrap();
         assert_eq!(restored.digest(), code.digest());
         assert!(recover("delta.map", original.ini.content_hash()).is_none());
         assert!(recover("delta.map", expected ^ 1).is_none());
         assert!(recover("other.map", expected).is_none());
+        let extra = MapAdditions {
+            names: vec!["Additional.ini".into()],
+            files: vec![IniFile::from_bytes(b"[General]\nTeamRetaliate=yes\n").unwrap()],
+        };
+        let combined = crate::map::map_file::MapFile::from_bytes(&bytes)
+            .unwrap()
+            .with_additions(code.files())
+            .unwrap()
+            .with_additions(extra.files())
+            .unwrap();
+        let recovered = MapAdditions::replay_client_mode(
+            &assets,
+            "delta.map",
+            &mode,
+            &original.ini,
+            Some(&extra),
+            combined.ini.content_hash(),
+        );
+        assert_eq!(recovered.unwrap().digest(), code.digest());
         mode.map_filter = "clientonly".to_string();
         assert!(MapAdditions::client_mode(&assets, &map.file_name, &mode).is_err());
     }
