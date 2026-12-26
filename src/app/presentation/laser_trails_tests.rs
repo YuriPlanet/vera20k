@@ -1336,7 +1336,7 @@ fn ebolt_phase_run(seed: u64, steps: usize) -> (Vec<i32>, u64) {
 }
 
 #[test]
-fn ebolt_phase_draws_phobos_range_from_process_main_without_touching_sim_rng() {
+fn ebolt_phase_matches_isolated_process_main_stream_without_touching_sim_rng() {
     const STEPS: usize = 300;
     let (phases, final_main_state) = ebolt_phase_run(0x5EED_1234, STEPS);
     assert_eq!(phases.len(), STEPS);
@@ -1353,8 +1353,10 @@ fn ebolt_phase_draws_phobos_range_from_process_main_without_touching_sim_rng() {
         "process Main must vary the phase across bolts"
     );
 
-    // The exact draw sequence and cursor consumption match process Main
-    // ranged(0, 256): one draw per created EBolt.
+    // This checks the isolated local stream only: VERA's app process Main is
+    // separate from the simulation Main and shared with audio/UI/compositing,
+    // so it does not assert native's one-global-Main sequence across threads
+    // or modules, nor same-frame owner ordering.
     let expected = MainRng::new(0x5EED_1234);
     let expected_phases: Vec<i32> = (0..STEPS)
         .map(|_| expected.draws().ranged(0, 256))
@@ -1362,7 +1364,7 @@ fn ebolt_phase_draws_phobos_range_from_process_main_without_touching_sim_rng() {
     assert_eq!(phases, expected_phases);
     assert_eq!(final_main_state, expected.state());
 
-    // Same seed reproduces the same visual phase sequence.
+    // The same seed reproduces the same local visual phase sequence.
     let (again, again_state) = ebolt_phase_run(0x5EED_1234, STEPS);
     assert_eq!(again, phases);
     assert_eq!(again_state, final_main_state);
@@ -1559,4 +1561,162 @@ fn restore_saved_without_phobos_or_with_stale_owner_is_safe() {
     off_rules.set_phobos_for_test(false);
     restored.restore_saved(&saved, &dead_sim, &off_rules);
     assert!(restored.is_empty());
+}
+
+#[test]
+fn extreme_coordinates_use_exact_distance_and_damaged_save_points_are_rejected() {
+    let rules = rules_for("", "[MTNK]\nLaserTrail0.Type=Red\n");
+    let trail_type = rules
+        .art()
+        .laser_trails()
+        .get(0)
+        .expect("Red trail type")
+        .clone();
+    let mut trail = TrailRuntime::new(0, [255, 0, 0], [0, 0, 0], false);
+    trail.visible = true;
+    trail.cloaked = false;
+    trail.last_location = Some(ProjectileCoord::new(i32::MIN, i32::MIN, 0));
+    let extreme = ProjectileCoord::new(i32::MAX, i32::MAX, i32::MAX);
+    let segment = advance_trail(&mut trail, extreme, &trail_type)
+        .expect("extreme coordinate delta must be a real, non-overflowing segment");
+    assert_eq!(segment.from, ProjectileCoord::new(i32::MIN, i32::MIN, 0));
+    assert_eq!(segment.to, extreme);
+
+    // The old i64 sum overflowed at 2^63; i128 keeps the threshold honest even
+    // for a segment length at the i32 boundary.
+    let huge_length = crate::rules::laser_trail_type::LaserTrailType {
+        segment_length: i32::MAX,
+        ..trail_type
+    };
+    trail.last_location = Some(ProjectileCoord::new(i32::MIN, 0, 0));
+    assert!(
+        advance_trail(
+            &mut trail,
+            ProjectileCoord::new(i32::MAX, 0, 0),
+            &huge_length
+        )
+        .is_some()
+    );
+
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let mut trails = LaserTrails::default();
+    let empty = BTreeMap::new();
+    let color = |_| [0, 0, 0];
+    update(&mut trails, &sim, &rules, &empty, &color);
+    move_vehicle(&mut sim, id, 2860, 2560, 0);
+    let _ = update(&mut trails, &sim, &rules, &empty, &color);
+    let mut saved = trails.saved_state().expect("saved trail state");
+    let owner = &mut saved.owners[0];
+    owner.trails[0].last_location = Some([i32::MIN, i32::MIN, 0]);
+    owner.trails[0].flh = [i32::MAX, i32::MIN, 123];
+    let unknown = SavedLaserTrail {
+        type_index: u32::MAX,
+        ..owner.trails[0].clone()
+    };
+    owner.trails.extend(std::iter::repeat_n(unknown, 1024));
+
+    let mut restored = LaserTrails::default();
+    restored.restore_saved(&saved, &sim, &rules);
+    let restored_owner = techno_trails(&restored, id).expect("restored owner");
+    assert_eq!(restored_owner.trails.len(), 1, "unknown types are dropped");
+    assert_eq!(restored_owner.trails[0].last_location, None);
+    assert_eq!(restored_owner.trails[0].flh, [1 << 26, -(1 << 26), 123]);
+    let (lasers, _, _) = update(&mut restored, &sim, &rules, &empty, &color);
+    assert!(
+        lasers.is_empty(),
+        "rejected point re-seeds at the live position"
+    );
+    move_vehicle(&mut sim, id, 3160, 2560, 0);
+    let (lasers, _, _) = update(&mut restored, &sim, &rules, &empty, &color);
+    assert_eq!(lasers.observations().count(), 1);
+}
+
+#[test]
+fn over_sixty_four_projectile_attach_effect_and_voxel_anim_trails_are_not_truncated() {
+    let many = std::iter::repeat_n("Red", 70).collect::<Vec<_>>().join(",");
+    let rules = rules_for(
+        "[AttachEffectTypes]\n0=AE_MANY\n[AE_MANY]\nLaserTrail.Type=Red\nCumulative=yes\n\
+         [VoxelAnims]\n0=SPARK\n[SPARK]\nImage=SPARKIMG\nDuration=75\nElasticity=0\n\
+         MinAngularVelocity=5.0\nMaxAngularVelocity=9.0\nMinZVel=24.0\nMaxZVel=28.0\nMaxXYVel=15.0\n",
+        &format!("[ROCKET]\nLaserTrail.Types={many}\n[SPARKIMG]\nLaserTrail.Types={many}\n"),
+    );
+    let color = |_| [0, 0, 0];
+    let mut sim = simulation_with_terrain();
+    let owner = sim.intern("Americans");
+    let projectile_type = sim.intern("ROCKET");
+    let samples = |x| {
+        let mut samples = BTreeMap::new();
+        samples.insert(
+            7,
+            ProjectileLaserTrailSample {
+                id: 7,
+                projectile_type: Some(projectile_type),
+                owner: Some(owner),
+                position: at(x, 1000, 0),
+                velocity: velocity(200.0, 0.0, 0.0),
+            },
+        );
+        samples
+    };
+    let mut projectile_trails = LaserTrails::default();
+    let (_, _, _) = update(&mut projectile_trails, &sim, &rules, &samples(1000), &color);
+    let (lasers, _, _) = update(&mut projectile_trails, &sim, &rules, &samples(1300), &color);
+    assert_eq!(lasers.observations().count(), 70);
+    assert_eq!(
+        projectile_trails
+            .owners
+            .get(&TrailOwnerKey::Projectile(7))
+            .unwrap()
+            .trails
+            .len(),
+        70
+    );
+
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    for _ in 0..65 {
+        attach_effect(&mut sim, id, &rules, "AE_MANY");
+    }
+    let empty = BTreeMap::new();
+    let mut attach_trails = LaserTrails::default();
+    let _ = update(&mut attach_trails, &sim, &rules, &empty, &color);
+    move_vehicle(&mut sim, id, 2860, 2560, 0);
+    let (lasers, _, _) = update(&mut attach_trails, &sim, &rules, &empty, &color);
+    assert_eq!(lasers.observations().count(), 65);
+    assert_eq!(techno_trails(&attach_trails, id).unwrap().trails.len(), 65);
+
+    let mut voxel_sim = simulation_with_terrain();
+    let voxel_owner = voxel_sim.intern("Americans");
+    let type_id = rules
+        .voxel_anim_type_id_by_name("SPARK")
+        .expect("voxel type");
+    let mut rng = crate::sim::rng::SimRng::new(1);
+    let mut piece = crate::sim::voxel_anim::spawn_debris_piece(
+        1,
+        1,
+        type_id,
+        rules.voxel_anim_type(type_id),
+        Some(voxel_owner),
+        glam::IVec3::new(1000, 1000, 0),
+        &mut rng,
+    )
+    .expect("debris piece");
+    piece.set_in_limbo_for_test(false);
+    voxel_sim.insert_voxel_anim_for_test(piece);
+    let mut voxel_trails = LaserTrails::default();
+    let _ = update(&mut voxel_trails, &voxel_sim, &rules, &empty, &color);
+    let mut moved = voxel_sim.remove_voxel_anim_for_test(1).expect("piece");
+    moved.set_location_for_test(glam::IVec3::new(1300, 1000, 0));
+    voxel_sim.insert_voxel_anim_for_test(moved);
+    let (lasers, _, _) = update(&mut voxel_trails, &voxel_sim, &rules, &empty, &color);
+    assert_eq!(lasers.observations().count(), 70);
+    assert_eq!(
+        voxel_trails
+            .owners
+            .get(&TrailOwnerKey::VoxelAnim(1))
+            .unwrap()
+            .trails
+            .len(),
+        70
+    );
 }

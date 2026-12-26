@@ -1548,7 +1548,7 @@ const HISTORY: &[Writer] = &[
     // VoxelAnim (`LaserTrailClass::Serialize`). Older saves read no trail
     // state and rebuild it from their live objects.
     Writer {
-        layout: 0x85D9_625C,
+        layout: 0xA167_3D16,
         after: &[0x8FD1_415D],
         adds: &[Fields("GameSnapshot", &["saved_laser_trails"])],
     },

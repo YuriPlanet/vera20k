@@ -132,7 +132,10 @@ come from `LaserTrailTypeClass`'s constructor, not from retail INI values.
 
 These rules live in the presentation owner
 (`app::presentation::laser_trails`), read from the live simulation each logic
-frame, and never write `Simulation`, saves, hashes or RNG.
+frame, and never write `Simulation`, the simulation hash or the simulation
+Main RNG. For `ebolt` phases the owner draws from the app process Main RNG
+(`MainRngDraws`), and its history is saved in the snapshot's neutral
+`saved_laser_trails` field outside the simulation hash.
 
 - A trail starts by recording its current location; it emits only when the
   squared distance to the last location is **strictly greater** than
@@ -217,7 +220,12 @@ frame, and never write `Simulation`, saves, hashes or RNG.
   retires owners whose object is gone and, at the same position, keeps
   `LastLocation` without drawing. Movement after the load draws from the saved
   point, matching Phobos. Older saves without the added field load with no
-  trail payload and rebuild from live objects on the first update.
+  trail payload and rebuild from live objects on the first update. Damaged
+  saved coordinates are refused safely: a `LastLocation` outside
+  `±2^26` (far beyond any playable map coordinate) is discarded instead of
+  drawing a segment across the world, FLH offsets are clamped to the same
+  range, and distance-squared uses `i128` so no `i32` coordinate pair can
+  overflow it.
 - **IsHideable**: the client switch is
   `[Phobos] HideLaserTrailEffects` in the imported profile (`VERA.INI`, imported
   from `RA2MD.INI`), read at startup with exact-case section/key and default
@@ -246,8 +254,11 @@ restoring.
 - EBolt phases are drawn when trail segments are submitted after the frame, in
   VERA's Techno, Projectile, VoxelAnim scan order, rather than during native
   per-object updates. The range (0..=256 inclusive), one draw per created bolt
-  and uniform distribution match `EBoltClass::Init`; only which bolt receives
-  which phase among same-frame owners can differ, which a player cannot see.
+  and uniform distribution match `EBoltClass::Init`; VERA's app process Main is
+  a separate cell shared with audio, UI and compositing, not native's one
+  global Main, so the local stream matches an isolated `MainRng` but not native
+  values across threads/modules, and which same-frame owner receives which
+  phase can differ (player-invisible).
 - Render safety: `Thickness` is passed through unchanged like Phobos. A
   negative width draws no outer lines; a huge width is bounded by the render
   loop's colour-fade `break`, so malformed values do not stall a frame.

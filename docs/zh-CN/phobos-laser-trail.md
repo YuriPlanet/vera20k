@@ -84,7 +84,7 @@ LaserTrail.Types=SOMETRAIL       ; ART 未给出列表时的回退
 
 ## 运行行为
 
-尾迹状态由表现层 owner（`app::presentation::laser_trails`）维护，每逻辑帧读取实时 sim 对象，不写入 `Simulation`、存档、哈希或 RNG。
+尾迹状态由表现层 owner（`app::presentation::laser_trails`）维护，每逻辑帧读取实时 sim 对象，不写入 `Simulation`、模拟哈希或模拟 Main RNG。`ebolt` 的 phase 从应用的进程级 Main RNG（`MainRngDraws`）抽取；尾迹历史保存在快照中性字段 `saved_laser_trails` 中，不计入模拟哈希。
 
 - 首次只记录当前位置；之后仅当与上次位置的距离平方**严格大于** `SegmentLength²` 时才生成分段。超过阈值时无论是否实际绘制都会更新上次位置。
 - 仅在对象可见、未隐身，且（`IgnoreVertical=yes` 时）`|dx| > 16` 或 `|dy| > 16` 时绘制分段；纯垂直移动不绘制但仍推进历史位置。
@@ -95,7 +95,7 @@ LaserTrail.Types=SOMETRAIL       ; ART 未给出列表时的回退
 - **绘制类型**：`laser` 生成 `LaserDrawClass` 分段，使用类型颜色（`IsHouseColor=yes` 且有 owner 时取所属色，无 owner 回退类型颜色）、原样保留的 `Thickness`（Phobos `LaserTrailTypeClass::Thickness` 是普通 `Valueable<int>`，无上限）、`IsIntense` 作为 `supported`、`FadeDuration` 默认 64。`ebolt` 生成 EBolt，应用 `Bolt.DisableN`/`Bolt.ColorN`、`Bolt.Arcs`、`Bolt.ZAdjust`、`IsAlternateColor`，寿命为 `1 << (clamp(FadeDuration, 1, 31) - 1)`（默认 17 帧）；初始 phase 遵循原生 `EBoltClass::Init`（`0x4C2AA3`）：每创建一个 EBolt 从应用的进程级 Main RNG（`MainRngDraws`）抽取一次闭区间 `ranged(0, 256)`。模拟层独立的 Main RNG 与 `state_hash` 不受任何影响。`radbeam` 生成辐射束，`FadeDuration` 默认 15，`Beam.Amplitude` 默认 40.0，`Beam.Color` 未设置时取规则辐射颜色。
 - **Projectile 采样时序**：Phobos 在 Bullet AI 开始、飞行移动之前用移动前的 `location` 与 `location + Velocity` 更新尾迹。VERA 在子弹飞行前（批量 Phase 4a；关闭 turn streams 时则在每个抛射体的串行 live-object 回合之前）发出只读 `ProjectileLaserTrailSample`（id、类型、owner、移动前位置、速度），表现层在整帧之后消费这些样本；采样不修改模拟状态、RNG、顺序、存档或哈希。首帧可生成第一段，同帧稍后被销毁的抛射体仍贡献最后一段。
 - **DropPodOnly**：仅对机动单位（Foot 类）生效：`DropPodOnly=yes` 时，只有使用 Ares DropPod 运动器的单位保留尾迹；建筑不是 Foot 类，因此不受过滤。Projectile 与 VoxelAnim 也不受 `DropPodOnly` 过滤。落地时 `DropPodTypeClass.cpp:155-157` 会从链接单位的尾迹列表真正删除所有类型为 `DropPodOnly` 的尾迹（无论来自固有槽位还是 AttachEffect）；VERA 执行同样的物理删除并保留其余固有/AttachEffect 尾迹，同一 AttachEffect 实例存活期间不会重建已被删除的尾迹。VERA 复用同一实体发起下一次 Ares DropPod 时，会在进入新空投时按类型附件恢复固有 `DropPodOnly` 槽位并清空历史，使新空投从自身落点起算（Phobos 在新建单位时初始化这些槽位）。
-- **历史与读档**：Phobos 在每个对象扩展中保存 `LaserTrailClass` 列表（`TechnoExt::Serialize`、`BulletExt::Serialize`、`VoxelAnimExt::Serialize`：Type、Visible、Cloaked、FLH、IsOnTurret、CurrentColor、LastLocation、Intrinsic），原生读档不重新运行构造或 `Unlimbo`，因此保存的尾迹集合与上次位置按原样恢复。VERA 将同一表现层状态保存在快照的中性字段 `saved_laser_trails` 中（含 DropPod 删除/抑制状态、隧道/空投边沿标志），不计入模拟哈希。`MatchEffectsPresentation` 在读档重置效果后安装该状态；首次更新会清理已不存在的 owner，同一位置时仅保留 `LastLocation` 而不绘制。读档后移动会从保存点画线，与 Phobos 一致。不含该新增字段的旧存档没有尾迹载荷，读档后首个更新再从实时对象重建。
+- **历史与读档**：Phobos 在每个对象扩展中保存 `LaserTrailClass` 列表（`TechnoExt::Serialize`、`BulletExt::Serialize`、`VoxelAnimExt::Serialize`：Type、Visible、Cloaked、FLH、IsOnTurret、CurrentColor、LastLocation、Intrinsic），原生读档不重新运行构造或 `Unlimbo`，因此保存的尾迹集合与上次位置按原样恢复。VERA 将同一表现层状态保存在快照的中性字段 `saved_laser_trails` 中（含 DropPod 删除/抑制状态、隧道/空投边沿标志），不计入模拟哈希。`MatchEffectsPresentation` 在读档重置效果后安装该状态；首次更新会清理已不存在的 owner，同一位置时仅保留 `LastLocation` 而不绘制。读档后移动会从保存点画线，与 Phobos 一致。不含该新增字段的旧存档没有尾迹载荷，读档后首个更新再从实时对象重建。损坏的存档坐标会被安全拒绝：超出 `±2^26`（远大于任何可玩地图坐标）的 `LastLocation` 会被丢弃而不会跨地图画线，FLH 偏移钳制到同一范围，距离平方使用 `i128`，任意 `i32` 坐标组合都不会溢出。
 - **IsHideable**：客户端开关是导入后的配置文件（`VERA.INI`，内容来自 `RA2MD.INI`）中 `[Phobos] HideLaserTrailEffects`，启动时按精确大小写节名/键名读取，默认 `false`（`Phobos.INI.cpp:124`；`:71` 的静态 `true` 会被覆盖）。开关开启时，类型 `IsHideable=yes`（构造函数默认 `true`）的尾迹在 `LaserTrailClass::Update` 中提前返回，不改写 `LastLocation`；`IsHideable=no` 的类型继续更新。VERA 在 Techno、Projectile 与 VoxelAnim 更新中复现该提前返回，并保留原生 Bullet/VoxelAnim 在 `Update` 前填入样本、以及 Techno `Uncloaking` 绕过 `Update` 重置历史的行为。默认 `false` 时所有类型与既有行为一致，玩家现有数据不受影响。
 
 ## 开关与限制
@@ -104,6 +104,6 @@ LaserTrail.Types=SOMETRAIL       ; ART 未给出列表时的回退
 
 ## 残余项
 
-- EBolt 的 phase 在整帧结束后提交尾迹分段时抽取，按 VERA 的 Techno、Projectile、VoxelAnim 扫描顺序进行，而不是在原生逐对象更新中生成。取值范围（闭区间 `0..=256`）、每个新建 EBolt 抽取一次以及均匀分布都与 `EBoltClass::Init` 一致；仅同一帧多个 owner 各自获得哪个 phase 的顺序可能不同，玩家不可见。
+- EBolt 的 phase 在整帧结束后提交尾迹分段时抽取，按 VERA 的 Techno、Projectile、VoxelAnim 扫描顺序进行，而不是在原生逐对象更新中生成。取值范围（闭区间 `0..=256`）、每个新建 EBolt 抽取一次以及均匀分布都与 `EBoltClass::Init` 一致；但 VERA 的应用进程 Main 是独立的随机单元，与 audio、UI、合成共用，并非原生唯一的全局 Main，因此本地序列只与独立的 `MainRng` 一致，不代表跨线程/跨模块与原版逐值一致，同一帧多个 owner 各自获得哪个 phase 的顺序也可能不同（玩家不可见）。
 - 渲染安全：`Thickness` 与 Phobos 一样原样传递。负宽度不会绘制外层线；极大的宽度被渲染循环的颜色衰减 `break` 限定迭代次数，畸形值不会卡住一帧。
 - `TunnelRuntime` 与 `DropPodOnly` 不再有语义待办：前者基于原生地图管道证据明确排除在 `IsInTunnelState` 之外；后者已按落地物理删除尾迹，并采用上文记录的同实体复用映射。

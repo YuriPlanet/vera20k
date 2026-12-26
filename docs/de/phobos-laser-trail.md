@@ -122,8 +122,10 @@ Phobos-Konstruktor, nicht aus Retail-INI-Werten.
 ## Laufzeitverhalten
 
 Der Zustand liegt im Presentation-Owner (`app::presentation::laser_trails`),
-liest jeden Logik-Frame die Live-Sim und schreibt nie in `Simulation`,
-Speicherstände, Hashes oder RNG.
+liest jeden Logik-Frame die Live-Sim und schreibt nie in `Simulation`, den
+Simulations-Hash oder den Main-RNG der Simulation. Für `ebolt`-Phasen zieht er
+aus dem Prozess-Main-RNG der App (`MainRngDraws`); die Historie liegt im
+neutralen Snapshot-Feld `saved_laser_trails` außerhalb des Simulations-Hashs.
 
 - Zuerst wird nur die aktuelle Position gemerkt; ein Segment entsteht nur, wenn
   der quadrierte Abstand **strikt größer** als `SegmentLength²` ist. Danach wird
@@ -211,7 +213,11 @@ Speicherstände, Hashes oder RNG.
   `LastLocation` ohne Zeichnung. Bewegung nach dem Laden zeichnet ab dem
   gespeicherten Punkt wie bei Phobos. Ältere Spielstände ohne das neue Feld
   laden ohne Spur-Payload und bauen sie beim ersten Update aus den Live-Objekten
-  neu auf.
+  neu auf. Beschädigte gespeicherte Koordinaten werden sicher abgelehnt: Ein
+  `LastLocation` außerhalb `±2^26` (weit jenseits jeder spielbaren
+  Kartenkoordinate) wird verworfen, statt eine Linie über die Karte zu ziehen;
+  FLH-Offsets werden auf denselben Bereich geklemmt, und das Abstandsquadrat
+  nutzt `i128`, sodass kein `i32`-Koordinatenpaar überlaufen kann.
 - **IsHideable**: Der Client-Schalter ist `[Phobos] HideLaserTrailEffects` im
   importierten Profil (`VERA.INI`, importiert aus `RA2MD.INI`), beim Start mit
   exakter Abschnitts-/Schlüssel-Schreibweise gelesen und Standard `false`
@@ -241,8 +247,11 @@ werden Typindizes verworfen, die im aktuellen ART-Register fehlen.
   eingereicht werden, in VERAs Scanreihenfolge Techno, Projektil, VoxelAnim,
   nicht während der nativen Objekt-Updates. Bereich (`0..=256` inklusive), ein
   Zug je erzeugtem Bolt und Gleichverteilung entsprechen `EBoltClass::Init`;
-  nur die Zuordnung, welcher Bolt bei mehreren Besitzern im selben Frame
-  welche Phase erhält, kann abweichen, was für Spieler unsichtbar ist.
+  VERAs Prozess-Main der App ist jedoch eine getrennte Zelle, die mit Audio,
+  UI und Compositing geteilt wird, nicht der eine globale Main des Originals.
+  Die lokale Folge entspricht daher einem isolierten `MainRng`, aber nicht den
+  nativen Werten über Threads/Module, und welcher Owner im selben Frame welche
+  Phase erhält, kann abweichen (für Spieler unsichtbar).
 - Render-Sicherheit: `Thickness` wird wie bei Phobos unverändert
   weitergegeben. Negative Breite zeichnet keine Außenlinien; eine extrem große
   Breite wird durch das Farbverblassen-`break` der Render-Schleife begrenzt,

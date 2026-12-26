@@ -291,7 +291,6 @@ pub struct SavedTacticalView {
     pub last_ai_frame: u32,
 }
 
-<<<<<<< HEAD
 /// Declares the snapshot envelope structs from a single ordered field list so
 /// [`GameSnapshotPreamble`], [`GameSnapshotHeader`], [`GameSnapshot`], and
 /// [`GameSnapshotRef`] cannot drift in wire field order or type.

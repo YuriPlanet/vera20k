@@ -15,12 +15,34 @@
 //! the live objects each logic frame (projectiles through the pre-move sample
 //! stream emitted by the live-object turn pass) and submits ordinary
 //! `LaserDraw`/`EBolt`/`RadBeam` effects to the existing presentation owners.
-//! EBolt phases draw one `ranged(0, 256)` from the app process Main, matching
-//! native `EBoltClass::Init`, which is separate from the simulation Main.
+//! EBolt phases draw one `ranged(0, 256)` from the app process Main per
+//! created trail bolt, matching native `EBoltClass::Init` (`0x4C2AA3`). That
+//! cell is separate from the simulation Main and shared with other process
+//! consumers (audio/UI/compositing), so the local draw sequence matches an
+//! isolated `MainRng` stream but not native's one global Main value-for-value
+//! across threads/modules; same-frame owner scan order is also a residual.
 //! `IsHideable` reads the client-global `[Phobos] HideLaserTrailEffects` switch
 //! loaded at startup, and `DropPodOnly` trails are physically removed on
 //! landing. The saved Phobos `LaserTrailClass` fields are frozen into the
-//! snapshot's neutral `saved_laser_trails` field and restored after load.
+//! snapshot's neutral `saved_laser_trails` field (outside the simulation hash)
+//! and restored after load.
+
+/// Saved trail coordinates beyond any playable map coordinate are treated as
+/// damaged external state: the last point is discarded instead of drawing a
+/// segment across the world, and FLH offsets are clamped to the same bound.
+/// Real map coordinates are far inside this range (map cells are at most
+/// 16-bit, 256 leptons each, well below 2^26).
+const SAVED_TRAIL_COORD_LIMIT: i32 = 1 << 26;
+
+fn saved_trail_coord_valid(coord: [i32; 3]) -> bool {
+    coord
+        .iter()
+        .all(|&axis| (-SAVED_TRAIL_COORD_LIMIT..=SAVED_TRAIL_COORD_LIMIT).contains(&axis))
+}
+
+fn saved_trail_flh(flh: [i32; 3]) -> [i32; 3] {
+    flh.map(|axis| axis.clamp(-SAVED_TRAIL_COORD_LIMIT, SAVED_TRAIL_COORD_LIMIT))
+}
 
 use std::collections::BTreeMap;
 
@@ -283,10 +305,11 @@ impl LaserTrails {
                             }
                         }
                     },
-                    flh: trail.flh,
+                    flh: saved_trail_flh(trail.flh),
                     on_turret: trail.on_turret,
                     last_location: trail
                         .last_location
+                        .filter(|coord| saved_trail_coord_valid(*coord))
                         .map(|[x, y, z]| ProjectileCoord::new(x, y, z)),
                     visible: trail.visible,
                     cloaked: trail.cloaked,
@@ -394,8 +417,10 @@ impl LaserTrails {
             // Native EBoltClass::Init (`0x4C2AA3`) draws its initial phase from
             // process Main as `next_range_i32_inclusive(0, 256)` once per
             // created bolt. VERA's simulation Main is a separate cell, so the
-            // presentation consumes the app's process Main (`MainRngDraws`),
-            // exactly as Laser/EBolt/RadBeam compositing already does.
+            // presentation consumes the app's process Main (`MainRngDraws`).
+            // It matches an isolated MainRng's draw sequence, not native's
+            // one global stream value-for-value across threads/modules; the
+            // same-frame owner order is a documented residual.
             let phase = if trail_type.draw_type == LaserTrailDrawType::EBolt {
                 main.ranged(0, 256)
             } else {
@@ -1051,11 +1076,15 @@ fn advance_trail(
         trail.last_location = Some(location);
         return None;
     };
-    let dx = i64::from(location.x) - i64::from(previous.x);
-    let dy = i64::from(location.y) - i64::from(previous.y);
-    let dz = i64::from(location.z) - i64::from(previous.z);
-    let distance_squared = (dx * dx + dy * dy + dz * dz) as f64;
-    let limit = f64::from(trail_type.segment_length);
+    // i128 keeps the squared distance exact for every i32 coordinate pair:
+    // the largest difference is 2^32 - 1, whose squared sum across three axes
+    // fits without overflow. The previous i64 sum could wrap for damaged save
+    // points or teleported coordinates (debug panic, release miscompare).
+    let dx = i128::from(location.x) - i128::from(previous.x);
+    let dy = i128::from(location.y) - i128::from(previous.y);
+    let dz = i128::from(location.z) - i128::from(previous.z);
+    let distance_squared = dx * dx + dy * dy + dz * dz;
+    let limit = i128::from(trail_type.segment_length);
     if distance_squared <= limit * limit {
         return None;
     }
