@@ -68,9 +68,7 @@ pub fn breadcrumb_async(buffer: &mut [u8]) -> usize {
 use crate::util::time::{SystemTime, UNIX_EPOCH};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-use std::path::Component;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -177,6 +175,8 @@ struct Runtime {
     gpu: Mutex<Option<GpuInfo>>,
     panic_files: Mutex<Vec<String>>,
     panic_seq: AtomicU64,
+    /// Whether a player-facing panic dialog was actually shown for this run.
+    panic_notified: AtomicBool,
     clean_marked: AtomicBool,
     /// Serializes `meta.json` / `session.json` writes and the clean-state read
     /// that decides what gets written to `session.json`.
@@ -359,8 +359,42 @@ enum PreviousSession {
     Corrupt(String),
 }
 
+/// A previous session's run id names exactly one plain directory below
+/// `logs/crashes`. A corrupted session file must not be able to name `.`, a
+/// drive-relative path (`C:` / `C:foo` on Windows), a path with separators, or
+/// a Windows device name.
 fn usable_run_id(run_id: &str) -> bool {
-    !run_id.is_empty() && !run_id.contains('/') && !run_id.contains('\\') && !run_id.contains("..")
+    if run_id.is_empty()
+        || run_id.ends_with('.')
+        || run_id.ends_with(' ')
+        || run_id.starts_with(' ')
+        || run_id.chars().any(|ch| {
+            ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+    {
+        return false;
+    }
+    let base = run_id
+        .split('.')
+        .next()
+        .unwrap_or(run_id)
+        .trim_end_matches(|ch: char| ch == ' ' || ch == '.')
+        .to_ascii_uppercase();
+    if matches!(
+        base.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || matches!(
+        base.strip_prefix("COM")
+            .or_else(|| base.strip_prefix("LPT")),
+        Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+    ) {
+        return false;
+    }
+    let mut components = Path::new(run_id).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(part)), None) if part.to_str() == Some(run_id)
+    )
 }
 
 fn ensure_previous_crash_artifacts(
@@ -617,7 +651,7 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         "none recorded yet"
     };
     report.push_str(&format!(
-        "run_id={}\nlog_name={}\nstarted_at={}\nversion={}\nbuild_hash={}\nos={}\narch={}\npid={}\nstatus={}\nevent={}\ndump_status={}\ndiagnostic={}\ntail_note=tail mirror is appended by the log writer and may miss the last buffered batch\nsystem_events={}\nsystem_evidence={}\nreplay={}\n",
+        "run_id={}\nlog_name={}\nstarted_at={}\nversion={}\nbuild_hash={}\nos={}\narch={}\npid={}\nstatus={}\nevent={}\ndump_status={}\ndiagnostic={}\ntail_note=tail mirror is appended by the log writer and may miss the last buffered batch\nsystem_events={}\nsystem_evidence={}\nreplay={}\npanic_notified={}\n",
         runtime.run_id,
         runtime.log_name,
         runtime.started_at,
@@ -633,6 +667,7 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         system_events,
         system_evidence_hint(),
         replay,
+        runtime.panic_notified.load(Ordering::Acquire),
     ));
     let integrity = crate::util::logging::log_integrity();
     report.push_str(&format!(
@@ -1025,6 +1060,7 @@ fn start_in_with(
         gpu: Mutex::new(None),
         panic_files: Mutex::new(Vec::new()),
         panic_seq: AtomicU64::new(0),
+        panic_notified: AtomicBool::new(false),
         clean_marked: AtomicBool::new(false),
         persist_lock: Mutex::new(()),
         report_lock: Mutex::new(()),
@@ -1157,6 +1193,36 @@ pub fn record_panic(
         &summary,
     );
     path
+}
+
+fn append_panic_notified(report_path: &Path) -> io::Result<()> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(report_path)?;
+    writeln!(file, "panic_notified=true")?;
+    file.flush()
+}
+
+/// Note that the panic reporter actually showed a player-facing fatal box.
+/// `report.txt` can then be recognized by the crash helper as already
+/// explained, instead of treating every `event=panic` (including a worker
+/// panic that showed nothing) as if the player had been notified.
+pub fn note_panic_notified() {
+    let Some(runtime) = RUNTIME.get() else {
+        return;
+    };
+    if runtime.panic_notified.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let _guard = runtime
+        .report_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let report_path = runtime.crash_dir.join("report.txt");
+    if let Err(error) = append_panic_notified(&report_path) {
+        log::warn!("Could not update crash report panic notification state: {error}");
+    }
 }
 
 /// Copy the retail-compatible `except.txt` text into the crash directory.
@@ -1599,6 +1665,66 @@ mod tests {
         .unwrap();
         assert_eq!(meta["diagnostic"], false);
         assert_eq!(current["run_id"], start.run_id.unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_previous_run_ids_cannot_escape_the_crash_directory() {
+        assert!(usable_run_id("ra2-20261226T000000Z-123"));
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "C:",
+            "C:foo",
+            "a:b",
+            "CON",
+            "nul.txt",
+            "COM1",
+            "lpt9.log",
+            "trailing.",
+            "trailing ",
+            " leading",
+            "bad|name",
+            "bad\0name",
+        ] {
+            assert!(!usable_run_id(bad), "{bad:?} must be refused");
+        }
+
+        let dir = temp_log_dir("unusable-run-id");
+        let log_path = dir.join("ra2.log");
+        let session = session_path_for(&dir, "ra2");
+        atomic_write(&session, br#"{"run_id":".","clean":false}"#).unwrap();
+        let (_runtime, start) = start_in(&dir, "ra2", "ra2", &log_path, SystemTime::now());
+        assert!(
+            start
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("unusable run_id"))
+        );
+        assert!(start.system_events.is_none());
+        assert!(!dir.join("crashes/meta.json").exists());
+        assert!(!dir.join("crashes/report.txt").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn crash_report_records_whether_a_panic_dialog_was_shown() {
+        let dir = temp_log_dir("panic-notified");
+        let log_path = dir.join("ra2.log");
+        let (runtime, _start) = start_in(&dir, "ra2", "ra2", &log_path, SystemTime::now());
+        let report = fs::read_to_string(runtime.crash_dir.join("report.txt")).unwrap();
+        assert!(report.lines().any(|line| line == "panic_notified=false"));
+        runtime.panic_notified.store(true, Ordering::Release);
+        append_panic_notified(&runtime.crash_dir.join("report.txt")).unwrap();
+        let appended = fs::read_to_string(runtime.crash_dir.join("report.txt")).unwrap();
+        assert!(appended.lines().any(|line| line == "panic_notified=true"));
+        refresh_report(&runtime, "panic", "skipped", "thread=MainThread");
+        let report = fs::read_to_string(runtime.crash_dir.join("report.txt")).unwrap();
+        assert!(report.lines().any(|line| line == "panic_notified=true"));
+        assert!(!report.lines().any(|line| line == "panic_notified=false"));
         fs::remove_dir_all(dir).unwrap();
     }
 

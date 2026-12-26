@@ -1391,6 +1391,17 @@ fn is_fatal_exit_code(code: u32) -> bool {
         )
 }
 
+/// A panic record alone does not mean the player saw a window: the panic hook
+/// writes `event=panic` for worker-thread panics too, while only a main-thread
+/// (or re-raised) panic shows the fatal box and records `panic_notified=true`.
+/// A worker panic followed by a fatal exit must still get this fallback report
+/// and its crash dialog.
+fn panic_notification_already_shown(report: &str) -> bool {
+    report
+        .lines()
+        .any(|line| line.trim_end_matches('\r').trim() == "panic_notified=true")
+}
+
 /// Best-effort fallback report when the helper sees its parent terminate with
 /// a fatal exit code and no in-process handler wrote a crash report. Returns
 /// the crash dialog payload when the player should be told.
@@ -1406,7 +1417,7 @@ fn record_helper_abrupt_exit(
     if existing.contains("event=native-crash")
         || existing.contains("event=native-fastfail")
         || existing.contains("event=native-abrupt-exit")
-        || existing.contains("event=panic")
+        || panic_notification_already_shown(&existing)
     {
         return None;
     }
@@ -1769,6 +1780,57 @@ mod tests {
         let signal = std::fs::read_to_string(dir.join("signal.txt")).unwrap();
         assert!(signal.contains("event=native-fastfail code=0xc0000409"));
         assert!(record_helper_abrupt_exit(&dir, 0xC000_0409, true).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn helper_reports_fatal_exit_after_an_unnotified_worker_panic() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-fastfail-worker-panic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("report.txt"),
+            "status=panic\nevent=panic dump_status=skipped: rust panic\npanic_notified=false\n",
+        )
+        .unwrap();
+
+        let info = record_helper_abrupt_exit(&dir, 0xC000_0409, true).expect("dialog info");
+        assert_eq!(info.exception_code, 0xC000_0409);
+        let report = std::fs::read_to_string(dir.join("report.txt")).unwrap();
+        assert!(report.contains("event=panic"));
+        assert!(report.contains("status=crash\nevent=native-fastfail code=0xc0000409"));
+        let signal = std::fs::read_to_string(dir.join("signal.txt")).unwrap();
+        assert!(signal.contains("event=native-fastfail code=0xc0000409"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn helper_does_not_duplicate_an_already_shown_panic_dialog() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-fastfail-notified-panic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("report.txt"),
+            "status=panic\nevent=panic dump_status=skipped: rust panic\npanic_notified=true\n",
+        )
+        .unwrap();
+
+        assert!(record_helper_abrupt_exit(&dir, 0xC000_0409, true).is_none());
+        let report = std::fs::read_to_string(dir.join("report.txt")).unwrap();
+        assert!(!report.contains("event=native-fastfail"));
+        assert!(!dir.join("signal.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

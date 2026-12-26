@@ -183,6 +183,12 @@ pub fn export_diagnostics(
             log_dir.display()
         ));
     }
+    if !is_non_symlink_dir(log_dir) {
+        return Err(format!(
+            "log directory must not be a symbolic link: {}",
+            log_dir.display()
+        ));
+    }
     let destination = std::path::absolute(archive_destination(log_dir, destination))
         .map_err(|error| format!("could not resolve output archive: {error}"))?;
     let parent = destination.parent().ok_or_else(|| {
@@ -203,13 +209,7 @@ pub fn export_diagnostics(
             )
         })?;
     let files = export_diagnostics_directory(log_dir, staging.path(), options)?;
-    let size_bytes = match write_zip_archive(staging.path(), &destination, &files) {
-        Ok(size_bytes) => size_bytes,
-        Err(error) => {
-            let _ = std::fs::remove_file(&destination);
-            return Err(error);
-        }
-    };
+    let size_bytes = write_zip_archive_atomic(staging.path(), &destination, &files)?;
     Ok(ExportReport {
         exported_to: destination,
         files,
@@ -256,6 +256,37 @@ fn export_diagnostics_directory(
     writer.write_text("README.txt", &readme)?;
 
     Ok(writer.files.keys().cloned().collect())
+}
+
+/// Write the ZIP beside the destination and only replace the destination
+/// after the archive finished successfully. A failed export must never remove
+/// or truncate a previous diagnostics archive the player already has.
+fn write_zip_archive_atomic(root: &Path, archive: &Path, files: &[String]) -> Result<u64, String> {
+    let parent = archive.parent().ok_or_else(|| {
+        format!(
+            "output archive has no parent directory: {}",
+            archive.display()
+        )
+    })?;
+    let temp_path = tempfile::Builder::new()
+        .prefix(".vera20k-diagnostics-archive-")
+        .suffix(".tmp")
+        .tempfile_in(parent)
+        .map_err(|error| {
+            format!(
+                "could not create temporary archive in {}: {error}",
+                parent.display()
+            )
+        })?
+        .into_temp_path();
+    let size_bytes = write_zip_archive(root, &temp_path, files)?;
+    temp_path.persist(archive).map_err(|error| {
+        format!(
+            "could not replace diagnostics archive {}: {error}",
+            archive.display()
+        )
+    })?;
+    Ok(size_bytes)
 }
 
 fn write_zip_archive(root: &Path, archive: &Path, files: &[String]) -> Result<u64, String> {
@@ -378,9 +409,15 @@ impl PackageWriter {
     }
 
     fn copy_file(&mut self, source: &Path, relative: &str) -> Result<(), String> {
-        let size = std::fs::metadata(source)
-            .map_err(|error| format!("could not read {}: {error}", source.display()))?
-            .len();
+        let metadata = std::fs::symlink_metadata(source)
+            .map_err(|error| format!("could not read {}: {error}", source.display()))?;
+        if !metadata.file_type().is_file() {
+            return Err(format!(
+                "refusing to export non-regular file {}",
+                source.display()
+            ));
+        }
+        let size = metadata.len();
         if !self.fits(relative, size) {
             // Do not load a large replay or minidump into memory only to skip it.
             self.note_omitted(relative, size);
@@ -407,8 +444,16 @@ fn is_text_path(path: &Path) -> bool {
     )
 }
 
+fn is_non_symlink_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+}
+
+fn is_non_symlink_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+}
+
 fn modified_time(path: &Path) -> SystemTime {
-    std::fs::metadata(path)
+    std::fs::symlink_metadata(path)
         .and_then(|meta| meta.modified())
         .unwrap_or(SystemTime::UNIX_EPOCH)
 }
@@ -420,7 +465,7 @@ fn recent_files(dir: &Path, predicate: impl Fn(&Path) -> bool, limit: usize) -> 
     let mut files: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.is_file() && predicate(path))
+        .filter(|path| is_non_symlink_file(path) && predicate(path))
         .collect();
     files.sort_by_key(|path| std::cmp::Reverse(modified_time(path)));
     files.truncate(limit);
@@ -463,7 +508,11 @@ fn recent_streams_with_prefix(
             {
                 return None;
             }
-            let modified = entry.metadata().ok()?.modified().ok()?;
+            let path = entry.path();
+            if !is_non_symlink_file(&path) {
+                return None;
+            }
+            let modified = std::fs::symlink_metadata(&path).ok()?.modified().ok()?;
             Some((stream.to_owned(), modified))
         })
         .collect();
@@ -493,7 +542,7 @@ fn collect_logs(
     for stream in &streams {
         for name in [format!("{stream}.log"), format!("{stream}-emergency.log")] {
             let source = log_dir.join(&name);
-            if source.is_file() {
+            if is_non_symlink_file(&source) {
                 writer.copy_file(&source, &format!("logs/{name}"))?;
             }
         }
@@ -594,7 +643,7 @@ fn collect_sessions(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), St
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
-            path.is_file()
+            is_non_symlink_file(path)
                 && path
                     .file_name()
                     .and_then(|name| name.to_str())
@@ -611,7 +660,11 @@ fn collect_sessions(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), St
 }
 
 fn current_main_run_id(log_dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(log_dir.join("session.json")).ok()?;
+    let session_path = log_dir.join("session.json");
+    if !is_non_symlink_file(&session_path) {
+        return None;
+    }
+    let text = std::fs::read_to_string(session_path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     value
         .get("run_id")
@@ -625,6 +678,9 @@ fn collect_crashes(
     options: ExportOptions,
 ) -> Result<(), String> {
     let crashes = log_dir.join("crashes");
+    if !is_non_symlink_dir(&crashes) {
+        return Ok(());
+    }
     let Ok(entries) = std::fs::read_dir(&crashes) else {
         return Ok(());
     };
@@ -632,7 +688,7 @@ fn collect_crashes(
     let mut auxiliary_runs: Vec<(PathBuf, String)> = Vec::new();
     for entry in entries.filter_map(Result::ok) {
         let path = entry.path();
-        if !path.is_dir() {
+        if !is_non_symlink_dir(&path) {
             continue;
         }
         let Some(name) = path
@@ -807,6 +863,9 @@ fn copy_replay_reference(
     reference: &Path,
     writer: &mut PackageWriter,
 ) -> Result<(), String> {
+    if !is_non_symlink_file(reference) {
+        return Ok(());
+    }
     let Ok(text) = std::fs::read_to_string(reference) else {
         return Ok(());
     };
@@ -881,7 +940,9 @@ fn find_vera_ini(log_dir: &Path) -> Option<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join("VERA.INI"));
     }
-    candidates.into_iter().find(|path| path.is_file())
+    candidates
+        .into_iter()
+        .find(|path| is_non_symlink_file(path))
 }
 
 fn settings_summary(log_dir: &Path) -> String {
@@ -2580,5 +2641,128 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             })
             .collect();
         assert!(leftovers.is_empty(), "staging directory was not removed");
+    }
+
+    #[test]
+    fn failed_archive_write_keeps_existing_diagnostics_zip() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().join("payload");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("keep.txt"), b"fresh").unwrap();
+        let archive = temp.path().join("diagnostics.zip");
+        std::fs::write(&archive, b"previous-archive").unwrap();
+
+        let error = write_zip_archive_atomic(&root, &archive, &["missing.txt".to_owned()])
+            .expect_err("missing payload must fail");
+        assert!(error.contains("missing.txt"), "{error}");
+        assert_eq!(
+            std::fs::read(&archive).unwrap(),
+            b"previous-archive",
+            "a failed export must leave the previous archive untouched"
+        );
+
+        let size = write_zip_archive_atomic(&root, &archive, &["keep.txt".to_owned()])
+            .expect("archive write");
+        assert_eq!(size, std::fs::metadata(&archive).unwrap().len());
+        assert_eq!(archive_bytes(&archive, "keep.txt"), b"fresh");
+        let leftovers: Vec<_> = std::fs::read_dir(temp.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .filter(|name| {
+                name.to_str()
+                    .is_some_and(|name| name.starts_with(".vera20k-diagnostics-archive-"))
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "temporary archive was not removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_refuses_symlinked_logs_sessions_ini_and_crash_runs() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(log_dir.join("crashes")).unwrap();
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let outside_log = outside.join("secret.log");
+        std::fs::write(&outside_log, "OUTSIDE-LOG-SECRET\n").unwrap();
+        symlink(&outside_log, log_dir.join("ra2.log")).unwrap();
+        symlink(&outside_log, log_dir.join("capture-20261226T000000Z-1.log")).unwrap();
+        symlink(&outside_log, log_dir.join("ra2-20261226T000000Z.log.gz")).unwrap();
+
+        let outside_session = outside.join("session.json");
+        std::fs::write(&outside_session, r#"{"run_id":"outside-session"}"#).unwrap();
+        symlink(&outside_session, log_dir.join("session.json")).unwrap();
+        symlink(
+            &outside_session,
+            log_dir.join("capture-20261226T000000Z-1-session.json"),
+        )
+        .unwrap();
+
+        let outside_ini = outside.join("VERA.INI");
+        std::fs::write(&outside_ini, "[Video]\nOutsideSecret=INI-OUTSIDE-SECRET\n").unwrap();
+        symlink(&outside_ini, temp.path().join("VERA.INI")).unwrap();
+
+        let outside_run = outside.join("run");
+        std::fs::create_dir_all(&outside_run).unwrap();
+        std::fs::write(
+            outside_run.join("report.txt"),
+            "status=crash\nevent=native-crash\nOUTSIDE-CRASH-SECRET\n",
+        )
+        .unwrap();
+        symlink(&outside_run, log_dir.join("crashes/outside-run")).unwrap();
+
+        let report = export_diagnostics(
+            &log_dir,
+            Some(&temp.path().join("out")),
+            ExportOptions {
+                include_replay: true,
+                include_dumps: true,
+            },
+        )
+        .expect("export");
+        for forbidden in [
+            "logs/ra2.log",
+            "logs/capture-20261226T000000Z-1.log",
+            "logs/session.json",
+            "logs/capture-20261226T000000Z-1-session.json",
+            "logs/ra2-20261226T000000Z.log.gz",
+            "logs/ra2-20261226T000000Z.log.unavailable.txt",
+        ] {
+            assert!(
+                !report.files.iter().any(|file| file == forbidden),
+                "{forbidden} must not be exported: {:?}",
+                report.files
+            );
+        }
+        assert!(
+            !report
+                .files
+                .iter()
+                .any(|file| file.starts_with("crashes/outside-run")),
+            "symlinked crash directory must not be exported: {:?}",
+            report.files
+        );
+        for file in &report.files {
+            let bytes = archive_bytes(&report.exported_to, file);
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(
+                !text.contains("OUTSIDE-LOG-SECRET")
+                    && !text.contains("INI-OUTSIDE-SECRET")
+                    && !text.contains("OUTSIDE-CRASH-SECRET")
+                    && !text.contains("outside-session"),
+                "symlink target leaked through {file}"
+            );
+        }
+
+        let linked_log_dir = temp.path().join("logs-link");
+        symlink(&log_dir, &linked_log_dir).unwrap();
+        let error = export_diagnostics(&linked_log_dir, None, ExportOptions::default())
+            .expect_err("symlinked log directory must be refused");
+        assert!(error.contains("symbolic link"), "{error}");
     }
 }

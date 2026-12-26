@@ -41,7 +41,10 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   and crash reports (`report.txt`, `meta.json`, `ra2-tail.log`, `minidump.dmp`
   where available, `minidump-fallback.dmp` when a helper-timeout crash used the
   in-process fallback, plus `hang-<n>.txt` and a Windows `hang-<n>.dmp` after a
-  hang). A session that did not exit cleanly is reported on the next start.
+  hang). A session that did not exit cleanly is reported on the next start. Its
+  `run_id` must be a single plain directory name below `logs/crashes/`; path
+  separators, drive prefixes, `.` and Windows device names are refused with a
+  warning instead of creating or writing a crash directory.
   Only directories with real crash evidence count toward crash retention and
   diagnostics export: a non-empty `signal.txt`, a non-zero `.dmp`, a `hang-*`
   or `panic-*` file, or a `report.txt` containing `status=crash`, `status=panic`
@@ -87,7 +90,13 @@ status such as `0xC0000409` / `0xC0000602`, appends `event=native-fastfail`
 (other fatal exit codes use `event=native-abrupt-exit`) and
 `dump_status=unavailable` to `signal.txt` and `report.txt`, and an interactive
 launch still shows the crash window. Process memory is already gone at that
-point, so no minidump can be written for this kind of fast-fail.
+point, so no minidump can be written for this kind of fast-fail. The
+`panic_notified=` line in `report.txt` records whether a panic dialog was
+actually shown: a main-thread panic (or a worker panic re-raised on the main
+thread) sets it after its box, so the helper skips duplicating the report and
+window; a worker panic that only wrote `event=panic` without a box still gets
+`event=native-fastfail` / `event=native-abrupt-exit` and the native crash
+window if the process later exits with a fatal status.
 
 Pre-crash breadcrumbs live in a fixed 32-slot in-memory ring. They record
 low-frequency `startup/*`, `lifecycle/*`, `screen/*`, `loading/*`, `save/*` and
@@ -268,7 +277,11 @@ line:
 archive file size. A human-readable summary goes to stderr; `--quiet` suppresses
 only that summary. Errors exit non-zero, print to stderr and leave stdout empty.
 Export collects files in a temporary directory beside the destination, writes
-the ZIP, and removes the temporary directory.
+the ZIP to another temporary file in the same directory, and only then replaces
+the destination; a failure removes the temporary file without deleting or
+truncating an existing archive. Export refuses symlinked log directories, log
+and session files, crash-directory entries, `replay.txt` references and
+`VERA.INI`.
 
 The package collects the current run's live log (`ra2.log`, an active
 `map-picture-<UTC>-<pid>.log` or `capture-<UTC>-<pid>.log`), other fixed log

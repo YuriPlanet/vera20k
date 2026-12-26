@@ -59,8 +59,10 @@ pub fn report_panic(info: &std::panic::PanicHookInfo<'_>) {
         // box waits. A worker's panic may not end it, so it stops nothing.
         crate::net::udp::stop_io_after_crash();
     }
-    if let Some(what) = note_panic(on_main, info.to_string(), &WORKER_PANIC) {
-        show_crash(what);
+    if let Some(what) = note_panic(on_main, info.to_string(), &WORKER_PANIC)
+        && show_crash(what)
+    {
+        crate::util::crash::note_panic_notified();
     }
 }
 
@@ -71,7 +73,9 @@ pub fn report_panic(info: &std::panic::PanicHookInfo<'_>) {
 /// main thread already showed its box, and [`show_fatal`] shows only one.
 pub fn report_reraised_panic(payload: &(dyn Any + Send)) {
     crate::net::udp::stop_io_after_crash();
-    show_crash(reraised_panic_text(payload, &WORKER_PANIC));
+    if show_crash(reraised_panic_text(payload, &WORKER_PANIC)) {
+        crate::util::crash::note_panic_notified();
+    }
 }
 
 /// A panic the hook saw: the text for a box now, on the main thread, or
@@ -101,7 +105,7 @@ fn reraised_panic_text(payload: &(dyn Any + Send), worker: &Mutex<Option<String>
         .unwrap_or_else(|| message.to_owned())
 }
 
-fn show_crash(what: String) {
+fn show_crash(what: String) -> bool {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let (lost_device, retry) = {
         let lost = crate::render::gpu::lost_device();
@@ -115,7 +119,7 @@ fn show_crash(what: String) {
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     let (lost_device, retry) = (None, None);
     let (title, text) = crash_message(what, lost_device, retry);
-    show_fatal(&title, &text);
+    show_fatal(&title, &text)
 }
 
 /// The box for a panic. After the graphics device was lost (`lost_device`
@@ -565,9 +569,9 @@ fn log_note() -> String {
     }
 }
 
-fn show_fatal(title: &str, message: &str) {
+fn show_fatal(title: &str, message: &str) -> bool {
     if !FATAL_MESSAGES.load(Ordering::Acquire) || FATAL_MESSAGE_SHOWN.swap(true, Ordering::AcqRel) {
-        return;
+        return false;
     }
     crate::util::observability::with_user_modal(|| {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -589,6 +593,7 @@ fn show_fatal(title: &str, message: &str) {
             }
         }
     });
+    true
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]

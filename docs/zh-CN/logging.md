@@ -32,7 +32,9 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   （`report.txt`、`meta.json`、`ra2-tail.log`，可用时还有 `minidump.dmp`；
   辅助进程超时的崩溃回退另写 `minidump-fallback.dmp`；
   卡死时另有 `hang-<n>.txt` 与 Windows 转储 `hang-<n>.dmp`）。
-  上次未正常退出的会话会在下次启动时报告。只有包含真实崩溃证据的目录才占用崩溃
+  上次未正常退出的会话会在下次启动时报告。上次会话的 `run_id` 必须是
+  `logs/crashes/` 下的单个普通目录名；带路径分隔符、盘符前缀、`.` 或 Windows
+  设备名的值会被拒绝并记录警告，不会用来创建或写入崩溃目录。只有包含真实崩溃证据的目录才占用崩溃
   保留名额并进入诊断导出：非空 `signal.txt`、非零 `.dmp`、`hang-*` 或
   `panic-*` 文件，或 `report.txt` 含 `status=crash`、`status=panic`、
   `status=unclean` 或崩溃事件（`native-crash`、`native-signal`、
@@ -66,7 +68,11 @@ fast-fail，绕过用户态异常处理器，此时辅助进程在父进程以 `
 `0xC0000602` 等致命状态退出后，向 `signal.txt` 和 `report.txt` 追加
 `event=native-fastfail`（其他致命退出码记为 `native-abrupt-exit`）和
 `dump_status=unavailable`；交互式启动仍会显示崩溃窗口，但进程内存已随退出释放，
-无法为这类 fast-fail 生成 minidump。
+无法为这类 fast-fail 生成 minidump。`report.txt` 的 `panic_notified=` 行记录
+panic 弹窗是否已经实际显示：主线程 panic（或主线程重新抛出的工作线程 panic）
+弹窗后会记下该状态，辅助进程据此避免重复报告和重复弹窗；仅记录、未弹窗的工作
+线程 panic 之后若进程以致命状态退出，辅助进程仍会追加 `event=native-fastfail` /
+`event=native-abrupt-exit` 并显示原生崩溃窗口。
 
 崩溃前面包屑保存在内存中的固定 32 槽环形缓冲里，记录 `startup/*`、
 `lifecycle/*`、`screen/*`、`loading/*`、`save/*`、`load/*` 等低频节点（标签为
@@ -208,8 +214,10 @@ vera20k --export-diagnostics [压缩包] [--quiet] [--include-replay] [--no-dump
 
 `exported_to` 是压缩包的绝对路径，`size_bytes` 是压缩包本身的字节数。人类可读摘要写到
 stderr；`--quiet` 只抑制该摘要。失败时返回非零退出码、错误写到 stderr，stdout
-不输出任何半截 JSON。导出时先在目标目录旁的临时目录收集内容，写成 ZIP 后自动清理
-临时目录。
+不输出任何半截 JSON。导出时先在目标目录旁的临时目录收集内容，再写入同目录的临时
+ZIP 文件，完成后才替换目标文件；失败时只清理临时文件，不会删除或截断已有诊断包。
+导出拒绝符号链接形式的日志目录、日志/会话文件、崩溃目录入口、`replay.txt` 引用
+和 `VERA.INI`。
 
 诊断包收集当前运行的实时日志（`ra2.log`，或正在使用的
 `map-picture-<UTC>-<pid>.log`／`capture-<UTC>-<pid>.log`）、其他存在的固定日志流
