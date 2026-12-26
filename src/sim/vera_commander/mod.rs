@@ -1507,13 +1507,20 @@ fn think_with_cache(
                 })
         })
     };
+    // Finish reading the trip before other orders update the army.
+    let arriving = (per_field && tuning.next_gen && tuning.expand_bases && has_yard
+        && (REFINERIES_FIRST..FIELD_REFINERIES_MOST).contains(&refineries)
+        && wanted_refinery.is_some())
+        .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
+        .flatten();
     let field_target = || {
         if refineries < REFINERIES_FIRST {
             REFINERIES_FIRST
         } else if refineries >= FIELD_REFINERIES_MOST {
             refineries
         } else {
-            refineries + u32::from(best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE))
+            let open = best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE);
+            refineries + u32::from(open || arriving.is_some())
         }
     };
     let ore_open = || best_ore_value().is_some();
@@ -1767,6 +1774,26 @@ fn think_with_cache(
             refinery().or(mcv_prerequisite).or_else(tech)
         }
     });
+    if arriving.is_some() || state.outpost_refinery.is_some() {
+        let active = sim.production().factories().holders_insertion_ordered()
+            .filter(|(_, f)| f.owner() == owner)
+            .filter_map(|(_, f)| f.object())
+            .find(|o| sim.interner().object_type(o.type_id, rules)
+                .is_some_and(|t| t.refinery && !t.naval && t.undeploys_into.is_none()))
+            .and_then(|o| o.entity_id);
+        let requesting = wanted_refinery.is_some() && state.wanted_building == wanted_refinery;
+        state.outpost_refinery = match (state.outpost_refinery, active) {
+            (Some(mut trip), Some(id)) if trip.product.is_none_or(|p| p == id) => {
+                trip.product = Some(id);
+                Some(trip)
+            }
+            (_, None) if requesting && !best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE) =>
+                arriving.map(|goal| crate::sim::commander_state::OutpostRefinery {
+                    goal, product: None, since: frame,
+                }),
+            _ => None,
+        };
+    }
     if log_on {
         if let Some(index) = mcv_prerequisite
             && state.wanted_building == Some(index)

@@ -651,6 +651,54 @@ pub(crate) fn expansion_ore_site(
     best.map(|(_, y, x)| (x, y))
 }
 
+/// Reserve a refinery for the destination of this trip.
+pub(crate) fn arriving(
+    sim: &Simulation, rules: &RuleSet, view: &View, memory: &Memory,
+    profiles: &Profiles, state: &ArmyState,
+) -> Option<(u16,u16)> {
+    view.own.iter().find_map(|unit| {
+        if !matches!(unit.kind, Kind::Mcv | Kind::Transport) || unit.in_team {
+            return None;
+        }
+        let Some(order) = state.orders.get(&unit.id) else { return None };
+        if order.kind != super::MOVE || view.frame.saturating_sub(order.frame) > 600 {
+            return None;
+        }
+        let goal = super::decode_cell_key(order.target);
+        if !final_leg(unit.cell, goal, view.base_center) { return None; }
+        let mcv = if unit.kind == Kind::Mcv {
+            Some(unit.id)
+        } else {
+            let loaded = sim.entities().get(unit.id)
+                .and_then(|e| e.passenger_role().cargo())
+                .is_some_and(|cargo| cargo.passengers().iter().any(|&id| {
+                    sim.entities().get(id).and_then(|e| profiles.get(e.type_ref()))
+                        .is_some_and(|p| p.kind == Kind::Mcv)
+                }));
+            if !loaded {return None;}
+            None
+        };
+        let Some(yard) = house_yard_type(sim, rules, view) else {return None};
+        let reach = mcv.and_then(|_| reach_of(sim, profiles, unit));
+        let enemy = enemy_home_hint(sim, rules, view, memory);
+        expansion_ore_site(sim, view, memory, rules, state, reach, mcv, yard, enemy)
+            .filter(|&site| distance_sq(goal, site) <= 4)
+    })
+}
+
+fn final_leg(cell: (u16,u16), goal: (u16,u16), home: (u16,u16)) -> bool {
+    distance_sq(cell,goal) <= 12*12 && distance_sq(home,goal) >= REMOTE_ORE_MIN_DIST.pow(2)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn advance_refinery_waits_for_the_final_leg_away_from_home() {
+    let home = (10,10);
+    assert!(!final_leg((12,10),(15,10),home));
+    assert!(!final_leg((20,10),(50,10),home));
+    assert!(final_leg((39,10),(50,10),home));
+}
+
 /// Best estimate of the enemy base location from remembered buildings or start places.
 pub(crate) fn enemy_home_hint(
     sim: &Simulation,

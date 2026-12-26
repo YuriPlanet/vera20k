@@ -978,7 +978,7 @@ impl Simulation {
                 selection,
             }) if owner == id
                 && product == p
-                && site.is_none_or(safe_cell)
+                && (site == Some(HOLD_SITE) || site.is_none_or(safe_cell))
                 && selection.choices.is_none() =>
             {
                 if let Err(error) =
@@ -998,6 +998,10 @@ impl Simulation {
     }
 }
 
+/// A commander deferred placement. This is consumed before any map lookup
+/// and is never a valid cell for a base plan or an ordinary unit order.
+pub(crate) const HOLD_SITE: (i16, i16) = (i16::MIN, i16::MIN);
+
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
@@ -1011,6 +1015,19 @@ mod tests {
             .register(HouseState::new(owner, 0, Some(owner), false, 1000, 10));
         let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
         (sim, rules, owner)
+    }
+
+    #[test]
+    fn deferred_placement_replays_without_admitting_negative_map_cells() {
+        let (mut live, rules, owner) = scene();
+        let mut viewer = live.clone();
+        live.begin_action_capture().unwrap();
+        viewer.play_computer_inputs().unwrap();
+        assert!(!safe_cell(HOLD_SITE));
+        live.computer_site(&rules, owner, 77, |_| Some(HOLD_SITE));
+        viewer.queue_computer_inputs(&live.take_frame_actions().computers).unwrap();
+        assert_eq!(viewer.computer_site(&rules, owner, 77, |_| panic!()), Some(HOLD_SITE));
+        viewer.check_computer_inputs().unwrap();
     }
 
     #[test]

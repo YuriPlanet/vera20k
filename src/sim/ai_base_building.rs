@@ -2153,6 +2153,9 @@ fn exit_building_placement(
     let commander = house.plays_commander();
     let player_rules = house.commander_uses_player_rules(policy);
     // A replay of recorded actions takes the site its commander chose.
+    // Reserve an impossible site in the recorded decision for a placement
+    // retry. Playback does not run the live commander.
+    use crate::sim::computer_inputs::HOLD_SITE as HOLD;
     let Some(site) = sim.computer_site(rules, owner, product, |sim| {
         // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall built by a
         // `TechWalls=` house locks strictly to its planned ring cell beside a live
@@ -2181,6 +2184,10 @@ fn exit_building_placement(
         let vera_site = if locked_wall_site.is_some() {
             None
         } else {
+            let house = &sim.houses[&owner];
+            let brain = house.vera_commander();
+            let reservation = brain.and_then(|s| s.outpost_refinery)
+                .filter(|r| ty.refinery && r.product.is_none_or(|p| p == product));
             let ore_site = refinery_ore_site(
                 sim.playfield_bounds(),
                 sim.object_placement_scope_depth(),
@@ -2196,7 +2203,17 @@ fn exit_building_placement(
                 owner,
                 ty,
                 crate::sim::ai_ore_sites::SITE_MIN_VALUE,
+                reservation.map(|r| r.goal),
             );
+            if let Some(trip) = reservation && ore_site.is_none() {
+                let blocked = !house.ai_production().queued_buildings().is_empty()
+                    || brain.and_then(|s| s.wanted_building)
+                        .and_then(|i| rules.building_type_at(i)).is_some_and(|t| !t.refinery);
+                if blocked || sim.session.battle_frame().saturating_sub(trip.since) >= 1200 {
+                    return None;
+                }
+                return Some(HOLD);
+            }
             // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
             // AI's commander plays puts a tech building where it is safest from what
             // it knows (`sim::ai_tech_sites`).
@@ -2341,6 +2358,9 @@ fn exit_building_placement(
     }) else {
         return BuildingExit::Failed;
     };
+    if site == HOLD {
+        return BuildingExit::TryLater;
+    }
     // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a tech wall that
     // would stand, or fill, at the door or dock of a building that came
     // beside its ring first is dropped.
@@ -2789,10 +2809,12 @@ pub(crate) fn refinery_ore_site(
     owner: InternedId,
     ty: &ObjectType,
     min_value: i64,
+    goal: Option<(u16, u16)>,
 ) -> Option<(i16, i16)> {
     refinery_ore_site_and_value(
         bounds,
         placement_depth,
+        goal,
         substrate,
         interner,
         terrain_objects,
@@ -2816,6 +2838,7 @@ pub(crate) fn refinery_ore_site(
 pub(crate) fn refinery_ore_site_and_value(
     bounds: Option<PlayfieldBounds>,
     placement_depth: u32,
+    goal: Option<(u16, u16)>,
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -2860,11 +2883,16 @@ pub(crate) fn refinery_ore_site_and_value(
         },
         owner,
     )?;
-    let candidates = sites.candidates(
+    let mut candidates = sites.candidates(
         terrain,
         crate::sim::ai_base_site::foundation_size(ty),
         min_value,
     );
+    if let Some((x, y)) = goal {
+        candidates.retain(|c| {
+            (c.site.0 - i32::from(x)).pow(2) + (c.site.1 - i32::from(y)).pow(2) <= 12 * 12
+        });
+    }
     if candidates.is_empty() {
         return None;
     }
