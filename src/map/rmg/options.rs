@@ -403,7 +403,12 @@ impl RmgOptions {
             byte(options.animal_amount),
             byte(options.wild_amount),
         ];
-        if population_sliders != [0; 3] {
+        // Only the old twelve extras can precede a three-slider tail.
+        // Write all six sliders for longer choices to disambiguate them.
+        let extended = super::extras::Extra::ALL[LEGACY_EXTRA_COUNT..]
+            .iter()
+            .any(|&extra| options.extras.get(extra) != 0);
+        if population_sliders != [0; 3] || (extended && building_sliders != [0; 3]) {
             flags |= SHARE_BUILDING_SLIDERS | SHARE_POPULATION_SLIDERS;
         } else if building_sliders != [0; 3] {
             flags |= SHARE_BUILDING_SLIDERS;
@@ -583,6 +588,7 @@ const SHARE_VERSION_BYTES: usize = 3;
 /// The option bytes every share code holds between its version and Extras.
 const SHARE_OPTION_BYTES: usize = 18;
 
+const LEGACY_EXTRA_COUNT: usize = 12;
 const SHARE_BUILDING_SLIDERS: u8 = 1 << 3;
 const SHARE_POPULATION_SLIDERS: u8 = 1 << 4;
 
@@ -595,7 +601,7 @@ fn share_extras_and_sliders(flags: u8, tail: &[u8]) -> Option<(&[u8], &[u8])> {
         0 => 0,
         SHARE_BUILDING_SLIDERS => {
             let (extras, sliders) = tail.split_last_chunk::<3>()?;
-            let could_be_three = extras.len() <= super::extras::Extra::ALL.len()
+            let could_be_three = extras.len() <= LEGACY_EXTRA_COUNT
                 && extras.last() != Some(&0)
                 && super::extras::Extra::ALL
                     .iter()
@@ -665,6 +671,40 @@ mod tests {
         assert!(read(sent.share_code(true), true));
         assert!(!read(sent.share_code(false), true));
         assert!(!read(sent.share_code(true), false));
+    }
+
+    #[test]
+    fn a_legacy_population_slider_does_not_enable_planned_towns() {
+        let tail = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 50, 0, 0];
+        let (extras, sliders) = share_extras_and_sliders(SHARE_BUILDING_SLIDERS, &tail).unwrap();
+        assert_eq!(extras, &tail[..10]);
+        assert_eq!(sliders, &[0, 0, 1, 50, 0, 0]);
+    }
+
+    #[test]
+    fn planned_towns_round_trip_without_changing_classic_seed_codes() {
+        use crate::map::rmg::extras::Extra;
+        let mut options = RmgOptions {
+            seed: 37,
+            tech_building_amount: 50,
+            ..RmgOptions::default()
+        };
+        options.extras.set(Extra::TownVariant, 3);
+        let classic = options.share_code(false);
+        assert!(!String::from_utf8_lossy(&options.to_sed_bytes(false)).contains("VeraTownStyle"));
+        options.extras.set(Extra::TownStyle, 1);
+        let (planned, _) = RmgOptions::default().from_share_code(&options.share_code(false), false).unwrap();
+        assert_eq!(planned.extras, options.extras);
+        assert_eq!(planned.tech_building_amount, 50);
+        assert_eq!(planned.civilian_amount, 0);
+        let mut loaded = RmgOptions::default();
+        loaded.apply_sed(&IniFile::from_bytes(&options.to_sed_bytes(false)).unwrap(), false);
+        assert_eq!(loaded.extras, options.extras);
+        let (old, _) = loaded.from_share_code(&classic, false).unwrap();
+        assert_eq!(old.extras.get(Extra::TownStyle), 0);
+        assert_eq!(old.extras.get(Extra::TownVariant), 3);
+        options.extras.set(Extra::TownStyle, 0);
+        assert_eq!(options.share_code(false), classic);
     }
 
     /// An Extra is saved under its own key only when on.

@@ -17,6 +17,15 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// A storage building has capacity but no production or field pump.
+    pub fn is_fuel_reserve(&self) -> bool {
+        self.category == ObjectCategory::Building
+            && self.fuel_cargo > 0
+            && self.fuel_production == 0
+            && self.fuel_radius == 0
+            && !self.fuel_well
+    }
+
     /// Phobos per-type targeting cadence for `kind` and the owner's side, or
     /// `None` when the type leaves the key unset and inherits `[General]`.
     #[inline]

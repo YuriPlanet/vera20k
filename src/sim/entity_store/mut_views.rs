@@ -38,6 +38,32 @@ impl EntityStore {
         Some(self.cols.hot.status_mut(slot))
     }
 
+    /// Logical-death transition: clear `object_alive` and mark the retained row
+    /// dying until the pending-delete drain physically removes it. The entity
+    /// stays resolvable by stable id for destructor callbacks, but system
+    /// passes must use the alive/presence gates rather than treating it as a
+    /// live update subject.
+    #[inline]
+    pub fn begin_uninit(&mut self, stable_id: u64) -> bool {
+        let Some(status) = self.status_mut(stable_id) else {
+            return false;
+        };
+        status.lifecycle_mut().clear_alive();
+        status.death_mut().begin();
+        true
+    }
+
+    /// Clear only the shared `object_alive` byte (Infantry destructor tail and
+    /// other class-owned UnInit bodies that do not begin the terminal mark).
+    #[inline]
+    pub(crate) fn clear_object_alive(&mut self, stable_id: u64) -> bool {
+        let Some(status) = self.status_mut(stable_id) else {
+            return false;
+        };
+        status.lifecycle_mut().clear_alive();
+        true
+    }
+
     /// Mutate `stable_id`'s dense [`Health`] column directly without loading
     /// the cold `GameEntity` record.
     #[inline]
@@ -429,5 +455,35 @@ impl EntityStore {
             "with_non_expiry_mut_at_slot mutated pointer-expiry names on entity {stable_id}"
         );
         Some(out)
+    }
+}
+
+impl EntityStore {
+    /// The class destructors' tail after a Foot's expiry announcement, which
+    /// the caller makes first: an infantry object (`infantry`) stops being
+    /// Alive (`Infantry517E75` announces expiry while still Alive;
+    /// `517F83` clears it only afterward, before delegated Foot517F89).
+    /// HP/kill state survive.
+    pub fn finish_foot_destructor_expiry(&mut self, stable_id: u64, infantry: bool) {
+        if infantry {
+            self.clear_object_alive(stable_id);
+        }
+    }
+
+    /// Whether the Infantry (`Infantry517E33..517E6C`) or Aircraft
+    /// (`Aircraft414110..414112`) destructor Limbos `stable_id` at this point:
+    /// an infantry (`infantry`) or aircraft object, under GameState's low byte.
+    /// The caller handles limbo while the unit is still present.
+    #[must_use = "true owes techno_limbo_with_context"]
+    pub fn infantry_aircraft_destructor_limbo_due(
+        &self,
+        stable_id: u64,
+        game_state: i32,
+        infantry: bool,
+    ) -> bool {
+        let aircraft = self.get(stable_id).is_some_and(|entity| {
+            entity.category() == crate::map::entities::EntityCategory::Aircraft
+        });
+        (infantry || aircraft) && (game_state as u8) != 0
     }
 }

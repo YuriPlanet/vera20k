@@ -1989,8 +1989,8 @@ pub fn lane_contains_window_px(
     px >= lx && px < lx + lw && py >= ly && py < ly + lh
 }
 
-/// Android: the open chat edit's text and caret, for seeding the input method.
-#[cfg(target_os = "android")]
+/// Android/Horizon: the open chat edit's text and caret, for seeding the input method.
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 pub fn ime_edit_state(messages: &MatchMessagesState) -> Option<(String, usize)> {
     messages.list.edit_ime_state()
 }

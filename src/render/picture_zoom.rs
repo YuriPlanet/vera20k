@@ -223,6 +223,7 @@ impl PictureHdPage {
             source_indices: self.indices.clone(),
             width: self.size[0],
             height: self.size[1],
+            own_cover: false,
         }
     }
 }

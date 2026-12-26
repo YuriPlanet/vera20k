@@ -224,6 +224,7 @@ impl MatchAtlases {
             self.sprite_atlas.as_mut(),
             self.tile_atlas.as_mut(),
             self.overlay_atlas.as_mut(),
+            self.bridge_atlas.as_mut(),
             zoom,
             hd_art_on,
         );

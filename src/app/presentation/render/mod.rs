@@ -948,14 +948,14 @@ pub fn render_game<S>(
     let viewer = local_owner
         .as_deref()
         .and_then(|name| sim?.interner().get(name));
-    let translucent_fog =
-        sim.is_some_and(|sim| state.config.translucent_fog_enabled(sim.session()));
+    let conceal_objects =
+        sim.is_some_and(|sim| state.config.fog_conceals_objects(sim.session()));
     // Use the same authoritative cell visibility as object admission. The
     // shaded screen A plane can include edge blends and height projection;
     // its brightness is not a separate visibility decision.
     let effect_hidden = |x: i32, y: i32| {
         let (rx, ry) = crate::app::presentation::instances::lepton_cell(x, y);
-        translucent_fog
+        conceal_objects
             && !sandbox
             && sim.is_some_and(|sim| {
                 crate::app::presentation::instances::translucent_fog_conceals_cell(
@@ -997,7 +997,7 @@ pub fn render_game<S>(
         line_trails.composite(
             |id| Some(sim?.projectiles().get(id)?.position()),
             |owner, coord| {
-                if !translucent_fog || sandbox {
+                if !conceal_objects || sandbox {
                     return true;
                 }
                 let Some(sim) = sim else {

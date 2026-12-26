@@ -1016,7 +1016,7 @@ impl Simulation {
                 // `+0x528`, `+0x686`) reset the legacy waypoint path, whose
                 // index YR never sets (`aircraft::move_mission`); VERA keeps no
                 // state for it.
-                if let Some(entity) = self.substrate.entities.get_mut(*entity_id)
+                if let Some(entity) = self.substrate.entities.get_mut_if_object_alive(*entity_id)
                     && entity.category() != crate::map::entities::EntityCategory::Structure
                 {
                     entity.navigation.clear_nav_list();
@@ -1335,7 +1335,7 @@ impl Simulation {
                 ) {
                     return Err(CommandRefusal::Other);
                 }
-                let Some(actor) = self.substrate.entities.get(*entity_id) else {
+                let Some(actor) = self.substrate.entities.get_if_object_alive(*entity_id) else {
                     return Err(CommandRefusal::Other);
                 };
                 if actor.category() != EntityCategory::Infantry
@@ -2191,12 +2191,16 @@ impl Simulation {
                 ) {
                     return Err(CommandRefusal::Other);
                 }
-                let has_passengers = self.substrate.entities.get(*transport_id).is_some_and(|t| {
-                    !t.passenger_role().occupants().is_empty()
-                        || t.passenger_role()
-                            .cargo()
-                            .is_some_and(|cargo| !cargo.is_empty())
-                });
+                let has_passengers = self
+                    .substrate
+                    .entities
+                    .get_if_object_alive(*transport_id)
+                    .is_some_and(|t| {
+                        !t.passenger_role().occupants().is_empty()
+                            || t.passenger_role()
+                                .cargo()
+                                .is_some_and(|cargo| !cargo.is_empty())
+                    });
                 // A gap generator's self click sends the same Unload
                 // (`0x004434FF..0x00443514`) with no cargo; its mission
                 // toggles the super-charge.
@@ -2336,7 +2340,7 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 // Validate attacker has C4=yes or rank-granted C4 ability.
-                let c4_ok = self.substrate.entities.get(*attacker_id).and_then(|e| {
+                let c4_ok = self.substrate.entities.get_if_object_alive(*attacker_id).and_then(|e| {
                     let obj = self.object_type(e.type_ref(), rules)?;
                     crate::sim::combat::veterancy::holds_c4(e.veterancy.rank_kind(), obj)
                         .then_some(())
@@ -2546,7 +2550,7 @@ impl Simulation {
                             ..
                         }
                 )
-                && let Some(unit) = self.substrate.entities.get(actor)
+                && let Some(unit) = self.substrate.entities.get_if_object_alive(actor)
             {
                 batch.prepare_move(
                     &self.substrate.entities,
@@ -2719,8 +2723,9 @@ fn prepare_detonate_event(
     planning: &mut PlanningState,
     carrier: u64,
 ) -> bool {
-    // Every entity in the store is a Techno.
-    if entities.get(carrier).is_none() {
+    // Every entity in the store is a Techno; a half-dead pending-delete
+    // carrier already lost its native pointer at UnInit.
+    if !entities.is_object_alive(carrier) {
         return false;
     }
     let armed = bombs.has_bomb(carrier);
@@ -2987,14 +2992,18 @@ impl Simulation {
         let Some(player) = session.current_house() else {
             return;
         };
-        if substrate.entities.get(actor_id).is_some_and(|actor| {
-            combat::combat_weapon::is_ally_by_object(
-                Some(house_alliances),
-                interner,
-                player,
-                actor.owner(),
-            )
-        }) {
+        if substrate
+            .entities
+            .get_if_object_alive(actor_id)
+            .is_some_and(|actor| {
+                combat::combat_weapon::is_ally_by_object(
+                    Some(house_alliances),
+                    interner,
+                    player,
+                    actor.owner(),
+                )
+            })
+        {
             Self::flash_object(
                 interner,
                 session,
@@ -3201,7 +3210,7 @@ impl Simulation {
             // The order's actor was admitted above; the setters do not remove
             // it from the store, but a peer's record must not stop the game
             // if one ever did.
-            if let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+            if let Some(actor) = self.substrate.entities.get_mut_if_object_alive(entity_id) {
                 actor.set_archive_target(archive);
             }
             return MegaMissionExecution::Executed;
@@ -3243,12 +3252,12 @@ impl Simulation {
             ) {
                 log::warn!("KeepTargetOnMove destination {entity_id}: {cause}");
             }
-            if let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+            if let Some(actor) = self.substrate.entities.get_mut_if_object_alive(entity_id) {
                 actor.keep_target_on_move = true;
             }
             return MegaMissionExecution::Executed;
         }
-        if unit && let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+        if unit && let Some(actor) = self.substrate.entities.get_mut_if_object_alive(entity_id) {
             actor.keep_target_on_move = false;
         }
         // `0x004C745B`, then the target setter.
@@ -3314,7 +3323,7 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 auxiliary,
             );
-            if let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+            if let Some(actor) = self.substrate.entities.get_mut_if_object_alive(entity_id) {
                 actor.navigation.set_nav_com_aux(auxiliary.map(Into::into));
             }
         }

@@ -835,7 +835,7 @@ fn tactical_left_up(
             sx,
             sy,
         );
-        if crate::app::input::beacon::beacon_at_cell(
+        if let Some(beacon) = crate::app::input::beacon::beacon_at_cell(
             match_state.match_presentation.beacons(),
             &match_state.sim_runtime,
             cell,
@@ -849,7 +849,7 @@ fn tactical_left_up(
                 shell_rules,
                 settings,
             );
-            crate::app::input::beacon::select_at_cell(&mut ctx, sounds, cell);
+            crate::app::input::beacon::select_beacon(&mut ctx, sounds, beacon);
             return;
         }
     }

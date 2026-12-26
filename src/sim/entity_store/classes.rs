@@ -171,6 +171,8 @@ impl EntityStore {
         Some(self.cols.slots.ids()[row])
     }
 
+    /// House-wide transfers visit every registered row, including ones
+    /// awaiting physical removal at the end of this frame.
     pub fn techno_registry_at(&self, index: usize) -> Option<u64> {
         self.registry_at(Class::All, index)
     }

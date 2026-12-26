@@ -1119,7 +1119,7 @@ pub fn bomb_defuse_for_test(
     bombs: &mut crate::sim::bomb::BombList,
     carrier: u64,
 ) {
-    crate::sim::world::Simulation::bomb_defuse(&mut *bombs, &mut *sounds, carrier);
+    bombs.defuse(sounds, carrier);
 }
 
 impl Simulation {

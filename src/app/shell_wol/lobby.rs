@@ -76,9 +76,9 @@ pub(super) use events::{
 };
 pub(super) use help::locale_name;
 pub use help::{badge_help, player_badge, status_help};
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 pub use input::ime_edit_rect;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 pub use input::ime_gui;
 pub use input::{create_layout, key_press, popup_scale, sync};
 pub(super) use input::{cursor_moved, mouse};

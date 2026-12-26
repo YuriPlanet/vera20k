@@ -210,7 +210,7 @@ impl<'a> ResolvedTarget<'a> {
         crate::util::fixed_math::SimFixed,
         crate::util::fixed_math::SimFixed,
     )> {
-        if (self.entity.is_some() && self.health.current() <= 0)
+        if (self.entity.is_some() && (!self.status.is_object_alive() || !self.health.is_alive()))
             || self.terrain.is_some_and(|t| t.health() <= 0)
         {
             return None;

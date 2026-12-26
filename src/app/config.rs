@@ -60,11 +60,18 @@ impl Config {
     /// The room or skirmish sets the default for every player. The local
     /// preference can still enable translucent rendering in other games.
     pub fn translucent_fog_enabled(&self, session: &ScenarioSession) -> bool {
-        session.uses_match_fog()
-            || self
-                .game_config
-                .as_ref()
-                .is_some_and(|config| config.graphics.translucent_fog)
+        let match_fog = session.uses_match_fog();
+        self.game_config.as_ref().map_or(match_fog, |config| {
+            config.graphics.translucent_shroud(match_fog)
+        })
+    }
+
+    /// Share the visibility decision across selection, objects, effects and radar.
+    pub fn fog_conceals_objects(&self, session: &ScenarioSession) -> bool {
+        let match_fog = session.uses_match_fog();
+        self.game_config.as_ref().map_or(match_fog, |config| {
+            config.graphics.conceals_objects(match_fog, session.game_options().fog_of_war)
+        })
     }
 
     /// The local skirmish radar overlay is a presentation setting.

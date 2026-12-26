@@ -1702,7 +1702,9 @@ fn planning_draw_candidates(entities: &EntityStore, planning: &PlanningState) ->
             planning
                 .paths
                 .iter()
-                .filter_map(|(&actor, path)| (!path.nodes.is_empty()).then_some(actor)),
+                .filter_map(|(&actor, path)| {
+                    (!path.nodes.is_empty() || path.current.is_some()).then_some(actor)
+                }),
         );
         ids.sort_unstable();
         ids.dedup();
@@ -1891,10 +1893,16 @@ fn build_planning_draw_graph(
             .then(|| planning.paths.get(&actor_id))
             .flatten();
         let has_nodes = path.is_some_and(|path| !path.nodes.is_empty());
+        // The last waypoint leaves the queue before the actor reaches it.
+        // Only the staged order still identifies that leg.
+        let staged_target = path
+            .filter(|path| path.nodes.is_empty())
+            .and_then(|path| path.current.as_ref())
+            .and_then(record_coord);
         let is_deliberate = hot.mission().current().known() == Some(MissionType::Deliberate)
             || hot.mission().queued().known() == Some(MissionType::Deliberate);
         let selected = hot.is_selected();
-        if !has_nodes && !selected && !is_deliberate {
+        if !has_nodes && staged_target.is_none() && !selected && !is_deliberate {
             continue;
         }
         if !entity_visible(actor_id, entity) {
@@ -1941,10 +1949,7 @@ fn build_planning_draw_graph(
                     && hot.attack_target().target().is_none()));
         let draw_action =
             mission != Some(MissionType::Guard) && !area_guard_idle && (has_nodes || selected);
-        if !draw_action && !has_nodes {
-            continue;
-        }
-        let current_leg = draw_action
+        let destination = (draw_action || staged_target.is_some())
             .then(|| {
                 crate::sim::movement::ground_pose::current_destination_coords(
                     entity,
@@ -1954,13 +1959,29 @@ fn build_planning_draw_graph(
                     terrain,
                 )
             })
-            .flatten()
-            .map(|target| PlanningDrawSegment {
-                source: actor_coord,
-                target,
-                owner,
-                bright: false,
-            });
+            .flatten();
+        // A replacement order can leave an empty token behind. Only show
+        // the staged leg while the destination still matches.
+        // With no order, the destination query falls back to the actor's
+        // position. At arrival that can equal the last waypoint exactly.
+        let staged_draw = staged_target.is_some()
+            && destination == staged_target
+            && if mission == Some(MissionType::Attack) {
+                hot.attack_target().target().is_some()
+            } else {
+                entity.category() != EntityCategory::Structure
+                    && (entity.navigation.nav_com_aux().is_some()
+                        || entity.navigation.nav_com().is_some())
+            };
+        if !draw_action && !staged_draw && !has_nodes {
+            continue;
+        }
+        let current_leg = destination.map(|target| PlanningDrawSegment {
+            source: actor_coord,
+            target,
+            owner,
+            bright: false,
+        });
         let (has_mega_target, mega_target) = entity.seldom.mega_mission.planning_draw_target();
         let in_limbo = hot.status().in_limbo();
         let marker_only = if in_limbo {

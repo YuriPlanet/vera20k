@@ -63,6 +63,7 @@ impl ExtrasRow {
             Self::Action(ExtrasAction::SavePreset) => ("VERA:RandomMapExtraMyPreset", "My Preset"),
             Self::Choice(Extra::OreVariant) => ("VERA:RandomMapExtraOreLayout", "Ore Layout"),
             Self::Choice(Extra::TownVariant) => ("VERA:RandomMapExtraTownLayout", "Town Layout"),
+            Self::Choice(Extra::TownStyle) => ("VERA:RandomMapExtraTownStyle", "Town Style"),
             Self::Choice(Extra::Mood) => ("VERA:RandomMapExtraMood", "Mood"),
             Self::Choice(Extra::Ruins) => ("VERA:RandomMapExtraRuins", "War Damage"),
             Self::Choice(Extra::Countryside) => ("VERA:RandomMapExtraFarms", "Countryside"),
@@ -85,6 +86,7 @@ impl ExtrasRow {
             Self::Action(ExtrasAction::SavePreset) => "VERA:RandomMapExtraMyPresetHelp",
             Self::Choice(Extra::OreVariant) => "VERA:RandomMapExtraOreHelp",
             Self::Choice(Extra::TownVariant) => "VERA:RandomMapExtraTownsHelp",
+            Self::Choice(Extra::TownStyle) => "VERA:RandomMapExtraTownStyleHelp",
             Self::Choice(Extra::Mood) => "VERA:RandomMapExtraMoodHelp",
             Self::Choice(Extra::Ruins) => "VERA:RandomMapExtraRuinsHelp",
             Self::Choice(Extra::Countryside) => "VERA:RandomMapExtraFarmsHelp",
@@ -111,6 +113,8 @@ fn choice_value(extra: Extra, value: u8) -> ExtrasValue {
         (Extra::Mood, 3) => ExtrasValue::Label("VERA:RandomMapExtraMoodMoon", "Moonlight"),
         (Extra::Mood, 4) => ExtrasValue::Label("VERA:RandomMapExtraMoodOvercast", "Overcast"),
         (Extra::Mood, _) => ExtrasValue::Label("VERA:RandomMapExtraMoodToxic", "Toxic Haze"),
+        (Extra::TownStyle, 0) => ExtrasValue::Label("VERA:RandomMapExtraClassic", "Classic"),
+        (Extra::TownStyle, _) => ExtrasValue::Label("VERA:RandomMapExtraPlanned", "Planned"),
         (_, 0) => OFF,
         (Extra::Ruins, 1) | (Extra::Countryside, 1) => {
             ExtrasValue::Label("VERA:RandomMapExtraSome", "Some")

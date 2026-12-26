@@ -432,6 +432,8 @@ pub struct GraphicsConfig {
     /// Opt in to translucent rendering outside matches that already use
     /// mist. Fog of War enables mist in skirmish, LAN and online play.
     pub translucent_fog: bool,
+    /// Keep original shroud shading while concealing objects under Fog of War.
+    pub fog_hides_objects: bool,
     /// Local skirmish radar. An unset preference follows the active mod.
     pub radar_coverage: Option<bool>,
     /// Selection drawer. An unset preference follows the active mod.
@@ -442,11 +444,23 @@ pub struct GraphicsConfig {
     pub high_terrain_building_lift: bool,
 }
 
+impl GraphicsConfig {
+    /// An explicit translucent preference wins when both settings are on.
+    pub fn translucent_shroud(&self, match_fog: bool) -> bool {
+        self.translucent_fog || (match_fog && !self.fog_hides_objects)
+    }
+
+    pub fn conceals_objects(&self, match_fog: bool, fog_of_war: bool) -> bool {
+        match_fog || self.translucent_fog || (self.fog_hides_objects && fog_of_war)
+    }
+}
+
 impl Default for GraphicsConfig {
     fn default() -> Self {
         Self {
             extra_animations: true,
             translucent_fog: false,
+            fog_hides_objects: false,
             radar_coverage: None,
             unit_command_panel: None,
             high_terrain_building_lift: false,
@@ -540,6 +554,10 @@ impl GameConfig {
             (
                 "VERA20K_TRANSLUCENT_FOG",
                 &mut config.graphics.translucent_fog,
+            ),
+            (
+                "VERA20K_FOG_HIDES_OBJECTS",
+                &mut config.graphics.fog_hides_objects,
             ),
             (
                 "VERA20K_HIGH_TERRAIN_BUILDING_LIFT",
@@ -689,6 +707,7 @@ impl GameConfig {
             "VERA20K_INPUT_DELAY_TICKS",
             "VERA20K_EXTRA_ANIMATIONS",
             "VERA20K_TRANSLUCENT_FOG",
+            "VERA20K_FOG_HIDES_OBJECTS",
             "VERA20K_HIGH_TERRAIN_BUILDING_LIFT",
             "VERA20K_PAUSE_ON_FOCUS_LOSS",
         ] {
@@ -952,6 +971,28 @@ mod tests {
             GameConfig::load_in(&fixture.0.join("launch"), &fixture.0.join("app")).unwrap();
         assert_eq!(config.paths.ra2_dir, fixture.0.join("app"));
         assert_eq!(config.paths.settings_dir(), fixture.0.join("launch"));
+    }
+
+    #[test]
+    fn fog_object_concealment_keeps_match_visibility_and_can_use_classic_shading() {
+        let f = ConfigFixture::new();
+        std::fs::write(f.0.join("launch/VERA.INI"), "").unwrap();
+        let mut graphics = f.load().unwrap().graphics;
+        assert!(!graphics.fog_hides_objects);
+        assert!(graphics.translucent_shroud(true));
+        assert!(graphics.conceals_objects(true, true));
+        assert!(!graphics.conceals_objects(false, true));
+        std::fs::write(f.0.join("launch/VERA.INI"), "[VERA]\nFogHidesObjects=yes\n").unwrap();
+        graphics = f.load().unwrap().graphics;
+        assert!(graphics.fog_hides_objects);
+        assert!(!graphics.translucent_shroud(true));
+        assert!(!graphics.translucent_shroud(false));
+        assert!(graphics.conceals_objects(true, true));
+        assert!(graphics.conceals_objects(false, true));
+        assert!(!graphics.conceals_objects(false, false));
+        graphics.translucent_fog = true;
+        assert!(graphics.translucent_shroud(true));
+        assert!(graphics.conceals_objects(false, false));
     }
 
     #[test]

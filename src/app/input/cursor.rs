@@ -486,7 +486,7 @@ fn find_cursor_feedback_kind(
             input.cursor_x(),
             input.cursor_y(),
         );
-        if crate::app::input::beacon::beacon_at_cell(facts.beacons, sim_runtime, cell) {
+        if crate::app::input::beacon::beacon_at_cell(facts.beacons, sim_runtime, cell).is_some() {
             return Some(CursorFeedbackKind::Select);
         }
     }

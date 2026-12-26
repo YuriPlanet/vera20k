@@ -921,24 +921,22 @@ pub(crate) fn transfer_ivan_bomb(
     log::info!("BOMB moved from {from} to {to}");
 }
 
-impl Simulation {
+impl BombList {
     /// `BombClass::Defuse @ 0x004389B0`: remove the bomb and detach its cue
     /// through VocHandle405FD0 (`0x004389D6`), leaving the current clip's tail.
     /// Every UnInit asks it, so the sound channel is written only for a
     /// carrier.
-    pub(crate) fn bomb_defuse(
-        bombs: &mut BombList,
-        sound_events: &mut FrameChannel<SimSoundEvent>,
-        carrier: u64,
-    ) {
-        if bombs.records.remove(&carrier).is_some() {
-            bombs.carriers.remove(&carrier);
+    pub(crate) fn defuse(&mut self, sound_events: &mut FrameChannel<SimSoundEvent>, carrier: u64) {
+        if self.records.remove(&carrier).is_some() {
+            self.carriers.remove(&carrier);
             sound_events.emit(SimSoundEvent::ObjectSoundDetached {
                 owner: ticking_sound_owner(carrier),
             });
         }
     }
+}
 
+impl Simulation {
     /// `BombListClass::PointerGotInvalid @ 0x00439150`: bombs planted by the
     /// expired object lose their source.
     pub(crate) fn bomb_planter_expired(bombs: &mut BombList, expired: u64) {

@@ -91,6 +91,7 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
         auto_balance: false,
         queue: Vec::new(),
         host_rules: Default::default(),
+        seat_credits: Vec::new(),
     };
     load_session(root, "XMP03T4.MAP", 0x1234_5678, launch).expect("stock Battle loads")
 }

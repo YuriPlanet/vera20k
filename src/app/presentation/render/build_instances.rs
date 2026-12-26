@@ -1546,7 +1546,7 @@ pub(super) fn update_minimap(
                 view.resolved_terrain(),
                 beacon_art.map(|art| (art, beacon_draws.as_slice())),
                 colors.relation_color_generation(),
-                effective_fog_of_war && config.translucent_fog_enabled(view.session()),
+                effective_fog_of_war && config.fog_conceals_objects(view.session()),
             ))
         });
         match transaction {

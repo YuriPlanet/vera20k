@@ -38,6 +38,8 @@ mod scenario_launch_identity_retail_tests;
 #[cfg(all(test, tests_sim_headless_retail))]
 mod scenario_special_money_retail_tests;
 #[cfg(all(test, tests_sim_headless_retail))]
+mod seat_credits_retail_tests;
+#[cfg(all(test, tests_sim_headless_retail))]
 mod skirmish_cheats_retail_tests;
 #[cfg(all(test, tests_sim_headless_retail))]
 mod spy_infiltration_retail_tests;

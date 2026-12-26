@@ -196,7 +196,7 @@ pub(super) fn protected_techno_responds(
     rules: &RuleSet,
     target_id: u64,
 ) -> bool {
-    entities.get(target_id).is_some_and(|target| {
+    entities.get_if_object_alive(target_id).is_some_and(|target| {
         interner
             .object_type(target.type_ref(), rules)
             .is_some_and(|object| object.to_protect)
@@ -307,7 +307,7 @@ pub(super) fn latch_enemy_hit(entities: &mut EntityStore, target_id: u64) {
     if entities
         .get(target_id)
         .is_some_and(|target| !target.seldom.ai_sell_repair.was_attacked_by_enemy())
-        && let Some(target) = entities.get_mut(target_id)
+        && let Some(target) = entities.get_mut_if_object_alive(target_id)
     {
         target.seldom.ai_sell_repair.hit_by_enemy();
     }
@@ -492,7 +492,7 @@ pub(super) fn ore_miner_warning(
     target_id: u64,
 ) -> Option<UnderAttackEvent> {
     let target = entities
-        .get(target_id)
+        .get_if_object_alive(target_id)
         .filter(|target| target.category() == EntityCategory::Unit)?;
     interner
         .object_type(target.type_ref(), rules)?
@@ -517,7 +517,7 @@ pub(super) fn shield_divisors(
     target_id: u64,
 ) -> Option<damage::DefenceDivisors> {
     let target = entities
-        .get(target_id)
+        .get_if_object_alive(target_id)
         .filter(|target| target.seldom.shield.is_some())?;
     Some(super::super::receiver_divisors(
         target,
@@ -546,7 +546,7 @@ pub(super) fn source_location(entities: &EntityStore, source_id: u64) -> Option<
     if source_id == RAD_NO_ATTACKER {
         return None;
     }
-    let source = entities.get(source_id)?;
+    let source = entities.get_if_object_alive(source_id)?;
     let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&source.position);
     Some((x, y))
 }

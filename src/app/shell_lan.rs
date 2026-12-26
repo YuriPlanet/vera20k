@@ -1442,7 +1442,7 @@ pub fn select_players_row(lan: &mut Option<LanShellRuntime>, row: usize) -> bool
 /// The chat NewEdit while it takes keys, for the input method
 /// (`app::input::ime`). The name edit takes byte text only, so it keeps
 /// plain key text. Android routes every GUI edit through `ImeTarget::Gui`.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 pub fn ime_chat_rect(
     gpu: &GpuContext,
     screen: &GameScreen,

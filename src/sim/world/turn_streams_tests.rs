@@ -925,6 +925,235 @@ fn defense_turrets_behind_fix_respects_repurposed_buildings() {
     }
 }
 
+/// Exercise the stock turret rule without requiring installed game assets.
+/// A yard hides the cannon, but neither a bunker nor a gate opts in.
+#[test]
+fn hidden_turrets_show_behind_indicator_only_under_fix_original_bugs() {
+    use crate::rules::ini_parser::IniFile;
+
+    const RULES_INI: &str = "\
+[General]
+Behind=BEHIND
+
+[Sides]
+GDI=Americans
+Nod=Russians
+
+[Countries]
+0=Americans
+1=Russians
+
+[Americans]
+Side=GDI
+
+[Russians]
+Side=Nod
+
+[Animations]
+0=BEHIND
+
+[BuildingTypes]
+0=GAPOWR
+1=GACNST
+2=YAGGUN
+3=NATBNK
+4=GAGATE
+
+[GAPOWR]
+Name=Power Plant
+Strength=750
+Armor=wood
+TechLevel=1
+Sight=4
+Owner=Americans,Russians
+Power=200
+
+[GACNST]
+Name=Construction Yard
+Strength=1000
+Armor=steel
+TechLevel=1
+Sight=8
+Owner=Americans
+Power=0
+
+[YAGGUN]
+Name=Gattling Cannon
+Image=YAGGUN
+Turret=yes
+TurretAnim=YAGGUN
+Strength=400
+Armor=steel
+BuildCat=Combat
+IsBaseDefense=yes
+TechLevel=1
+Sight=6
+Owner=Americans
+Power=-50
+
+[NATBNK]
+Name=Tank Bunker
+Strength=600
+Armor=steel
+BuildCat=Combat
+TechLevel=1
+Sight=5
+Owner=Americans
+Power=0
+
+[GAGATE]
+Name=Gate
+Strength=300
+Armor=concrete
+BuildCat=Combat
+IsBaseDefense=yes
+Gate=yes
+TechLevel=1
+Sight=1
+Owner=Americans
+Power=0
+";
+
+    const ART_INI: &str = "\
+[BEHIND]
+Normalized=yes
+
+[GAPOWR]
+Foundation=2x2
+Height=3
+OccupyHeight=3
+CanHideThings=True
+CanBeHidden=False
+
+[GACNST]
+Foundation=4x4
+Height=4
+OccupyHeight=4
+CanHideThings=True
+CanBeHidden=False
+
+[YAGGUN]
+Foundation=1x1
+Height=3
+OccupyHeight=2
+CanHideThings=True
+CanBeHidden=False
+
+[NATBNK]
+Foundation=2x2
+Height=3
+OccupyHeight=2
+CanHideThings=False
+CanBeHidden=False
+
+[GAGATE]
+Foundation=1x1
+Height=1
+OccupyHeight=1
+CanHideThings=False
+CanBeHidden=False
+";
+
+    let art = IniFile::from_str(ART_INI);
+    let mut retail_bound = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(RULES_INI),
+        &art,
+    )
+    .unwrap();
+    let mut registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
+    registry.bind_anim_frame_count_for_test("BEHIND", 1);
+    retail_bound.install_art_data(registry.clone());
+
+    let mut fixed_bound = retail_bound.clone();
+    fixed_bound.general.fix_original_bugs = true;
+    fixed_bound.install_art_data(registry);
+    assert!(!retail_bound.object("YAGGUN").unwrap().can_be_hidden);
+    assert!(fixed_bound.object("YAGGUN").unwrap().can_be_hidden);
+
+    let run = |rules: &RuleSet, sleep: bool| {
+        let mut sim = standing_gis(rules, 0, true);
+        sim.sleep_idle_objects(sleep);
+        // Tall Construction Yard at (12, 16) covers diagonal cells behind it,
+        // including (11, 15), (11, 16) and (11, 17).
+        let yard = sim
+            .spawn_object("GACNST", "Americans", 12, 16, 0, rules)
+            .expect("a Construction Yard spawns");
+        // Hidden Gatling Cannon (`CanBeHidden=False`, `CanHideThings=True`, 1x1).
+        let hidden_gatling = sim
+            .spawn_object("YAGGUN", "Americans", 11, 15, 0, rules)
+            .expect("a hidden Gatling Cannon spawns");
+        // Exposed Gatling Cannon standing alone in the open (`count == 1`, self-contributed).
+        let open_gatling = sim
+            .spawn_object("YAGGUN", "Americans", 22, 22, 0, rules)
+            .expect("an open Gatling Cannon spawns");
+        // Hidden Tank Bunker (`CanBeHidden=False`, `CanHideThings=False`, 2x2):
+        // its reference cell (11, 16) has cover count 1 contributed solely by the yard.
+        let hidden_bunker = sim
+            .spawn_object("NATBNK", "Americans", 10, 16, 0, rules)
+            .expect("a hidden Tank Bunker spawns");
+        // Gate behind the yard stays excluded even if marked IsBaseDefense=yes.
+        let hidden_gate = sim
+            .spawn_object("GAGATE", "Americans", 11, 18, 0, rules)
+            .expect("a hidden Gate spawns");
+        assert_eq!(sim.substrate.hidden_occupation.count(11, 16), 1);
+
+        let mut frames = Vec::new();
+        for _ in 0..10 {
+            frame(&mut sim, rules);
+            frames.push(sim.state_hash());
+        }
+        let has_behind = |sim: &Simulation, id: u64| {
+            sim.substrate
+                .entities
+                .get(id)
+                .is_some_and(|entity| entity.behind_anim().is_some())
+        };
+        let before = (
+            has_behind(&sim, hidden_gatling),
+            has_behind(&sim, open_gatling),
+            has_behind(&sim, hidden_bunker),
+            has_behind(&sim, hidden_gate),
+        );
+
+        // Removing the covering yard must wake sleeping hidden turrets and clear
+        // their indicators with the same state hash as always-awake.
+        sim.remove_entity_occupancy(yard);
+        for _ in 0..10 {
+            frame(&mut sim, rules);
+            frames.push(sim.state_hash());
+        }
+        let after = (
+            has_behind(&sim, hidden_gatling),
+            has_behind(&sim, hidden_bunker),
+        );
+        (frames, before, after)
+    };
+
+    // Retail default: none of these show the indicator.
+    let (_, (retail_gatling, retail_open, retail_bunker, retail_gate), _) = run(&retail_bound, true);
+    assert!(!retail_gatling, "retail YAGGUN stays unhidden");
+    assert!(!retail_open, "retail open YAGGUN stays unhidden");
+    assert!(!retail_bunker, "retail NATBNK stays unhidden");
+    assert!(!retail_gate, "retail GAGATE stays unhidden");
+
+    // Compare the marker lifetime with and without the idle sleep optimization.
+    let (
+        asleep_frames,
+        (fixed_gatling, fixed_open, fixed_bunker, fixed_gate),
+        (after_gatling, after_bunker),
+    ) = run(&fixed_bound, true);
+    let (awake_frames, ..) = run(&fixed_bound, false);
+    assert_eq!(asleep_frames, awake_frames, "idle sleep must match awake");
+    assert!(fixed_gatling, "fixed hidden YAGGUN shows Behind indicator");
+    assert!(!fixed_open, "fixed open YAGGUN must not hide itself");
+    assert!(!fixed_bunker, "a covered bunker is not a stock turret");
+    assert!(!fixed_gate, "fixed GAGATE stays excluded");
+    assert!(
+        !after_gatling && !after_bunker,
+        "removing the yard clears the Behind indicators"
+    );
+}
+
 /// A pending voice is one peer's: the sound player names the units whose
 /// line waits on their next visit, and only on the peer that hears them.
 /// A peer whose player hears every American unit's voice plays every frame

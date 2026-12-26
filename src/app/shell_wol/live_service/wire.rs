@@ -852,6 +852,18 @@ mod tests {
             teams: Some(*ROOM_TEAMS.end()),
             queue: vec!["Player28".into(), "Player29".into()],
             host_rules,
+            seat_credits: vec![
+                crate::skirmish_launch::SeatCredits {
+                    row: 0,
+                    player: Some("Player0".into()),
+                    credits: 0,
+                },
+                crate::skirmish_launch::SeatCredits {
+                    row: 27,
+                    player: None,
+                    credits: crate::skirmish_launch::MAX_SEAT_CREDITS,
+                },
+            ],
             ..SkirmishLaunchOptions::default()
         };
         // A map without a [Digest] sends the reader's default.

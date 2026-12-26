@@ -54,10 +54,10 @@ pub(super) fn damage_incoming_ask<'r>(
     if warhead.psychedelic || warhead.temporal {
         return None;
     }
-    let target = entities.get(event.target_id)?;
+    let target = entities.get_if_object_alive(event.target_id)?;
     let target_type = interner.object_type(target.type_ref(), rules);
     let attacker = (event.attacker_id != RAD_NO_ATTACKER)
-        .then(|| entities.get(event.attacker_id))
+        .then(|| entities.get_if_object_alive(event.attacker_id))
         .flatten();
     let allied_attacker = attacker.is_some_and(|attacker| {
         house_alliances.is_allied(interner, attacker.owner(), target.owner())

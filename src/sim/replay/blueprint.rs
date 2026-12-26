@@ -73,6 +73,10 @@ pub struct AuthoredMatchStart {
     constructor_roster: PreFillHouseRoster,
     options: GameOptions,
     teams: Option<u8>,
+    /// The seats' own starting credits (`SkirmishLaunchOptions::seat_credits`).
+    /// Left out while empty, so a replay without them reads as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    seat_credits: Vec<crate::skirmish_launch::SeatCredits>,
     quick_coop_starts: bool,
     personal_rules: PersonalRules,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -144,6 +148,7 @@ impl MatchStartBlueprint {
             constructor_roster: launch.pre_fill_house_roster().into_owned(),
             options: launch.options.to_game_options(launch.ai_player_count),
             teams: launch.options.teams,
+            seat_credits: launch.options.seat_credits.clone(),
             quick_coop_starts: options.quick_coop_starts,
             personal_rules: options.personal_rules,
             campaign_carry_over: options.campaign_carry_over,
@@ -341,6 +346,9 @@ impl MatchStartBlueprint {
         };
         let mut options = SkirmishLaunchOptions::from_game_options(&facts.options);
         options.teams = facts.teams;
+        options
+            .set_seat_credits(facts.seat_credits.clone())
+            .map_err(|error| anyhow::anyhow!(error))?;
         let mut session = SkirmishLaunchSession::from_rows(
             mode,
             Some(map_file.to_owned()),
