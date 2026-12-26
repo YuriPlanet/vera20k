@@ -262,7 +262,8 @@ fn air_threat_of(
             continue;
         };
         let launcher = warn_bombers && !object.lost
-            && (ty.id.eq_ignore_ascii_case("DRED") || ty.id.eq_ignore_ascii_case("CARRIER"));
+            && ty.naval && ty.spawns_number>0 && ty.spawns.as_deref()
+                .and_then(|id|rules.object(id)).is_some_and(|child|child.missile_spawn || child.spawned && flies(child));
         if !flies(ty) && !launcher {
             continue;
         }
@@ -272,7 +273,13 @@ fn air_threat_of(
         };
         // Bombers have almost no weapon range. Waiting for that range
         // leaves no time to finish a tower before the first bomb lands.
-        let bomber = warn_bombers && !object.lost && ty.id.eq_ignore_ascii_case("ZEP");
+        let bomber = warn_bombers
+            && !object.lost
+            && !ty.airport_bound
+            && !ty.spawned
+            && ty.speed <= 6
+            && reach <= 3
+            && ty.passengers == 0;
         let near = if ty.airport_bound || bomber {
             AIR_REACH
         } else {
@@ -299,10 +306,16 @@ fn air_threat_of(
             let most = i64::from(ty.strength.max(1));
             let worth = flier_worth(rules, ty) * health.min(most) / most;
             if launcher {
-                let key = (object.owner, ty.id.eq_ignore_ascii_case("CARRIER"));
+                let key = (
+                    object.owner,
+                    ty.spawns
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_ascii_uppercase(),
+                );
                 naval.entry(key).or_insert([0_i64; 2])[0] += worth;
-            } else if warn_bombers && matches!(ty.id.as_str(), "DMISL" | "HORNET") {
-                let key = (object.owner, ty.id == "HORNET");
+            } else if warn_bombers && (ty.missile_spawn || ty.spawned) {
+                let key = (object.owner, ty.id.to_ascii_uppercase());
                 naval.entry(key).or_insert([0_i64; 2])[1] += worth;
             } else {
                 value += worth;

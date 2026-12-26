@@ -124,19 +124,29 @@ TechLevel=1
 [ZEP]
 Strength=2000
 Cost=2000
-Primary=Short
+Speed=5
+Primary=Drop
+TechLevel=1
+[Drop]
+Damage=250
+ROF=60
+Range=1
+Projectile=Cannon
+Warhead=AP
 TechLevel=1
 [SPY]
 Strength=100
 Cost=500
 TechLevel=1
 [CARRIER]
+Naval=yes
 Strength=800
 Cost=2000
 Spawns=HORNET
 SpawnsNumber=3
 TechLevel=1
 [DRED]
+Naval=yes
 Strength=800
 Cost=2000
 Spawns=DMISL
@@ -326,8 +336,8 @@ fn towers_are_power_hungry_anti_aircraft_or_other() {
 
 #[test]
 fn naval_launchers_warn_before_the_first_missile() {
-    let mut b = base();
-    b.remember(1, "DRED", (25, 6), 800);
+    let mut b = base_with_rules(&RULES.replace("DRED", "SEA_LAUNCHER"));
+    b.remember(1, "SEA_LAUNCHER", (25, 6), 800);
     assert_eq!(b.threat().value, 0);
     b.remember(2, "DMISL", (6, 8), 1000);
     assert!(b.threat().value > 0);
@@ -353,8 +363,8 @@ fn a_missile_from_another_house_adds_to_the_known_launcher() {
 
 #[test]
 fn bomber_warning_leaves_time_to_build_before_weapon_range() {
-    let mut b = base();
-    b.remember(1, "ZEP", (25, 6), 2000);
+    let mut b = base_with_rules(&RULES.replace("ZEP", "BOMBER"));
+    b.remember(1, "BOMBER", (25, 6), 2000);
     assert_eq!(b.threat().value, 0);
     let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
     let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
