@@ -1,7 +1,8 @@
 # Checkpoints
 
 Current checkpoint: **Cheat Panel local JSON-RPC 2.0 endpoint implemented,
-critic-reviewed and validated**; awaiting author's in-game playtest before PR.
+critic-reviewed, live-tested and validated**; awaiting author's confirmation
+before PR.
 
 - Worktree: `E:/Projects/vera20k-cheat-rpc`, branch `feature/cheat-rpc`,
   base `upstream/main @ ecf6c1dad2`. Main worktree `E:/Projects/vera20k-autoplay`
@@ -23,9 +24,17 @@ critic-reviewed and validated**; awaiting author's in-game playtest before PR.
   `on`/`house` validation, capabilities count range from `MAX_SPAWN_COUNT`,
   bounded roster JSON, explicit `app/cheat_rpc/` Leaf layer entry, 400 on missing
   Content-Length, docs note about token credential.
+- Live playtest on `127.0.0.1:54356` (Campaign mission): token auth + 403 without
+  token, `rpc.capabilities`, `match.get_state/houses/entities/catalog`,
+  `cheat.add_credits`, `cheat.set_flag` (on/off) and `cheat.trainer_action` all
+  worked. `cheat.spawn` with `x/y` failed with `VERA:CheatUnavailable` because
+  `SkirmishCheat::SpawnAt` is Skirmish-only; fixed in `3ac1374a8f` by routing
+  Campaign `SpawnAt` through `trainer_spawn_units`, matching the local panel.
+  Rebuilt exe; author needs to restart to pick up the campaign fix.
 - Residuals / coverage gaps: HTTP security matrix and lifecycle tests are narrow
   (Host/Origin rejection, bearer header, worker cap, token-file cleanup are not
   individually unit-tested); no replay round-trip test for RPC `SpawnAt`;
-  JSON-RPC notifications and batch requests are not implemented (documented scope).
-- Next safe action: author playtests `vera20k.exe` from `E:/Projects/vera20k-cheat-rpc`,
+  no direct unit test for the Campaign `SpawnAt` branch; JSON-RPC notifications
+  and batch requests are not implemented (documented scope).
+- Next safe action: author restarts and re-tests campaign `cheat.spawn` with x/y,
   then push `feature/cheat-rpc` and open PR against `YuriPlanet/vera20k` `main`.
