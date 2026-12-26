@@ -89,6 +89,8 @@ fn new_wave(
         ShellSlideKind::Campaign => (ctx.campaign_shell.state())
             .and_then(|campaign| campaign.menu().list())
             .map(|_| &crate::ui::campaign_shell::ares_list::PAGE),
+        // VERA's Direct Connect adds a third stacked button to BB's column.
+        ShellSlideKind::LanLobby => Some(&crate::ui::lan_shell::PAGE),
         _ => ctx.wol.and_then(|visit| match kind {
             ShellSlideKind::WolWelcome => Some(&crate::ui::wol_shell::WOL_WELCOME_PAGE),
             ShellSlideKind::WolLogin => Some(visit.login()?.policy.page_spec()),
@@ -922,5 +924,20 @@ mod tests {
         assert_eq!(ShellSlideKind::WolWelcome.column(9, None).top_buttons, 6);
         let retail = ShellSlideKind::WolLobby.column(9, None);
         assert_eq!((retail.top_buttons, retail.top_panel), (8, true));
+    }
+
+    #[test]
+    fn lan_lobby_slide_animates_three_stacked_buttons() {
+        use crate::ui::shell::slide::{WaveDirection, WAVE_RAMP_STEPS};
+        let column = ShellSlideKind::LanLobby.column(9, Some(&crate::ui::lan_shell::PAGE));
+        assert_eq!(
+            column.top_buttons,
+            crate::ui::lan_shell::PAGE.stacked.len() as u32
+        );
+        let draws = column.button_draws((WAVE_RAMP_STEPS + 3) as u32, WaveDirection::SlideIn);
+        assert_eq!(
+            draws.iter().take(3).map(|draw| draw.frame).collect::<Vec<_>>(),
+            vec![1, 1, 1]
+        );
     }
 }
