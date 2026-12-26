@@ -2863,4 +2863,160 @@ mod player_proxy_tests {
         pilot.release_domain(Domain::Forces);
         assert!(pilot.stage(pilot.generation(), frame, movement(a)).is_ok());
     }
+
+    #[test]
+    fn player_proxy_observation_and_beacon_hide_unknown_entities() {
+        use crate::sim::ext_modules::player_proxy::{Beacon, BeaconKind, BeaconTarget};
+        let mut scene = local_scene(false);
+        let mut pilot = enabled(&scene, Permissions::FORCES, ForceScope::AllOwned);
+        let local = scene.sim.houses().order()[1];
+        // Explicit legal view; the Russian is outside the human's shroud.
+        *scene.sim.fog_mut_for_test() = FogState::new(32, 32);
+        let before = pilot.observe(&scene.sim, &scene.rules).unwrap();
+        assert!(before.object(scene.hidden_enemy as i64).is_some());
+        assert!(before.object(scene.own as i64).is_none());
+        let target = Beacon { kind: BeaconKind::Attack, target: BeaconTarget::Entity(scene.own), priority: 50 };
+        assert_eq!(pilot.create_beacon(&scene.sim, &scene.rules, target), Err(Refusal::GoneOrForeign));
+        let missing = Beacon { target: BeaconTarget::Entity(u64::MAX), ..target };
+        assert_eq!(pilot.create_beacon(&scene.sim, &scene.rules, missing), Err(Refusal::GoneOrForeign));
+        let frame = scene.sim.session().binary_frame();
+        pilot.stage(pilot.generation(), frame, Command::Attack { attacker_id: scene.hidden_enemy, target_id: scene.own }).unwrap();
+        assert!(matches!(&pilot.flush(&mut scene.sim, &scene.rules)[0].admission, Admission::Refused(Refusal::GoneOrForeign)));
+        let mut fog = FogState::new(32, 32);
+        fog.mark_visible_for_owner(local, 4, 4);
+        *scene.sim.fog_mut_for_test() = fog;
+        let after = pilot.observe(&scene.sim, &scene.rules).unwrap();
+        assert!(after.object(scene.own as i64).is_some());
+        assert!(before.object(scene.own as i64).is_none(), "retained image is immutable");
+        let id = pilot.create_beacon(&scene.sim, &scene.rules, target).unwrap();
+        assert_eq!(pilot.beacon_views(&scene.sim, &scene.rules).unwrap()[0].target, Some(target.target));
+        *scene.sim.fog_mut_for_test() = FogState::new(32, 32);
+        let views = pilot.beacon_views(&scene.sim, &scene.rules).unwrap();
+        assert_eq!((views[0].id, views[0].target), (id, None));
+        let region = Beacon { kind: BeaconKind::ExpandClaim,
+            target: BeaconTarget::Region { x: 5, y: 5, width: 3, height: 3 }, priority: 20 };
+        pilot.update_beacon(&scene.sim, &scene.rules, id, region).unwrap();
+        assert_eq!(pilot.beacon_views(&scene.sim, &scene.rules).unwrap()[0].id, id);
+        assert!(pilot.cancel_beacon(id));
+        let next = pilot.create_beacon(&scene.sim, &scene.rules, region).unwrap();
+        assert!(next > id);
+        pilot.revoke();
+        assert!(pilot.observe(&scene.sim, &scene.rules).is_err());
+        assert_eq!(pilot.beacon_views(&scene.sim, &scene.rules), Err(Refusal::Policy));
+    }
+
+    #[test]
+    fn player_proxy_rechecks_transferred_actor_and_future_observation_at_flush() {
+        let mut scene = local_scene(false);
+        let mut pilot = enabled(&scene, Permissions::FORCES, ForceScope::AllOwned);
+        let actor = scene.hidden_enemy;
+        let frame = scene.sim.session().binary_frame();
+        pilot.stage(pilot.generation(), frame.saturating_add(1), movement(scene.visible_enemy)).unwrap();
+        pilot.stage(pilot.generation(), frame, movement(actor)).unwrap();
+        let foreign = scene.sim.houses().order()[0];
+        scene.sim.change_owner(actor, foreign);
+        let results = pilot.flush(&mut scene.sim, &scene.rules);
+        assert!(matches!(&results[0].admission, Admission::Refused(Refusal::StaleObservation)));
+        assert!(matches!(&results[1].admission, Admission::Refused(Refusal::GoneOrForeign)));
+        assert_eq!(scene.sim.pending_local_command_count(), 0);
+    }
+
+    #[test]
+    fn player_proxy_network_record_bytes_admit_on_second_replica() {
+        use crate::sim::command::CommandRecord;
+        let mut a = local_scene(true);
+        let mut b = local_scene(true);
+        let mut pilot = Copilot::new(&a.sim, Policy::RoomApprovedPlayer).unwrap();
+        pilot.configure(Grant { allowed: Permissions::FORCES, forces: ForceScope::AllOwned, exclude_selected: true }).unwrap();
+        pilot.autoplay(true).unwrap();
+        let frame = a.sim.session().binary_frame();
+        let ticket = pilot.stage(pilot.generation(), frame, movement(a.hidden_enemy)).unwrap();
+        let mut results = pilot.flush(&mut a.sim, &a.rules);
+        assert_eq!(results[0].ticket, ticket);
+        let Admission::Queued(record) = results.remove(0).admission else { panic!("expected native OutList admission"); };
+        let received = CommandRecord::decode_exact(record.as_bytes()).unwrap();
+        assert_eq!(received.house_id(), 1);
+        // Real native codec and receiver queue, not a second AI decision.
+        // This is an in-process transport seam, not a socket/relay test.
+        assert!(b.sim.admit_native_command_record(received));
+        assert_eq!(a.sim.pending_command_snapshot()[0].payload, b.sim.pending_command_snapshot()[0].payload);
+        assert_eq!(b.sim.pending_command_snapshot()[0].owner, b.sim.houses().order()[1]);
+    }
+
+    #[test]
+    fn player_proxy_native_move_and_ordinary_input_converge_offline() {
+        let mut a = local_scene(false);
+        let mut b = local_scene(false);
+        let actor = a.hidden_enemy;
+        assert_eq!(actor, b.hidden_enemy);
+        let mut pilot = enabled(&a, Permissions::FORCES, ForceScope::AllOwned);
+        pilot.stage(pilot.generation(), a.sim.session().binary_frame(), movement(actor)).unwrap();
+        assert!(matches!(&pilot.flush(&mut a.sim, &a.rules)[0].admission, Admission::Queued(_)));
+        let owner = b.sim.houses().order()[1];
+        let ordinary = b.sim.encode_megamission_record(owner, &movement(actor)).unwrap();
+        let tick = b.sim.session().tick();
+        assert!(b.sim.issue_local_command(CommandEnvelope::synchronized(ordinary, tick)));
+        let start = {
+            let e = a.sim.entities().get(actor).unwrap();
+            (e.position.rx(), e.position.ry())
+        };
+        for _ in 0..32 {
+            for scene in [&mut a, &mut b] {
+                scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+            }
+            assert_eq!(a.sim.state_hash(), b.sim.state_hash());
+        }
+        let e = a.sim.entities().get(actor).unwrap();
+        assert_ne!((e.position.rx(), e.position.ry()), start, "native move must execute");
+    }
+
+    #[test]
+    fn player_proxy_four_domains_are_independent_and_queue_is_bounded() {
+        let mut scene = local_scene(false);
+        let frame = scene.sim.session().binary_frame();
+        let ty = scene.sim.interner().get("MTNK").unwrap();
+        let mut pilot = enabled(&scene, Permissions::ALL, ForceScope::AllOwned);
+        let commands = [
+            (Permissions::PRODUCTION, Command::QueueProduction { type_id: ty }),
+            (Permissions::PLACEMENT, Command::PlaceReadyBuilding { type_id: ty, rx: 6, ry: 6 }),
+            (Permissions::FORCES, movement(scene.hidden_enemy)),
+            (Permissions::ABILITIES, Command::LaunchSuperWeapon { sw_type_id: ty, target_rx: 6, target_ry: 6 }),
+        ];
+        // Only stage: the fixture deliberately has no factory or superweapon.
+        // Native validation is a separate owner-side admission step.
+        for (permission, _) in &commands {
+            pilot.enable(*permission).unwrap();
+            for (candidate, command) in &commands {
+                let result = pilot.stage(pilot.generation(), frame, command.clone());
+                assert_eq!(result.is_ok(), candidate == permission);
+                if candidate != permission { assert_eq!(result, Err(Refusal::NotDelegated)); }
+            }
+            pilot.autoplay(false).unwrap();
+            assert!(matches!(&pilot.flush(&mut scene.sim, &scene.rules)[0].admission, Admission::Refused(Refusal::StaleGrant)));
+        }
+        pilot.enable(Permissions::FORCES).unwrap();
+        for _ in 0..64 {
+            pilot.stage(pilot.generation(), frame, movement(scene.hidden_enemy)).unwrap();
+        }
+        assert_eq!(pilot.stage(pilot.generation(), frame, movement(scene.hidden_enemy)), Err(Refusal::Capacity));
+        pilot.autoplay(false).unwrap();
+        let results = pilot.flush(&mut scene.sim, &scene.rules);
+        assert_eq!(results.len(), 64);
+        assert!(results.iter().all(|r| matches!(&r.admission, Admission::Refused(Refusal::StaleGrant))));
+        assert_eq!(scene.sim.pending_local_command_count(), 0);
+    }
+
+    #[test]
+    fn player_proxy_revoked_native_network_source_cannot_admit_proposals() {
+        let mut scene = local_scene(true);
+        let mut pilot = Copilot::new(&scene.sim, Policy::RoomApprovedPlayer).unwrap();
+        pilot.configure(Grant { allowed: Permissions::FORCES, forces: ForceScope::AllOwned, exclude_selected: true }).unwrap();
+        pilot.autoplay(true).unwrap();
+        pilot.stage(pilot.generation(), scene.sim.session().binary_frame(), movement(scene.hidden_enemy)).unwrap();
+        // A new roster no longer admits this process's local source.
+        scene.sim.session_mut_for_test().install_network_command_timing(0, std::num::NonZeroU8::new(1).unwrap(), [0]);
+        let results = pilot.flush(&mut scene.sim, &scene.rules);
+        assert!(matches!(&results[0].admission, Admission::Refused(Refusal::Authority)));
+        assert_eq!(scene.sim.pending_local_command_count(), 0);
+    }
 }

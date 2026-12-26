@@ -114,6 +114,16 @@ pub fn capture_standard_snapshot(
         return Ok(Err(Status::Unsupported));
     }
     let Some(index) = claims.bot_house(seat) else { return Ok(Err(Status::Gone)); };
+    capture_house_snapshot(sim, rules, index)
+}
+
+/// Internal owner-only projection. Bot callers authenticate through claims;
+/// player proxies authenticate their local native input source first.
+pub(super) fn capture_house_snapshot(
+    sim: &Simulation,
+    rules: &RuleSet,
+    index: usize,
+) -> Result<Result<Arc<SeatSnapshot>, Status>, Invalid> {
     let Some(view) = StandardSeatView::new(sim, rules, index) else { return Ok(Err(Status::Gone)); };
     let seat = house_ref(index);
     let house = values(&view, seat, &property_ids(wire::HOUSE_FIELDS)?)?;

@@ -30,6 +30,7 @@ pub enum Refusal {
     InputLocked,
     NativeRefused,
     Capacity,
+    StaleObservation,
     StaleGrant,
     ManualPriority,
     NotDelegated,
@@ -45,12 +46,15 @@ struct Subject { domain: Domain, actor: Option<u64> }
 fn subject(command: &Command) -> Result<Subject, Refusal> {
     use Domain::*;
     let (domain, actor) = match command {
-        Command::Move { entity_id, .. } | Command::Stop { entity_id } => (Forces, Some(*entity_id)),
+        Command::Move { entity_id, .. } | Command::MoveToObject { entity_id, .. }
+        | Command::Stop { entity_id } => (Forces, Some(*entity_id)),
+        Command::Attack { attacker_id, .. } | Command::ForceAttackCell { attacker_id, .. } =>
+            (Forces, Some(*attacker_id)),
         Command::QueueProduction { .. } | Command::CancelProductionByType { .. } => (Production, None),
         Command::PlaceReadyBuilding { .. } => (Placement, None),
         Command::LaunchSuperWeapon { .. } => (Abilities, None),
         // No raw records, selection writes, game controls or arbitrary
-        // object targets: the latter need a seat-filtered observation seam.
+        // semantic mission variants.
         _ => return Err(Refusal::Unsupported),
     };
     Ok(Subject { domain, actor })
@@ -110,6 +114,13 @@ impl PlayerAuthority {
             && sim.entities().get(id).is_some_and(|entity| entity.owner() == self.owner)
     }
 
+    fn visible_entity(&self, sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+        let Some(index) = sim.houses().index_of(self.owner) else { return false; };
+        super::standard_reads::StandardSeatView::new(sim, rules, index)
+            .is_some_and(|view| view.sees_object_id(id))
+            && sim.entities().is_active(id)
+    }
+
     fn encode(&self, sim: &Simulation, rules: &RuleSet, command: &Command) -> Result<CommandRecord, Refusal> {
         self.check(sim)?;
         if sim.session().input_locked() { return Err(Refusal::InputLocked); }
@@ -117,11 +128,16 @@ impl PlayerAuthority {
         if subject.actor.is_some_and(|actor| !self.owns_actor(sim, actor)) {
             return Err(Refusal::GoneOrForeign);
         }
-        // Cell-only targets; no hidden object IDs or raw native records
-        // supplied by the proxy. Use the same local receiver admission as UI.
+        if let Command::Attack { target_id, .. } | Command::MoveToObject { target_id, .. } = command {
+            if !self.visible_entity(sim, rules, *target_id) { return Err(Refusal::GoneOrForeign); }
+        }
+        // Use the same local receiver admission as UI. Hidden and absent
+        // object targets get the same refusal before the native encoder.
         if !sim.can_issue_local_command(command, rules) { return Err(Refusal::NativeRefused); }
         let record = match command {
-            Command::Move { .. } => sim.encode_megamission_record(self.owner, command),
+            Command::Move { .. } | Command::MoveToObject { .. }
+            | Command::Attack { .. } | Command::ForceAttackCell { .. } =>
+                sim.encode_megamission_record(self.owner, command),
             Command::Stop { entity_id } => sim.encode_stop_record(self.owner, *entity_id),
             Command::QueueProduction { type_id } => sim.encode_production_record(
                 self.owner, ProductionEvent::Produce, *type_id, rules),
@@ -242,6 +258,8 @@ pub struct Copilot {
     manual_actors: BTreeSet<u64>,
     manual_domains: BTreeSet<Domain>,
     staged: VecDeque<Staged>,
+    beacons: std::collections::BTreeMap<u64, Beacon>,
+    next_beacon: u64,
     revoked: bool,
 }
 
@@ -251,7 +269,7 @@ impl Copilot {
             generation: 1, next_sequence: 0, grant: Grant::default(),
             active: Permissions::NONE, selected: BTreeSet::new(),
             manual_actors: BTreeSet::new(), manual_domains: BTreeSet::new(),
-            staged: VecDeque::new(), revoked: false })
+            staged: VecDeque::new(), beacons: Default::default(), next_beacon: 0, revoked: false })
     }
 
     fn advance_generation(&mut self) -> Result<(), Refusal> {
@@ -392,7 +410,7 @@ impl Copilot {
         if p.cancelled { return Err(Refusal::ManualPriority); }
         let frame = sim.session().binary_frame();
         if p.observed_frame > frame || frame - p.observed_frame > MAX_OBSERVATION_LAG {
-            return Err(Refusal::StaleGrant);
+            return Err(Refusal::StaleObservation);
         }
         self.check_subject(p.subject)?;
         self.authority.check(sim)?;
@@ -413,5 +431,110 @@ impl Copilot {
             results.push(ProposalResult { ticket: p.ticket, admission });
         }
         results
+    }
+}
+
+
+#[derive(Debug)]
+pub enum ObservationFailure {
+    Refused(Refusal),
+    Host(vera20k_wasm_ext::Invalid),
+    Status(vera20k_wasm_ext::Status),
+}
+
+const MAX_BEACONS: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BeaconKind { Attack, ExpandClaim, AssistProtect }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BeaconTarget {
+    Entity(u64),
+    Cell(u16, u16),
+    Region { x: u16, y: u16, width: u16, height: u16 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Beacon {
+    pub kind: BeaconKind,
+    pub target: BeaconTarget,
+    /// Local user intent priority, not a simulation scheduling priority.
+    pub priority: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BeaconView {
+    pub id: u64,
+    pub kind: BeaconKind,
+    pub priority: u8,
+    /// Hidden, gone or invalid target yields None, never a live position.
+    pub target: Option<BeaconTarget>,
+}
+
+impl Copilot {
+    fn check_local(&self, sim: &Simulation) -> Result<(), Refusal> {
+        if self.revoked { return Err(Refusal::Policy); }
+        self.authority.check(sim)
+    }
+
+    /// Same detached StandardSeatView contract as the bot snapshot, but
+    /// bound to the authenticated local player rather than an extra bot seat.
+    /// The local selection and beacon store do not enter the peer hash.
+    pub fn observe(&self, sim: &Simulation, rules: &RuleSet)
+        -> Result<std::sync::Arc<super::snapshot_view::SeatSnapshot>, ObservationFailure>
+    {
+        self.check_local(sim).map_err(ObservationFailure::Refused)?;
+        let index = sim.houses().index_of(self.authority.owner)
+            .ok_or(ObservationFailure::Refused(Refusal::Authority))?;
+        super::snapshot_view::capture_house_snapshot(sim, rules, index)
+            .map_err(ObservationFailure::Host)?.map_err(ObservationFailure::Status)
+    }
+
+    fn valid_target(&self, sim: &Simulation, rules: &RuleSet, target: BeaconTarget) -> bool {
+        let cell = |x, y| sim.resolved_terrain().is_some_and(|grid| grid.cell(x, y).is_some());
+        match target {
+            BeaconTarget::Entity(id) => self.authority.visible_entity(sim, rules, id),
+            BeaconTarget::Cell(x, y) => cell(x, y),
+            BeaconTarget::Region { x, y, width, height } => {
+                width != 0 && height != 0
+                    && x.checked_add(width - 1).zip(y.checked_add(height - 1))
+                        .is_some_and(|(end_x, end_y)| cell(x, y) && cell(end_x, end_y))
+            }
+        }
+    }
+
+    fn validate_beacon(&self, sim: &Simulation, rules: &RuleSet, beacon: Beacon) -> Result<(), Refusal> {
+        self.check_local(sim)?;
+        if beacon.priority > 100 { return Err(Refusal::Unsupported); }
+        if !self.valid_target(sim, rules, beacon.target) { return Err(Refusal::GoneOrForeign); }
+        Ok(())
+    }
+
+    /// Stable per-match intent ID, separate from world entity IDs.
+    /// The host does not translate these intentions into tactical orders.
+    pub fn create_beacon(&mut self, sim: &Simulation, rules: &RuleSet, beacon: Beacon) -> Result<u64, Refusal> {
+        self.validate_beacon(sim, rules, beacon)?;
+        if self.beacons.len() >= MAX_BEACONS { return Err(Refusal::Capacity); }
+        let id = self.next_beacon.checked_add(1).ok_or(Refusal::Capacity)?;
+        self.next_beacon = id;
+        self.beacons.insert(id, beacon);
+        Ok(id)
+    }
+
+    pub fn update_beacon(&mut self, sim: &Simulation, rules: &RuleSet, id: u64, beacon: Beacon) -> Result<(), Refusal> {
+        self.validate_beacon(sim, rules, beacon)?;
+        let entry = self.beacons.get_mut(&id).ok_or(Refusal::GoneOrForeign)?;
+        *entry = beacon;
+        Ok(())
+    }
+
+    pub fn cancel_beacon(&mut self, id: u64) -> bool { self.beacons.remove(&id).is_some() }
+
+    pub fn beacon_views(&self, sim: &Simulation, rules: &RuleSet) -> Result<Vec<BeaconView>, Refusal> {
+        self.check_local(sim)?;
+        Ok(self.beacons.iter().map(|(&id, beacon)| BeaconView {
+            id, kind: beacon.kind, priority: beacon.priority,
+            target: self.valid_target(sim, rules, beacon.target).then_some(beacon.target),
+        }).collect())
     }
 }
