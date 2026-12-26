@@ -147,6 +147,9 @@ pub enum ScanMission {
     /// Guard, Move, Harvest — the plain passive-acquire missions. All of them
     /// take the same mask, so they share one variant.
     Guard,
+    /// A player jet scans for airborne targets within the loaded AA
+    /// missile's range, even while following a move order.
+    AirGuard,
     /// Mask2, shared by Area Guard and Aircraft Patrol. The scanner's current
     /// mission independently selects Patrol's seven-cell radius floor.
     AreaGuard,
@@ -372,6 +375,7 @@ impl ScanMission {
     pub const fn literal_mask(self) -> u32 {
         match self {
             Self::Guard => 1,
+            Self::AirGuard => 1 | 4,
             Self::AreaGuard => 2,
             Self::Hunt => 0,
             Self::Quarry { mask, .. } => mask,

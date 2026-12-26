@@ -1937,11 +1937,15 @@ pub(crate) fn greatest_threat(
     // slots 0 and 1, or Phobos' current turret); do not duplicate that or
     // GetWeaponRange's rank/cargo logic here.
     let current_mission = scanner_mission.current().known();
-    let weapon_range = if mask & 3 != 0
-        && crate::sim::combat::threat_range::guard_range_leptons(
-            attacker_obj,
-            current_mission == Some(MissionType::AreaGuard),
-        ) == 0
+    // An AA patrol fires without giving chase. A large GuardRange must
+    // not let an unreachable aircraft outrank one the missile can hit.
+    let air_guard = attacker.scan_mission == ScanMission::AirGuard;
+    let weapon_range = if air_guard
+        || (mask & 3 != 0
+            && crate::sim::combat::threat_range::guard_range_leptons(
+                attacker_obj,
+                current_mission == Some(MissionType::AreaGuard),
+            ) == 0)
     {
         crate::sim::combat::threat_range::guard_weapon_range(
             scanner,
@@ -1971,7 +1975,11 @@ pub(crate) fn greatest_threat(
         0
     };
     // `0x006F9024..0x006F903E`: a healer on mission Guard (`+0xAC == 5`).
-    let range = scan_range(attacker_obj, mask, weapon_range, healer, current_mission);
+    let range = if air_guard {
+        ScanRange::CanFireAt
+    } else {
+        scan_range(attacker_obj, mask, weapon_range, healer, current_mission)
+    };
     let flags = threat_mask::flags_for(mask);
 
     // `TEST AL,0x3 ; JZ 0x006F9B6E @ 0x006F8FE0`: a mask without bit 0 or 1

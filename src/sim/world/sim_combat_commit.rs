@@ -1706,17 +1706,26 @@ pub(crate) fn dispatch_unit_lost_events(
     }
 }
 
+/// Only targets acquired through a scan use the owner's sensors when
+/// checking whether a cloaked object can be hit.
+pub enum DirectFireTarget {
+    Commanded(TargetKind),
+    Acquired(TargetKind),
+}
+
+impl From<TargetKind> for DirectFireTarget {
+    fn from(target: TargetKind) -> Self {
+        Self::Commanded(target)
+    }
+}
+
 impl Simulation {
-    /// A Wasm module's `FireWeapon`: object `id` fires weapon slot
-    /// `weapon_index` at `target` at once (the direct FireAt visit), when it
-    /// is alive, out of limbo and GetFireError (`0x006FC0B0`) answers
-    /// FIRE_OK for that slot and target. A bridge the shot breaks publishes
-    /// `BridgeStateChanged`, as a trigger action's damage does. `false`,
-    /// and no shot, when it may not fire.
+    /// Fire immediately if the shooter and target are eligible. A module's
+    /// `FireWeapon` supplies a plain target and retains its usual sight rules.
     pub fn fire_weapon_now(
         &mut self,
         id: u64,
-        target: TargetKind,
+        target: impl Into<DirectFireTarget>,
         weapon_index: i32,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1725,6 +1734,12 @@ impl Simulation {
         use crate::sim::combat::fire_error::FireError;
         use crate::sim::combat::fire_error_world::FireSubject;
         let sim = &*self;
+        let (target, fog) = match target.into() {
+            DirectFireTarget::Commanded(target) => (target, None),
+            DirectFireTarget::Acquired(target) => {
+                (target, Some(sim.fog.fire_view(&sim.house_alliances)))
+            }
+        };
         let ready = sim
             .substrate
             .entities
@@ -1749,7 +1764,7 @@ impl Simulation {
                             overlays: sim.map.overlay_grid.as_ref(),
                             power_states: &sim.power_states,
                             rules,
-                            fog: None,
+                            fog,
                             firer,
                             obj,
                             target: Some(target),

@@ -22,11 +22,13 @@ use crate::util::native_trig::facing_step_world_xy;
 
 const CELL: i32 = 256;
 const RADIAN: i32 = 10430; // 65536 heading units per revolution.
-const RADIUS: i32 = 4 * CELL;
-const HALF_LEG: i32 = 2 * CELL;
-const MAX_TURN: i32 = 560;
-const MAX_BANK: i32 = 1300; // 1000 * tan(roll), about 52 degrees at full bank.
-const ROLL_RATE: i32 = 82;
+const RADIUS: i32 = 13 * CELL / 2;
+// At Speed=14 the tightest sustained turn has a radius of about four
+// cells. Limit the heading change, leaving the aircraft's speed alone.
+const MAX_TURN: i32 = 352;
+const LEAD: i32 = 10;
+const MAX_BANK: i32 = 860; // 1000 * tan(roll), about 41 degrees at full bank.
+const ROLL_RATE: i32 = 52;
 const LIFT: i32 = 3 * RADIAN / 2; // 1.5 leptons/frame² at a 45 degree bank.
 const MAX_SINK: i32 = 22;
 const MAX_CLIMB: i32 = 20;
@@ -37,7 +39,6 @@ pub(crate) struct FlightStep {
     /// Ground track and nose direction, in the engine's full heading units.
     pub course: Option<(u16, u16)>,
     pub climb: Option<i32>,
-    pub cruise_percent: Option<i32>,
 }
 
 struct Controls {
@@ -126,16 +127,29 @@ impl Motion {
         let lag = (angular_speed - self.turn) * 3 / 4;
         self.turn = angular_speed - lag;
         let track = heading.wrapping_add(self.turn as u16);
-        let nose = track.wrapping_add((2 * angular_speed) as u16);
+        let nose = track.wrapping_add(angular_speed as u16);
         (track, nose)
     }
 
-    /// Ease the wings level on the long sides of a holding pattern. The
-    /// inbound course fixes its axis. Steer towards a tangent on the nearest
-    /// end and look ahead by the time the jet takes to roll into a turn.
+    /// Project the track through the roll so the pilot can start
+    /// straightening the wings before crossing the desired heading.
+    fn look_ahead(&self, here: [i32; 2], heading: u16, travel: i32) -> ([i32; 2], u16) {
+        let bend = LEAD * self.turn;
+        let midpoint = heading.wrapping_add((bend / 2) as u16);
+        (
+            facing_step_world_xy(here, midpoint, travel),
+            heading.wrapping_add(bend as u16),
+        )
+    }
+
+    /// Join a circle about the order. Keep the same direction once in
+    /// the turn and aim slightly inward or outward to correct the radius.
     fn orbit(&mut self, here: [i32; 2], centre: [i32; 2], heading: u16, speed: i32) -> i32 {
         if self.side == 0 {
-            self.side = if angle(heading, facing16_between(here, centre)) < 0 {
+            let bearing = angle(heading, facing16_between(here, centre));
+            self.side = if bearing.abs() < 2048 && self.turn != 0 {
+                self.turn.signum()
+            } else if bearing < 0 {
                 -1
             } else {
                 1
@@ -143,26 +157,19 @@ impl Motion {
             self.axis = heading;
         }
         let distance = native_xy_distance(centre[0] - here[0], centre[1] - here[1]);
-        if self.diving && distance < 3 * CELL {
-            return 0;
+        if distance < CELL || (self.diving && distance < 3 * CELL) {
+            // Cross the centre on the inbound heading before banking.
+            return angle(heading, self.axis) / LEAD;
         }
-        let ahead = heading.wrapping_add((8 * self.turn) as u16);
-        let point = facing_step_world_xy(
-            here,
-            heading.wrapping_add((4 * self.turn) as u16),
-            8 * speed,
-        );
-        let [u, v] = facing_step_world_xy([0; 2], self.axis, 1024);
-        let along = ((point[0] - centre[0]) * u + (point[1] - centre[1]) * v) / 1024;
-        let leg = along.clamp(-HALF_LEG, HALF_LEG);
-        let focus = [centre[0] + leg * u / 1024, centre[1] + leg * v / 1024];
-        let offset = native_xy_distance(focus[0] - point[0], focus[1] - point[1]) - RADIUS;
-        let correction = i32::from(facing16_between([0, 0], [offset * 2, -RADIUS]) as i16);
+        let (point, ahead) = self.look_ahead(here, heading, speed * LEAD);
+        let offset = native_xy_distance(centre[0] - point[0], centre[1] - point[1]) - RADIUS;
+        let correction = i32::from(facing16_between([0, 0], [2 * offset, -RADIUS]) as i16);
         let tangent =
-            facing16_between(point, focus).wrapping_add((self.side * (correction - 16384)) as u16);
-        let arc = (along.abs() - HALF_LEG + CELL).clamp(0, 2 * CELL);
-        let cruise = speed * RADIAN / RADIUS;
-        self.side * cruise * arc / (2 * CELL) + angle(ahead, tangent) / 14
+            facing16_between(point, centre).wrapping_add((self.side * (correction - 16384)) as u16);
+        // Blend in the steady turn rate on approach to the circle.
+        let orbit_rate = speed * RADIAN / RADIUS;
+        let join = (RADIUS - offset).clamp(0, RADIUS);
+        self.side * orbit_rate * join / RADIUS + angle(ahead, tangent) / 14
     }
 
     /// If a close target is behind the wings, extend the run until there
@@ -170,27 +177,15 @@ impl Motion {
     fn approach(&self, here: [i32; 2], aim: [i32; 2], heading: u16, speed: i32) -> i32 {
         let delta = angle(heading, facing16_between(here, aim));
         let distance = native_xy_distance(aim[0] - here[0], aim[1] - here[1]);
-        if distance < 5 * CELL && delta.abs() > 11000 {
+        if distance < 7 * CELL && delta.abs() > 11000 {
             return 0;
         }
-        let ahead = heading.wrapping_add((8 * self.turn) as u16);
-        let point = facing_step_world_xy(
-            here,
-            heading.wrapping_add((4 * self.turn) as u16),
-            (speed * 8).min(distance / 2),
-        );
+        let (point, ahead) = self.look_ahead(here, heading, (speed * LEAD).min(distance / 2));
         let aim_error = angle(ahead, facing16_between(point, aim));
         if aim_error.abs() > 28000 && self.turn.abs() > 60 {
             return self.turn.signum() * MAX_TURN;
         }
-        aim_error / 10
-    }
-
-    fn cruise_percent(&self) -> i32 {
-        // Drag in a steep turn, acceleration downhill and energy spent in
-        // the recovery. Fly's normal acceleration ramp still applies.
-        let drag = self.bank * self.bank / 125000;
-        (100 - drag - self.climb / 2).clamp(78, 110)
+        aim_error / 12
     }
 
     /// Pitch over only on the final inbound leg. Losing the target or
@@ -443,8 +438,8 @@ pub(crate) fn flight_controls(
             core.is_alive()
                 && height > 0
                 && !f.has_phase_callback()
-                && !matches!(current, Some(MissionType::Enter | MissionType::Retreat))
-                && mission.queued().known() != Some(MissionType::Enter)
+                && current != Some(MissionType::Retreat)
+                && (old.diving || mission.queued().known() != Some(MissionType::Enter))
         })
     else {
         controls.commit(modules, triggers, session, holder, old, Motion::default());
@@ -476,8 +471,8 @@ pub(crate) fn flight_controls(
     next.vertical(inbound, height, level.clamp(1, 65535));
     let limit = i32::from(body.rot_per_frame()).min(MAX_TURN);
     let mut step = FlightStep {
+        course: None,
         climb: next.diving.then_some(next.climb),
-        ..FlightStep::default()
     };
     if matches!(current, Some(MissionType::Guard | MissionType::AreaGuard))
         && mission.queued().known().is_none()
@@ -490,9 +485,8 @@ pub(crate) fn flight_controls(
         let desired = next.orbit(here, centre, heading, speed);
         let (steer, nose) = next.steer(desired, heading, speed, limit);
         step.course = Some((steer, nose));
-        step.cruise_percent = Some(next.cruise_percent());
-        // A holding pattern always has another leg ahead. The archived
-        // order stays at the centre, even for an aircraft out of ammo.
+        // Keep the archived order at the centre of the orbit, including
+        // while an empty jet waits for an available pad.
         let [x, y] = facing_step_world_xy(here, steer, 8 * CELL);
         if let Some(state) = entities
             .get_mut(id)
@@ -501,15 +495,25 @@ pub(crate) fn flight_controls(
         {
             state.retain_destination(DriveCoord { x, y, z: level }, None, || 0);
             state.select_destination_mode(0, false, true, false);
-            state.request_full_speed();
         }
     } else {
         next.side = 0;
         next.axis = 0;
         let dest = fly.destination();
         let aim = bomb_aim.or_else(|| {
-            (current == Some(MissionType::Move) && (dest.x != 0 || dest.y != 0))
-                .then_some([dest.x, dest.y])
+            if dest.x == 0 && dest.y == 0 {
+                return None;
+            }
+            // Keep sweeping turns on the way home and on missile runs.
+            // Hand the last approach back to docking and weapon alignment.
+            let steer = match current {
+                Some(MissionType::Move) => true,
+                Some(MissionType::Enter | MissionType::Attack) => {
+                    native_xy_distance(dest.x - here[0], dest.y - here[1]) > 7 * CELL
+                }
+                _ => false,
+            };
+            steer.then_some([dest.x, dest.y])
         });
         if let Some(aim) = aim
             && mission.queued().known().is_none()
@@ -518,7 +522,6 @@ pub(crate) fn flight_controls(
         {
             let desired = next.approach(here, aim, heading, speed);
             step.course = Some(next.steer(desired, heading, speed, limit));
-            step.cruise_percent = Some(next.cruise_percent());
         } else {
             next.steer(0, heading, speed, limit);
         }
@@ -563,14 +566,14 @@ mod tests {
         for _ in 0..32 {
             jet.steer(MAX_TURN, 0, 35, MAX_TURN);
         }
-        assert!(jet.cruise_percent() < 100);
+        assert!((MAX_TURN - 1..=MAX_TURN).contains(&jet.turn));
         let mut fast = jet;
         fast.steer(MAX_TURN, 0, 50, MAX_TURN);
         assert!(fast.turn < jet.turn);
         for _ in 0..45 {
             jet.steer(0, 0, 35, MAX_TURN);
         }
-        assert_eq!((jet.bank, jet.turn, jet.cruise_percent()), (0, 0, 100));
+        assert_eq!((jet.bank, jet.turn), (0, 0));
     }
 
     #[test]
@@ -582,7 +585,7 @@ mod tests {
             let mut jet = Motion::default();
             let mut revolution = 0;
             for frame in 0..950 {
-                let speed = 35 * jet.cruise_percent() / 100;
+                let speed = ra2_speed_to_leptons_per_frame(14);
                 let demand = jet.orbit(here, centre, heading, speed);
                 let (track, _) = jet.steer(demand, heading, speed, MAX_TURN);
                 here = facing_step_world_xy(here, heading, speed);
@@ -590,7 +593,7 @@ mod tests {
                 if frame >= 150 {
                     let distance = native_xy_distance(here[0] - centre[0], here[1] - centre[1]);
                     assert!(
-                        (3 * CELL..7 * CELL).contains(&distance),
+                        (RADIUS - CELL..RADIUS + CELL).contains(&distance),
                         "{frame} {distance}"
                     );
                     assert_eq!(jet.side, side);
@@ -598,7 +601,7 @@ mod tests {
                     revolution += jet.turn * side;
                 }
             }
-            assert!((2 * 65536..4 * 65536).contains(&revolution));
+            assert!((2 * 65536..3 * 65536).contains(&revolution));
         }
     }
 
@@ -616,7 +619,7 @@ mod tests {
                         crossed = true;
                         break;
                     }
-                    let speed = 35 * jet.cruise_percent() / 100;
+                    let speed = ra2_speed_to_leptons_per_frame(14);
                     let want = jet.approach(here, target, heading, speed);
                     let (track, _) = jet.steer(want, heading, speed, MAX_TURN);
                     here = facing_step_world_xy(here, heading, speed);
