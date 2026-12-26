@@ -20,14 +20,14 @@ fn tech_rules_with_mobile_base(mobile: bool) -> RuleSet {
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
-         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n10=BARR\n11=VAULT\n\
+         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n10=BARR\n11=VAULT\n12=AIRPORT\n[AIRPORT]\nStrength=500\nNeedsEngineer=yes\nSuperWeapon=ParaDropSpecial\nBaseNormal=yes\n\
          [YARD]\nStrength=1000\nCost=3000\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
          [REFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\n\
          [WEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nFactory=UnitType\nTechLevel=1\n\
          [LAB]\nStrength=500\nCost=2000\nPower=-100\nOwner=Americans,Russians\nAIBuildThis=yes\nTechLevel=1\n\
          [REACTOR]\nStrength=1000\nCost=1000\nPower=2000\nExplodes=yes\nDeathWeapon=NUKEDEATH\nOwner=Americans,Russians\nTechLevel=1\n\
          [POWR]\nStrength=750\nCost=800\nPower=200\nOwner=Americans,Russians\nTechLevel=1\n\
-         [PILL]\nStrength=400\nCost=500\nPower=-10\nIsBaseDefense=yes\nPrimary=GUN\nOwner=Americans,Russians\nTechLevel=1\n\
+         [PILL]\nAntiInfantryValue=10\nStrength=400\nCost=500\nPower=-10\nIsBaseDefense=yes\nPrimary=GUN\nOwner=Americans,Russians\nTechLevel=1\n\
          [DEPOT]\nStrength=1200\nCost=800\nPower=-25\nUnitRepair=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [WALL]\nStrength=300\nCost=100\nWall=yes\nGuardRange=5\nInsignificant=yes\nBaseNormal=no\nOwner=Americans,Russians\nTechLevel=1\n\
          [CLON]\nStrength=600\nCost=2500\nPower=-200\nCloning=yes\nOwner=Americans,Russians\nTechLevel=1\n\
@@ -1671,4 +1671,19 @@ fn mobile_base_normal_provider_adds_a_tech_site_box() {
     // LAB is 3x3 with Adjacent=3: one cell at (12,10) yields x 6..=16,
     // y 4..=14 in the pack's (min_x, max_x, min_y, max_y) convention.
     assert!(boxes.contains(&(6, 16, 4, 14)), "{boxes:?}");
+}
+
+#[test]
+fn cover_a_forward_airport_only_after_guarding_home() {
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 5000);
+    remember_enemy_base(&mut sim, owner, (60, 31));
+    sim.spawn_object("AIRPORT", "Russians", 49, 31, 0, &rules).unwrap();
+    let tower = rules.object_in_category(crate::rules::object_type::ObjectCategory::Building, "PILL").unwrap();
+    assert!(tech_site(&sim, &rules, owner, tower).is_none());
+    sim.spawn_object("PILL", "Russians", 34, 31, 0, &rules).unwrap();
+    let site = tech_site(&sim, &rules, owner, tower).unwrap();
+    assert!(site.0 > 49 && site.0 <= 54);
+    sim.spawn_object("PILL", "Russians", site.0 as u16, site.1 as u16, 0, &rules).unwrap();
+    assert!(tech_site(&sim, &rules, owner, tower).is_none());
 }
