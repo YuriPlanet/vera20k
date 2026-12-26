@@ -2471,6 +2471,9 @@ pub(crate) fn think_keeping(
             sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders,
             dangers, log,
         );
+        if tuning.next_gen && tuning.air_guard_ships {
+            strikes::screen_air(sim, view, profiles, state, orders, &mut naval);
+        }
         // Ships that hit aircraft keep to the water by the base while it
         // remembers enemy aircraft (`AirGuardShips=`); the navy goes on
         // without them.
