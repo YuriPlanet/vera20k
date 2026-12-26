@@ -62,6 +62,8 @@ pub mod module_projectile;
 pub(crate) use vera20k_sim_world::sim::combat::inviso_scatter;
 pub mod laser;
 pub use vera20k_sim_combat_core::sim::combat::line_of_fire;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod multi_weapon_tests;
 mod object_health;
 pub(crate) mod parallel_bullets;
 pub mod parallel_fire;

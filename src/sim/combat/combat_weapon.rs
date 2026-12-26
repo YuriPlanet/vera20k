@@ -927,7 +927,11 @@ pub fn verses_is_zero(warhead: Option<&WarheadType>, armor: ArmorId) -> bool {
 }
 
 /// Class overrides and base-ladder arms whose answer never reads the target.
-fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -> Option<i32> {
+fn target_independent_weapon_index(
+    phobos: bool,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+) -> Option<i32> {
     match attacker.kind {
         TechnoKind::Infantry if obj.deploy_fire => {
             return Some(if attacker.deploy_fire_active {
@@ -942,8 +946,9 @@ fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -
         _ => {}
     }
     // A @ 0x006F333B: turreted non-gattling types fire the gunner slot,
-    // unconditionally (`-1` collapses to 0).
-    if obj.turret_count > 0 && !obj.is_gattling {
+    // unconditionally (`-1` collapses to 0), unless Phobos `MultiWeapon=yes`
+    // owns weapon selection.
+    if obj.turret_count > 0 && !obj.is_gattling && !obj.uses_multi_weapon(phobos) {
         return Some(if attacker.current_weapon_number == -1 {
             0
         } else {
@@ -977,8 +982,11 @@ pub fn fixed_weapon_index_with_slots(
     if attacker.is_occupied_building && attacker_obj.is_battle_bunker() {
         return None;
     }
-    if let Some(index) = target_independent_weapon_index(attacker_obj, attacker) {
+    if let Some(index) = target_independent_weapon_index(rules.phobos(), attacker_obj, attacker) {
         return Some(index);
+    }
+    if attacker_obj.uses_multi_weapon(rules.phobos()) {
+        return None;
     }
     // Arms C/D/E: without both weapons or with a NeverUse secondary,
     // `techno_what_weapon_should_i_use` always returns 0.
@@ -1021,8 +1029,11 @@ pub(super) fn fixed_weapon_index_for_target(
     if attacker.is_occupied_building && attacker_obj.is_battle_bunker() {
         return None;
     }
-    if let Some(index) = target_independent_weapon_index(attacker_obj, attacker) {
+    if let Some(index) = target_independent_weapon_index(rules.phobos(), attacker_obj, attacker) {
         return Some(index);
+    }
+    if attacker_obj.uses_multi_weapon(rules.phobos()) {
+        return None;
     }
     let secondary = get_weapon(attacker_entity, attacker_obj, 1, entities, rules, interner);
     let primary = secondary.and_then(|_| {
@@ -1054,10 +1065,171 @@ pub fn what_weapon_should_i_use<'r>(
     {
         return BUNKER_AIR_WEAPON;
     }
-    if let Some(index) = target_independent_weapon_index(obj, attacker) {
+    if let Some(index) = target_independent_weapon_index(rules.phobos(), obj, attacker) {
         return index;
     }
+    if obj.uses_multi_weapon(rules.phobos()) {
+        return select_multi_weapon(rules, obj, attacker, target, get_weapon);
+    }
     techno_what_weapon_should_i_use(rules, obj, attacker, target, get_weapon)
+}
+
+/// Phobos `TechnoExt::PickWeaponIndex` for `MultiWeapon=yes` types: evaluates
+/// slots `0..MultiWeapon.SelectCount`, honoring `MultiWeapon.IsSecondary`,
+/// projectile AA/AG admission, warhead verses, and target-filter gates.
+fn select_multi_weapon<'r>(
+    rules: &'r RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetFacts>,
+    mut get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
+) -> i32 {
+    let select_count = obj.multi_weapon_select_count();
+    if select_count == 0 {
+        return 0;
+    }
+    let Some(target) = target else {
+        return 0;
+    };
+    if let Some(slot) = attacker.open_transport_weapon {
+        return slot;
+    }
+    if rules.ares()
+        && obj.ammo >= 0
+        && let Some(slot) = obj.techno_combat().ammo().no_ammo_weapon(attacker.ammo)
+    {
+        return slot;
+    }
+
+    let target_high_flying = target.techno().is_some_and(TargetFacts::is_high_flying);
+    let secondary_only = match *target {
+        TargetFacts::Cell {
+            land_type,
+            tile_in_water_set,
+            bridge_flag,
+            ..
+        } => {
+            let on_land = land_type != LandType::Water.as_index() && !tile_in_water_set;
+            (on_land || (bridge_flag && obj.naval)) && obj.land_targeting == 2
+        }
+        TargetFacts::Techno {
+            flight,
+            on_bridge,
+            cell_land_type,
+            ..
+        } => {
+            let on_water = !flight.high()
+                && !on_bridge
+                && (cell_land_type == LandType::Water.as_index()
+                    || cell_land_type == LandType::Beach.as_index());
+            let naval_secondary = on_water && select_naval_targeting_weapon(obj, Some(target)) == 1;
+            (attacker.kind == TechnoKind::Building && attacker.is_overpowered_building)
+                || (attacker.kind == TechnoKind::Aircraft && attacker.aircraft_spawn_collision)
+                || naval_secondary
+                || (!flight.high() && !on_water && obj.land_targeting == 2)
+        }
+        TargetFacts::Terrain => false,
+    };
+
+    let mut first_primary: Option<i32> = None;
+    let mut first_secondary: Option<i32> = None;
+
+    for idx in 0..select_count as i32 {
+        let Some(weapon) = get_weapon(idx) else {
+            continue;
+        };
+        if weapon.never_use {
+            continue;
+        }
+        let is_secondary = obj.multi_weapon_is_secondary(idx);
+        if secondary_only && !is_secondary {
+            continue;
+        }
+        let proj_ok = if target_high_flying {
+            projectile_aa(rules, weapon)
+        } else {
+            rules
+                .weapon_projectile(weapon)
+                .map_or(true, |proj| proj.ag)
+        };
+        if !proj_ok {
+            continue;
+        }
+        if let TargetFacts::Techno {
+            obj: target_obj,
+            kind,
+            is_ally,
+            ..
+        } = target
+        {
+            if let Some(warhead) = rules.weapon_warhead(weapon) {
+                if warhead.airstrike {
+                    if !airstrike_secondary_selected(true, warhead, target_obj, *kind) {
+                        continue;
+                    }
+                } else if warhead.electric_assault {
+                    if !(*kind == TechnoKind::Building && *is_ally && target_obj.overpowerable) {
+                        continue;
+                    }
+                } else if !warhead.mind_control
+                    && !warhead.temporal
+                    && !warhead.ivan_bomb
+                    && verses_is_zero(Some(warhead), target.armor_for(Some(warhead)))
+                {
+                    continue;
+                }
+            }
+            if !weapon.skip_weapon_picking() {
+                let target_kind = match kind {
+                    TechnoKind::Building => crate::rules::phobos_crit::AffectedTarget::BUILDING,
+                    TechnoKind::Infantry => crate::rules::phobos_crit::AffectedTarget::INFANTRY,
+                    TechnoKind::Unit => crate::rules::phobos_crit::AffectedTarget::UNIT,
+                    TechnoKind::Aircraft => crate::rules::phobos_crit::AffectedTarget::AIRCRAFT,
+                };
+                if weapon.weapon_targeting().can_target.bits() & target_kind.bits() == 0 {
+                    continue;
+                }
+                let house_mask = if *is_ally {
+                    crate::rules::phobos_shields::AffectedHouse::OWNER.bits()
+                        | crate::rules::phobos_shields::AffectedHouse::ALLIES.bits()
+                } else {
+                    crate::rules::phobos_shields::AffectedHouse::ENEMIES.bits()
+                };
+                if weapon.can_target_houses().bits() & house_mask == 0 {
+                    continue;
+                }
+            }
+        } else if let TargetFacts::Cell {
+            land_type,
+            tile_in_water_set,
+            ..
+        } = *target
+            && !weapon.skip_weapon_picking()
+        {
+            let on_water = land_type == LandType::Water.as_index() || tile_in_water_set;
+            let cell_kind = if on_water {
+                crate::rules::phobos_crit::AffectedTarget::WATER
+            } else {
+                crate::rules::phobos_crit::AffectedTarget::LAND
+            };
+            if weapon.weapon_targeting().can_target.bits() & cell_kind.bits() == 0 {
+                continue;
+            }
+        }
+        if is_secondary {
+            if first_secondary.is_none() {
+                first_secondary = Some(idx);
+            }
+        } else if first_primary.is_none() {
+            first_primary = Some(idx);
+        }
+    }
+
+    if secondary_only {
+        first_secondary.unwrap_or(0)
+    } else {
+        first_primary.or(first_secondary).unwrap_or(0)
+    }
 }
 
 /// Whether the airstrike secondary is selected for a techno target.
@@ -1735,7 +1907,7 @@ fn select_weapon_index_against_in_query_resolved(
     alliances: Option<&HouseAlliances>,
 ) -> Option<i32> {
     if !(attacker.is_occupied_building && attacker_obj.is_battle_bunker())
-        && let Some(index) = target_independent_weapon_index(attacker_obj, attacker)
+        && let Some(index) = target_independent_weapon_index(rules.phobos(), attacker_obj, attacker)
     {
         return Some(index);
     }
