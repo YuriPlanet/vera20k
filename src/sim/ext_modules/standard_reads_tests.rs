@@ -2218,7 +2218,7 @@ mod offline_async_tests {
     // seat/frame, submits exactly one Move (retry on Busy), then polls and
     // acknowledges only the expected terminal receipt. It never uses the
     // synchronous order API or the native diagnostic receipt journal.
-    fn mover(actor: u64, seat: usize, target: i64, terminal_code: i64) -> Vec<u8> {
+    pub(super) fn mover(actor: u64, seat: usize, target: i64, terminal_code: i64) -> Vec<u8> {
         let expected_seat = house_ref(seat);
         wat::parse_str(format!(r#"(module
           (import "vera:sim@1.0" "frame" (func $frame (result i32)))
@@ -3076,5 +3076,102 @@ mod player_proxy_tests {
         let results = pilot.flush(&mut scene.sim, &scene.rules);
         assert!(matches!(&results[0].admission, Admission::Refused(Refusal::Authority)));
         assert_eq!(scene.sim.pending_local_command_count(), 0);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    mod worker_integration {
+        use super::*;
+        use crate::sim::ext_modules::offline_async::{Config, WorkerPhase, player_worker::PlayerWorker};
+        use crate::sim::world::{FrameEffects, TickLane};
+        use std::time::{Duration, Instant};
+
+        fn config() -> Config { Config { snapshot_interval: 1, max_observation_lag: 600, mailbox_capacity: 8 } }
+        fn mover(scene: &Arena, actor: u64, result: i64) -> Vec<u8> {
+            super::super::offline_async_tests::mover(actor, 1, cell_ref(12, 10), result)
+        }
+        fn step(scene: &mut Arena, worker: &mut PlayerWorker, selected: std::collections::BTreeSet<u64>, manual: bool) {
+            worker.before_frame(&mut scene.sim, &scene.rules, selected, manual).unwrap();
+            let mut observer = |sim: &Simulation, record: &crate::sim::command::CommandRecord, applied| {
+                worker.observe_native(sim, record, applied);
+            };
+            let result = scene.sim.advance_app_frame(&[], &scene.rules, 67, TickLane::Ordinary,
+                &mut FrameEffects::empty().with_command_applied(&mut observer)).unwrap();
+            assert!(result.tick.frame_committed && result.network_failure.is_none());
+            worker.finish_frame(result.tick.frame_committed);
+        }
+        fn wait(mut ready: impl FnMut() -> bool) {
+            let end = Instant::now() + Duration::from_secs(5);
+            while !ready() { assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(2)); }
+        }
+        fn drive(scene: &mut Arena, worker: &mut PlayerWorker, selected: std::collections::BTreeSet<u64>) {
+            let end = Instant::now() + Duration::from_secs(5);
+            while worker.diagnostics().acknowledged == 0 {
+                assert!(Instant::now() < end, "Copilot diagnostics: {:?}", worker.diagnostics());
+                step(scene, worker, selected.clone(), false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        #[test]
+        fn player_worker_real_guest_applied_and_acknowledged() {
+            let mut scene = local_scene(false);
+            let actor = scene.hidden_enemy;
+            let bytes = mover(&scene, actor, 4);
+            let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
+            drive(&mut scene, &mut worker, Default::default());
+            let d = worker.diagnostics();
+            eprintln!("copilot actual receiver: {d:?}");
+            assert_eq!((d.submitted, d.admitted, d.applied, d.acknowledged, d.indeterminate), (1,1,1,1,0));
+            assert!(scene.sim.entities().get(actor).unwrap().navigation.nav_com().is_some());
+        }
+        #[test]
+        fn player_worker_foreign_actor_receives_refusal() {
+            let mut scene = local_scene(false);
+            let bytes = mover(&scene, scene.own, 5);
+            let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
+            drive(&mut scene, &mut worker, Default::default());
+            let d = worker.diagnostics();
+            eprintln!("copilot foreign refusal: {d:?}");
+            assert_eq!((d.admitted,d.applied,d.refused,d.acknowledged),(0,0,1,1));
+        }
+        #[test]
+        fn player_worker_manual_barrier_refuses_old_snapshot_after_release() {
+            let mut scene = local_scene(false);
+            let actor = scene.hidden_enemy;
+            let bytes = mover(&scene, actor, 5);
+            let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
+            worker.pause_for_test(true);
+            step(&mut scene, &mut worker, Default::default(), false);
+            wait(|| worker.diagnostics().phase == WorkerPhase::Thinking);
+            let before = scene.sim.session().binary_frame();
+            // Native manual Stop really enters OutList while Guest is thinking.
+            let owner = scene.sim.houses().order()[1];
+            let record = scene.sim.encode_stop_record(owner, actor).unwrap();
+            let tick = scene.sim.session().tick();
+            assert!(scene.sim.issue_local_command(CommandEnvelope::synchronized(record, tick)));
+            step(&mut scene, &mut worker, [actor].into_iter().collect(), false);
+            step(&mut scene, &mut worker, Default::default(), false);
+            assert_eq!(scene.sim.session().binary_frame(), before + 2);
+            worker.pause_for_test(false);
+            drive(&mut scene, &mut worker, Default::default());
+            let d = worker.diagnostics();
+            eprintln!("copilot manual barrier: {d:?}");
+            assert_eq!((d.admitted,d.applied,d.refused,d.acknowledged),(0,0,1,1));
+            assert!(d.manual_barriers >= 2);
+        }
+        #[test]
+        fn player_worker_network_rejected_and_stop_does_not_join() {
+            let mut scene = local_scene(false);
+            let bytes = mover(&scene, scene.hidden_enemy, 4);
+            let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
+            worker.pause_for_test(true);
+            step(&mut scene, &mut worker, Default::default(), false);
+            wait(|| worker.diagnostics().phase == WorkerPhase::Thinking);
+            scene.sim.install_session_mode(ScenarioGameMode::Lan);
+            assert!(worker.before_frame(&mut scene.sim, &scene.rules, Default::default(), false).is_err());
+            let retired = worker.stop();
+            wait(|| retired.finished());
+            assert!(PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).is_err());
+            assert_eq!(scene.sim.pending_local_command_count(), 0);
+        }
     }
 }

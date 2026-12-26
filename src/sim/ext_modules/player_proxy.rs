@@ -472,7 +472,7 @@ pub struct BeaconView {
 }
 
 impl Copilot {
-    fn check_local(&self, sim: &Simulation) -> Result<(), Refusal> {
+    pub(super) fn check_local(&self, sim: &Simulation) -> Result<(), Refusal> {
         if self.revoked { return Err(Refusal::Policy); }
         self.authority.check(sim)
     }
@@ -536,5 +536,69 @@ impl Copilot {
             id, kind: beacon.kind, priority: beacon.priority,
             target: self.valid_target(sim, rules, beacon.target).then_some(beacon.target),
         }).collect())
+    }
+}
+
+
+/// Match-owner handle; not a world component and never serialized. A prior
+/// non-returning worker prevents a replacement from leaking more threads.
+#[derive(Default)]
+pub struct Session {
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    worker: Option<super::offline_async::player_worker::PlayerWorker>,
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    retiring: Option<super::offline_async::player_worker::Retiring>,
+}
+
+impl Session {
+    pub fn active(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        { self.worker.is_some() }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        { false }
+    }
+    pub fn start(&mut self, sim: &Simulation, bytes: &[u8], allowed: Permissions) -> Result<(), String> {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        {
+            if self.active() { return Err("Copilot already active".into()); }
+            if self.retiring.as_ref().is_some_and(|r| !r.finished()) {
+                return Err("Previous Copilot has not returned; restart the game process if stuck".into());
+            }
+            self.retiring = None;
+            self.worker = Some(super::offline_async::player_worker::PlayerWorker::start(sim, bytes, allowed, Default::default())?);
+            log::info!(target: "copilot", "enabled permissions={allowed:?}");
+            Ok(())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        { let _ = (sim, bytes, allowed); Err("Copilot requires a desktop runtime".into()) }
+    }
+    pub fn stop(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        if let Some(worker) = self.worker.take() {
+            log::info!(target: "copilot", "disabled: {:?}", worker.diagnostics());
+            self.retiring = Some(worker.stop());
+        }
+    }
+    pub fn before_frame(&mut self, sim: &mut Simulation, rules: &RuleSet, selected: BTreeSet<u64>, manual_busy: bool) {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        if let Some(worker) = self.worker.as_mut() {
+            if let Err(error) = worker.before_frame(sim, rules, selected, manual_busy) {
+                log::warn!(target: "copilot", "{error}; restoring manual control"); self.stop();
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        let _ = (sim, rules, selected, manual_busy);
+    }
+    pub fn observe_native(&mut self, sim: &Simulation, record: &CommandRecord, applied: bool) {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        if let Some(worker) = self.worker.as_mut() { worker.observe_native(sim, record, applied); }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        let _ = (sim, record, applied);
+    }
+    pub fn finish_frame(&mut self, committed: bool) {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        if let Some(worker) = self.worker.as_mut() { worker.finish_frame(committed); }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        let _ = committed;
     }
 }
