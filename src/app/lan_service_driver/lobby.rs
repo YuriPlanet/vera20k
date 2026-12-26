@@ -158,41 +158,16 @@ fn lobby_request(
             );
         }
         LanServiceRequest::Join { game_id, observe } => {
-            let (peer, build_version) = {
-                let service = match_state
-                    .lan_service
-                    .as_ref()
-                    .ok_or_else(closed_visit)?;
-                let peer = service
-                    .game_endpoint(game_id)
-                    .ok_or_else(|| anyhow::anyhow!("LAN game is no longer advertised"))?;
-                (peer, service.build_version().to_owned())
-            };
-            let local = frontend.multiplayer_shell_runtime.local_participant();
-            let request = crate::net::lan_messages::LanJoinRequest {
-                country: local.slot.country_shell_value(observe),
-                color: local.slot.color_shell_value(),
-                version: crate::net::lan_messages::LanVersionInterval::RETAIL,
-                compatibility: compatibility(process_assets)
-                    .ok_or_else(|| anyhow::anyhow!("retail compatibility inputs unavailable"))?,
-                observer_request: u32::from(observe),
-            };
-            let nonce = fresh_nonce()?;
-            let proof = LanSessionProof {
-                scope: SessionScope {
-                    epoch: [0; 16],
-                    revision: 0,
-                },
-                join_nonce: nonce,
-                admission_nonce: [0; 16],
-                version: build_version,
-                rules_digest: String::new(),
-            };
-            let join = LanMessage::join_request(&name, &[], request)?.with_session_proof(&proof)?;
-            let service = match_state.lan_service.as_mut().ok_or_else(closed_visit)?;
-            if service.queue_setup(std::iter::once((join.as_bytes().to_vec(), direct(peer))))? {
-                service.begin_join_attempt(peer, nonce);
-            }
+            let peer = match_state
+                .lan_service
+                .as_ref()
+                .ok_or_else(closed_visit)?
+                .game_endpoint(game_id)
+                .ok_or_else(|| anyhow::anyhow!("LAN game is no longer advertised"))?;
+            send_join_request(match_state, frontend, process_assets, &name, peer, observe)?;
+        }
+        LanServiceRequest::DirectJoin { endpoint, observe } => {
+            send_join_request(match_state, frontend, process_assets, &name, endpoint, observe)?;
         }
         LanServiceRequest::CancelJoin { game_id } => {
             let now = crate::app::match_runtime::frame_pacer::frame_bucket(
@@ -249,6 +224,49 @@ fn lobby_request(
                 false,
             );
         }
+    }
+    Ok(())
+}
+
+/// Queue one Type3 join request for `peer`, discovered or directly addressed.
+fn send_join_request(
+    match_state: &mut MatchState,
+    frontend: &FrontendState,
+    process_assets: &ProcessAssets,
+    name: &str,
+    peer: SocketAddrV4,
+    observe: bool,
+) -> anyhow::Result<()> {
+    let build_version = match_state
+        .lan_service
+        .as_ref()
+        .ok_or_else(closed_visit)?
+        .build_version()
+        .to_owned();
+    let local = frontend.multiplayer_shell_runtime.local_participant();
+    let request = crate::net::lan_messages::LanJoinRequest {
+        country: local.slot.country_shell_value(observe),
+        color: local.slot.color_shell_value(),
+        version: crate::net::lan_messages::LanVersionInterval::RETAIL,
+        compatibility: compatibility(process_assets)
+            .ok_or_else(|| anyhow::anyhow!("retail compatibility inputs unavailable"))?,
+        observer_request: u32::from(observe),
+    };
+    let nonce = fresh_nonce()?;
+    let proof = LanSessionProof {
+        scope: SessionScope {
+            epoch: [0; 16],
+            revision: 0,
+        },
+        join_nonce: nonce,
+        admission_nonce: [0; 16],
+        version: build_version,
+        rules_digest: String::new(),
+    };
+    let join = LanMessage::join_request(name, &[], request)?.with_session_proof(&proof)?;
+    let service = match_state.lan_service.as_mut().ok_or_else(closed_visit)?;
+    if service.queue_setup(std::iter::once((join.as_bytes().to_vec(), direct(peer))))? {
+        service.begin_join_attempt(peer, nonce);
     }
     Ok(())
 }

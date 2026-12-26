@@ -82,6 +82,57 @@ fn paint_create_box(
     overlay.texts.extend(widgets.texts);
 }
 
+/// VERA's Direct Connect box (`LanShellRuntime::direct_connect`): the online
+/// box's art, then its buttons and its address edit as its widgets hold them.
+fn paint_direct_connect_box(
+    ime: &ImeState,
+    renderer: &RendererState,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
+    overlay: &mut ShellFrameOverlay,
+) {
+    use crate::app::shell_lan::{
+        CANCEL, DIRECT_CONNECT_ADDRESS, DIRECT_CONNECT_ADDRESS_CAPTION, MODAL, OK,
+    };
+    let layout = crate::app::shell_lan::direct_connect_box_layout(&renderer.gpu);
+    overlay.controls.extend(super::wol_lobby::online_box(
+        atlas,
+        layout.dialog,
+        layout.scale,
+    ));
+    let controller = dialogs;
+    let Some(root) = controller.root_in(MODAL) else {
+        return;
+    };
+    let ids = [
+        OK,
+        CANCEL,
+        DIRECT_CONNECT_ADDRESS,
+        DIRECT_CONNECT_ADDRESS_CAPTION,
+    ];
+    let style = super::gui_paint::GuiStyle::popup();
+    let widgets = super::gui_paint::paint_gui_ids(
+        ime,
+        &renderer.bit_font,
+        shell_art,
+        dialogs,
+        rules,
+        strings,
+        controller.gui(),
+        root,
+        ids,
+        layout.scale,
+        style,
+    );
+    overlay
+        .controls
+        .extend(widgets.lane(Material::Controls).copied());
+    overlay.texts.extend(widgets.texts);
+}
+
 /// BB's message box as it shows, when one is up.
 fn lan_notice(
     lan: &Option<LanShellRuntime>,
@@ -368,6 +419,18 @@ pub fn render_lan_lobby(
     }
     if runtime.creating() {
         paint_create_box(
+            &platform.ime,
+            renderer,
+            shell_art,
+            dialogs,
+            rules,
+            strings,
+            atlas,
+            &mut overlay,
+        );
+    }
+    if runtime.direct_connect() {
+        paint_direct_connect_box(
             &platform.ime,
             renderer,
             shell_art,
