@@ -233,7 +233,7 @@ pub(crate) fn mcv_deploy_building<'r>(
 /// Resolves the first Construction Yard `ObjectType` for `owner`'s standing yards
 /// or buildable MCVs (used when checking candidate deploy sites before an MCV
 /// exists yet).
-fn house_yard_type<'r>(
+pub(super) fn house_yard_type<'r>(
     sim: &Simulation,
     rules: &'r RuleSet,
     view: &View,
@@ -876,7 +876,7 @@ pub(super) fn manage_mcv(
     let mcvs: Vec<&Own> = view
         .own
         .iter()
-        .filter(|object| object.kind == Kind::Mcv && !object.in_team)
+        .filter(|object| object.kind == Kind::Mcv && !object.in_team && !orders.held(object.id))
         .collect();
     let naval_yards = view
         .own

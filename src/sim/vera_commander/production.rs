@@ -123,6 +123,7 @@ pub(crate) struct Situation {
     pub ferry: bool,
     /// How many more transports it wants.
     pub transports_wanted: i32,
+    pub island_load: i32,
     /// More land units wait at home than its transports carry in two trips.
     pub ferry_full: bool,
     /// It has neither a construction yard nor a vehicle that deploys into one.
@@ -885,6 +886,7 @@ pub(crate) fn plan_with_roster(
             }
             if profile.kind == Kind::Transport && !profile.no_manual_enter {
                 if situation.transports_wanted > 0
+                    && (situation.island_load == 0 || super::army::island_ore::carries(profile, situation.island_load))
                     && transport.is_none()
                     && matches!(
                         profile.zone,
