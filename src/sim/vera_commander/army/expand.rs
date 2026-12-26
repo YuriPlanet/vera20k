@@ -647,15 +647,24 @@ pub(crate) fn expansion_ore_site(
             continue;
         }
         let direct = open.get_or_init(|| {
+            if !view.own.iter().any(|unit| unit.kind.building()
+                && sim.interner().object_type(unit.type_id, rules)
+                    .is_some_and(|ty| ty.base_normal && ty.needs_engineer)) {
+                return None;
+            }
             let house = sim.houses().get(&view.owner)?;
             let ty = crate::sim::ai_buildable::first_buildable_from_array(
                 rules, &rules.build_refinery_types,
                 sim.interner().resolve(house.house_type_id()), house.side_index(),
                 sim.session().game_options().super_weapons,
             )?;
-            crate::sim::commander_bridge::refinery_field_site(sim, rules, view.owner, ty, 4000)
+            let mut centers = Vec::new();
+            crate::sim::commander_bridge::refinery_field_site(
+                sim, rules, view.owner, ty, 4000, Some(&mut centers),
+            )?;
+            Some(centers)
         });
-        if direct.is_some_and(|(center, _)| distance_sq(center, ore_cell) <= 10 * 10) {
+        if direct.as_ref().is_some_and(|centers| centers.iter().any(|&center| distance_sq(center, ore_cell) <= 10 * 10)) {
             continue;
         }
         if let Some(site) =

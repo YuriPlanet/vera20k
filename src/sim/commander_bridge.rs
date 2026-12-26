@@ -234,17 +234,18 @@ pub fn refinery_field_best_value(
     building: &ObjectType,
     min_value: i64,
 ) -> Option<i64> {
-    refinery_field_site(sim, rules, owner, building, min_value).map(|(_, value)| value)
+    refinery_field_site(sim, rules, owner, building, min_value, None)
 }
 
-/// Center and value of the same legal site used for refinery placement.
+/// Optionally report legal centers for the ore expansion planner.
 pub fn refinery_field_site(
     sim: &Simulation,
     rules: &RuleSet,
     owner: InternedId,
     building: &ObjectType,
     min_value: i64,
-) -> Option<((u16, u16), i64)> {
+    field_centers: Option<&mut Vec<(u16, u16)>>,
+) -> Option<i64> {
     crate::sim::ai_base_building::refinery_ore_site_and_value(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
@@ -260,10 +261,9 @@ pub fn refinery_field_site(
         owner,
         building,
         min_value,
+        field_centers,
     )
-    .map(|((x, y), value)| {
-        (crate::sim::ai_ore_sites::middle((x as u16, y as u16), building), value)
-    })
+    .map(|(_, value)| value)
 }
 
 /// Pre-collected factory roster for one house, reused across repeated
