@@ -45,7 +45,7 @@ fn rules() -> RuleSet {
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [Water]\nFloat=100%\n\
          [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n\
-         [VehicleTypes]\n0=SMCV\n1=HARV\n\
+         [VehicleTypes]\n0=SMCV\n1=HARV\n2=FERRY\n[FERRY]\nStrength=300\nCost=900\nSpeed=7\nOwner=Russians\nNaval=yes\nPassengers=12\nSizeLimit=6\nMovementZone=Amphibious\nSpeedType=Hover\n\
          [NACNST]\nStrength=1000\nCost=2500\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
          [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
          [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
@@ -576,4 +576,55 @@ fn early_expansion_waits_for_its_economy_core_an_army_and_quiet() {
     let after = raid + EARLY_EXPAND_RAID_FRAMES;
     assert!(!ready(after - 1, 2, 1, a, Some(raid), false), "raid lately");
     assert!(ready(after, 2, 1, a, Some(raid), false), "raid long ago");
+}
+
+#[test]
+fn island_ore_needs_a_landing_craft_only_across_a_channel() {
+    use crate::rules::terrain_rules::LandType;
+    use crate::sim::vera_commander::army::island_ore;
+    for split in [Split::Channel, Split::Wall] {
+        let rules = rules();
+        let (mut sim, owner, _, _) = arena(&rules, split);
+        let mut terrain = sim.resolved_terrain().unwrap().clone();
+        for y in 6..14 {
+            for x in 40..48 {
+                let cell = terrain.cell_mut_for_test(x, y).unwrap();
+                cell.land_type = LandType::Tiberium.as_index();
+                cell.base_land_type = cell.land_type;
+            }
+        }
+        sim.install_resolved_terrain_for_new_map(terrain);
+        assert!(sim.rebuild_dynamic_navigation(&rules));
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let mut state = CommanderState::default();
+        state.army.ore.push((44, 10));
+        let site = island_ore::site(&sim, &rules, &view, &state.memory, &state.army);
+        assert_eq!(site.is_some(), split == Split::Channel, "{split:?} {site:?}");
+        let Some(goal) = site else { continue };
+        let mcv = sim.spawn_object("SMCV", "Russians", 18, 28, 0, &rules).unwrap();
+        let ship = sim.spawn_object("FERRY", "Russians", 20, 28, 0, &rules).unwrap();
+        let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let mut orders = super::Orders::new(owner, 7200, 7200);
+        assert_eq!(island_ore::reserve(&sim, &rules, &view, &state.memory, &profiles,
+            &mut state.army, &mut orders, &[view.unit(ship).unwrap()]), Some(ship));
+        assert!(orders.held(mcv));
+        assert_eq!(state.army.orders[&mcv].target, ship);
+        sim.entities_mut_for_test().get_mut(ship).unwrap().passenger_role_mut_for_test()
+            .cargo_mut().unwrap().set_passengers_for_test(vec![mcv]);
+        for landed in [false, true] {
+            if landed {
+                view.own.iter_mut().find(|o| o.id == ship).unwrap().cell = goal;
+            }
+            let mut orders = super::Orders::new(owner, 7230, 7230);
+            assert_eq!(island_ore::reserve(&sim, &rules, &view, &state.memory, &profiles,
+                &mut state.army, &mut orders, &[view.unit(ship).unwrap()]), Some(ship));
+            let command = &orders.groups()[0][0].payload;
+            if landed {
+                assert!(matches!(command, Command::UnloadPassengers { .. }));
+            } else {
+                assert!(matches!(command, Command::Move { .. }));
+            }
+        }
+    }
 }

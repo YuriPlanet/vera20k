@@ -1113,6 +1113,9 @@ fn think_with_cache(
                 if let Some(p) = profile
                     && !p.flies
                 {
+                    if tuning.early_expansion_enabled() && army::island_ore::aboard(sim, profiles, object) {
+                        has_mcv = true;
+                    }
                     transports += 1;
                     capacity += p.passengers;
                 }
@@ -1289,7 +1292,7 @@ fn think_with_cache(
         }
     }
     let committed_mcv = has_mcv || mcv_coming;
-    let early_mcv = expand_early
+    let expansion_ready = expand_early
         && army::expand::early_expansion(
             frame,
             refineries,
@@ -1301,7 +1304,8 @@ fn think_with_cache(
                 state.army.strategy.approach,
                 Approach::Defend | Approach::LastStand
             ),
-        )
+        );
+    let early_mcv = expansion_ready
         && army::expand::wants_early_expansion_mcv(
             sim,
             &view,
@@ -1313,7 +1317,17 @@ fn think_with_cache(
             committed_mcv,
             slave_miner_economy,
         );
-    let wants_mcv = early_mcv
+    let island = expansion_ready && !early_mcv && !committed_mcv && yard_count == 1
+        && !tuning.turtle && !slave_miner_economy && money >= 3000
+        && army::island_ore::site(sim, rules, &view, &state.memory, &state.army).is_some();
+    let mcv_size = house_mcv(sim, rules, owner).map_or(1, |ty| (ty.size.round() as i32).max(1));
+    let have_lift = island && view.own.iter().any(|ship| {
+        ship.kind == model::Kind::Transport && ship.passengers == 0 && !ship.in_team
+            && !state.army.trips.iter().any(|trip| trip.transport == ship.id)
+            && profiles.get(ship.type_id).is_some_and(|p| army::island_ore::carries(p, mcv_size))
+    });
+    let need_lift = island && !have_lift && factories.naval_yards > 0;
+    let wants_mcv = early_mcv || have_lift
         || (!has_yard && !committed_mcv)
         || (tuning.expand_bases
             && army::expand::wants_expansion_mcv(
@@ -1411,7 +1425,8 @@ fn think_with_cache(
         land_reach,
         naval_reach: state.army.naval_reach.unwrap_or(false),
         wants_engineer,
-        ferry,
+        ferry: ferry || need_lift,
+        island_load: if need_lift { mcv_size } else { 0 },
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.
             let load = if transports > 0 {
@@ -1424,7 +1439,7 @@ fn think_with_cache(
         } else {
             0
         }
-        .max(0),
+        .max(i32::from(need_lift)),
         ferry_full: ferry && waiting > capacity.max(12) * 2,
         wants_mcv,
         gunner_seats: seats.gunners,
@@ -1661,7 +1676,7 @@ fn think_with_cache(
                 &view,
                 profiles,
                 Some(&roster),
-                !land_reach,
+                !land_reach || island,
                 wants_lab,
                 tuning.smart_macro,
                 wants_tactical_buildings,
