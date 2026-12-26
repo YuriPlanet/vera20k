@@ -933,6 +933,24 @@ pub(super) fn screen_air(
     });
 }
 
+/// An undefended building a single destroyer can hit from connected water.
+pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,origin:Option<(u16,u16)>)->Option<(u64,(u16,u16))> {
+    let ship=profiles.get(sim.interner().get("DEST")?)?;
+    let from=origin.or_else(||view.own.iter().filter(|u|profiles.get(u.type_id).is_some_and(|p|p.naval_factory))
+        .find_map(|u|zone_cell(sim,MovementZone::Water,u.cell)))?;
+    let sea=reach_at(sim,MovementZone::Water,from)?;
+    let map=sim.zone_grid()?.map_for(MovementZone::Water)?;
+    view.seen.iter().filter_map(|target|{
+        let ty=profiles.get(target.type_id)?;
+        if !target.kind.building() || target.invulnerable || ty.capturable_tech || ty.is_wall
+            || ty.is_insignificant || ship.rate_vs(ty)<=0 {return None;}
+        let at=firing_water(from,target.cell,ship.ground_range,|(x,y)|map.zone_at(x,y,MovementLayer::Ground)==sea.component())?;
+        if view.contacts().any(|e|profiles.get(e.type_id).is_some_and(|p|
+            (p.rate_vs(ship)>0 || !e.cargo.is_empty()) && distance_to_way_sq(e.cell,from,at)<=(p.ground_range.clamp(7,64)+2).pow(2))) {return None;}
+        Some((building_worth(profiles,target.type_id)*100/(30+i64::from(isqrt(distance_sq(from,at)))),target.id,at))
+    }).max_by_key(|(score,id,_)|(*score,std::cmp::Reverse(*id))).map(|(_,id,at)|(id,at))
+}
+
 /// Pick a point in the fleet's own water where a ship can reach the
 /// objective. A square search includes corners outside the true radius.
 /// Prefer the shortest move and then the most separation from shore.
@@ -1047,6 +1065,16 @@ pub(super) fn lead_navy(
         return;
     }
     let force = force_of(naval, profiles);
+    if tuning.next_gen && naval.len()==1 && sim.interner().resolve(naval[0].type_id)=="DEST"
+        && !orders.held(naval[0].id)
+        && let Some((id,at))=coastal_raid(sim,view,profiles,Some(naval[0].cell))
+        && let Some(target)=view.contact(id)
+    {
+        state.naval_target=Some(id);
+        if at==naval[0].cell {orders.attack(state,naval,target);}
+        else {orders.move_to_exact(state,naval[0],at);}
+        return;
+    }
     let Some(from) = naval.first().map(|unit| unit.cell) else {
         return;
     };

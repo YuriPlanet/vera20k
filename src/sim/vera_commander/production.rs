@@ -741,7 +741,7 @@ pub(crate) fn plan_with_roster(
         && !situation.income_inactive && !needs_cover && !situation.wants_mcv
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
         && prism.is_some() && sim.session().game_options().super_weapons
-        && super::army::sphere_eta(sim, rules, owner).is_some_and(|eta| (1..=450).contains(&eta))
+        && super::army::sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 1800)
         && view.army().filter(|u|Some(u.type_id)==prism).count()<9;
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);
@@ -794,9 +794,16 @@ pub(crate) fn plan_with_roster(
     let bombardment = |p: &Profile| {
         p.kind == Kind::Naval && p.ground_range >= 14 && p.rate_vs_buildings() > 0
     };
+    let raid_coast = tuning.next_gen && !tuning.turtle && factories.naval_yards > 0 && !land_raid(view,profiles)
+        && !situation.save_for_mcv && situation.approach!=Approach::LastStand
+        && !view.army().any(|u|u.kind==Kind::Naval)
+        && rules.object("DEST").is_some_and(|ship| can_build_obj(ship)
+            && cost_of(sim.interner(), sim.houses(), owner, ship, rules)
+                <= money.saturating_sub(situation.building_reserve))
+        && super::army::coastal_raid(sim,view,profiles,None).is_some();
     let mut want_ship = tuning.next_gen
         && !rules.npatch()
-        && situation.naval_reach
+        && (situation.naval_reach || raid_coast)
         && factories.naval_yards > 0
         && !situation.save_for_mcv
         && situation.approach != Approach::LastStand
@@ -812,7 +819,7 @@ pub(crate) fn plan_with_roster(
         let has_factory = match kind {
             UnitChoiceKind::Unit => factories.war_factories > 0,
             UnitChoiceKind::NavalUnit => {
-                factories.naval_yards > 0 && (situation.naval_reach || situation.ferry)
+                factories.naval_yards > 0 && (situation.naval_reach || situation.ferry || raid_coast)
             }
             UnitChoiceKind::Infantry => factories.barracks > 0,
             UnitChoiceKind::Aircraft => factories.airfields > 0,
@@ -938,7 +945,7 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             // Warships only where water reaches the enemy.
-            if profile.kind == Kind::Naval && !situation.naval_reach {
+            if profile.kind == Kind::Naval && !situation.naval_reach && !(raid_coast && object.id=="DEST") {
                 continue;
             }
             // Land units only where they reach the enemy or transports carry
@@ -946,6 +953,7 @@ pub(crate) fn plan_with_roster(
             // (a Navy SEAL, a Robot Tank) gets there by itself.
             if matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
                 && !situation.land_reach
+                && !(prep && Some(type_id) == prism)
                 && !crosses_water(profile)
                 && (!situation.ferry || situation.ferry_full)
                 && army.value > home_army_most(situation)
@@ -1169,7 +1177,7 @@ pub(crate) fn plan_with_roster(
             && kind == UnitChoiceKind::NavalUnit
             && transport.is_none()
             && let Some(at) = scored.iter().position(|entry| {
-                profiles.get(entry.2).is_some_and(bombardment)
+                (if raid_coast {sim.interner().resolve(entry.2)=="DEST"} else {profiles.get(entry.2).is_some_and(bombardment)})
                     && rules.type_array_at(category, entry.1).is_some_and(|ty| {
                         cost_of(sim.interner(), sim.houses(), owner, ty, rules)
                             <= money.saturating_sub(situation.building_reserve)
