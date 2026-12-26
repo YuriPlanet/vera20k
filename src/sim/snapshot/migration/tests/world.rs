@@ -1571,12 +1571,12 @@ fn delayed_fire_state_survives_a_current_writer_save_round_trip() {
         let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
         let entity_id =
             crate::sim::snapshot_restore::add_legacy_test_entity_for_test(&mut snapshot.sim, false);
-        let expected = vera20k_sim_world::sim::game_entity_state::PhobosDelayedFireState {
-            timer: crate::sim::timer::CdTimer::started(42, 7),
-            weapon_index: 1,
-            sequence_paused: true,
-            current_anim: Some(9002),
-        };
+        let expected = vera20k_sim_world::sim::game_entity_state::PhobosDelayedFireState::started(
+            crate::sim::timer::CdTimer::started(42, 7),
+            1,
+            true,
+            Some(9002),
+        );
         snapshot
             .sim
             .entity_mut_for_test(entity_id)

@@ -154,7 +154,7 @@ fn unit_delayed_fire_holds_shot_for_duration_then_fires() {
             .phobos_delayed_fire
             .as_deref()
             .expect("delayed fire state active");
-        assert_eq!(state.weapon_index, 0);
+        assert_eq!(state.weapon_index(), 0);
         assert!(state.has_started());
     }
 
@@ -197,7 +197,7 @@ fn delayed_fire_ranged_duration_draws_within_bounds_and_only_on_initial_burst_sk
         .phobos_delayed_fire
         .as_deref()
         .expect("countdown started")
-        .timer
+        .timer()
         .duration();
     assert!(
         (3..=6).contains(&drawn),
@@ -266,8 +266,8 @@ fn delayed_fire_spawns_attached_anim_and_removes_it_on_target_reset_when_configu
             .phobos_delayed_fire
             .as_deref()
             .expect("delayed fire active");
-        assert!(state.sequence_paused);
-        state.current_anim.expect("CHARGEANIM spawned")
+        assert!(state.sequence_paused());
+        state.current_anim().expect("CHARGEANIM spawned")
     };
     let anim = sim.substrate.anims.get(anim_id).expect("anim alive");
     assert_eq!(anim.owner_entity(), Some(firer), "AnimIsAttached sets owner");
@@ -307,7 +307,7 @@ fn delayed_fire_spawns_attached_anim_and_removes_it_on_target_reset_when_configu
         .seldom
         .phobos_delayed_fire
         .as_deref()
-        .and_then(|s| s.current_anim)
+        .and_then(|s| s.current_anim())
         .expect("CHARGEANIM spawned");
     let mut effects2 = FrameEffects::default();
     sim2.assign_target_represented(firer2, None, &anim_side_rules, &mut effects2)
@@ -334,7 +334,7 @@ fn delayed_fire_spawns_attached_anim_and_removes_it_on_target_reset_when_configu
         .seldom
         .phobos_delayed_fire
         .as_deref()
-        .and_then(|s| s.current_anim)
+        .and_then(|s| s.current_anim())
         .expect("KEEPANIM spawned");
     let mut effects3 = FrameEffects::default();
     sim3.assign_target_represented(firer3, None, &keep_rules, &mut effects3)
@@ -438,7 +438,7 @@ fn delayed_fire_pause_holds_infantry_stage_step_and_open_topped_flags_work() {
         .seldom
         .phobos_delayed_fire
         .as_deref()
-        .and_then(|s| s.current_anim)
+        .and_then(|s| s.current_anim())
         .expect("open-topped anim spawned");
     let ot_anim = sim_ot.substrate.anims.get(ot_anim_id).expect("anim alive");
     assert_eq!(
@@ -472,8 +472,8 @@ fn switching_from_delayed_weapon_to_non_delayed_weapon_resets_state_and_anim() {
             .phobos_delayed_fire
             .as_deref()
             .expect("delayed fire active on Primary");
-        assert!(state.sequence_paused);
-        state.current_anim.expect("CHARGEANIM spawned")
+        assert!(state.sequence_paused());
+        state.current_anim().expect("CHARGEANIM spawned")
     };
 
     // Directly invoke handle_delayed_fire_with_pause_sequence with non-delayed

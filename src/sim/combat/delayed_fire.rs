@@ -52,7 +52,7 @@ pub(crate) fn is_firing_sequence_paused(entity: &crate::sim::game_entity::GameEn
         .seldom
         .phobos_delayed_fire
         .as_deref()
-        .is_some_and(|state| state.sequence_paused)
+        .is_some_and(PhobosDelayedFireState::sequence_paused)
 }
 
 /// Phobos `TechnoExt::ResetDelayedFireTimer` (`Ext/Techno/Body.cpp:658-660`):
@@ -97,14 +97,14 @@ pub(crate) fn reset_delayed_fire_timer(
                 let Some(state) = entity.seldom.phobos_delayed_fire.as_deref() else {
                     return false;
                 };
-                state.weapon_index >= 0
+                state.weapon_index() >= 0
                     && interner
                         .object_type_in_category(entity.type_ref(), entity.category().into(), rules)
                         .and_then(|obj| {
                             combat_weapon::get_weapon_record(
                                 entity,
                                 obj,
-                                state.weapon_index,
+                                state.weapon_index(),
                                 &substrate.entities,
                                 rules,
                                 interner,
@@ -123,7 +123,7 @@ pub(crate) fn reset_delayed_fire_timer(
     };
     let remove_by_weapon = weapon_remove;
 
-    let Some(anim_id) = state.current_anim else {
+    let Some(anim_id) = state.current_anim() else {
         return;
     };
     let remove_by_anim_type = substrate
@@ -215,9 +215,9 @@ pub(crate) fn handle_delayed_fire_with_pause_sequence(
         let (prev_weapon_index, has_started, expired, has_state) =
             match entity.seldom.phobos_delayed_fire.as_deref() {
                 Some(state) => (
-                    state.weapon_index,
+                    state.weapon_index(),
                     state.has_started(),
-                    state.timer.expired(frame),
+                    state.timer().expired(frame),
                     true,
                 ),
                 None => (-1, false, false, false),
@@ -373,7 +373,7 @@ pub(crate) fn handle_delayed_fire_with_pause_sequence(
                 && let Some(entity) = substrate.entities.get_mut(firer_id)
                 && let Some(state) = entity.seldom.phobos_delayed_fire.as_deref_mut()
             {
-                state.sequence_paused = true;
+                state.pause_sequence();
             }
             return DelayedFireDecision::Delay;
         }
@@ -489,12 +489,12 @@ pub(crate) fn handle_delayed_fire_with_pause_sequence(
     });
 
     if let Some(entity) = substrate.entities.get_mut(firer_id) {
-        entity.seldom.phobos_delayed_fire = Some(Box::new(PhobosDelayedFireState {
-            timer: CdTimer::started(frame, delay),
+        entity.seldom.phobos_delayed_fire = Some(Box::new(PhobosDelayedFireState::started(
+            CdTimer::started(frame, delay),
             weapon_index,
-            sequence_paused: config.pause_firing_sequence,
+            config.pause_firing_sequence,
             current_anim,
-        }));
+        )));
     }
 
     DelayedFireDecision::Delay

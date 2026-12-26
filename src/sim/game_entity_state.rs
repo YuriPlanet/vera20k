@@ -710,10 +710,10 @@ sparse_components!(BuildingPart, AresPart,);
 /// spawned delayed-fire animation id.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PhobosDelayedFireState {
-    pub timer: crate::sim::timer::CdTimer,
-    pub weapon_index: i32,
-    pub sequence_paused: bool,
-    pub current_anim: Option<u64>,
+    timer: crate::sim::timer::CdTimer,
+    weapon_index: i32,
+    sequence_paused: bool,
+    current_anim: Option<u64>,
 }
 
 impl Default for PhobosDelayedFireState {
@@ -728,6 +728,45 @@ impl Default for PhobosDelayedFireState {
 }
 
 impl PhobosDelayedFireState {
+    pub fn started(
+        timer: crate::sim::timer::CdTimer,
+        weapon_index: i32,
+        sequence_paused: bool,
+        current_anim: Option<u64>,
+    ) -> Self {
+        Self {
+            timer,
+            weapon_index,
+            sequence_paused,
+            current_anim,
+        }
+    }
+
+    #[inline]
+    pub fn timer(&self) -> crate::sim::timer::CdTimer {
+        self.timer
+    }
+
+    #[inline]
+    pub fn weapon_index(&self) -> i32 {
+        self.weapon_index
+    }
+
+    #[inline]
+    pub fn sequence_paused(&self) -> bool {
+        self.sequence_paused
+    }
+
+    #[inline]
+    pub fn pause_sequence(&mut self) {
+        self.sequence_paused = true;
+    }
+
+    #[inline]
+    pub fn current_anim(&self) -> Option<u64> {
+        self.current_anim
+    }
+
     pub fn is_idle(&self) -> bool {
         self.timer == crate::sim::timer::CdTimer::default()
             && self.weapon_index == -1
