@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 mod transports;
+pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod sorties;
 mod strikes;
@@ -1344,6 +1345,9 @@ pub(crate) fn think_keeping(
     // Strike aircraft lost since the last think mark where (`AirLessons=`).
     note_strike_losses(view, memory, tuning, state, log);
     state.orders.retain(|id, _| view.unit(*id).is_some());
+    if tuning.next_gen && !tuning.turtle {
+        tech_rides::dispatch(sim, view, profiles, state, orders);
+    }
     state.avoid.retain(|&(_, until)| frame < until);
     state.stalled.retain(|id| memory.objects.contains_key(id));
     state
@@ -1384,13 +1388,14 @@ pub(crate) fn think_keeping(
     }
     // Land units on the ground, fliers that stay with the army, aircraft
     // that strike from airfields, ships, and transports.
+    let shuttle = state.tech_ride.map(|r| r.carrier);
     let mut walkers = Vec::new();
     let mut fliers = Vec::new();
     let mut naval = Vec::new();
     let mut strike = Vec::new();
     for unit in view.army() {
         match unit.kind {
-            Kind::Infantry | Kind::Vehicle => walkers.push(unit),
+            Kind::Infantry | Kind::Vehicle if shuttle != Some(unit.id) => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
             Kind::Air => fliers.push(unit),
             Kind::Naval => naval.push(unit),
@@ -1400,7 +1405,7 @@ pub(crate) fn think_keeping(
     let transports: Vec<&Own> = view
         .own
         .iter()
-        .filter(|unit| unit.kind == Kind::Transport && !unit.in_team)
+        .filter(|unit| unit.kind == Kind::Transport && !unit.in_team && !orders.held(unit.id))
         .filter(|unit| {
             profiles.get(unit.type_id).is_some_and(|p| {
                 matches!(
@@ -2194,7 +2199,7 @@ pub(crate) fn think_keeping(
     let lifts: Vec<&Own> = view
         .own
         .iter()
-        .filter(|unit| unit.kind == Kind::Transport && !unit.in_team)
+        .filter(|unit| unit.kind == Kind::Transport && !unit.in_team && !orders.held(unit.id))
         .filter(|unit| profiles.get(unit.type_id).is_some_and(|p| p.flies))
         .collect();
     let dropping = if tuning.turtle {
@@ -4215,7 +4220,7 @@ fn fill_carriers(
     let engineers: Vec<&Own> = view
         .own
         .iter()
-        .filter(|unit| unit.kind == Kind::Engineer && !unit.in_team && !unit.docked)
+        .filter(|unit| unit.kind == Kind::Engineer && !unit.in_team && !unit.docked && !orders.held(unit.id))
         .filter(|unit| {
             state.boarding.contains_key(&unit.id)
                 || (!state.hut_trips.contains_key(&unit.id)
