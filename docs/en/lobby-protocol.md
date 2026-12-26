@@ -245,11 +245,20 @@ normal eligibility. `fix_original_bugs` and `wasm_budget` keep normal eligibilit
 [No Harvester Auto-Attack](no-harvester-auto-attack.md), is `true` or left out while it
 is off, and every player's match plays it. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
 `extra_upgrade_crates`, with 400 `invalid_options`: Quick Match plays the original game.
-`launch.options.seat_credits`, the players' own starting credits a room's host sets with `/hc`, is a list of
-`{row, player?, credits}`: rows distinct and below 120 (`raw_slot_index`), `player` the seated person's
-name of 1 to 64 bytes (left out for an AI), credits `0..=1000000`; the list is left out while empty. A generic settings refusal
-can still mean that a lobby with Auto-ready lacks per-seat credits. The host drops
-this field first, explains the change and sends the settings again.
+
+In custom rooms, the host can use `/hc` to override starting credits for individual
+seats. Quick Match and campaigns exclude these overrides. Games that use them are
+unranked and ineligible for Survival scores.
+
+`launch.options.seat_credits` is a list of `{row, player?, credits}` entries. Each
+`row` is a distinct `raw_slot_index` below 120. For a human seat, `player` is the
+seated player's name (1 to 64 bytes). AI seats omit `player`. The range for
+`credits` is `0..=1000000`. The host omits the list when it is empty.
+
+Older lobbies can support Auto-ready without supporting per-seat credits. If such
+a lobby returns a generic `invalid_options` refusal, the host's game drops
+`seat_credits` first, tells the host and resends the remaining settings.
+
 `launch.options.upgrade_crate_limit` (integer `2..=1024`, left out at `0`) and
 `launch.options.extra_upgrade_crates` (`true`, left out while off) carry VERA's crate switches
 in custom rooms. A
