@@ -31,8 +31,8 @@ Battle or Free For All.
 
 **Direct Connect** is a third button on the LAN lobby's right panel. It opens an
 address box whose text is passed to the OS resolver as typed: an IPv4 address, a
-hostname, or either with an explicit port (default port 1234). No format
-validation is imposed — the OS decides what the input means. Confirming sends a
+hostname, or either with an explicit port (default port 1234). The result must
+identify a single host with a nonzero port. Confirming sends a
 unicast join request straight to the resolved IPv4 endpoint, skipping broadcast
 discovery; the normal join timeout, denial and cancellation paths still apply.
 The current LAN transport is IPv4 UDP, so an IPv6 address or an AAAA-only hostname

@@ -293,13 +293,6 @@ pub fn resolve_direct_target(input: &str) -> Result<SocketAddrV4, &'static str> 
     if text.is_empty() {
         return Err("VERA:DirectConnectInvalid");
     }
-    // A literal address with a port (IPv4 or bracketed IPv6) resolves first.
-    if let Ok(addr) = text.parse::<SocketAddr>() {
-        return match addr {
-            SocketAddr::V4(v4) => Ok(v4),
-            SocketAddr::V6(_) => Err("VERA:DirectConnectIPv6Unsupported"),
-        };
-    }
     // A bare or bracketed IPv6 literal, optionally with a scope/zone id
     // (`fe80::1%eth0`, `[fe80::1%eth0]:1234`).
     let bracketed = text
@@ -324,14 +317,27 @@ pub fn resolve_direct_target(input: &str) -> Result<SocketAddrV4, &'static str> 
         format!("{text}:{}", crate::net::udp::DEFAULT_LAN_PORT).to_socket_addrs()
     }
     .map_err(|_| "VERA:DirectConnectInvalid")?;
+    let mut saw_ipv4 = false;
     let mut saw_ipv6 = false;
     for addr in candidates {
         match addr {
-            SocketAddr::V4(v4) => return Ok(v4),
+            SocketAddr::V4(endpoint) => {
+                // Only send to a host the match can bind. In particular, port
+                // zero would be sent to the default port but never match its reply.
+                saw_ipv4 = true;
+                let ip = endpoint.ip();
+                if endpoint.port() != 0
+                    && !ip.is_unspecified()
+                    && !ip.is_broadcast()
+                    && !ip.is_multicast()
+                {
+                    return Ok(endpoint);
+                }
+            }
             SocketAddr::V6(_) => saw_ipv6 = true,
         }
     }
-    Err(if saw_ipv6 {
+    Err(if saw_ipv6 && !saw_ipv4 {
         "VERA:DirectConnectIPv6Unsupported"
     } else {
         "VERA:DirectConnectInvalid"
@@ -2592,6 +2598,13 @@ mod direct_connect_tests {
             resolve_direct_target(" 127.0.0.1 "),
             Ok(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234))
         );
+    }
+
+    #[test]
+    fn direct_target_refuses_addresses_that_cannot_identify_a_host() {
+        for input in ["127.0.0.1:0", "0.0.0.0", "255.255.255.255:1234", "224.0.0.1"] {
+            assert_eq!(resolve_direct_target(input), Err("VERA:DirectConnectInvalid"));
+        }
     }
 
     #[test]

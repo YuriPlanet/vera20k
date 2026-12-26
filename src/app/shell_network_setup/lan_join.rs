@@ -323,7 +323,6 @@ mod direct_connect_tests {
     use crate::net::udp::UdpBindConfig;
     use crate::ui::multiplayer_setup::{SetupDialog, SetupFlavor};
     use std::net::Ipv4Addr;
-    use std::time::{Duration, Instant};
 
     fn client() -> LanService {
         let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
@@ -338,22 +337,18 @@ mod direct_connect_tests {
         .unwrap()
     }
 
+    #[track_caller]
     fn deliver(from: &mut LanService, to: &mut LanService, now: u32) -> LanMessage {
         let source = from.test_transport().primary_addr().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            from.test_transport().service(now);
-            to.test_transport().service(now);
-            if let Some(packet) = to.pop_global_received() {
-                assert_eq!(packet.source, source);
-                return LanMessage::decode(&packet.payload).unwrap();
-            }
-            assert!(
-                Instant::now() < deadline,
-                "no LAN join packet from {source}"
-            );
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        let sent = from.test_transport().service(now);
+        assert!(sent.sent_datagrams > 0, "join send failed at {now}: {sent:?}");
+        crate::net::udp::test_support::settle_loopback();
+        let received = to.test_transport().service(now);
+        let packet = to
+            .pop_global_received()
+            .unwrap_or_else(|| panic!("join receive failed at {now}: {received:?}"));
+        assert_eq!(packet.source, source);
+        LanMessage::decode(&packet.payload).unwrap()
     }
 
     #[test]
@@ -403,7 +398,9 @@ mod direct_connect_tests {
             .queue_join_request("Guest", endpoint, request)
             .unwrap();
         assert_eq!(guest.pending_host(), Some(host_addr));
-        let join = deliver(&mut guest, &mut host, 1);
+        // A fresh reliable send is first eligible after one retry interval.
+        let start = guest.test_transport().global().retry_delta() + 1;
+        let join = deliver(&mut guest, &mut host, start);
         let LanPayload::JoinRequest(fields) = join.payload() else {
             panic!("expected join")
         };
@@ -417,10 +414,10 @@ mod direct_connect_tests {
             guest_addr,
             &join,
             fields,
-            1,
+            start,
         )
         .unwrap();
-        let offer = deliver(&mut host, &mut guest, 2);
+        let offer = deliver(&mut host, &mut guest, start + 1);
         assert!(matches!(offer.payload(), LanPayload::JoinAccepted(_)));
         let proof = offer.session_proof().unwrap().unwrap();
         guest
@@ -430,7 +427,7 @@ mod direct_connect_tests {
         guest
             .answer_join_challenge(host_addr, "Guest", &proof)
             .unwrap();
-        let confirmation = deliver(&mut guest, &mut host, 3);
+        let confirmation = deliver(&mut guest, &mut host, start + 2);
         assert!(matches!(confirmation.payload(), LanPayload::JoinConfirm));
         assert_eq!(room.network_endpoint_source(guest_addr), None);
         let mut host = Some(host);
@@ -442,7 +439,7 @@ mod direct_connect_tests {
             &assets,
             guest_addr,
             &confirmation,
-            3,
+            start + 2,
         )
         .unwrap() else {
             panic!("expected host admission")
@@ -456,7 +453,7 @@ mod direct_connect_tests {
         ));
         assert_eq!(room.network_endpoint_source(guest_addr), Some(index));
 
-        let accepted = deliver(host.as_mut().unwrap(), &mut guest, 4);
+        let accepted = deliver(host.as_mut().unwrap(), &mut guest, start + 3);
         let LanPayload::JoinConfirmed(fields) = accepted.payload() else {
             panic!("expected acceptance")
         };
