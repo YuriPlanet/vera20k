@@ -108,9 +108,6 @@ pub(crate) fn plan(
     }
     let mut protect = BTreeSet::new();
     for u in &view.own {
-        if reserve.contains(&u.id) {
-            continue;
-        }
         let controller = links.get(&u.id);
         let Some(p) = profiles.get(u.type_id) else {
             continue;
@@ -120,6 +117,11 @@ pub(crate) fn plan(
             && !spare
         {
             protect.insert(id);
+        }
+        if reserve.contains(&u.id) {
+            continue;
+        }
+        if controller.is_some() && !spare {
             // A stock disposal roll can precede our first think. Cancel it
             // only for a healthy, useful captive outside a scripted team.
             if u.in_team
@@ -190,7 +192,11 @@ pub(crate) fn plan(
     }
     for id in protect {
         let Some(u) = view.unit(id) else { continue };
-        if u.in_team || u.docked || !matches!(u.kind, Kind::Infantry | Kind::Vehicle) {
+        if reserve.contains(&id)
+            || u.in_team
+            || u.docked
+            || !matches!(u.kind, Kind::Infantry | Kind::Vehicle)
+        {
             continue;
         }
         if let Some(cell) = retreat(sim, rules, view, profiles, u) {

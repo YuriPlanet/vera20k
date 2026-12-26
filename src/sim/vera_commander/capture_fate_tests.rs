@@ -548,6 +548,7 @@ fn check_overload(need_help: bool) {
         .spawn_object("MTNK", "Russians", 14, 15, 0, rules)
         .unwrap();
     let mut helpers = Vec::new();
+    let mut support_controllers = Vec::new();
     if need_help {
         for (ty, y) in [("MIND", 16), ("YURI", 17)] {
             let other = sim.spawn_object(ty, "Russians", 12, y, 0, rules).unwrap();
@@ -556,6 +557,7 @@ fn check_overload(need_help: bool) {
                 .unwrap();
             assert!(sim.capture_unit_for_test(other, id, rules, None, &mut Default::default()));
             helpers.push(id);
+            support_controllers.push(other);
         }
     }
     let group_type = if need_help { "CAR" } else { "MTNK" };
@@ -568,6 +570,11 @@ fn check_overload(need_help: bool) {
         assert!(sim.capture_unit_for_test(ctrl, id, rules, None, &mut Default::default()));
         victims.push(id);
         let cmds = think_once(&sim, rules, owner, AiProfile::Adaptive, &mut state);
+        if victims.len() == 4 {
+            for id in &support_controllers {
+                assert!(cmds.iter().any(|cmd| matches!(cmd, Command::Move { entity_id, target_ry, .. } if entity_id == id && *target_ry < 16)), "{id} {cmds:?}");
+            }
+        }
         let mut attackers = Vec::new();
         for cmd in cmds {
             if let Command::ForceAttackCell {

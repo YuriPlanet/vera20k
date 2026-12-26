@@ -19,6 +19,13 @@ fn can_hit(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, a: &Own, b: &
     if p.rate_vs(t) <= 0 {
         return false;
     }
+    // A captive on another island may still shoot across the channel.
+    let range = p.ground_range;
+    if distance_sq(a.cell, b.cell) > range.saturating_mul(range)
+        && (p.speed <= 0 || !super::super::unit_reaches(sim, profiles, a, b.cell, range))
+    {
+        return false;
+    }
     crate::sim::commander_bridge::can_fire_on_captive_cell(sim, rules, a.id, b.cell, t.armor)
 }
 
