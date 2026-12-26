@@ -421,29 +421,33 @@ impl<'a> StandardSeatView<'a> {
                 .visibility(var)
                 .unwrap_or(Visibility::Private)
         };
-        if visibility == Visibility::Public {
-            return Ok(answer);
-        }
         let me = self.house();
         let shared = |holder: InternedId| {
             me == holder || visibility != Visibility::Private && self.mutually_allied(me, holder)
         };
         let readable = match decode_ref(scope)? {
-            Some(Ref::House(index)) => sim
-                .houses()
-                .order()
-                .get(index)
-                .is_some_and(|&house| shared(house)),
+            Some(Ref::House(index)) => {
+                visibility == Visibility::Public
+                    || sim
+                        .houses()
+                        .order()
+                        .get(index)
+                        .is_some_and(|&house| shared(house))
+            }
             Some(Ref::Object(id)) => {
                 let Some((entity, status)) = sim.entities().get_with_status(id) else {
                     return Ok((0, Status::Gone));
                 };
+                // Public describes the value, not the existence of its holder.
+                // Hidden and absent object references must both answer Gone.
                 if !self.object_exists(entity, status) {
                     return Ok((0, Status::Gone));
                 }
-                shared(entity.owner()) || visibility == Visibility::InSight
+                visibility == Visibility::Public
+                    || shared(entity.owner())
+                    || visibility == Visibility::InSight
             }
-            _ => false,
+            _ => visibility == Visibility::Public,
         };
         Ok(if readable { answer } else { HIDDEN })
     }

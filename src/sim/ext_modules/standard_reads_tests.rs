@@ -280,6 +280,80 @@ fn standard_seat_blocks_hidden_reads_but_open_seat_keeps_them() {
 }
 
 #[test]
+fn standard_public_object_vars_do_not_reveal_hidden_holders() {
+    use crate::sim::ext_state::vars::Holder;
+    use vera20k_wasm_ext::{VarDecl, VarScope, Visibility};
+
+    let run = |policy| {
+        let mut scene = arena(policy);
+        let decl = |name: &str, scope, default| VarDecl {
+            name: name.to_owned(),
+            scope,
+            visibility: Visibility::Public,
+            default,
+        };
+        let decls = [
+            decl("ObjectPublic", VarScope::Object, 7),
+            decl("HousePublic", VarScope::House, 8),
+            decl("GlobalPublic", VarScope::Global, 9),
+        ];
+        scene
+            .sim
+            .ext_modules_mut()
+            .declare_vars(std::iter::once((ModuleSource::Mod, decls.as_slice())));
+        let (own, visible, hidden) = (scene.own, scene.visible_enemy, scene.hidden_enemy);
+        let missing = 1_000_000_u64;
+        assert!(scene.sim.entities().get(missing).is_none());
+        scene.sim.set_module_var(1000, Holder::Object(hidden), 42);
+        scene.sim.set_module_var(1000, Holder::Object(visible), 42);
+        scene
+            .sim
+            .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+                let mut query = object_query();
+                query.clauses.push(Clause {
+                    subject: ClauseSubject::Var { var: 1000, subject: true },
+                    op: Op::Eq,
+                    value: 42,
+                });
+                let (page, status) = host.find(&query, 64).expect("find by public variable");
+                assert_eq!(status, Status::Ok);
+                let listed = |id: u64| {
+                    page.found
+                        .iter()
+                        .any(|&(_, reference)| reference == id as i64)
+                };
+                (
+                    host.var_get(own as i64, 1000).expect("own default"),
+                    host.var_get(visible as i64, 1000).expect("visible value"),
+                    host.var_get(hidden as i64, 1000).expect("hidden value"),
+                    host.var_get(missing as i64, 1000).expect("missing object"),
+                    host.var_get(house_ref(1), 1001).expect("public house"),
+                    host.var_get(0, 1002).expect("public global"),
+                    listed(visible),
+                    listed(hidden),
+                )
+            })
+    };
+
+    let open = run(BotSeatPolicy::Compatibility);
+    let standard = run(BotSeatPolicy::StandardPlayer);
+    assert_eq!(open.0, (7, Status::Ok));
+    assert_eq!(open.1, (42, Status::Ok));
+    assert_eq!(open.2, (42, Status::Ok));
+    assert_eq!(open.3, (0, Status::Gone));
+    assert_eq!(standard.0, open.0, "own default remains readable");
+    assert_eq!(standard.1, open.1, "visible public value remains readable");
+    assert_eq!(standard.2, standard.3, "hidden holder must look absent");
+    assert_eq!(standard.3, (0, Status::Gone));
+    assert_eq!(standard.4, open.4);
+    assert_eq!(standard.5, open.5);
+    assert_eq!(standard.4, (8, Status::Ok));
+    assert_eq!(standard.5, (9, Status::Ok));
+    assert!(open.6 && open.7);
+    assert!(standard.6 && !standard.7);
+}
+
+#[test]
 fn standard_seat_refuses_privileged_writes_and_keeps_ordinary_orders() {
     let mut open = arena(BotSeatPolicy::Compatibility);
     let mut standard = arena(BotSeatPolicy::StandardPlayer);
