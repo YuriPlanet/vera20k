@@ -43,6 +43,7 @@ mod bridges;
 mod claims;
 mod cooperation;
 mod formation;
+mod primary;
 #[cfg(all(test, tests_sim_commander))]
 use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
@@ -1689,6 +1690,9 @@ pub(crate) fn think_keeping(
         || frame % 900 < tuning.think_frames.max(1) as u32)
     {
         state.factories_rally = state.rally;
+        if tuning.next_gen {
+            primary::select(sim, view, profiles, state.rally, &producers, orders);
+        }
         orders.rally(producers, state.rally);
     }
 
