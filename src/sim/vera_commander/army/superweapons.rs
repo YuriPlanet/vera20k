@@ -341,22 +341,38 @@ fn try_chronosphere(
         return Vec::new();
     };
 
-    // Priority 1: Chrono-sink a dense cluster of enemy land armor into deep water.
-    if let Some((src, value, count)) = find_enemy_armor_cluster(view, profiles)
-        && let Some(water) = find_water_3x3(sim, view)
-    {
-        orders.launch_super_weapon(sphere_id, src);
-        orders.launch_super_weapon(warp_id, water);
-        log.push(format!(
-            "superweapon: Chronosphere sinks {} enemy vehicles worth {} from {:?} into water {:?}",
-            count, value, src, water
-        ));
-        return Vec::new();
-    }
-
-    // Priority 2: Chrono-drop a friendly vehicle cluster onto an enemy backdoor.
-    if tuning.next_gen && state.mode == Mode::Retreat {
-        return Vec::new();
+    let armor = enemy_cluster(view, profiles, false, tuning.next_gen)
+        .filter(|&(cell, _, _)| !tuning.next_gen || !pure_terrain(sim, cell, true));
+    let navy = tuning.next_gen.then(|| enemy_cluster(view, profiles, true, true)).flatten();
+    let remove_enemy = |orders: &mut Orders<'_>, log: &mut Vec<String>| {
+        let beach = || {
+            let cluster = navy?;
+            let obstacles = LandingObstacles::read(sim, rules, view, memory, false);
+            let land = find_square(view, |cell| {
+                !grid::inside(cell, cluster.0) && is_clear_land_3x3(sim, rules, view, &obstacles, cell)
+                    && pure_terrain(sim, cell, false)
+            })?;
+            Some((cluster, land, "beaches"))
+        };
+        let sink = || {
+            let cluster = armor?;
+            let water = find_water_3x3(sim, view)?;
+            (!tuning.next_gen || !grid::inside(water, cluster.0)).then_some((cluster, water, "sinks"))
+        };
+        let target = if navy.map(|c| c.1) > armor.map(|c| c.1) {
+            beach().or_else(sink)
+        } else {
+            sink().or_else(beach)
+        };
+        if let Some(((src, value, count), dest, action)) = target {
+            orders.launch_super_weapon(sphere_id, src);
+            orders.launch_super_weapon(warp_id, dest);
+            log.push(format!("superweapon: Chronosphere {action} {count} enemy units scored {value} from {src:?} to {dest:?}"));
+        }
+        Vec::new()
+    };
+    if (!tuning.next_gen && armor.is_some() && find_water_3x3(sim, view).is_some()) || (tuning.next_gen && state.mode == Mode::Retreat) {
+        return remove_enemy(orders, log);
     }
     let available: Vec<_> = main.iter().copied()
         .filter(|u| !orders.held(u.id) && !out_with_attack(state, u.id))
@@ -368,7 +384,7 @@ fn try_chronosphere(
         return grid::assembling(main, state, orders);
     }
     let Some((src, squad_ids, value)) = find_friendly_chrono_cluster(view, profiles, main, if tuning.next_gen { sim.interner().get("SREF") } else { None }) else {
-        return Vec::new();
+        return remove_enemy(orders, log);
     };
     let offsets: Vec<_> = squad_ids
         .iter()
@@ -392,7 +408,7 @@ fn try_chronosphere(
         value,
         &offsets,
     ) else {
-        return Vec::new();
+        return remove_enemy(orders, log);
     };
 
     orders.launch_super_weapon(sphere_id, src);
@@ -430,7 +446,7 @@ fn is_sinkable_enemy_vehicle(profile: &Profile) -> bool {
         )
 }
 
-fn find_enemy_armor_cluster(view: &View, profiles: &Profiles) -> Option<((u16, u16), i64, usize)> {
+fn enemy_cluster(view: &View, profiles: &Profiles, ships: bool, adaptive: bool) -> Option<((u16, u16), i64, usize)> {
     // Tally each cell once. Score the nine cells around each tank,
     // keeping friendly fire exclusions and a total tie break by cell.
     use vera20k_util::util::lookup_hash::LookupMap;
@@ -438,10 +454,19 @@ fn find_enemy_armor_cluster(view: &View, profiles: &Profiles) -> Option<((u16, u
     for enemy in view.contacts().filter(|e| !e.invulnerable) {
         if let Some(profile) = profiles
             .get(enemy.type_id)
-            .filter(|p| is_sinkable_enemy_vehicle(p))
+            .filter(|p| if ships {
+                p.naval && matches!(p.zone, MovementZone::Water | MovementZone::WaterBeach)
+                    && p.kind == Kind::Naval
+            } else {
+                is_sinkable_enemy_vehicle(p)
+            })
         {
             let (worth, count, _) = cells.entry(enemy.cell).or_default();
-            *worth += i64::from(profile.cost);
+            *worth += if adaptive && profile.kind == Kind::Harvester {
+                i64::from(profile.cost) / 4
+            } else {
+                i64::from(profile.cost)
+            };
             *count += 1;
         }
     }
@@ -476,13 +501,17 @@ fn find_enemy_armor_cluster(view: &View, profiles: &Profiles) -> Option<((u16, u
                     }
                 }
             }
-            (value >= MIN_CLUSTER_VALUE).then_some((value, tanks, std::cmp::Reverse((x, y))))
+            (value >= if ships { 2000 } else { MIN_CLUSTER_VALUE }).then_some((value, tanks, std::cmp::Reverse((x, y))))
         })
         .max()
         .map(|(value, count, std::cmp::Reverse(cell))| (cell, value, count))
 }
 
 fn is_pure_water_3x3(sim: &Simulation, center: (u16, u16)) -> bool {
+    pure_terrain(sim, center, true)
+}
+
+fn pure_terrain(sim: &Simulation, center: (u16, u16), water: bool) -> bool {
     let Some(grid) = sim.zone_grid() else {
         return false;
     };
@@ -501,8 +530,8 @@ fn is_pure_water_3x3(sim: &Simulation, center: (u16, u16)) -> bool {
                 return false;
             }
             let (ux, uy) = (x as u16, y as u16);
-            if water_map.zone_at(ux, uy, MovementLayer::Ground) == ZONE_INVALID
-                || land_map.zone_at(ux, uy, MovementLayer::Ground) != ZONE_INVALID
+            if (water_map.zone_at(ux, uy, MovementLayer::Ground) != ZONE_INVALID) != water
+                || (land_map.zone_at(ux, uy, MovementLayer::Ground) != ZONE_INVALID) == water
             {
                 return false;
             }
@@ -518,6 +547,10 @@ fn is_pure_water_3x3(sim: &Simulation, center: (u16, u16)) -> bool {
 }
 
 fn find_water_3x3(sim: &Simulation, view: &View) -> Option<(u16, u16)> {
+    find_square(view, |cell| is_pure_water_3x3(sim, cell))
+}
+
+fn find_square(view: &View, accepts: impl Fn((u16, u16)) -> bool) -> Option<(u16, u16)> {
     let (w, h) = view.map_size;
     if w < 4 || h < 4 {
         return None;
@@ -528,7 +561,7 @@ fn find_water_3x3(sim: &Simulation, view: &View) -> Option<(u16, u16)> {
         let mut x = 2u16;
         while x.saturating_add(2) < w {
             let cell = (x, y);
-            if is_pure_water_3x3(sim, cell) {
+            if accepts(cell) {
                 return Some(cell);
             }
             let Some(next_x) = x.checked_add(4) else {
@@ -860,7 +893,7 @@ pub(super) fn find_enemy_armor_cluster_for_test(
     view: &View,
     profiles: &Profiles,
 ) -> Option<((u16, u16), i64, usize)> {
-    find_enemy_armor_cluster(view, profiles)
+    enemy_cluster(view, profiles, false, true)
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -972,4 +1005,28 @@ fn warp_values_only_enemies_under_actual_tank_offsets() {
     assert!(!allowed(&view));
     view.seen[0].cell = (22, 20);
     assert!(allowed(&view));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn chrono_targets_warships_and_discounts_miners() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use super::tests::huts_view;
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=SHIP\n1=MINER\n[SHIP]\nPrimary=Gun\nNaval=yes\nMovementZone=Water\nCost=2000\nStrength=600\nSpeed=4\n[Gun]\nDamage=50\nRange=5\nROF=20\nProjectile=SHELL\nWarhead=AP\n[SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n[MINER]\nHarvester=yes\nCost=1400\nStrength=600\nSpeed=4\n"
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 7, 40);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut v = huts_view(500, Vec::new(), Vec::new());
+    for (id, name, kind) in [(1, "MINER", Kind::Harvester), (2, "MINER", Kind::Harvester), (3, "SHIP", Kind::Naval)] {
+        v.seen.push(Seen {
+            id, owner: sim.interner_mut_for_test().intern("Enemy"), kind, cell: (10, 10),
+            type_id: sim.interner().get(name).unwrap(), hp: 600, on_bridge: false,
+            cargo: Vec::new(), invulnerable: false,
+        });
+    }
+    assert!(enemy_cluster(&v, &profiles, false, false).is_some());
+    assert!(enemy_cluster(&v, &profiles, false, true).is_none());
+    assert_eq!(enemy_cluster(&v, &profiles, true, true), Some(((10, 10), 2000, 1)));
 }

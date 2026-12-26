@@ -2122,12 +2122,14 @@ fn the_engines_dropships_land_a_loadout_one_after_the_other() {
     assert!(!sim.houses().get(&house).unwrap().is_defeated());
 }
 
-/// One player's loadout of five GIs brought by dropship `ship` to the start
-/// at (60, 50), `keys` added to the map's `[General]`. `ground` closes cells to land units,
+/// One player's loadout of three units, their type list and keys `unit`, and two
+/// GIs among them, brought by dropship `ship` to the start at (60, 50), `keys`
+/// added to the map's `[General]`. All five must be on the map once it is empty. `ground` closes cells to land units,
 /// a `YARD` of 4x4 cells goes up at each (frame, x, y) of `buildings`, and
 /// `call` is the map's own team to send. Answers where it unloaded, and the
 /// battle frames when it was empty and when it had left.
 fn fly_loadout(
+    (list, unit): (&str, &str),
     keys: &str,
     ship: &str,
     call: Option<&str>,
@@ -2136,11 +2138,16 @@ fn fly_loadout(
 ) -> ((u16, u16), u64, u64) {
     use crate::sim::command::{Command, CommandEnvelope};
 
+    let types = match list {
+        "InfantryTypes" => "[InfantryTypes]\n0=E1\n1=E2\n".to_owned(),
+        _ => format!("[InfantryTypes]\n0=E2\n[{list}]\n0=E1\n"),
+    };
     let map = IniFile::from_str(&format!(
-        "[Countries]\n0=Americans\n[InfantryTypes]\n0=E1\n[BuildingTypes]\n0=YARD\n\
-         [E1]\nStrength=125\nSpeed=4\nTechLevel=1\nOwner=Americans\n\
+        "[Countries]\n0=Americans\n{types}[BuildingTypes]\n0=YARD\n\
+         [E1]\nStrength=125\nTechLevel=1\nOwner=Americans\n{unit}\
+         [E2]\nStrength=125\nSpeed=4\nTechLevel=1\nOwner=Americans\n\
          [YARD]\nStrength=1000\nArmor=wood\nOwner=Americans\nTechLevel=1\n\
-         [Basic]\nStartingDropships=1\nAllowableUnits=E1\n[Waypoints]\n0=50060\n\
+         [Basic]\nStartingDropships=1\nAllowableUnits=E1,E2\n[Waypoints]\n0=50060\n\
          [Road]\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\nBuildable=yes\n\
          [General]\nDropshipCountdown=1\nDropshipStartCountdown=0\n{keys}"
     ));
@@ -2194,7 +2201,7 @@ fn fly_loadout(
         .tracking_mut_for_test()
         .set_buildings_for_test(1);
     let draft = Command::DropshipDraft {
-        picks: vec![0; 5],
+        picks: vec![0, 1, 0, 1, 0],
         base: Vec::new(),
     };
     let draft = CommandEnvelope::new(house, 1, draft);
@@ -2226,12 +2233,24 @@ fn fly_loadout(
             assert!(sim.team_script_vm().team_of(aircraft.stable_id()).is_some());
         }
         if unloaded.is_none() && aircraft.passenger_role().passenger_count() == 0 {
+            let out = sim
+                .entities()
+                .values_with_status()
+                .filter(|(entity, status)| {
+                    matches!(sim.interner().resolve(entity.type_ref()), "E1" | "E2")
+                        && !status.in_limbo()
+                })
+                .count();
+            assert_eq!(out, 5, "{unit}");
             unloaded = Some(((aircraft.position.rx(), aircraft.position.ry()), frame));
         }
     }
-    panic!("the dropship is still here, unloaded {unloaded:?}: {buildings:?}");
+    panic!("the dropship is still here, unloaded {unloaded:?}: {buildings:?}
+{unit}");
 }
 
+/// The unit of a [`fly_loadout`]: a GI.
+const GI: (&str, &str) = ("InfantryTypes", "Speed=4\n");
 /// The frame a [`fly_loadout`] on open ground is empty by, and gone by, with
 /// time to go around once.
 const EMPTY_BY: u64 = 480;
@@ -2252,7 +2271,7 @@ fn a_yard_on_the_start_neither_holds_up_nor_keeps_the_dropship() {
         cases.push(vec![(frame, 58, 48), (frame + 5, 58, 41)]);
     }
     for buildings in cases {
-        let (cell, empty, gone) = fly_loadout("", "VERADROP", None, open, &buildings);
+        let (cell, empty, gone) = fly_loadout(GI, "", "VERADROP", None, open, &buildings);
         assert!((4..14).contains(&from_start(cell)), "{buildings:?}: {cell:?}");
         assert!(empty < EMPTY_BY && gone < GONE_BY, "{buildings:?}: {empty} {gone}");
     }
@@ -2264,7 +2283,7 @@ fn a_yard_on_the_start_neither_holds_up_nor_keeps_the_dropship() {
 fn a_dropship_without_room_takes_one_free_cell_and_keeps_it() {
     let island = |x, y| (56..=63).contains(&x) && (46..=52).contains(&y);
     let yards = [(1, 58, 48)];
-    let ((x, y), empty, gone) = fly_loadout("", "VERADROP", None, island, &yards);
+    let ((x, y), empty, gone) = fly_loadout(GI, "", "VERADROP", None, island, &yards);
     assert!(island(x, y), "({x}, {y})");
     assert!(empty < EMPTY_BY && gone < GONE_BY, "{empty} {gone}");
 }
@@ -2276,9 +2295,33 @@ fn a_carrier_of_another_type_brings_the_loadout() {
     let keys = "DropshipCarriers=CARRY\n[AircraftTypes]\n0=CARRY\n[CARRY]\nStrength=200\nSpeed=14\nPassengers=5\n\
                 SizeLimit=20\nLandable=yes\nMovementZone=Fly\n\
                 Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n";
-    let ((x, y), empty, gone) = fly_loadout(keys, "CARRY", None, |_, _| true, &[(1, 58, 48)]);
+    let ((x, y), empty, gone) = fly_loadout(GI, keys, "CARRY", None, |_, _| true, &[(1, 58, 48)]);
     assert!((4..14).contains(&x.abs_diff(60).max(y.abs_diff(50))), "({x}, {y})");
     assert!(empty < EMPTY_BY && gone < GONE_BY, "{empty} {gone}");
+}
+
+/// Passengers that do not walk out, a Rocketeer that lifts off, a Jumpjet that
+/// lands, a Chrono Legionnaire that warps and a Robot Tank that hovers, neither
+/// hold up the GIs behind them nor keep the dropship.
+#[test]
+fn passengers_that_fly_or_warp_out_do_not_keep_the_dropship() {
+    let rocketeer = "Speed=9\nJumpJet=yes\nBalloonHover=yes\nHoverAttack=yes\nMovementZone=Fly\n\
+                     SpeedType=Hover\nJumpjetSpeed=30\nJumpjetHeight=500\nJumpjetClimb=20\n\
+                     Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n";
+    let landing = rocketeer.replace("BalloonHover=yes\n", "");
+    let legionnaire =
+        "Speed=4\nTeleporter=yes\nLocomotor={4A582747-9839-11d1-B709-00A024DDAFD1}\n";
+    let robot_tank = "Speed=8\nSpeedType=Hover\nMovementZone=AmphibiousDestroyer\n\
+                      Locomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\n";
+    for unit in [
+        ("InfantryTypes", rocketeer),
+        ("InfantryTypes", landing.as_str()),
+        ("InfantryTypes", legionnaire),
+        ("VehicleTypes", robot_tank),
+    ] {
+        let (_, empty, gone) = fly_loadout(unit, "", "VERADROP", None, |_, _| true, &[(1, 58, 48)]);
+        assert!(empty < EMPTY_BY && gone < GONE_BY, "{unit:?}: {empty} {gone}");
+    }
 }
 
 /// A map's own dropship lands on its waypoint while it can, beside a building
@@ -2292,7 +2335,7 @@ fn a_maps_own_dropship_keeps_its_waypoint_while_it_is_free() {
                 [TeamTypes]\n0=TT\n[TT]\nHouse=Americans\nTaskForce=TF\nScript=TS\nWaypoint=J\n\
                 Max=5\nPriority=5\nTransportsReturnOnUnload=yes\n";
     let fly = |ground: &dyn Fn(u16, u16) -> bool, buildings: &[(u64, u16, u16)]| {
-        let (cell, empty, gone) = fly_loadout(keys, "TDROP", Some("TT"), ground, buildings);
+        let (cell, empty, gone) = fly_loadout(GI, keys, "TDROP", Some("TT"), ground, buildings);
         assert!(empty < EMPTY_BY && gone < GONE_BY, "{buildings:?}: {empty} {gone}");
         cell
     };

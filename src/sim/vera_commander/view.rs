@@ -668,7 +668,11 @@ impl View {
                 }
             }
             let site = (contact.id, contact.cell);
-            if row.tech && !relations.allied(contact.owner) {
+            if row.tech && !relations.allied(contact.owner)
+                && !(relations.enemy(contact.owner)
+                    && interner.resolve(contact.type_id).eq_ignore_ascii_case("CAOUTP")
+                    && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen))
+            {
                 tech.push(site);
             }
             if row.hut {

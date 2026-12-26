@@ -279,7 +279,7 @@ pub(super) fn engineers(
     log: &mut Vec<String>,
 ) {
     let safe = |cell: (u16, u16)| {
-        !view.seen.iter().any(|enemy| {
+        !view.seen.iter().chain(view.formation_members().filter(|_| tuning.next_gen)).any(|enemy| {
             (enemy.kind.fights() && distance_sq(enemy.cell, cell) <= 64)
                 || ((enemy.kind == Kind::Defense || !enemy.cargo.is_empty())
                     && distance_sq(enemy.cell, cell) <= 100)
@@ -287,6 +287,17 @@ pub(super) fn engineers(
     };
     let frame = view.frame;
     let cut_off = state.land_reach == Some(false);
+    if tuning.next_gen {
+        for (&id, trip) in &state.hut_trips {
+            if view.unit(id).is_some_and(|u| !u.in_team && !u.docked && u.kind == Kind::Engineer)
+                && !state.boarding.contains_key(&id)
+                && view.contact(trip.hut).is_some_and(|e|
+                    view.enemies.contains(&e.owner) && sim.interner().resolve(e.type_id).eq_ignore_ascii_case("CAOUTP"))
+            {
+                orders.push([Command::Stop { entity_id: id }]);
+            }
+        }
+    }
     follow_engineer_trips(sim, profiles, state, view, log);
     // While the land army cannot reach the enemy, the broken bridges its
     // engineers cannot get to alive: the army clears the ground around the
@@ -311,7 +322,12 @@ pub(super) fn engineers(
         .collect();
     free_engineers.sort_by_key(|unit| (!state.hut_trips.contains_key(&unit.id), unit.id));
     for engineer in free_engineers {
-        let current_trip = state.hut_trips.get(&engineer.id).map(|trip| trip.hut);
+        let current_trip = state.hut_trips.get(&engineer.id).map(|trip| trip.hut).or_else(|| {
+            // An engineer just unloaded at a tech site may already have a
+            // capture order before the walking trip has been registered.
+            state.orders.get(&engineer.id).filter(|o| tuning.next_gen && o.kind == CAPTURE
+                && frame.saturating_sub(o.frame) < 180).map(|o| o.target)
+        });
         // A broken bridge first while the land army cannot reach the enemy:
         // mending it may open the way. Else a tech building, else any broken
         // bridge (`MendBridges=`): a mended bridge opens the way to ore and
@@ -353,6 +369,7 @@ pub(super) fn engineers(
         tech_candidates.sort_by_key(|tech| {
             (
                 current_trip != Some(tech.0),
+                tuning.next_gen && view.contact(tech.0).is_some_and(|o| view.enemies.contains(&o.owner)),
                 distance_sq(tech.1, engineer.cell),
                 tech.0,
             )
@@ -435,7 +452,9 @@ pub(super) fn engineers(
 
         // A bridge that joins its home to ore goes before a tech building
         // too (`MendRoutes=`).
-        if cut_off || route_hut {
+        let completing = tuning.next_gen && tech_candidates.first().is_some_and(|&(id, cell)|
+            Some(id) == current_trip && distance_sq(engineer.cell, cell) <= 12 * 12);
+        if !completing && (cut_off || route_hut) {
             let (sent_hut, hut_blocked) =
                 try_huts(state, orders, &mut claimed_huts, &mut blocked, log);
             if sent_hut || hut_blocked {
@@ -840,4 +859,94 @@ pub(super) fn engineer_goes(
         None => orders.capture(state, engineer, id),
     }
     true
+}
+
+fn deniable(name: &str) -> bool {
+    ["CAOILD", "CAAIRP", "CATHOSP", "CAMACH"].iter().any(|id| name.eq_ignore_ascii_case(id))
+}
+
+#[test]
+fn only_deny_captured_economic_and_support_sites() {
+    for id in ["CAOILD", "CAAIRP", "CATHOSP", "CAMACH"] { assert!(deniable(id)); }
+    for id in ["CABHUT", "CAOUTP", "CAHOSP", "GACNST"] { assert!(!deniable(id)); }
+}
+
+// Prefer recapture. Deny the bonus only when a recent attempt failed or the
+// defenders block an engineer, and a gun can fire without advancing.
+fn deny_after_capture_check(failed: bool, defended: bool, engineer: bool) -> bool {
+    !engineer && (failed || defended)
+}
+
+/// An earlier attack can continue between salvos even without a new order.
+/// Check after engineers have picked their sites, including trips begun now.
+pub(super) fn protect_recapture(
+    sim: &Simulation, view: &View, state: &mut ArmyState, orders: &mut Orders<'_>,
+) {
+    let protected: BTreeSet<_> = view.seen.iter()
+        .filter(|site| site.kind.building() && deniable(sim.interner().resolve(site.type_id)))
+        .filter(|site| state.hut_trips.values().any(|trip| trip.hut == site.id)
+            || view.own.iter().any(|u| u.kind == Kind::Engineer
+                && distance_sq(u.cell, site.cell) <= 12 * 12))
+        .map(|site| site.id)
+        .collect();
+    if protected.is_empty() {
+        return;
+    }
+    for unit in view.army() {
+        if !unit.docked && state.orders.get(&unit.id)
+            .is_some_and(|order| order.kind == ATTACK && protected.contains(&order.target))
+        {
+            orders.push([Command::Stop { entity_id: unit.id }]);
+            state.orders.remove(&unit.id);
+        }
+    }
+}
+
+pub(super) fn deny_enemy_tech(
+    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
+) {
+    for site in view.contacts().filter(|e| !e.invulnerable && view.enemies.contains(&e.owner)
+        && (deniable(sim.interner().resolve(e.type_id))
+            || sim.interner().resolve(e.type_id).eq_ignore_ascii_case("CAOUTP"))) {
+        let outpost = sim.interner().resolve(site.type_id).eq_ignore_ascii_case("CAOUTP");
+        let engineer = state.hut_trips.values().any(|trip| trip.hut == site.id)
+            || view.own.iter().any(|u| u.kind == Kind::Engineer && distance_sq(u.cell, site.cell) <= 12 * 12);
+        let defended = view.contacts().any(|e| (e.kind.fights() || e.kind == Kind::Defense)
+            && distance_sq(e.cell, site.cell) <= 64
+            && profiles.get(e.type_id).is_some_and(|p| p.hits_ground()));
+        // A passing fleet used to drop its target as soon as a defender moved
+        // away, giving the owner time to repair between salvos.
+        let continuing = |u: &Own| u.kind == Kind::Naval && state.orders.get(&u.id)
+            .is_some_and(|o| o.kind == ATTACK && o.target == site.id);
+        let start = outpost || deny_after_capture_check(hut_given_up(state, site.id, view.frame), defended, engineer);
+        if !outpost && engineer {
+            continue;
+        }
+        let Some(target) = profiles.get(site.type_id) else { continue };
+        let mut candidates: Vec<_> = view.army().filter(|u| start || continuing(u)).collect();
+        candidates.sort_by_key(|u| (!continuing(u), u.kind != Kind::Naval, u.id));
+        for u in candidates {
+            if u.docked || orders.held(u.id) || !matches!(u.kind, Kind::Naval | Kind::Vehicle | Kind::Infantry) {
+                continue;
+            }
+            let Some(gun) = profiles.get(u.type_id) else { continue };
+            let d = distance_sq(u.cell, site.cell);
+            if gun.flies || gun.ground_range <= 0 || d > gun.ground_range.min(64).pow(2)
+                || d <= 9 || gun.rate_vs(target) <= 0
+                || view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p|
+                    p.rate_vs(gun) > 0 && distance_sq(u.cell, e.cell) <= (p.ground_range.clamp(0, 64) + 2).pow(2)))
+            { continue; }
+            orders.attack(state, &[u], site);
+            orders.hold(u.id);
+            break;
+        }
+    }
+}
+
+#[test]
+fn recapture_has_priority_over_denying_tech() {
+    assert!(!deny_after_capture_check(false, false, false));
+    assert!(!deny_after_capture_check(true, true, true));
+    assert!(deny_after_capture_check(true, false, false));
+    assert!(deny_after_capture_check(false, true, false));
 }
