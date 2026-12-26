@@ -9,23 +9,20 @@ pub(super) fn kite(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
 ) {
-    let Some(sniper) = sim.interner().get("SNIPE") else {
-        return;
-    };
     let mut targeted = BTreeSet::new();
     let mut contacts = None;
     for u in view
         .army()
-        .filter(|u| u.kind == Kind::Vehicle && u.cargo.first() == Some(&sniper) && !u.docked)
+        .filter(|u| u.kind == Kind::Vehicle && !u.cargo.is_empty() && !u.docked)
     {
         if orders.held(u.id) || !profiles.get(u.type_id).is_some_and(|p| p.gunner) {
             continue;
         }
-        let Some(gun) = profiles.part(Part::Gunner(u.type_id, sniper)) else {
+        let Some(gun) = profiles.part(Part::Gunner(u.type_id, u.cargo[0])) else {
             continue;
         };
         let range = gun.ground_range.clamp(0, 30);
-        if range < 8 {
+        if range < 8 || gun.repairs() || !gun.hits_ground() {
             continue;
         }
         let (index, reach) = contacts.get_or_insert_with(|| {

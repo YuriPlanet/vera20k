@@ -355,7 +355,7 @@ fn crew_rules() -> String {
     SNIPER_RULES
         .replace(
             "2=TANY\n",
-            "2=TANY\n3=GGI\n4=SHK\n5=GHOST\n6=ENGINEER\n7=CLEG\n8=OTHER\n",
+            "2=TANY\n3=GGI\n4=SHK\n5=GHOST\n6=ENGINEER\n7=CLEG\n8=OTHER\n9=RENAMED\n",
         )
         .replace("1=HTNK\n", "1=HTNK\n2=BFRT\n")
         .replace(
@@ -392,6 +392,9 @@ Warhead=ChronoBeam
 [ChronoBeam]
 Temporal=yes
 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,0%
+[RENAMED]
+Strength=100
+IFVMode=5
 [OTHER]
 Strength=100
 [ENGINEER]
@@ -498,6 +501,7 @@ fn crew_profiles() -> (StringInterner, Profiles) {
     let mut interner = StringInterner::new();
     for name in [
         "SNIPE", "E1", "TANY", "GGI", "SHK", "GHOST", "ENGINEER", "FV", "HTNK", "BFRT", "CLEG",
+        "RENAMED",
         "OTHER",
     ] {
         interner.intern(name);
@@ -511,7 +515,9 @@ fn only_its_crew_mans_an_ifv() {
     let (interner, profiles) = crew_profiles();
     let id = |name: &str| interner.get(name).unwrap();
     let (gi, ggi, shk, seal, fv) = (id("E1"), id("GGI"), id("SHK"), id("GHOST"), id("FV"));
-    for name in ["SNIPE", "TANY", "SHK", "GHOST", "E1", "GGI", "CLEG"] {
+    for name in [
+        "RENAMED", "SNIPE", "TANY", "SHK", "GHOST", "E1", "GGI", "CLEG",
+    ] {
         assert!(profiles.get(id(name)).unwrap().gunner_crew, "{name}");
     }
     for name in ["OTHER", "ENGINEER", "FV", "BFRT"] {
@@ -1096,7 +1102,7 @@ fn a_repair_seat_does_not_keep_a_guardian_gi_standing_under_fire() {
 }
 
 #[test]
-fn a_waiting_ifv_only_delays_deployment_for_eligible_crew() {
+fn a_waiting_ifv_recognizes_a_renamed_gunner() {
     use crate::sim::command::Command;
 
     let (rules, sim, owner, mut state, ids) = home_arena_vs(
@@ -1116,7 +1122,10 @@ fn a_waiting_ifv_only_delays_deployment_for_eligible_crew() {
         let deploys = orders.iter().flatten().any(|order| {
             matches!(order.payload, Command::ToggleInfantryDeploy { entity_id } if entity_id == ids[1])
         });
-        assert_eq!(deploys, crew_plan);
+        assert!(
+            !deploys,
+            "renaming an eligible gunner must not cancel the pickup"
+        );
     }
 }
 
