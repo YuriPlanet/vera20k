@@ -662,7 +662,12 @@ pub(crate) fn plan_with_roster(
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     let want_notes = super::logging_enabled();
     let is_siege_breaker = |profile: &Profile| {
-        (profile.siege_range >= 8 || profile.drains_buildings) && profile.rate_vs_buildings() > 0
+        // Mobile gunships keep flying and cannot fill a siege artillery slot.
+        let mobile = tuning.next_gen && tuning.kite_air && profile.simple_deployer
+            && profile.deployed_range > 0 && profile.flies
+            && profile.walking_vs.iter().any(|&rate| rate > 0);
+        !mobile && (profile.siege_range >= 8 || profile.drains_buildings)
+            && profile.rate_vs_buildings() > 0
     };
     let drone = |profile: &Profile| profile.parasite && !profile.naval;
     let mut aa_cover_cost: i64 = 0;
