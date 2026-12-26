@@ -245,7 +245,7 @@ fn full_reorder_window_preserves_accepted_entries_and_rejects_bad_bodies() {
 
 fn running_view(sealed: u32) -> LinkView {
     LinkView {
-        allow_large_repeat: true,
+        allow_extra_history: true,
         ready: 3,
         agreement: [7; 32],
         cancelled: false,
@@ -256,6 +256,103 @@ fn running_view(sealed: u32) -> LinkView {
         checksums: vec![],
         silence: vec![],
         behind: 0,
+    }
+}
+
+#[test]
+fn ordinary_history_recovers_both_batches_after_a_burst() {
+    // Regression for WAN seed 229. Two consecutive commands assigned to
+    // the same frame weigh 85 + 115 bytes before compression. Lose both
+    // copies and the first refresh, then deliver only the following seal.
+    let mut game = Match::new(false);
+    let room = game.relays[0].rooms.get_mut(&[5; 16]).unwrap();
+    let fed = room.federation.as_mut().unwrap();
+    fed.links[0].sealed = 3;
+    fed.links[0].samples.push((220, 0));
+    for (id, count) in [(1, 10), (2, 16)] {
+        let ids = (1..=count).collect::<Vec<_>>();
+        fed.contribute(1, 0, id, &compression::mission(&ids, false, 72064));
+    }
+    assert_eq!(fed.outbox[0].original_len, 85);
+    assert_eq!(fed.outbox[1].original_len, 115);
+    let start = running_view(3);
+    assert_eq!(fed.frames(&start, 100).len(), LINK_COPIES);
+    assert_eq!(fed.frames(&start, 136).len(), 1);
+    let packets = fed.frames(&running_view(6), 166);
+    assert_eq!(packets.len(), 1);
+    assert_eq!(fed.links[0].flights.front(), Some(&(2, 100)));
+    let bytes = &packets[0].bytes;
+    let payload = &bytes[LINK_HEADER..bytes.len() - MAC_LEN];
+    let h = Header::read(payload, false).unwrap();
+    assert_eq!((h.first, h.count, h.sealed), (0, 2, 6));
+
+    let room = game.relays[1].rooms.get_mut(&[5; 16]).unwrap();
+    let receiver = room.federation.as_mut().unwrap();
+    receiver
+        .receive_frame(0, payload, room.ordering.as_mut(), Some(288))
+        .unwrap();
+    assert_eq!(receiver.links[0].inbox_next, 2);
+    assert!(receiver.links[0].pending_frames.is_empty());
+}
+
+#[test]
+fn ordinary_history_checks_each_entry_and_the_whole_suffix() {
+    let repeat = |sizes: &[usize], age: u64, allow, ack, sack| {
+        let mut game = Match::new(false);
+        let room = game.relays[0].rooms.get_mut(&[5; 16]).unwrap();
+        let fed = room.federation.as_mut().unwrap();
+        fed.links[0].sealed = 3;
+        fed.links[0].samples.push((220, 0));
+        for (i, &size) in sizes.iter().enumerate() {
+            fed.contribute(1, 0, 1 + i as u64, &vec![7; size - ENTRY_HEADER]);
+        }
+        assert_eq!(fed.frames(&running_view(3), 100).len(), LINK_COPIES);
+        fed.links[0]
+            .receipts
+            .acknowledge(ack, sack, sizes.len() as u64)
+            .unwrap();
+        let mut view = running_view(6);
+        view.allow_extra_history = allow;
+        let packets = fed.frames(&view, 100 + age);
+        assert_eq!(packets.len(), 1);
+        let b = &packets[0].bytes;
+        let h = Header::read(&b[LINK_HEADER..b.len() - MAC_LEN], false).unwrap();
+        (h.first, h.count)
+    };
+    assert_eq!(repeat(&[150, 150], 149, true, 0, 0), (0, 2));
+    assert_eq!(repeat(&[150, 150], 150, true, 0, 0), (2, 0));
+    assert_eq!(repeat(&[150, 150], 67, false, 0, 0), (1, 1));
+    assert_eq!(repeat(&[150, 150], 67, true, 1, 0), (1, 1));
+    assert_eq!(repeat(&[150, 150], 67, true, 0, 1), (2, 0));
+    assert_eq!(repeat(&[151, 40], 67, true, 0, 0), (1, 1));
+    assert_eq!(repeat(&[40, 151], 67, true, 0, 0), (2, 0));
+    assert_eq!(repeat(&[100, 100, 100], 67, true, 0, 0), (0, 3));
+    assert_eq!(repeat(&[101, 100, 100], 67, true, 0, 0), (1, 2));
+}
+
+#[test]
+fn ordinary_history_spends_only_the_space_after_fresh_entries() {
+    let mut game = Match::new(false);
+    let room = game.relays[0].rooms.get_mut(&[5; 16]).unwrap();
+    let fed = room.federation.as_mut().unwrap();
+    fed.links[0].sealed = 3;
+    fed.links[0].samples.push((220, 0));
+    for id in 1..=2 {
+        fed.contribute(1, 0, id, &[7; 150 - ENTRY_HEADER]);
+    }
+    assert_eq!(fed.frames(&running_view(3), 100).len(), LINK_COPIES);
+    // Leave room for only the newer half of the 300-byte history.
+    let available = FRAME_ENTRY_BYTES - 150;
+    let first = available / 2;
+    fed.contribute(4, 0, 3, &vec![7; first - ENTRY_HEADER]);
+    fed.contribute(4, 0, 4, &vec![7; available - first - ENTRY_HEADER]);
+    let new = fed.frames(&running_view(6), 167);
+    assert_eq!(new.len(), LINK_COPIES);
+    for packet in new {
+        let b = &packet.bytes;
+        assert!(b.len() <= MAX_DATAGRAM);
+        let h = Header::read(&b[LINK_HEADER..b.len() - MAC_LEN], false).unwrap();
+        assert_eq!((h.first, h.count, h.sealed), (1, 3, 6));
     }
 }
 
@@ -317,8 +414,8 @@ fn compression_changes_repeat_cost_without_demoting_a_large_flight() {
     let fed = room.federation.as_mut().unwrap();
     fed.links[0].sealed = 3;
     fed.links[0].samples.push((220, 0));
-    // Two entries that separately fit the ordinary budget, but not together.
-    // Demoting them would repeat only the suffix and leave a hole at the front.
+    // Their compressed bodies look small, but the original sizes still
+    // require the large repeat path and consume its credit together.
     for (id, ids) in [
         (
             1,
@@ -364,7 +461,7 @@ fn optional_history_respects_receipts_room_capacity_and_link_conditions() {
         fed.links[0].samples.push((rtt, 0));
         fed.links[0].sealed = 3;
         let mut view = running_view(3);
-        view.allow_large_repeat = allow;
+        view.allow_extra_history = allow;
         fed.contribute(1, 0, 1, &[1; 240]);
         fed.contribute(2, 0, 2, &[2; 240]);
         fed.frames(&view, 100);

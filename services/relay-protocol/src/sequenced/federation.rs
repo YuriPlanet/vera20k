@@ -90,6 +90,9 @@ const LINK_COPIES: usize = 2;
 const LINK_PACKETS: usize = 4;
 // Include entry headers in the history budget. Preserve space for new entries.
 const PIGGYBACK_BYTES: usize = 150;
+// Cover two maximum-size ordinary entries, but never let a single large
+// entry bypass its separate loss, timing and credit checks.
+const HISTORY_BYTES: usize = 2 * PIGGYBACK_BYTES;
 const REPEAT_WINDOW_MS: u64 = 150;
 const FRAME_ENTRY_BYTES: usize = MAX_DATAGRAM - LINK_HEADER - MAC_LEN - frame::MAX_HEADER;
 // Optional large history gets at most one second of credit per direction.
@@ -227,7 +230,7 @@ fn sign_federation_roster(
 
 /// What a relay tells its peers about its own part of the match.
 pub(super) struct LinkView {
-    allow_large_repeat: bool,
+    allow_extra_history: bool,
     pub ready: u32,
     pub agreement: [u8; 32],
     pub cancelled: bool,
@@ -281,7 +284,7 @@ impl LargeRepeat {
 // Logical bytes determine which history is eligible. Wire bytes determine
 // what fits alongside new work and what an extension costs.
 enum RepeatBudget {
-    Ordinary { room: usize },
+    Ordinary { room: usize, expand: bool },
     Extended,
 }
 
@@ -387,7 +390,7 @@ impl Link {
         self.samples.iter().copied().min_by_key(|&(rtt, _)| rtt)
     }
 
-    /// Only a FRAME with no new work can extend the usual 150-byte suffix.
+    /// Only a FRAME with no new work can also carry large entries.
     /// Stay inside the latest flight even if several older flights still fit.
     fn extend_repeat(
         &mut self,
@@ -445,9 +448,16 @@ impl Link {
         budget: RepeatBudget,
     ) -> u64 {
         let mut first = self.sent_next;
-        let (mut wire, mut logical) = match budget {
-            RepeatBudget::Ordinary { room } => (room, PIGGYBACK_BYTES),
-            RepeatBudget::Extended => (FRAME_ENTRY_BYTES, usize::MAX),
+        let (mut wire, mut logical, max_entry) = match budget {
+            RepeatBudget::Ordinary { room, expand } => {
+                let total = if expand {
+                    HISTORY_BYTES
+                } else {
+                    PIGGYBACK_BYTES
+                };
+                (room, total, PIGGYBACK_BYTES)
+            }
+            RepeatBudget::Extended => (FRAME_ENTRY_BYTES, usize::MAX, usize::MAX),
         };
         for i in (0..self.flights.len()).rev() {
             let (end, sent) = self.flights[i];
@@ -464,7 +474,7 @@ impl Link {
                     return first;
                 }
                 let entry = &outbox[(cursor - base) as usize];
-                if entry.wire.len() > wire || entry.original_len > logical {
+                if entry.wire.len() > wire || entry.original_len > logical.min(max_entry) {
                     return first;
                 }
                 first = cursor;
@@ -991,9 +1001,12 @@ impl Federation {
                     &self.outbox,
                     self.outbox_base,
                     now_ms,
-                    RepeatBudget::Ordinary { room },
+                    RepeatBudget::Ordinary {
+                        room,
+                        expand: view.allow_extra_history,
+                    },
                 );
-                if view.allow_large_repeat && sent_next == outbox_end {
+                if view.allow_extra_history && sent_next == outbox_end {
                     first = link.extend_repeat(&self.outbox, self.outbox_base, now_ms, first);
                 }
             }
@@ -1551,17 +1564,17 @@ impl RelayServer {
             // checksums and silence, before spending any unreserved bytes.
             let full_pass =
                 federation.links.len() * (LINK_PACKETS * LINK_COPIES + 3) * MAX_DATAGRAM;
-            let allow_large_repeat = self.outgoing.permits(
+            let allow_extra_history = self.outgoing.permits(
                 now,
                 self.outgoing.reserved + full_pass as u64,
                 TOTAL_BYTES_PER_SECOND,
             );
             #[cfg(feature = "federation-fec")]
-            let allow_large_repeat =
-                allow_large_repeat && self.federation_fec == FederationFec::Off;
+            let allow_extra_history =
+                allow_extra_history && self.federation_fec == FederationFec::Off;
             let view = match room.ordering.as_mut() {
                 Some(ordering) => LinkView {
-                    allow_large_repeat,
+                    allow_extra_history,
                     adjudicated_flags: ordering.adjudicated_link_flags(now_ms),
                     ready: ordering.ready,
                     agreement: ordering.agreement,
@@ -1583,7 +1596,7 @@ impl RelayServer {
                     behind: ordering.local_behind(),
                 },
                 None => LinkView {
-                    allow_large_repeat: false,
+                    allow_extra_history: false,
                     adjudicated_flags: 0,
                     ready: 0,
                     agreement: [0; 32],

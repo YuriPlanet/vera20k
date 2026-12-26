@@ -452,12 +452,16 @@ entries. The fallback timeout is one measured round trip plus 100 ms.
 
 New contributions and repairs have two immediate copies. At measured RTTs of
 100 ms or more, scheduled FRAMEs can also carry a contiguous suffix of
-unacknowledged contributions sent less than 150 ms ago. The ordinary suffix
-budget is 150 bytes before command compression, including entry headers.
-This same original size selects large repeats and large FEC. Datagram space
-and the extended repeat credit use actual encoded bytes. Two large entries
-that shrink below 150 bytes each therefore keep their shared recovery
-opportunity. Repeats never displace new work or restart retry timers.
+unacknowledged contributions sent less than 150 ms ago. Each ordinary
+entry can be at most 150 bytes, including its 15-byte entry header. The
+suffix can total 300 bytes so two ordinary commands in one turn can both
+survive a burst. When the shared outgoing budget lacks room for a full
+pass or link FEC is active, the original 150-byte suffix limit applies.
+
+Eligibility uses original sizes before command compression. The threshold
+for large FEC stays at 150 bytes of original entries. Datagram space and
+large repeat credit use actual encoded bytes. Repeats never displace new
+work, add a datagram or restart retry timers.
 
 An entry above 150 bytes can ride one scheduled FRAME after 36 ms if a
 sequence hole or a retry indicated loss in the last four seconds. Only a
