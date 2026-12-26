@@ -1,0 +1,233 @@
+//! Alt-click a repair building while the aircraft is returning. During a
+//! plain Move the same object order would just send it past the building.
+use super::*;
+
+const APPROACH: u8 = 17;
+const SERVICE: u8 = 18;
+
+fn landed(jet: &Own, contact: bool) -> bool {
+    contact && !jet.airborne && matches!(jet.mission, Some(MissionType::Sleep | MissionType::Guard))
+}
+
+pub(super) fn route(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    strike: &mut Vec<&Own>,
+) {
+    let mut claimed: BTreeSet<_> = strike
+        .iter()
+        .filter_map(|j| {
+            state
+                .orders
+                .get(&j.id)
+                .filter(|o| matches!(o.kind, APPROACH | SERVICE))
+                .map(|o| o.target)
+        })
+        .collect();
+    strike.retain(|&jet| {
+        let Some(ty) = sim.interner().object_type(jet.type_id, rules) else {
+            return true;
+        };
+        let last = state
+            .orders
+            .get(&jet.id)
+            .copied()
+            .filter(|o| matches!(o.kind, APPROACH | SERVICE | ENTER));
+        let returning = jet.airborne && jet.mission == Some(MissionType::Enter);
+        if last.is_none() && (jet.hp >= ty.strength || !(returning || landed(jet, true))) {
+            return true;
+        }
+        let facility = |b: &Own| sim.interner().object_type(b.type_id, rules);
+        let contact = |id| {
+            sim.entities()
+                .get(jet.id)
+                .is_some_and(|e| e.seldom.radio_contacts.contains(id))
+        };
+        let near = |b: &&Own| (distance_sq(jet.cell, b.cell), b.id);
+        let available = |b: &Own| {
+            sim.entities().get(b.id).is_some_and(|e| {
+                e.seldom.radio_contacts.has_free_or(jet.id)
+                    && e.building_online()
+                    && !e.in_construction_bstate()
+            })
+        };
+        let pad = view
+            .own
+            .iter()
+            .filter(|b| {
+                b.kind.building()
+                    && facility(b).is_some_and(|t| {
+                        t.helipad && ty.dock.iter().any(|id| id.eq_ignore_ascii_case(&t.id))
+                    })
+                    && (contact(b.id) || available(b))
+            })
+            .min_by_key(near);
+        let Some(pad) = pad else {
+            return last.is_none();
+        };
+        let mut send = |bay: &Own, kind| {
+            if orders.held(jet.id) {
+                return;
+            }
+            let command = if kind == APPROACH {
+                Command::Move {
+                    entity_id: jet.id,
+                    target_rx: bay.cell.0,
+                    target_ry: bay.cell.1,
+                }
+            } else {
+                Command::MoveToObject {
+                    entity_id: jet.id,
+                    target_id: bay.id,
+                }
+            };
+            orders.push([command]);
+            state.orders.insert(
+                jet.id,
+                LastOrder {
+                    kind,
+                    target: bay.id,
+                    frame: view.frame,
+                },
+            );
+            orders.hold(jet.id);
+        };
+        if let Some(order) = last {
+            let age = view.frame.saturating_sub(order.frame);
+            if order.kind == ENTER {
+                if landed(jet, contact(order.target)) {
+                    if jet.ammo_full {
+                        state.orders.remove(&jet.id);
+                        return true;
+                    }
+                    return false;
+                }
+                if age < 450 && view.unit(order.target).is_some() {
+                    return false;
+                }
+            } else if let Some(bay) = view.unit(order.target)
+                && jet.hp < ty.strength
+            {
+                if order.kind == SERVICE && age < 900 {
+                    return false;
+                }
+                if order.kind == APPROACH && age < 450 && available(bay) {
+                    if returning {
+                        send(bay, SERVICE);
+                    }
+                    return false;
+                }
+            }
+            // A lost bay or an interrupted service also goes through the pad.
+            if !orders.held(jet.id) {
+                state.orders.remove(&jet.id);
+                orders.enter(state, &[jet], pad.id);
+                orders.hold(jet.id);
+            }
+            return false;
+        }
+        let Some(bay) = view
+            .own
+            .iter()
+            .filter(|b| {
+                b.kind.building()
+                    && facility(b).is_some_and(|t| t.unit_repair && !t.helipad)
+                    && !claimed.contains(&b.id)
+                    && available(b)
+                    && distance_sq(pad.cell, b.cell) <= 32 * 32
+            })
+            .min_by_key(near)
+        else {
+            return true;
+        };
+        claimed.insert(bay.id);
+        send(bay, if returning { SERVICE } else { APPROACH });
+        false
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{engineer_at, huts_view};
+    use super::*;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    #[test]
+    fn service_only_on_return_then_back_to_pad_even_when_loaded() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[BuildingTypes]\n0=PAD\n1=BAY\n[AircraftTypes]\n0=JET\n\
+             [PAD]\nStrength=1000\nHelipad=yes\nNumberOfDocks=4\nUnitReload=yes\n\
+             [BAY]\nStrength=500\nUnitRepair=yes\nNumberOfDocks=1\n\
+             [JET]\nAirportBound=yes\nStrength=150\nDock=PAD\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena_with_size(&rules, 17, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let pad = sim
+            .spawn_object("PAD", "Russians", 20, 20, 0, &rules)
+            .unwrap();
+        let bay = sim
+            .spawn_object("BAY", "Russians", 24, 24, 0, &rules)
+            .unwrap();
+        let unit = |id, name, kind, cell| Own {
+            kind,
+            type_id: sim.interner().get(name).unwrap(),
+            ..engineer_at(id, cell)
+        };
+        let mut view = huts_view(
+            30,
+            vec![
+                unit(pad, "PAD", Kind::Building, (20, 20)),
+                unit(bay, "BAY", Kind::Building, (24, 24)),
+                unit(90, "JET", Kind::Air, (30, 30)),
+            ],
+            vec![],
+        );
+        let mut state = ArmyState::default();
+        let mut think = |mission, hp| {
+            view.frame += 30;
+            view.own[2].airborne = true;
+            view.own[2].mission = Some(mission);
+            view.own[2].hp = hp;
+            let mut group = vec![&view.own[2]];
+            let mut orders = Orders::new(view.owner, 1, view.frame);
+            route(&sim, &rules, &view, &mut state, &mut orders, &mut group);
+            (
+                group.len(),
+                orders
+                    .into_groups()
+                    .into_iter()
+                    .flatten()
+                    .map(|e| e.payload)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(think(MissionType::Attack, 50).0, 1);
+        assert_eq!(
+            think(MissionType::Enter, 50).1,
+            vec![Command::MoveToObject {
+                entity_id: 90,
+                target_id: bay
+            }]
+        );
+        assert_eq!(think(MissionType::Guard, 125), (0, vec![]));
+        assert_eq!(
+            think(MissionType::Guard, 150).1,
+            vec![Command::clicked_mission(
+                90,
+                MissionType::Enter,
+                TargetKind::Entity(pad)
+            )]
+        );
+        assert_eq!(think(MissionType::Enter, 150), (0, vec![]));
+        assert!(!landed(&view.own[2], true));
+        view.own[2].mission = Some(MissionType::Sleep);
+        view.own[2].airborne = false;
+        assert!(landed(&view.own[2], true));
+        assert!(!landed(&view.own[2], false));
+    }
+}

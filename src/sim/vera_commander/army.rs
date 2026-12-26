@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod transports;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
+mod jet_repair;
 mod sorties;
 mod strikes;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks};
@@ -2467,6 +2468,9 @@ pub(crate) fn think_keeping(
     }
 
     if !tuning.turtle {
+        if tuning.next_gen {
+            jet_repair::route(sim, rules, view, state, orders, &mut strike);
+        }
         strike_air(
             sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders,
             dangers, log,
