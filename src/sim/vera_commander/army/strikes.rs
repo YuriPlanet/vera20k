@@ -1169,13 +1169,30 @@ pub(super) fn lead_navy(
             // reaches this front with us and can actually hit its guards.
             let Some(push) = &push else {continue};
             let eta = i64::from(isqrt(distance_sq(fleet_center, water))) * 128 / i64::from(fleet_speed);
-            if !contact || !push.overlaps(cell, eta) || odds < 65
+            if view.contact(id).is_none_or(|e| e.invulnerable) || !push.overlaps(cell, eta) || odds < 65
                 || !naval.iter().any(|u| profiles.get(u.type_id).is_some_and(|p|
                     p.ground_range >= 12 && profiles.get(type_id).is_some_and(|t|p.rate_vs(t)>0))) {
                 continue;
             }
-            let nearby: Vec<_> = push.troops.iter().filter_map(|&id|view.unit(id))
-                .filter(|u|distance_sq(u.cell,push.center)<=12*12).collect();
+            // A column on shore cannot absorb fire from ships beyond its guns.
+            let guards: Vec<_> = view.seen.iter().filter_map(|enemy| {
+                let p = profiles.get(enemy.type_id)?;
+                (!enemy.invulnerable && (enemy.kind.fights() || enemy.kind == Kind::Defense)
+                    && distance_sq(enemy.cell, water) <= tuning.guard_radius.saturating_pow(2))
+                    .then_some((enemy.cell, p))
+            }).collect();
+            let nearby: Vec<_> = push.troops.iter().filter_map(|&id| view.unit(id))
+                .filter(|u| distance_sq(u.cell, push.center) <= 12 * 12)
+                .filter(|u| profiles.get(u.type_id).is_some_and(|gun| {
+                    guards.iter().any(|&(at, guard)| {
+                        let range = if guard.flies { gun.air_range } else { gun.ground_range };
+                        range > 0 && gun.rate_vs(guard) > 0
+                            && distance_sq(u.cell, at) <= range.saturating_pow(2)
+                    })
+                })).collect();
+            if nearby.is_empty() {
+                continue;
+            }
             let mut combined = force.clone();
             combined.merge(&force_of(&nearby, profiles));
             if ratio(&combined, &defense, profiles) >= i64::from(tuning.attack_percent) {
