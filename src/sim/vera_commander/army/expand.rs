@@ -637,7 +637,8 @@ pub(crate) fn expansion_ore_site(
 ) -> Option<(u16, u16)> {
     let house = sim.houses().get(&view.owner)?;
     let refinery = crate::sim::ai_buildable::first_buildable_from_array(
-        rules, &rules.build_refinery_types, sim.interner().resolve(house.house_type_id()),
+        rules, &rules.build_refinery_types,
+        sim.interner().resolve(house.country().unwrap_or_else(|| house.house_type_id())),
         house.side_index(), sim.session().game_options().super_weapons,
     ).filter(|t| t.refinery && t.undeploys_into.is_none());
     let own_anchors: Vec<(u16, u16)> = view
@@ -1088,7 +1089,11 @@ pub(super) fn manage_mcv(
                 mcv.id, dest, reason
             ));
         }
-        orders.move_to(state, &[mcv], step);
+        if ore_trip && step == dest {
+            orders.move_to_exact(state, mcv, dest);
+        } else {
+            orders.move_to(state, &[mcv], step);
+        }
     }
 }
 

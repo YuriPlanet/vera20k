@@ -215,6 +215,85 @@ fn seek_team(sim: &mut Simulation, action_id: i32, members: Vec<u64>) -> u64 {
         .create_team(owner, script, members, 0)
 }
 
+#[test]
+fn phobos_ammo_wait_checks_the_entire_team_before_the_next_line() {
+    use crate::sim::team_script_vm::passes::SimTeamActions;
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "{}\n[AircraftTypes]\n0=PLANE\n[PLANE]\nStrength=100\nSpeed=8\nAmmo=2\nAirportBound=yes\nLocomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n",
+        RULES
+            .replace("[LTNK]", "[LTNK]\nAmmo=5\nReload=8")
+            .replace("[TRNS]", "[TRNS]\nAmmo=3\nReload=0")
+    ));
+    for (action, enabled, sinks) in [
+        (73, true, false),
+        (10101, true, false),
+        (10101, true, true),
+        (73, false, false),
+        (10101, false, false),
+    ] {
+        let mut rules = RuleSet::from_ini(&ini).unwrap();
+        rules.set_phobos_for_test(enabled);
+        assert_eq!(rules.object("LTNK").unwrap().ammo, 5);
+        assert!(rules.object("PLANE").unwrap().airport_bound);
+        let (mut sim, _) = arena(&rules);
+        crate::sim::team_script_vm::attach(&mut sim);
+        let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 10);
+        let transport = spawn(&mut sim, &rules, "TRNS", "YuriCountry", 11, 10);
+        let plane = sim
+            .spawn_object_at_height("PLANE", "YuriCountry", 14, 10, 0, 6, &rules)
+            .unwrap();
+        sim.entities_mut_for_test()
+            .get_mut(plane)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(1500));
+        let team = seek_team(&mut sim, action, vec![transport, tank, plane]);
+        let ammo = |sim: &mut Simulation, id, amount| {
+            sim.entities_mut_for_test()
+                .get_mut(id)
+                .unwrap()
+                .install_ammo_for_test(Some(crate::sim::ammo::TechnoAmmo::new(amount)))
+        };
+        let step = |sim: &mut Simulation| {
+            sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
+            sim.team_script_vm()
+                .vm()
+                .team(team)
+                .unwrap()
+                .advance_pending()
+        };
+        ammo(&mut sim, transport, 0);
+        ammo(&mut sim, plane, 1);
+        let returning = |sim: &Simulation| {
+            let mission = sim.entities().get_with_hot(plane).unwrap().1.mission();
+            let enter = MissionId::from_known(MissionType::Enter);
+            mission.current() == enter || mission.queued() == enter
+        };
+        ammo(&mut sim, tank, 4);
+        assert!(!step(&mut sim));
+        assert!(!returning(&sim), "{action}: the tank still needs to reload");
+        ammo(&mut sim, tank, 5);
+        assert!(!step(&mut sim));
+        assert_eq!(returning(&sim), enabled, "{action}");
+        // The newer wait ignores a sinking member even with positive HP.
+        if sinks {
+            sim.entities_mut_for_test()
+                .get_mut(plane)
+                .unwrap()
+                .sinking_mut()
+                .start();
+        } else {
+            ammo(&mut sim, plane, 2);
+        }
+        assert_eq!(step(&mut sim), enabled);
+        step(&mut sim);
+        assert_eq!(
+            sim.team_script_vm().vm().team(team).unwrap().cursor(),
+            i32::from(enabled)
+        );
+    }
+}
+
 fn occupants(sim: &Simulation, building: u64) -> Vec<u64> {
     entity(sim, building)
         .passenger_role()
@@ -539,4 +618,47 @@ fn script_action_61_sends_the_members_a_tank_bunker_takes() {
     );
     assert_eq!(entity(&sim, second).bunker.link(), BunkerLink::None);
     assert!(entity(&sim, second).seldom.radio_contacts.is_empty());
+}
+
+#[test]
+fn script_action_67_seeks_an_enemy_vehicle_only_in_ares() {
+    use crate::sim::team_script_vm::passes::SimTeamActions;
+    for (enabled, form) in [(false, false), (true, false), (false, true), (true, true)] {
+        let admitted = enabled && form;
+        let _ares = crate::rules::ares_switch::read_ares_way(form);
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            &RULES.replace("[INIT]", "[INIT]\nVehicleThief=yes"),
+        );
+        let mut rules = RuleSet::from_ini(&crate::rules::tiberium_type::with_tiberium_image_slots(
+            &ini,
+        ))
+        .unwrap();
+        rules.set_ares_for_test(enabled);
+        assert_eq!(rules.ares_form(), form);
+        assert!(rules.object("INIT").unwrap().vehicle_thief);
+        let (mut sim, grid) = arena(&rules);
+        crate::sim::team_script_vm::attach(&mut sim);
+        let thief = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+        let ally = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
+        let enemy = spawn(&mut sim, &rules, "LTNK", "Americans", 15, 10);
+        let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 14);
+        let team = seek_team(&mut sim, 67, vec![thief, tank]);
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
+        let state = sim.team_script_vm().vm().team(team).unwrap();
+        assert_eq!(state.advance_pending(), admitted);
+        assert_eq!(state.members().any(|m| m == thief), !admitted);
+        assert!(state.members().any(|m| m == tank));
+        assert_eq!(
+            entity(&sim, thief).navigation.nav_com(),
+            admitted.then_some(NavTargetRef::object(enemy))
+        );
+
+        if admitted {
+            let owner = entity(&sim, thief).owner();
+            assert!(run_until(&mut sim, &rules, &grid, 900, |sim| {
+                entity(sim, enemy).owner() == owner
+            }));
+            assert_eq!(entity(&sim, ally).owner(), owner);
+        }
+    }
 }

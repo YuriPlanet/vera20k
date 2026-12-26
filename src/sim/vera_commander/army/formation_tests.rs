@@ -147,6 +147,48 @@ fn choose_target_prefers_main_army_reachable_and_downweights_mobile_refinery() {
 }
 
 #[test]
+fn crossing_waves_are_concentrated_fliers_or_amphibious_vehicles() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[InfantryTypes]\n0=JUMP\n1=FOE\n[FOE]\nStrength=250\nSpeed=6\nConsideredAircraft=yes\nJumpjet=yes\nPrimary=Both\n[Both]\nDamage=100\nROF=40\nRange=7\nProjectile=DUAL\nWarhead=AP\n[DUAL]\nAA=yes\nAG=yes\n[VehicleTypes]\n0=ROBO\n1=TANK\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
+         [JUMP]\nStrength=125\nCost=600\nSpeed=8\nJumpjet=yes\nConsideredAircraft=yes\nPrimary=Gun\n\
+         [ROBO]\nStrength=180\nCost=600\nSpeed=9\nMovementZone=AmphibiousCrusher\nPrimary=Gun\n\
+         [TANK]\nStrength=300\nCost=700\nSpeed=6\nPrimary=Gun\n"
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 3, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    for name in ["JUMP", "ROBO", "TANK"] {
+        let units: Vec<_> = (1..=10).map(|id| Own {
+            type_id: sim.interner().get(name).unwrap(),
+            kind: if name=="JUMP" {Kind::Air} else {Kind::Vehicle},
+            hp: rules.object(name).unwrap().strength,
+            ..engineer_at(id, (12,12))
+        }).collect();
+        let group: Vec<_> = units.iter().collect();
+        assert_eq!(crossing_wave(&group, &profiles, (12,12)), name != "TANK", "{name}");
+        assert!(!crossing_wave(&group[..9], &profiles, (12,12)));
+        assert!(!crossing_wave(&group, &profiles, (40,40)));
+        if name=="TANK" { continue; }
+        let mut view = huts_view(1000, units.clone(), vec![]);
+        view.seen.push(Seen {
+            id: 90, owner: sim.interner().get("Russians").unwrap(),
+            type_id: sim.interner().get("FOE").unwrap(), kind: Kind::Air,
+            cell:(14,12), hp:250, on_bridge:false, cargo:vec![], invulnerable:false,
+        });
+        let force = force_of(&group, &profiles);
+        let tuning = BrainTuning { next_gen:true, group_forces:true, min_attack_value:5000, ..Default::default() };
+        let withdraw = |target| local_fight(&view, &profiles, &tuning, &group, &force,
+            (12,12), target, false).withdraw;
+        assert!(!withdraw((40,12)), "{name} crosses brief fire");
+        assert!(withdraw((15,12)), "{name} avoids sustained fire");
+    }
+}
+
+#[test]
 fn group_forces_gather_thresholds_and_advance_retreat_rules() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
 

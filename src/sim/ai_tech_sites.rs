@@ -89,15 +89,17 @@ const DEFENSE_NEAR: i32 = 8;
 // `RAID_MOST`).
 const AWAY_POINTS: i64 = 10;
 const AWAY_MOST: i32 = 10;
-const SHORE_POINTS: i64 = 25;
+const SHORE_POINTS: i64 = 60;
 const GAP_POINTS: i64 = 60;
 const DEFENSE_POINTS: i64 = 20;
 const DEFENSES_MOST: usize = 3;
 const ROOM_POINTS: i64 = 40;
 const SPREAD_POINTS: i64 = 5;
 const SPREAD_FREE: i32 = 8;
-const RAID_POINTS: i64 = 4;
-const RAID_MOST: i64 = 100;
+// A single close raid must outweigh wall room and three nearby towers.
+/// Each cell inside the recent raid radius costs this many points.
+const RAID_POINTS: i64 = 20;
+const RAID_MOST: i64 = 400;
 
 /// Whether `ty` is a tech building: a building that neither makes units
 /// (`Factory=`, a construction yard) nor defends (a weapon,

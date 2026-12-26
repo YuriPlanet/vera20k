@@ -492,6 +492,36 @@ fn an_mcv_goes_for_the_shore_by_a_broken_bridge_without_a_hut() {
 }
 
 #[test]
+fn an_idle_ore_mcv_retries_the_last_cells_but_a_moving_one_keeps_its_order() {
+    use super::{ArmyState, Orders};
+    use crate::rules::mission_data::MissionType;
+    let owner = crate::sim::intern::StringInterner::new().intern("Russians");
+    let mut mcv = super::super::tests::engineer_at(1, (20, 20));
+    mcv.kind = Kind::Mcv;
+    let goal = (26, 20);
+    let mut state = ArmyState::default();
+    Orders::new(owner, 1, 1).move_to_exact(&mut state, &mcv, goal);
+    for (frame, x, mission, count) in [
+        (2, 23, MissionType::Move, 0),
+        (3, 23, MissionType::Guard, 1),
+        (4, 25, MissionType::Guard, 1),
+        (5, 26, MissionType::Guard, 0),
+    ] {
+        mcv.cell = (x, 20);
+        mcv.mission = Some(mission);
+        let mut turn = Orders::new(owner, frame.into(), frame);
+        turn.move_to_exact(&mut state, &mcv, goal);
+        assert_eq!(turn.groups().len(), count);
+        if count > 0 {
+            assert!(matches!(
+                turn.groups()[0][0].payload,
+                Command::Move { entity_id: 1, target_rx: 26, target_ry: 20 }
+            ));
+        }
+    }
+}
+
+#[test]
 fn ore_yard_needs_room_for_a_second_foundation() {
     let rules = RuleSet::from_ini_with_fixed_art_for_test(&clear_ground_ini(&format!(
         "[BuildingTypes]\n0=NACNST\n1=NAREFN\n[Water]\nFloat=100%\n\
