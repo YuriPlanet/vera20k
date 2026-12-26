@@ -9,7 +9,6 @@
 use winit::keyboard::KeyCode;
 
 use super::lobby::WolLobbyGlobals;
-use super::service::WolServiceRequest;
 use crate::app::frontend::online_owners::{WolAccountOwner, WolArtOwner};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::match_runtime::session::MatchSession;
@@ -289,23 +288,17 @@ pub(super) fn country_picked(
     }
 }
 
-/// A press on a modern player row opened `name`'s card. The lobby asks for
-/// a locale it has not heard; gamemd's locale queue `0xB765F8` is not ported.
+/// A press on a modern player row opened `name`'s card. Asks for a locale
+/// that neither the lobby locale queue (`0xB765F8`) nor an earlier reply
+/// has covered yet.
 pub(super) fn opened(
     mut wol: Option<&mut WolVisit>,
     window: &crate::app::state::PlatformWindow,
     name: &str,
 ) {
-    let unheard = wol
-        .as_deref()
-        .is_some_and(|visit| visit.api && !visit.locales.contains_key(&name.to_ascii_lowercase()));
-    if unheard {
-        super::service::request(
-            wol.as_deref_mut(),
-            WolServiceRequest::RequestLocales {
-                names: vec![name.to_owned()],
-            },
-        );
+    if let Some(visit) = wol.as_deref_mut() {
+        visit.queue_locale(name);
+        visit.flush_locale_queue();
     }
     window.request_redraw();
 }
