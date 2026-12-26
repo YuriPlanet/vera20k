@@ -603,10 +603,9 @@ pub fn stock_guard_weapon_range(
 /// `turret_count > 0`, so a `TurretCount=1` type counts as "multiple turrets"
 /// for every one of these readers.
 ///
-/// Phobos' `MultiWeapon` arm — `MultiWeapon.SelectCount` slots for a type
-/// *without* multiple turrets (`GetMultiWeaponRange`, reached through
-/// `0x6F90DE` in the walk bound) — has no VERA port; the key is unread, so that
-/// arm stays dormant rather than being approximated by the wider-of-two rule.
+/// Phobos' `MultiWeapon` arm evaluates `0..MultiWeapon.SelectCount` slots
+/// (`GetMultiWeaponRange`, reached through `0x6F90DE` in the walk bound) and
+/// returns the widest range.
 pub fn turret_guard_weapon_range(
     entity: &GameEntity,
     obj: &ObjectType,
@@ -617,7 +616,10 @@ pub fn turret_guard_weapon_range(
     let slot = |index: i32| {
         super::combat_weapon::weapon_range(entity, obj, index, entities, rules, interner)
     };
-    if !obj.is_gattling && obj.turret_count > 0 {
+    if obj.uses_multi_weapon(rules.phobos()) {
+        let count = obj.multi_weapon_select_count();
+        (0..count as i32).map(slot).max().unwrap_or(0)
+    } else if !obj.is_gattling && obj.turret_count > 0 {
         // Native passes `CurrentWeaponNumber` through unfiltered; a type whose
         // turret selection never ran keeps the constructor's 0. A slot with no
         // weapon reads as 0 here.

@@ -235,15 +235,21 @@ fn laser_follow(
             // The frozen weapon offset is an additional local offset.
             // A world-space correction alone stops matching once the hull
             // or turret changes direction.
-            local_flh = super::combat_weapon::get_weapon_record(
-                source,
-                object,
-                weapon_index,
-                entities,
-                rules,
-                interner,
-            )
-            .map_or_else(Flh::default, |record| record.flh);
+            let use_elite = source.veterancy.rank() >= super::veterancy::RANK_ELITE_U16;
+            local_flh = (rules.phobos() && weapon_index >= 0)
+                .then(|| object.burst_flh(weapon_index, use_elite, frozen_burst_index))
+                .flatten()
+                .unwrap_or_else(|| {
+                    super::combat_weapon::get_weapon_record(
+                        source,
+                        object,
+                        weapon_index,
+                        entities,
+                        rules,
+                        interner,
+                    )
+                    .map_or_else(Flh::default, |record| record.flh)
+                });
             let source_hot = entities.core_of(source.stable_id());
             let world = super::fire_coord::fire_coordinate(
                 entities,
