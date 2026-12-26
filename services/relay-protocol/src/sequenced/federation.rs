@@ -101,7 +101,7 @@ const LARGE_REPEAT_BYTES_PER_SECOND: u64 = 1500;
 // suspends this extra traffic for the same window.
 const LARGE_REPEAT_HOLD_MS: u64 = 4000;
 // About one turn above the recent minimum suggests queueing.
-const LARGE_REPEAT_RTT_RISE_MS: u64 = 64;
+const HISTORY_RTT_RISE_MS: u64 = 64;
 const LONG_RTT_MS: u64 = 100;
 // A normal 15 Hz stream already provides a clock and ACK every 66-67 ms.
 // Between seals add a second chance near mid-turn on a fragile link.
@@ -303,6 +303,9 @@ struct Link {
     sent_next: u64,
     flights: VecDeque<(u64, u64)>,
     large_repeat: LargeRepeat,
+    // On a struggling direction keep the extra history for completing
+    // the frame at the original 150-byte boundary.
+    same_frame_until: u64,
     // Our latest FRAME send time echoed by the peer, in our clock.
     echoed_ms: u64,
     // At most one early resend per missing outbound entry, and one prompt
@@ -390,6 +393,10 @@ impl Link {
         self.samples.iter().copied().min_by_key(|&(rtt, _)| rtt)
     }
 
+    fn limit_history(&mut self, now: u64, rtt: u64) {
+        self.same_frame_until = now.saturating_add(rtt.saturating_mul(2));
+    }
+
     /// Only a FRAME with no new work can also carry large entries.
     /// Stay inside the latest flight even if several older flights still fit.
     fn extend_repeat(
@@ -448,6 +455,8 @@ impl Link {
         budget: RepeatBudget,
     ) -> u64 {
         let mut first = self.sent_next;
+        let same_frame = now < self.same_frame_until
+            && matches!(budget, RepeatBudget::Ordinary { expand: true, .. });
         let (mut wire, mut logical, max_entry) = match budget {
             RepeatBudget::Ordinary { room, expand } => {
                 let total = if expand {
@@ -475,6 +484,15 @@ impl Link {
                 }
                 let entry = &outbox[(cursor - base) as usize];
                 if entry.wire.len() > wire || entry.original_len > logical.min(max_entry) {
+                    return first;
+                }
+                // On an impaired link never cross a frame boundary with
+                // the extra allowance. The ordinary suffix is unchanged.
+                if same_frame
+                    && logical - entry.original_len < HISTORY_BYTES - PIGGYBACK_BYTES
+                    && first < self.sent_next
+                    && entry.frame != outbox[(first - base) as usize].frame
+                {
                     return first;
                 }
                 first = cursor;
@@ -563,6 +581,7 @@ impl Federation {
                 sent_next: 0,
                 flights: VecDeque::new(),
                 large_repeat: LargeRepeat::default(),
+                same_frame_until: 0,
                 echoed_ms: 0,
                 retried_at_ack: None,
                 reported_gap: None,
@@ -1060,6 +1079,11 @@ impl Federation {
             }
             let link = &mut self.links[position];
             if resend {
+                if link.retried_at_ack == Some(receipts.next) {
+                    // A second repair at one cursor has already waited for
+                    // the normal timeout. Keep the repair itself unchanged.
+                    link.limit_history(now_ms, rtt.unwrap_or(UNMEASURED_LINK_MS));
+                }
                 link.retried_at_ack = Some(receipts.next);
                 link.large_repeat.loss_until = now_ms.saturating_add(LARGE_REPEAT_HOLD_MS);
                 link.large_repeat.through = sent_next;
@@ -1318,6 +1342,7 @@ impl Federation {
         }
         let link = &mut self.links[position];
         if let Some(now_ms) = received_at {
+            let previous_ack = link.receipts.next;
             link.receipts
                 .acknowledge(header.ack, header.sack, link.sent_next)?;
             let flags = header.flags;
@@ -1345,7 +1370,17 @@ impl Federation {
                 if let Some((best, _)) = link.best_sample() {
                     let rise = rtt.saturating_sub(best);
                     unstable = rise > RTT_EXCURSION_MS;
-                    if rise > LARGE_REPEAT_RTT_RISE_MS {
+                    // RTT covers both directions. Require an outstanding
+                    // flight at least a round trip old and no ACK progress.
+                    if rise >= HISTORY_RTT_RISE_MS
+                        && link.receipts.next == previous_ack
+                        && link.flights.front().is_some_and(|&(end, at)| {
+                            end > previous_ack && now_ms.saturating_sub(at) >= best
+                        })
+                    {
+                        link.limit_history(now_ms, best);
+                    }
+                    if rise > HISTORY_RTT_RISE_MS {
                         link.large_repeat.resume_at = now_ms.saturating_add(LARGE_REPEAT_HOLD_MS);
                     }
                 }

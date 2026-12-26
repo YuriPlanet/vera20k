@@ -357,6 +357,70 @@ fn ordinary_history_spends_only_the_space_after_fresh_entries() {
 }
 
 #[test]
+fn constrained_history_completes_the_frame_at_the_budget_boundary() {
+    // The usual 150 bytes hold only the last record. Keep the two records
+    // of frame 2 together even while dropping frame 1 from the extension.
+    let mut game = Match::new(false);
+    let room = game.relays[0].rooms.get_mut(&[5; 16]).unwrap();
+    let fed = room.federation.as_mut().unwrap();
+    let link = &mut fed.links[0];
+    link.samples.push((220, 0));
+    link.sealed = 3;
+    link.limit_history(100, 220);
+    for (id, frame) in [(1, 1), (2, 2), (3, 2)] {
+        fed.contribute(frame, 0, id, &[7; 100 - ENTRY_HEADER]);
+    }
+    assert_eq!(fed.frames(&running_view(3), 470).len(), LINK_COPIES);
+    for (now, seal, first, count) in [(539, 6, 1, 2), (540, 9, 0, 3)] {
+        let packets = fed.frames(&running_view(seal), now);
+        assert_eq!(packets.len(), 1);
+        let b = &packets[0].bytes;
+        let h = Header::read(&b[LINK_HEADER..b.len() - MAC_LEN], false).unwrap();
+        assert_eq!((h.first, h.count), (first, count));
+    }
+}
+
+#[test]
+fn history_pressure_needs_stalled_feedback_or_a_repeated_repair() {
+    let feedback = |age: u64, rise: u64, ack: u64| {
+        let mut game = Match::new(false);
+        let room = game.relays[0].rooms.get_mut(&[5; 16]).unwrap();
+        let fed = room.federation.as_mut().unwrap();
+        let link = &mut fed.links[0];
+        link.samples.push((220, 0));
+        link.flights.push_back((2, 1000 - age));
+        link.sent_next = 2;
+        let body = Header {
+            ack,
+            sent: 850,
+            echo: 1000 - 220 - rise,
+            ..Header::default()
+        }
+        .encode(&[]);
+        fed.receive_frame(0, &body, None, Some(1000)).unwrap();
+        fed.links[0].same_frame_until
+    };
+    assert_eq!(feedback(219, 64, 0), 0);
+    assert_eq!(feedback(220, 63, 0), 0);
+    assert_eq!(feedback(220, 64, 1), 0);
+    assert_eq!(feedback(220, 64, 0), 1440);
+
+    let mut game = Match::new(false);
+    let room = game.relays[0].rooms.get_mut(&[5; 16]).unwrap();
+    let fed = room.federation.as_mut().unwrap();
+    fed.links[0].samples.push((220, 0));
+    fed.links[0].sealed = 3;
+    fed.contribute(1, 0, 1, &[7; 40]);
+    let view = running_view(3);
+    for now in [100, 420, 740] {
+        assert_eq!(fed.frames(&view, now).len(), LINK_COPIES);
+        let link = &fed.links[0];
+        assert_eq!(link.flights.front(), Some(&(1, now)));
+        assert_eq!(link.same_frame_until, if now == 740 { 1180 } else { 0 });
+    }
+}
+
+#[test]
 fn large_history_reuses_one_refresh_and_keeps_the_retry_deadline() {
     let mut game = Match::new(false);
     let room = game.relays[0].rooms.get_mut(&[5; 16]).unwrap();
@@ -779,8 +843,8 @@ fn rtt_excursion_requests_refresh_without_a_loss_or_a_fixed_playout_delay() {
         200,
         200 + RTT_EXCURSION_MS,
         201 + RTT_EXCURSION_MS,
-        200 + LARGE_REPEAT_RTT_RISE_MS,
-        201 + LARGE_REPEAT_RTT_RISE_MS,
+        200 + HISTORY_RTT_RISE_MS,
+        201 + HISTORY_RTT_RISE_MS,
     ]
     .into_iter()
     .enumerate()

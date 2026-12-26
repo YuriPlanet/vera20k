@@ -458,6 +458,15 @@ suffix can total 300 bytes so two ordinary commands in one turn can both
 survive a burst. When the shared outgoing budget lacks room for a full
 pass or link FEC is active, the original 150-byte suffix limit applies.
 
+When the measured RTT rises by at least 64 ms above the recent minimum,
+the sender also checks that the oldest flight has waited at least that
+minimum RTT and the cumulative ACK did not advance. These conditions
+together, or a second repair of the same missing entry, limit the extra
+history on that direction for two minimum RTTs. Keep the newest 150-byte
+suffix as before. Use the extra space only to finish the frame of the
+oldest included entry. No other frame can consume it during this interval.
+New entries, repairs and their deadlines keep their usual priority.
+
 Eligibility uses original sizes before command compression. The threshold
 for large FEC stays at 150 bytes of original entries. Datagram space and
 large repeat credit use actual encoded bytes. Repeats never displace new
