@@ -188,6 +188,40 @@ fn shots(state: &ArmyState, id: u64) -> usize {
 }
 
 #[test]
+fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
+    let f = Field::new();
+    let units = (1..=12).map(|id| Own {
+        cell: if id <= 6 { (20,12) } else { (20,28) }, ..f.tank(id)
+    }).collect();
+    let mut view = huts_view(1000, units, vec![]);
+    view.seen.push(f.enemy(50,"TOWER",(29,20),500));
+    let mut state = ArmyState { step: (27,20), step_frame: 970, ..Default::default() };
+    let run = |view:&View, state:&mut ArmyState| {
+        let mut orders = Orders::new(view.owner,1,view.frame);
+        staging::regroup(&f.sim,view,&f.profiles,state,&mut orders,&view.army().collect::<Vec<_>>(),(20,20))
+    };
+    assert!(run(&view,&mut state));
+    for order in state.orders.values() {
+        assert!(distance_sq(decode_cell_key(order.target),(29,20)) > 5*5);
+    }
+    view.frame += 180;
+    assert!(!run(&view,&mut state));
+    view.frame = 1000;
+    view.owner = f.key("Americans");
+    view.enemies = vec![f.key("Russians")];
+    let (_,mut attack) = f.wave(view.seen.clone());
+    attack.step = (20,20);
+    attack.step_frame = 100;
+    attack.wave = (1..=12).collect();
+    f.decide(&view, &mut attack);
+    assert_eq!(attack.step, (28,20));
+    assert!(!attack.orders.is_empty());
+    assert!(attack.orders.values().all(|o| o.kind == MOVE && decode_cell_key(o.target).0 == 20));
+    view.seen[0].cell = (24,20);
+    assert!(!run(&view,&mut state));
+}
+
+#[test]
 fn next_gen_switches_off_bait_but_keeps_an_equally_good_target() {
     let f = Field::new();
     let mut tank = f.tank(1);

@@ -60,6 +60,7 @@ pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
+mod staging;
 mod superweapons;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
@@ -3411,6 +3412,11 @@ fn advance_with_team(
         hold_elsewhere(sim, profiles, state, orders, &away, tuning);
         return;
     }
+    if tuning.next_gen && tuning.group_forces
+        && staging::regroup(sim, view, profiles, state, orders, &group, center)
+    {
+        return;
+    }
     if frame.saturating_sub(state.mode_frame) % 900 < 30 {
         log.push(format!(
             "advance: {} units worth {} at {:?}, {} cells from {:?}; near them enemy worth {} (odds {}%) and {} they cannot hit; relief {}, waiting {}; step {:?}, {}",
@@ -3553,6 +3559,11 @@ fn advance_with_team(
             .unwrap_or(next);
         state.step = next;
         state.step_frame = frame;
+        if tuning.next_gen && tuning.group_forces
+            && staging::regroup(sim, view, profiles, state, orders, &group, center)
+        {
+            return;
+        }
     }
     // Stragglers far behind catch up with the middle; the rest step on.
     let step = state.step;
