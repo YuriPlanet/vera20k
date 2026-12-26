@@ -135,13 +135,14 @@ pub(super) fn reserve(
     }
     let goal = site(sim, rules, view, memory, state)?;
     let size = profiles.get(kind)?.size;
+    let pickup_radius = if mcv.is_some() { 2 } else { 4 };
     let available = ships
         .iter()
         .copied()
         .filter(|s| {
             profiles.get(s.type_id).is_some_and(|p| carries(p, size))
                 && reach_of(sim, profiles, s)
-                    .is_some_and(|r| reaches(sim, r, pickup, 4) && reaches(sim, r, goal, 0))
+                    .is_some_and(|r| reaches(sim, r, pickup, pickup_radius) && reaches(sim, r, goal, 0))
         })
         .collect::<Vec<_>>();
     let ship = available
@@ -161,7 +162,7 @@ pub(super) fn reserve(
     if reaches(sim, home, ship.cell, 0) && distance_sq(ship.cell, mcv.cell) <= 36 {
         orders.enter(state, &[mcv], ship.id);
     } else {
-        let pickup = reach_cell(sim, reach_of(sim, profiles, ship)?, mcv.cell, 2)?;
+        let pickup = reach_cell(sim, reach_of(sim, profiles, ship)?, mcv.cell, pickup_radius)?;
         orders.move_to(state, &[ship], pickup);
     }
     orders.hold(mcv.id);

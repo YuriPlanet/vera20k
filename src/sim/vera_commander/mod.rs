@@ -1317,16 +1317,21 @@ fn think_with_cache(
             committed_mcv,
             slave_miner_economy,
         );
-    let island = expansion_ready && !early_mcv && !committed_mcv && yard_count == 1
-        && !tuning.turtle && !slave_miner_economy && money >= 3000
-        && army::island_ore::site(sim, rules, &view, &state.memory, &state.army).is_some();
+    let island_site = (expansion_ready && !early_mcv && !committed_mcv && yard_count == 1
+        && !tuning.turtle && !slave_miner_economy && money >= 3000)
+        .then(|| army::island_ore::site(sim, rules, &view, &state.memory, &state.army)).flatten();
+    let island = island_site.is_some();
     let mcv_size = house_mcv(sim, rules, owner).map_or(1, |ty| (ty.size.round() as i32).max(1));
-    let have_lift = island && view.own.iter().any(|ship| {
+    let have_lift = island_site.is_some_and(|goal| view.own.iter().any(|ship| {
         ship.kind == model::Kind::Transport && ship.passengers == 0 && !ship.in_team
             && !state.army.trips.iter().any(|trip| trip.transport == ship.id)
             && profiles.get(ship.type_id).is_some_and(|p| army::island_ore::carries(p, mcv_size))
-    });
-    let need_lift = island && !have_lift && factories.naval_yards > 0;
+            && army::reach_of(sim, profiles, ship).is_some_and(|r| {
+                army::reaches(sim, r, goal, 0) && army::reaches(sim, r, view.base_center, 4)
+            })
+    }));
+    let need_lift = island && !have_lift && factories.naval_yards > 0
+        && transports < tuning.ferry_transports.max(1);
     let wants_mcv = early_mcv || have_lift
         || (!has_yard && !committed_mcv)
         || (tuning.expand_bases
