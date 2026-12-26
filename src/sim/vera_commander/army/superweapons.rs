@@ -9,6 +9,7 @@
 //!   water, or warps a friendly armored strike group behind enemy lines onto a
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
+mod grid;
 use super::tactics::friendly_infantry_in_3x3;
 use super::*;
 use crate::map::entities::EntityCategory;
@@ -56,7 +57,7 @@ pub(super) fn manage_superweapons(
         return Vec::new();
     }
 
-    try_iron_curtain(sim, rules, view, profiles, state, orders, main, log);
+    try_iron_curtain(sim, rules, view, profiles, state, orders, main, tuning.next_gen, log);
     try_chronosphere(
         sim,
         rules,
@@ -142,6 +143,7 @@ fn try_iron_curtain(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     main: &[&Own],
+    assemble: bool,
     log: &mut Vec<String>,
 ) {
     let Some((sw_type_id, _)) =
@@ -170,6 +172,9 @@ fn try_iron_curtain(
             })
             .collect();
 
+        if assemble && grid::gather(sim, view, profiles, state, orders, &candidates, false) {
+            return;
+        }
         let mut best: Option<(i64, usize, (u16, u16))> = None;
         for &anchor in &candidates {
             let center = anchor.cell;
@@ -212,6 +217,13 @@ fn try_iron_curtain(
         }
         if let Some((value, count, cell)) = best {
             orders.launch_super_weapon(sw_type_id, cell);
+            if assemble {
+                let push: Vec<_> = candidates.iter().copied()
+                    .filter(|u| grid::inside(u.cell, cell)).collect();
+                for u in &push { state.orders.remove(&u.id); }
+                orders.attack_move(state, &push, state.target_cell);
+                for u in push { orders.hold(u.id); }
+            }
             log.push(format!(
                 "superweapon: Iron Curtain on {} advancing vehicles worth {} at {:?}",
                 count, value, cell
@@ -300,6 +312,13 @@ fn try_chronosphere(
     }
 
     // Priority 2: Chrono-drop a friendly vehicle cluster onto an enemy backdoor.
+    let available: Vec<_> = main.iter().copied().filter(|u| !orders.held(u.id)).collect();
+    let main = if tuning.next_gen { &available[..] } else { main };
+    if tuning.next_gen && !enemy_buildings.is_empty()
+        && grid::gather(sim, view, profiles, state, orders, main, true)
+    {
+        return Vec::new();
+    }
     let Some((src, squad_ids, value)) = find_friendly_chrono_cluster(view, profiles, main) else {
         return Vec::new();
     };
@@ -733,5 +752,5 @@ pub(super) fn try_iron_curtain_for_test(
     orders: &mut Orders<'_>,
     main: &[&Own],
 ) {
-    try_iron_curtain(sim, rules, view, profiles, state, orders, main, &mut Vec::new());
+    try_iron_curtain(sim, rules, view, profiles, state, orders, main, false, &mut Vec::new());
 }
