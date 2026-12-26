@@ -1778,11 +1778,15 @@ fn think_with_cache(
         if let Some(need)=power && tuning.next_gen && factories.barracks>0
             && !situation.wants_engineer && !situation.repair_engineer && !situation.wants_spy
             && situation.detector.is_none() && !matches!(situation.approach,Approach::LastStand|Approach::Defend)
-            && let Some(ty)=rules.object("INIT")
-            && roster.can_build(sim, rules, ty)
+            && let Some((_, index, ty)) = profiles.production_candidates(crate::sim::ai_unit_choice::UnitChoiceKind::Infantry)
+                .iter().filter_map(|&(index,id,_)| {
+                    let p=profiles.get(id)?;
+                    let ty=sim.interner().object_type(id,rules)?;
+                    if p.kind!=model::Kind::Infantry || p.spy || p.c4 || p.can_c4 || p.detect_disguise
+                        || p.flies || p.no_manual_enter || !roster.can_build(sim,rules,ty) { return None; }
+                    Some((sim.cost_of(owner,ty,rules),index,ty))
+                }).min_by_key(|&(cost,index,_)|(cost,index))
             && can_train_for_power(money, construction_reserve, sim.cost_of(owner, ty, rules))
-            && let Some(index)=rules.type_array_ids(crate::rules::object_type::ObjectCategory::Infantry)
-                .iter().position(|name|name.eq_ignore_ascii_case("INIT"))
             && let Some(enough)=army::train_for_power(sim, rules, &view, &state.army, need, sim.cost_of(owner, ty, rules))
         {
             let pending=sim.production().factories().holders_insertion_ordered()
@@ -1790,7 +1794,7 @@ fn think_with_cache(
                 .filter_map(|o|sim.interner().object_type(o.type_id,rules))
                 .find(|t|t.category==crate::rules::object_type::ObjectCategory::Infantry);
             if pending.is_none(){train_initiate=Some(index as i32);}
-            covered=enough && pending.is_none_or(|t| t.id.eq_ignore_ascii_case("INIT"));
+            covered=enough && pending.is_none_or(|t| t.id.eq_ignore_ascii_case(&ty.id));
         }
         if covered {None} else {power}
     } else {
