@@ -423,6 +423,11 @@ impl SimTeamActions for Simulation {
                 argument: 0,
             },
         );
+        // The vehicle seek flag is only consumed by the Ares form of
+        // Foot entry. Without it, action 67 would enter buildings like 64.
+        if action.action_id == 67 && !rules.ares_form() {
+            return false;
+        }
         if !action_is_ported(action.action_id, rules.ares())
             && !(rules.phobos() && phobos_attack::is_phobos_script_action(action.action_id))
         {
