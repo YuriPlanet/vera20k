@@ -454,7 +454,7 @@ New contributions and repairs have two immediate copies. At measured RTTs of
 100 ms or more, scheduled FRAMEs can also carry a contiguous suffix of
 unacknowledged contributions sent less than 150 ms ago. The ordinary suffix
 budget is 150 bytes before command compression, including entry headers.
-This same original size selects large repeats. Datagram space
+This same original size selects large repeats and large FEC. Datagram space
 and the extended repeat credit use actual encoded bytes. Two large entries
 that shrink below 150 bytes each therefore keep their shared recovery
 opportunity. Repeats never displace new work or restart retry timers.
@@ -470,8 +470,8 @@ Each direction has 1,500 bytes per second of credit for those extended
 suffixes, with at most one second saved. The relay waits two seconds after
 the first contribution and suspends the extension for four seconds if RTT
 rises more than 64 ms above the recent minimum. It also skips the extension
-when the shared outgoing budget lacks room for a full pass. The original
-copies and gap repairs still run.
+when the shared outgoing budget lacks room for a full pass or when link FEC
+is active. The original copies and gap repairs still run.
 
 During startup, refresh every 50 ms. Once both peers are sealing, an unchanged
 seal needs a heartbeat after 100 ms when idle, or 50 ms with outstanding work.
@@ -486,6 +486,27 @@ An unreported advance of the cumulative ACK also shortens the interval to
 36 ms from the last FRAME. The next FRAME carries the ACK and the current
 seal together. A new seal can carry it sooner. Duplicate contributions do
 not trigger another early ACK.
+
+An experimental option adds Reed-Solomon 2+1 parity between relays after
+the first seal. Build the relay with `--features federation-fec` and set
+`VERA_RELAY_FEC` on all participating relays. The default is `off`. There
+is no automatic capability negotiation. The client protocol is unchanged.
+
+| Value | Protected FRAMEs | Parity send time |
+|---|---|---|
+| `pair` | Successive disjoint pairs, counting immediate twins once | With the second FRAME |
+| `spaced` | The same pairs | 50 ms after the second FRAME |
+| `large` | A FRAME with over 150 bytes of original entries and an earlier FRAME 50–500 ms old | 50 ms after the large FRAME |
+
+Link kind 6 uses the usual authenticated envelope, sequence checks and
+traffic budgets. The payload contains two little-endian pairs of source
+sequence (u64) and body length (u16), followed by one parity shard over
+the zero-padded FRAME bodies. Originals go first. Bodies that leave less
+than 20 bytes for metadata are skipped. The receiver keeps up to 32
+originals and 12 pending repairs per link. One surviving original and
+parity can restore ordered entries and the seal. Restored data never
+supplies clock samples, liveness or acknowledgements. Normal gap repair
+and timeout retries remain enabled.
 
 Player DATA to a remote source
 crosses one link to its relay. Both paths forward to addressed peers other than the

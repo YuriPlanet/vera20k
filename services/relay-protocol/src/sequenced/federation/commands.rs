@@ -141,7 +141,8 @@ pub(super) fn encode(raw: &[u8]) -> Option<Vec<u8>> {
     (out.len() < raw.len()).then_some(out)
 }
 
-/// Validate the tag and expansion bound before allocating.
+/// Validate the tag and expansion bound before allocating. Also used for
+/// classifying locally encoded FRAMEs for optional large-batch FEC.
 pub(super) fn original_len(bytes: &[u8]) -> Result<usize, RelayError> {
     let &[tag, n, ..] = bytes else {
         return Err(RelayError::Malformed);

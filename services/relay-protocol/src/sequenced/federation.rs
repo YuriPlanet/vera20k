@@ -14,8 +14,12 @@
 use super::*;
 
 mod commands;
+#[cfg(feature = "federation-fec")]
+mod fec;
 mod frame;
 mod outcome;
+#[cfg(feature = "federation-fec")]
+pub use fec::FederationFec;
 use frame::{Contribution, Header, Receipts, Setup};
 pub(super) use outcome::Terminal;
 pub use outcome::{FEDERATION_LOST, FederationOutcome};
@@ -302,6 +306,8 @@ struct Link {
     // acknowledgement per missing inbound entry.
     retried_at_ack: Option<u64>,
     reported_gap: Option<u64>,
+    #[cfg(feature = "federation-fec")]
+    fec: Option<Box<fec::State>>,
     // Silent past a player's limit after the start; its sources departed.
     lost: bool,
     // It reports when it last heard its players.
@@ -550,6 +556,8 @@ impl Federation {
                 echoed_ms: 0,
                 retried_at_ack: None,
                 reported_gap: None,
+                #[cfg(feature = "federation-fec")]
+                fec: None,
                 lost: false,
                 reports_silence: false,
                 behind: 0,
@@ -1245,7 +1253,7 @@ impl Federation {
         let mut ordering = ordering;
         self.apply_frame(position, payload, ordering.as_deref_mut(), received_at)?;
         if let Some(ordering) = ordering {
-            // A late original or timeout repair may bridge several
+            // A late original, timeout repair or parity may bridge several
             // gaps. Never replay ACKs, timing samples or liveness.
             loop {
                 let link = &mut self.links[position];
@@ -1436,6 +1444,14 @@ impl RelayServer {
                     room.ordering.as_mut(),
                     Some(now_ms),
                 )?;
+                #[cfg(feature = "federation-fec")]
+                federation.accept_fec(
+                    position,
+                    read_u64(bytes, 21)?,
+                    kind,
+                    payload,
+                    room.ordering.as_mut(),
+                )?;
                 // Only the coordinator's cancel binds; it honours any request.
                 if payload[0] & CANCEL_START != 0
                     && room.ordering.is_none()
@@ -1443,6 +1459,18 @@ impl RelayServer {
                 {
                     self.closed_startups.close(id, now);
                 }
+                self.advance_ordering_room(id, now_ms);
+                Ok(Vec::new())
+            }
+            #[cfg(feature = "federation-fec")]
+            fec::KIND => {
+                federation.accept_fec(
+                    position,
+                    read_u64(bytes, 21)?,
+                    kind,
+                    payload,
+                    room.ordering.as_mut(),
+                )?;
                 self.advance_ordering_room(id, now_ms);
                 Ok(Vec::new())
             }
@@ -1528,6 +1556,9 @@ impl RelayServer {
                 self.outgoing.reserved + full_pass as u64,
                 TOTAL_BYTES_PER_SECOND,
             );
+            #[cfg(feature = "federation-fec")]
+            let allow_large_repeat =
+                allow_large_repeat && self.federation_fec == FederationFec::Off;
             let view = match room.ordering.as_mut() {
                 Some(ordering) => LinkView {
                     allow_large_repeat,
@@ -1575,7 +1606,28 @@ impl RelayServer {
                 .admit_part(&mut room.outgoing, now, cost, TOTAL_BYTES_PER_SECOND)
             {
                 self.outgoing.charge_part(&mut room.outgoing, cost);
+                // Admit the original flight first. A repair can spend only
+                // remaining bandwidth and must never displace this flight.
+                #[cfg(feature = "federation-fec")]
+                let repairs = if self.federation_fec != FederationFec::Off && view.sealed != 0 {
+                    federation.repairs(self.federation_fec, now_ms, &datagrams)
+                } else {
+                    Vec::new()
+                };
                 output.extend(datagrams);
+                #[cfg(feature = "federation-fec")]
+                for repair in repairs {
+                    let bytes = repair.bytes.len() as u64;
+                    if self.outgoing.admit_part(
+                        &mut room.outgoing,
+                        now,
+                        bytes,
+                        TOTAL_BYTES_PER_SECOND,
+                    ) {
+                        self.outgoing.charge_part(&mut room.outgoing, bytes);
+                        output.push(repair);
+                    }
+                }
             }
         }
         output
@@ -2314,6 +2366,50 @@ mod tests {
             [(sealed + 1, vec![1, 1])],
             "after B's last seal"
         );
+    }
+
+    #[cfg(feature = "federation-fec")]
+    #[test]
+    fn parity_recovers_a_missing_large_batch_before_a_round_trip() {
+        let run = |mode| {
+            let mut game = Match::new(false);
+            game.command = &[3; 240];
+            game.link_delay_ms = [110; 2];
+            for server in &mut game.relays {
+                server.set_federation_fec(mode);
+            }
+            game.lose = LINK_COPIES;
+            while game.ordering(0).sealed < 10 || game.ordering(1).sealed < 10 {
+                game.step();
+            }
+            let frame = game.submit(0, 1);
+            game.submit(1, 1);
+            let submitted = game.now;
+            while game.ordering(1).head < frame {
+                assert!(game.now < submitted + 1000);
+                game.step();
+            }
+            let waited = game.now - game.carried[0][0];
+            for _ in 0..500 {
+                game.step();
+            }
+            let stream = game.stream(0);
+            assert_eq!(stream, game.stream(1));
+            let commands: Vec<_> = stream.iter().filter_map(|(.., entry)| *entry).collect();
+            assert_eq!(commands, [(0, 1), (1, 1)]);
+            let state = &game.relays[1].rooms[&[5; 16]]
+                .federation
+                .as_ref()
+                .unwrap()
+                .links[0]
+                .fec;
+            if mode != FederationFec::Off {
+                assert!(state.as_ref().unwrap().useful > 0);
+            }
+            waited
+        };
+        assert!(run(FederationFec::Off) > 220);
+        assert_eq!(run(FederationFec::Large), 110 + LINK_INTERVAL_MS);
     }
 
     #[test]

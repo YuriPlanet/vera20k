@@ -245,6 +245,35 @@ pub(super) fn read_entries(
     Ok(entries)
 }
 
+/// Large FEC follows the same logical threshold as repeats. Its parity
+/// still covers the actual (possibly compressed) body.
+#[cfg(feature = "federation-fec")]
+pub(super) fn over_repeat_budget(body: &[u8]) -> bool {
+    let Ok(header) = Header::read(body, true) else {
+        return false;
+    };
+    let mut input = Reader(&body[header.len()..]);
+    let mut total = input.0.len();
+    if total > PIGGYBACK_BYTES {
+        return true;
+    }
+    for _ in 0..header.count {
+        if input.take(ENTRY_HEADER - 2).is_err() {
+            return false;
+        }
+        let Ok((compressed, bytes)) = read_body(&mut input) else {
+            return false;
+        };
+        if compressed {
+            let Ok(len) = commands::original_len(bytes) else {
+                return false;
+            };
+            total += len - bytes.len();
+        }
+    }
+    total > PIGGYBACK_BYTES
+}
+
 /// Bit zero describes the contribution immediately AFTER the missing one.
 /// A selective ACK never retires an outbox entry.
 #[derive(Clone, Copy, Default)]

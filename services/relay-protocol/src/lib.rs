@@ -37,6 +37,8 @@ pub use link::{
     HopFeedback, LEAVE_ATTEMPTS, LEAVE_INTERVAL_MS, LinkState, OrderingGap, PACE_INTERVAL_MS,
     READY_REQUEST_INTERVAL_MS, REORDER_WINDOW, RESTORE_PULL_INTERVAL_MS, RecvWindow,
 };
+#[cfg(feature = "federation-fec")]
+pub use sequenced::federation::FederationFec;
 pub use sequenced::federation::{FEDERATION_LOST, FederationOutcome, MAX_FEDERATED_RELAYS};
 pub use sequenced::watch::{
     MAX_ROOM_WATCHERS, MAX_WATCH_DELAY_SECONDS, WATCH_MARK_MS, WATCH_TICKET_VERSION, WatchTicket,
@@ -980,6 +982,8 @@ pub struct RelayServer {
     ordering_estimate: usize,
     // An operational reporter owns durable delivery of marked VO1F outcomes.
     federation_outcomes_enabled: bool,
+    #[cfg(feature = "federation-fec")]
+    federation_fec: FederationFec,
     // A retired room needs only its unacknowledged receipt until the writer
     // can save it. At most one cohort of max_rooms, outside gameplay quotas.
     retired_outcomes: HashMap<[u8; 16], FederationOutcome>,
@@ -1021,6 +1025,8 @@ impl RelayServer {
             ordering_counts: OrderingCounts::default(),
             ordering_estimate: 0,
             federation_outcomes_enabled: false,
+            #[cfg(feature = "federation-fec")]
+            federation_fec: FederationFec::Off,
             retired_outcomes: HashMap::new(),
             sessions: HashMap::new(),
             retired_sessions: HashMap::new(),

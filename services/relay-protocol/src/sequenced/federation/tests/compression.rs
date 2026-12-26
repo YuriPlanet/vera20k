@@ -209,3 +209,19 @@ fn compressed_control_departure_and_excess_expansion_are_invalid() {
     assert!(many.len() + frame::MIN_HEADER + LINK_HEADER + MAC_LEN <= MAX_DATAGRAM);
     assert!(frame::read_entries(Reader(&many), 33, 1, true).is_err());
 }
+
+#[cfg(feature = "federation-fec")]
+#[test]
+fn large_fec_still_protects_small_encodings_of_large_commands() {
+    for (n, large) in [(23, false), (24, true), (98, true)] {
+        let raw = mission(&vec![500; n], false, 1000);
+        let wire = Contribution::new(1, 0, 1, &raw).wire;
+        assert!(wire.len() < PIGGYBACK_BYTES);
+        let body = Header {
+            count: 1,
+            ..Header::default()
+        }
+        .encode(&wire);
+        assert_eq!(frame::over_repeat_budget(&body), large);
+    }
+}
