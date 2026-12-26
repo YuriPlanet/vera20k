@@ -185,49 +185,12 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             .is_some_and(jumpjet_locomotor)
     }
     fn visibility_tail(&mut self, runtime: &mut JumpjetRuntime) {
-        let id = self.stable_id;
-        // 0x0054B07D..0x0054B10C: the owner test compares PlayerPtr directly.
-        deselect_over_player_shroud(
-            &mut self.sim.substrate.entities,
-            &self.sim.session,
-            &self.sim.fog,
-            &mut self.sim.lifecycle_outputs,
-            self.sim.map.resolved_terrain.as_ref(),
-            id,
-            |_, session, _, _, _, owner| session.current_house() == Some(owner),
+        self.sim.run_jumpjet_visibility_tail(
+            self.stable_id,
+            runtime,
+            self.rules,
+            &mut self.frame_effects,
         );
-        for player in jumpjet_discovery_due(
-            &self.sim.substrate.entities,
-            &self.sim.session,
-            &self.sim.fog,
-            &self.sim.houses,
-            self.sim.map.resolved_terrain.as_ref(),
-            id,
-        ) {
-            let context =
-                super::UninitContext::new(self.rules).with_effects(&mut self.frame_effects);
-            publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
-            discover_techno(
-                &mut self.sim.substrate.entities,
-                &mut self.sim.substrate.call_follow_ups,
-                &self.sim.interner,
-                &self.sim.session,
-                &self.sim.object_placement_scope,
-                &mut self.sim.houses,
-                &mut self.sim.power_states,
-                &self.sim.trigger_runtime,
-                id,
-                player,
-                context,
-            );
-            // What the discovery left reads the published runtime.
-            self.sim
-                .apply_call_follow_ups(self.rules, &mut self.frame_effects);
-            reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
-            if !self.has_installed_jumpjet() {
-                break;
-            }
-        }
     }
     /// `Object+0x74`, Marked.
     fn marked(&self) -> bool {
@@ -273,27 +236,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let there = self.cell_of([coord[0], coord[1]]);
         let cell_changed =
             (i32::from(here.0), i32::from(here.1)) != (i32::from(there.0), i32::from(there.1));
-        if cell_changed
-            && self
-                .sim
-                .substrate
-                .occupancy
-                .contains_entity(here.0, here.1, self.stable_id)
-        {
-            foot_pick_up(
-                self.sim.playfield_bounds(),
-                &mut self.sim.substrate,
-                &mut self.sim.lifecycle_test_events,
-                &mut self.sim.map.zone_grid,
-                &mut self.sim.map.path_grid,
-                &self.sim.map.structure_navigation_cells,
-                &mut self.sim.map.resolved_terrain,
-                &mut self.sim.map.overlay_grid,
-                self.stable_id,
-                self.rules,
-                Some(self.rules.overlay_registry()),
-                true,
-            );
+        if cell_changed {
+            self.sim
+                .jumpjet_pick_up_before_cell_change(self.stable_id, here, self.rules);
         }
         foot_set_location(
             &mut self.sim.substrate.entities,
@@ -306,48 +251,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             self.rules,
             &self.sim.interner,
         );
-        // Fix Original Gameplay Bugs: a Jumpjet that unlimboed outside the
-        // playfield keeps `+0x3D5` clear until PerCell's writer
-        // (`0x006F5139`) runs at touchdown, so until then no defense
-        // targets it (`0x006F7DF1`). Under the switch its own flight sets
-        // it on entering a playfield cell, through the same promote-only
-        // writer, as Fly's latch (`0x004CD5F0`) does for an aircraft. A
-        // BalloonHover Jumpjet is left to FootAI, which admits it natively
-        // the next frame (`0x004DA670`), and an object a Magnetron lifts is
-        // flown by the lift, not by its own Jumpjet, and is left alone.
-        if cell_changed
-            && self.rules.jumpjet_flight_enters_playfield()
-            && !self.balloon_hover()
-            && !self.piggyback_active()
-        {
-            super::playfield_membership::promote_entity_playfield_membership_after_move(
-                self.sim.playfield_bounds(),
-                &mut self.sim.substrate.entities,
-                self.sim.map.resolved_terrain.as_ref(),
-                self.stable_id,
-            );
-        }
-        // A Jumpjet runs PerCell only at touchdown, so in gamemd its
-        // `SensorsSight=` circle stays where it last unlimboed or landed.
-        // VERA moves a Jumpjet unit's as it crosses cells; an object a
-        // Magnetron lifts keeps gamemd's. No other PerCell work runs
-        // here.
         if cell_changed {
-            refresh_airborne_sensor_at_cell_change(
-                &self.sim.substrate.occupancy,
-                &mut self.sim.substrate.entities,
-                &mut self.sim.substrate.call_follow_ups,
-                &self.sim.interner,
-                &self.sim.session,
-                &mut self.sim.fog,
-                &mut self.sim.lifecycle_outputs,
-                &self.sim.houses,
-                self.stable_id,
-                self.rules,
-                Some(self.rules.overlay_registry()),
-            );
             self.sim
-                .apply_call_follow_ups(self.rules, &mut FrameEffects::default());
+                .jumpjet_after_cell_change(self.stable_id, self.rules);
         }
     }
     fn set_z(&mut self, z: i32) {
@@ -1081,7 +987,7 @@ fn jumpjet_discovery_due(
 /// `GDIBarracks=`, `NODBarracks=` or `YuriBarracks=` BuildingType reaches the
 /// notify at `0x54BCA3`. Phobos' `0x54BC99` hook jumps there as well whenever
 /// `BarracksExitCell` is set, before the stock `YuriBarracks` byte is tested.
-fn factory_contact_notifies(
+pub(crate) fn factory_contact_notifies(
     rules: &RuleSet,
     contact: &crate::rules::object_type::ObjectType,
 ) -> bool {
@@ -1093,6 +999,150 @@ fn factory_contact_notifies(
 }
 
 impl Simulation {
+    /// The cell-change step that runs before `FootClass::SetLocation` writes
+    /// a Jumpjet's new cell: take the owner out of the old cell list when it
+    /// is linked there.
+    pub(crate) fn jumpjet_pick_up_before_cell_change(
+        &mut self,
+        id: u64,
+        old_cell: (u16, u16),
+        rules: &RuleSet,
+    ) {
+        if self
+            .substrate
+            .occupancy
+            .contains_entity(old_cell.0, old_cell.1, id)
+        {
+            foot_pick_up(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &mut self.lifecycle_test_events,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
+                id,
+                rules,
+                Some(rules.overlay_registry()),
+                true,
+            );
+        }
+    }
+
+    /// The cell-change step that runs after `FootClass::SetLocation` writes a
+    /// Jumpjet's new cell: playfield promotion when the Fix Original Gameplay
+    /// Bugs switch is on, then airborne sensor refresh.
+    pub(crate) fn jumpjet_after_cell_change(&mut self, id: u64, rules: &RuleSet) {
+        let (balloon_hover, piggyback_active) = self
+            .substrate
+            .entities
+            .get(id)
+            .map(|owner| {
+                (
+                    owner
+                        .locomotor
+                        .as_ref()
+                        .is_some_and(|loco| loco.balloon_hover()),
+                    owner.lift().swap_active(),
+                )
+            })
+            .unwrap_or((false, false));
+        // Fix Original Gameplay Bugs: a Jumpjet that unlimboed outside the
+        // playfield keeps `+0x3D5` clear until PerCell's writer
+        // (`0x006F5139`) runs at touchdown, so until then no defense
+        // targets it (`0x006F7DF1`). Under the switch its own flight sets
+        // it on entering a playfield cell, through the same promote-only
+        // writer, as Fly's latch (`0x004CD5F0`) does for an aircraft. A
+        // BalloonHover Jumpjet is left to FootAI, which admits it natively
+        // the next frame (`0x004DA670`), and an object a Magnetron lifts is
+        // flown by the lift, not by its own Jumpjet, and is left alone.
+        if rules.jumpjet_flight_enters_playfield() && !balloon_hover && !piggyback_active {
+            super::playfield_membership::promote_entity_playfield_membership_after_move(
+                self.playfield_bounds(),
+                &mut self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                id,
+            );
+        }
+        // A Jumpjet runs PerCell only at touchdown, so in gamemd its
+        // `SensorsSight=` circle stays where it last unlimboed or landed.
+        // VERA moves a Jumpjet unit's as it crosses cells; an object a
+        // Magnetron lifts keeps gamemd's. No other PerCell work runs
+        // here.
+        refresh_airborne_sensor_at_cell_change(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            id,
+            rules,
+            Some(rules.overlay_registry()),
+        );
+        self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+    }
+
+    /// The visibility tail shared by serial Jumpjet Process and the deferred
+    /// Jumpjet commit: deselect over the local player's shroud, then discover
+    /// the owner for every represented player whose map can now see it.
+    pub(crate) fn run_jumpjet_visibility_tail(
+        &mut self,
+        id: u64,
+        runtime: &mut JumpjetRuntime,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        // 0x0054B07D..0x0054B10C: the owner test compares PlayerPtr directly.
+        deselect_over_player_shroud(
+            &mut self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            self.map.resolved_terrain.as_ref(),
+            id,
+            |_, session, _, _, _, owner| session.current_house() == Some(owner),
+        );
+        for player in jumpjet_discovery_due(
+            &self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        ) {
+            let context = super::UninitContext::new(rules).with_effects(&mut *frame_effects);
+            publish_owner_runtime(&mut self.substrate.entities, id, runtime);
+            discover_techno(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.houses,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                player,
+                context,
+            );
+            // What the discovery left reads the published runtime.
+            self.apply_call_follow_ups(rules, &mut *frame_effects);
+            reclaim_owner_runtime(&self.substrate.entities, id, runtime);
+            if !self
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(jumpjet_locomotor)
+            {
+                break;
+            }
+        }
+    }
+
     /// `INotifyProc::Notify(0x117B)` of a `BalloonHover=` or `JumpJet=` owner
     /// (Infantry `0x00522A60..0x00522AF4`, Unit `0x00746100..0x00746194`),
     /// which Jumpjet State 1 raises while the owner climbs in contact with its
@@ -1466,9 +1516,15 @@ mod tests {
             .entities
             .set_foot_occupation_enabled_for_test(1, true);
         {
-            let status = sim.substrate.entities.status_mut_for_test(1).expect("jumpjet");
+            let status = sim
+                .substrate
+                .entities
+                .status_mut_for_test(1)
+                .expect("jumpjet");
             status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
         }
         // Unlimbo's threat publication, which ChangeOwner withdraws.
         sim.substrate
@@ -1695,7 +1751,9 @@ mod tests {
                 .get_mut_with_status_for_test(1)
                 .expect("jumpjet");
             status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
             jumpjet.position.set_sub_x_for_test(SimFixed::from_num(250));
             let runtime = jumpjet
                 .locomotor

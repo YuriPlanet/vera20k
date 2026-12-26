@@ -1327,6 +1327,390 @@ pub(crate) fn warp_destination_reached(
         })
 }
 
+/// Destination-cell bridge fields read during parallel Teleport planning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TeleportBridgeFields {
+    on_bridge: bool,
+    cell_level: u8,
+    deck: Option<i16>,
+}
+
+/// One ordinary Teleport Process frame that a later ordered commit can publish
+/// without calling `process_teleport` again.
+#[derive(Debug, Clone)]
+pub(crate) enum TeleportStepPlan {
+    /// `0x007197AF`: already at the destination, so clear request and warp,
+    /// then run the NULL destination assign in the wrapper.
+    Reached,
+    /// `0x0071962D..0x007196B8`: instant relocation to the armed destination.
+    Relocate {
+        destination: DriveCoord,
+        bridge: Option<TeleportBridgeFields>,
+        start_frame: i32,
+        duration: i32,
+    },
+    /// Expired ordinary ChronoDelay whose attack target slot is empty: the
+    /// ordered commit runs `teleport_timer_check`, which clears the warp and
+    /// then runs the passive scan or idle callback.
+    ExpireReacquire,
+    /// Active Chronosphere warp State 0: enter warp-out and start the
+    /// pre-delay timer before entering State 1.
+    ChronoStart { pre_delay: i32 },
+    /// Active Chronosphere warp State 0 with a pending reinforcement state:
+    /// transfer the pending state to the warp.
+    ChronoPending { next_state: u8 },
+    /// Active Chronosphere warp waiting on a timer that has not expired.
+    ChronoWait,
+    /// Active Chronosphere warp timer expiry with no empty attack target: clear
+    /// WarpingIn and advance to the next state (state 0 stays 0).
+    ChronoAdvance { next_state: u8 },
+    /// Active Chronosphere warp timer expiry with an empty attack target: the
+    /// ordered commit runs `teleport_timer_check`, which clears WarpingIn and
+    /// runs the passive scan or idle callback before advancing the state.
+    ChronoExpireReacquire,
+    /// Active Chronosphere warp State 7: latch Phobos' post-warp freeze, drop
+    /// the archive target, run the serial NULL destination callback and its
+    /// follow-ups at the deferred commit, then end the warp runtime.
+    ChronoFinish { post_delay: i32 },
+}
+
+/// Classifier for an active Chronosphere warp's states: State 0's start and
+/// pending-state transfer, states 0/1/6 while their timer still runs or its
+/// expiry (ordinary advance, or deferred `teleport_timer_check` on an empty
+/// target), and State 7's deferred NULL destination callback. Heavy warp
+/// states keep the serial wrapper.
+pub(crate) fn plan_active_chrono_warp_step(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> Option<TeleportStepPlan> {
+    if !entry.entities.is_object_alive(id) {
+        return None;
+    }
+    let entity = entry.entities.get(id)?;
+    let warp = entity.active_chrono_warp()?;
+    let frame = entry.session.binary_frame() as i32;
+    let empty_target = entry
+        .entities
+        .attack_target(id)
+        .is_some_and(|target| target.target().is_none());
+    if warp.state() == 0 && warp.warping_in() && warp.pending_state() == 0 {
+        if !warp.timer().expired(frame) {
+            return Some(TeleportStepPlan::ChronoWait);
+        }
+        return Some(if empty_target {
+            TeleportStepPlan::ChronoExpireReacquire
+        } else {
+            TeleportStepPlan::ChronoAdvance { next_state: 0 }
+        });
+    }
+    if warp.state() == 0 && warp.pending_state() != 0 {
+        return Some(TeleportStepPlan::ChronoPending {
+            next_state: warp.pending_state(),
+        });
+    }
+    match warp.state() {
+        0 => {
+            let object = entry.interner.object_type(entity.type_ref(), entry.rules);
+            let pre_delay = super::teleport_chrono::chrono_warp_out_pre_delay(entry.rules, object);
+            Some(TeleportStepPlan::ChronoStart { pre_delay })
+        }
+        1 | 6 => {
+            if !warp.timer().expired(frame) {
+                return Some(TeleportStepPlan::ChronoWait);
+            }
+            Some(if empty_target {
+                TeleportStepPlan::ChronoExpireReacquire
+            } else {
+                TeleportStepPlan::ChronoAdvance {
+                    next_state: warp.state() + 1,
+                }
+            })
+        }
+        7 => {
+            if !entity
+                .locomotor
+                .as_ref()
+                .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Teleport)
+            {
+                return None;
+            }
+            let object = entry.interner.object_type(entity.type_ref(), entry.rules);
+            let post_delay = super::teleport_chrono::chrono_sphere_post_delay(
+                object,
+                entry.rules,
+                warp.pending_state() != 0,
+            );
+            Some(TeleportStepPlan::ChronoFinish { post_delay })
+        }
+        _ => None,
+    }
+}
+
+/// Pure Teleport Process classifier for an ordinary warp: reached or pending
+/// Relocate, a live ChronoDelay wait, or an expired ChronoDelay with an empty
+/// attack target. Active Chronosphere warps go through
+/// [`plan_active_chrono_warp_step`]; a pending destination setter keeps its
+/// existing wrapper.
+pub(crate) fn plan_teleport_step(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> Option<TeleportStepPlan> {
+    if !entry.entities.is_object_alive(id) {
+        return None;
+    }
+    let entity = entry.entities.get(id)?;
+    if entity.active_chrono_warp().is_some() || entity.chrono_warp().is_some() {
+        return None;
+    }
+    let warp = entity.locomotor.as_ref()?.teleport_runtime()?.warp()?;
+    if warp.phase() == TeleportPhase::ChronoDelay {
+        if !warp
+            .delay_timer()
+            .expired(entry.session.binary_frame() as i32)
+        {
+            return None;
+        }
+        if entity.navigation.destination_setter_owed() {
+            return None;
+        }
+        if !entry
+            .entities
+            .attack_target(id)
+            .is_some_and(|tar_com| tar_com.target().is_none())
+        {
+            return None;
+        }
+        return Some(TeleportStepPlan::ExpireReacquire);
+    }
+    if warp.phase() != TeleportPhase::Relocate {
+        return None;
+    }
+    if warp_destination_reached(entity, entry.terrain) {
+        return Some(TeleportStepPlan::Reached);
+    }
+    let destination = warp.destination_coord()?;
+    let bridge = entry.terrain.map(|terrain| {
+        let cell = terrain
+            .native_cell_identity(((destination.x / 256) as i16, (destination.y / 256) as i16));
+        TeleportBridgeFields {
+            on_bridge: terrain.native_cell_flags(cell) & 0x100 != 0,
+            cell_level: terrain.native_cell_ground_fields(cell).0,
+            deck: terrain.corrected_high_bridge_deck_at(cell),
+        }
+    });
+    Some(TeleportStepPlan::Relocate {
+        destination,
+        bridge,
+        start_frame: entry.session.binary_frame() as i32,
+        duration: warp.delay_timer().duration(),
+    })
+}
+
+/// Validate a planned Teleport frame against the live ordered state before the
+/// wrapper runs its first side effect.
+pub(crate) fn teleport_plan_matches(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+    plan: &TeleportStepPlan,
+) -> bool {
+    let Some(current) =
+        plan_active_chrono_warp_step(entry, id).or_else(|| plan_teleport_step(entry, id))
+    else {
+        return false;
+    };
+    match (current, plan) {
+        (TeleportStepPlan::Reached, TeleportStepPlan::Reached) => true,
+        (TeleportStepPlan::ExpireReacquire, TeleportStepPlan::ExpireReacquire) => true,
+        (
+            TeleportStepPlan::ChronoStart {
+                pre_delay: current_pre_delay,
+            },
+            TeleportStepPlan::ChronoStart { pre_delay },
+        ) => current_pre_delay == *pre_delay,
+        (
+            TeleportStepPlan::ChronoPending {
+                next_state: current_next,
+            },
+            TeleportStepPlan::ChronoPending { next_state },
+        ) => current_next == *next_state,
+        (TeleportStepPlan::ChronoWait, TeleportStepPlan::ChronoWait) => true,
+        (TeleportStepPlan::ChronoExpireReacquire, TeleportStepPlan::ChronoExpireReacquire) => true,
+        (
+            TeleportStepPlan::ChronoAdvance {
+                next_state: current_next,
+            },
+            TeleportStepPlan::ChronoAdvance { next_state },
+        ) => current_next == *next_state,
+        (
+            TeleportStepPlan::ChronoFinish {
+                post_delay: current_post_delay,
+            },
+            TeleportStepPlan::ChronoFinish { post_delay },
+        ) => current_post_delay == *post_delay,
+        (
+            TeleportStepPlan::Relocate {
+                destination: current_destination,
+                bridge: current_bridge,
+                start_frame: current_frame,
+                duration: current_duration,
+            },
+            TeleportStepPlan::Relocate {
+                destination,
+                bridge,
+                start_frame,
+                duration,
+            },
+        ) => {
+            current_destination == *destination
+                && current_bridge == *bridge
+                && current_frame == *start_frame
+                && current_duration == *duration
+        }
+        _ => false,
+    }
+}
+
+/// Commit the relocation fields with the same order as `process_teleport`'s
+/// `Relocate` arm (0x0071962D..0x007196B8).
+pub(crate) fn commit_planned_teleport_relocation(
+    entities: &mut EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    destination: DriveCoord,
+    bridge: Option<TeleportBridgeFields>,
+    start_frame: i32,
+    duration: i32,
+) -> bool {
+    let Some((entity, status)) = entities.get_mut_with_status(id) else {
+        return false;
+    };
+    let Some(mut teleport) = entity
+        .locomotor
+        .as_mut()
+        .and_then(|locomotor| locomotor.teleport_runtime_mut())
+        .and_then(|runtime| runtime.take_warp())
+    else {
+        return false;
+    };
+    teleport.start_delay(start_frame, duration);
+    entity.position.put_world_xy([destination.x, destination.y]);
+    if let Some(bridge) = bridge {
+        status.on_bridge_mut().store(bridge.on_bridge);
+        entity
+            .position
+            .store_cell_level_on_deck(bridge.cell_level, bridge.on_bridge, bridge.deck);
+    }
+    let on_bridge = status.on_bridge();
+    entity.position.set_height(on_bridge, 0, terrain, None);
+    if let Some(locomotor) = entity.locomotor.as_mut() {
+        locomotor.store_ground_layer(on_bridge);
+    }
+    let Some(runtime) = entity
+        .locomotor
+        .as_mut()
+        .and_then(|locomotor| locomotor.teleport_runtime_mut())
+    else {
+        return false;
+    };
+    if duration == 0 {
+        runtime.clear_warp();
+    } else {
+        teleport.enter_chrono_delay();
+        runtime.install_warp(teleport);
+    }
+    true
+}
+
+/// `process_teleport`'s reached arm at `0x007197BD`: retire the request and
+/// clear the armed warp before the wrapper's NULL destination assign.
+pub(crate) fn clear_planned_teleport_reached(entities: &mut EntityStore, id: u64) {
+    if let Some(runtime) = entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.teleport_runtime_mut())
+    {
+        runtime.clear_requested();
+        runtime.clear_warp();
+    }
+}
+
+/// A ChronoDelay frame whose timer has not run out. The active Teleport
+/// wrapper only runs `complete_pending_order`/`apply_call_follow_ups` (both
+/// no-ops when nothing is owed), `process_teleport` (a read of the phase) and
+/// `teleport_timer_check` (a read of the running timer), so the whole Process
+/// leaves every component untouched.
+pub(crate) fn teleport_chrono_delay_wait(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> bool {
+    if !entry.entities.is_object_alive(id) {
+        return false;
+    }
+    let Some(entity) = entry.entities.get(id) else {
+        return false;
+    };
+    if entity.active_chrono_warp().is_some() || entity.chrono_warp().is_some() {
+        return false;
+    }
+    let Some(warp) = entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.teleport_runtime())
+        .and_then(|runtime| runtime.warp())
+    else {
+        return false;
+    };
+    warp.phase() == TeleportPhase::ChronoDelay
+        && !warp
+            .delay_timer()
+            .expired(entry.session.binary_frame() as i32)
+}
+
+/// An expired ordinary ChronoDelay frame whose Process only clears the
+/// Teleport runtime's warp. A pending destination setter stays for the serial
+/// wrapper; an empty attack target is planned as
+/// [`TeleportStepPlan::ExpireReacquire`].
+pub(crate) fn teleport_chrono_delay_expiry_clears_warp_only(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> bool {
+    if !entry.entities.is_object_alive(id) {
+        return false;
+    }
+    let Some(entity) = entry.entities.get(id) else {
+        return false;
+    };
+    if entity.active_chrono_warp().is_some() || entity.chrono_warp().is_some() {
+        return false;
+    }
+    let Some(warp) = entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.teleport_runtime())
+        .and_then(|runtime| runtime.warp())
+    else {
+        return false;
+    };
+    if warp.phase() != TeleportPhase::ChronoDelay
+        || !warp
+            .delay_timer()
+            .expired(entry.session.binary_frame() as i32)
+    {
+        return false;
+    }
+    if entity.navigation.destination_setter_owed() {
+        return false;
+    }
+    if entry
+        .entities
+        .attack_target(id)
+        .is_some_and(|tar_com| tar_com.target().is_none())
+    {
+        return false;
+    }
+    true
+}
+
 /// Arm the warp: the destination request (`0x007181DB`) and its chrono delay
 /// (`compute_chrono_delay`). A harvester (the Chrono Miner) takes no delay, so
 /// its Relocate finishes in one frame.

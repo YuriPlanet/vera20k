@@ -5,9 +5,9 @@
 //! landing-effect and Display transactions are separate callers, still being
 //! migrated. Native comparisons: tools/spatial_oracle/fly_height.{py,json}.
 
-use super::state::{FlySpeedFacts, MIN_CREEP_SPEED, fly_may_slow};
 #[cfg(any(test, feature = "test-support"))]
 use super::locomotor::AirMovePhase;
+use super::state::{FlySpeedFacts, MIN_CREEP_SPEED, fly_may_slow};
 use crate::sim::components::DriveCoord;
 #[cfg(any(test, feature = "test-support"))]
 use crate::util::fixed_math::SimFixed;
@@ -502,16 +502,25 @@ impl FlyRuntime {
     /// landing nor taking off, with a target speed of at least 1 and no
     /// height target, takes its type's FlightLevel (type vt+0xBC) again.
     pub fn restore_flight_level(&mut self, flight_level: i32) {
-        if !self.landing
+        if self.restore_flight_level_applies() {
+            self.target_height = flight_level;
+        }
+    }
+
+    fn restore_flight_level_applies(&self) -> bool {
+        !self.landing
             && !self.taking_off
             && X::compare(
                 speed_value(self.target_speed()),
                 speed_value(NativeF64Bits::ONE),
             ) != X87Ordering::Less
             && self.target_height == 0
-        {
-            self.target_height = flight_level;
-        }
+    }
+
+    /// Whether [`Self::restore_flight_level`] would change `target_height`.
+    /// The pure air-rest classifier asks this without mutating the Fly.
+    pub fn restore_flight_level_changes(&self, flight_level: i32) -> bool {
+        self.restore_flight_level_applies() && self.target_height != flight_level
     }
 
     /// Horizontal_Step's height target (`0x004CF3F6`, `0x004CF4B6`,
@@ -694,8 +703,8 @@ impl FlyRuntime {
         // Object GetHeight5F5F40 subtracts the current surface. The Fly
         // height step (4CDD0D..4CDFB6) also uses an unattached structural deck
         // once the aircraft's Location reaches it.
-        let on_bridge_surface_z = bridge_deck_z
-            .unwrap_or_else(|| crate::sim::sim_geo::z_at_height(ground_z, 0, true));
+        let on_bridge_surface_z =
+            bridge_deck_z.unwrap_or_else(|| crate::sim::sim_geo::z_at_height(ground_z, 0, true));
         let reached_bridge = !on_bridge && bridge_deck_z.is_some_and(|deck| world_z >= deck);
         let surface_z = if on_bridge || reached_bridge {
             on_bridge_surface_z
@@ -760,7 +769,11 @@ impl FlyRuntime {
         HeightOutput {
             world_z: output_z,
             on_bridge,
-            height: output_z.wrapping_sub(if on_bridge { on_bridge_surface_z } else { ground_z }),
+            height: output_z.wrapping_sub(if on_bridge {
+                on_bridge_surface_z
+            } else {
+                ground_z
+            }),
             descended,
         }
     }

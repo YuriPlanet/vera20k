@@ -143,6 +143,16 @@ impl RocketRuntime {
         (STATE_CLIMB..=STATE_DIVE).contains(&self.mission_state)
     }
 
+    /// Whether `Process @ 0x006622C0` runs only its tail and leaves the
+    /// runtime unchanged: the pre-Move_To state with a non-positive speed.
+    pub fn process_rests(&self) -> bool {
+        self.mission_state == STATE_IDLE
+            && M::compare(
+                f64_value(NativeF64Bits::from_bits(self.current_speed)),
+                M::load_i32(0),
+            ) != MaskedX87Ordering::Greater
+    }
+
     /// The MissionTimer "done" test every arm makes: `(rate - remaining) /
     /// rate == 1.0`, skipped as done when the rate is zero. Two int32s divide
     /// to exactly one only when equal, so it is "no time left".
@@ -204,6 +214,14 @@ impl RocketRuntime {
     #[cfg(any(test, feature = "test-support"))]
     pub fn mission_state_for_test(&self) -> i32 {
         self.mission_state
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cruise_for_test(&mut self, frame: u32, speed: f64, trailer_remaining: i32) {
+        self.mission_state = STATE_CRUISE;
+        self.current_speed =
+            crate::util::native_x87::NativeF64Bits::from_bits(speed.to_bits()).bits();
+        self.trailer_timer = CdTimer::started(frame as i32, trailer_remaining);
     }
 
     /// ILocomotion::Destination661FB0 copies the retained +14 coordinate.

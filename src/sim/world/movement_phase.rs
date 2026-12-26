@@ -88,6 +88,7 @@ impl Simulation {
 
         let view = movement::parallel_pass::ParallelMoveView {
             spawn_managers: &self.substrate.spawn_managers,
+            miners: &self.substrate.miners,
             entry: self
                 .entry_reads(rules)
                 .prepared(movement::path_batch::entry_facts(&self.path_batch)),
@@ -101,10 +102,13 @@ impl Simulation {
                 .trigger_runtime
                 .module_decides(vera20k_wasm_ext_abi::decide::EVENT_PATH_FOUND),
             structure_navigation_cells: &self.map.structure_navigation_cells,
+            particle_systems: &self.substrate.particle_systems,
+            air_slots: &self.substrate.air_slots,
             dummy,
         };
         scratch.plan(&view, candidates);
         let arrival_inputs = self.map.arrival_inputs();
+        let follow_ups_clear = self.substrate.call_follow_ups.is_empty();
         self.substrate.entities.begin_pass();
         scratch.commit(
             &mut self.substrate.entities,
@@ -116,7 +120,9 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             rules.ares_form(),
+            follow_ups_clear,
             self.session.binary_frame(),
+            &mut self.substrate.next_air_tracker_order,
             candidates,
         );
         let deferred = scratch.deferred();
@@ -145,6 +151,21 @@ impl Simulation {
                 candidates[idx].finish(false, true);
                 continue;
             };
+            // An idle special mover whose classification stayed pure needs the
+            // wrapper only to apply follow-ups left by earlier serial movers.
+            // If none are pending and nobody wrote this actor, skip Process.
+            if scratch.deferred_process_rest(stable_id)
+                && self.substrate.call_follow_ups.is_empty()
+                && !self.substrate.entities.written_this_pass_at(actual_slot)
+                && !module_motion_active(&self.trigger_runtime, &self.ext_modules)
+                && !has_world_follow_ups(
+                    &self.substrate.anims,
+                    &self.substrate.discovery_follow_ups,
+                )
+            {
+                candidates[idx].finish(true, false);
+                continue;
+            }
             #[cfg(any(test, feature = "test-support"))]
             let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
             self.substrate.entities.focus_slot(actual_slot, stable_id);
@@ -155,7 +176,78 @@ impl Simulation {
                 PHASE_MOVEMENT_RNG_SALT,
             );
 
-            let result = if let Some(arrival) = scratch.arrival(idx)
+            let planned_hover_idle = scratch.planned_hover_idle(idx);
+            let planned_hover = scratch.planned_hover(idx);
+            let planned_tunnel = scratch.planned_tunnel(idx);
+            let planned_rocket = scratch.planned_rocket(idx);
+            let planned_jumpjet = scratch.planned_jumpjet(idx);
+            let planned_teleport = scratch.planned_teleport(idx);
+            let result = if planned_hover_idle.is_some_and(|plan| {
+                crate::sim::movement::hover::apply_planned_hover_idle_step(
+                    self,
+                    stable_id,
+                    actual_slot,
+                    plan,
+                    rules,
+                    &mut object_ctx.effects,
+                )
+            }) {
+                Ok(super::LocomotorProcess::admitted())
+            } else if planned_hover.is_some_and(|plan| {
+                crate::sim::movement::hover::apply_planned_hover_step(
+                    self,
+                    stable_id,
+                    actual_slot,
+                    plan,
+                    rules,
+                    &mut object_ctx.effects,
+                )
+            }) {
+                Ok(super::LocomotorProcess::admitted())
+            } else if planned_tunnel.is_some_and(|step| {
+                crate::sim::movement::apply_planned_tunnel_step(
+                    self,
+                    stable_id,
+                    actual_slot,
+                    step,
+                    rules,
+                    object_ctx.overlay_registry,
+                    &mut outcome.bridge_state_changed,
+                    &mut object_ctx.effects,
+                )
+            }) {
+                Ok(super::LocomotorProcess::admitted())
+            } else if let Some(ended) = planned_rocket.and_then(|plan| {
+                crate::sim::world::apply_planned_rocket_step(
+                    self,
+                    stable_id,
+                    actual_slot,
+                    plan,
+                    rules,
+                    &mut outcome.bridge_state_changed,
+                    &mut object_ctx.effects,
+                )
+            }) {
+                Ok(super::LocomotorProcess {
+                    admitted: true,
+                    bridge_state_changed: outcome.bridge_state_changed,
+                    ended,
+                    ..super::LocomotorProcess::default()
+                })
+            } else if planned_jumpjet.is_some_and(|step| {
+                crate::sim::world::apply_planned_jumpjet_step(
+                    self,
+                    stable_id,
+                    actual_slot,
+                    step,
+                    rules,
+                    &mut object_ctx.effects,
+                )
+            }) {
+                Ok(super::LocomotorProcess::admitted())
+            } else if let Some(plan) = planned_teleport {
+                self.process_planned_teleport_locomotor(stable_id, rules, object_ctx, plan)
+            } else if let Some(arrival) = scratch.arrival(idx)
                 && !self.substrate.entities.written_this_pass_at(actual_slot)
                 && self.substrate.call_follow_ups.is_empty()
                 && !module_motion_active(&self.trigger_runtime, &self.ext_modules)

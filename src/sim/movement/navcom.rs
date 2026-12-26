@@ -289,13 +289,29 @@ pub fn nav_target_coordinate(
         )
         .ok_or_else(|| format!("NavCom coordinate target {id} disappeared"));
     };
+    live_object_navigation_coordinate(entity, entity_store, requester, terrain, rules)
+}
+
+/// A live target object's virtual+4C coordinate with this Foot as requester.
+/// [`nav_target_coordinate`] calls it for a live target; read-only planners
+/// that have no voxel-anim store use it when the target is still alive.
+pub(crate) fn live_object_navigation_coordinate(
+    entity: &GameEntity,
+    entities: &EntityStore,
+    requester: Option<u64>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: Option<(
+        &crate::rules::ruleset::RuleSet,
+        &crate::sim::intern::StringInterner,
+    )>,
+) -> Result<DriveCoord, String> {
     object_navigation_coordinate(entity, requester, terrain, rules, || {
         let id = requester.expect("Bunker only reads a non-null requester");
-        let (entity, status) = entities
+        let (requester_entity, status) = entities
             .get_with_status(id)
             .ok_or_else(|| format!("Navigation requester {id} disappeared"))?;
         Ok(super::ground_pose::object_get_coords(
-            entity,
+            requester_entity,
             status.on_bridge(),
             terrain,
         ))

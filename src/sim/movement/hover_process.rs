@@ -43,7 +43,7 @@ use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_kernel::{native_xy_distance, native_xyz_distance};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -64,6 +64,7 @@ use crate::sim::movement::track_host::track_survives;
 use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::track_path::drop_unfireable_target;
 use crate::sim::movement::track_path::foot_can_fire_at_target;
+use crate::sim::movement::track_path::teleporter_unit;
 use crate::sim::movement::tube_movement::enter_walk_or_hover_tube;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -411,7 +412,48 @@ fn hover_foot_speed(
     )
 }
 
+fn hover_foot_speed_full(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let Some(entity) = entities.get(id) else {
+        return 0;
+    };
+    let object = interner.object_type(entity.type_ref(), rules);
+    let adjusted = super::super::foot_speed::adjusted_speed(
+        entity,
+        object,
+        rules.general.veteran_speed,
+        houses,
+    );
+    super::super::foot_speed::owner_current_speed_from_native_fraction(
+        adjusted,
+        crate::util::native_x87::NativeF64Bits::ONE,
+        entity.effect_speed_multiplier(),
+    )
+}
+
 impl Simulation {
+    /// The same-cell stop arm of `hover_path_and_arrival`
+    /// (`0x5164E1..0x51657F`): stop the Hover, send a null destination through
+    /// the Foot's class setter, then apply its follow-ups. The planned Hover
+    /// commit calls the same owner with the pre-arrival runtime.
+    fn hover_stop_in_destination_cell(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if let Some(entity) = self.substrate.entities.get_mut(id) {
+            hover_stop_moving(entity);
+        }
+        self.assign_null_destination(id, rules);
+        self.apply_call_follow_ups(rules, effects);
+    }
+
     /// The tail of Move_To 0x00514D90 ([`HoverMoveTo::PathStepOwed`]):
     /// `Path_And_Arrival(0)` then `ProcessMovement(1)` (0x00514E85..0x00514E92
     /// and 0x00514F4A..0x00514F5B; the second site's skip of ProcessMovement
@@ -498,7 +540,8 @@ impl Simulation {
                 rules,
             ))
         });
-        let head = null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
         let desired =
             facing16_from_delta(head.x.wrapping_sub(start.x), head.y.wrapping_sub(start.y));
         //5143DE..5144B9: a stopped Foot facing its head exactly restarts.
@@ -530,7 +573,8 @@ impl Simulation {
         let Some(location) = hover_location(&self.substrate.entities, id) else {
             return Ok(false);
         };
-        let head = null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
         let reach = native_xy_distance(
             location.x.wrapping_sub(head.x),
             location.y.wrapping_sub(head.y),
@@ -755,6 +799,31 @@ impl Simulation {
             head.0.abs_diff(cell.0) <= 1 && head.1.abs_diff(cell.1) <= 1
         });
         let has_destination = hover.destination().is_some();
+        Self::hover_apply_refused_stop(
+            session,
+            substrate,
+            path_grid,
+            resolved_terrain,
+            id,
+            rules,
+            head_beside,
+            has_destination,
+        );
+    }
+
+    /// Shared tail of [`Self::hover_stop_at_refused_cell`], called by the
+    /// deferred Hover commit with the planned `head_beside`/`has_destination`
+    /// facts and the runtime installed by the planned frame.
+    fn hover_apply_refused_stop(
+        session: &ScenarioSession,
+        substrate: &mut ObjectSubstrate,
+        path_grid: &Option<Arc<PathGrid>>,
+        resolved_terrain: &Option<ResolvedTerrainGrid>,
+        id: u64,
+        rules: &RuleSet,
+        head_beside: bool,
+        has_destination: bool,
+    ) {
         if let Some(hover) = substrate.hover_mut(id) {
             hover.zero_speeds();
         }
@@ -841,8 +910,7 @@ impl Simulation {
         };
         let at_contact =
             coord_cell(ground_pose::position_world_coord(&entity.position)) == contact_cell;
-        let has_destination =
-            runtime(entity).is_some_and(|hover| hover.destination().is_some());
+        let has_destination = runtime(entity).is_some_and(|hover| hover.destination().is_some());
         if !has_destination && !at_contact {
             return Ok(Arrival::Step);
         }
@@ -1131,15 +1199,10 @@ fn hover_spin_tail(
     let drop = was_spinning
         && substrate.entities.get(id).is_some_and(|entity| {
             runtime(entity).is_some_and(|h| !h.is_shove_turning())
-                && resolved_terrain.as_ref().is_some_and(|terrain| {
-                    let cells = NativeCellQuery::canonical(terrain);
-                    let at = ground_pose::position_world_coord(&entity.position);
-                    let cell = cells.lookup_world(at.x, at.y);
-                    cells.land_type(cell) == 2
-                        && ground_pose::query_ground_height(&cells, at).is_ok_and(|floor| {
-                            at.z < floor.wrapping_add(GROUND_LEVEL_HEIGHT_LEPTONS)
-                        })
-                })
+                && hover_shove_end_drops(
+                    ground_pose::position_world_coord(&entity.position),
+                    resolved_terrain.as_ref(),
+                )
         });
     if drop {
         drop_as_bomb(
@@ -1162,6 +1225,20 @@ fn hover_spin_tail(
             crate::sim::world::UninitContext::new(rules).with_effects(effects),
         );
     }
+}
+
+/// `0x00514B49..0x00514C0C`: a shove turn that ends over water below
+/// floor+104 drops the Foot as a bomb. Shared by the serial tail and the pure
+/// planner so both decide from the same post-altitude location.
+fn hover_shove_end_drops(at: DriveCoord, terrain: Option<&ResolvedTerrainGrid>) -> bool {
+    let Some(terrain) = terrain else {
+        return false;
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let cell = cells.lookup_world(at.x, at.y);
+    cells.land_type(cell) == 2
+        && ground_pose::query_ground_height(&cells, at)
+            .is_ok_and(|floor| at.z < floor.wrapping_add(GROUND_LEVEL_HEIGHT_LEPTONS))
 }
 
 impl Simulation {
@@ -1309,6 +1386,828 @@ impl Simulation {
     }
 }
 
+/// A stationary Hover whose Process tail is only the altitude controller and
+/// the shove-turn spin tail.
+#[derive(Debug, Clone)]
+pub(crate) struct HoverIdlePlan {
+    pub(crate) runtime: HoverRuntime,
+    pub(crate) height: i32,
+    pub(crate) on_bridge: bool,
+    /// Body facing snap from a powered shove turn (514AE5..514B47).
+    pub(crate) facing: Option<u16>,
+    pub(crate) drop_as_bomb: bool,
+}
+
+impl HoverIdlePlan {
+    pub(crate) const fn has_ordered_effects(&self) -> bool {
+        self.drop_as_bomb
+    }
+}
+
+/// Plan `HoverLocomotionClass::Process` (0x00514310) for a stationary Hover.
+/// The altitude controller is pure; a shove turn ending over water is
+/// recorded for the deferred ordered `drop_as_bomb` commit. Moving Hovers
+/// still take the serial Process.
+pub(crate) fn plan_hover_idle_step(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> Option<HoverIdlePlan> {
+    let (entity, status) = entry.entities.get_with_status(id)?;
+    let loco = entity.locomotor.as_ref()?;
+    let hover = loco.hover_runtime()?;
+    if hover.is_moving() {
+        return None;
+    }
+    let rules = entry.rules;
+    let frame = entry.session.binary_frame();
+    let terrain = entry.terrain;
+    let height =
+        super::super::air_movement::current_fly_height(entity, status.on_bridge(), terrain);
+    let location = ground_pose::position_world_coord(&entity.position);
+    let climbing = terrain.is_some_and(|terrain| {
+        let cells = NativeCellQuery::canonical(terrain);
+        path_word(entity, 0).is_some_and(|direction| {
+            let ahead = super::super::track_head::offset_head(location, direction);
+            let ground = |at: DriveCoord| ground_pose::query_ground_height(&cells, at).ok();
+            matches!((ground(ahead), ground(location)), (Some(next), Some(here)) if next > here)
+        })
+    });
+    let powered = loco.is_powered();
+    let scenario_id = entity.native_unique_id();
+    let mut next = hover.clone();
+    let visible = next.altitude_step(height, climbing, scenario_id, frame as i32, powered, rules);
+    let mut post_position = entity.position;
+    post_position.set_height(status.on_bridge(), visible, terrain, None);
+    let at = ground_pose::position_world_coord(&post_position);
+    let was_spinning = hover.is_shove_turning();
+    let facing = if was_spinning {
+        // 514AE5..514B47 runs after 513D20 set the altitude. `hover_is_powered`
+        // reads the base power flag or the post-altitude GetHeight.
+        let post_height = if post_position.exact_z_leptons().is_some() {
+            let cells = terrain.map(NativeCellQuery::canonical);
+            super::super::air_movement::object_height_in_query(
+                at,
+                status.on_bridge(),
+                cells.as_ref(),
+            )
+        } else {
+            0
+        };
+        if powered || post_height > 0 {
+            let steps = hover.shove_steps();
+            let current = entry.entities.body_facing_current(id, frame)?;
+            next.pay_shove_steps(steps.signum());
+            Some(current.wrapping_add((steps << 8) as u16))
+        } else {
+            next.stop_shove_turning();
+            None
+        }
+    } else {
+        None
+    };
+    let drop_as_bomb =
+        was_spinning && !next.is_shove_turning() && hover_shove_end_drops(at, terrain);
+    Some(HoverIdlePlan {
+        runtime: next,
+        height: visible,
+        on_bridge: status.on_bridge(),
+        facing,
+        drop_as_bomb,
+    })
+}
+
+/// Read-only twin of [`Simulation::hover_slide_refusal`] for a planned Hover
+/// step. The outer `None` asks the caller to fall back to the serial path
+/// (missing terrain or an entry query error), mirroring the serial error.
+fn plan_hover_slide_refusal(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+    entity: &GameEntity,
+    on_bridge: bool,
+    location: DriveCoord,
+    z: i32,
+    speed: i32,
+    facing: u16,
+    next_head: Option<DriveCoord>,
+) -> Option<Option<SlideRefusal>> {
+    let terrain = entry.terrain?;
+    let [x, y] =
+        crate::util::native_trig::facing_step_world_xy([location.x, location.y], facing, speed);
+    let next = DriveCoord { x, y, z };
+    let from = coord_cell(location);
+    let to = coord_cell(next);
+    if to == from || next_head.is_some_and(|head| coord_cell(head) == to) {
+        return Some(None);
+    }
+    let Some(direction) = crate::util::direction::direction_from_delta(
+        i32::from(to.0.wrapping_sub(from.0).signum()),
+        i32::from(to.1.wrapping_sub(from.1).signum()),
+    ) else {
+        return Some(None);
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let height = ground_pose::query_object_cell_height(
+        &cells,
+        ground_pose::position_world_coord(&entity.position),
+        on_bridge,
+    );
+    let code = entry
+        .foot_can_enter(
+            id,
+            terrain.native_cell_identity(to),
+            crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                direction: i32::from(direction),
+                height,
+                previous_cell: None,
+            },
+        )
+        .ok()?;
+    if !matches!(code, 3 | 4 | 5 | 7) {
+        return Some(None);
+    }
+    let layer = if on_bridge {
+        super::super::locomotor::MovementLayer::Bridge
+    } else {
+        super::super::locomotor::MovementLayer::Ground
+    };
+    let occupied = u16::try_from(to.0)
+        .ok()
+        .zip(u16::try_from(to.1).ok())
+        .and_then(|(rx, ry)| entry.occupancy.get(rx, ry))
+        .is_some_and(|cell| {
+            cell.iter()
+                .any(|object| object.layer == layer && !object.is_building)
+        });
+    if occupied {
+        return Some(None);
+    }
+    let edge = |value: i32, cell: i16| {
+        let low = i32::from(cell) * 256;
+        value.clamp(low, low + 255)
+    };
+    let kept = DriveCoord {
+        x: edge(next.x, from.0),
+        y: edge(next.y, from.1),
+        z,
+    };
+    Some(Some(SlideRefusal {
+        kept,
+        pinned: kept.x == location.x && kept.y == location.y,
+    }))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HoverRefusedStopPlan {
+    /// The remaining head lies in the stopped cell or one of its eight
+    /// neighbours, so [`Simulation::hover_apply_refused_stop`] keeps it.
+    pub(crate) head_beside: bool,
+    /// A destination sends the stopped Hover through `hover_restart_path`.
+    pub(crate) has_destination: bool,
+}
+
+/// A moving Hover frame whose speed update, position step, altitude controller
+/// and shove-turn spin tail have no path or occupancy side effects beyond a
+/// first moving frame's location-claim release, a cross-cell Mark pair, a
+/// simple or away-radio-contact arrival's occupation resume, an in-cell
+/// destination stop with its null-destination setter, followers carried by a
+/// same-cell step, and FixOriginalBugs' pinned refused-slide stop.
+#[derive(Debug, Clone)]
+pub(crate) struct HoverMovePlan {
+    pub(crate) runtime: HoverRuntime,
+    pub(crate) location: Option<DriveCoord>,
+    pub(crate) body_facing: Option<u16>,
+    /// Body facing snap from a powered shove turn (514AE5..514B47), applied
+    /// after the speed update's steering write.
+    pub(crate) shove_facing: Option<u16>,
+    pub(crate) height: i32,
+    pub(crate) on_bridge: bool,
+    /// Whether this step crosses a cell boundary. The deferred commit runs
+    /// Mark(REMOVE), `foot_set_location`, the destination cell's bridge/deck
+    /// fields and Mark(PUT) in that serial order.
+    pub(crate) cross_cell: bool,
+    /// Destination cell ground level and high-bridge deck stored with
+    /// `store_cell_level_on_deck` on a cross-cell step.
+    pub(crate) cell_surface: Option<(u8, Option<i16>)>,
+    /// The location step moves OpenTopped riders or a parasite follower, so
+    /// the deferred commit replays `foot_set_location` before setting height.
+    pub(crate) follows_tail: bool,
+    /// A simple arrival resumes Foot occupation and clears path blockage
+    /// before the step; the deferred commit replays those writes first.
+    pub(crate) resume_occupation: bool,
+    /// `hover_stop_in_destination_cell` (`0x5164E1..0x51657F`) stopped an
+    /// in-cell destination: replay that shared stop and null-destination call
+    /// before the step fields.
+    pub(crate) stop_at_destination: bool,
+    /// Fix Original Gameplay Bugs pinned the step against a refused cell: the
+    /// deferred commit zeroes speed and runs the shared refused-stop tail.
+    pub(crate) refused_stop: Option<HoverRefusedStopPlan>,
+    /// A stopped Hover facing its head restarts at full Fuel speed: the serial
+    /// host sets `foot_speed` to one and computes the post-restart step from
+    /// that full fraction.
+    pub(crate) set_full_speed: bool,
+    /// The old head's raw claim released by the restart's ProcessMovement.
+    pub(crate) release_head: Option<DriveCoord>,
+    pub(crate) release_occupation: Option<DriveCoord>,
+    pub(crate) drop_as_bomb: bool,
+}
+
+impl HoverMovePlan {
+    pub(crate) fn has_ordered_effects(&self) -> bool {
+        self.release_occupation.is_some()
+            || self.drop_as_bomb
+            || self.follows_tail
+            || self.cross_cell
+            || self.resume_occupation
+            || self.stop_at_destination
+            || self.refused_stop.is_some()
+            || self.set_full_speed
+            || self.release_head.is_some()
+    }
+}
+
+/// Publish the Hover fields of a planned frame. Shared by the pure commit path
+/// and the deferred ordered commit.
+pub(crate) fn commit_hover_move_fields(
+    entities: &mut EntityStore,
+    slot: EntitySlot,
+    id: u64,
+    step: &HoverMovePlan,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+) -> bool {
+    let mut applied = false;
+    let Some(()) = entities.edit_movement(slot, id, false, |entity, mut hot| {
+        if let Some(loco) = entity.locomotor.as_mut()
+            && let Some(installed) = loco.hover_runtime_mut()
+        {
+            *installed = step.runtime.clone();
+            applied = true;
+        }
+        if !step.follows_tail {
+            if let Some(location) = step.location
+                && !step.cross_cell
+            {
+                entity.position.put_location(location);
+            }
+            if let Some(facing) = step.body_facing {
+                hot.body_facing_mut().set(facing, binary_frame);
+            }
+            if let Some(facing) = step.shove_facing {
+                hot.body_facing_mut().snap(facing, binary_frame);
+            }
+            entity
+                .position
+                .set_height(step.on_bridge, step.height, resolved_terrain, None);
+        } else {
+            if let Some(facing) = step.body_facing {
+                hot.body_facing_mut().set(facing, binary_frame);
+            }
+            if let Some(facing) = step.shove_facing {
+                hot.body_facing_mut().snap(facing, binary_frame);
+            }
+        }
+    }) else {
+        return false;
+    };
+    applied
+}
+
+/// Publish a planned stationary Hover frame and its recorded ordered
+/// `DropAsBomb`, committed in slot order by the deferred loop.
+pub(crate) fn apply_planned_hover_idle_step(
+    sim: &mut Simulation,
+    id: u64,
+    slot: EntitySlot,
+    step: &HoverIdlePlan,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let binary_frame = sim.session.binary_frame();
+    let resolved_terrain = sim.map.resolved_terrain.as_ref();
+    let mut applied = false;
+    let Some(()) = sim
+        .substrate
+        .entities
+        .edit_movement(slot, id, false, |entity, mut hot| {
+            if let Some(loco) = entity.locomotor.as_mut()
+                && let Some(installed) = loco.hover_runtime_mut()
+            {
+                *installed = step.runtime.clone();
+                applied = true;
+            }
+            if let Some(facing) = step.facing {
+                hot.body_facing_mut().snap(facing, binary_frame);
+            }
+            entity
+                .position
+                .set_height(step.on_bridge, step.height, resolved_terrain, None);
+        })
+    else {
+        return false;
+    };
+    if !applied {
+        return false;
+    }
+    if step.drop_as_bomb {
+        sim.drop_as_bomb(
+            id,
+            crate::sim::world::UninitContext::new(rules).with_effects(effects),
+        );
+    }
+    true
+}
+
+/// Publish a planned Hover frame with recorded ordered effects. The first
+/// moving frame's occupation release runs at the pre-step location before the
+/// planned runtime and pose fields commit; a shove turn ending over water runs
+/// `DropAsBomb` after that commit.
+pub(crate) fn apply_planned_hover_step(
+    sim: &mut Simulation,
+    id: u64,
+    slot: EntitySlot,
+    step: &HoverMovePlan,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some((_, entity)) = sim.substrate.entities.get_at_slot(slot, id) else {
+        return false;
+    };
+    if !entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.hover_runtime())
+        .is_some()
+    {
+        return false;
+    }
+    if step.resume_occupation {
+        sim.substrate.entities.resume_foot_occupation(id);
+        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+            entity.navigation.path_runtime_mut().clear_blockage();
+        }
+    }
+    if step.stop_at_destination {
+        sim.hover_stop_in_destination_cell(id, rules, effects);
+    }
+    if step.set_full_speed
+        && let Some(entity) = sim.substrate.entities.get_mut(id)
+    {
+        entity.foot_speed.set_speed_fraction(SIM_ONE);
+    }
+    if let Some(head) = step.release_head {
+        Simulation::track_raw_mark_at(
+            &mut sim.substrate,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            id,
+            head,
+            false,
+            rules.ares_form(),
+        );
+    }
+    if let Some(coord) = step.release_occupation {
+        Simulation::track_raw_mark_at(
+            &mut sim.substrate,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            id,
+            coord,
+            false,
+            rules.ares_form(),
+        );
+        sim.substrate.entities.suspend_foot_occupation(id);
+        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+            entity.navigation.path_runtime_mut().clear_blockage();
+        }
+    }
+    if step.cross_cell
+        && let Some(location) = step.location
+    {
+        sim.foot_mark_remove(id, rules, Some(rules.overlay_registry()));
+        crate::sim::movement::ground_pose::foot_set_location(
+            &mut sim.substrate.entities,
+            id,
+            location,
+            rules,
+            &sim.interner,
+        );
+        if let Some((level, deck)) = step.cell_surface
+            && let Some((entity, status)) = sim.substrate.entities.get_mut_with_status(id)
+        {
+            status.on_bridge_mut().store(step.on_bridge);
+            entity
+                .position
+                .store_cell_level_on_deck(level, step.on_bridge, deck);
+        }
+        sim.foot_mark_put(id, rules, Some(rules.overlay_registry()));
+    }
+    if !commit_hover_move_fields(
+        &mut sim.substrate.entities,
+        slot,
+        id,
+        step,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+    ) {
+        return false;
+    }
+    if step.follows_tail
+        && let Some(location) = step.location
+    {
+        crate::sim::movement::ground_pose::foot_set_location(
+            &mut sim.substrate.entities,
+            id,
+            location,
+            rules,
+            &sim.interner,
+        );
+        let terrain = sim.map.resolved_terrain.as_ref();
+        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+            entity
+                .position
+                .set_height(step.on_bridge, step.height, terrain, None);
+        }
+    }
+    if step.drop_as_bomb {
+        sim.drop_as_bomb(
+            id,
+            crate::sim::world::UninitContext::new(rules).with_effects(effects),
+        );
+    }
+    if let Some(stop) = step.refused_stop {
+        Simulation::hover_apply_refused_stop(
+            &sim.session,
+            &mut sim.substrate,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            id,
+            rules,
+            stop.head_beside,
+            stop.has_destination,
+        );
+    }
+    true
+}
+
+fn hover_radio_contact_cell(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+    entity: &crate::sim::game_entity::GameEntity,
+) -> Option<(i16, i16)> {
+    match entity.seldom.radio_contacts.slot(0) {
+        None => Some((0, 0)),
+        Some(contact) => {
+            let contact_entity = entry.entities.get(contact)?;
+            let coordinate = super::super::navcom::live_object_navigation_coordinate(
+                contact_entity,
+                entry.entities,
+                Some(id),
+                entry.terrain,
+                Some((entry.rules, entry.interner)),
+            )
+            .ok()?;
+            Some(coord_cell(coordinate))
+        }
+    }
+}
+
+/// Plan `HoverLocomotionClass::Process` for a moving Hover whose path search
+/// does not run. A crossing records the destination cell's bridge/deck fields
+/// and Mark pair; with FixOriginalBugs a refused slide clamps the step to its
+/// current cell and a pinned step records the zero-speed refused-stop tail
+/// (head keep, release or path restart). A stopped Hover facing its in-cell
+/// head records the full-speed restart; when its destination is in that cell,
+/// it also records the destination stop and keeps or releases the head as the
+/// serial Process does. A simple or away-radio-contact arrival resumes Foot
+/// occupation; an in-cell destination arrival also records the shared stop
+/// and null-destination setter for deferred replay. The first moving frame's
+/// release and a shove turn ending over water are recorded for ordered commit.
+pub(crate) fn plan_hover_move_step(
+    entry: crate::sim::world::EntryReadContext<'_>,
+    id: u64,
+) -> Option<HoverMovePlan> {
+    let rules = entry.rules;
+    let frame = entry.session.binary_frame();
+    let terrain = entry.terrain;
+    let (entity, status) = entry.entities.get_with_status(id)?;
+    if !entry.entities.is_object_alive(id) {
+        return None;
+    }
+    let loco = entity.locomotor.as_ref()?;
+    let hover = loco.hover_runtime()?;
+    if !hover.is_moving() || hover.head().is_none() {
+        return None;
+    }
+    let has_followers = (rules.parasite_follows_set_location()
+        && entity.parasite().eater().is_some())
+        || entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| !cargo.passengers().is_empty());
+    let (slot, _) = entry.entities.get_in_hot_slot(id)?;
+    let head = hover.head()?;
+    let foot = ground_pose::position_world_coord(&entity.position);
+    let airborne = hover_is_powered(
+        entity,
+        status.on_bridge(),
+        terrain.map(NativeCellQuery::canonical).as_ref(),
+    );
+    let pushed = hover.is_pushed();
+    let boost = matches!(
+        (path_word(entity, 0), path_word(entity, 1)),
+        (Some(first), Some(second)) if first == second
+    );
+    let look_ahead = match path_word(entity, 0) {
+        Some(direction) if direction != crate::util::direction::TUBE_STEP_DIRECTION => {
+            super::super::track_head::offset_head(head, direction)
+        }
+        _ => head,
+    };
+    let mut next = hover.clone();
+    next.choose_request(foot, head, airborne, frame);
+    next.ramp_speed(boost, rules);
+    let body_facing = (next.request_is_positive() && !pushed).then(|| {
+        facing16_from_delta(
+            look_ahead.x.wrapping_sub(foot.x),
+            look_ahead.y.wrapping_sub(foot.y),
+        )
+    });
+    let mut speed = next.step_leptons(hover_foot_speed(
+        entry.entities,
+        entry.interner,
+        entry.houses,
+        id,
+        rules,
+    ));
+    let head_now = null_coord(next.head());
+    let desired = facing16_from_delta(
+        head_now.x.wrapping_sub(foot.x),
+        head_now.y.wrapping_sub(foot.y),
+    );
+    let aligned = next.facing_current(frame) == desired;
+    let mut set_full_speed = false;
+    let mut release_head = None;
+    let mut resume_occupation = false;
+    let mut stop_at_destination = false;
+    if speed == 0 && aligned {
+        let path_none = path_word(entity, 0).is_none();
+        let head_at_foot = next
+            .head()
+            .is_some_and(|head| coord_cell(head) == coord_cell(foot));
+        let simple = hover.destination().is_none()
+            && path_none
+            && !entity.parasite().is_paralyzed(frame)
+            && head_at_foot;
+        let destination_restart = !simple
+            && path_none
+            && !entity.parasite().is_paralyzed(frame)
+            && entity.category() == crate::map::entities::EntityCategory::Unit
+            && entity.navigation.nav_com().is_none()
+            && !entity.seldom.setter_force_reassign.is_raised()
+            && !teleporter_unit(entry.interner, entity, rules)
+            && entry
+                .interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| !object.balloon_hover)
+            && hover.destination().is_some()
+            && hover.destination() != hover.head()
+            && hover.destination().is_some_and(|destination| {
+                coord_cell(destination) == coord_cell(foot)
+                    && foot_navigation_coordinate(entry.entities, terrain, id).is_ok_and(
+                        |navigation| {
+                            navigation.z.wrapping_sub(destination.z).wrapping_abs()
+                                < 2 * GROUND_LEVEL_HEIGHT_LEPTONS
+                        },
+                    )
+            });
+        if !simple && !destination_restart {
+            return None;
+        }
+        next.request_full_speed();
+        if destination_restart {
+            next.stop_moving();
+            stop_at_destination = true;
+            if head_at_foot {
+                release_head = next.take_head();
+            }
+        } else {
+            release_head = next.take_head();
+        }
+        set_full_speed = true;
+        speed = next.step_leptons(hover_foot_speed_full(
+            entry.entities,
+            entry.interner,
+            entry.houses,
+            id,
+            rules,
+        ));
+        if destination_restart {
+            let head_after_restart = null_coord(next.head());
+            let reach_after_restart = native_xy_distance(
+                foot.x.wrapping_sub(head_after_restart.x),
+                foot.y.wrapping_sub(head_after_restart.y),
+            );
+            if speed >= reach_after_restart {
+                if head_at_foot || speed >= native_xy_distance(foot.x, foot.y) {
+                    return None;
+                }
+                let contact_cell = hover_radio_contact_cell(entry, id, entity)?;
+                if coord_cell(foot) == contact_cell {
+                    return None;
+                }
+                next.clear_head();
+                next.clear_pushed();
+                resume_occupation = true;
+            }
+        }
+    }
+    let head_after = null_coord(next.head());
+    let reach = native_xy_distance(
+        foot.x.wrapping_sub(head_after.x),
+        foot.y.wrapping_sub(head_after.y),
+    );
+    if speed >= reach {
+        let path_none = path_word(entity, 0).is_none();
+        let contact_cell = hover_radio_contact_cell(entry, id, entity)?;
+        if coord_cell(foot) == contact_cell {
+            return None;
+        }
+        let simple = hover.destination().is_none() && path_none;
+        let settled_destination = (hover.destination().is_some()
+            && hover.destination() != hover.head()
+            && entity.category() == crate::map::entities::EntityCategory::Unit
+            && !teleporter_unit(entry.interner, entity, rules)
+            && entry
+                .interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| !object.balloon_hover)
+            && path_none)
+            .then(|| {
+                let destination = next.destination()?;
+                if coord_cell(destination) != coord_cell(foot) {
+                    return None;
+                }
+                let navigation = foot_navigation_coordinate(entry.entities, terrain, id).ok()?;
+                let dz = navigation.z.wrapping_sub(destination.z).wrapping_abs();
+                (dz < 2 * GROUND_LEVEL_HEIGHT_LEPTONS).then_some(())
+            })
+            .flatten()
+            .is_some();
+        if !simple && !settled_destination {
+            return None;
+        }
+        next.clear_pushed();
+        if settled_destination {
+            // `hover_path_and_arrival` stops the Foot and sends the null
+            // destination through the class setter before dropping the head.
+            next.stop_moving();
+            stop_at_destination = true;
+        }
+        next.clear_head();
+        resume_occupation = true;
+    }
+    let release_occupation =
+        (speed > 0 && next.head().is_some() && entry.entities.foot_occupation_enabled_at(slot))
+            .then_some(foot);
+    let mut position = entity.position;
+    let mut location = None;
+    let mut cross_cell = false;
+    let mut refused_stop = None;
+    if speed > 0 {
+        let facing = next.facing_current(frame);
+        let [x, y] =
+            crate::util::native_trig::facing_step_world_xy([foot.x, foot.y], facing, speed);
+        let mut stepped = DriveCoord { x, y, z: foot.z };
+        if rules.blocks_hover_slide_into_impassable() && coord_cell(stepped) != coord_cell(foot) {
+            let refusal = plan_hover_slide_refusal(
+                entry,
+                id,
+                entity,
+                status.on_bridge(),
+                foot,
+                foot.z,
+                speed,
+                facing,
+                next.head(),
+            )?;
+            if let Some(refusal) = refusal {
+                stepped = refusal.kept;
+                if refusal.pinned {
+                    let cell = coord_cell(stepped);
+                    let head_beside = next.head().is_some_and(|head| {
+                        let head = coord_cell(head);
+                        head.0.abs_diff(cell.0) <= 1 && head.1.abs_diff(cell.1) <= 1
+                    });
+                    refused_stop = Some(HoverRefusedStopPlan {
+                        head_beside,
+                        has_destination: next.destination().is_some(),
+                    });
+                }
+            }
+        }
+        if coord_cell(stepped) != coord_cell(foot) {
+            cross_cell = true;
+        }
+        position.put_location(stepped);
+        location = Some(stepped);
+    }
+    let mut on_bridge = status.on_bridge();
+    let mut cell_surface = None;
+    if cross_cell {
+        let stepped = location?;
+        if let Some(terrain) = terrain {
+            let cells = NativeCellQuery::canonical(terrain);
+            let entered = cells.lookup_world(stepped.x, stepped.y);
+            let structural = cells.flags(entered) & 0x100 != 0;
+            let before = ground_pose::position_world_coord(&position);
+            let height_before = if position.exact_z_leptons().is_some() {
+                super::super::air_movement::object_height_in_query(before, on_bridge, Some(&cells))
+            } else {
+                0
+            };
+            let reaches_deck = ground_pose::corrected_deck_z(terrain, entered)
+                .map_or(height_before >= BRIDGE_DECK_HEIGHT_LEPTONS, |deck| {
+                    stepped.z >= deck
+                });
+            on_bridge = structural && (on_bridge || reaches_deck);
+            let level = cells.ground_fields(entered).0;
+            let deck = terrain.corrected_high_bridge_deck_at(entered);
+            position.store_cell_level_on_deck(level, on_bridge, deck);
+            cell_surface = Some((level, deck));
+        }
+    }
+    let at = ground_pose::position_world_coord(&position);
+    let height = if position.exact_z_leptons().is_some() {
+        let cells = terrain.map(NativeCellQuery::canonical);
+        super::super::air_movement::object_height_in_query(at, on_bridge, cells.as_ref())
+    } else {
+        0
+    };
+    let climbing = terrain.is_some_and(|terrain| {
+        let cells = NativeCellQuery::canonical(terrain);
+        path_word(entity, 0).is_some_and(|direction| {
+            let ahead = super::super::track_head::offset_head(at, direction);
+            let ground = |at: DriveCoord| ground_pose::query_ground_height(&cells, at).ok();
+            matches!((ground(ahead), ground(at)), (Some(next), Some(here)) if next > here)
+        })
+    });
+    let powered = loco.is_powered();
+    let scenario_id = entity.native_unique_id();
+    let visible = next.altitude_step(height, climbing, scenario_id, frame as i32, powered, rules);
+    position.set_height(on_bridge, visible, terrain, None);
+    let was_spinning = hover.is_shove_turning();
+    let mut facing_state = entry.entities.body_facing(id)?;
+    if let Some(target) = body_facing {
+        facing_state.set(target, frame);
+    }
+    let shove_facing = if was_spinning {
+        // 514AE5..514B47 runs after 513D20 set the altitude.
+        let post_height = if position.exact_z_leptons().is_some() {
+            let post_at = ground_pose::position_world_coord(&position);
+            let cells = terrain.map(NativeCellQuery::canonical);
+            super::super::air_movement::object_height_in_query(
+                post_at,
+                status.on_bridge(),
+                cells.as_ref(),
+            )
+        } else {
+            0
+        };
+        if powered || post_height > 0 {
+            let steps = hover.shove_steps();
+            let current = facing_state.current(frame);
+            next.pay_shove_steps(steps.signum());
+            Some(current.wrapping_add((steps << 8) as u16))
+        } else {
+            next.stop_shove_turning();
+            None
+        }
+    } else {
+        None
+    };
+    let drop_as_bomb = was_spinning
+        && !next.is_shove_turning()
+        && hover_shove_end_drops(ground_pose::position_world_coord(&position), terrain);
+    Some(HoverMovePlan {
+        runtime: next,
+        location,
+        body_facing,
+        shove_facing,
+        height: visible,
+        on_bridge,
+        cross_cell,
+        cell_surface,
+        follows_tail: !cross_cell && has_followers && location.is_some(),
+        resume_occupation,
+        stop_at_destination,
+        refused_stop,
+        set_full_speed,
+        release_head,
+        release_occupation,
+        drop_as_bomb,
+    })
+}
+
 /// 0x005163B0: an object NavCom (Unit or Infantry) within 24 cells cuts
 /// the path there; else a TarCom the Foot can fire at drops the head.
 fn hover_trim_path(
@@ -1396,11 +2295,7 @@ impl Simulation {
         let dz = navigation.z.wrapping_sub(destination.z).wrapping_abs();
         //5164E1..51657F: standing in the destination's cell and band stops.
         if same_cell && dz < 2 * GROUND_LEVEL_HEIGHT_LEPTONS {
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                hover_stop_moving(entity);
-            }
-            self.assign_null_destination(id, rules);
-            self.apply_call_follow_ups(rules, effects);
+            self.hover_stop_in_destination_cell(id, rules, effects);
             return Ok(());
         }
         if path_word(entity, 0).is_some() {
