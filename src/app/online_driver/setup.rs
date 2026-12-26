@@ -517,21 +517,6 @@ pub(crate) fn fail_go(state: &mut AppState, failure: shell_network_setup::GoFail
     }
 }
 
-/// Like [`fail_go`], with a preformatted notice message (for example when the
-/// room's gameplay INI roots disagree with RA2 mode).
-pub(crate) fn fail_go_with_message(state: &mut AppState, message: String) {
-    let external = shell_network_setup::fail_go_handoff_with_message(
-        &mut state.frontend.multiplayer_setup,
-        &mut state.frontend.network_setup_protocol,
-        &mut state.dialogs,
-        &state.strings,
-        message.clone(),
-    );
-    if external {
-        App::fail_external_launch(state, &message);
-    }
-}
-
 /// Apply one WOL room member event, then play its cues.
 pub(crate) fn wol_room_event(
     state: &mut AppState,

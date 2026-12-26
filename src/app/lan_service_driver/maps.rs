@@ -204,7 +204,18 @@ pub(super) fn poll(state: &mut AppState) {
             &state.match_state.session,
         );
         match custom_message {
-            Some(message) => crate::app::online_driver::setup::fail_go_with_message(state, message),
+            Some(message) => {
+                let external = setup::fail_go_handoff_with_message(
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.dialogs,
+                    &state.strings,
+                    message.clone(),
+                );
+                if external {
+                    crate::app::App::fail_external_launch(state, &message);
+                }
+            }
             None => crate::app::online_driver::setup::fail_go(state, setup::GoFailure::Handoff),
         }
     }
@@ -276,7 +287,7 @@ fn lan_transfer_failure_message(
     current_resource_is_rules.then(|| crate::i18n::tr("VERA:RoomInisUnavailable"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app))]
 mod tests {
     use super::lan_transfer_failure_message;
     use crate::app::mods::Mods;
