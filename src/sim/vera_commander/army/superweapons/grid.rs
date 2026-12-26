@@ -60,6 +60,10 @@ pub(super) fn gather(
         .iter()
         .filter_map(|u| saved(u))
         .min_by_key(|o| o.frame);
+    // Allow normal combat orders between assembly attempts, even if they replace the saved move.
+    if previous.is_none() && view.frame % 450 >= 150 {
+        return false;
+    }
     let blocked = |cell| {
         friendly_infantry_in_3x3(view, profiles, cell)
             || view.contacts().any(|e| inside(e.cell, cell))
@@ -259,4 +263,26 @@ fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
         &view.army().collect::<Vec<_>>(),
         true
     ));
+    state.orders.clear();
+    assert!(!gather(
+        &sim,
+        &view,
+        &profiles,
+        &mut state,
+        &mut orders,
+        &view.army().collect::<Vec<_>>(),
+        true
+    ));
+    for (i, u) in view.own.iter_mut().enumerate() {
+        let x = if (3..6).contains(&i) { 30 } else { 20 };
+        u.cell = (x + (i % 3) as u16, 20 + (i / 6) as u16);
+    }
+    let main = view.army().collect::<Vec<_>>();
+    let pick = |preferred| {
+        find_friendly_chrono_cluster(&view, &profiles, &main, preferred)
+            .unwrap()
+            .1
+    };
+    assert_eq!(pick(None).len(), 6);
+    assert_eq!(pick(sim.interner().get("SREF")), vec![4, 5, 6]);
 }

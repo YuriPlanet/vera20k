@@ -319,7 +319,7 @@ fn try_chronosphere(
     {
         return Vec::new();
     }
-    let Some((src, squad_ids, value)) = find_friendly_chrono_cluster(view, profiles, main) else {
+    let Some((src, squad_ids, value)) = find_friendly_chrono_cluster(view, profiles, main, if tuning.next_gen { sim.interner().get("SREF") } else { None }) else {
         return Vec::new();
     };
     let Some((target_id, target_cell, landing)) = find_chrono_landing(
@@ -489,6 +489,7 @@ fn find_friendly_chrono_cluster(
     view: &View,
     profiles: &Profiles,
     main: &[&Own],
+    preferred: Option<InternedId>,
 ) -> Option<((u16, u16), Vec<u64>, i64)> {
     let vehicles: Vec<&Own> = main
         .iter()
@@ -501,7 +502,7 @@ fn find_friendly_chrono_cluster(
                 && !u.invulnerable
         })
         .collect();
-    let mut best: Option<(i64, usize, (u16, u16), Vec<u64>)> = None;
+    let mut best: Option<(usize, i64, usize, (u16, u16), Vec<u64>)> = None;
     for &anchor in &vehicles {
         let center = anchor.cell;
         // CRITICAL: Chronosphere kills infantry and organic units in the 3x3 box!
@@ -528,10 +529,12 @@ fn find_friendly_chrono_cluster(
         if bystander_inside {
             continue;
         }
+        let mut prisms = 0;
         let mut ids = Vec::new();
         let mut value: i64 = 0;
         for &u in &vehicles {
             if (i32::from(u.cell.0) - cx).abs() <= 1 && (i32::from(u.cell.1) - cy).abs() <= 1 {
+                prisms += usize::from(Some(u.type_id) == preferred);
                 ids.push(u.id);
                 value += i64::from(profiles.get(u.type_id).map_or(0, |p| p.cost));
             }
@@ -539,14 +542,14 @@ fn find_friendly_chrono_cluster(
         ids.sort_unstable();
         if ids.len() >= MIN_CHRONO_DROP_UNITS
             && value >= MIN_CLUSTER_VALUE
-            && best.as_ref().is_none_or(|&(v, c, cell, _)| {
-                (value, ids.len(), std::cmp::Reverse(center)) > (v, c, std::cmp::Reverse(cell))
+            && best.as_ref().is_none_or(|&(p, v, c, cell, _)| {
+                (prisms, value, ids.len(), std::cmp::Reverse(center)) > (p, v, c, std::cmp::Reverse(cell))
             })
         {
-            best = Some((value, ids.len(), center, ids));
+            best = Some((prisms, value, ids.len(), center, ids));
         }
     }
-    best.map(|(v, _, cell, ids)| (cell, ids, v))
+    best.map(|(_, v, _, cell, ids)| (cell, ids, v))
 }
 
 fn building_overlaps_3x3(
@@ -722,7 +725,7 @@ pub(super) fn find_friendly_chrono_cluster_for_test(
     profiles: &Profiles,
     main: &[&Own],
 ) -> Option<((u16, u16), Vec<u64>, i64)> {
-    find_friendly_chrono_cluster(view, profiles, main)
+    find_friendly_chrono_cluster(view, profiles, main, None)
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -752,5 +755,5 @@ pub(super) fn try_iron_curtain_for_test(
     orders: &mut Orders<'_>,
     main: &[&Own],
 ) {
-    try_iron_curtain(sim, rules, view, profiles, state, orders, main, false, &mut Vec::new());
+    try_iron_curtain(sim, rules, view, profiles, state, orders, main, true, &mut Vec::new());
 }

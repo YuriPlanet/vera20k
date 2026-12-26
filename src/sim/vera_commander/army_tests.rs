@@ -2116,6 +2116,13 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
         ic_orders.groups().is_empty(),
         "Iron Curtain must not fire when an enemy heavy tank overlaps the 3x3 box"
     );
+    ic_view.seen.clear();
+    superweapons::try_iron_curtain_for_test(
+        &ic_sim, &ic_rules, &ic_view, &ic_profiles, &mut ic_state, &mut ic_orders, &ic_refs,
+    );
+    let mut commands = ic_orders.groups().iter().flatten();
+    assert!(matches!(commands.next().unwrap().payload, Command::LaunchSuperWeapon { .. }));
+    assert!(commands.next().is_some(), "charge immediately after shielding");
 }
 
 #[test]
