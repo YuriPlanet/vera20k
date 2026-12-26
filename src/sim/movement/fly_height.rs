@@ -241,13 +241,6 @@ impl FlyRuntime {
         self.target_speed_bits = NativeF64Bits::ONE.bits();
     }
 
-    /// Mod-controlled turns and dives keep the native speed ramp.
-    pub fn request_cruise_percent(&mut self, percent: i32) {
-        self.target_speed_bits = stored_speed(
-            X::div(X::load_i32(percent.clamp(1, 150)), X::load_i32(100)).unwrap(),
-        );
-    }
-
     /// The landing callback (`0x004CE840`) asks a stop; the current speed
     /// ramps down to it.
     pub fn request_stop(&mut self) {

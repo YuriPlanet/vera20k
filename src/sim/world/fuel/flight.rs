@@ -635,6 +635,36 @@ mod tests {
     }
 
     #[test]
+    fn a_banked_holding_pattern_keeps_the_aircrafts_cruise_speed() {
+        use crate::sim::combat::TargetKind;
+        use crate::util::fixed_math::ra2_speed_to_leptons_per_frame;
+        let (mut sim, rules, _, jet) = flight_fixture();
+        let cruise = ra2_speed_to_leptons_per_frame(rules.object("ORCA").unwrap().speed);
+        let bank = flight_var(sim.ext_modules.vars(), "FlightBank").unwrap();
+        let holder = Holder::Object(jet);
+        plot(&mut sim, &rules, jet, &[leg(jet, 38, 25)]);
+        start_route(&mut sim, &rules);
+        assert!((0..600).any(|_| {
+            fly_frame(&mut sim, &rules);
+            sim.substrate.entities.get(jet).unwrap().archive_target()
+                == Some(TargetKind::Cell(38, 25))
+        }));
+
+        let mut banked = false;
+        for _ in 0..360 {
+            fly_frame(&mut sim, &rules);
+            let plane = sim.substrate.entities.get(jet).unwrap();
+            let fly = plane.locomotor.as_ref().unwrap().fly_runtime().unwrap();
+            banked |= sim.ext_modules.vars().read(bank, Some(holder)).0.abs() > 400;
+            assert_eq!(
+                air_movement::current_fly_speed(cruise, fly.current_speed()),
+                cruise
+            );
+        }
+        assert!(banked);
+    }
+
+    #[test]
     fn aa_patrol_uses_the_loaded_missile_range_before_ranking_targets() {
         use crate::sim::combat::TargetKind;
         use crate::sim::projectile::ProjectileTarget;
