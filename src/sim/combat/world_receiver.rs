@@ -1272,6 +1272,11 @@ fn commit_entity(
     death: &mut DeathEffects,
     under_attack_events: &mut Vec<UnderAttackEvent>,
 ) -> i32 {
+    // Queued damage can outlive its target within a frame. Reject it
+    // before changing health or invoking any death or trigger callbacks.
+    if !world.substrate.entities.is_object_alive(event.target_id) {
+        return 0;
+    }
     let ReceiverFrame {
         tick: current_tick,
         scenario_no_damage,
@@ -1494,6 +1499,9 @@ fn commit_entity(
             let commit = commit_projectiles(world, run, detonations, rules, overlay_registry);
             death.append(commit.effects);
             under_attack_events.extend(commit.under_attack_events);
+            if !world.substrate.entities.is_object_alive(event.target_id) {
+                break 'receiver;
+            }
         }
         // Wasm module `DamageIncoming` (RFC 0001 appendix 4.5, preview):
         // after the infantry head, Foot's parasite prefix and the Phobos
@@ -2300,9 +2308,9 @@ fn run_special_detonation_arm(
             // 0x004693DD..0x0046941E: no bullet Owner (+0xB0) -> nothing;
             // otherwise Owner->ParasiteImUsing->AttachTo(Target if FootClass).
             // The impact point is not consulted.
-            if world.substrate.entities.contains(owner) {
+            if world.substrate.entities.is_object_alive(owner) {
                 let victim = object.filter(|&id| {
-                    world.substrate.entities.get(id).is_some_and(|target| {
+                    world.substrate.entities.get_if_object_alive(id).is_some_and(|target| {
                         matches!(
                             target.category(),
                             EntityCategory::Unit
@@ -2364,7 +2372,7 @@ fn run_special_detonation_arm(
         SpecialDetonationAction::BombDisarm => {
             // 0x004699C4..0x004699FE: a bombed Object target is defused.
             if let Some(id) = object {
-                Simulation::bomb_defuse(&mut world.bombs, &mut world.sound_events, id);
+                world.bombs.defuse(&mut world.sound_events, id);
             }
         }
         SpecialDetonationAction::NukeMaker => {
@@ -2384,7 +2392,7 @@ fn run_special_detonation_arm(
         SpecialDetonationAction::MakesDisguise => {
             // 0x00469A03..0x00469A2A: no bullet Owner (+0xB0) -> nothing;
             // otherwise Owner->DisguiseAs(Target) through vt+0x46C.
-            if world.substrate.entities.contains(owner) {
+            if world.substrate.entities.is_object_alive(owner) {
                 disguise_as(
                     &mut world.substrate.entities,
                     &world.interner,
@@ -3587,7 +3595,7 @@ fn emit_detonation_anim(
             };
             let victim_house = match detonation.target {
                 ProjectileTarget::Entity(id) => {
-                    substrate.entities.get(id).map(|target| target.owner())
+                    substrate.entities.get_if_object_alive(id).map(|target| target.owner())
                 }
                 ProjectileTarget::Terrain(_)
                 | ProjectileTarget::Cell { .. }

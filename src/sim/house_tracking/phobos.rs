@@ -192,31 +192,26 @@ pub(crate) fn phobos_tracking_before_limbo(
     }
 }
 
-/// TechnoClass_UnInit_Wrapper at Foot call 0x004DE60B / Building vt 0x007E3FB4.
-/// Like Phobos, decrement a limboed object even if it was never placed;
-/// signed counter history must not be rebuilt from the surviving objects.
-pub(crate) fn phobos_tracking_begin_uninit(
-    entities: &EntityStore,
-    phobos_limbo_control: &mut crate::sim::world::gated::PhobosLimboControl,
-    houses: &mut Houses,
-    id: u64,
-) {
-    if phobos_limbo_control.enabled
-        && let Some((entity, status)) = entities.get_with_status(id)
-        && status.in_limbo()
-        && let Some(house) = houses.get_mut(&entity.owner())
-    {
-        house
-            .tracking_mut(WRITE)
-            .change_phobos_limbo_count(entity, -1);
+impl PhobosLimboControl {
+    /// TechnoClass_UnInit_Wrapper at Foot call 0x004DE60B / Building vt 0x007E3FB4.
+    /// Like Phobos, decrement a limboed object even if it was never placed;
+    /// signed counter history must not be rebuilt from the surviving objects.
+    pub(crate) fn begin_uninit(&mut self, entities: &EntityStore, houses: &mut Houses, id: u64) {
+        if self.enabled
+            && let Some((entity, status)) = entities.get_with_status(id)
+            && status.in_limbo()
+            && let Some(house) = houses.get_mut(&entity.owner())
+        {
+            house
+                .tracking_mut(WRITE)
+                .change_phobos_limbo_count(entity, -1);
+        }
+        self.deletion_depth += 1;
     }
-    phobos_limbo_control.deletion_depth += 1;
-}
 
-pub(crate) fn phobos_tracking_end_uninit(
-    phobos_limbo_control: &mut crate::sim::world::gated::PhobosLimboControl,
-) {
-    phobos_limbo_control.deletion_depth -= 1;
+    pub(crate) fn end_uninit(&mut self) {
+        self.deletion_depth -= 1;
+    }
 }
 
 /// TechnoClass_Captured_UpdateTracking @ 0x007015C9 transfers limbo counts

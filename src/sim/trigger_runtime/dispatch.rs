@@ -628,7 +628,7 @@ impl Simulation {
         let mut effects = Vec::new();
         if let Some(tag) = direct_tag {
             for kind in [1, 59] {
-                let Some(entity) = self.substrate.entities.get(actor) else {
+                let Some(entity) = self.substrate.entities.get_if_object_alive(actor) else {
                     break;
                 };
                 let cell = crate::sim::movement::coord_cell(
@@ -655,15 +655,19 @@ impl Simulation {
         //remaining nonpending linked Triggers may still register54.
         let rules = context.rules();
         if let Some(tag) = direct_tag
-            && self.substrate.entities.get(actor).is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Infantry
-                    && self
-                        .object_type(entity.type_ref(), rules)
-                        .is_some_and(|ty| ty.agent)
-            })
+            && self
+                .substrate
+                .entities
+                .get_if_object_alive(actor)
+                .is_some_and(|entity| {
+                    entity.category() == crate::map::entities::EntityCategory::Infantry
+                        && self
+                            .object_type(entity.type_ref(), rules)
+                            .is_some_and(|ty| ty.agent)
+                })
         {
             for kind in [53, 54] {
-                let Some(entity) = self.substrate.entities.get(actor) else {
+                let Some(entity) = self.substrate.entities.get_if_object_alive(actor) else {
                     break;
                 };
                 let cell = crate::sim::movement::coord_cell(
@@ -731,7 +735,7 @@ impl Simulation {
                 {
                     continue;
                 }
-                let Some(entity) = self.substrate.entities.get(actor) else {
+                let Some(entity) = self.substrate.entities.get_if_object_alive(actor) else {
                     break;
                 };
                 let cell = crate::sim::movement::coord_cell(
