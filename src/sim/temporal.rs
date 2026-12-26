@@ -295,23 +295,45 @@ impl Simulation {
                             requested,
                             Some((rules, &self.interner)),
                         );
-                        if let Some(firer_mission) = self.substrate.entities.mission(firer)
-                            && let Some((firer_entity, attack_target, passive_scan)) = self
+                        let assigned = if let Some(firer_mission) =
+                            self.substrate.entities.mission(firer)
+                        {
+                            if let Some((firer_entity, attack_target, passive_scan)) = self
                                 .substrate
                                 .entities
                                 .get_mut_with_target_and_passive_scan(firer)
-                            && crate::sim::mission::concrete_effects::represented_assign_target_admitted(
-                                firer_entity,
-                                firer_mission,
-                                attack_target,
-                                passive_scan,
-                                requested,
-                                stored,
-                                rules.ares_form(),
-                                rules.keeps_interrupted_burst(),
-                            )
-                        {
-                            assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);
+                            {
+                                crate::sim::mission::concrete_effects::represented_assign_target_admitted(
+                                    firer_entity,
+                                    firer_mission,
+                                    attack_target,
+                                    passive_scan,
+                                    requested,
+                                    stored,
+                                    rules.ares_form(),
+                                    rules.keeps_interrupted_burst(),
+                                )
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        if assigned {
+                            self.apply_rate_down_target_reset(firer, rules, effects);
+                            assign_target_fire_teardown(
+                                &self.substrate.occupancy,
+                                &mut self.substrate.entities,
+                                &self.interner,
+                                &self.terrain_objects,
+                                &self.house_alliances,
+                                self.map.resolved_terrain.as_ref(),
+                                self.map.overlay_grid.as_ref(),
+                                self.session.binary_frame(),
+                                firer,
+                                rules,
+                                registry,
+                            );
                         }
                         // Wasm module `TargetChanged` (`ext_modules::control`).
                         if let Some(event) = ModuleEvent::target_changed(

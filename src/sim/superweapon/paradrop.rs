@@ -760,7 +760,7 @@ pub(crate) fn send_planes(
         .entities
         .get_mut_with_target_and_passive_scan(plane)
         .expect("constructed plane");
-    crate::sim::mission::concrete_effects::represented_assign_target(
+    let assigned = crate::sim::mission::concrete_effects::represented_assign_target(
         entity,
         plane_mission,
         attack_target,
@@ -769,6 +769,9 @@ pub(crate) fn send_planes(
         rules.ares_form(),
         rules.keeps_interrupted_burst(),
     );
+    if assigned {
+        sim.apply_rate_down_target_reset(plane, rules, frame_effects);
+    }
     let spawn = phobos_reinforcement_spawn(
         rules,
         plane_type,

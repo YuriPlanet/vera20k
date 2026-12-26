@@ -878,7 +878,10 @@ pub(super) fn retaliation_reaches(
     source_id: u64,
 ) -> bool {
     let entities = entity_store;
-    let (Some(victim), Some(source)) = (entities.get_if_object_alive(victim_id), entities.get_if_object_alive(source_id)) else {
+    let (Some(victim), Some(source)) = (
+        entities.get_if_object_alive(victim_id),
+        entities.get_if_object_alive(source_id),
+    ) else {
         return false;
     };
     let (Some(victim_type), Some(source_type)) = (
@@ -2078,7 +2081,10 @@ pub(super) fn emit_admitted_fire(
     // Infantry51DF70 clears68D for every direct FireAt caller, including
     // Guard521432 and a launch subsequently refused by Techno6FDD50.
     if shot.snap.category == EntityCategory::Infantry
-        && let Some(actor) = world.substrate.entities.get_mut_if_object_alive(shot.snap.stable_id)
+        && let Some(actor) = world
+            .substrate
+            .entities
+            .get_mut_if_object_alive(shot.snap.stable_id)
     {
         actor.mission_leaf.set_foot_firing_sequence(0);
     }
@@ -2683,7 +2689,11 @@ fn fireat_tail(
             let mark_skip_reset = snap.category == EntityCategory::Infantry
                 && !weapon.fire_once_reset_sequence(rules.phobos())
                 && world.team_script_vm.team_of(snap.stable_id).is_some();
-            if mark_skip_reset && let Some(firer) = world.substrate.entities.get_mut_if_object_alive(snap.stable_id)
+            if mark_skip_reset
+                && let Some(firer) = world
+                    .substrate
+                    .entities
+                    .get_mut_if_object_alive(snap.stable_id)
             {
                 firer
                     .mission_leaf
@@ -2987,7 +2997,9 @@ fn commit_shot(
             &world.trigger_runtime,
             drainer_id,
         );
-        shot_phases::clear_drainer_target(&mut world.substrate, rules, drainer_id);
+        if shot_phases::clear_drainer_target(&mut world.substrate, rules, drainer_id) {
+            world.apply_rate_down_target_reset(drainer_id, rules, run.effects());
+        }
         // Wasm module `TargetChanged` (`ext_modules::control`).
         if let Some(event) = ModuleEvent::target_changed(
             &world.trigger_runtime,

@@ -1409,16 +1409,24 @@ fn commit_entity(
             }
             receiver_entry_stages::ParasiteOutcome::Sonic { eater } => {
                 world.parasite_release(eater, ParasiteRelease::Exit, rules, run.effects());
-                if target.attacker_id != RAD_NO_ATTACKER
-                    && let Some(event) = drop_target(
+                if target.attacker_id != RAD_NO_ATTACKER {
+                    let (event, assigned) = drop_target(
                         &mut world.substrate.entities,
                         &world.trigger_runtime,
                         target.attacker_id,
                         false,
                         rules,
-                    )
-                {
-                    world.raise_module_event(rules, run.effects(), event);
+                    );
+                    if assigned {
+                        world.apply_rate_down_target_reset(
+                            target.attacker_id,
+                            rules,
+                            run.effects(),
+                        );
+                    }
+                    if let Some(event) = event {
+                        world.raise_module_event(rules, run.effects(), event);
+                    }
                 }
             }
         }
@@ -2310,14 +2318,18 @@ fn run_special_detonation_arm(
             // The impact point is not consulted.
             if world.substrate.entities.is_object_alive(owner) {
                 let victim = object.filter(|&id| {
-                    world.substrate.entities.get_if_object_alive(id).is_some_and(|target| {
-                        matches!(
-                            target.category(),
-                            EntityCategory::Unit
-                                | EntityCategory::Infantry
-                                | EntityCategory::Aircraft
-                        )
-                    })
+                    world
+                        .substrate
+                        .entities
+                        .get_if_object_alive(id)
+                        .is_some_and(|target| {
+                            matches!(
+                                target.category(),
+                                EntityCategory::Unit
+                                    | EntityCategory::Infantry
+                                    | EntityCategory::Aircraft
+                            )
+                        })
                 });
                 world.parasite_attach(owner, victim, rules, effects);
             }
@@ -3594,9 +3606,10 @@ fn emit_detonation_anim(
                 (None, None)
             };
             let victim_house = match detonation.target {
-                ProjectileTarget::Entity(id) => {
-                    substrate.entities.get_if_object_alive(id).map(|target| target.owner())
-                }
+                ProjectileTarget::Entity(id) => substrate
+                    .entities
+                    .get_if_object_alive(id)
+                    .map(|target| target.owner()),
                 ProjectileTarget::Terrain(_)
                 | ProjectileTarget::Cell { .. }
                 | ProjectileTarget::DummyCell

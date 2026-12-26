@@ -968,7 +968,7 @@ pub(crate) fn represented_assign_target(
     requested: Option<TargetKind>,
     ares: bool,
     npatch: bool,
-) {
+) -> bool {
     debug_assert!(
         !matches!(requested, Some(TargetKind::Entity(_))),
         "an object target needs assign_target_stored"
@@ -982,7 +982,7 @@ pub(crate) fn represented_assign_target(
         requested,
         ares,
         npatch,
-    );
+    )
 }
 
 /// The represented `Assign_Target` write set, entity-local; `stored` is

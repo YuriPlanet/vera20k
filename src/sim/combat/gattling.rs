@@ -329,6 +329,7 @@ pub(crate) fn gattling_increase(
         &obj.gattling_stages,
         elite,
         ticks,
+        rules.phobos(),
         ares_cycle,
         |index| weapon(index).map(|weapon| weapon.map_or(0, |weapon| weapon.report_count())),
         || {

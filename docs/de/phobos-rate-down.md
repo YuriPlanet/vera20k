@@ -75,8 +75,11 @@ in den Mehrspieler-Regelskürzel ein.
   `src/sim/combat/gattling.rs` und
   `src/sim/world/techno_ai/building_missions.rs` verwenden die Phobos-Pfade nur
   bei aktivem `RuleSet::phobos()`. Ziel-Resets laufen im dargestellten
-  Zielsetzer und in beiden direkten Zielschreibungen des Angriffslaufs.
-  `rules/ruleset/config_hash.rs` nimmt Nicht-Standardwerte in den
+  Zielsetzer (einschließlich seiner Bare-Storage-Aufrufer: Fallschirm-, Temporal-,
+  Parasiten-, Abtrenn-, Drainer- und Superwaffen-Zielschreibungen) und in beiden
+  direkten Zielschreibungen des Angriffslaufs (`0x4DF3D3`, `0x4DF46A`,
+  `0x4DF4A5`).
+  `rules/ruleset/config_hash.rs` nimmt Nicht-Standardwerte in das
   Mehrspieler-Kürzel auf; die Snapshot-Historie ergänzt alte Spielstände mit
   Akkumulator 0, Flag false und Ziel-ID `0xFFFFFFFF`.
 

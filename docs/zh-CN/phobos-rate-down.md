@@ -64,7 +64,8 @@ Auto 就会选中 Phobos；`[General] Phobos=no` 会保持原版降档路径并�
   `src/sim/combat/gattling.rs` 与
   `src/sim/world/techno_ai/building_missions.rs` 仅在
   `RuleSet::phobos()` 为真时走 Phobos 更新路径。目标重置接入带表现的目标
-  设置入口和两处攻击移动直接目标写入。
+  设置入口（包括伞降、时间、寄生、脱离、吸取器与超武等直接写入目标的调用方）
+  和攻击移动的直接目标写入（`0x4DF3D3`、`0x4DF46A`、`0x4DF4A5`）。
   `rules/ruleset/config_hash.rs` 把非默认值计入多人规则摘要；存档迁移把旧存档
   的累积值与标记补零、最近目标编号补 `0xFFFFFFFF`。
 

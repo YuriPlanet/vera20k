@@ -254,15 +254,19 @@ impl GattlingState {
         table: &GattlingStages,
         elite: bool,
         ticks: i32,
+        phobos_active: bool,
         ares_cycle: Option<bool>,
         report_count: impl Fn(i32) -> Option<i32>,
         mut stop: impl FnMut(),
         next_random: impl FnOnce() -> u32,
     ) -> Increase {
         // Phobos `TechnoClass_GattlingRateUp_GattlingRateDownReset`
-        // (`0x70DE70`): every spin-up restarts the rate-down delay state.
-        self.rate_down_accumulated = 0;
-        self.rate_down_should_update = false;
+        // (`0x70DE70`): every spin-up restarts the rate-down delay state while
+        // the extension is active.
+        if phobos_active {
+            self.rate_down_accumulated = 0;
+            self.rate_down_should_update = false;
+        }
         let stages = table.weapon_stages();
         let before = self.value;
         let below_cap = before < table.threshold(stages, elite);

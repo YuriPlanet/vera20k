@@ -560,7 +560,7 @@ impl Simulation {
                     target,
                     Some((rules, &self.interner)),
                 );
-                if let Some(survivor_mission) = self.substrate.entities.mission(id)
+                let assigned = if let Some(survivor_mission) = self.substrate.entities.mission(id)
                     && let Some((survivor, attack_target, passive_scan)) = self
                         .substrate
                         .entities
@@ -575,7 +575,12 @@ impl Simulation {
                         stored,
                         rules.ares_form(),
                         rules.keeps_interrupted_burst(),
-                    );
+                    )
+                } else {
+                    false
+                };
+                if assigned {
+                    self.apply_rate_down_target_reset(id, rules, effects);
                 }
             }
             true

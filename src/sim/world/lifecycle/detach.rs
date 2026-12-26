@@ -612,7 +612,7 @@ impl Simulation {
                     )
                 },
             );
-            if let Some((entity, attack_target, passive_scan)) = self
+            let assigned = if let Some((entity, attack_target, passive_scan)) = self
                 .substrate
                 .entities
                 .get_mut_with_target_and_passive_scan(stable_id)
@@ -625,7 +625,13 @@ impl Simulation {
                     None,
                     context.rules.ares_form(),
                     context.rules.keeps_interrupted_burst(),
-                );
+                )
+            } else {
+                false
+            };
+            if assigned {
+                let rules = context.rules;
+                self.apply_rate_down_target_reset(stable_id, rules, context.effects());
             }
             if target_changed {
                 self.substrate.clear_spawn_manager_target(stable_id);

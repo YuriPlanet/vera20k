@@ -269,6 +269,7 @@ fn phobos_rate_down_increase_clears_the_delay_accumulator() {
         &object.gattling_stages,
         false,
         1,
+        true,
         None,
         |_| None,
         || {},
@@ -278,4 +279,22 @@ fn phobos_rate_down_increase_clears_the_delay_accumulator() {
     assert_eq!(accumulated, 0);
     assert!(!should_update);
     assert_eq!(last_target, 42, "charge does not forget the last target id");
+
+    let mut stock = GattlingState::from_fields(0, 0, false);
+    stock.set_rate_down_state_for_test(7, true, 42);
+    stock.increase(
+        &object.gattling_stages,
+        false,
+        1,
+        false,
+        None,
+        |_| None,
+        || {},
+        || 0,
+    );
+    assert_eq!(
+        stock.rate_down_state_for_test(),
+        (7, true, 42),
+        "with Phobos off the charge hook leaves its hidden state untouched"
+    );
 }

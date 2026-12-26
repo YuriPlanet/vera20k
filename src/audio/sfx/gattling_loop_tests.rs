@@ -330,6 +330,7 @@ fn apply_native_stage_report(
         &table,
         elite,
         call["args"][0].as_i64().unwrap() as i32,
+        false,
         None,
         |index| {
             assert_eq!(index, 2, "original stage1 ground weapon slot");
