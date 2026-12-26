@@ -1941,6 +1941,14 @@ pub(in crate::sim::world) fn retained_target(
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return Some(watch);
     };
+    // VERA commands a repair IFV with an Attack mission. Keep its ally
+    // only while the selected turret is a repair weapon.
+    if allied && !rules.ares() && obj.gunner
+        && houses.get(&house).is_some_and(|h| h.plays_commander())
+        && combat_weapon::weapon_damage_value(entity, obj, entities, rules, interner) < 0
+    {
+        return Some(watch);
+    }
     // Ares 3.0 TechnoClass_Update_LoseTarget (1004E4C0, hook 0x6FA361): a
     // healer (`0x006F3970(-1) < 0`) keeps an allied target and takes a
     // non-allied one, a cell included, to the drop below (0x006FA39D);
