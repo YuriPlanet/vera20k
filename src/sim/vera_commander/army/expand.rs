@@ -607,6 +607,10 @@ pub(crate) fn expansion_ore_site(
         })
         .map(|object| object.cell)
         .collect();
+    // Do not pay for an MCV for the field a legal refinery already
+    // reaches from a captured tech building. Check the actual site, not just
+    // ownership of a nearby building.
+    let open = std::cell::OnceCell::new();
     // An empty survey means there is no remote field left. The
     // harvester and bridge planners use the same remaining bales.
     let mut best: Option<(i32, u16, u16)> = None;
@@ -640,6 +644,18 @@ pub(crate) fn expansion_ore_site(
             }
         }
         if best.is_some_and(|(d, _, _)| home_d >= d) {
+            continue;
+        }
+        let direct = open.get_or_init(|| {
+            let house = sim.houses().get(&view.owner)?;
+            let ty = crate::sim::ai_buildable::first_buildable_from_array(
+                rules, &rules.build_refinery_types,
+                sim.interner().resolve(house.house_type_id()), house.side_index(),
+                sim.session().game_options().super_weapons,
+            )?;
+            crate::sim::commander_bridge::refinery_field_site(sim, rules, view.owner, ty, 4000)
+        });
+        if direct.is_some_and(|(center, _)| distance_sq(center, ore_cell) <= 10 * 10) {
             continue;
         }
         if let Some(site) =
