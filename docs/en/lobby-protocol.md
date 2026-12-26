@@ -188,7 +188,7 @@ that carry it. Other modes omit the field.
 Multiplayer Campaign rooms add `campaign`, the authored room record
 ([Multiplayer Campaign rooms](Networking.md#multiplayer-campaign-rooms)), only on a lobby
 that offers `campaign_rooms`; that lobby keeps it through room revisions, the start and
-`watch_started`. Without the feature a game refuses campaign rooms online, and a 400
+`watch_started`. Without the feature a game refuses campaign rooms online, and a generic 400
 `invalid_options` for a campaign room's options turns them off until the next sign-in.
 The campaign record binds the playing names to their roles, stage, difficulty and
 file digests. Several players may hold one role. Each player needs the campaign
@@ -228,25 +228,37 @@ file was retired; current games never send it and refuse a room that has it. The
 the object while all are; every player's match plays them in place of the player's own. A
 lobby from before the Superweapon Limit refuses options that carry `superweapon_limit`; the host's
 game then turns it off, says so and sends its options again, keeping the other rules. A
-lobby from before the Building Production Queue refuses options that carry
-`building_production_queue`; since such a lobby may list matches, the host's game turns
-the queue off on any refusal of options that carry it, says so and sends its options
-again. On refusal the host retries without `automation_allowed` first, then without `unit_rebalance`, then without `fix_original_bugs`, then without
-`retail_pathfinding`, then without No Harvester Auto-Attack, and finally without the queue.
+lobby that explicitly rejects the game mode or a Quick Match rule gives the host
+a reason to show and leaves the settings intact.
+
+For a generic 400 `invalid_options` response, the host checks that the publication
+is current before retrying. Lobbies advertising `auto_ready_option` already support
+the following six switches, so the host keeps them. On older lobbies the host
+retries without `automation_allowed` first, then without `unit_rebalance`,
+`fix_original_bugs`, `retail_pathfinding`, No Harvester Auto-Attack and finally
+the Building Production Queue. Each retry tells the host which switch changed.
 Omitting `retail_pathfinding` selects VERA20K. Games with `retail_pathfinding`,
 `unit_rebalance`, or `automation_allowed` are unranked and ineligible
 for survival scores; turning them back off before starting restores
 normal eligibility. `fix_original_bugs` and `wasm_budget` keep normal eligibility.
 `launch.options.no_harvester_auto_attack`, VERA's
 [No Harvester Auto-Attack](no-harvester-auto-attack.md), is `true` or left out while it
-is off, and every player's match plays it. A lobby from before it refuses options that
-carry it; such a lobby may list matches too, so the host's game turns it off on any
-refusal of options that carry it, says so and sends its options again. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
+is off, and every player's match plays it. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
 `extra_upgrade_crates`, with 400 `invalid_options`: Quick Match plays the original game.
-`launch.options.seat_credits`, the players' own starting credits a room's host sets with `/hc`, is a list of
-`{row, player?, credits}`: rows distinct and below 120 (`raw_slot_index`), `player` the seated person's
-name of 1 to 64 bytes (left out for an AI), credits `0..=1000000`; the list is left out while empty. A lobby from before it refuses options that carry it; the host's game then drops it first, says
-so and sends its options again.
+
+In custom rooms, the host can use `/hc` to override starting credits for individual
+seats. Quick Match and campaigns exclude these overrides. Games that use them are
+unranked and ineligible for Survival scores.
+
+`launch.options.seat_credits` is a list of `{row, player?, credits}` entries. Each
+`row` is a distinct `raw_slot_index` below 120. For a human seat, `player` is the
+seated player's name (1 to 64 bytes). AI seats omit `player`. The range for
+`credits` is `0..=1000000`. The host omits the list when it is empty.
+
+Older lobbies can support Auto-ready without supporting per-seat credits. If such
+a lobby returns a generic `invalid_options` refusal, the host's game drops
+`seat_credits` first, tells the host and resends the remaining settings.
+
 `launch.options.upgrade_crate_limit` (integer `2..=1024`, left out at `0`) and
 `launch.options.extra_upgrade_crates` (`true`, left out while off) carry VERA's crate switches
 in custom rooms. A
@@ -449,9 +461,12 @@ with both `watch: true` and `ordered_alone: true`, the certificate carries VO2C 
 bit 1. The relay orders that one source so others can watch ([Watching](#watching)).
 The optional `ordered_alone` flag defaults to false. Enable it after upgrading the
 relay. Host and watcher renewals keep the decision made at match start.
-Only then does game loading start. Each barrier has a 30-second timeout. Within it,
-clients resend `relay_ready` and `latency_ready` under the same request ID after a
-429, a 5xx or no answer, and a UDP I/O error alone does not end admission.
+Only then does game loading start. The lobby allows 60 seconds from `game_started`
+for every player to report `relay_ready`, including time spent launching the game.
+Once all players have connected, `start_confirmed` starts a separate 30-second
+window for peer timing. Within each window, clients resend `relay_ready` or
+`latency_ready` under the same request ID after a 429, a 5xx or no answer.
+A UDP I/O error alone does not end admission.
 Initial tickets last 120 seconds; timing confirmation supplies a fresh 300-second
 ticket which the client must authenticate before loading. During play, clients
 renew once half of that lifetime has passed, so a lobby outage of up to 150 seconds

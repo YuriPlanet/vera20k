@@ -483,6 +483,77 @@ mod tests {
     }
 
     #[test]
+    fn continuation_locals_round_trip_before_the_map_assigns_its_own_flags() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::campaign_carry_over::CampaignCarryOver;
+        use crate::sim::scenario_session::ScenarioGameMode;
+        use crate::skirmish_launch::{SkirmishLaunchMode, battle_session};
+
+        use crate::sim::trigger_runtime::RetainedLocalVariables;
+
+        let load = |variables: &str, prior: Option<RetainedLocalVariables>| {
+            let mut map = crate::map::rmg::emit::empty_map_file(&Default::default(), 16, 16);
+            map.local_variables = crate::map::variable_names::parse_local_variables(
+                &IniFile::from_str(&format!("[VariableNames]\n{variables}")),
+            );
+            let mut sim = Simulation::with_seed(5);
+            if let Some(prior) = prior {
+                sim.inherit_local_variables_for_fresh_load(prior);
+            }
+            sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
+            sim
+        };
+
+        let previous = load("7=Previous,1\n8=Previous,1\n99=Last,1\n", None);
+        let locals = previous.retain_local_variables_for_fresh_load();
+        drop(previous);
+        let mut session = battle_session("coop.map", &[]);
+        session.mode = SkirmishLaunchMode::stock(3).unwrap();
+        let class = Some(session.mode.class);
+        let capture = |mode: ScenarioGameMode, record, flags| {
+            let mut admitted = Simulation::with_seed(5).session().clone();
+            admitted.install_admission(mode, class, mode.stock_rule_policy(class));
+            MatchStartBlueprint::capture(
+                ReplayLaunchInput::Slots(&session),
+                &admitted,
+                ReplayStartOptions {
+                    campaign_carry_over: record,
+                    continuation_locals: flags,
+                    ..Default::default()
+                },
+            )
+        };
+        let record = Some(CampaignCarryOver::CLEARED);
+        let lan = ScenarioGameMode::Lan;
+        let start = capture(lan, record, Some(locals.clone())).unwrap();
+        let wire = serde_json::to_vec(&start).unwrap();
+        let recorded: MatchStartBlueprint = serde_json::from_slice(&wire).unwrap();
+        let launch = recorded.launch_descriptor("coop.map", &[]).unwrap();
+        let next = "7=Unassigned\n8=Cleared,0\n9=Set,1\n";
+        let playback = load(next, launch.continuation_locals());
+        assert!(playback.trigger_runtime().local_variable_is_set(7));
+        assert!(!playback.trigger_runtime().local_variable_is_set(8));
+        assert!(playback.trigger_runtime().local_variable_is_set(9));
+        assert!(playback.trigger_runtime().local_variable_is_set(99));
+        assert_eq!(
+            playback.state_hash(),
+            load(next, Some(locals.clone())).state_hash()
+        );
+
+        let mut old = serde_json::to_value(&start).unwrap();
+        old.as_object_mut().unwrap().remove("continuation_locals");
+        let old_start: MatchStartBlueprint = serde_json::from_value(old.clone()).unwrap();
+        let launch = old_start.launch_descriptor("coop.map", &[]).unwrap();
+        assert!(launch.continuation_locals().is_none());
+        for invalid in [vec![100], vec![7, 7], vec![8, 7]] {
+            old["continuation_locals"] = serde_json::json!(invalid);
+            assert!(serde_json::from_value::<MatchStartBlueprint>(old.clone()).is_err());
+        }
+        assert!(capture(lan, None, Some(locals.clone())).is_err());
+        assert!(capture(ScenarioGameMode::Wol, None, Some(locals)).is_err());
+    }
+
+    #[test]
     fn replay_restores_the_seats_own_starting_credits() {
         use crate::sim::scenario_session::ScenarioGameMode;
         use crate::skirmish_launch::{AiDifficulty, LaunchCountry, SeatCredits, battle_session};

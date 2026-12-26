@@ -57,6 +57,10 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 /// (`+0x418`) and not under EMP (`+0x504`, which nothing writes yet). Then it
 /// sends OVER_OUT to its radio contact 0 (vt+0x274(3), `0x004C77E4`).
 ///
+/// The Deploy command itself leaves team membership and the slave manager
+/// intact. When a `DeploysInto` unit converts, it leaves its team and passes
+/// its slave manager to the building.
+///
 /// RESIDUAL: native refuses only an aircraft (`0x004C777E`) and the
 /// Construction/Selling missions below; VERA admits Buildings, Infantry and
 /// the Unit kinds whose Unload arms it ports: an MCV, a simple deployer, a

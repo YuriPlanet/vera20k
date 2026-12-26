@@ -255,18 +255,13 @@ pub(crate) fn tactical_mouse(
             if btn_state.is_pressed() {
                 // PlanMgr's right press 0x0063AAC0 runs first (0x006932D0).
                 crate::app::input::planning_mode::right_press(
-                    platform,
-                    renderer,
-                    frontend.chrome.screen(),
                     &mut match_state.input,
                     &match_state.sim_runtime,
-                    match_state.match_presentation.sidebar_layout_spec(),
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
                         match_state.sim_runtime.rules(),
                     ),
-                    settings,
                 );
                 // Otherwise the native right press has no game effect: it
                 // records the pan anchor and takes the capture, and only does
@@ -689,6 +684,8 @@ fn tactical_left_up(
         )
     };
     if planning_connected {
+        // A press on the ground can end on a node and be consumed before end_drag.
+        match_state.input.selection_state_mut().cancel_drag();
         return;
     }
     // Past PlanMgr's release (0x00693225), DetermineAction answers 0x3C in

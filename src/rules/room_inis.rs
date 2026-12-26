@@ -22,6 +22,20 @@ pub const MAX_ROOM_INI_BYTES: usize = 8 * 1024 * 1024;
 const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_INCLUDES: usize = 1024;
 
+/// The room's advertised gameplay INI roots (for example `rules.ini` in RA2
+/// mode vs `rulesmd.ini` in Yuri's Revenge) do not match this installation's
+/// active gameplay INI roots.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GameplayIniRootsMismatch;
+
+impl std::fmt::Display for GameplayIniRootsMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("room rules require different gameplay INI roots")
+    }
+}
+
+impl std::error::Error for GameplayIniRootsMismatch {}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoomIniManifest {
@@ -416,9 +430,12 @@ impl BoundRoomInis {
         manifest.verify(bytes)?;
         let wire: Sources = serde_json::from_slice(bytes)?;
         ensure!(
-            wire.version == 1 && wire.names == expected && wire.includes.len() <= MAX_INCLUDES,
-            "room rules require different gameplay INI roots"
+            wire.version == 1 && wire.includes.len() <= MAX_INCLUDES,
+            "invalid room rules pack"
         );
+        if wire.names != expected {
+            return Err(GameplayIniRootsMismatch.into());
+        }
         let stock = ShippedInis::new(assets);
         let mut remaining = MAX_INPUT_BYTES;
         let mut includes = BTreeMap::<String, Vec<u8>>::new();

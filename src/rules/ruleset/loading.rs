@@ -294,6 +294,9 @@ impl RuleSet {
                 object.turret_count = slots.turret_count();
                 object.select_at_front = select_at_front;
                 object.weapon_count = slots.weapon_count();
+                object.multi_weapon = slots.multi_weapon();
+                object.multi_weapon_select_count = slots.multi_weapon_select_count();
+                object.multi_weapon_is_secondary = slots.multi_weapon_is_secondary().to_vec();
                 object.weapon_list = slots.base();
                 object.elite_weapon_list = slots.elite();
                 object.bind_weapon_offsets(slots.offsets());

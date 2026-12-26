@@ -119,10 +119,6 @@ Resurrection's nine pairs) have no such pair.
   option. The DLL plumbing
   (checksums, save stream, copy protection, log, swizzling, start and command
   line) is in [ares-skipped-hooks.md](ares-skipped-hooks.md).
-- Overlay radar colours (OverlayTypeClass_GetRadarColor, `1006ACC0`, hook `0x5FED00`):
-  Ares returns the OverlayType's `RadarColor` field where VERA reads the SHP frame
-  header colour for the map preview. The rest of `Misc/RMG.cpp` is in
-  [ares-rmg.md](ares-rmg.md).
 
 ## How to continue
 
