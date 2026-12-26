@@ -8,7 +8,7 @@ use crate::sim::world::Simulation;
 
 fn rules() -> RuleSet {
     RuleSet::from_ini(&clear_ground_ini(
-        "[AI]\nBuildPower=NAPOWR\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\nBuildTech=NATECH\n\
+        "[General]\nNodAdvancedPower=NANRCT\n[AI]\nBuildPower=NAPOWR\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\nBuildTech=NATECH\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [BuildingTypes]\n0=NACNST\n1=NAREFN\n2=NAWEAP\n3=NAPOWR\n4=NATECH\n5=NANRCT\n\
@@ -17,7 +17,7 @@ fn rules() -> RuleSet {
          [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nPower=-25\n\
          [NAPOWR]\nStrength=750\nCost=600\nOwner=Americans,Russians\nPrerequisite=NACNST\nAIBuildThis=yes\nTechLevel=1\nPower=200\n\
          [NATECH]\nStrength=500\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nAIBuildThis=yes\nTechLevel=1\nPower=-100\n\
-         [NANRCT]\nStrength=1000\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nAIBuildThis=yes\nTechLevel=1\nPower=2000\n",
+         [NANRCT]\nStrength=1000\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST,NATECH\nAIBuildThis=yes\nTechLevel=1\nPower=2000\n",
     ))
     .unwrap()
 }
@@ -38,6 +38,7 @@ fn base(
     let owner = sim.interner().get("Russians").unwrap();
     {
         let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_side_index_for_test(1);
         house.set_difficulty_for_test(HouseDifficulty::Hard);
         house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
         house.economy_mut().add_credits(20_000);
@@ -151,7 +152,7 @@ fn a_battle_lab_wants_two_plants_of_reserve() {
         1800,
         1600,
     );
-    assert_eq!(wanted(&sim, &rules, owner, true), plant(&rules));
+    assert_eq!(wanted(&sim, &rules, owner, true), Some(rules.object("NANRCT").unwrap().base_plan_type_index));
     // 400 spare covers two.
     let (sim, owner) = base(
         &rules,
@@ -161,7 +162,7 @@ fn a_battle_lab_wants_two_plants_of_reserve() {
         2000,
         1600,
     );
-    assert_ne!(wanted(&sim, &rules, owner, true), plant(&rules));
+    assert_ne!(wanted(&sim, &rules, owner, true), Some(rules.object("NANRCT").unwrap().base_plan_type_index));
 }
 
 #[test]

@@ -141,8 +141,8 @@ fn the_advanced_plant_follows_its_prerequisites_under_fix_original_bugs() {
 
 /// The base plan's step: a Hard Soviet computer short of power, with a yard
 /// and a battle lab standing and RADAR next in its plan, puts a Nuclear
-/// Reactor before it under the switch, Original AI and VERA AI alike, and a
-/// Tesla plant without it, or without the battle lab.
+/// Reactor before it with PowerMargin or the original bug fix. Both
+/// need a battle lab.
 #[test]
 fn a_soviet_computer_short_of_power_plans_a_nuclear_reactor_under_fix_original_bugs() {
     for profile in [AiProfile::Original, AiProfile::Adaptive] {
@@ -205,7 +205,7 @@ fn a_soviet_computer_short_of_power_plans_a_nuclear_reactor_under_fix_original_b
                 .iter()
                 .map(|node| node.type_or_control)
                 .collect();
-            let plant = index(if fix && lab { "NANRCT" } else { "NAPOWR" });
+            let plant = index(if (fix || profile == AiProfile::Adaptive) && lab { "NANRCT" } else { "NAPOWR" });
             let mut expected = vec![index("NACNST"), plant, index("RADAR")];
             if lab {
                 expected.insert(1, index("NATECH"));
