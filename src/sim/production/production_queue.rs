@@ -356,6 +356,45 @@ fn match_clone_original(sim:&Simulation,rules:&RuleSet,holder:FactoryHolder,
     Some((owner,entity.type_ref(),category))
 }
 
+/// Only the native HELLO slot selector owns pad assignment. With existing
+/// aircraft contacts, require a real free slot and unambiguous pad geometry.
+/// The stock aircraft exit first reveals at GetDockCoord's unlinked centre,
+/// then HELLO selects the pad and the native receiver moves it there.
+/// Refuse if another live aircraft occupies either of those XY positions.
+/// Do not reserve a slot or synthesize radio links in the clone layer.
+fn match_clone_dock_room(sim:&Simulation,rules:&RuleSet,building:&crate::sim::game_entity::GameEntity,
+    factory:&crate::rules::object_type::ObjectType,category:ProductionCategory)->bool {
+    let contacts=&building.seldom.radio_contacts;
+    if contacts.is_empty() {return true;}
+    if category!=ProductionCategory::Aircraft || factory.number_of_docks<=1 {return false;}
+    let Some(slot)=contacts.first_free() else{return false;};
+    let count=factory.number_of_docks as usize;
+    if slot>=count || contacts.capacity()!=count || factory.pads.len()<count {return false;}
+    let Some(pad)=factory.pads.get(slot) else{return false;};
+    let (dx,dy,_)=pad.lepton_offset;
+    if (dx,dy)==(0,0) {return false;}
+    for (index,other) in factory.pads.iter().take(count).enumerate() {
+        let (ox,oy,_)=other.lepton_offset;
+        if index!=slot && (ox,oy)==(dx,dy) {return false;}
+    }
+    if !contacts.iter_live().all(|id|sim.substrate.entities.get_with_status(id)
+        .is_some_and(|(e,status)|e.category()==crate::map::entities::EntityCategory::Aircraft
+            && e.owner()==building.owner() && status.is_object_alive() && !status.in_limbo()
+            && e.has_live_contact_with(building.stable_id()))) {return false;}
+    let center=crate::sim::movement::ground_pose::object_get_coords(building,
+        sim.substrate.entities.on_bridge(building.stable_id()),sim.map.resolved_terrain.as_ref());
+    let target=(center.x.wrapping_add(dx),center.y.wrapping_add(dy));
+    // XY, not merely cell identity: native aircraft pads have subcell offsets.
+    !sim.substrate.entities.values().any(|e| {
+        if e.category()!=crate::map::entities::EntityCategory::Aircraft {return false;}
+        sim.substrate.entities.get_with_status(e.stable_id()).is_some_and(|(_,status)| {
+            if status.in_limbo() || !status.is_object_alive() {return false;}
+            let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),sim.map.resolved_terrain.as_ref());
+            (p.x,p.y)==(center.x,center.y) || (p.x,p.y)==target
+        })
+    })
+}
+
 fn deliver_match_mobile_clones(
     sim:&mut Simulation,rules:&RuleSet,owner:InternedId,type_id:InternedId,category:ProductionCategory,
     producer:u64,original:u64,
@@ -396,9 +435,9 @@ fn deliver_match_mobile_clones(
                 && !hot.status().is_offline()
                 && hot.mission().effective().known()==Some(MissionType::Guard)
                 && hot.mission().queued().known()!=Some(MissionType::Unload)
-                && building.seldom.radio_contacts.is_empty()
                 && entity_object_type(&sim.interner,building,rules).is_some_and(|ty|
-                    match_clone_factory_admits(obj,ty))
+                    match_clone_factory_admits(obj,ty)
+                        && match_clone_dock_room(sim,rules,building,ty,category))
         }) && sim.production.factories().building_factory(source).is_none()
             && sim.production.factories().factory(FactoryHolder::PlayerBuilding(source,category)).is_none()
             && building_operational_state_with_power(&sim.substrate.entities,&sim.interner,

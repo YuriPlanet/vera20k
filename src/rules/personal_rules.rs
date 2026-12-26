@@ -97,13 +97,22 @@ impl MatchCheatProfile {
     /// qualify ordinary land vehicles only on the autonomous Factory_AI
     /// path; other AI product classes require their own runtime evidence.
     pub fn approve_with_computer_mobile_clones(seat:u8,owner:String,income:u8,power:u8,mask:u8)->Result<Self,String> {
+        if mask!=Self::CLONE_LAND {
+            return Err("legacy computer vehicle approval requires land only".into());
+        }
+        Self::approve_mobile_for_seat(seat,owner,income,0,power,mask,true)
+    }
+
+    /// Trusted launch approval for independently selected stock computer
+    /// mobile classes. The older land-only entry point remains land-only.
+    pub fn approve_with_computer_class_clones(seat:u8,owner:String,income:u8,power:u8,mask:u8)->Result<Self,String> {
         Self::approve_mobile_for_seat(seat,owner,income,0,power,mask,true)
     }
 
     fn approve_mobile_for_seat(seat:u8,owner:String,income:u8,opening_credits:i32,power:u8,
         mask:u8,computer_mobile_clones:bool)->Result<Self,String> {
-        if computer_mobile_clones && (mask!=Self::CLONE_LAND || opening_credits!=0) {
-            return Err("computer clone approval requires the qualified land class and no opening bonus".into());
+        if computer_mobile_clones && (mask==0 || opening_credits!=0) {
+            return Err("computer clone approval requires explicit mobile classes and no opening bonus".into());
         }
         if mask & !(Self::CLONE_LAND | Self::ADDITIONAL_CLONE_MASK) != 0 {
             return Err("invalid mobile clone mask".into());

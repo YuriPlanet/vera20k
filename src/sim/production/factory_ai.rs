@@ -210,14 +210,34 @@ pub fn start_one_stock_ai_vehicle_for_test(
     sim:&mut Simulation,rules:&RuleSet,building:u64,choice:i32,
     effects:&mut FrameEffects<'_>,
 )->Option<u64> {
-    let owner=sim.substrate.entities.get(building)?.owner();
+    start_one_stock_ai_mobile_for_test(sim,rules,building,ProductionCategory::Vehicle,choice,effects)
+}
+
+/// Test-only retained choice input. All costs, holder construction,
+/// stepping and completion remain the production Factory_AI's work.
+#[cfg(any(test, feature = "test-support"))]
+pub fn start_one_stock_ai_mobile_for_test(
+    sim:&mut Simulation,rules:&RuleSet,building:u64,category:ProductionCategory,choice:i32,
+    effects:&mut FrameEffects<'_>,
+)->Option<u64> {
+    assert!(!rules.ares_form() && !rules.npatch());
+    let factory=sim.substrate.entities.get(building)?;
+    let ty=entity_object_type(&sim.interner,factory,rules)?;
+    assert_eq!(factory_category_for_building(ty),Some(category));
+    let owner=factory.owner();
+    let kind=match category {
+        ProductionCategory::Vehicle | ProductionCategory::Ship=>UnitChoiceKind::Unit,
+        ProductionCategory::Infantry=>UnitChoiceKind::Infantry,
+        ProductionCategory::Aircraft=>UnitChoiceKind::Aircraft,
+        _=>return None,
+    };
     let house=sim.houses.get_mut(&owner)?;
     assert!(!house.is_human());
     house.set_current_iq_for_test(0);
     house.set_ai_activation_for_test(crate::sim::house_state::HouseAiActivationLatches{
         production:true,..Default::default()
     });
-    house.ai_unit_choices_mut().set(UnitChoiceKind::Unit,choice);
+    house.ai_unit_choices_mut().set(kind,choice);
     factory_ai(sim,rules,building,Some(rules.overlay_registry()),effects);
     sim.houses.get_mut(&owner)?.set_ai_activation_for_test(Default::default());
     sim.production.factories().building_factory(building)

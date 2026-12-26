@@ -5042,3 +5042,372 @@ fn match_cheat_b2b_computer_explicit_native_factory_ai_completion() {
     }
     assert_eq!(costs[0],costs[1],"same native AI paid cost with clone OFF and ON");
 }
+
+fn match_cheat_b2b2_fixture(
+    category:crate::sim::production::ProductionCategory, mask:u8,
+    independent:bool, count:usize, computer:bool, docks:u8, vat:bool,
+)->(crate::rules::process_owner::NativeRulesProcessOwner,
+    crate::rules::ruleset::RuleSet,Simulation,Vec<u64>) {
+    use crate::rules::personal_rules::{MatchCheatProfile,PersonalRules};
+    use crate::rules::process_owner::{NativeRulesProcessOwner,NativeScenarioRulesPrefix};
+    use crate::sim::production::ProductionCategory as C;
+    let mut descriptor=match_cheat_b1_launch_fixture(false);
+    if mask!=0 {
+        let profile=if computer {
+            MatchCheatProfile::approve_with_computer_class_clones(1,"Computer1".into(),1,1,mask)
+        } else {
+            MatchCheatProfile::approve_with_mobile_clones(0,"Player".into(),1,0,1,mask)
+        }.unwrap();
+        descriptor.approve_match_cheat(profile).unwrap();
+    }
+    let mut personal:PersonalRules=descriptor.personal_rules().cloned().unwrap_or_default();
+    personal.set_per_factory_queues(independent);
+    descriptor.set_personal_rules(personal.clone());
+    assert!(!computer || !independent);
+    let house_name=if computer {"Computer1"} else {"Player"};
+    let other_name=if computer {"Player"} else {"Computer1"};
+    let ini=clear_ground_ini(&format!(
+        "[General]\nBuildSpeed=0.1\nSeparateAircraft=yes\nPadAircraft=B2BPLANE\nRefundPercent=50%\nRepairStep=10\nRepairPercent=25%\n[IQ]\nProduction=100\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=B2BBAR\n1=B2BYARD\n2=B2BAIR\n3=B2BGRIND\n4=B2BDUMMY\n5=B2BVAT\n6=B2BLAND\n7=B2BDEPOT\n\
+         [InfantryTypes]\n0=B2BSOLDIER\n[VehicleTypes]\n0=B2BBOAT\n1=B2BTANK\n[AircraftTypes]\n0=B2BPLANE\n\
+         [B2BBAR]\nOwner=Americans,Russians\nStrength=1000\nTechLevel=1\nFactory=InfantryType\nGDIBarracks=yes\n\
+         [B2BYARD]\nOwner=Americans,Russians\nStrength=1000\nTechLevel=1\nFactory=UnitType\nWeaponsFactory=yes\nNaval=yes\n\
+         [B2BAIR]\nOwner=Americans,Russians\nStrength=1000\nTechLevel=1\nFactory=AircraftType\nHelipad=yes\nUnitReload=yes\nNumberOfDocks={docks}\n\
+         [B2BGRIND]\nOwner=Americans,Russians\nStrength=1000\nGrinding=yes\n\
+         [B2BDUMMY]\nOwner=Americans,Russians\nStrength=1000\n\
+         [B2BSOLDIER]\nOwner=Americans,Russians\nStrength=100\nSpeed=4\nCost=540\nSoylent=270\nTechLevel=1\n\
+         SpeedType=Foot\nLocomotor={{4A582744-9839-11D1-B709-00A024DDAFD1}}\nMovementZone=Infantry\n\
+         [B2BVAT]\nOwner=Americans,Russians\nStrength=1000\nCloning=yes\n\
+         [B2BLAND]\nOwner=Americans,Russians\nStrength=1000\nTechLevel=1\nFactory=UnitType\nWeaponsFactory=yes\n\
+         [B2BDEPOT]\nOwner=Americans,Russians\nStrength=1000\nUnitRepair=yes\nNumberOfDocks=1\n\
+         [B2BTANK]\nOwner=Americans,Russians\nStrength=300\nSpeed=4\nCost=540\nTechLevel=1\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\nMovementZone=Normal\n\
+         [B2BBOAT]\nOwner=Americans,Russians\nStrength=300\nSpeed=4\nCost=540\nTechLevel=1\nNaval=yes\n\
+         SpeedType=Float\nLocomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\nMovementZone=Water\n\
+         [B2BPLANE]\nOwner=Americans,Russians\nStrength=150\nSpeed=14\nCost=540\nTechLevel=1\nAmmo=1\n\
+         Landable=yes\nAirportBound=yes\nFighter=yes\nPrimary=B2BGUN\nDock=B2BAIR\n\
+         Locomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n\
+         [B2BGUN]\nDamage=10\nRange=6\nROF=60\nProjectile=B2BSHOT\nWarhead=B2BWH\n\
+         [B2BSHOT]\nROT=0\n[B2BWH]\nVerses=100%\n"
+    ));
+    let art=IniFile::from_str("[B2BBAR]\nFoundation=1x1\n[B2BYARD]\nFoundation=1x1\n\
+        [B2BAIR]\nFoundation=3x2\nDockingOffset0=0,-128,0\nDockingOffset1=0,128,0\n\
+        [B2BGRIND]\nFoundation=1x1\n[B2BDUMMY]\nFoundation=1x1\n[B2BVAT]\nFoundation=1x1\n[B2BLAND]\nFoundation=1x1\n[B2BDEPOT]\nFoundation=3x2\nDockingOffset0=0,0,0\n");
+    let mut owner=NativeRulesProcessOwner::from_cold_start_sources(
+        ini,None,art,std::sync::Arc::default(),Default::default()).unwrap();
+    owner.use_personal_rules(personal);
+    let (rules,_,_,_)=owner.load_scenario(NativeScenarioRulesPrefix::NonCampaign(None),
+        &IniFile::from_str("")).expect("trusted mobile Rules").into_parts();
+    assert_eq!(rules.general.per_factory_queues,independent);
+    descriptor.validate_countries(&rules).unwrap();
+    let mut sim=Simulation::with_seed(0xB2B1);
+    sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    crate::sim::arena_fixture::flat_ground(&mut sim,&rules);
+    let (w,h)={let terrain=sim.resolved_terrain().unwrap();(terrain.width(),terrain.height())};
+    *sim.overlay_grid_mut_for_test()=Some(crate::sim::overlay_grid::OverlayGrid::new(w,h));
+    if category==C::Ship {
+        use crate::map::resolved_terrain::zone_class;
+        use crate::rules::terrain_rules::LandType;
+        let terrain=sim.resolved_terrain_mut_for_test().as_mut().unwrap();
+        // Native water exit cells for the two stock yards.
+        for (cx,cy) in [(9u16,8u16),(21,20),(9,20)] {
+            let cell=terrain.cell_mut_for_test(cx,cy).unwrap();
+            cell.land_type=LandType::Water.as_index();
+            cell.base_land_type=cell.land_type;
+            cell.zone_type=zone_class::WATER;
+            cell.ground_walk_blocked=true;
+            cell.base_ground_walk_blocked=true;
+            cell.speed_costs.foot=None;cell.speed_costs.track=None;cell.speed_costs.wheel=None;
+            cell.speed_costs.float=Some(crate::util::native_x87::NativeF32Bits::ONE);
+            cell.base_speed_costs=cell.speed_costs;
+        }
+        assert!(sim.rebuild_dynamic_navigation(&rules));
+    }
+    crate::sim::scenario_bootstrap::initialize_skirmish_launch_houses(
+        &mut sim,&Default::default(),&rules,&descriptor);
+    let factory=match category {C::Infantry=>"B2BBAR",C::Ship=>"B2BYARD",C::Aircraft=>"B2BAIR",C::Vehicle=>"B2BLAND",_=>panic!("new mobile class")};
+    let mut ids=Vec::new();
+    let origins=if matches!(category,C::Infantry|C::Vehicle) {[(12,12),(20,20),(12,20)]}
+        else {[(8,8),(20,20),(8,20)]};
+    for (x,y) in origins.into_iter().take(count) {
+        let id=sim.spawn_object(factory,house_name,x,y,0,&rules).expect("compatible factory");
+        if category==C::Infantry {
+            assert!(sim.map_cell_in_bounds((x as i16+1,y as i16+2)));
+        }
+        ids.push(id);
+    }
+    sim.spawn_object("B2BDUMMY",other_name,25,5,0,&rules).unwrap();
+    if vat {
+        assert_eq!(category,C::Infantry);
+        sim.spawn_object("B2BVAT",house_name,22,12,0,&rules).expect("stock cloning vat");
+    }
+    sim.resolve_type_handles(&rules);
+    (owner,rules,sim,ids)
+}
+
+fn match_cheat_b2b2_products(sim:&Simulation,category:crate::sim::production::ProductionCategory,
+    computer:bool,limbo:bool)->Vec<u64> {
+    use crate::sim::production::ProductionCategory as C;
+    let owner=sim.houses().order()[if computer{1}else{0}];
+    let name=if category==C::Vehicle {"B2BTANK"} else {match_cheat_b2b_name(category)};
+    let mut ids:Vec<_>=sim.entities().ids_of_categories(|c|c==crate::map::entities::EntityCategory::from(category.object_category()))
+        .into_iter().filter(|id|sim.entities().get_with_status(*id).is_some_and(|(e,status)|
+            e.owner()==owner && sim.interner().resolve(e.type_ref())==name
+                && status.is_object_alive() && (limbo || !status.in_limbo()))).collect();
+    ids.sort_unstable();ids
+}
+
+fn match_cheat_b2b2_check(sim:&Simulation,rules:&crate::rules::ruleset::RuleSet,
+    category:crate::sim::production::ProductionCategory,computer:bool,expected:usize,free:usize)->Vec<u64> {
+    let ids=match_cheat_b2b2_products(sim,category,computer,false);
+    assert_eq!(ids.len(),expected);
+    assert_eq!(match_cheat_b2b2_products(sim,category,computer,true),ids,"no orphan held product");
+    let copies:Vec<_>=ids.iter().copied().filter(|id|sim.entities().get(*id).unwrap().is_match_free_clone()).collect();
+    assert_eq!(copies.len(),free);
+    for id in ids.iter().copied() {
+        let refund=crate::sim::production::techno_refund(sim.entities(),sim.interner(),sim.session(),sim.houses(),rules,id).unwrap();
+        if copies.contains(&id) {assert_eq!(refund,0);} else {assert!(refund>0);}
+    }
+    ids
+}
+
+fn match_cheat_b2b2_ai_deliver(sim:&mut Simulation,rules:&crate::rules::ruleset::RuleSet,
+    category:crate::sim::production::ProductionCategory,source:u64)->u64 {
+    use crate::sim::{production::{self,ProductionCategory as C},world::FrameEffects};
+    let held=production::start_one_stock_ai_mobile_for_test(sim,rules,source,category,
+        if category==C::Vehicle{1}else{0},&mut FrameEffects::default()).expect("native stock Factory_AI start");
+    assert!(sim.entities().get_with_status(held).unwrap().1.in_limbo());
+    assert_eq!(sim.production().factories().building_factory(source).unwrap().object().unwrap().entity_id,Some(held));
+    for _ in 0..2400 {
+        if sim.entities().get_with_status(held).is_some_and(|(_,status)|!status.in_limbo()) {break;}
+        match_cheat_b2_tick(sim,rules);
+    }
+    assert!(sim.entities().get_with_status(held).is_some_and(|(_,status)|!status.in_limbo()&&status.is_object_alive()),
+        "native paid stock product {held} did not deliver");
+    assert!(sim.production().factories().building_factory(source).is_none());
+    held
+}
+
+fn match_cheat_b2b2_ai_class(category:crate::sim::production::ProductionCategory,mask:u8) {
+    use crate::rules::personal_rules::MatchCheatProfile as P;
+    use crate::sim::production::ProductionCategory as C;
+    for enabled in [false,true] {
+        let (_,rules,mut sim,factories)=match_cheat_b2b2_fixture(category,if enabled{mask}else{0},false,2,true,1,false);
+        let house=sim.houses().order()[1];
+        let before=sim.houses()[&house].economy().available_money();
+        let held=match_cheat_b2b2_ai_deliver(&mut sim,&rules,category,factories[0]);
+        let ids=match_cheat_b2b2_check(&sim,&rules,category,true,if enabled{2}else{1},if enabled{1}else{0});
+        assert!(ids.contains(&held));
+        assert_eq!(before-sim.houses()[&house].economy().available_money(),540);
+        assert!(sim.production().factories().building_factory(factories[1]).is_none());
+        let positions:Vec<_>=ids.iter().map(|id|{
+            let e=sim.entities().get(*id).unwrap();
+            (e.position.rx(),e.position.ry())
+        }).collect();
+        if enabled {
+            let copy=*ids.iter().find(|id|**id!=held).unwrap();
+            if category==C::Ship {
+                for (x,y) in &positions {
+                    assert_eq!(sim.resolved_terrain().unwrap().cell(*x,*y).unwrap().land_type,
+                        crate::rules::terrain_rules::LandType::Water.as_index());
+                }
+                assert_ne!(positions[0],positions[1]);
+            } else {
+                assert!(sim.entities().get(copy).unwrap().has_live_contact_with(factories[1]));
+            }
+        }
+        if enabled {
+            let profile=rules.match_cheat().unwrap();
+            assert!(profile.computer_mobile_clones());
+            assert_eq!(profile.mobile_clone_mask(),mask);
+            assert_eq!(serde_json::from_str::<P>(&serde_json::to_string(profile).unwrap()).unwrap(),*profile);
+        }
+        eprintln!("R26-B2b2 stock computer: category={category:?} enabled={enabled} held={held} products={ids:?} positions={positions:?} paid=540 mask={mask}");
+    }
+}
+
+#[test]
+fn match_cheat_b2b2_computer_infantry_native_completion() {
+    match_cheat_b2b2_ai_class(crate::sim::production::ProductionCategory::Infantry,
+        crate::rules::personal_rules::MatchCheatProfile::CLONE_INFANTRY);
+}
+#[test]
+fn match_cheat_b2b2_computer_naval_native_completion() {
+    match_cheat_b2b2_ai_class(crate::sim::production::ProductionCategory::Ship,
+        crate::rules::personal_rules::MatchCheatProfile::CLONE_NAVAL);
+}
+#[test]
+fn match_cheat_b2b2_computer_aircraft_native_completion() {
+    match_cheat_b2b2_ai_class(crate::sim::production::ProductionCategory::Aircraft,
+        crate::rules::personal_rules::MatchCheatProfile::CLONE_AIRCRAFT);
+}
+
+#[test]
+fn match_cheat_b2b2_partial_airfield_two_paid_completions() {
+    use crate::rules::personal_rules::MatchCheatProfile as P;
+    use crate::sim::{production::{self,ProductionCategory as C},world::FrameEffects};
+    for independent in [false,true] {
+        let (_,rules,mut sim,factories)=match_cheat_b2b2_fixture(C::Aircraft,P::CLONE_AIRCRAFT,independent,2,false,2,false);
+        let owner=sim.houses().order()[0];
+        let before=sim.houses()[&owner].economy().available_money();
+        for n in 1..=2 {
+            match_cheat_b2b_order(&mut sim,&rules,C::Aircraft,&[factories[0]]);
+            match_cheat_b2b_deliver(&mut sim,&rules,C::Aircraft,(n-1)*2);
+            let ids=match_cheat_b2b2_check(&sim,&rules,C::Aircraft,false,n*2,n);
+            assert_eq!(before-sim.houses()[&owner].economy().available_money(),540*n as i32);
+            let mut coords=Vec::new();
+            for &factory in &factories {
+                let mut linked=Vec::new();
+                for &id in &ids {
+                    let e=sim.entities().get(id).unwrap();
+                    if e.has_live_contact_with(factory) {
+                        assert!(sim.entities().get(factory).unwrap().has_live_contact_with(id));
+                        let p=crate::sim::movement::ground_pose::object_get_coords(e,false,sim.resolved_terrain());
+                        coords.push((p.x,p.y));linked.push(id);
+                    }
+                }
+                assert_eq!(linked.len(),n);
+                eprintln!("R26-B2b2 docks: independent={independent} paid_orders={n} factory={factory} contacts={linked:?}");
+            }
+            coords.sort_unstable();coords.dedup();
+            assert_eq!(coords.len(),n*2,"native pad positions do not overlap");
+            eprintln!("R26-B2b2 docks: products={ids:?} distinct_xy={coords:?} total_paid={}",540*n);
+        }
+        let third=if independent {
+            production::queue_demand(&mut sim,&rules,owner,"B2BPLANE",&[],false,&mut FrameEffects::default())
+        } else {
+            production::enqueue_by_type(&mut sim,&rules,owner,"B2BPLANE",&mut FrameEffects::default(),false)
+        };
+        assert!(third.is_err(),"all four native pads full");
+    }
+}
+
+#[test]
+fn match_cheat_b2b2_stock_vat_only_paid_original_triggers_native_copy() {
+    use crate::rules::personal_rules::MatchCheatProfile as P;
+    use crate::sim::production::ProductionCategory as C;
+    for enabled in [false,true] {
+        let (_,rules,mut sim,_)=match_cheat_b2b2_fixture(C::Infantry,if enabled{P::CLONE_INFANTRY}else{0},false,2,false,1,true);
+        let owner=sim.houses().order()[0];
+        let before=sim.houses()[&owner].economy().available_money();
+        match_cheat_b2b_order(&mut sim,&rules,C::Infantry,&[]);
+        match_cheat_b2b_deliver(&mut sim,&rules,C::Infantry,0);
+        let ids=match_cheat_b2b2_products(&sim,C::Infantry,false,false);
+        assert_eq!(ids.len(),if enabled{3}else{2},"one native vat copy, not one per match copy");
+        assert_eq!(match_cheat_b2b2_products(&sim,C::Infantry,false,true),ids);
+        assert_eq!(ids.iter().filter(|id|sim.entities().get(**id).unwrap().is_match_free_clone()).count(),if enabled{1}else{0});
+        assert_eq!(before-sim.houses()[&owner].economy().available_money(),540);
+        for _ in 0..20 {match_cheat_b2_tick(&mut sim,&rules);}
+        assert_eq!(match_cheat_b2b2_products(&sim,C::Infantry,false,false),ids);
+        eprintln!("R26-B2b2 native vat: enabled={enabled} products={ids:?} paid=540 stock_vat_copies=1 no_recursive_copy");
+    }
+}
+
+#[test]
+fn match_cheat_b2b2_computer_profile_and_saved_mobile_products() {
+    vera20k_util::test_fixture::on_game_stack(match_cheat_b2b2_computer_profile_and_saved_mobile_products_body);
+}
+fn match_cheat_b2b2_computer_profile_and_saved_mobile_products_body() {
+    use crate::rules::personal_rules::MatchCheatProfile as P;
+    use crate::sim::production::ProductionCategory as C;
+    let mask=P::CLONE_INFANTRY|P::CLONE_NAVAL|P::CLONE_AIRCRAFT;
+    let profile=P::approve_with_computer_class_clones(1,"Computer1".into(),1,1,mask).unwrap();
+    assert_eq!(profile.audit(),"v3:1:Computer1:1:0:1:computer_mobile_clones:14");
+    assert!(!profile.land_vehicle_clones());
+    assert!(P::approve_with_computer_class_clones(1,"Computer1".into(),1,1,0).is_err());
+    assert!(P::approve_with_computer_class_clones(1,"Computer1".into(),1,1,16).is_err());
+    let mut invalid=match_cheat_b1_launch_fixture(false);
+    assert!(invalid.approve_match_cheat(P::approve_with_computer_class_clones(0,"Player".into(),1,1,mask).unwrap()).is_err());
+    let mut descriptor=match_cheat_b1_launch_fixture(false);
+    descriptor.approve_match_cheat(profile).unwrap();
+    assert!(descriptor.validate_match_cheat(crate::sim::scenario_session::ScenarioGameMode::Lan).is_err());
+    for (category,bit) in [(C::Infantry,P::CLONE_INFANTRY),(C::Ship,P::CLONE_NAVAL),(C::Aircraft,P::CLONE_AIRCRAFT)] {
+        let (mut owner,rules,mut sim,factories)=match_cheat_b2b2_fixture(category,bit,false,2,true,1,false);
+        let house=sim.houses().order()[1];
+        match_cheat_b2b2_ai_deliver(&mut sim,&rules,category,factories[0]);
+        let ids=match_cheat_b2b2_check(&sim,&rules,category,true,2,1);
+        let money=sim.houses()[&house].economy().available_money();
+        let digest=rules.simulation_config_hash();
+        let (restored_rules,mut restored)=match_cheat_b2b_roundtrip(&mut owner,rules,&sim);
+        let approved=restored_rules.match_cheat().unwrap();
+        assert!(approved.computer_mobile_clones());
+        assert_eq!(approved.mobile_clone_mask(),bit);
+        for _ in 0..20 {match_cheat_b2_tick(&mut restored,&restored_rules);}
+        assert_eq!(match_cheat_b2b2_check(&restored,&restored_rules,category,true,2,1),ids);
+        assert_eq!(restored.houses()[&house].economy().available_money(),money);
+        eprintln!("R26-B2b2 saved computer: category={category:?} digest={digest:#x} mask={bit} ids={ids:?} money={money} no repeat");
+    }
+}
+
+#[test]
+fn match_cheat_b2b2_computer_busy_infantry_holder_preserved() {
+    use crate::rules::personal_rules::MatchCheatProfile as P;
+    use crate::sim::{production::{self,ProductionCategory as C},world::FrameEffects};
+    let (_,rules,mut sim,factories)=match_cheat_b2b2_fixture(C::Infantry,P::CLONE_INFANTRY,false,2,true,1,false);
+    let first=production::start_one_stock_ai_mobile_for_test(&mut sim,&rules,factories[0],C::Infantry,0,&mut FrameEffects::default()).unwrap();
+    for _ in 0..12 {match_cheat_b2_tick(&mut sim,&rules);}
+    let second=production::start_one_stock_ai_mobile_for_test(&mut sim,&rules,factories[1],C::Infantry,0,&mut FrameEffects::default()).unwrap();
+    assert_ne!(first,second);
+    for _ in 0..2400 {
+        if sim.entities().get_with_status(first).is_some_and(|(_,status)|!status.in_limbo()) {break;}
+        match_cheat_b2_tick(&mut sim,&rules);
+    }
+    assert_eq!(match_cheat_b2b2_products(&sim,C::Infantry,true,false),vec![first]);
+    assert_eq!(match_cheat_b2b2_products(&sim,C::Infantry,true,true),vec![first,second]);
+    let retained=sim.production().factories().building_factory(factories[1]).unwrap();
+    assert_eq!(retained.object().unwrap().entity_id,Some(second));
+    assert!(sim.entities().get_with_status(second).unwrap().1.in_limbo());
+    assert!(!sim.entities().get(first).unwrap().is_match_free_clone());
+    eprintln!("R26-B2b2 busy computer: first={first} second_paid_holder={second} retained, no free product");
+}
+
+#[test]
+fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
+    use crate::rules::personal_rules::MatchCheatProfile as P;
+    use crate::sim::{production::{self,ProductionCategory as C},world::FrameEffects};
+    use crate::sim::combat::{EntityDamageEvent,ReceiverCallFlags,TargetKind};
+    use crate::sim::mission::MissionType;
+    let (_,rules,mut sim,factories)=match_cheat_b2b2_fixture(C::Vehicle,P::CLONE_LAND,false,2,true,1,false);
+    let owner=sim.houses().order()[1];
+    let depot=sim.spawn_object("B2BDEPOT","Computer1",14,17,0,&rules).expect("stock repair depot");
+    sim.resolve_type_handles(&rules);
+    let original=match_cheat_b2b2_ai_deliver(&mut sim,&rules,C::Vehicle,factories[0]);
+    let ids=match_cheat_b2b2_check(&sim,&rules,C::Vehicle,true,2,1);
+    let copy=*ids.iter().find(|id|**id!=original).unwrap();
+    for id in [copy,original] {
+        // The native depot sale's useless latch is the declared scene
+        // input. This is not a claim that a tank naturally becomes a
+        // useless harvester. Real damage, Repair order, contact, service,
+        // On_Sold and removal/credit are required; no direct sale call.
+        sim.entities_mut_for_test().get_mut(id).unwrap().set_useless(true);
+        let wh=sim.interner().get("B2BWH").expect("registered warhead");
+        sim.commit_direct_damage_receiver(&rules,Some(rules.overlay_registry()),
+            EntityDamageEvent::direct_receiver(id,75,0,0,None,wh,
+                ReceiverCallFlags{ignore_defenses:true,arg6:false}),
+            &mut FrameEffects::default());
+        assert!(sim.entities().health(id).unwrap().current()<300);
+        let quote=production::techno_refund(sim.entities(),sim.interner(),sim.session(),sim.houses(),&rules,id).unwrap();
+        if id==copy {assert_eq!(quote,0);} else {assert!(quote>0);}
+        let before=sim.houses()[&owner].economy().credits();
+        let spent_before=sim.houses()[&owner].economy().spent_credits();
+        sim.apply_command_with_overlays(CommandSender::HouseOrder,owner,
+            &Command::clicked_mission(id,MissionType::Repair,TargetKind::Entity(depot)),
+            &rules,Some(rules.overlay_registry()),&mut FrameEffects::default()).expect("native Repair order");
+        let mut contact_seen=false;
+        for _ in 0..2400 {
+            contact_seen|=sim.entities().get(depot).is_some_and(|e|e.has_live_contact_with(id));
+            if sim.entities().get(id).is_none(){break;}
+            match_cheat_b2_tick(&mut sim,&rules);
+        }
+        assert!(contact_seen,"actual depot contact required");
+        assert!(sim.entities().get(id).is_none(),"native depot must consume sold product");
+        assert!(sim.entities().get(depot).is_some());
+        let economy=sim.houses()[&owner].economy();
+        let net=economy.credits()-before;
+        let repair_spend=economy.spent_credits()-spent_before;
+        assert!(repair_spend>=0);
+        assert_eq!(net+repair_spend,quote,"native sale credit net of actual repair expense");
+        eprintln!("R26-B2b2 repair sale: product={id} free={} quote={quote} net={net} repair_spend={repair_spend} removed=true",id==copy);
+    }
+}
