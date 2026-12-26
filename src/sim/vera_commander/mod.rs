@@ -1803,7 +1803,6 @@ fn think_with_cache(
             // plant for the reserve calculation, but prefer the legal
             // advanced plant when choosing what to build.
             if let Some(house) = sim.houses().get(&owner)
-                && house.side_index() == 1
                 && let Some(advanced) = rules.general.building_types.nod_advanced_power.as_deref()
                 && let Some(plant) = rules.object(advanced)
                 && plant.power > 0

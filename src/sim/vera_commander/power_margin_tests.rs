@@ -38,7 +38,7 @@ fn base(
     let owner = sim.interner().get("Russians").unwrap();
     {
         let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
-        house.set_side_index_for_test(1);
+        house.set_side_index_for_test(2);
         house.set_difficulty_for_test(HouseDifficulty::Hard);
         house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
         house.economy_mut().add_credits(20_000);
