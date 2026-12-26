@@ -555,7 +555,18 @@ pub(crate) fn update_production_choices(
     if house.is_controlled_by_human(policy) || house.multiplay_passive() {
         return;
     }
-    if !rules.ra2() && (session.binary_frame() as i32) % 8 != 0 {
+    // After a placement the commander takes an early turn. Let the
+    // refreshed plan feed the next choice without waiting for tick 8.
+    let opening = house.plays_commander()
+        && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+        && session.battle_frame() < 3600;
+    // House production runs before the commander. A newly placed
+    // structure wakes it later this frame, so wait for the fresh plan.
+    if opening && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.think_frames > 1)
+        && house.vera_commander().is_some_and(|state| state.next_think <= session.battle_frame()) {
+        return;
+    }
+    if !opening && !rules.ra2() && (session.binary_frame() as i32) % 8 != 0 {
         return;
     }
     // VERA: a Wasm module that claimed `Production` chooses instead
@@ -654,7 +665,7 @@ pub(crate) fn update_production_choices(
         return;
     }
     // A campaign runs mode 0's choices (`0x004F9099..0x004F90A1`).
-    let mode = if session.rule_policy().uses_managed_ai_base() {
+    let mode = if !opening && session.rule_policy().uses_managed_ai_base() {
         house.ai_production().mode
     } else {
         0
@@ -2090,6 +2101,14 @@ pub(crate) fn exit_building(
         house.ai_production_mut().clear_building_choice();
     }
     let result = exit_building_placement(sim, rules, owner, ty, product, registry, effects);
+    if result == BuildingExit::Placed
+        && sim.session.battle_frame() < 3600
+        && let Some(house) = sim.houses.get_mut(&owner)
+        && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+        && let Some(state) = house.vera_commander_mut()
+    {
+        state.next_think = sim.session.battle_frame();
+    }
     if rules.general.building_production_queue {
         if let Some(house) = sim.houses.get_mut(&owner) {
             house.prune_ai_building_queue();

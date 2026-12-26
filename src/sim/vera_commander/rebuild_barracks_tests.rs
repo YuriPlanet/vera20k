@@ -204,3 +204,25 @@ fn a_blocked_barracks_yields_to_tech_until_the_next_retry() {
         assert_eq!(wanted(&sim, &rules, owner, true), Some(next));
     }
 }
+
+#[test]
+fn adaptive_opening_builds_power_barracks_refinery_then_factory() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(RULES)).unwrap();
+    let mut sim = rival_arena(&rules, 23);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    house.economy_mut().add_credits(12000);
+    sim.spawn_object("NACNST", "Russians", 6, 6, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let tuning = BrainTuning { next_gen: true, smart_macro: true, ..Default::default() };
+    let mut state = CommanderState::default();
+    for (name, x, y) in [("NAPOWR", 2, 2), ("NAHAND", 2, 5), ("NAREFN", 10, 6), ("NAWEAP", 6, 11)] {
+        think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+        assert_eq!(state.wanted_building, Some(index(&rules, name)), "{name}");
+        sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap();
+    }
+}

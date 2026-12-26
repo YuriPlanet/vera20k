@@ -1752,7 +1752,31 @@ fn think_with_cache(
     // Low power first (AA defenses go dark without it), then the first war
     // factory, a lost barracks and anti-aircraft defense, then spare power, a
     // field's refinery, and the building its MCV lacks ahead of tech.
+    // Establish the core before spare power, defenses and tech. Only
+    // promote legal orders, so alternative tech trees can still progress.
+    let opening = || {
+        if !tuning.next_gen || !tuning.smart_macro || !has_yard
+            || factories.war_factories > 0 || war_factory_in_production
+        {
+            return None;
+        }
+        let powered = view.own.iter().any(|unit| {
+            profiles.get(unit.type_id).is_some_and(|p| p.is_power_plant)
+        });
+        let pick = |list: &[String]| {
+            wanted_from_roster(sim, rules, &view, Some(&roster), list)
+                .filter(|&idx| !site_failed(&sim.houses()[&owner], idx))
+        };
+        if !powered && let Some(idx) = pick(&rules.build_power_types) {
+            return Some(idx);
+        }
+        if factories.barracks == 0 && let Some(idx) = pick(&rules.build_barracks_types) {
+            return Some(idx);
+        }
+        if refineries == 0 { refinery() } else { first_war_factory() }
+    };
     state.wanted_building = power_plant(true)
+        .or_else(opening)
         .or_else(first_war_factory)
         .or_else(lost_barracks)
         .or_else(air_defense)
