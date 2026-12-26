@@ -2,16 +2,26 @@ use super::*;
 
 /// Prefer removing a unit or building this trip. Miners and refineries
 /// still compete on value when there is no such target.
-pub(super) fn priority(profile: &Profile, damage: i64, hp: i64, score: i64) -> (u8, i64) {
+pub(super) fn priority(
+    profile: &Profile,
+    ty: Option<&crate::rules::object_type::ObjectType>,
+    damage: i64,
+    hp: i64,
+    score: i64,
+) -> (u8, i64) {
     let economy =
         profile.kind == Kind::Harvester || profile.refinery || profile.deploys_into_refinery;
+    // A follow-up sortie can finish a unit that cannot restore its
+    // health between flights. External repairers may still intervene.
+    let retains_damage =
+        !profile.kind.building() && !ty.is_some_and(|ty| ty.self_healing || ty.tiberium_heal);
     let tier = if score <= 0 {
         0
     } else if damage >= hp && !economy {
         3
     } else if damage >= hp {
         2
-    } else if !economy && !profile.kind.building() {
+    } else if !economy && retains_damage {
         1
     } else {
         0
@@ -213,7 +223,13 @@ pub(super) fn strike_air(
             {
                 score = score * 3 / 2;
             }
-            let score = priority(profile, sortie, hp, score);
+            let score = priority(
+                profile,
+                sim.interner().object_type(object.type_id, rules),
+                sortie,
+                hp,
+                score,
+            );
             if best.is_none_or(|(s, other, _)| score > s || score == s && id < other.id) {
                 best = Some((score, object, anti_air == 0));
             }
@@ -325,8 +341,12 @@ pub(super) fn note_strike_losses(
         }
     }
     for (target, lost) in losses {
-        let Some(object) = memory.objects.get(&target) else { continue };
-        if distance_sq(object.cell, view.base_center) <= home * home { continue; }
+        let Some(object) = memory.objects.get(&target) else {
+            continue;
+        };
+        if distance_sq(object.cell, view.base_center) <= home * home {
+            continue;
+        }
         for _ in 0..lost {
             state.drop_fails.push((object.cell, frame));
         }
@@ -362,8 +382,15 @@ fn strike_by_ways(
         sim, dangers, profiles, view, memory, tuning, state, orders, strike,
     );
     // Only one detour destination fits the saved route state.
-    if tuning.next_gen && strike.iter().any(|jet| jet.airborne && jet.ammo_full
-        && state.orders.get(&jet.id).is_some_and(|order| matches!(order.kind, MOVE | STRIKE_MOVE)))
+    if tuning.next_gen
+        && strike.iter().any(|jet| {
+            jet.airborne
+                && jet.ammo_full
+                && state
+                    .orders
+                    .get(&jet.id)
+                    .is_some_and(|order| matches!(order.kind, MOVE | STRIKE_MOVE))
+        })
     {
         return;
     }

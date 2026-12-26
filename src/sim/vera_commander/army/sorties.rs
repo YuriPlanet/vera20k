@@ -55,7 +55,7 @@ pub(super) struct StrikePlan<'a> {
 )]
 pub(super) fn plan<'a>(
     sim: &Simulation,
-    _rules: &RuleSet,
+    rules: &RuleSet,
     view: &'a View,
     memory: &Memory,
     profiles: &Profiles,
@@ -117,7 +117,13 @@ pub(super) fn plan<'a>(
         let hp = i64::from(object.hp.max(1));
         let whole = broken(worth, sortie, hp);
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
-        let rank = strikes::priority(profile, sortie, hp, whole * 100 / (60 + distance));
+        let rank = strikes::priority(
+            profile,
+            sim.interner().object_type(object.type_id, rules),
+            sortie,
+            hp,
+            whole * 100 / (60 + distance),
+        );
         options.push((rank, object, worth, sortie, profile));
     }
     options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
@@ -177,7 +183,13 @@ pub(super) fn plan<'a>(
         }
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
         let net = (gain - loss) * 100 / (60 + distance);
-        let net = strikes::priority(profile, damage, hp, net);
+        let net = strikes::priority(
+            profile,
+            sim.interner().object_type(object.type_id, rules),
+            damage,
+            hp,
+            net,
+        );
         if best
             .as_ref()
             .is_none_or(|(top, plan)| net > *top || net == *top && object.id < plan.target.id)
@@ -341,7 +353,9 @@ pub(super) fn fly(
         // Where the target is now: in sight, else where it was last seen
         // while it is not known to have moved off. It is attacked only in
         // sight or, a building, where it stands.
-        let personal = state.orders.get(&unit.id)
+        let personal = state
+            .orders
+            .get(&unit.id)
             .filter(|order| tuning.next_gen && matches!(order.kind, ATTACK | STRIKE_ATTACK))
             .map(|order| order.target);
         let target = personal.or(state.strike_target);

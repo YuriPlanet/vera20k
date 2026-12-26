@@ -11,6 +11,13 @@ const RULES: &str = "\
 [VehicleTypes]
 0=TANK
 1=MINER
+2=HEALER
+[HEALER]
+Primary=Maverick
+SelfHealing=yes
+Strength=500
+Cost=2000
+Speed=6
 [InfantryTypes]
 0=GI
 [BuildingTypes]
@@ -779,7 +786,11 @@ fn cancelled_split_jet_keeps_its_own_target_on_the_way_home() {
     let mut a = arena(&[(1, (10, 10)), (2, (11, 10))]);
     a.sees(50, "TANK", (100, 100));
     a.sees(51, "TANK", (101, 100));
-    let tuning = BrainTuning { next_gen: true, air_lessons: true, ..air_routes() };
+    let tuning = BrainTuning {
+        next_gen: true,
+        air_lessons: true,
+        ..air_routes()
+    };
     let mut state = ArmyState::default();
     a.strike(&tuning, &mut state);
     assert_eq!(state.orders[&1].target, 50);
@@ -797,4 +808,26 @@ fn cancelled_split_jet_keeps_its_own_target_on_the_way_home() {
     assert!(moves(&a.strike(&tuning, &mut state)).is_some());
     assert_eq!(state.orders[&1].target, 50);
     assert_eq!(state.strike_target, Some(51));
+}
+
+#[test]
+fn a_partial_strike_prefers_damage_that_sticks_for_the_second_trip() {
+    for air_routes in [false, true] {
+        let mut a = arena(&[(1, (40, 40))]);
+        a.sees(10, "HEALER", (50, 50));
+        a.sees(11, "TANK", (50, 51));
+        a.view.seen[1].hp = 500;
+        let tuning = BrainTuning {
+            next_gen: true,
+            air_routes,
+            ..Default::default()
+        };
+        let mut state = ArmyState::default();
+        a.strike(&tuning, &mut state);
+        assert_eq!(state.strike_target, Some(11));
+        a.view.seen[1].hp = 200;
+        a.next_think(|_| {});
+        a.strike(&tuning, &mut state);
+        assert_eq!(state.strike_target, Some(11));
+    }
 }
