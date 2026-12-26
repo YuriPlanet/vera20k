@@ -97,6 +97,8 @@ Launch
     │   │     the quick teams), Bulk Seat Actions list (Fill with AI, Close all, Open closed seats, Remove all AI);
     │   │     each group has a Join/Watch/Join Queue button, and the host also gets Add AI
     │   ├─ Co-op difficulty, chat; with a missing map: Download / Leave
+    │   ├─ Host chat command `/hc`: each player's own starting credits, shown after the name in the roster
+    │   │     (`/hc 9050/10950` in seat order, `/hc -950` or `/hc +950` between two players, `/hc off`)
     │   └─ Room Game Options popup, two pages:
     │       ├─ speed, credits, unit count, Tech Level, the five retail checkboxes, Bases, Fog of War,
     │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack, VERA20K Pathfinding, More Options

@@ -14,6 +14,8 @@ pub mod maps;
 #[cfg(all(test, tests_app_online))]
 mod network_build;
 mod ready_policy;
+mod seat_credits;
+pub(crate) use seat_credits::COMMAND as SEAT_CREDITS_COMMAND;
 pub use ready_policy::{hand_ready_room, published_auto_ready};
 pub(crate) use ready_policy::room_policy;
 pub mod lan_join;

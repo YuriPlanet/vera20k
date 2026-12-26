@@ -82,6 +82,9 @@ pub struct NormalizedSkirmishSlot {
     /// A bot module plays this computer seat (RFC 0001 6j,
     /// `SkirmishLaunchSession::bot_seats`).
     pub bot_seat: bool,
+    /// What the House starts with: its seat's own credits when the host gave
+    /// it some (`SkirmishLaunchOptions::seat_credits`), else the room's.
+    pub starting_credits: i32,
 }
 
 /// One human controlling a launch House.
@@ -998,6 +1001,9 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
         (1..=session.opponents.len())
             .map(|index| normalize_house_name(&format!("Computer{index}"))),
     );
+    // VERA: the seats' own starting credits; a cooperative mission plays
+    // its campaign's money.
+    let seat_credits = !session.mode.class.uses_cooperative_setup();
     let mut humans: Vec<_> = session.humans_with_house_leaders().collect();
     humans.sort_by_key(|(index, human, _)| {
         (human.slot.color_index, human.house_source_order(*index))
@@ -1047,6 +1053,12 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             previous_vera: false,
             bot_seat: false,
+            starting_credits: session.options.seat_starting_credits(
+                human
+                    .raw_slot_index
+                    .filter(|_| seat_credits && !human.is_observer()),
+                Some(&human.name),
+            ),
         });
     }
     for (leader, controller) in members {
@@ -1079,6 +1091,10 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
                 .bot_seats()
                 .iter()
                 .any(|seat| seat.raw_slot_index == opponent.raw_slot_index),
+            starting_credits: session.options.seat_starting_credits(
+                Some(opponent.raw_slot_index).filter(|_| seat_credits),
+                None,
+            ),
         });
     }
     slots
@@ -1175,7 +1191,7 @@ pub fn populate_launch_houses(
             side_index,
             Some(country_id),
             slot.is_human,
-            sim.session.game_options().starting_credits,
+            slot.starting_credits,
             sim.session.game_options().tech_level,
         );
         // VERA: the module claims own which houses bots play

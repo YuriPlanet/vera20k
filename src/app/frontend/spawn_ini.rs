@@ -1081,6 +1081,7 @@ fn skirmish(
         auto_balance: false,
         queue: Vec::new(),
         host_rules: Default::default(),
+        seat_credits: Vec::new(),
     };
     let mut session = SkirmishLaunchSession::from_rows(
         mode,

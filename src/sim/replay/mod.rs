@@ -483,6 +483,46 @@ mod tests {
     }
 
     #[test]
+    fn replay_restores_the_seats_own_starting_credits() {
+        use crate::sim::scenario_session::ScenarioGameMode;
+        use crate::skirmish_launch::{AiDifficulty, LaunchCountry, SeatCredits, battle_session};
+
+        let mut session =
+            battle_session("test.map", &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+        let mut admitted = Simulation::with_seed(5).session().clone();
+        let class = Some(session.mode.class);
+        let mode = ScenarioGameMode::Skirmish;
+        admitted.install_admission(mode, class, mode.stock_rule_policy(class));
+        let capture = |session: &crate::skirmish_launch::SkirmishLaunchSession| {
+            let blueprint = MatchStartBlueprint::capture(
+                ReplayLaunchInput::Slots(session),
+                &admitted,
+                ReplayStartOptions::default(),
+            )
+            .unwrap();
+            serde_json::to_value(&blueprint).unwrap()
+        };
+        // A match without them records what it recorded before them.
+        assert!(capture(&session).get("seat_credits").is_none());
+        let seats = vec![
+            SeatCredits {
+                row: 0,
+                player: Some(session.local_player().name.clone()),
+                credits: 9050,
+            },
+            SeatCredits {
+                row: session.opponents[0].raw_slot_index,
+                player: None,
+                credits: 10950,
+            },
+        ];
+        session.options.set_seat_credits(seats.clone()).unwrap();
+        let recorded: MatchStartBlueprint = serde_json::from_value(capture(&session)).unwrap();
+        let launch = recorded.launch_descriptor("test.map", &[]).unwrap();
+        assert_eq!(launch.session().options.seat_credits, seats);
+    }
+
+    #[test]
     fn easy_and_medium_replays_keep_the_recorded_controller() {
         use crate::rules::vera_ai::AiProfile;
         use crate::sim::scenario_session::ScenarioGameMode;

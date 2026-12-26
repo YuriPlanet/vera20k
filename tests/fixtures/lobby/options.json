@@ -784,6 +784,17 @@
             "Player28",
             "Player29"
           ],
+          "seat_credits": [
+            {
+              "credits": 0,
+              "player": "Player0",
+              "row": 0
+            },
+            {
+              "credits": 1000000,
+              "row": 27
+            }
+          ],
           "short_game": true,
           "shroud": true,
           "starting_credits": 10000,

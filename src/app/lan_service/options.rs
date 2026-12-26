@@ -166,6 +166,12 @@ struct StockRoomSettings {
         skip_serializing_if = "crate::skirmish_launch::HostRules::is_empty"
     )]
     host_rules: crate::skirmish_launch::HostRules,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::skirmish_launch::seat_credits_input"
+    )]
+    seat_credits: Vec<crate::skirmish_launch::SeatCredits>,
 }
 
 /// One player's row by name: side (-3 watching, -2 Random), colour (-2
@@ -959,6 +965,13 @@ mod tests {
         options.host_rules.superweapon_limit = 5;
         options.host_rules.retail_pathfinding = true;
         options.host_rules.unit_rebalance = true;
+        options
+            .set_seat_credits(vec![crate::skirmish_launch::SeatCredits {
+                row: 0,
+                player: Some("Host".into()),
+                credits: 9050,
+            }])
+            .unwrap();
         host.set_network_options(options).unwrap();
         host.set_network_row_kind(9, NetworkRowKind::Ai(AiDifficulty::Easy))
             .unwrap();

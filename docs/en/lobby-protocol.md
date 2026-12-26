@@ -243,6 +243,10 @@ is off, and every player's match plays it. A lobby from before it refuses option
 carry it; such a lobby may list matches too, so the host's game turns it off on any
 refusal of options that carry it, says so and sends its options again. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
 `extra_upgrade_crates`, with 400 `invalid_options`: Quick Match plays the original game.
+`launch.options.seat_credits`, the players' own starting credits a room's host sets with `/hc`, is a list of
+`{row, player?, credits}`: rows distinct and below 120 (`raw_slot_index`), `player` the seated person's
+name of 1 to 64 bytes (left out for an AI), credits `0..=1000000`; the list is left out while empty. A lobby from before it refuses options that carry it; the host's game then drops it first, says
+so and sends its options again.
 `launch.options.upgrade_crate_limit` (integer `2..=1024`, left out at `0`) and
 `launch.options.extra_upgrade_crates` (`true`, left out while off) carry VERA's crate switches
 in custom rooms. A

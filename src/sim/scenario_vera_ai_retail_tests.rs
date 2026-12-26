@@ -37,6 +37,7 @@ fn seat(rules: &RuleSet, name: &str, human: bool, original_ai: bool) -> Normaliz
         },
         previous_vera: false,
         bot_seat: false,
+        starting_credits: 10_000,
     }
 }
 
