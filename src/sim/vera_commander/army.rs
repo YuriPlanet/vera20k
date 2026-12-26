@@ -2843,6 +2843,7 @@ fn flank(
 /// answer. Reassess a shorter exposure each think while it is moving.
 /// Keep the full attrition check at the objective and the normal stall timeout.
 fn crossing_wave(group: &[&Own], profiles: &Profiles, center: (u16,u16)) -> bool {
+    let needed = 10.max((group.len()*2).div_ceil(3));
     group.iter().filter(|u| {
         distance_sq(u.cell, center) <= 15 * 15 &&
         profiles.get(u.type_id).is_some_and(|p| {
@@ -2851,7 +2852,7 @@ fn crossing_wave(group: &[&Own], profiles: &Profiles, center: (u16,u16)) -> bool
                     MovementZone::Amphibious | MovementZone::AmphibiousCrusher |
                     MovementZone::AmphibiousDestroyer)))
         })
-    }).take(10).count() >= 10
+    }).take(needed).count() >= needed
 }
 
 /// A gathering army should not set out into a fight it would immediately
