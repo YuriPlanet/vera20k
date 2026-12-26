@@ -2174,6 +2174,25 @@ mod offline_async_tests {
     }
     fn offline(scene: &mut Arena) {
         scene.sim.install_session_mode(ScenarioGameMode::Skirmish);
+        // This arena has ordinary MTNK vehicles but no buildings or BaseUnit.
+        // The default Short Game would legitimately eliminate both houses
+        // at the first eligible House update, revoking the async seat.
+        // Use normal elimination rules for these vehicle-only gameplay probes.
+        scene.sim.session_mut_for_test().game_options_mut_for_test().short_game = false;
+    }
+
+    fn live_diagnostics(scene: &Arena, seat: u8) -> worker::Diagnostics {
+        worker::diagnostics(&scene.sim, seat).unwrap_or_else(|| {
+            let status = scene.sim.ext_modules().status();
+            let houses: Vec<_> = scene.sim.houses().order().iter()
+                .map(|owner| {
+                    let house = scene.sim.houses().get(owner).unwrap();
+                    (house.is_defeated(), house.is_human(), house.player_control())
+                })
+                .collect();
+            panic!("async seat {seat} missing at frame {}; module status={status:?}; short_game={}; houses (defeated,human,player_control)={houses:?}",
+                scene.sim.session().binary_frame(), scene.sim.session().game_options().short_game);
+        })
     }
     fn config() -> worker::Config {
         worker::Config { snapshot_interval: 1, max_observation_lag: 600,
@@ -2234,10 +2253,11 @@ mod offline_async_tests {
         while !seats.iter().all(|&seat| worker::diagnostics(&scene.sim, seat)
             .is_some_and(|d| d.acknowledged == 1))
         {
-            assert!(Instant::now() < deadline, "worker command/receipt not completed");
             for &seat in seats {
-                assert!(worker::diagnostics(&scene.sim, seat).is_some(), "worker faulted (see module status)");
+                let _ = live_diagnostics(scene, seat);
             }
+            assert!(Instant::now() < deadline, "worker command/receipt not completed; module status={:?}",
+                scene.sim.ext_modules().status());
             tick(scene);
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -2250,20 +2270,26 @@ mod offline_async_tests {
         worker::install(&mut scene.sim, &scene.rules, 0, &guest, config()).unwrap();
         // No safe point, no snapshot and no on_frame. The worker stays idle.
         wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Idle));
-        assert_eq!(worker::diagnostics(&scene.sim, 0).unwrap().callbacks, 0);
+        assert_eq!(live_diagnostics(&scene, 0).callbacks, 0);
         worker::pause_for_test(&scene.sim, 0, true);
         tick(&mut scene);
         wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Thinking));
         let before = scene.sim.session().binary_frame();
-        for _ in 0..5 { tick(&mut scene); }
+        for _ in 0..5 {
+            tick(&mut scene);
+            let _ = live_diagnostics(&scene, 0);
+            let owner = scene.sim.houses().order()[0];
+            assert!(!scene.sim.houses().get(&owner).unwrap().is_defeated(),
+                "vehicle-only arena must survive normal elimination while worker is stalled");
+        }
         assert_eq!(scene.sim.session().binary_frame().wrapping_sub(before), 5);
-        let d = worker::diagnostics(&scene.sim, 0).unwrap();
+        let d = live_diagnostics(&scene, 0);
         assert_eq!(d.callbacks, 0);
         assert!(d.published >= 5 && d.replaced >= 3);
         assert!(recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty());
         worker::pause_for_test(&scene.sim, 0, false);
         drive_until_ack(&mut scene, &[0]);
-        let d = worker::diagnostics(&scene.sim, 0).unwrap();
+        let d = live_diagnostics(&scene, 0);
         assert_eq!((d.submitted, d.native_queued, d.completed, d.acknowledged), (1, 1, 1, 1));
         let page = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
         assert_eq!(page.receipts.len(), 1);
@@ -2305,7 +2331,7 @@ mod offline_async_tests {
         loop {
             assert!(Instant::now() < deadline, "compute+move did not complete");
             tick(&mut scene);
-            assert!(worker::diagnostics(&scene.sim, 0).is_some());
+            let _ = live_diagnostics(&scene, 0);
             let page = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
             if let Some(r) = page.receipts.first() {
                 assert_eq!((r.receipt.applied, r.receipt.refused), (1, 0));
@@ -2316,7 +2342,7 @@ mod offline_async_tests {
         assert!(scene.sim.session().binary_frame().wrapping_sub(start) >= 2);
         // No platform-independent latency assertion. This is functional,
         // not a performance comparison against a normal game workload.
-        let d = worker::diagnostics(&scene.sim, 0).unwrap();
+        let d = live_diagnostics(&scene, 0);
         assert_eq!(d.submitted, 1);
         eprintln!("compute probe: {d:?}");
     }
@@ -2335,7 +2361,7 @@ mod offline_async_tests {
         worker::install(&mut scene.sim, &scene.rules, 1, &b, config()).unwrap();
         drive_until_ack(&mut scene, &[0, 1]);
         for seat in 0..=1 {
-            let d = worker::diagnostics(&scene.sim, seat).unwrap();
+            let d = live_diagnostics(&scene, seat);
             assert_eq!((d.submitted, d.native_queued, d.completed, d.acknowledged), (1, 1, 1, 1));
             let page = recent_receipts(&scene.sim, seat, 0, 16).unwrap();
             assert_eq!(page.receipts.len(), 1);
@@ -2352,9 +2378,35 @@ mod offline_async_tests {
         let guest = mover(scene.visible_enemy, 0, cell_ref(5, 5), 5);
         worker::install(&mut scene.sim, &scene.rules, 0, &guest, config()).unwrap();
         drive_until_ack(&mut scene, &[0]);
-        let d = worker::diagnostics(&scene.sim, 0).unwrap();
+        let d = live_diagnostics(&scene, 0);
         assert_eq!((d.submitted, d.native_queued, d.native_refused, d.completed), (1, 0, 1, 1));
         assert!(recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty());
+    }
+    #[test]
+    fn async_short_game_elimination_revokes_vehicle_only_seat() {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        offline(&mut scene);
+        scene.sim.session_mut_for_test().game_options_mut_for_test().short_game = true;
+        let owner = scene.sim.houses().order()[0];
+        assert!(!scene.sim.houses().get(&owner).unwrap().is_defeated());
+        worker::install(&mut scene.sim, &scene.rules, 0, &quiet(), config()).unwrap();
+        // The actual House update and owner safe point must revoke a defeated
+        // seat. Do not simulate defeat or remove the controller in the test.
+        for _ in 0..6 {
+            tick(&mut scene);
+            if scene.sim.houses().get(&owner).unwrap().is_defeated()
+                && worker::diagnostics(&scene.sim, 0).is_none()
+            {
+                break;
+            }
+        }
+        assert!(scene.sim.houses().get(&owner).unwrap().is_defeated(),
+            "Short Game must eliminate this base-less vehicle-only house");
+        assert!(worker::diagnostics(&scene.sim, 0).is_none());
+        let status = scene.sim.ext_modules().status();
+        assert!(status.iter().any(|(source, reason)| *source == ModuleSource::Bot(0)
+            && reason.as_deref().is_some_and(|s| s.contains("async seat authority revoked"))),
+            "expected authority revocation after actual defeat; status={status:?}");
     }
     #[test]
     fn async_network_rejected_and_revocation_fails_closed() {
