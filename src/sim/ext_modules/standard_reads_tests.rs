@@ -4096,8 +4096,13 @@ fn match_cheat_b1_saved_rules_and_world_restore() {
             &Default::default(), &[], &Default::default(), &Default::default(),
             &Default::default(), 0, None, [-1,-1], false),
     );
+    // Player resource admission requires a saved local view even for this
+    // headless fixture. Supply a valid empty view, not a weaker decoder.
+    let local_view = crate::sim::snapshot::saved_local_view::SavedLocalView::new(
+        [[0, 0]; 4], Vec::new(), false, None, Default::default(),
+    ).expect("valid empty local view");
     let bytes = GameSnapshot::save_validated_with_presentation(
-        &sim, 1, digest, "B1 saved profile", 0, &[], &[], None, None, None, Some(&saved),
+        &sim, 1, digest, "B1 saved profile", 0, &[], &[], None, None, Some(&local_view), Some(&saved),
     ).expect("production save envelope");
     let mut snapshot = GameSnapshot::load_with_resources(&bytes).expect("production resource decode");
     let saved = snapshot.take_scenario_resources().expect("retained Rules resources");
