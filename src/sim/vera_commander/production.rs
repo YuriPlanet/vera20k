@@ -773,6 +773,14 @@ pub(crate) fn plan_with_roster(
     let mut kind_kept_affordable: [bool; 4] = [false; 4];
     // `ExpandEarly=`: the war factory may build the MCV it saves for.
     let mut saving_for_mcv = false;
+    // A shared queue with land access otherwise always serves the war
+    // factory first. Reserve one affordable shore bombardment ship.
+    let bombardment = |p: &Profile| p.kind == Kind::Naval && p.ground_range >= 14 && p.rate_vs_buildings() > 0;
+    let want_ship = tuning.next_gen && situation.naval_reach && factories.naval_yards > 0
+        && !situation.save_for_mcv && situation.approach != Approach::LastStand
+        && !land_raid(view, profiles)
+        && !view.army().any(|u| profiles.get(u.type_id).is_some_and(bombardment));
+    let mut first_ship = None;
     for kind in [
         UnitChoiceKind::Unit,
         UnitChoiceKind::NavalUnit,
@@ -1104,6 +1112,13 @@ pub(crate) fn plan_with_roster(
                 scored.retain(|entry| entry.4);
             }
         }
+        if want_ship && kind == UnitChoiceKind::NavalUnit && transport.is_none()
+            && let Some(at) = scored.iter().position(|entry| {
+                profiles.get(entry.2).is_some_and(|p| bombardment(p) && p.cost <= money)
+            })
+        {
+            first_ship = Some(scored.remove(at).1);
+        }
         let best = scored.first().map_or(0, |entry| entry.0);
         kind_best[kind_slot(kind)] = best;
         let kept_affordable = scored.iter().any(|entry| {
@@ -1142,6 +1157,7 @@ pub(crate) fn plan_with_roster(
             .chain(detector)
             .chain(repairer)
             .chain(transport)
+            .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
             .collect();
         plan.lead[kind_slot(kind)] = list.len() as u8;
@@ -1288,6 +1304,9 @@ pub(crate) fn plan_with_roster(
         };
         // `RaidLandFirst=`: while enemy land units raid its base, a land
         // unit goes before a ship.
+        if first_ship.is_some() {
+            plan.naval_first = true;
+        }
         if under_raid {
             plan.naval_first = false;
         }

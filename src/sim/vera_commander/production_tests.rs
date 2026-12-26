@@ -479,3 +479,25 @@ fn save_for_best_disables_without_active_income_and_relaxes_after_bounded_wait()
         "save_relaxed must keep affordable 4th+ fallback unit CHEAP: {notes4_rel:?}"
     );
 }
+
+#[test]
+fn a_land_route_does_not_starve_the_first_bombardment_ship() {
+    let (rules, mut sim, owner) = arena(10000);
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let tuning = BrainTuning { smart_macro: true, next_gen: true, save_for_best: 50, ..Default::default() };
+    let decide = |sim: &Simulation, naval_reach| {
+        let view = view::View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        let foe = enemy(sim, &profiles, "GOOD", 8);
+        let situation = Situation { land_reach: true, naval_reach, enemy: foe.clone(), enemy_units: foe, ..Default::default() };
+        plan(sim, &rules, &view, &profiles, &factories, &situation, &tuning).0
+    };
+    assert!(!decide(&sim, false).naval_first);
+    let first = decide(&sim, true);
+    assert!(first.naval_first);
+    assert_eq!(first.naval[0], index(&rules, ObjectCategory::Vehicle, "SHELLER"));
+    sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
+    assert!(!decide(&sim, true).naval_first);
+}
