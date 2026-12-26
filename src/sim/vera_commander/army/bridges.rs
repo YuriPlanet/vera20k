@@ -295,7 +295,7 @@ pub(super) fn engineers(
     // Engineers on their way into a carrier are its repairers.
     let boarding: Vec<u64> = state.boarding.keys().copied().collect();
     let mut claimed_huts: Vec<u64> = Vec::new();
-    let mut claimed_tech: Vec<u64> = Vec::new();
+    let mut claimed_tech: Vec<u64> = state.tech_ride.map(|t| t.target).into_iter().collect();
     let mut claimed_repairs: Vec<u64> = Vec::new();
     // Engineers already mid-trip keep first pick so two engineers do not swap
     // targets mid-walk when another spawns.
@@ -306,6 +306,7 @@ pub(super) fn engineers(
             unit.kind == Kind::Engineer
                 && !unit.in_team
                 && !unit.docked
+                && !orders.held(unit.id)
                 && !boarding.contains(&unit.id)
         })
         .collect();

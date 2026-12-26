@@ -1,0 +1,313 @@
+//! A spare vehicle can deliver an engineer to a distant tech building.
+//! Reserve both units until the engineer actually leaves the passenger list.
+use super::*;
+use crate::sim::commander_state::TechRide;
+type Cell = (u16, u16);
+
+pub(crate) fn crosses(p: &Profile) -> bool {
+    !p.no_manual_enter
+        && p.passengers > 0
+        && (p.flies
+            || matches!(
+                p.zone,
+                MovementZone::Amphibious
+                    | MovementZone::AmphibiousCrusher
+                    | MovementZone::AmphibiousDestroyer
+            ))
+}
+
+fn safe(view: &View, cell: Cell) -> bool {
+    !view.contacts().any(|e| {
+        (e.kind.fights() || e.kind == Kind::Defense || !e.cargo.is_empty())
+            && distance_sq(cell, e.cell) <= 100
+    })
+}
+
+fn priority(sim: &Simulation, id: u64) -> Option<u8> {
+    match sim.interner().resolve(sim.entities().get(id)?.type_ref()) {
+        "CAAIRP" => Some(0),
+        "CAOILD" => Some(1),
+        _ => None,
+    }
+}
+
+pub(crate) fn needs_crossing(sim: &Simulation, view: &View, state: &ArmyState) -> bool {
+    let Some(home) = infantry_reach_near(sim, view.base_center) else {
+        return false;
+    };
+    view.tech.iter().any(|&(id, c)| {
+        priority(sim, id).is_some()
+            && safe(view, c)
+            && !hut_given_up(state, id, view.frame)
+            && !reaches(sim, home, c, 3)
+            && !view
+                .own
+                .iter()
+                .any(|u| u.kind == Kind::Engineer && distance_sq(u.cell, c) < 100)
+    })
+}
+
+fn landing(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    car: &Own,
+    goal: Cell,
+) -> Option<Cell> {
+    let road = reach_of(sim, profiles, car);
+    let flying = profiles.get(car.type_id)?.flies;
+    // Stop on dry land from which a passenger can actually walk to the door.
+    (3i16..=6)
+        .flat_map(|r| {
+            [
+                (-r, 0),
+                (0, -r),
+                (r, 0),
+                (0, r),
+                (-r, -r),
+                (r, r),
+                (r, -r),
+                (-r, r),
+            ]
+        })
+        .filter_map(|(x, y)| Some((goal.0.checked_add_signed(x)?, goal.1.checked_add_signed(y)?)))
+        .find(|&c| {
+            (flying || road.is_some_and(|r| reaches(sim, r, c, 0)))
+                && reach_at(sim, MovementZone::Normal, c).is_some_and(|r| reaches(sim, r, goal, 2))
+                && !view
+                    .own
+                    .iter()
+                    .any(|u| u.kind.building() && distance_sq(u.cell, c) <= 4)
+                && safe(view, c)
+        })
+}
+
+fn plan(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &ArmyState,
+    orders: &Orders<'_>,
+) -> Option<TechRide> {
+    let mut best = None;
+    for eng in view.own.iter().filter(|u| {
+        u.kind == Kind::Engineer
+            && !u.in_team
+            && !u.docked
+            && !orders.held(u.id)
+            && !state.boarding.contains_key(&u.id)
+            && !state.hut_trips.contains_key(&u.id)
+            && u.mission != Some(MissionType::Capture)
+    }) {
+        let Some(foot) = reach_of(sim, profiles, eng) else {
+            continue;
+        };
+        for &(id, c) in &view.tech {
+            let walk = reaches(sim, foot, c, 3);
+            let dist = distance_sq(eng.cell, c);
+            let rank = priority(sim, id);
+            if (walk && dist < 35 * 35)
+                || (!walk && rank.is_none())
+                || !safe(view, c)
+                || hut_given_up(state, id, view.frame)
+                || state.hut_trips.values().any(|t| t.hut == id)
+            {
+                continue;
+            }
+            for car in view.own.iter().filter(|u| {
+                matches!(u.kind, Kind::Vehicle | Kind::Transport)
+                    && !u.in_team
+                    && !u.docked
+                    && u.passengers == 0
+                    && !orders.held(u.id)
+                    && !state.boarding.values().any(|&(to, _)| to == u.id)
+                    && !state.trips.iter().any(|t| t.transport == u.id)
+                    && !state.drops.iter().any(|d| d.lift == u.id)
+                    && !state.wave.contains(&u.id)
+                    && u.mission != Some(MissionType::Attack)
+            }) {
+                let Some(p) = profiles.get(car.type_id) else {
+                    continue;
+                };
+                let pickup = distance_sq(eng.cell, car.cell);
+                if p.no_manual_enter
+                    || p.passengers < 1
+                    || (walk
+                        && (pickup > 12 * 12
+                            || !matches!(sim.interner().resolve(car.type_id), "FV" | "HTK")))
+                    || (!walk && (car.kind != Kind::Transport || !crosses(p)))
+                    || landing(sim, view, profiles, car, c).is_none()
+                {
+                    continue;
+                }
+                let key = (walk, rank.unwrap_or(2), dist, pickup, car.id, eng.id, id);
+                if best.is_none_or(|(k, _)| key < k) {
+                    best = Some((
+                        key,
+                        TechRide {
+                            carrier: car.id,
+                            engineer: eng.id,
+                            target: id,
+                            since: view.frame,
+                            loaded: false,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    best.map(|(_, r)| r)
+}
+
+pub(super) fn dispatch(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+) {
+    let Some(mut ride) = state
+        .tech_ride
+        .take()
+        .or_else(|| plan(sim, view, profiles, state, orders))
+    else {
+        return;
+    };
+    let Some(car) = view
+        .unit(ride.carrier)
+        .filter(|c| !c.in_team && !orders.held(c.id))
+    else {
+        return;
+    };
+    let loaded = sim
+        .entities()
+        .get(car.id)
+        .and_then(|e| e.passenger_role().cargo())
+        .is_some_and(|cargo| cargo.passengers().contains(&ride.engineer));
+    let goal = view
+        .tech
+        .iter()
+        .find(|t| t.0 == ride.target)
+        .map(|t| t.1)
+        .filter(|&c| safe(view, c) && view.frame.saturating_sub(ride.since) < 1800);
+    if loaded {
+        ride.loaded = true;
+        let dest = goal.and_then(|c| landing(sim, view, profiles, car, c));
+        let point = dest.unwrap_or(view.base_center);
+        let ashore = reach_at(sim, MovementZone::Normal, car.cell)
+            .is_some_and(|r| reaches(sim, r, goal.filter(|_| dest.is_some()).unwrap_or(point), 3));
+        if distance_sq(car.cell, point) <= 4 && ashore {
+            orders.unload(car.id);
+        } else {
+            orders.move_to(state, &[car], point);
+        }
+    } else if let Some(eng) = view
+        .unit(ride.engineer)
+        .filter(|e| !e.in_team && !orders.held(e.id))
+    {
+        if ride.loaded {
+            if goal.is_some() {
+                orders.capture(state, eng, ride.target);
+                orders.hold(eng.id);
+            }
+            orders.move_to(state, &[car], view.base_center);
+            orders.hold(car.id);
+            return;
+        }
+        if goal.is_none() || car.passengers > 0 || view.frame.saturating_sub(ride.since) > 450 {
+            return;
+        }
+        if distance_sq(eng.cell, car.cell) > 25 || !ground_connected(sim, car.cell, eng.cell) {
+            orders.move_to(state, &[car], eng.cell);
+        } else {
+            orders.enter(state, &[eng], car.id);
+        }
+        orders.hold(eng.id);
+    } else {
+        return;
+    }
+    orders.hold(car.id);
+    state.tech_ride = Some(ride);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
+    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+    let rules=RuleSet::from_ini(&clear_ground_ini("[Water]\nFloat=100%\n[BuildingTypes]\n0=CAOILD\n[CAOILD]\nNeedsEngineer=yes\nStrength=1000\n[InfantryTypes]\n0=ENGINEER\n[ENGINEER]\nEngineer=yes\nStrength=60\nSpeed=4\n[VehicleTypes]\n0=FERRY\n1=FV\n2=HTK\n3=LIFT\n[FERRY]\nStrength=300\nPassengers=12\nSizeLimit=6\nMovementZone=Amphibious\nSpeedType=Hover\nSpeed=7\n[FV]\nStrength=200\nPassengers=1\nSpeed=10\n[HTK]\nStrength=200\nPassengers=5\nSpeed=9\n[LIFT]\nStrength=200\nPassengers=5\nSpeed=10\nConsideredAircraft=yes\nJumpJet=yes\nMovementZone=Fly\n")).unwrap();
+    for (name, island) in [
+        ("FERRY", true),
+        ("LIFT", true),
+        ("FV", false),
+        ("HTK", false),
+    ] {
+        let mut sim = rival_arena_with_size(&rules, 2, 64);
+        if island {
+            flood(&mut sim, &rules, 64, (0..64).map(|y| (32, y)));
+        }
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Russians").unwrap();
+        let eng = sim
+            .spawn_object("ENGINEER", "Russians", 12, 30, 0, &rules)
+            .unwrap();
+        let car = sim
+            .spawn_object(name, "Russians", 14, 30, 0, &rules)
+            .unwrap();
+        let oil = sim
+            .spawn_object("CAOILD", "Americans", 52, 30, 0, &rules)
+            .unwrap();
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        view.tech = vec![(oil, (52, 30))];
+        view.base_center = (12, 30);
+        let mut state = ArmyState::default();
+        assert_eq!(needs_crossing(&sim, &view, &state), island);
+        let step = |sim: &Simulation, view: &View, state: &mut ArmyState| {
+            let mut orders = Orders::new(owner, 100, 100);
+            dispatch(sim, view, &profiles, state, &mut orders);
+            orders
+                .into_groups()
+                .into_iter()
+                .flatten()
+                .map(|e| e.payload)
+                .collect::<Vec<_>>()
+        };
+        let first = step(&sim, &view, &mut state);
+        assert!(state.tech_ride.is_some(), "{name} {first:?} {:?}",view.unit(car).map(|u| (u.kind, u.docked, profiles.get(u.type_id).map(|p|(p.flies,p.passengers,p.no_manual_enter)))));
+        assert_eq!(state.orders[&eng].target, car);
+        sim.entities_mut_for_test()
+            .get_mut(car)
+            .unwrap()
+            .passenger_role_mut_for_test()
+            .cargo_mut()
+            .unwrap()
+            .set_passengers_for_test(vec![eng]);
+        let next = step(&sim, &view, &mut state);
+        let Command::Move {
+            target_rx,
+            target_ry,
+            ..
+        } = next[0]
+        else {
+            panic!("{next:?}")
+        };
+        assert!(target_rx > 32);
+        view.own.iter_mut().find(|u| u.id == car).unwrap().cell = (target_rx, target_ry);
+        assert!(matches!(
+            step(&sim, &view, &mut state)[0],
+            Command::UnloadPassengers { .. }
+        ));
+        sim.entities_mut_for_test()
+            .get_mut(car)
+            .unwrap()
+            .passenger_role_mut_for_test()
+            .cargo_mut()
+            .unwrap()
+            .set_passengers_for_test(vec![]);
+        view.own.iter_mut().find(|u| u.id == eng).unwrap().cell = (target_rx, target_ry);
+        step(&sim, &view, &mut state);
+        assert_eq!(state.orders[&eng].target, oil);
+        assert!(state.tech_ride.is_none());
+    }
+}

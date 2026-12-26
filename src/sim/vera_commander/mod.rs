@@ -1401,7 +1401,7 @@ fn think_with_cache(
             owner,
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         );
-    let situation = production::Situation {
+    let mut situation = production::Situation {
         approach: state.army.strategy.approach,
         enemy: planned.whole,
         enemy_units: planned.units,
@@ -1474,6 +1474,21 @@ fn think_with_cache(
                     || frame.saturating_sub(state.army.strategy.last_receipt) >= 600)
         },
     };
+    let remote_tech = tuning.next_gen && !tuning.turtle && factories.war_factories > 0
+        && state.army.tech_ride.is_none()
+        && army::tech_rides::needs_crossing(sim, &view, &state.army);
+    if remote_tech {
+        let have = view.own.iter().any(|u| u.kind == model::Kind::Transport
+            && !u.in_team && profiles.get(u.type_id).is_some_and(army::tech_rides::crosses));
+        if have {
+            situation.wants_engineer |= free_engineers == 0;
+        } else if factories.naval_yards > 0 {
+            situation.ferry = true;
+            situation.transports_wanted = situation.transports_wanted.max(1);
+        } else {
+            situation.lift_wanted = true;
+        }
+    }
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
     // first refineries and war factory (`RadarFrames=`, `LabFrames=`).
@@ -1654,6 +1669,7 @@ fn think_with_cache(
     let wants_offensive_sw =
         wants_tactical_buildings && (money >= 4000 || (frame >= 18_000 && money >= 2000));
     let tech = || {
+        let land_reach = land_reach && !remote_tech;
         if wants_radar {
             wanted_building_with_context(
                 sim,
