@@ -47,6 +47,25 @@ fn datagram(frame: &[u8]) -> Vec<u8> {
     bytes
 }
 
+#[test]
+fn relay_event_timer_cannot_spin_on_a_full_uplink() {
+    let mut events = RelayEvents {
+        wake: Arc::new(|| {}),
+        pending: true,
+        retry_at: 0,
+    };
+    // A due batch still did not fit. Keep the floor on a duplicate poll.
+    assert!(!events.rearm(100, true, Some(0)));
+    assert!(!events.pending);
+    assert!(!events.rearm(100, false, Some(0)));
+    assert_eq!(events.retry_at, 116);
+    // An ACK freed space early. After a successful send the only reason
+    // for a new batch to wait is the one-send-per-ms scheduler guard.
+    assert!(!events.rearm(103, true, Some(353)));
+    assert!(events.rearm(103, false, Some(0)));
+    assert_eq!(events.retry_at, 104);
+}
+
 /// The route keeps only a certificate its session admits: one for the
 /// ticket's room that names its source.
 #[test]

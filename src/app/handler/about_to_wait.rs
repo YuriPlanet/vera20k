@@ -24,6 +24,13 @@ impl App {
             ServiceWake::Return => return,
             ServiceWake::Wake(wake) => wake,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+        {
+            Self::service_relay_events(state);
+        }
         #[cfg(target_os = "android")]
         if self.about_to_wait_android_without_surface(event_loop, shell_scroll_wake) {
             return;
@@ -96,6 +103,38 @@ impl App {
             }
         }
         false
+    }
+
+    /// Service the online command stream after the event batch, before a
+    /// redraw or sleep. Readiness never forces a lent simulation tick back.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn service_relay_events(state: &mut AppState) {
+        use crate::app::match_runtime::{frame_pacer::wall_clock_bucket, sim_host::SimWrite};
+
+        let matched = &mut state.match_state;
+        let Some(live) = matched.live_network.as_mut() else {
+            return;
+        };
+        if !live.uses_sequenced_lockstep()
+            || live.is_watching()
+            || *state.frontend.chrome.screen() != GameScreen::InGame
+        {
+            return;
+        }
+        let sim = &mut matched.sim_runtime;
+        let now = wall_clock_bucket();
+        let ready = sim
+            .event_loop_wake()
+            .is_some_and(|wake| live.relay_event_ready(wake));
+        if sim.home_runtime().is_some_and(|rt| {
+            live.has_fresh_relay_input(rt.simulation.pending_local_command_count())
+        }) && let Some(runtime) = sim.write_sim(SimWrite::Network)
+        {
+            // This also drains the inbox and services the uplink timer.
+            live.service_pending_commands(&mut runtime.simulation.network_command_queues(), now);
+        } else if ready {
+            live.service_transport(now);
+        }
     }
 
     /// Finishes a lent simulation tick, releases held window events and

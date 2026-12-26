@@ -551,6 +551,137 @@ fn pausable_sequenced_pair() -> (SequencedPair, u64) {
     panic!("players could not reach a pausable relay timeline");
 }
 
+fn queue_relay_move(world: &mut Simulation, actor: u64, target: u16) {
+    use crate::sim::command::Command;
+
+    let owner = world.interner().get("Alpha").unwrap();
+    let record = world
+        .encode_megamission_record(
+            owner,
+            &Command::Move {
+                entity_id: actor,
+                target_rx: target,
+                target_ry: target,
+            },
+        )
+        .unwrap();
+    assert!(world.issue_local_command(CommandEnvelope::synchronized(
+        record,
+        world.session().tick()
+    )));
+}
+
+#[test]
+fn relay_event_input_only_submits_the_fresh_outlist_suffix() {
+    let ((mut worlds, _, actor, boundaries, mut relay), now) = pausable_sequenced_pair();
+    let world = &mut worlds[0];
+    let mut live = boundaries[0].live.borrow_mut();
+    let tick = world.session().tick();
+    let before = live.command_delivery_traces().count();
+    let window = vera20k_relay_protocol::ClientSession::ORDERING_SUBMISSION_WINDOW;
+    let bucket = (now >> 4) as u32;
+    for n in 0..window {
+        queue_relay_move(world, actor, 42 + n as u16);
+        assert!(live.has_fresh_relay_input(world.pending_local_command_count()));
+        live.service_pending_commands(&mut world.network_command_queues(), bucket + n as u32 + 1);
+        assert_eq!(live.command_delivery_traces().count(), before + n + 1);
+        assert!(!live.has_fresh_relay_input(world.pending_local_command_count()));
+    }
+    // A fifth input cannot enter a full window. The ACK reopens it without
+    // waiting for another UI input or a simulation frame to retire the prefix.
+    queue_relay_move(world, actor, 49);
+    assert!(!live.has_fresh_relay_input(world.pending_local_command_count()));
+    for i in 1..=12 {
+        let at = bucket + window as u32 + i;
+        relay.pass(u64::from(at) * 16, |_| true);
+        live.service_transport(at);
+        if live.has_fresh_relay_input(world.pending_local_command_count()) {
+            live.service_pending_commands(&mut world.network_command_queues(), at);
+            break;
+        }
+    }
+    assert_eq!(live.command_delivery_traces().count(), before + window + 1);
+    assert!(!live.has_fresh_relay_input(world.pending_local_command_count()));
+    assert_eq!(world.session().tick(), tick);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn relay_event_worker_coalesces_pushes_and_retries_a_lost_command() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Arc, mpsc};
+
+    let ((mut worlds, _, actor, boundaries, mut relay), now) = pausable_sequenced_pair();
+    let mut live = boundaries[0].live.borrow_mut();
+    let bucket = (now >> 4) as u32;
+    // Hand the worker the same time as the last manual pass. Rewinding
+    // the bucket would expire the authenticated route before the first read.
+    static BUCKET: AtomicU32 = AtomicU32::new(0);
+    BUCKET.store(bucket, Ordering::Relaxed);
+    live.transport
+        .start_io_pump(|| BUCKET.load(Ordering::Relaxed))
+        .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = tx.send(());
+    });
+    let service = |live: &mut LiveCommandSession| {
+        if live.relay_event_ready(&wake) {
+            live.service_transport(bucket);
+        }
+    };
+    service(&mut live);
+    let head = live.committed_frontier();
+    relay.pass(now + 200, |_| true);
+    relay.pass(now + 300, |_| true);
+    rx.recv_timeout(STALL_LIMIT).expect("relay wake");
+    // The game has not serviced the inbox yet. Multiple socket passes can
+    // signal it only once and can never advance the game on the I/O thread.
+    assert_eq!(head, live.committed_frontier());
+    assert!(rx.try_recv().is_err());
+    let start = Instant::now();
+    while live.committed_frontier() == head {
+        service(&mut live);
+        if live.committed_frontier() == head {
+            assert!(start.elapsed() < STALL_LIMIT);
+            rx.recv_timeout(STALL_LIMIT).expect("frame wake");
+        }
+    }
+    // Drop everything up to the first scheduled copy or retransmission.
+    // The relay is silent and no periodic game service runs in this loop.
+    let before = live.transport.relay_link_stats().unwrap();
+    queue_relay_move(&mut worlds[0], actor, 42);
+    live.service_pending_commands(&mut worlds[0].network_command_queues(), bucket);
+    let id = live.command_delivery_traces().last().unwrap().batch_id;
+    let start = Instant::now();
+    loop {
+        assert!(start.elapsed() < STALL_LIMIT);
+        let _dropped = relay.received();
+        rx.recv_timeout(STALL_LIMIT).expect("uplink deadline");
+        service(&mut live);
+        let stats = live.transport.relay_link_stats().unwrap();
+        if stats.copies > before.copies || stats.rto_timeouts > before.rto_timeouts {
+            break;
+        }
+    }
+    let mut time = now + 300;
+    loop {
+        assert!(start.elapsed() < STALL_LIMIT);
+        time += 16;
+        relay.pass(time, |_| true);
+        rx.recv_timeout(STALL_LIMIT).expect("response wake");
+        service(&mut live);
+        assert!(!live.has_terminal_network_error());
+        if live
+            .transport
+            .ordering_accepted_through()
+            .is_some_and(|ack| ack >= id)
+        {
+            break;
+        }
+    }
+}
+
 #[test]
 fn ended_narrative_hold_stops_pause_retries_but_resumes_a_late_pause() {
     use crate::net::live_commands::NarrativeHold;

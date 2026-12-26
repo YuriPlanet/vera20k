@@ -1181,6 +1181,29 @@ impl SequencedSession {
         self.sent_commands
     }
 
+    /// OutList retains the submitted prefix until its ACK arrives. Only a
+    /// suffix that can enter the window is new work for the input fast path.
+    pub(super) fn has_fresh_input(&self, local_count: usize, transport: &LanUdpTransport) -> bool {
+        local_count != 0
+            && self.started
+            && !self.failed()
+            && self.watch.is_none()
+            && !self.restoring
+            && self.current.is_some_and(|(context, _)| context.frame != 0)
+            && local_count
+                > self
+                    .submissions
+                    .iter()
+                    .map(|batch| batch.records.len())
+                    .sum::<usize>()
+            && (self.submissions.len()
+                < vera20k_relay_protocol::ClientSession::ORDERING_SUBMISSION_WINDOW
+                || self.submissions.front().is_some_and(|pending| {
+                    matches!(pending.batch, SubmissionBatch::Sealed(id)
+                        if id <= transport.ordering_accepted_through().unwrap_or(0))
+                }))
+    }
+
     pub(super) fn command_traces(&self) -> &VecDeque<CommandDeliveryTrace> {
         &self.command_traces
     }

@@ -327,6 +327,23 @@ impl LiveCommandSession {
         self.sequenced.is_some()
     }
 
+    /// Check without taking mutable ownership of the simulation. A held
+    /// command is still counted in OutList until the relay accepts it.
+    pub fn has_fresh_relay_input(&self, local_count: usize) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|s| s.has_fresh_input(local_count, &self.transport))
+    }
+
+    /// Subscribe to relay wakes and check for a burst of authenticated
+    /// entries or a scheduler deadline. Service either on the game thread.
+    pub fn relay_event_ready(&mut self, wake: &std::sync::Arc<dyn Fn() + Send + Sync>) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|s| s.started() && !s.failed() && !s.is_watching())
+            && self.transport.relay_event_ready(wake)
+    }
+
     /// Whether this live network session is watching a match rather than playing.
     pub fn is_watching(&self) -> bool {
         self.sequenced

@@ -24,8 +24,44 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::{self, JoinHandle, Thread};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
+
+// Platforms without native readiness keep the existing timer-only pump.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "ios",
+    target_os = "freebsd"
+))]
+mod ready;
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "ios",
+    target_os = "freebsd"
+)))]
+mod ready {
+    use super::*;
+    pub(super) struct ReadWait;
+    pub(super) struct Signal;
+    impl ReadWait {
+        pub(super) fn register(_: &UdpSocket) -> Option<(Self, Signal)> {
+            None
+        }
+        pub(super) fn wait(&mut self, timeout: Duration) -> io::Result<()> {
+            thread::park_timeout(timeout);
+            Ok(())
+        }
+    }
+    impl Signal {
+        pub(super) fn notify(&self) {}
+    }
+}
 
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
 #[path = "web_socket.rs"]
@@ -442,6 +478,16 @@ struct IoPump {
     stop: Arc<AtomicBool>,
     worker: JoinHandle<()>,
     wall_bucket: fn() -> u32,
+    signal: Option<ready::Signal>,
+}
+
+impl IoPump {
+    fn wake(&self) {
+        self.worker.thread().unpark();
+        if let Some(signal) = &self.signal {
+            signal.notify();
+        }
+    }
 }
 
 /// A short read of the existing I/O owner. Do not hold this guard across a
@@ -463,7 +509,7 @@ pub struct UdpWriteGuard<'a, T> {
     io: Option<MutexGuard<'a, UdpIo>>,
     project: fn(&UdpIo) -> &T,
     project_mut: fn(&mut UdpIo) -> &mut T,
-    wake: Option<Thread>,
+    wake: Option<&'a IoPump>,
 }
 
 impl<T> Deref for UdpWriteGuard<'_, T> {
@@ -482,8 +528,8 @@ impl<T> DerefMut for UdpWriteGuard<'_, T> {
 impl<T> Drop for UdpWriteGuard<'_, T> {
     fn drop(&mut self) {
         drop(self.io.take());
-        if let Some(wake) = &self.wake {
-            wake.unpark();
+        if let Some(pump) = self.wake {
+            pump.wake();
         }
     }
 }
@@ -528,12 +574,16 @@ impl LanUdpTransport {
             self.check_worker();
             return Ok(());
         }
-        {
+        let (mut read_wait, signal) = {
             let mut io = self.lock();
             io.pending_report = UdpServiceReport::default();
             io.use_precise_relay_clock();
             io.game_serviced = wall_bucket();
-        }
+            io.relay
+                .as_ref()
+                .and_then(|_| ready::ReadWait::register(&io.primary))
+                .unzip()
+        };
         let io = Arc::clone(&self.io);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
@@ -541,7 +591,7 @@ impl LanUdpTransport {
             .name("vera20k-udp-io".into())
             .spawn(move || {
                 while !worker_stop.load(Ordering::Acquire) {
-                    {
+                    let (active, timeout, notify) = {
                         // Poisoned here means the game thread panicked with
                         // the lock held: the game is already ending.
                         let mut io = io.lock().expect("UDP I/O owner poisoned");
@@ -550,17 +600,42 @@ impl LanUdpTransport {
                         }
                         // Sampling before lock acquisition could time packets
                         // with a stale frame-start sample after contention.
-                        io.background_pass(wall_bucket(), GAME_CRASHED.load(Ordering::Acquire));
+                        let running =
+                            io.background_pass(wall_bucket(), GAME_CRASHED.load(Ordering::Acquire));
+                        let (timeout, notify) = if running {
+                            io.relay
+                                .as_mut()
+                                .map_or((IO_PUMP_INTERVAL, None), RelayRoute::next_service)
+                        } else {
+                            (IO_PUMP_INTERVAL, None)
+                        };
+                        (running, timeout, notify)
+                    };
+                    // A UI callback can itself service the transport. Never
+                    // invoke it under the socket owner's mutex.
+                    if let Some(notify) = notify {
+                        notify();
+                    }
+                    if active && let Some(wait) = read_wait.as_mut() {
+                        match wait.wait(timeout) {
+                            Ok(()) => continue,
+                            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(error) => {
+                                log::warn!("Relay readiness unavailable, using timed I/O: {error}");
+                                read_wait = None;
+                            }
+                        }
                     }
                     // Scheduling request only; spurious/late wakes still
                     // recheck stop and resample the clock on the next pass.
-                    thread::park_timeout(IO_PUMP_INTERVAL);
+                    thread::park_timeout(timeout);
                 }
             })?;
         self.pump = Some(IoPump {
             stop,
             worker,
             wall_bucket,
+            signal,
         });
         Ok(())
     }
@@ -568,7 +643,7 @@ impl LanUdpTransport {
     fn stop_io_pump(&mut self) {
         if let Some(pump) = self.pump.take() {
             pump.stop.store(true, Ordering::Release);
-            pump.worker.thread().unpark();
+            pump.wake();
             // Never join under the I/O mutex. The worker holds the only other
             // Arc and exits before the exact socket pair can be closed.
             if let Err(panic) = pump.worker.join() {
@@ -607,7 +682,7 @@ impl LanUdpTransport {
 
     fn wake(&self) {
         if let Some(pump) = &self.pump {
-            pump.worker.thread().unpark();
+            pump.wake();
         }
     }
 
@@ -627,7 +702,7 @@ impl LanUdpTransport {
             io: Some(self.lock()),
             project,
             project_mut,
-            wake: self.pump.as_ref().map(|pump| pump.worker.thread().clone()),
+            wake: self.pump.as_ref(),
         }
     }
 
@@ -932,17 +1007,27 @@ impl LanUdpTransport {
 
     /// Sends the UPLINK the scheduler wants this service, if any (spec §6.3).
     pub(super) fn poll_uplink(&mut self) -> io::Result<bool> {
-        let mut io = self.lock();
-        let io = &mut *io;
+        let mut guard = self.lock();
+        let io = &mut *guard;
         let Some(route) = active_relay(&mut io.relay) else {
             return Ok(false);
         };
         let now_ms = route.now_ms();
-        if !route.session.poll_uplink(now_ms, &mut route.encoded) {
-            return Ok(false);
+        let sent = route.session.poll_uplink(now_ms, &mut route.encoded);
+        let reschedule = route.events.as_mut().is_some_and(|events| {
+            events.rearm(now_ms, sent, route.session.next_uplink_deadline())
+                || !route.ordering_inbox.is_empty()
+        });
+        if sent {
+            io.primary.send_to(&route.encoded, route.address)?;
         }
-        io.primary.send_to(&route.encoded, route.address)?;
-        Ok(true)
+        drop(guard);
+        // The worker may have gone to sleep before this pass sealed a
+        // batch, or received another packet while the game was draining.
+        if reschedule {
+            self.wake();
+        }
+        Ok(sent)
     }
 
     /// Sends the fallback PULL the session wants, if any (spec §7.7).
@@ -1056,6 +1141,24 @@ impl LanUdpTransport {
 
     pub(super) fn pop_ordering_received_with_time(&mut self) -> Option<ReceivedOrderEvent> {
         self.lock().relay.as_mut()?.ordering_inbox.pop_front()
+    }
+
+    /// Subscribe only after the in-game reader has taken ownership. An
+    /// arrival that beat subscription must also be processed on this pass.
+    pub(super) fn relay_event_ready(&mut self, wake: &RelayWake) -> bool {
+        if self.pump.is_none() {
+            return false;
+        }
+        let mut io = self.lock();
+        let Some(route) = active_relay(&mut io.relay) else {
+            return false;
+        };
+        let events = route.events.get_or_insert_with(|| RelayEvents {
+            wake: Arc::clone(wake),
+            pending: false,
+            retry_at: 0,
+        });
+        events.pending || !route.ordering_inbox.is_empty()
     }
 
     pub fn renew_relay(
@@ -1214,6 +1317,7 @@ struct RelayRoute {
     // Dropped excess packets are recovered from the immutable stream cursor.
     // This bounds worker memory even while the UI/simulation thread is paused.
     ordering_inbox: VecDeque<ReceivedOrderEvent>,
+    events: Option<RelayEvents>,
     // The relay session's monotonic millisecond clock (spec §6.5).
     clock: RelayClock,
     retiring: Option<RelayRetirement>,
@@ -1235,7 +1339,61 @@ enum RelayClock {
 /// catch-up simulation slice runs.
 const ORDERING_INBOX_EVENTS: usize = 4096;
 
+pub(super) type RelayWake = Arc<dyn Fn() + Send + Sync>;
+
+struct RelayEvents {
+    wake: RelayWake,
+    pending: bool,
+    retry_at: u64,
+}
+
+impl RelayEvents {
+    /// Return whether the worker's existing sleep could miss the deadline.
+    fn rearm(&mut self, now: u64, sent: bool, deadline: Option<u64>) -> bool {
+        self.pending = false;
+        // A successful send still due immediately means the unacknowledged
+        // prefix left no room for all fresh batches. Let the usual 16 ms
+        // service cadence retry it. An incoming ACK always bypasses this
+        // timer. A second poll in the same millisecond must keep the floor.
+        if sent {
+            let spacing = if deadline.is_some_and(|due| due <= now) {
+                16
+            } else {
+                1
+            };
+            self.retry_at = now.saturating_add(spacing);
+        } else {
+            self.retry_at = self.retry_at.max(now.saturating_add(1));
+        }
+        deadline.is_some_and(|due| {
+            Duration::from_millis(due.max(self.retry_at).saturating_sub(now)) < IO_PUMP_INTERVAL
+        })
+    }
+}
+
 impl RelayRoute {
+    /// At most one outstanding event per route. A whole PACK, multiple
+    /// datagrams and an expired deadline can share one main-thread pass.
+    fn next_service(&mut self) -> (Duration, Option<RelayWake>) {
+        let now = self.now_ms();
+        let Some(events) = self.events.as_mut().filter(|events| !events.pending) else {
+            return (IO_PUMP_INTERVAL, None);
+        };
+        let wait = if self.ordering_inbox.is_empty() {
+            let Some(due) = self.session.next_uplink_deadline() else {
+                return (IO_PUMP_INTERVAL, None);
+            };
+            due.max(events.retry_at).saturating_sub(now)
+        } else {
+            0
+        };
+        if wait > 0 {
+            return (IO_PUMP_INTERVAL.min(Duration::from_millis(wait)), None);
+        }
+        events.pending = true;
+        (IO_PUMP_INTERVAL, Some(Arc::clone(&events.wake)))
+    }
+
     /// `at` on the session's millisecond clock.
     fn clock_ms(&self, at: Instant) -> u64 {
         match self.clock {
@@ -1474,6 +1632,7 @@ impl UdpIo {
             peer_probes: None,
             ordering_certificate: None,
             ordering_inbox: VecDeque::new(),
+            events: None,
             clock: if self.precise_relay_clock {
                 RelayClock::Precise(Instant::now())
             } else {
@@ -1560,6 +1719,7 @@ impl UdpIo {
             route.renewing_probe = None;
             route.peer_probes = None;
             route.ordering_inbox.clear();
+            route.events = None;
             route.retiring.get_or_insert(RelayRetirement {
                 last_sent: None,
                 attempts: 0,
@@ -1748,7 +1908,7 @@ impl UdpIo {
     /// keepalive and UPLINK heartbeat included, until the game services again.
     /// A route being retired keeps its Leave retries, and a LAN transport
     /// keeps its worker: a hidden lobby or room is serviced only from here.
-    fn background_pass(&mut self, now_ticks: u32, crashed: bool) {
+    fn background_pass(&mut self, now_ticks: u32, crashed: bool) -> bool {
         // Signed, as `absent`: a game sample a bucket newer is no stall. A
         // hang across the 2^28-bucket wrap (49.7 days of uptime) goes unseen
         // until the game services again.
@@ -1758,10 +1918,11 @@ impl UdpIo {
             .is_some_and(|route| route.retiring.is_none())
             && now_ticks.wrapping_sub(self.game_serviced) as i32 > GAME_STALL_TICKS;
         if crashed || stalled {
-            return;
+            return false;
         }
         let report = self.service(now_ticks, IO_PUMP_RECEIVE_BUDGET);
         self.pending_report.accumulate(report);
+        true
     }
 
     ///541820 drains received datagrams before servicing private connections.
