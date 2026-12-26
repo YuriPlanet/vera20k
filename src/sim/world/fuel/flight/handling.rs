@@ -443,8 +443,12 @@ pub(crate) fn flight_controls(
             core.is_alive()
                 && height > 0
                 && !f.has_phase_callback()
-                && !matches!(current, Some(MissionType::Enter | MissionType::Retreat))
-                && mission.queued().known() != Some(MissionType::Enter)
+                && current != Some(MissionType::Retreat)
+                // A last bomb starts the trip home during the pull-up.
+                // Finish the climb while the airfield guides the turn.
+                && (old.diving
+                    || (current != Some(MissionType::Enter)
+                        && mission.queued().known() != Some(MissionType::Enter)))
         })
     else {
         controls.commit(modules, triggers, session, holder, old, Motion::default());
@@ -491,8 +495,8 @@ pub(crate) fn flight_controls(
         let (steer, nose) = next.steer(desired, heading, speed, limit);
         step.course = Some((steer, nose));
         step.cruise_percent = Some(next.cruise_percent());
-        // A holding pattern always has another leg ahead. The archived
-        // order stays at the centre, even for an aircraft out of ammo.
+        // Keep the archived order at the centre of the orbit, including
+        // while an empty jet waits for an available pad.
         let [x, y] = facing_step_world_xy(here, steer, 8 * CELL);
         if let Some(state) = entities
             .get_mut(id)
