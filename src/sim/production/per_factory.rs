@@ -48,7 +48,7 @@ use super::factory::{EnqueueOutcome, FactoryHolder, held_time_to_build_with_spee
 use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, settle_abandoned, start_active_production,
 };
-use super::production_queue::exit_produced_object;
+use super::production_queue::{exit_paid_product, exit_produced_object, finish_match_clone};
 use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::production_types::{PRODUCTION_STEPS, PlayerFactorySlotView, ProductionCategory};
 
@@ -845,9 +845,10 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             continue;
         }
         let mut delivery_building_id = building_id;
-        let mut exit = exit_produced_object(
+        let (mut exit, clone_ticket) = exit_paid_product(
             sim,
             rules,
+            holder,
             building_id,
             entity_id,
             (0, 0),
@@ -949,6 +950,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 ModuleEvent::birth(entity_id, Some(delivery_building_id)),
             );
             promote_or_remove_holder(sim, rules, owner_id, holder, effects);
+            finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
         } else if exit == BuildingExit::Failed {
             // A terminal exit failure, as stock's PLACE tail treats one
             // (`production_placement`): the product is abandoned and refunded.

@@ -69,7 +69,7 @@ use super::factory::FactoryHolder;
 use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, start_active_production,
 };
-use super::production_queue::exit_produced_object;
+use super::production_queue::{exit_paid_product, finish_match_clone};
 use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::{ProductionCancellation, ProductionCategory, ProductionSelection};
 use crate::sim::ai_observation;
@@ -257,9 +257,10 @@ fn exit_finished_object(
             return;
         }
     }
-    let exit = exit_produced_object(
+    let (exit, clone_ticket) = exit_paid_product(
         sim,
         rules,
+        holder,
         building,
         product,
         (0, 0),
@@ -280,6 +281,7 @@ fn exit_finished_object(
                     ProductionCancellation::Category(category),
                     effects,
                 );
+                finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
                 return;
             }
             // Ares' and Phobos' `BuildingClass_KickOutUnit_BuildingType`
@@ -307,6 +309,7 @@ fn exit_finished_object(
             sim.production
                 .edit_factories()
                 .remove_building_factory(building);
+            finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
         }
         BuildingExit::TryLater => {
             let frame = sim.session.binary_frame() as i32;

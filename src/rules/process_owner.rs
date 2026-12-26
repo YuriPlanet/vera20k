@@ -1013,6 +1013,9 @@ impl NativeRulesProcessOwner {
         processed.validate_saved_state()?;
         let mut rules = RuleSet::from_processed_rules(processed)?;
         rules.match_cheat=processed.saved_match_cheat()?;
+        if rules.match_cheat().is_some_and(|p|p.land_vehicle_clones()) && (rules.ares_form() || rules.npatch()) {
+            return Err(RulesError::InvalidSavedState("stock land vehicle clones do not support Ares or NPatch"));
+        }
         if rules.match_cheat().is_some_and(|p|p.income()!=1) && rules.ares_form() {
             return Err(RulesError::InvalidSavedState("match income profile does not support Ares storage"));
         }
@@ -1496,6 +1499,9 @@ impl NativeRulesProcessOwner {
             let mut rules=RuleSet::from_processed_rules(&processed)?;
             if approved.as_ref().is_some_and(|p|p.income()!=1) && rules.ares_form(){
                 return Err(RulesError::ExtModule("match income profile does not support Ares storage".into()));
+            }
+            if approved.as_ref().is_some_and(|p|p.land_vehicle_clones()) && (rules.ares_form() || rules.npatch()) {
+                return Err(RulesError::ExtModule("stock land vehicle clones do not support Ares or NPatch".into()));
             }
             rules.match_cheat=approved;
             Ok(rules)

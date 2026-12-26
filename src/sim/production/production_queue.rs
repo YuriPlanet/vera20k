@@ -218,6 +218,154 @@ pub(in crate::sim) fn npatch_holds_unfinished_factory(
         })
 }
 
+
+/// One non-cloneable, frame-local ticket from a successful original
+/// delivery. Its owner consumes it only after the paid slot settles.
+pub(super) struct MatchCloneTicket {
+    owner: InternedId,
+    type_id: InternedId,
+    producer: u64,
+    original: u64,
+}
+
+/// Paid completion adapter, separate from generic ExitObject. The old
+/// holder must still name this fully paid, limbo product. Reinforcement,
+/// native clone and script spawn exits cannot enter this path.
+pub(super) fn exit_paid_product(
+    sim: &mut Simulation, rules: &RuleSet, holder: FactoryHolder,
+    producer_id:u64, stable_id:u64, exit_cell:(i16,i16),
+    overlay_registry:Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects:&mut FrameEffects<'_>,
+)->(crate::sim::ai_base_building::BuildingExit,Option<MatchCloneTicket>) {
+    use crate::sim::ai_base_building::BuildingExit;
+    let original=match_clone_original(sim,rules,holder,producer_id,stable_id);
+    let result=exit_produced_object(sim,rules,producer_id,stable_id,exit_cell,overlay_registry,effects);
+    let ticket=original.filter(|_|result==BuildingExit::Placed
+        && sim.substrate.entities.get(stable_id).is_some_and(|e|e.has_live_contact_with(producer_id)))
+        .map(|(owner,type_id)|MatchCloneTicket{owner,type_id,producer:producer_id,original:stable_id});
+    (result,ticket)
+}
+
+/// Called after the original holder's native Complete/Abandon/promote tail.
+/// The ticket is consumed once and never persists across committed frames.
+pub(super) fn finish_match_clone(
+    sim:&mut Simulation,rules:&RuleSet,ticket:Option<MatchCloneTicket>,
+    overlay_registry:Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects:&mut FrameEffects<'_>,
+) {
+    let Some(MatchCloneTicket{owner,type_id,producer,original})=ticket else{return;};
+    if sim.production.factories().holders_insertion_ordered().any(|(_,factory)|
+        factory.object().is_some_and(|object|object.entity_id==Some(original))) {
+        return; // Native settlement did not release the original.
+    }
+    if sim.substrate.entities.get_with_status(original).is_some_and(|(entity,status)|
+        entity.owner()==owner && entity.type_ref()==type_id && status.is_object_alive() && !status.in_limbo()) {
+        deliver_match_land_vehicle_clones(sim,rules,owner,type_id,producer,original,overlay_registry,effects);
+    }
+}
+
+fn match_clone_original(sim:&Simulation,rules:&RuleSet,holder:FactoryHolder,
+    producer:u64,product:u64)->Option<(InternedId,InternedId)> {
+    use crate::rules::object_type::ObjectCategory;
+    use crate::sim::mission::MissionType;
+    let profile=rules.match_cheat().filter(|p|p.land_vehicle_clones())?;
+    if sim.session.game_mode()!=crate::sim::scenario_session::ScenarioGameMode::Skirmish
+        || rules.ares_form() || rules.npatch() {return None;}
+    let factory=sim.production.factories().factory(holder)?;
+    let owner=factory.owner();
+    if sim.houses.order().get(profile.seat()).copied()!=Some(owner)
+        || sim.interner.resolve(owner)!=profile.owner()
+        || !sim.houses.get(&owner)?.is_controlled_by_human(sim.session.rule_policy())
+        || factory.progress()!=PRODUCTION_STEPS || factory.balance()!=0
+        || factory.category()!=ProductionCategory::Vehicle
+        || factory.object()?.entity_id!=Some(product) {return None;}
+    let (entity,status)=sim.substrate.entities.get_with_status(product)?;
+    if entity.owner()!=owner || !status.in_limbo() || entity.production_start_price()<=0 {
+        return None;
+    }
+    let obj=entity_object_type(&sim.interner,entity,rules)?;
+    // Land-only and no building deployment: construction/sale provenance
+    // for type conversions and other product classes is a later slice.
+    if obj.category!=ObjectCategory::Vehicle || obj.naval || obj.deploys_into.is_some()
+        || obj.is_simple_deployer || obj.deploy_to_land {return None;}
+    let (building,hot)=sim.substrate.entities.get_with_hot(producer)?;
+    if building.owner()!=owner || hot.status().in_limbo() || !hot.status().is_object_alive()
+        || hot.mission().effective().known()==Some(MissionType::Unload)
+        || hot.mission().queued().known()==Some(MissionType::Unload)
+        || exit_arm(entity_object_type(&sim.interner,building,rules)?)!=ExitArm::Land
+    {return None;}
+    Some((owner,entity.type_ref()))
+}
+
+fn deliver_match_land_vehicle_clones(
+    sim:&mut Simulation,rules:&RuleSet,owner:InternedId,type_id:InternedId,
+    producer:u64,original:u64,
+    overlay_registry:Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects:&mut FrameEffects<'_>,
+) {
+    use crate::rules::object_type::ObjectCategory;
+    use crate::sim::ai_base_building::BuildingExit;
+    use crate::sim::mission::MissionType;
+    let Some(obj)=sim.interner.object_type_in_category(type_id,ObjectCategory::Vehicle,rules) else{return;};
+    let eligible=|sim:&Simulation|{
+        super::can_build::available_factories(
+            &sim.substrate.entities,&sim.interner,&sim.type_tech_levels,&sim.production,
+            &sim.session,&sim.debug_tools,&sim.houses,&sim.trigger_runtime,&sim.ext_modules,
+            rules,owner,obj,false,true,false)
+    };
+    // Stable-ID ordering is independent of UI selection and hash maps.
+    // Capture the roster once; recheck admission after every native exit.
+    let mut candidates=eligible(sim);
+    candidates.sort_unstable();
+    candidates.dedup();
+    for source in candidates {
+        if source==producer {continue;}
+        if !eligible(sim).contains(&source) {continue;}
+        if super::can_build::can_build(&sim.substrate.entities,&sim.interner,
+            &sim.type_tech_levels,&sim.production,&sim.session,&sim.debug_tools,
+            &sim.houses,&sim.trigger_runtime,&sim.ext_modules,rules,owner,obj,false,true)
+            !=super::can_build::CanBuild::Yes {break;}
+        // No paid holder or queued work is replaced or consumed. A busy
+        // door receives no free product and is never retried. Native
+        // ExitObject's alternate path is avoided by the idle mission gate.
+        let free=|sim:&Simulation|sim.substrate.entities.get_with_hot(source).is_some_and(|(building,hot)| {
+            building.owner()==owner
+                && hot.health().current()>0 && !hot.status().in_limbo()
+                && hot.status().is_object_alive() && !hot.status().is_warped_out()
+                && !hot.status().is_offline()
+                && hot.mission().effective().known()==Some(MissionType::Guard)
+                && hot.mission().queued().known()!=Some(MissionType::Unload)
+                && building.seldom.radio_contacts.is_empty()
+                && entity_object_type(&sim.interner,building,rules).is_some_and(|ty|
+                    exit_arm(ty)==ExitArm::Land && !ty.cloning)
+        }) && sim.production.factories().building_factory(source).is_none()
+            && sim.production.factories().factory(FactoryHolder::PlayerBuilding(source,ProductionCategory::Vehicle)).is_none()
+            && building_operational_state_with_power(&sim.substrate.entities,&sim.interner,
+                &sim.power_states,sim.session.binary_frame(),source,rules,true)==Some(true);
+        if !free(sim) {
+            log::info!(target:"match_cheat","R26-B2a clone skip original={original} factory={source} busy_or_ineligible");
+            continue;
+        }
+        // The same native constructor + ExitObject + scalar disposal used
+        // by existing Ares cloning. No naked spawn, no credit mutation,
+        // no Factory record and no recursive paid completion call.
+        let Some(copy)=sim.construct_resolved_object_limbo_at_height(obj,owner,0,0,0,0,rules,effects) else{continue;};
+        if let Some(entity)=sim.substrate.entities.get_mut(copy) {entity.record_match_free_clone();}
+        if !free(sim) {
+            let _=sim.discard_constructed_limbo(copy,rules,effects);
+            log::info!(target:"match_cheat","R26-B2a clone skip original={original} factory={source} changed_during_constructor");
+            continue;
+        }
+        let result=exit_produced_object(sim,rules,source,copy,(0,0),overlay_registry,effects);
+        if result==BuildingExit::Placed {
+            log::info!(target:"match_cheat","R26-B2a clone delivered original={original} factory={source} copy={copy} price=0");
+        } else {
+            let _=sim.discard_constructed_limbo(copy,rules,effects);
+            log::info!(target:"match_cheat","R26-B2a clone refused original={original} factory={source} copy={copy} result={result:?}");
+        }
+    }
+}
+
 /// BuildingClass::ExitObject_Main443C60 for one retained object.
 /// Human House PLACE and AI Building::Factory_AI use this same exit owner;
 /// their refund/retry/release policies remain with their respective callers.

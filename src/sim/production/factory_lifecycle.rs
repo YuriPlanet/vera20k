@@ -496,6 +496,11 @@ pub(super) fn start_active_production(
     // Resume and queue append never construct here or replace this quote.
     let product_owner = sim.substrate.entities.get(stable_id)?.owner();
     let start_price = cost_of(&sim.interner, &sim.houses, product_owner, obj, rules);
+    // i32::MIN is reserved for a native free-copy marker only in an
+    // approved B2 profile. A native indefinite/negative quote has no
+    // payable debt already; retain that zero-debt meaning without the tag.
+    let start_price = if start_price==i32::MIN
+        && rules.match_cheat().is_some_and(|p|p.land_vehicle_clones()) {0} else {start_price};
     let linked = sim
         .production
         .edit_factories()

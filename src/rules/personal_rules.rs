@@ -18,7 +18,7 @@ use crate::rules::ini_parser::IniFile;
 /// Explicit owner-approved offline match rule. The normalized House ordinal
 /// AND exact internal name must match the frozen launch roster. This is
 /// deliberately unrelated to any Wasm/Bridge command or observation grant.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "MatchCheatInput")]
 pub struct MatchCheatProfile {
     seat: u8,
@@ -26,7 +26,11 @@ pub struct MatchCheatProfile {
     income: u8,
     opening_credits: i32,
     power: u8,
+    #[serde(default, skip_serializing_if = "clone_off")]
+    land_vehicle_clones: bool,
 }
+
+fn clone_off(value:&bool)->bool {!*value}
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,11 +40,13 @@ struct MatchCheatInput {
     income: u8,
     opening_credits: i32,
     power: u8,
+    #[serde(default)]
+    land_vehicle_clones: bool,
 }
 impl TryFrom<MatchCheatInput> for MatchCheatProfile {
     type Error = String;
     fn try_from(v: MatchCheatInput) -> Result<Self, String> {
-        Self::approve(v.seat, v.owner, v.income, v.opening_credits, v.power)
+        Self::approve_with_land_vehicle_clones(v.seat, v.owner, v.income, v.opening_credits, v.power, v.land_vehicle_clones)
     }
 }
 
@@ -50,33 +56,58 @@ impl MatchCheatProfile {
     pub fn approve(seat:u8, owner:String, income:u8, opening_credits:i32, power:u8)
         -> Result<Self,String>
     {
+        Self::approve_with_land_vehicle_clones(seat,owner,income,opening_credits,power,false)
+    }
+    /// Independently opt in to the bounded stock land-vehicle completion
+    /// policy. A clone-only profile is valid; other axes remain neutral.
+    pub fn approve_with_land_vehicle_clones(seat:u8,owner:String,income:u8,opening_credits:i32,
+        power:u8,land_vehicle_clones:bool)->Result<Self,String> {
         if seat>=32 || owner.is_empty() || owner.len()>64
             || !owner.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_' || b==b'-')
             || owner.eq_ignore_ascii_case("Neutral") || owner.eq_ignore_ascii_case("Special")
             || !(1..=5).contains(&income) || !(1..=5).contains(&power)
             || !(0..=100_000).contains(&opening_credits)
-            || (income==1 && power==1 && opening_credits==0)
+            || (income==1 && power==1 && opening_credits==0 && !land_vehicle_clones)
         {return Err("invalid or empty match cheat approval".into());}
-        Ok(Self{seat,owner,income,opening_credits,power})
+        Ok(Self{seat,owner,income,opening_credits,power,land_vehicle_clones})
     }
     pub fn seat(&self)->usize {usize::from(self.seat)}
     pub fn owner(&self)->&str {&self.owner}
     pub fn income(&self)->u8 {self.income}
     pub fn opening_credits(&self)->i32 {self.opening_credits}
     pub fn power(&self)->u8 {self.power}
+    pub fn land_vehicle_clones(&self)->bool {self.land_vehicle_clones}
     pub fn audit(&self)->String {
-        format!("v1:{}:{}:{}:{}:{}",self.seat,self.owner,self.income,self.opening_credits,self.power)
+        if self.land_vehicle_clones {
+            format!("v2:{}:{}:{}:{}:{}:land_vehicle_clones",self.seat,self.owner,self.income,self.opening_credits,self.power)
+        } else {
+            format!("v1:{}:{}:{}:{}:{}",self.seat,self.owner,self.income,self.opening_credits,self.power)
+        }
     }
     pub(crate) fn from_audit(text:&str)->Result<Self,String> {
         let fields:Vec<_>=text.split(':').collect();
-        let ["v1",seat,owner,income,opening,power]=fields.as_slice() else {
-            return Err("unknown saved match cheat profile".into());
+        let (seat,owner,income,opening,power,clones)=match fields.as_slice() {
+            ["v1",seat,owner,income,opening,power]=>(*seat,*owner,*income,*opening,*power,false),
+            ["v2",seat,owner,income,opening,power,"land_vehicle_clones"]=>(*seat,*owner,*income,*opening,*power,true),
+            _=>return Err("unknown saved match cheat profile".into()),
         };
-        let profile=Self::approve(seat.parse().map_err(|_|"invalid seat")?,(*owner).to_owned(),
+        let profile=Self::approve_with_land_vehicle_clones(seat.parse().map_err(|_|"invalid seat")?,owner.to_owned(),
             income.parse().map_err(|_|"invalid income")?,opening.parse().map_err(|_|"invalid opening credits")?,
-            power.parse().map_err(|_|"invalid power")?)?;
+            power.parse().map_err(|_|"invalid power")?,clones)?;
         if profile.audit()!=text {return Err("noncanonical match cheat record".into());}
         Ok(profile)
+    }
+}
+
+impl std::hash::Hash for MatchCheatProfile {
+    fn hash<H:std::hash::Hasher>(&self,state:&mut H) {
+        use std::hash::Hash;
+        self.seat.hash(state);
+        self.owner.hash(state);
+        self.income.hash(state);
+        self.opening_credits.hash(state);
+        self.power.hash(state);
+        if self.land_vehicle_clones {b"land-vehicle-clones-v2".hash(state);}
     }
 }
 
@@ -138,7 +169,7 @@ pub struct PersonalRules {
     automation_allowed: bool,
     /// Decode the retired override only from recorded rules. It must still
     /// contribute to an old replay's scenario and compatibility digest.
-    #[serde(default, rename = "original_ai", skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, rename = "original_ai", skip_serializing_if = "clone_off")]
     legacy_original_ai: bool,
     /// VERA improvement: the skirmish Game Options' Fix Original Gameplay
     /// Bugs box (`[VERA] FixOriginalBugs=` in VERA.INI). It sets `[General]
@@ -149,7 +180,7 @@ pub struct PersonalRules {
     /// host's ([`HostRules`](crate::skirmish_launch::HostRules));
     /// docs/en/original-bug-fixes.md. Left out while off, so a replay
     /// recorded without it reads in a build from before the switch.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "clone_off")]
     fix_original_bugs: bool,
     /// VERA optional gameplay balance: the Unit Rebalance box (`[VERA]
     /// UnitRebalance=` in VERA.INI, Skirmish and Multiplayer Game Options).
@@ -158,7 +189,7 @@ pub struct PersonalRules {
     /// or map overrides intact.
     /// A network room plays its host's ([`HostRules`](crate::skirmish_launch::HostRules)).
     /// Left out while off, so stock replays and digests stay unchanged.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "clone_off")]
     unit_rebalance: bool,
     /// A room records both choices, including an explicit VERA20K default.
     /// Old recordings and ordinary offline play retain authored map rules.
