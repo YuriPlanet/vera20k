@@ -240,7 +240,19 @@ pub(super) fn exit_paid_product(
 )->(crate::sim::ai_base_building::BuildingExit,Option<MatchCloneTicket>) {
     use crate::sim::ai_base_building::BuildingExit;
     let original=match_clone_original(sim,rules,holder,producer_id,stable_id);
+    #[cfg(any(test, feature = "test-support"))]
+    if rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) {
+        match_clone_trace_airfield(sim,rules,producer_id,"paid-before-exit");
+    }
     let result=exit_produced_object(sim,rules,producer_id,stable_id,exit_cell,overlay_registry,effects);
+    #[cfg(any(test, feature = "test-support"))]
+    if rules.match_cheat().is_some_and(|p|p.any_mobile_clones())
+        && sim.substrate.entities.get(producer_id).and_then(|b|entity_object_type(&sim.interner,b,rules))
+            .is_some_and(|ty|ty.helipad && ty.number_of_docks>1) {
+        eprintln!("R26-B2b2-C1 paid ticket: product={stable_id} producer={producer_id} qualified={} exit={result:?} witness={}",
+            original.is_some(),match_clone_delivery_witness(sim,ProductionCategory::Aircraft,producer_id,stable_id));
+        match_clone_trace_airfield(sim,rules,producer_id,"paid-after-exit");
+    }
     let ticket=original.filter(|(_,_,category)|result==BuildingExit::Placed
         && match_clone_delivery_witness(sim,*category,producer_id,stable_id))
         .map(|(owner,type_id,category)|MatchCloneTicket{owner,type_id,category,producer:producer_id,original:stable_id});
@@ -395,6 +407,64 @@ fn match_clone_dock_room(sim:&Simulation,rules:&RuleSet,building:&crate::sim::ga
     })
 }
 
+/// An airfield's native UnitReload handler uses Repair while it services
+/// existing aircraft. This is not building construction, sale or a
+/// separate paid holder. Allow only that stock, partly occupied multi-pad
+/// case; all physical, ownership and holder checks still apply.
+fn match_clone_mission_admits(
+    building:&crate::sim::game_entity::GameEntity,
+    factory:&crate::rules::object_type::ObjectType,category:ProductionCategory,
+    effective:Option<crate::sim::mission::MissionType>,
+    queued:crate::sim::mission::MissionId,
+)->bool {
+    use crate::sim::mission::{MissionId,MissionType};
+    if effective==Some(MissionType::Guard) {
+        return queued.known()!=Some(MissionType::Unload);
+    }
+    category==ProductionCategory::Aircraft
+        && effective==Some(MissionType::Repair)
+        && factory.helipad && factory.unit_reload && !factory.unit_repair
+        && !factory.bunker && !factory.hospital && !factory.armory()
+        && factory.number_of_docks>1
+        && !building.seldom.radio_contacts.is_empty()
+        && building.seldom.radio_contacts.first_free().is_some()
+        && (queued==MissionId::NONE || matches!(queued.known(),Some(MissionType::Guard|MissionType::Repair)))
+}
+
+/// Diagnostic reads for the new multi-dock path. These do not modify
+/// mission, radio links, ownership, coordinates or production records.
+#[cfg(any(test, feature = "test-support"))]
+fn match_clone_trace_airfield(sim:&Simulation,rules:&RuleSet,id:u64,stage:&str) {
+    let Some((building,hot))=sim.substrate.entities.get_with_hot(id) else{return;};
+    let Some(ty)=entity_object_type(&sim.interner,building,rules) else{return;};
+    if !ty.helipad || ty.number_of_docks<=1 {return;}
+    let contacts=&building.seldom.radio_contacts;
+    let pads:Vec<_>=ty.pads.iter().map(|p|p.lepton_offset).collect();
+    let slots:Vec<_>=(0..contacts.capacity()).map(|i|contacts.slot(i)).collect();
+    let center=crate::sim::movement::ground_pose::object_get_coords(
+        building,hot.status().on_bridge(),sim.map.resolved_terrain.as_ref());
+    let mission_ok=match_clone_mission_admits(building,ty,ProductionCategory::Aircraft,
+        hot.mission().effective().known(),hot.mission().queued());
+    let room=match_clone_dock_room(sim,rules,building,ty,ProductionCategory::Aircraft);
+    let operational=building_operational_state_with_power(&sim.substrate.entities,&sim.interner,
+        &sim.power_states,sim.session.binary_frame(),id,rules,true);
+    let building_holder=sim.production.factories().building_factory(id).is_some();
+    let player_holder=sim.production.factories().factory(FactoryHolder::PlayerBuilding(id,ProductionCategory::Aircraft)).is_some();
+    eprintln!("R26-B2b2-C1 clone gate: stage={stage} frame={} factory={id} mission={} queued={} mission_ok={mission_ok} room={room} operational={operational:?} hp={} limbo={} offline={} warped={} holders={building_holder}/{player_holder} center=({},{},{}) slots={slots:?} pads={pads:?} first_free={:?}",
+        sim.session.binary_frame(),hot.mission().effective().raw(),hot.mission().queued().raw(),
+        hot.health().current(),hot.status().in_limbo(),hot.status().is_offline(),hot.status().is_warped_out(),
+        center.x,center.y,center.z,contacts.first_free());
+    for e in sim.substrate.entities.values() {
+        if e.category()!=EntityCategory::Aircraft {continue;}
+        if let Some((_,status))=sim.substrate.entities.get_with_status(e.stable_id()) {
+            let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),sim.map.resolved_terrain.as_ref());
+            eprintln!("R26-B2b2-C1 gate aircraft: id={} free={} alive={} limbo={} xyz=({},{},{}) owner_match={} reciprocal={}",
+                e.stable_id(),e.is_match_free_clone(),status.is_object_alive(),status.in_limbo(),p.x,p.y,p.z,
+                e.owner()==building.owner(),e.has_live_contact_with(id));
+        }
+    }
+}
+
 fn deliver_match_mobile_clones(
     sim:&mut Simulation,rules:&RuleSet,owner:InternedId,type_id:InternedId,category:ProductionCategory,
     producer:u64,original:u64,
@@ -402,7 +472,6 @@ fn deliver_match_mobile_clones(
     effects:&mut FrameEffects<'_>,
 ) {
     use crate::sim::ai_base_building::BuildingExit;
-    use crate::sim::mission::MissionType;
     if !match_clone_owner_admits(sim,rules,owner) {return;}
     let Some(obj)=sim.interner.object_type_in_category(type_id,category.object_category(),rules) else{return;};
     if !match_clone_class_admits(rules,obj) {return;}
@@ -417,14 +486,28 @@ fn deliver_match_mobile_clones(
     let mut candidates=eligible(sim);
     candidates.sort_unstable();
     candidates.dedup();
+    #[cfg(any(test, feature = "test-support"))]
+    if category==ProductionCategory::Aircraft {
+        eprintln!("R26-B2b2-C1 clone roster: original={original} producer={producer} candidates={candidates:?}");
+    }
     for source in candidates {
         if !match_clone_owner_admits(sim,rules,owner) {break;}
         if source==producer {continue;}
+        #[cfg(any(test, feature = "test-support"))]
+        if category==ProductionCategory::Aircraft {
+            match_clone_trace_airfield(sim,rules,source,"clone-before-admission");
+        }
         if !eligible(sim).contains(&source) {continue;}
         if super::can_build::can_build(&sim.substrate.entities,&sim.interner,
             &sim.type_tech_levels,&sim.production,&sim.session,&sim.debug_tools,
             &sim.houses,&sim.trigger_runtime,&sim.ext_modules,rules,owner,obj,false,true)
-            !=super::can_build::CanBuild::Yes {break;}
+            !=super::can_build::CanBuild::Yes {
+            #[cfg(any(test, feature = "test-support"))]
+            if category==ProductionCategory::Aircraft {
+                eprintln!("R26-B2b2-C1 clone refused: original={original} factory={source} CanBuild");
+            }
+            break;
+        }
         // No paid holder or queued work is replaced or consumed. A busy
         // door receives no free product and is never retried. Native
         // ExitObject's alternate path is avoided by the idle mission gate.
@@ -433,30 +516,50 @@ fn deliver_match_mobile_clones(
                 && hot.health().current()>0 && !hot.status().in_limbo()
                 && hot.status().is_object_alive() && !hot.status().is_warped_out()
                 && !hot.status().is_offline()
-                && hot.mission().effective().known()==Some(MissionType::Guard)
-                && hot.mission().queued().known()!=Some(MissionType::Unload)
                 && entity_object_type(&sim.interner,building,rules).is_some_and(|ty|
                     match_clone_factory_admits(obj,ty)
+                        && match_clone_mission_admits(building,ty,category,
+                            hot.mission().effective().known(),hot.mission().queued())
                         && match_clone_dock_room(sim,rules,building,ty,category))
         }) && sim.production.factories().building_factory(source).is_none()
             && sim.production.factories().factory(FactoryHolder::PlayerBuilding(source,category)).is_none()
             && building_operational_state_with_power(&sim.substrate.entities,&sim.interner,
                 &sim.power_states,sim.session.binary_frame(),source,rules,true)==Some(true);
         if !free(sim) {
+            #[cfg(any(test, feature = "test-support"))]
+            if category==ProductionCategory::Aircraft {
+                eprintln!("R26-B2b2-C1 clone refused: original={original} factory={source} busy_or_ineligible");
+            }
             log::info!(target:"match_cheat","R26-B2a clone skip original={original} factory={source} busy_or_ineligible");
             continue;
         }
         // The same native constructor + ExitObject + scalar disposal used
         // by existing Ares cloning. No naked spawn, no credit mutation,
         // no Factory record and no recursive paid completion call.
-        let Some(copy)=sim.construct_resolved_object_limbo_at_height(obj,owner,0,0,0,0,rules,effects) else{continue;};
+        let Some(copy)=sim.construct_resolved_object_limbo_at_height(obj,owner,0,0,0,0,rules,effects) else{
+            #[cfg(any(test, feature = "test-support"))]
+            if category==ProductionCategory::Aircraft {
+                eprintln!("R26-B2b2-C1 clone refused: original={original} factory={source} constructor");
+            }
+            continue;
+        };
         if let Some(entity)=sim.substrate.entities.get_mut(copy) {entity.record_match_free_clone();}
         if !match_clone_owner_admits(sim,rules,owner) || !free(sim) {
+            #[cfg(any(test, feature = "test-support"))]
+            if category==ProductionCategory::Aircraft {
+                eprintln!("R26-B2b2-C1 clone refused: original={original} factory={source} copy={copy} changed_during_constructor");
+                match_clone_trace_airfield(sim,rules,source,"clone-after-constructor");
+            }
             let _=sim.discard_constructed_limbo(copy,rules,effects);
             log::info!(target:"match_cheat","R26-B2a clone skip original={original} factory={source} changed_during_constructor");
             continue;
         }
         let result=exit_produced_object(sim,rules,source,copy,(0,0),overlay_registry,effects);
+        #[cfg(any(test, feature = "test-support"))]
+        if category==ProductionCategory::Aircraft {
+            eprintln!("R26-B2b2-C1 clone exit: original={original} factory={source} copy={copy} native={result:?}");
+            match_clone_trace_airfield(sim,rules,source,"clone-after-exit");
+        }
         if result==BuildingExit::Placed {
             if matches!(rules.match_cheat(),Some(p) if p.computer_mobile_clones()) {
                 sim.note_mission_spawned_entities();

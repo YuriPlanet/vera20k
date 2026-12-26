@@ -5254,6 +5254,16 @@ fn match_cheat_b2b2_partial_airfield_two_paid_completions() {
         for n in 1..=2 {
             match_cheat_b2b_order(&mut sim,&rules,C::Aircraft,&[factories[0]]);
             match_cheat_b2b_deliver(&mut sim,&rules,C::Aircraft,(n-1)*2);
+            let actual=match_cheat_b2b2_products(&sim,C::Aircraft,false,true);
+            eprintln!("R26-B2b2-C1 docks: independent={independent} order={n} all_products={actual:?} live={:?}",
+                match_cheat_b2b2_products(&sim,C::Aircraft,false,false));
+            for &id in &actual {
+                let (e,status)=sim.entities().get_with_status(id).unwrap();
+                let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),sim.resolved_terrain());
+                let linked:Vec<_>=factories.iter().copied().filter(|f|e.has_live_contact_with(*f)).collect();
+                eprintln!("R26-B2b2-C1 aircraft: id={id} free={} limbo={} xyz=({},{},{}) linked={linked:?}",
+                    e.is_match_free_clone(),status.in_limbo(),p.x,p.y,p.z);
+            }
             let ids=match_cheat_b2b2_check(&sim,&rules,C::Aircraft,false,n*2,n);
             assert_eq!(before-sim.houses()[&owner].economy().available_money(),540*n as i32);
             let mut coords=Vec::new();
@@ -5381,7 +5391,13 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
         // useless harvester. Real damage, Repair order, contact, service,
         // On_Sold and removal/credit are required; no direct sale call.
         sim.entities_mut_for_test().get_mut(id).unwrap().set_useless(true);
-        let wh=sim.interner().get("B2BWH").expect("registered warhead");
+        // Rules owns WarheadType allocation. The synthetic world's
+        // intern_rule_type_ids only interns techno/superweapon names;
+        // direct damage fixtures must intern a resolved warhead explicitly.
+        assert!(rules.warhead("B2BWH").is_some(),"resolved damage warhead");
+        let wh=sim.interner_mut_for_test().intern("B2BWH");
+        assert_eq!(sim.interner().get("B2BWH"),Some(wh));
+        eprintln!("R26-B2b2-C1 repair: product={id} warhead=B2BWH resolved/interned");
         sim.commit_direct_damage_receiver(&rules,Some(rules.overlay_registry()),
             EntityDamageEvent::direct_receiver(id,75,0,0,None,wh,
                 ReceiverCallFlags{ignore_defenses:true,arg6:false}),
