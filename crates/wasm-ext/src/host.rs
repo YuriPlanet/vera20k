@@ -117,6 +117,7 @@ macro_rules! for_each_import {
         $wrap!("get", get(reference: i64, prop: i32, out: i32) -> i32);
         $wrap!("query_entry", query_entry(actor: i64, target: i64, out: i32) -> i32);
         $wrap!("submit_entry", submit_entry(actor: i64, target: i64) -> i32);
+        $wrap!("query_factory", query_factory(holder: i64, scope: i32, category: i32, field: i32, out: i32) -> i32);
         $wrap!("get_many", get_many(refs: i32, n: i32, props: i32, m: i32, out: i32, count_out: i32) -> i32);
         $wrap!("set", set(reference: i64, prop: i32, value: i64) -> i32);
         $wrap!("modify", modify(reference: i64, prop: i32, op: i32, value: i64, frames: i32, source: i64, group: i32, out: i32) -> i32);
@@ -525,6 +526,14 @@ pub(crate) fn submit_entry(g: &mut dyn Guest, actor: i64, target: i64) -> R<i32>
     deny_in_decide(g, "submit_entry")?;
     let result = enter(g, 0)?.submit_entry(actor, target);
     Ok(result.map_err(|error| fail(g, error))? as i32)
+}
+
+pub(crate) fn query_factory(g: &mut dyn Guest, holder: i64, scope: i32, category: i32, field: i32, out: i32) -> R<i32> {
+    let result = enter(g, 0)?.query_factory(holder, scope, category, field);
+    let (value, status) = result.map_err(|error| fail(g, error))?;
+    let value = if status == Status::Ok { value } else { 0 };
+    write(g, out, &value.to_le_bytes())?;
+    Ok(status as i32)
 }
 
 /// `get_many` (appendix "Other layouts"): `n x m` scalar reads, row-major,

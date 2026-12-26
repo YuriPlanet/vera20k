@@ -43,6 +43,7 @@ pub const IMPORTS: &[(&str, &str)] = &[
     ("get", "(ref: i64, prop: i32, out: ptr) -> status"),
     ("query_entry", "(actor: i64, target: i64, out: ptr) -> status"),
     ("submit_entry", "(actor: i64, target: i64) -> status"),
+    ("query_factory", "(holder: i64, scope: i32, category: i32, field: i32, out: ptr) -> status"),
     (
         "get_many",
         "(refs: ptr, n: i32, props: ptr, m: i32, out: ptr, count_out: ptr) -> status",
@@ -358,6 +359,27 @@ pub mod routine_kind {
 pub const FACTORY_KINDS: [&str; 6] = [
     "Building", "Defense", "Infantry", "Vehicle", "Naval", "Aircraft",
 ];
+
+/// Provisional scalar query_factory holder scopes and fields. Category
+/// uses FACTORY_KINDS, not the Rust enum discriminant.
+pub mod factory_query {
+    pub const HOUSE: i32 = 0;
+    pub const NATIVE_BUILDING: i32 = 1;
+    pub const PLAYER_BUILDING: i32 = 2;
+    pub const EXISTS: i32 = 0;
+    pub const GENERATION: i32 = 1;
+    pub const PRODUCT_TYPE: i32 = 2;
+    pub const PROGRESS: i32 = 3;
+    pub const READY: i32 = 4;
+    pub const QUEUED: i32 = 5;
+    pub const BALANCE_OWED: i32 = 6;
+    pub const SUSPENDED: i32 = 7;
+    pub const ON_HOLD: i32 = 8;
+    pub const EXACT_WAITING: i32 = 9;
+    pub const EFFECTIVE_INDEPENDENT: i32 = 10;
+    pub const RULE_INDEPENDENT: i32 = 11;
+    pub const PRIMARY: i32 = 12;
+}
 
 /// A property's ID by name, ASCII case-insensitive.
 pub fn property_id(name: &str) -> Option<i32> {
@@ -801,6 +823,12 @@ pub trait SimHost {
     /// query_entry. The result is admission, not execution or boarding.
     fn submit_entry(&mut self, _actor: i64, _target: i64) -> Result<Status, Invalid> {
         Ok(Status::Unsupported)
+    }
+    /// Provisional own-house, exact-holder production observation. Never
+    /// collapses Building/PlayerBuilding/House into the same record.
+    fn query_factory(&mut self, _holder: i64, _scope: i32, _category: i32, _field: i32)
+        -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
     }
     /// Writes a property through its owner; `prop` is a [`PROPERTIES`] ID.
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid>;

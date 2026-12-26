@@ -1798,3 +1798,84 @@ fn standard_context_entry_guest_rechecks_at_dispatch_and_boards_only_when_valid(
         }
     }
 }
+
+#[test]
+fn standard_factory_query_distinguishes_exact_holders_and_effective_routing() {
+    use crate::sim::production::{Demand, FactoryHolder, ProductionCategory};
+    use vera20k_wasm_ext::factory_query as q;
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nPerFactoryQueues=yes\n[Countries]\n0=Russians\n1=Americans\n\
+         [VehicleTypes]\n0=PROBEUNIT\n[BuildingTypes]\n0=PROBEFACTORY\n\
+         [PROBEUNIT]\nOwner=Russians,Americans\nCost=540\nStrength=300\nSpeed=4\nTechLevel=1\n\
+         [PROBEFACTORY]\nOwner=Russians,Americans\nFactory=UnitType\nStrength=900\nFoundation=1x1\n",
+    )).expect("factory read fixture");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x12_001);
+    let a = sim.spawn_object("PROBEFACTORY", "Russians", 4, 4, 0, &rules).expect("a");
+    let b = sim.spawn_object("PROBEFACTORY", "Russians", 6, 4, 0, &rules).expect("b");
+    let foreign = sim.spawn_object("PROBEFACTORY", "Americans", 12, 12, 0, &rules).expect("foreign");
+    sim.spawn_object("PROBEUNIT", "Russians", 4, 6, 0, &rules).expect("interner type");
+    sim.resolve_type_handles(&rules);
+    let owner = sim.houses().order()[0];
+    let rival = sim.houses().order()[1];
+    let ty = sim.interner().get("PROBEUNIT").expect("interned product");
+    let cat = ProductionCategory::Vehicle;
+    // Deliberate registry fixture, not a simulated production run: put
+    // distinct balances in actual holder keys to prove there is no alias.
+    for (holder, house, cost) in [
+        (FactoryHolder::House(owner, cat), owner, 540),
+        (FactoryHolder::PlayerBuilding(a, cat), owner, 300),
+        (FactoryHolder::PlayerBuilding(b, cat), owner, 700),
+        (FactoryHolder::PlayerBuilding(foreign, cat), rival, 999),
+    ] {
+        let _ = sim.production_mut_for_test().edit_factories().enqueue_at(
+            holder, house, cat, ty, cost, 20, false, false,
+        );
+    }
+    sim.production_mut_for_test().factories_mut().create_building_factory_for_test(
+        a, owner, cat, ty, 100, 810,
+    );
+    let production = sim.production_mut_for_test();
+    for (scope, order) in [(&[a][..], 1001), (&[a, b][..], 1002), (&[][..], 1003)] {
+        production.demand_mut().push(Demand::new(owner, cat, ty, scope, order));
+    }
+    production.mark_primary_factory(a);
+    assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
+        0, 0, BotSeatPolicy::StandardPlayer,
+    ));
+    let source = ModuleSource::Bot(0);
+    sim.with_module_host(&rules, source, |host| {
+        let mut get = |holder, scope, field| host.query_factory(holder, scope, 3, field).expect("query factory");
+        assert_eq!(get(house_ref(0), q::HOUSE, q::RULE_INDEPENDENT), (1, Status::Ok));
+        assert_eq!(get(house_ref(0), q::HOUSE, q::EFFECTIVE_INDEPENDENT), (0, Status::Ok),
+            "a rule flag does not change the actual bot command route");
+        assert_eq!(get(house_ref(0), q::HOUSE, q::BALANCE_OWED), (540, Status::Ok));
+        assert_eq!(get(a as i64, q::PLAYER_BUILDING, q::BALANCE_OWED), (300, Status::Ok));
+        assert_eq!(get(b as i64, q::PLAYER_BUILDING, q::BALANCE_OWED), (700, Status::Ok));
+        assert_eq!(get(a as i64, q::NATIVE_BUILDING, q::BALANCE_OWED), (810, Status::Ok));
+        assert_eq!(get(b as i64, q::NATIVE_BUILDING, q::EXISTS), (0, Status::Ok));
+        assert_eq!(get(b as i64, q::NATIVE_BUILDING, q::BALANCE_OWED), (0, Status::NotFound));
+        assert_eq!(get(a as i64, q::PLAYER_BUILDING, q::QUEUED), (1, Status::Ok));
+        assert_eq!(get(a as i64, q::PLAYER_BUILDING, q::EXACT_WAITING), (1, Status::Ok));
+        assert_eq!(get(b as i64, q::PLAYER_BUILDING, q::EXACT_WAITING), (0, Status::Ok));
+        assert_eq!(get(a as i64, q::PLAYER_BUILDING, q::PRIMARY), (1, Status::Ok));
+        assert_eq!(get(foreign as i64, q::PLAYER_BUILDING, q::EXISTS), (0, Status::Gone));
+        assert_eq!(get(0x1111_1111, q::PLAYER_BUILDING, q::EXISTS), (0, Status::Gone));
+        assert_eq!(get(house_ref(1), q::HOUSE, q::BALANCE_OWED), (0, Status::Gone));
+        assert_eq!(get(a as i64, q::PLAYER_BUILDING, q::PRODUCT_TYPE),
+            (type_ref(NAME_TECHNO_TYPE, rules.type_handle("PROBEUNIT").unwrap().0), Status::Ok));
+    });
+    let guest = wat::parse_str(format!(r#"(module
+      (import "vera:sim@1.0" "query_factory" (func $query (param i64 i32 i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "on_frame")
+        (i32.store (i32.const 0) (call $query (i64.const {a}) (i32.const 2) (i32.const 3) (i32.const 6) (i32.const 16)))
+        (i32.store (i32.const 4) (call $query (i64.const {foreign}) (i32.const 2) (i32.const 3) (i32.const 6) (i32.const 24)))))"#))
+        .expect("factory guest");
+    sim.install_ext_module(&rules, source, &guest).expect("install factory guest");
+    sim.run_ext_module_phase_impl(&rules, None, &mut crate::sim::world::FrameEffects::default());
+    let memory = sim.ext_modules().slot_memory_for_test(0);
+    assert_eq!(i32::from_le_bytes(memory[0..4].try_into().unwrap()), Status::Ok as i32);
+    assert_eq!(i64::from_le_bytes(memory[16..24].try_into().unwrap()), 300);
+    assert_eq!(i32::from_le_bytes(memory[4..8].try_into().unwrap()), Status::Gone as i32);
+    assert_eq!(i64::from_le_bytes(memory[24..32].try_into().unwrap()), 0);
+}

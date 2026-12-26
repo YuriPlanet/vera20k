@@ -1146,6 +1146,110 @@ impl SimHost for Host<'_, '_> {
         })
     }
 
+    fn query_factory(&mut self, holder: i64, scope: i32, category: i32, field: i32)
+        -> Result<(i64, Status), Invalid> {
+        use crate::sim::production::{FactoryHolder, PRODUCTION_STEPS, ProductionCategory};
+        use vera20k_wasm_ext::factory_query as q;
+
+        if !self.is_standard_player() {
+            return Ok((0, Status::Unsupported));
+        }
+        if !(q::HOUSE..=q::PLAYER_BUILDING).contains(&scope)
+            || !(q::EXISTS..=q::PRIMARY).contains(&field)
+        {
+            return Ok((0, Status::Unsupported));
+        }
+        let category = match category {
+            0 => ProductionCategory::Building,
+            1 => ProductionCategory::Defense,
+            2 => ProductionCategory::Infantry,
+            3 => ProductionCategory::Vehicle,
+            4 => ProductionCategory::Ship,
+            5 => ProductionCategory::Aircraft,
+            _ => return Ok((0, Status::Unsupported)),
+        };
+        let Some(index) = self.seat_house() else { return Ok((0, Status::Gone)); };
+        let Some(&owner) = self.sim.houses().order().get(index) else { return Ok((0, Status::Gone)); };
+        let holder = match (scope, decode_ref(holder)?) {
+            (q::HOUSE, Some(Ref::House(house))) if house == index => FactoryHolder::House(owner, category),
+            (q::NATIVE_BUILDING | q::PLAYER_BUILDING, Some(Ref::Object(id))) => {
+                if !self.sim.entities().get_with_status(id).is_some_and(|(entity, status)| {
+                    entity.owner() == owner && status.is_active()
+                        && entity.category() == crate::map::entities::EntityCategory::Structure
+                }) {
+                    return Ok((0, Status::Gone));
+                }
+                if scope == q::NATIVE_BUILDING {
+                    FactoryHolder::Building(id)
+                } else {
+                    FactoryHolder::PlayerBuilding(id, category)
+                }
+            }
+            _ => return Ok((0, Status::Gone)),
+        };
+        let production = self.sim.production();
+        match field {
+            q::EFFECTIVE_INDEPENDENT | q::RULE_INDEPENDENT => {
+                if scope != q::HOUSE {
+                    return Ok((0, Status::Unsupported));
+                }
+                let independent = if field == q::EFFECTIVE_INDEPENDENT {
+                    self.sim.uses_per_factory_commands(self.rules, owner)
+                } else {
+                    self.rules.general.per_factory_queues
+                };
+                return Ok((i64::from(independent), Status::Ok));
+            }
+            q::EXACT_WAITING => {
+                let FactoryHolder::PlayerBuilding(id, _) = holder else {
+                    return Ok((0, Status::Unsupported));
+                };
+                // Count only demands scoped solely to this building. Shared
+                // and multi-building demands must never be counted twice.
+                let count = production.demands().iter().filter(|demand| {
+                    demand.owner() == owner && demand.category() == category && demand.scope() == [id]
+                }).count();
+                return Ok((count as i64, Status::Ok));
+            }
+            q::PRIMARY => {
+                let id = match holder {
+                    FactoryHolder::Building(id) | FactoryHolder::PlayerBuilding(id, _) => id,
+                    _ => return Ok((0, Status::Unsupported)),
+                };
+                return Ok((i64::from(production.is_primary_factory(id)), Status::Ok));
+            }
+            _ => {}
+        }
+        let factory = production.factories().factory(holder)
+            .filter(|factory| factory.owner() == owner && factory.category() == category);
+        if field == q::EXISTS {
+            return Ok((i64::from(factory.is_some()), Status::Ok));
+        }
+        let Some(factory) = factory else { return Ok((0, Status::NotFound)); };
+        let view = factory.view();
+        let value = match field {
+            q::GENERATION => match i64::try_from(view.construction_order()) {
+                Ok(value) => value,
+                Err(_) => return Ok((0, Status::Unsupported)),
+            },
+            q::PRODUCT_TYPE => match view.object {
+                None => 0,
+                Some(object) => match self.sim.interner().type_handle(object.type_id, self.rules) {
+                    Some(handle) => type_ref(NAME_TECHNO_TYPE, handle.0),
+                    None => return Ok((0, Status::NotFound)),
+                },
+            },
+            q::PROGRESS => i64::from(view.progress.min(PRODUCTION_STEPS)) * 100 / i64::from(PRODUCTION_STEPS),
+            q::READY => i64::from(view.complete_object().is_some()),
+            q::QUEUED => i64::from(view.object.is_some()) + view.queue.len() as i64,
+            q::BALANCE_OWED => i64::from(factory.balance()),
+            q::SUSPENDED => i64::from(factory.suspended()),
+            q::ON_HOLD => i64::from(factory.on_hold()),
+            _ => return Ok((0, Status::Unsupported)),
+        };
+        Ok((value, Status::Ok))
+    }
+
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         if self.is_standard_player() {
             let name = property_name(prop).unwrap_or_default();
