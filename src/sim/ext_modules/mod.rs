@@ -1079,6 +1079,11 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn has_kind(&mut self, table: i32, id: i32) -> bool {
+        if table == TABLE_PROPERTY
+            && matches!(property_name(id), Some("BuildCost" | "VisibleBombAttachment"))
+        {
+            return self.is_standard_player();
+        }
         has_kind(self.rules, table, id)
     }
 

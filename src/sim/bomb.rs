@@ -1068,6 +1068,23 @@ impl Simulation {
         )
     }
 
+    /// Run one invocation of the actual attachment sight sampler, without
+    /// advancing unrelated systems. Used by host observation fixtures only.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sample_bomb_sight_for_test(&mut self, rules: &RuleSet) {
+        Self::bomb_list_update(
+            &self.interner, &mut self.substrate, &self.houses,
+            &self.map.resolved_terrain, &mut self.bombs, &mut self.sound_events, rules,
+        );
+    }
+
+    /// Exercise the native removal owner without inventing a new gameplay
+    /// command or making the privileged removal operation guest-accessible.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn defuse_bomb_for_test(&mut self, carrier: u64) {
+        Self::bomb_defuse(&mut self.bombs, &mut self.sound_events, carrier);
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn plant_bomb_for_test(
         &mut self,

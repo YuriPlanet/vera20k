@@ -1879,3 +1879,89 @@ fn standard_factory_query_distinguishes_exact_holders_and_effective_routing() {
     assert_eq!(i32::from_le_bytes(memory[4..8].try_into().unwrap()), Status::Gone as i32);
     assert_eq!(i64::from_le_bytes(memory[24..32].try_into().unwrap()), 0);
 }
+
+#[test]
+fn standard_attachment_uses_carrier_sight_and_exact_seat_sample() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let (own, visible, hidden) = (scene.own, scene.visible_enemy, scene.hidden_enemy);
+    let (owner, rival) = (scene.sim.houses().order()[0], scene.sim.houses().order()[1]);
+    // The fixture uses the native attachment registry and visibility update,
+    // not guest writes or fabricated visibility flags.
+    scene.sim.plant_bomb_for_test(own, rival, 0, 1000, false);
+    scene.sim.plant_bomb_for_test(visible, owner, 0, 1000, false);
+    scene.sim.plant_bomb_for_test(hidden, owner, 0, 1000, false);
+    for _ in 0..46 {
+        scene.sim.sample_bomb_sight_for_test(&scene.rules);
+    }
+    let seen = |sim: &Simulation, id, house| crate::sim::bomb::bomb_seen_by(
+        sim.entities(), sim.bombs(), sim.houses(), id, house,
+    );
+    assert!(seen(&scene.sim, own, rival));
+    assert!(!seen(&scene.sim, own, owner), "a private attachment is not visible merely because its carrier is owned");
+    assert!(seen(&scene.sim, visible, owner));
+    assert!(seen(&scene.sim, hidden, owner));
+    let prop = property_id("VisibleBombAttachment").expect("attachment property");
+    let source = ModuleSource::Bot(0);
+    scene.sim.with_module_host(&scene.rules, source, |host| {
+        assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
+        assert_eq!(host.get(own as i64, prop).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(visible as i64, prop).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(hidden as i64, prop).unwrap(), (0, Status::Gone));
+        assert_eq!(host.get(0x1111_1111, prop).unwrap(), (0, Status::Gone));
+        let mut query = object_query();
+        query.clauses.push(Clause { subject: ClauseSubject::Property(prop), op: Op::Eq, value: 1 });
+        let (page, status) = host.find(&query, 64).expect("attachment filter");
+        assert_eq!(status, Status::Ok);
+        assert_eq!(page.found.iter().map(|&(_, id)| id).collect::<Vec<_>>(), vec![visible as i64]);
+    });
+    scene.sim.defuse_bomb_for_test(visible);
+    assert!(!scene.sim.bomb_carriers().contains(&visible), "native owner removed the record");
+    assert_eq!(scene.sim.with_module_host(&scene.rules, source, |host| {
+        host.get(visible as i64, prop).unwrap()
+    }), (0, Status::Ok));
+    let mut legacy = arena(BotSeatPolicy::Compatibility);
+    let legacy_own = legacy.own;
+    legacy.sim.with_module_host(&legacy.rules, source, |host| {
+        assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
+        assert_eq!(host.get(legacy_own as i64, prop).unwrap(), (0, Status::Unsupported));
+    });
+}
+
+#[test]
+fn standard_build_cost_quotes_native_own_price_in_get_and_find() {
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [VehicleTypes]\n0=PRODUCT\n[BuildingTypes]\n0=PRICEPLANT\n\
+         [PRODUCT]\nOwner=Russians\nStrength=100\nSpeed=4\nCost=1000\nTechLevel=1\n\
+         [PRICEPLANT]\nStrength=900\nFoundation=1x1\nFactoryPlant=yes\nUnitsCostBonus=.75\n",
+    )).expect("native price fixture");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x13_001);
+    let owner = sim.houses().order()[0];
+    assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
+        0, 0, BotSeatPolicy::StandardPlayer,
+    ));
+    let reference = type_ref(NAME_TECHNO_TYPE, rules.type_handle("PRODUCT").unwrap().0);
+    let product = rules.object("PRODUCT").expect("product");
+    let prop = property_id("BuildCost").expect("cost property");
+    let source = ModuleSource::Bot(0);
+    let check = |sim: &mut Simulation, expected: i64| {
+        assert_eq!(i64::from(sim.cost_of(owner, product, &rules)), expected);
+        sim.with_module_host(&rules, source, |host| {
+            assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
+            assert_eq!(host.get(reference, prop).expect("native cost quote"), (expected, Status::Ok));
+            assert_eq!(host.get(reference, property_id("Cost").unwrap()).expect("base cost"), (1000, Status::Ok));
+            let mut query = object_query();
+            query.scope = vera20k_wasm_ext::SCOPE_TYPES;
+            query.type_ref = reference;
+            query.clauses.push(Clause { subject: ClauseSubject::Property(prop), op: Op::Eq, value: expected });
+            let (page, status) = host.find(&query, 16).expect("native cost filter");
+            assert_eq!(status, Status::Ok);
+            assert_eq!(page.found.len(), 1);
+            assert_eq!(page.found[0].1, reference);
+        });
+    };
+    check(&mut sim, 1000);
+    sim.spawn_object("PRICEPLANT", "Russians", 6, 6, 0, &rules).expect("cost adjustment plant");
+    sim.resolve_type_handles(&rules);
+    check(&mut sim, 750);
+}

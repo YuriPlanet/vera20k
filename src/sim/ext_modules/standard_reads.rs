@@ -281,6 +281,15 @@ impl<'a> StandardSeatView<'a> {
                 reader.read_in(reference, prop, at)?
             }
             Ref::SuperWeapon { .. } => HIDDEN,
+            Ref::Type { kind: NAME_TECHNO_TYPE, id } if name == "BuildCost" => {
+                // Cost is quoted for the authenticated seat, not a guest's
+                // requested viewpoint. It uses the same native owner
+                // calculation as production; no payment or refund occurs.
+                let object = i32::try_from(id).ok().and_then(|id| techno_type(self.rules, id));
+                object.map_or((0, Status::NotFound), |object| {
+                    (i64::from(sim.cost_of(self.house(), object, self.rules)), Status::Ok)
+                })
+            }
             Ref::Type { .. } | Ref::Global => reader.read_in(reference, prop, at)?,
             Ref::Cell { x, y } => self.cell_read((x, y), reference, prop, name, at)?,
             Ref::Waypoint(number) => match reader.waypoint_cell(number) {
@@ -307,6 +316,18 @@ impl<'a> StandardSeatView<'a> {
         };
         if seen == Sight::Unseen {
             return Ok((0, Status::Gone));
+        }
+        if name == "VisibleBombAttachment" {
+            // Do not read the raw registry or local/campaign player mask.
+            // This is exactly one house's last native visibility sample
+            // on an already observable, active carrier. Absent and
+            // non-visible attachments both produce zero. No planter,
+            // fuse, weapon or true disguise identity is exposed.
+            let visible = status.is_active() && crate::sim::bomb::bomb_seen_by(
+                self.sim.entities(), self.sim.bombs(), self.sim.houses(),
+                entity.stable_id(), self.house(),
+            );
+            return Ok((i64::from(visible), Status::Ok));
         }
         if name == "Selected" || name == "ControlGroup" {
             return Ok(HIDDEN);

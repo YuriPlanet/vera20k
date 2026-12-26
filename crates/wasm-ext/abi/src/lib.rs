@@ -300,6 +300,9 @@ pub const PROPERTIES: &[&str] = &[
     // Client node input and image sizing.
     "Draggable",
     "ArtFit",
+    // Provisional standard player observation (append only).
+    "BuildCost",
+    "VisibleBombAttachment",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.
