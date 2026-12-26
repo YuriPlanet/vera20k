@@ -2439,6 +2439,11 @@ mod offline_async_tests {
         tick(&mut scene);
         wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Faulted));
         tick(&mut scene);
+        let replacement = live_diagnostics(&scene, 0);
+        assert_eq!((replacement.generation, replacement.restart_attempts), (2, 1));
+        tick(&mut scene);
+        wait_until(|| worker::diagnostics(&scene.sim, 0).is_some_and(|d| d.phase == worker::WorkerPhase::Faulted));
+        tick(&mut scene);
         assert!(worker::diagnostics(&scene.sim, 0).is_none());
         assert!(crate::sim::ext_modules::ext_slots(scene.sim.ext_modules()).iter()
             .any(|s| s.source == ModuleSource::Bot(0) && s.disabled.is_some()));

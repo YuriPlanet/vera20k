@@ -156,12 +156,28 @@ impl IngressOwner {
     /// Capacity bounds journal entries, including unacknowledged terminal
     /// receipts. There is no per-frame artificial send quota.
     pub fn new(capacity: usize, frame: u32) -> Result<(Self, IngressProducer), MailError> {
-        if capacity == 0 || capacity > MAX_MAIL_ENTRIES { return Err(MailError::Invalid); }
+        Self::new_with_watermark(capacity, frame, 1, 0)
+    }
+
+    /// A fresh transport for a new controller epoch. No old endpoint shares
+    /// this mailbox; a retired ticket cannot acquire a new execution path.
+    pub(super) fn new_with_watermark(capacity: usize, frame: u32, generation: u64, next: u64)
+        -> Result<(Self, IngressProducer), MailError>
+    {
+        if capacity == 0 || capacity > MAX_MAIL_ENTRIES || generation == 0
+            || next > i64::MAX as u64 { return Err(MailError::Invalid); }
         let shared = Arc::new(Mutex::new(Mailbox {
-            generation: 1, next: 0, earliest_frame: frame, latest_frame: frame,
+            generation, next, earliest_frame: frame, latest_frame: frame,
             capacity, unit_entries: 0, ready: Vec::new(), journal: BTreeMap::new(),
         }));
-        Ok((Self { shared: Arc::clone(&shared) }, IngressProducer { shared, generation: 1 }))
+        Ok((Self { shared: Arc::clone(&shared) }, IngressProducer { shared, generation }))
+    }
+
+    /// Only a fully settled mailbox (including all guest acknowledgements)
+    /// can be checkpointed without a durable pending-command journal.
+    pub(super) fn try_empty_watermark(&self) -> Result<Option<u64>, MailError> {
+        let state = try_state(&self.shared)?;
+        Ok((state.journal.is_empty() && state.ready.is_empty()).then_some(state.next))
     }
 
     /// Owner-set observation window. Reset/wrap requires a new generation;
@@ -309,6 +325,25 @@ mod tests {
 
     fn proposal(frame: u32, target: i64) -> Proposal {
         Proposal { observed_frame: frame, order: Order { kind: 0, target, value: 0, units: vec![1] } }
+    }
+
+    #[test]
+    fn ingress_fresh_epoch_preserves_retired_watermark() {
+        let (mut owner, old) = IngressOwner::new(4, 10).unwrap();
+        let MailAdmission::Queued(ticket) = old.try_submit(0, proposal(10, 1)).unwrap() else { panic!() };
+        assert_eq!(owner.try_empty_watermark(), Ok(None));
+        owner.try_seal().unwrap();
+        owner.try_admit_sealed(ticket).unwrap();
+        owner.try_complete(ticket, MailOutcome::Applied).unwrap();
+        old.try_ack(0).unwrap();
+        assert_eq!(owner.try_empty_watermark(), Ok(Some(1)));
+        let _ = owner.try_rotate(11).unwrap();
+        assert_eq!(old.try_submit(1, proposal(11, 2)), Err(MailError::Revoked));
+        let (new_owner, new) = IngressOwner::new_with_watermark(4, 11, 2, 1).unwrap();
+        assert_eq!(new_owner.try_empty_watermark(), Ok(Some(1)));
+        assert_eq!(new.try_submit(0, proposal(11, 3)), Err(MailError::RetiredOrUnknown));
+        let MailAdmission::Queued(ticket) = new.try_submit(1, proposal(11, 4)).unwrap() else { panic!() };
+        assert_eq!((ticket.generation(), ticket.sequence()), (2, 1));
     }
 
     #[test]

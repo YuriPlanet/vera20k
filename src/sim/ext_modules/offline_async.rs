@@ -43,6 +43,8 @@ pub enum WorkerPhase { Starting, Idle, Thinking, Faulted, Stopped }
 #[derive(Clone, Debug)]
 pub struct Diagnostics {
     pub phase: WorkerPhase,
+    pub generation: u64,
+    pub restart_attempts: u8,
     pub published: u64,
     pub replaced: u64,
     pub publication_busy: u64,
@@ -81,6 +83,9 @@ struct Shared {
 pub(super) struct Controller {
     shared: Arc<Shared>,
     thread: Thread,
+    bytes: Arc<[u8]>,
+    generation: u64,
+    restart_attempts: u8,
     house: usize,
     config: Config,
     published: u64,
@@ -155,17 +160,27 @@ pub fn install(sim: &mut Simulation, rules: &RuleSet, seat: u8, bytes: &[u8],
     if bytes.is_empty() || bytes.len() > crate::map::ext_module_pack::MAX_MODULE_BYTES {
         return Err("async guest violates module source size limit".into());
     }
+    let controller = spawn_controller(sim, seat, house, config, Arc::from(bytes), 1, 0)?;
+    sim.install_ext_module(rules, ModuleSource::Bot(seat), ASYNC_SLOT_MARKER)?;
+    ext_runtime_mut(sim.ext_modules_mut()).async_workers.insert(seat, controller);
+    Ok(())
+}
+
+fn spawn_controller(sim: &Simulation, seat: u8, house: usize, config: Config,
+    bytes: Arc<[u8]>, generation: u64, restart_attempts: u8,
+) -> Result<Controller, String> {
     let start_frame = sim.session().binary_frame();
-    let (inbox, producer) = IngressOwner::new(config.mailbox_capacity, start_frame)
+    let (inbox, producer) = IngressOwner::new_with_watermark(
+        config.mailbox_capacity, start_frame, generation, 0)
         .map_err(|e| format!("async mailbox: {e:?}"))?;
     let shared = Arc::new(Shared::default());
     let thread_shared = Arc::clone(&shared);
-    let bytes = bytes.to_vec();
+    let thread_bytes = Arc::clone(&bytes);
     let seed = sim.session().seed() as u64 ^ (u64::from(seat) + 1).wrapping_mul(0x9e3779b97f4a7c15);
-    let handle = thread::Builder::new().name(format!("vera-ai-seat-{seat}"))
+    let handle = thread::Builder::new().name(format!("vera-ai-seat-{seat}-g{generation}"))
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                worker_main(&bytes, seat, seed, &thread_shared, producer)
+                worker_main(&thread_bytes, seat, seed, &thread_shared, producer)
             }));
             match result {
                 Ok(Ok(())) => thread_shared.phase.store(STOPPED, Ordering::Release),
@@ -176,17 +191,16 @@ pub fn install(sim: &mut Simulation, rules: &RuleSet, seat: u8, bytes: &[u8],
                 }
             }
         }).map_err(|e| format!("cannot spawn async AI: {e}"))?;
-    let controller = Controller { shared, thread: handle.thread().clone(), house, config,
+    let controller = Controller { shared, thread: handle.thread().clone(), bytes, generation,
+        restart_attempts, house, config,
         published: 0, replaced: 0, publication_busy: 0, last_snapshot_frame: None,
         last_capture_attempt: None, last_snapshot_bytes: 0, snapshot_micros: 0, snapshot_refused: 0,
         inbox, start_frame, sealed: VecDeque::new(), inflight: Vec::new(),
         completions: VecDeque::new(), receipt_cursor: 0, native_queued: 0,
         native_refused: 0, completed: 0, mailbox_busy: 0, stale: 0 };
-    // Detach: even failure to install the slot cannot join a guest.
+    // No join, including on failed install or replacement.
     drop(handle);
-    sim.install_ext_module(rules, ModuleSource::Bot(seat), ASYNC_SLOT_MARKER)?;
-    ext_runtime_mut(sim.ext_modules_mut()).async_workers.insert(seat, controller);
-    Ok(())
+    Ok(controller)
 }
 
 pub fn diagnostics(sim: &Simulation, seat: u8) -> Option<Diagnostics> {
@@ -199,6 +213,7 @@ pub fn diagnostics(sim: &Simulation, seat: u8) -> Option<Diagnostics> {
             STARTING => WorkerPhase::Starting,
             _ => WorkerPhase::Faulted,
         },
+        generation: c.generation, restart_attempts: c.restart_attempts,
         published: c.published, replaced: c.replaced, publication_busy: c.publication_busy,
         last_snapshot_frame: c.last_snapshot_frame, last_snapshot_bytes: c.last_snapshot_bytes,
         snapshot_micros: c.snapshot_micros, callbacks: get(&c.shared.callbacks),
@@ -255,8 +270,38 @@ pub(super) fn drive(sim: &mut Simulation, rules: &RuleSet) {
         match result {
             Ok(()) => { ext_runtime_mut(sim.ext_modules_mut()).async_workers.insert(seat, c); }
             Err(reason) => {
-                drop(c);
-                super::disable_ext_module(sim, index, Export::Frame, Fault::Invalid(reason));
+                // Clean init may be retried once only if no proposal has ever
+                // been accepted, no native order is outstanding and the grant
+                // still matches. Otherwise the existing fallback owns the seat.
+                let retry = authority(sim, seat) == Some(c.house)
+                    && c.shared.phase.load(Ordering::Acquire) == FAULTED
+                    && c.restart_attempts == 0
+                    && c.shared.submitted.load(Ordering::Acquire) == 0
+                    && c.inbox.try_empty_watermark() == Ok(Some(0))
+                    && c.sealed.is_empty() && c.inflight.is_empty() && c.completions.is_empty()
+                    && ext_slots(sim.ext_modules())[index].orders.is_empty();
+                if retry {
+                    let house = c.house;
+                    let config = c.config;
+                    let bytes = Arc::clone(&c.bytes);
+                    let next = c.generation.checked_add(1);
+                    drop(c);
+                    let notice = format!("async seat {seat} fault at frame {}: {reason}; trying one fresh instance",
+                        sim.session().binary_frame());
+                    log::warn!(target: "ext_module", "{notice}");
+                    sim.ext_modules_mut().keep_log(notice.clone());
+                    sim.post_module_notice(notice);
+                    let replacement = next.ok_or_else(|| "async generation exhausted".to_owned())
+                        .and_then(|generation| spawn_controller(sim, seat, house, config, bytes, generation, 1));
+                    match replacement {
+                        Ok(new) => { ext_runtime_mut(sim.ext_modules_mut()).async_workers.insert(seat, new); }
+                        Err(error) => super::disable_ext_module(sim, index, Export::Frame,
+                            Fault::Invalid(format!("{reason}; restart failed: {error}"))),
+                    }
+                } else {
+                    drop(c);
+                    super::disable_ext_module(sim, index, Export::Frame, Fault::Invalid(reason));
+                }
             }
         }
     }
