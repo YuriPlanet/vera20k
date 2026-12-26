@@ -52,7 +52,7 @@ pub(crate) fn bound_for_fate(
         return false;
     };
     match mission {
-        Some(MissionType::Eaten) => kind.grinding,
+        Some(MissionType::Eaten) => kind.grinding || (rules.ra2() && kind.cloning && unit.category()==EntityCategory::Infantry),
         Some(MissionType::Enter) if unit.category() == EntityCategory::Infantry => {
             kind.infantry_absorb
         }

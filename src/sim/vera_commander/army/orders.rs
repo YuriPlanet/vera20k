@@ -480,6 +480,12 @@ impl<'a> Orders<'a> {
         });
     }
 
+    pub(super) fn recycle(&mut self, state: &mut ArmyState, unit: &Own, plant: u64) {
+        self.issue(state, &[unit], ENTER, plant, None, |id| {
+            Command::clicked_mission(id, MissionType::Eaten, TargetKind::Entity(plant))
+        });
+    }
+
     pub(crate) fn unload(&mut self, transport: u64) {
         self.push([Command::UnloadPassengers {
             transport_id: transport,

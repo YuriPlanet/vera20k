@@ -194,21 +194,12 @@ pub(crate) fn can_grind_techno(
     // allies and enemies. Phobos' AllowOwner/AllowAllies/type-list keys are
     // its extension and stay ignored.
     let is_infantry = victim.category() == crate::map::entities::EntityCategory::Infantry;
-    if (building_type.infantry_absorb || building_type.unit_absorb)
-        && (is_infantry && !building_type.infantry_absorb
-            || !is_infantry && !building_type.unit_absorb)
-    {
-        return false;
-    }
     let same_owner = building.owner() == victim.owner();
     if !rules.phobos() {
         if !same_owner {
             return false;
         }
     } else {
-        if same_owner && !building_type.grinding_allow_owner {
-            return false;
-        }
         if !same_owner
             && alliances.is_allied(interner, building.owner(), victim.owner())
             && !building_type.grinding_allow_allies
@@ -219,6 +210,26 @@ pub(crate) fn can_grind_techno(
     let Some(victim_type) = interner.object_type(victim.type_ref(), rules) else {
         return false;
     };
+    accepts_grind_type(building_type, victim_type, is_infantry, same_owner, rules)
+}
+
+/// Test the same type filters before and after an ownership change.
+pub(crate) fn accepts_grind_type(
+    building_type: &crate::rules::object_type::ObjectType,
+    victim_type: &crate::rules::object_type::ObjectType,
+    is_infantry: bool,
+    same_owner: bool,
+    rules: &RuleSet,
+) -> bool {
+    if (building_type.infantry_absorb || building_type.unit_absorb)
+        && (is_infantry && !building_type.infantry_absorb
+            || !is_infantry && !building_type.unit_absorb)
+    {
+        return false;
+    }
+    if rules.phobos() && same_owner && !building_type.grinding_allow_owner {
+        return false;
+    }
     if !rules.phobos() {
         return true;
     }

@@ -300,3 +300,155 @@ fn only_a_unit_on_its_way_into_its_own_grinder_or_reactor_is_bound() {
     assert!(!bound(&arena.sim, other), "another house's Grinder");
     let _ = arena.reactor;
 }
+
+#[test]
+fn salvage_orders_only_quiet_units_below_half_health() {
+    let rules = rules();
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let [low, high] = a.tanks;
+    for (id, hp) in [(low, 187), (high, 188), (a.infantry, 50)] {
+        a.sim
+            .entities_mut_for_test()
+            .health_mut(id)
+            .unwrap()
+            .set_for_test(hp);
+    }
+    let mut state = Default::default();
+    let run = |a: &Arena| {
+        think_once(
+            &a.sim,
+            &rules,
+            a.owner,
+            AiProfile::Adaptive,
+            &mut Default::default(),
+        )
+    };
+    let cmds = think_once(&a.sim, &rules, a.owner, AiProfile::Adaptive, &mut state);
+    let recycled = |c: &Command| {
+        matches!(
+            c,
+            Command::MegaMission {
+                mission: MissionType::Eaten,
+                ..
+            }
+        )
+    };
+    assert_eq!(cmds.iter().filter(|c| recycled(c)).count(), 1, "{cmds:?}");
+    assert!(cmds.iter().any(|c|matches!(c,Command::MegaMission{entity_id,mission:MissionType::Eaten,..} if *entity_id==low)));
+    a.sim
+        .spawn_object("YTNK", "Americans", 11, 26, 0, &rules)
+        .unwrap();
+    assert!(!run(&a).iter().any(recycled));
+}
+
+#[test]
+fn salvage_spares_a_tank_and_moves_its_controller_home() {
+    use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
+    let rules = rules();
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let controller = a.tanks[1];
+    let mut manager = CaptureManagerState::constructed(2, false);
+    for victim in [a.tanks[0], a.infantry] {
+        manager.enlist(ControlNode::new(
+            victim,
+            a.sim.interner().get("Americans").unwrap(),
+            Default::default(),
+        ));
+    }
+    a.sim
+        .entities_mut_for_test()
+        .get_mut(controller)
+        .unwrap()
+        .install_capture_manager(Box::new(manager));
+    let cmds = think_once(
+        &a.sim,
+        &rules,
+        a.owner,
+        AiProfile::Adaptive,
+        &mut Default::default(),
+    );
+    assert!(cmds.iter().any(|c|matches!(c,Command::Move{entity_id,target_ry,..} if *entity_id==controller && *target_ry<20)),"{cmds:?}");
+    assert!(cmds.iter().any(|c|matches!(c,Command::MegaMission{entity_id,mission:MissionType::Eaten,..} if *entity_id==a.infantry)),"{cmds:?}");
+}
+
+#[test]
+fn salvage_prefers_nearby_neutral_refunds_and_skips_immune_units() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &data.rules;
+    let mut sim = rival_arena_with_size(rules, 42, 48);
+    let neutral = sim.intern("Neutral");
+    let mut civilians =
+        crate::sim::house_state::HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    crate::sim::commander_bridge::fixtures::resolve_multiplay_passive(
+        &mut civilians,
+        rules,
+        Some("Neutral"),
+    );
+    sim.register_house(civilians);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let h = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    h.set_difficulty_for_test(HouseDifficulty::Hard);
+    h.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+    crate::sim::commander_bridge::fixtures::set_base_center(h, (12, 12));
+    sim.spawn_object("YAPOWR", "Russians", 9, 9, 0, rules)
+        .unwrap();
+    let plant = sim
+        .spawn_object("YAGRND", "Russians", 15, 9, 0, rules)
+        .unwrap();
+    let controller = sim
+        .spawn_object("YURI", "Russians", 13, 15, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 37, 37, 0, rules)
+        .unwrap();
+    sim.spawn_object("CAR", "Neutral", 12, 15, 0, rules)
+        .unwrap();
+    let cow = sim
+        .spawn_object("COW", "Neutral", 16, 15, 0, rules)
+        .unwrap();
+    let immune = sim
+        .spawn_object("MIND", "Neutral", 11, 15, 0, rules)
+        .unwrap();
+    assert_eq!(
+        crate::sim::commander_bridge::neutral_salvage(&sim, rules, controller, immune, plant),
+        None
+    );
+    assert!(
+        crate::sim::commander_bridge::neutral_salvage(&sim, rules, controller, cow, plant)
+            .is_some()
+    );
+    let cmds = think_once(
+        &sim,
+        rules,
+        owner,
+        AiProfile::Adaptive,
+        &mut Default::default(),
+    );
+    assert!(cmds.iter().any(|c|matches!(c,Command::Attack{attacker_id,target_id} if *attacker_id==controller && *target_id==cow)),"{cmds:?}");
+
+    sim.set_input_delay_ticks(0);
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .short_game = false;
+    attach(&mut sim);
+    let mut taken = false;
+    let mut entered = false;
+    for _ in 0..900 {
+        sim.advance_tick(&[], Some(rules), None, None, 33);
+        taken |= sim.entities().get(cow).is_some_and(|e| e.owner() == owner);
+        entered |= mission(&sim, cow) == Some(MissionType::Eaten);
+        if !sim.entities().is_alive(cow) {
+            break;
+        }
+    }
+    assert!(
+        taken && entered && !sim.entities().is_alive(cow),
+        "taken {taken}, entered {entered}, controller {:?}, cow {:?}",
+        mission(&sim, controller),
+        mission(&sim, cow)
+    );
+}

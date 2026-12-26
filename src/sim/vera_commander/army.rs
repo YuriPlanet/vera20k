@@ -66,6 +66,7 @@ mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
 mod recovery;
+pub(super) mod salvage;
 mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;

@@ -1186,3 +1186,65 @@ pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
             .is_some_and(|ty| ty.naval)
     })
 }
+
+/// The same owner and type checks used by the Eaten mission.
+pub fn accepts_salvage(sim: &Simulation, rules: &RuleSet, building: u64, unit: u64) -> bool {
+    sim.can_grind_techno(building, unit, rules)
+}
+
+/// Expected income for an eligible neutral after the controller takes ownership.
+pub fn neutral_salvage(
+    sim: &Simulation,
+    rules: &RuleSet,
+    controller: u64,
+    target: u64,
+    building: u64,
+) -> Option<i32> {
+    let owner = sim.entities().get(controller)?.owner();
+    let house = sim.houses().get(&owner)?;
+    let b = sim.entities().get(building)?;
+    let plant = sim.interner().object_type(b.type_ref(), rules)?;
+    let unit = sim.entities().get(target)?;
+    let ty = sim.interner().object_type(unit.type_ref(), rules)?;
+    let infantry = unit.category() == crate::map::entities::EntityCategory::Infantry;
+    if b.owner() != owner
+        || !crate::sim::capture_manager::can_capture(
+            sim.entities(),
+            sim.interner(),
+            sim.session().binary_frame(),
+            controller,
+            target,
+            rules,
+        )
+    {
+        return None;
+    }
+    if plant.grinding {
+        if !crate::sim::building_entry::accepts_grind_type(plant, ty, infantry, true, rules) {
+            return None;
+        }
+    } else if !rules.ra2() || !plant.cloning || !infantry {
+        return None;
+    }
+    let refund = crate::sim::production::type_refund(
+        rules,
+        ty,
+        house,
+        &house.cost_factors_for(ty),
+        sim.session().rule_policy(),
+        false,
+    );
+    (refund > 0).then_some(refund)
+}
+
+/// A positive limit frees distant victims when Phobos is active.
+pub fn control_limit(_ty: &ObjectType) -> i32 {
+    #[cfg(feature = "phobos")]
+    {
+        _ty.mind_control_range_limit
+    }
+    #[cfg(not(feature = "phobos"))]
+    {
+        0
+    }
+}

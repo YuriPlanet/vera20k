@@ -1,0 +1,320 @@
+//! Recycle spare captives and wounded units. Keep valuable captures by
+//! withdrawing their mobile controllers until the control links disappear.
+use super::super::{
+    model::{Kind, Profiles, distance_sq},
+    view::{Own, View},
+};
+use super::{ArmyState, Orders, reach_cell, reach_of, reaches};
+use crate::map::entities::EntityCategory;
+use crate::rules::{mission_data::MissionType, ruleset::RuleSet};
+use crate::sim::world::Simulation;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn wounded(hp: i32, max: i32) -> bool {
+    hp > 0 && hp.saturating_mul(2) < max
+}
+
+fn quiet(view: &View, profiles: &Profiles, cell: (u16, u16), range: i32) -> bool {
+    !view.contacts().any(|e| {
+        profiles.get(e.type_id).is_some_and(|p| {
+            let r = p.ground_range.max(range).max(6).saturating_add(2);
+            (p.hits_ground() || e.kind.fights()) && distance_sq(cell, e.cell) <= r.saturating_mul(r)
+        })
+    })
+}
+
+fn useful(unit: &Own, profiles: &Profiles) -> bool {
+    matches!(unit.kind, Kind::Mcv | Kind::Harvester | Kind::Engineer)
+        || unit.kind.building()
+        || profiles.get(unit.type_id).is_some_and(|p| {
+            p.spy
+                || p.c4
+                || p.can_c4
+                || ((p.hits_ground() || p.hits_air()) && (p.cost >= 600 || p.range >= 7))
+        })
+}
+
+fn retreat(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    u: &Own,
+) -> Option<(u16, u16)> {
+    let reach = reach_of(sim, profiles, u)?;
+    // A mod may break a control link when its owner moves out of range.
+    let limit =
+        crate::sim::commander_bridge::control_limit(sim.interner().object_type(u.type_id, rules)?);
+    let manager = sim.entities().get(u.id)?.capture_manager()?;
+    std::iter::once(view.base_center)
+        .chain(
+            view.own
+                .iter()
+                .filter(|b| b.kind.building())
+                .map(|b| b.cell),
+        )
+        .filter_map(|c| reach_cell(sim, reach, c, 5))
+        .filter(|&c| {
+            !rules.phobos()
+                || limit <= 0
+                || manager.victims().all(|v| {
+                    view.unit(v).is_some_and(|unit| {
+                        i64::from(distance_sq(c, unit.cell)) * 256 * 256
+                            <= i64::from(limit) * i64::from(limit)
+                    })
+                })
+        })
+        .filter(|&c| quiet(view, profiles, c, 0))
+        .min_by_key(|&c| (distance_sq(view.base_center, c), distance_sq(u.cell, c), c))
+}
+
+pub(crate) fn plan(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &mut View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+) {
+    let mut links = BTreeMap::new();
+    let mut plants = Vec::new();
+    for u in &view.own {
+        let Some(e) = sim.entities().get(u.id) else {
+            continue;
+        };
+        if let Some(manager) = e.capture_manager() {
+            for id in manager.victims() {
+                links.insert(id, u.id);
+            }
+        }
+        if u.kind.building()
+            && e.building_online()
+            && !e.in_construction_bstate()
+            && !matches!(
+                u.mission,
+                Some(MissionType::Selling | MissionType::Construction)
+            )
+            && let Some(t) = sim.interner().object_type(u.type_id, rules)
+            && (t.grinding || (rules.ra2() && t.cloning))
+        {
+            plants.push((u, t.grinding));
+        }
+    }
+    if plants.is_empty() && links.is_empty() {
+        return;
+    }
+    let mut reserve = BTreeSet::new();
+    let mut protect = BTreeSet::new();
+    for u in &view.own {
+        let controller = links.get(&u.id);
+        let spare = controller.is_some() && !useful(u, profiles);
+        if let Some(&id) = controller
+            && !spare
+        {
+            protect.insert(id);
+        }
+        // A reactor trip assigned at capture can yield to a legal sale.
+        // Scripted teams and existing Grinder trips keep their orders.
+        let leaving_for_power = spare
+            && u.in_team
+            && !crate::sim::commander_bridge::in_team(sim, u.id)
+            && sim.entities().mission(u.id).is_some_and(|m| {
+                let current = if m.queued() == crate::sim::mission::MissionId::NONE {
+                    m.current()
+                } else {
+                    m.queued()
+                };
+                current.known() == Some(MissionType::Enter)
+            });
+        if (u.in_team && !leaving_for_power)
+            || u.docked
+            || u.passengers != 0
+            || u.airborne
+            || u.invulnerable
+            || u.deploy_transitioning
+            || !matches!(u.category, EntityCategory::Infantry | EntityCategory::Unit)
+            || plants.is_empty()
+            || sim
+                .entities()
+                .get(u.id)
+                .and_then(|e| e.capture_manager())
+                .is_some_and(|m| m.has_any())
+        {
+            continue;
+        }
+        let Some(p) = profiles.get(u.type_id) else {
+            continue;
+        };
+        if !spare
+            && (!wounded(u.hp, p.hp)
+                || matches!(u.mission, Some(MissionType::Attack))
+                || !quiet(view, profiles, u.cell, p.ground_range))
+        {
+            continue;
+        }
+        if p.flies || p.speed <= 0 || p.zone == crate::rules::locomotor_type::MovementZone::Water {
+            continue;
+        }
+        let reach = reach_of(sim, profiles, u);
+        if let Some((building, _)) = plants
+            .iter()
+            .filter(|(b, grinding)| {
+                (if *grinding {
+                    crate::sim::commander_bridge::accepts_salvage(sim, rules, b.id, u.id)
+                } else {
+                    u.category == EntityCategory::Infantry
+                }) && reach
+                    .map_or_else(|| sim.zone_grid().is_none(), |r| reaches(sim, r, b.cell, 2))
+            })
+            .min_by_key(|(b, _)| (distance_sq(b.cell, u.cell), b.id))
+        {
+            orders.recycle(state, u, building.id);
+            reserve.insert(u.id);
+        }
+    }
+    for id in protect {
+        let Some(u) = view.unit(id) else { continue };
+        if u.in_team || u.docked || !matches!(u.kind, Kind::Infantry | Kind::Vehicle) {
+            continue;
+        }
+        if let Some(cell) = retreat(sim, rules, view, profiles, u) {
+            if distance_sq(cell, u.cell) > 9
+                || !quiet(view, profiles, u.cell, 0)
+                || matches!(u.mission, Some(MissionType::Move | MissionType::Attack))
+            {
+                orders.move_to(state, &[u], cell);
+            }
+            reserve.insert(id);
+        }
+    }
+    if !plants.is_empty() {
+        neutrals(
+            sim,
+            rules,
+            view,
+            profiles,
+            &plants,
+            &mut reserve,
+            state,
+            orders,
+        );
+    }
+    for u in &mut view.own {
+        if reserve.contains(&u.id) {
+            u.in_team = true;
+            state.raiders.remove(&u.id);
+            orders.hold(u.id);
+        }
+    }
+}
+
+/// Spare controllers may pick up nearby neutral units. Never send a controller
+/// away from a fight or occupy the last slot of one already holding a captive.
+fn neutrals(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    plants: &[(&Own, bool)],
+    reserve: &mut BTreeSet<u64>,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+) {
+    use super::super::model::isqrt;
+    let Some(civilian) = crate::sim::commander_bridge::civilian_house(sim, rules).filter(|id| {
+        *id != view.owner && sim.houses().get(id).is_some_and(|h| h.multiplay_passive())
+    }) else {
+        return;
+    };
+    let mut picked = BTreeSet::new();
+    for u in &view.own {
+        if reserve.contains(&u.id)
+            || u.in_team
+            || u.docked
+            || u.airborne
+            || u.deployed
+            || u.passengers != 0
+            || !matches!(u.kind, Kind::Infantry | Kind::Vehicle)
+            || !sim
+                .entities()
+                .get(u.id)
+                .and_then(|e| e.capture_manager())
+                .is_some_and(|m| !m.has_any())
+            || !sim
+                .interner()
+                .object_type(u.type_id, rules)
+                .and_then(|ty| ty.weapon_at(0))
+                .and_then(|id| rules.weapon(id))
+                .and_then(|w| rules.weapon_warhead(w))
+                .is_some_and(|w| w.mind_control)
+            || !quiet(view, profiles, u.cell, 14)
+        {
+            continue;
+        }
+        let Some(p) = profiles.get(u.type_id) else {
+            continue;
+        };
+        let Some(reach) = reach_of(sim, profiles, u) else {
+            continue;
+        };
+        let entities = sim.entities();
+        let target = (0..entities.slot_ids().len())
+            .filter_map(|i| {
+                let live = entities.live_slot(i)?;
+                if live.owner() != civilian || live.status().in_limbo() || !live.hot().is_alive() {
+                    return None;
+                }
+                let e = live.entity()?;
+                let id = e.stable_id();
+                let cell = (e.position.rx(), e.position.ry());
+                let distance = distance_sq(u.cell, cell);
+                if distance > 24 * 24
+                    || picked.contains(&id)
+                    || !matches!(
+                        e.category(),
+                        EntityCategory::Infantry | EntityCategory::Unit
+                    )
+                    || e.passenger_role().cargo().is_some_and(|c| c.count() != 0)
+                {
+                    return None;
+                }
+                let t = profiles.get(e.type_ref())?;
+                if t.flies
+                    || t.speed <= 0
+                    || t.naval
+                    || p.rate_vs(t) == 0
+                    || t.immune_psionics
+                    || t.hits_ground() && (t.cost >= 600 || t.range >= 7)
+                    || !reaches(sim, reach, cell, p.ground_range.clamp(1, 12))
+                    || !quiet(view, profiles, cell, 8)
+                {
+                    return None;
+                }
+                let home = plants
+                    .iter()
+                    .filter_map(|&(b, _)| {
+                        let value = crate::sim::commander_bridge::neutral_salvage(
+                            sim, rules, u.id, id, b.id,
+                        )?;
+                        let trip = distance_sq(cell, b.cell);
+                        if trip > 40 * 40
+                            || super::reachable_near(sim, t.zone, cell, b.cell, 2).is_none()
+                        {
+                            return None;
+                        }
+                        Some(
+                            i64::from(value) * 100
+                                / (8 + i64::from(isqrt(distance)) + i64::from(isqrt(trip))),
+                        )
+                    })
+                    .max()?;
+                Some((home, std::cmp::Reverse(id)))
+            })
+            .max();
+        if let Some((_, std::cmp::Reverse(id))) = target {
+            orders.issue_attack(state, &[u], id);
+            picked.insert(id);
+            reserve.insert(u.id);
+        }
+    }
+}
