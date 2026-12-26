@@ -1845,7 +1845,12 @@ fn power_plant_to_splice(
             _ => index(plants.nod_advanced_power.as_deref())
                 .filter(|&advanced| {
                     rules.building_type_at(advanced).is_some_and(|advanced| {
-                        if rules.fixes_original_ai_advanced_power() {
+                        if rules.fixes_original_ai_advanced_power()
+                            || houses.get(&owner).is_some_and(|house| {
+                                house.plays_commander()
+                                    && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.power_margin)
+                            })
+                        {
                             can_splice_advanced_power(
                                 entities,
                                 interner,
