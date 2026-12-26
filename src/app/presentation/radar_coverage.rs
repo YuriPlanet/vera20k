@@ -688,9 +688,9 @@ impl RadarCoverage {
                         .any(|r| r.cover.sees([mark.at[0], mark.at[1]]))
                     {
                         mark.reported = self.updates;
-                        if mark.airborne {
-                            self.air.push(AirReport { id, at: mark.at });
-                        }
+                        // A held mark can stay on the ground picture, but it
+                        // is not confirmation of continued flight.
+                        mark.airborne = false;
                     }
                     continue;
                 }
@@ -781,7 +781,7 @@ impl RadarCoverage {
             for axis in 0..3 {
                 contact.at[axis] += (place[axis] - contact.at[axis]) * share;
             }
-            contact.airborne = fix.airborne;
+            contact.airborne = fix.airborne && reading != Reading::Wait;
             if contact.airborne {
                 self.air.push(AirReport { id, at: contact.at });
             }
@@ -864,6 +864,13 @@ impl RadarCoverage {
             y + (forward * axis[1] - 26. * hull[1]) / 256.,
             (vehicle.hud.center().z as f32 + height) / 256.,
         ];
+        // Opposing tracks can both be side-on to the shared panel even
+        // after it finishes turning. Keep each valid lock visible.
+        let min_strength = if tracker.air_track_count() > 1 {
+            0.6
+        } else {
+            0.
+        };
         Some(tracker.tracked_aircraft().map(|slot| {
             let aircraft = slot?;
             let fix = self.air.iter().find(|report| report.id == aircraft)?;
@@ -871,13 +878,12 @@ impl RadarCoverage {
             if source.emitter.distance([tx, ty]) > tracker.air_reach() {
                 return None;
             }
-            // Electronic steering follows the report immediately, independently
-            // of mechanical slew. Blank the back lobe as the panel turns around.
+            // Electronic steering follows the report while the panel turns.
             let delta = [tx - origin[0], ty - origin[1], tz / 256. - origin[2]];
             let range = delta[0].hypot(delta[1]).hypot(delta[2]);
             let facing = ((axis[0] * delta[0] + axis[1] * delta[1]) * cos + sin * delta[2])
                 / range.max(0.01);
-            let strength = smooth((facing - 0.08) / 0.32);
+            let strength = smooth((facing - 0.08) / 0.32).max(min_strength);
             (strength > 0. && range > 0.25).then_some(AirBeam {
                 origin,
                 contact: [tx, ty, tz / 256.],

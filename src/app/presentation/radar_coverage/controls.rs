@@ -78,36 +78,6 @@ impl Controls {
         }
         group
     }
-
-    /// One operator action defines one group order, including a common
-    /// fixed bearing when Hold is pressed during a turn.
-    fn command(&self, arrays: &mut BTreeMap<u64, Tracker>, hit: Key) {
-        let Some(lead) = self.current.and_then(|id| arrays.get(&id)) else {
-            return;
-        };
-        let order = match hit {
-            Key::Width => Order::Width(lead.next_width()),
-            Key::Raise => Order::Tilt(Some(
-                lead.tilt
-                    .unwrap_or(lead.elevation)
-                    .saturating_add(12)
-                    .min(MAX_TILT),
-            )),
-            Key::Lower => Order::Tilt(Some(lead.tilt.unwrap_or(lead.elevation).saturating_sub(12))),
-            Key::Level => Order::Tilt(None),
-            Key::Order(Order::Mode(Mode::Hold)) => Order::Point(lead.bearing),
-            Key::Order(order) => order,
-            Key::Pin => return,
-        };
-        for id in &self.selection {
-            if let Some(member) = arrays.get_mut(id) {
-                if matches!(order, Order::Mode(Mode::Auto | Mode::AirTrack)) {
-                    member.order(Order::Tilt(None));
-                }
-                member.order(order);
-            }
-        }
-    }
 }
 
 #[derive(Default)]
@@ -182,6 +152,39 @@ impl RadarCoverage {
         })
     }
 
+    /// One operator action defines one group order, including a common
+    /// fixed bearing when Hold is pressed during a turn.
+    fn command(&mut self, hit: Key) {
+        let Some((_, shown)) = self.controls.current.and_then(|id| self.display_array(id)) else {
+            return;
+        };
+        let order = match hit {
+            Key::Width => Order::Width(shown.next_width()),
+            Key::Raise => Order::Tilt(Some(
+                shown
+                    .tilt
+                    .unwrap_or(shown.elevation)
+                    .saturating_add(12)
+                    .min(MAX_TILT),
+            )),
+            Key::Lower => Order::Tilt(Some(
+                shown.tilt.unwrap_or(shown.elevation).saturating_sub(12),
+            )),
+            Key::Level => Order::Tilt(None),
+            Key::Order(Order::Mode(Mode::Hold)) => Order::Point(shown.bearing),
+            Key::Order(order) => order,
+            Key::Pin => return,
+        };
+        for id in &self.controls.selection {
+            if let Some(member) = self.arrays.get_mut(id) {
+                if matches!(order, Order::Mode(Mode::Auto | Mode::AirTrack)) {
+                    member.order(Order::Tilt(None));
+                }
+                member.order(order);
+            }
+        }
+    }
+
     pub(in crate::app::presentation) fn operate(&mut self, key: Key) {
         if self.controls.current.is_none() {
             return;
@@ -189,7 +192,7 @@ impl RadarCoverage {
         if key == Key::Pin {
             self.controls.pinned = !self.controls.pinned;
         } else {
-            self.controls.command(&mut self.arrays, key);
+            self.command(key);
         }
         self.picture = self.picture.wrapping_add(1);
         self.moved = true;

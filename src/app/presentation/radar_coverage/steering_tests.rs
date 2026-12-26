@@ -542,6 +542,42 @@ fn distant_air_search_respects_terrain_range_and_sector_until_locked() {
 }
 
 #[test]
+fn group_hold_and_tilt_follow_the_displayed_tracking_member() {
+    use super::super::{RadarCoverage, controls::Key};
+    let mut coverage = RadarCoverage::default();
+    let mut lead = unit(0);
+    update(&mut lead, at(0), &[]);
+    let mut active = unit(16384);
+    let air = [AirReport {
+        id: 10,
+        at: [38., 30., 2048.],
+    }];
+    update(
+        &mut active,
+        Situation {
+            air: &air,
+            ..at(60)
+        },
+        &[],
+    );
+    coverage.arrays.insert(1, lead);
+    coverage.arrays.insert(2, active);
+    coverage.controls.selection = vec![1, 2];
+    coverage.controls.resolve(&[1, 2], &mut coverage.arrays);
+
+    let shown = coverage.readout(false).unwrap().tracker;
+    let east = facing16_from_delta(1, 0);
+    assert_eq!((shown.bearing, shown.elevation), (east, 51));
+    coverage.operate(Key::Lower);
+    coverage.operate(Key::Order(Order::Mode(Mode::Hold)));
+    assert_eq!(coverage.controls.current, Some(1));
+    for t in coverage.arrays.values() {
+        assert_eq!(t.tilt, Some(39));
+        assert_eq!(t.steering_order(), Order::Point(east));
+    }
+}
+
+#[test]
 fn a_neighbour_behind_a_ridge_cannot_claim_the_open_side() {
     let side = 84;
     let ridge = super::super::Relief::new(
