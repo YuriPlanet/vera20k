@@ -39,7 +39,7 @@ use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
 mod sorties;
 mod strikes;
-pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks};
+pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod claims;
