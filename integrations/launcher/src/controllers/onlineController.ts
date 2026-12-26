@@ -56,6 +56,7 @@ import {
   pickQuickMatchMapIndex,
   resolveOnlineGameModeForEdition,
   resolveQuickMatchPicks,
+  seatCreditsFor,
 } from '../features/onlineCompat';
 import { badgeFromOs, badgeFromWolPoints } from '../features/rankBadges';
 import { translateTargetCode } from '../features/rmgAndChat';
@@ -63,6 +64,8 @@ import type { SettingsTab } from '../features/settingsModal';
 import {
   aiDifficultyToOs,
   aiDifficultyToWireName,
+  byRoomRow,
+  countStartsNeeded,
   pickFreeColorIndex,
   roomStartOwners,
   wireNameToAiDifficulty,
@@ -86,6 +89,7 @@ import {
   isLiveOnline,
   mapText,
   state,
+  tr,
 } from '../state/store';
 import { formatTimeFromEpoch, showToast } from '../ui/dom';
 import {
@@ -219,19 +223,72 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return out;
   }
 
+  function hostRoster() {
+    const r = state.activeRoom;
+    const rm = state.online.room;
+    const mode = getActiveRoomMode();
+    const modeDef = resolveOnlineGameModeForEdition(mode.id, state.engine.liveProbeJson, rm.roomEdition);
+    const humanSeats = r.seats.filter((s) => !s.isAi);
+    const aiSeats = !rm.isQuickMatch && modeDef.allowsAi ? r.seats.filter((s) => s.isAi) : [];
+    const teams = r.teamsCount >= 2 && mode.class !== 'FreeForAll' && mode.class !== 'Cooperative' && !rm.isQuickMatch;
+    return { mode, modeDef, humanSeats, aiSeats, teams };
+  }
+
+  // Validate the seats that will actually be published. Spectators need rows,
+  // shared human armies need one start, and each computer keeps its own army.
+  function checkedHostMap(probe: RoomMapProbeResult | null): RoomMapProbeResult {
+    if (
+      !probe || probe !== state.online.room.localMapProbe ||
+      !Number.isInteger(probe.byteLength) || probe.byteLength < 1 || probe.byteLength > 8 * 1024 * 1024 ||
+      !Number.isInteger(probe.maxStartWaypoints) || probe.maxStartWaypoints < 1
+    ) {
+      // A later attempt must be able to reprobe the same selection.
+      if (probe && probe === state.online.room.localMapProbe) state.online.room.localMapProbe = null;
+      throw new Error(L(
+        'Choose a valid map before sharing room settings.',
+        '请先选择有效地图再同步房间设置。',
+        'Wähle eine gültige Karte, um die Raumeinstellungen zu teilen.',
+        'เลือกแผนที่ที่ถูกต้องก่อนแชร์การตั้งค่าห้อง',
+        'Chọn bản đồ hợp lệ trước khi chia sẻ cài đặt phòng.'
+      ));
+    }
+    const { mode, modeDef, humanSeats, aiSeats, teams } = hostRoster();
+    const people = [...humanSeats, ...state.activeRoom.spectators];
+    if (
+      !people.length || people.length + aiSeats.length > 30 ||
+      new Set(people.map((p) => p.name.toLowerCase())).size !== people.length
+    ) {
+      throw new Error(L(
+        'Check the room roster. Players, computers and spectators share 30 seats.',
+        '请检查房间名单。玩家、电脑和观众共用 30 个席位。',
+        'Prüfe die Raumbelegung. Spieler, Computer und Zuschauer teilen sich 30 Plätze.',
+        'ตรวจสอบรายชื่อในห้อง ผู้เล่น คอมพิวเตอร์ และผู้ชมใช้ที่นั่งร่วมกัน 30 ที่',
+        'Kiểm tra danh sách phòng. Người chơi, máy và khán giả dùng chung 30 chỗ.'
+      ));
+    }
+    const owners = roomStartOwners([...humanSeats, ...aiSeats], mode);
+    const needed = teams && modeDef.allies_allowed
+      ? countStartsNeeded(owners.map((s) => s.team))
+      : owners.length;
+    const capacity = Math.min(probe.maxStartWaypoints, 30);
+    if (needed > capacity) throw new Error(tr().room.tooManyStarts(needed, capacity));
+    return probe;
+  }
+
   function buildHostOptionsPayload(buildOpts?: { omitAutoReady?: boolean }): Record<string, unknown> {
     const r = state.activeRoom;
     const rm = state.online.room;
     const probe = rm.localMapProbe;
-    const mode = getActiveRoomMode();
-    const modeDef = resolveOnlineGameModeForEdition(mode.id, state.engine.liveProbeJson, rm.roomEdition);
+    const { mode, modeDef, humanSeats, aiSeats, teams } = hostRoster();
     const modeIsFfa = !modeDef.allies_allowed || r.teamsCount === 0;
-    const humanSeats = r.seats.filter((s) => !s.isAi);
-    const aiSeats = !rm.isQuickMatch && modeDef.allowsAi ? r.seats.filter((s) => s.isAi) : [];
+    // launch.humans is in network source order. Compact its independent
+    // raw rows without changing who leads a shared start.
+    const humansByRow = [...humanSeats].sort(byRoomRow);
+    const humanRows = new Map(humansByRow.map((seat, row) => [seat, row]));
     const allHumans = [
-      ...humanSeats.map((s, idx) => ({
+      ...humanSeats.map((s) => ({
         name: s.name,
-        raw_slot_index: idx,
+        raw_slot_index: humanRows.get(s)!,
         role: { Player: { group: 0 } },
         slot: {
           color_index: s.colorIdx,
@@ -281,7 +338,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     // row on an explicit start constructs a House, in the engine's colour
     // order. Random players and observers keep independent entries.
     const claimedStarts = new Set<number>();
-    const humanNodes = allHumans.flatMap((human) => {
+    const byRow = [...allHumans].sort((a, b) => a.raw_slot_index - b.raw_slot_index);
+    const humanNodes = byRow.flatMap((human) => {
       const start = human.slot.start_position;
       if (mode.shared_start_positions && human.role !== 'Observer' && typeof start === 'object') {
         if (claimedStarts.has(start.Position)) return [];
@@ -365,10 +423,22 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         !rm.isQuickMatch && typeof prevOpts.tiberium_grows === 'boolean' ? prevOpts.tiberium_grows : true,
       unit_count: r.options.unitCount,
     };
-    if (r.teamsCount >= 2 && mode.class !== 'FreeForAll' && mode.class !== 'Cooperative' && !rm.isQuickMatch) {
+    if (teams) {
       opts.teams = Math.min(15, r.teamsCount);
     }
     if (!rm.isQuickMatch) {
+      if (mode.class !== 'Cooperative') {
+        // Leaving players and gaps disappear when the launcher rebuilds raw rows.
+        // Only House owners can carry an assignment into the new roster.
+        const ownerRows = new Set(humanNodes.filter((node) => !node.observer).map((node) => node.source_order));
+        const credits = [...humansByRow, ...aiSeats].flatMap((seat, row) => {
+          const grant = seat.seatCredits;
+          if (!grant || (!seat.isAi && !ownerRows.has(row))) return [];
+          if (grant.player !== (seat.isAi ? undefined : seat.name)) return [];
+          return [{ row, ...grant }];
+        });
+        if (credits.length) opts.seat_credits = credits;
+      }
       if (r.options.noHarvesterAutoAttack) {
         opts.no_harvester_auto_attack = true;
       }
@@ -482,10 +552,22 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return { official_ruleset: ruleset, options };
   }
 
-  async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
+  function hostMapTarget() {
     const rm = state.online.room;
+    const { channelId, hostName } = rm;
     const isOfficialTarget = !rm.localMapPath && Boolean(rm.officialMapFileName);
     const mapPath = isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath();
+    const current = () =>
+      state.online.connected && state.online.room === rm && rm.inRoom && rm.isHost &&
+      rm.channelId === channelId && rm.hostName === hostName &&
+      isOfficialTarget === (!rm.localMapPath && Boolean(rm.officialMapFileName)) &&
+      mapPath === (isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath());
+    return { isOfficialTarget, mapPath, current };
+  }
+
+  async function ensureHostMapProbed(target = hostMapTarget()): Promise<RoomMapProbeResult | null> {
+    const rm = state.online.room;
+    const { isOfficialTarget, mapPath } = target;
     if (!mapPath || !state.engine.veraBin) return null;
     const activeMode = getActiveRoomMode();
     const modeDef = resolveOnlineGameModeForEdition(
@@ -519,6 +601,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             mapPath,
             modeDef.id
           );
+      // A slower probe must not replace a newer map or a different host's selection.
+      if (!target.current() || activeMode.id !== getActiveRoomMode().id) return null;
       if (isOfficialTarget) {
         rm.localMapPath = null;
         rm.officialMapFileName = mapPath;
@@ -530,17 +614,15 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       rm.localMapProbeModeId = modeDef.id;
       return probed;
     } catch (err) {
-      showToast(
+      throw new Error(
         L(
           `Map probe failed: ${String(err)}`,
           `地图校验失败：${String(err)}`,
           `Kartenprüfung fehlgeschlagen: ${String(err)}`,
           `ตรวจสอบแผนที่ล้มเหลว: ${String(err)}`,
           `Kiểm tra bản đồ thất bại: ${String(err)}`
-        ),
-        'warning'
+        )
       );
-      return null;
     }
   }
 
@@ -602,6 +684,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       : {};
   }
 
+  // A rejected map selection may be repaired by a seat edit. Keep its upload
+  // until the lobby accepts settings for that same room and local file.
+  let pendingHostUpload: ReturnType<typeof hostMapTarget> | null = null;
+
   async function publishHostOptions(
     uploadMapIfNeeded = false,
     publishOpts?: { omitAutoReady?: boolean }
@@ -610,16 +696,21 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
     const rm = state.online.room;
-    const prevStartSuppressed = rm.startSuppressedAutoReady;
-    rm.startSuppressedAutoReady = Boolean(publishOpts?.omitAutoReady);
-    const hadMapTarget = Boolean(
-      (!rm.localMapPath && rm.officialMapFileName) || resolveDefaultRoomMapPath()
-    );
-    const probed = await ensureHostMapProbed();
-    if (state.engine.veraBin && hadMapTarget && !probed) {
-      if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
+    const target = hostMapTarget();
+    if (!pendingHostUpload?.current()) pendingHostUpload = null;
+    if (uploadMapIfNeeded && target.mapPath && !target.isOfficialTarget) pendingHostUpload ??= target;
+    const upload = pendingHostUpload;
+    try {
+      const probe = await ensureHostMapProbed(target);
+      if (!target.current()) return;
+      checkedHostMap(probe);
+    } catch (error) {
+      if (!target.current()) return;
+      showToast(error instanceof Error ? error.message : String(error), 'warning');
       return;
     }
+    const prevStartSuppressed = rm.startSuppressedAutoReady;
+    rm.startSuppressedAutoReady = Boolean(publishOpts?.omitAutoReady);
     const payload = buildHostOptionsPayload(publishOpts);
     const accepted = state.online.room.hostOptions;
     state.online.room.hostOptions = payload;
@@ -633,11 +724,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         throw err;
       }
       applyLobbyEvents(res);
-      if (uploadMapIfNeeded && state.online.room.localMapPath) {
+      if (upload?.mapPath && pendingHostUpload === upload && upload.current() && rm.localMapPath === upload.mapPath) {
+        pendingHostUpload = null;
         state.online.room.mapUploading = true;
         applyLiveTickDomPatches({ roomLiveDirty: true });
         try {
-          await uploadRoomMap(state.online.room.localMapPath);
+          await uploadRoomMap(upload.mapPath);
         } catch {
           // Library maps or already uploaded maps may already be available
         } finally {
@@ -1084,6 +1176,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const myNick = (state.online.nickname || state.user.name).toLowerCase();
     const rawQueue = Array.isArray(opts.queue) ? (opts.queue as unknown[]) : [];
 
+    const credits = rm.isQuickMatch || resolvedMode.class === 'Cooperative' ? undefined : opts.seat_credits;
     const newSeats: RoomSeat[] = [];
     const newSpecs: { id: string; name: string; os: number; isMe: boolean }[] = [];
     let maxExplicitTeam = -1;
@@ -1128,6 +1221,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         colorRandom: Boolean(slot.color_random),
         start: startPos,
         ready: Boolean(rm.readyMap[name]),
+        rawSlotIndex: typeof h.raw_slot_index === 'number' && Number.isInteger(h.raw_slot_index) &&
+          h.raw_slot_index >= 0 && h.raw_slot_index < 120 ? h.raw_slot_index : undefined,
+        seatCredits: typeof h.name === 'string' ? seatCreditsFor(credits, h.raw_slot_index, h.name) : undefined,
       });
     }
 
@@ -1171,6 +1267,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ready: true,
         aiDifficulty: aiDiff,
         ...(aiMetadata ? { aiMetadata } : {}),
+        seatCredits: seatCreditsFor(credits, ai.raw_slot_index),
       });
     });
 
@@ -1181,6 +1278,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (newSeats.length > 0 || newSpecs.length > 0) {
       r.seats = newSeats;
       r.spectators = newSpecs;
+    } else {
+      // An empty wire roster gives no existing seat a verified identity.
+      for (const seat of r.seats) delete seat.seatCredits;
     }
     const seatedLower = new Set(r.seats.map((s) => s.name.toLowerCase()));
     const seenHydratedQueue = new Set<string>();
@@ -1339,10 +1439,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     rm.startPending = true;
     applyLiveTickDomPatches({ roomLiveDirty: true });
     try {
-      const probed = await ensureHostMapProbed();
-      if (!probed) {
-        throw new Error('Select a valid local map before starting the online match.');
-      }
+      const probed = checkedHostMap(await ensureHostMapProbed());
       const room = roomForProbe(rm.hostOptions);
       const agreementMapTarget = rm.localMapPath || rm.officialMapFileName;
       const agreement =
@@ -1844,6 +1941,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           ensureQuickMatchSearchTimerStarted();
           structuralDirty = true;
         } else if (chKind === 41 && chName) {
+          pendingHostUpload = null;
           pendingHostPublish = 'none';
           leaveQuickMatchQueueIfActive(false);
           const rm = state.online.room;
@@ -1948,6 +2046,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               country: prev ? prev.country : 'Random',
               colorIdx,
               colorRandom: prev?.colorRandom,
+              rawSlotIndex: prev?.rawSlotIndex,
+              seatCredits: prev?.name === m.name ? prev.seatCredits : undefined,
               start: prev ? prev.start : 0,
               ready: false,
             };
@@ -2148,6 +2248,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         const newHost = String(m.name || '');
         if (newHost) {
           const rm = state.online.room;
+          pendingHostUpload = null;
           const wasHost = rm.isHost;
           const prevHostName = rm.hostName;
           const newHostLower = newHost.toLowerCase();

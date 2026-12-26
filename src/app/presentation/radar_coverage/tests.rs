@@ -22,7 +22,9 @@ impl Match {
     fn new() -> Self {
         let mut ini = IniFile::from_str("[Clear]\nBuildable=yes\n");
         ini.merge(&IniFile::from_str(
-            "[VehicleTypes]\n0=HTNK\n1=SNEAK\n2=RELAY\n3=ARRAY\n[BuildingTypes]\n0=GAAIRC\n\
+            "[VehicleTypes]\n0=HTNK\n1=SNEAK\n2=RELAY\n3=ARRAY\n\
+             [AircraftTypes]\n0=JET\n[JET]\nStrength=200\nSpeed=9\nAirportBound=no\n\
+             [BuildingTypes]\n0=GAAIRC\n\
              [HTNK]\nStrength=400\nSpeed=5\n\
              [RELAY]\nStrength=230\nSpeed=7\nRadar=yes\n[ARRAY]\nStrength=230\nSpeed=7\nTurret=yes\nRadar=yes\nRadar.Arc=120\n\
              [SNEAK]\nStrength=400\nSpeed=5\nRadarInvisible=yes\n\
@@ -851,7 +853,7 @@ fn narrowing_the_array_extends_real_contacts_and_the_minimap_front() {
         game.run(0.3);
         let selected = game.coverage.moment().selection.unwrap();
         assert!((selected.sweep_radius - reach as f32 * 2. / 3.).abs() < 0.001);
-        // At 2.5 seconds the decorative wave repeats for every width.
+        // By 2.5 seconds two decorative waves have passed for every width.
         // Only the narrow beam's 30-cell front has crossed the first tank.
         assert_eq!(game.reports().len(), usize::from(width == 60));
         let cover = &game.coverage.radars[&truck].cover;
@@ -871,7 +873,7 @@ fn narrowing_the_array_extends_real_contacts_and_the_minimap_front() {
         }
         assert_eq!(
             game.coverage.readout(true).unwrap().returns,
-            Some((reach, expected))
+            Some((reach as f32, expected))
         );
 
         game.coverage
@@ -1037,6 +1039,72 @@ fn selected_fixed_array_redraws_both_views_without_rebuilding_coverage() {
     assert_eq!(game.coverage.array_pose(truck).unwrap().1, 0);
     assert_eq!(game.coverage.picture(), stopped);
     assert!(!game.coverage.in_motion());
+}
+
+fn airborne_target(game: &mut Match, cell: [u16; 2]) -> u64 {
+    let id = game.spawn("JET", "Russians", cell);
+    game.sim
+        .entities_mut_for_test()
+        .get_mut_for_test(id)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(800));
+    id
+}
+
+#[test]
+fn opposite_aircraft_keep_two_visible_beams_when_the_panel_settles() {
+    let (mut game, _) = Match::with_radar();
+    let truck = game.spawn("ARRAY", "Americans", [32, 32]);
+    game.sim
+        .entities_mut_for_test()
+        .set_selected_for_test(truck, true);
+    for cell in [[12, 32], [52, 32]] {
+        airborne_target(&mut game, cell);
+        game.show(cell, true);
+    }
+    game.run(2.);
+    let radar = game.coverage.moment().selection.unwrap();
+    assert!(radar.air_only);
+    assert_eq!(radar.air_beams.iter().flatten().count(), 2);
+    let [Some(a), Some(b), None] = radar.air_beams else {
+        unreachable!()
+    };
+    assert!(a.strength > 0. && b.strength > 0.);
+    assert!(a.contact[0].min(b.contact[0]) < radar.center[0]);
+    assert!(a.contact[0].max(b.contact[0]) > radar.center[0]);
+}
+
+#[test]
+fn a_held_mark_after_landing_cannot_keep_an_air_beam_alive() {
+    let (mut game, _) = Match::with_radar();
+    let truck = game.spawn("ARRAY", "Americans", [32, 32]);
+    game.sim
+        .entities_mut_for_test()
+        .set_selected_for_test(truck, true);
+    let plane = airborne_target(&mut game, [48, 32]);
+    game.run(2.3);
+    assert!(game.coverage.moment().selection.unwrap().air_beams[0].is_some());
+    game.sim
+        .entities_mut_for_test()
+        .get_mut_for_test(plane)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(0));
+    game.run(0.02);
+    assert!(
+        game.coverage
+            .moment()
+            .selection
+            .unwrap()
+            .air_beams
+            .iter()
+            .all(Option::is_none)
+    );
+    assert!(game.coverage.air.is_empty());
+    assert!(game.coverage.contacts[&plane].goes.is_none());
+    game.run(0.02);
+    assert!(!game.coverage.moment().selection.unwrap().air_only);
 }
 
 #[test]
