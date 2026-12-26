@@ -4672,8 +4672,28 @@ fn match_cheat_b2b_fixture(
         &mut sim,&Default::default(),&rules,&descriptor);
     let factory=match category {C::Infantry=>"B2BBAR",C::Ship=>"B2BYARD",C::Aircraft=>"B2BAIR",_=>panic!("new mobile class")};
     let mut ids=Vec::new();
-    for (x,y) in [(8,8),(20,20),(8,20)].into_iter().take(count) {
-        ids.push(sim.spawn_object(factory,"Player",x,y,0,&rules).expect("compatible factory"));
+    // Unlike the naval/land exits, GetDockCellForObject first requires
+    // MapClass::In_Bounds (Size diamond, not rectangular terrain storage).
+    // The original (8,8) barracks and every stock fallback dock were outside
+    // the arena's W=20 near diagonal. Keep only the infantry fixture inside.
+    let origins=if category==C::Infantry {[(12,12),(20,20),(12,20)]}
+        else {[(8,8),(20,20),(8,20)]};
+    for (x,y) in origins.into_iter().take(count) {
+        let id=sim.spawn_object(factory,"Player",x,y,0,&rules).expect("compatible factory");
+        if category==C::Infantry {
+            let entity=sim.entities().get(id).expect("authored barracks");
+            let origin=(entity.position.rx() as i16,entity.position.ry() as i16);
+            let preferred=(origin.0+1,origin.1+2);
+            // 1x1 foundation, stock GDIBarracks preferred dock, no ExitCoord:
+            // dock_exit_coordinate_and_facing moves each outside axis inward.
+            let unlimbo=(origin.0,origin.1+1);
+            assert_eq!(origin,(x as i16,y as i16));
+            assert!(sim.map_cell_in_bounds(origin),"barracks outside native Size diamond");
+            assert!(sim.map_cell_in_bounds(preferred),"preferred dock outside native Size diamond");
+            assert!(sim.map_cell_in_bounds(unlimbo),"unlimbo outside native Size diamond");
+            eprintln!("R26-B2b1-C1 infantry fixture: factory={id} origin={origin:?} preferred={preferred:?} expected_unlimbo={unlimbo:?} map_size={:?}",sim.map_size_diamond());
+        }
+        ids.push(id);
     }
     sim.spawn_object("B2BDUMMY","Computer1",25,5,0,&rules).unwrap();
     sim.resolve_type_handles(&rules);
