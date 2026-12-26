@@ -25,7 +25,7 @@ use crate::sim::pathfinding::PathGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::rng::SimRng;
 
@@ -276,7 +276,7 @@ impl FootPathRequest {
         ctx: PathfindingContext<'_>,
         foot_entry: &E,
         allow_zone_hierarchy: bool,
-        threat_memo: Option<&crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo>,
+        threat_memo: Option<&crate::sim::pathfinding::zone::ThreatPrecheckMemo>,
     ) -> Result<Vec<i32>, super::movement_path::MovePathFailure> {
         use super::movement_path::MovePathFailure;
         let snap = &self.visit.snap;

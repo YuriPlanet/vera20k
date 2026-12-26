@@ -7,7 +7,7 @@ use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::{
     bridge_state::BridgeRuntimeState,
     overlay_grid::OverlayGrid,
-    pathfinding::{PathGrid, zone_map::ZoneGrid},
+    pathfinding::{PathGrid, zone::ZoneGrid},
     world::Simulation,
 };
 use std::sync::Arc;

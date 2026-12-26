@@ -821,8 +821,8 @@ impl Simulation {
                     let movement_zone = self.object_type(entity.type_ref(), rules)?.movement_zone;
                     self.map.zone_grid.as_ref()?.can_reach_native(
                         &cells,
-                        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(attached),
-                        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(destination),
+                        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(attached),
+                        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(destination),
                         movement_zone,
                         source_bridge,
                         destination_bridge,

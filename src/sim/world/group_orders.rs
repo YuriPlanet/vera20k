@@ -22,7 +22,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::group_destination;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::world::jumpjet_cruise::airborne_jumpjet_bound_for;
 use crate::sim::world::world_commands::command_actor_outside_scope;
 use crate::sim::world::world_commands::resolve_command_grant_source;

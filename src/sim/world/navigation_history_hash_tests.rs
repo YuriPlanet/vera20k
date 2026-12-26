@@ -5,8 +5,8 @@
 use super::Simulation;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_hierarchy::ZoneRecord;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneRecord;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 // Supplied branch-test bounds, as in zone_map_tests::repair_test_bounds. They

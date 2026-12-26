@@ -33,7 +33,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::occupancy::{OccupancyGrid, RawCellOccupationGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
 use crate::util::native_x87::{X87Chop53, sqrt_approx_f32};
 

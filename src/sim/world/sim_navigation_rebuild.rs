@@ -12,7 +12,7 @@ use crate::sim::overlay_grid::damage_wall_overlay_with_runtime_host;
 use crate::sim::overlay_grid::recalc_overlay_passability;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::terrain_speed;
-use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
+use crate::sim::pathfinding::zone::ZoneRepairKind;
 
 use super::Simulation;
 use super::SimulationWallRuntimeHost;
@@ -26,7 +26,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::lifecycle::object_placement_scope_active;

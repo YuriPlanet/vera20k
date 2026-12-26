@@ -35,7 +35,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::movement::infantry_action::infantry_do_action_random_start;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::teams::TeamRoster;

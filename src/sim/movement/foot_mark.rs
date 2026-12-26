@@ -76,7 +76,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::{CellListInsertion, OBJECT_OCCUPATION_BIT};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;

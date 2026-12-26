@@ -19,7 +19,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneId, ZoneMap};
+use crate::sim::pathfinding::zone::{ZONE_INVALID, ZoneId, ZoneMap};
 
 /// How far from one of its construction yards, in cells, the middle of a
 /// refinery site may be.

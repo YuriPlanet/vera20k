@@ -36,7 +36,7 @@ use scenario_resources::{SavedScenarioResources, SavedScenarioResourcesRef};
 
 use crate::rules::compatibility::RulesCompatibility;
 use crate::sim::intern::InternedId;
-use crate::sim::pathfinding::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
+use crate::sim::pathfinding::zone::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
 use crate::sim::snapshot_restore::{
     AdmittedSnapshotCheckError, ManagerStores, ManagerStoresRef, SnapshotContinuation,
 };

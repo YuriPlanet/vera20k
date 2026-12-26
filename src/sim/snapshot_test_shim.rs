@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::rules::ruleset::RuleSet;
-use crate::sim::pathfinding::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
+use crate::sim::pathfinding::zone::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
 use crate::sim::snapshot_restore::{
     AdmittedSnapshotCheckError, ManagerStores, ManagerStoresRef, SnapshotContinuation,
 };

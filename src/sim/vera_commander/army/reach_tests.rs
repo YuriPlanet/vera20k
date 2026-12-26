@@ -8,7 +8,7 @@ use crate::rules::vera_ai::{AiProfile, BrainTuning};
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
 use crate::sim::command::Command;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
-use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
+use crate::sim::pathfinding::{PathGrid, passability::LandType, zone::ZoneGrid};
 use crate::sim::vera_commander::army::tests::{engineer_at, huts_view};
 use crate::sim::vera_commander::{CommanderState, Dice, think, think_with};
 use crate::sim::vision_fixtures::FogStateFixtures;

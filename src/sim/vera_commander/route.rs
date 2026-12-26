@@ -17,7 +17,7 @@ use super::army::{Reach, Repulse};
 use super::model::{Force, Kind, Part, Profile, Profiles};
 use super::view::{Memory, View};
 use crate::sim::intern::InternedId;
-use crate::sim::pathfinding::zone_map::ZoneMap;
+use crate::sim::pathfinding::zone::ZoneMap;
 use crate::sim::world::Simulation;
 
 /// Cells per side of a tile.

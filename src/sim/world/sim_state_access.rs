@@ -20,7 +20,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::overlay_grid::recalc_overlay_passability;
 use crate::sim::pathfinding::terrain_speed;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::MainRng;
 use crate::sim::rng::SimRng;
@@ -2306,7 +2306,7 @@ impl Simulation {
     ) {
         let terrain = self.map.resolved_terrain.as_ref().unwrap();
         let zones = self.map.zone_grid.as_mut().unwrap();
-        crate::sim::pathfinding::zone_incremental::repair_zone_hierarchy_around_cell(
+        crate::sim::pathfinding::zone::repair_zone_hierarchy_around_cell(
             zones,
             cell,
             bounds,

@@ -23,12 +23,16 @@ pub mod drive_distance;
 pub mod passability;
 pub mod terrain_speed;
 
-// Zone connectivity (flood-fill zones, hierarchy, zone-aware search)
-pub mod zone_build;
-pub mod zone_hierarchy;
-pub mod zone_incremental;
-pub mod zone_map;
-pub mod zone_search;
+// Zone connectivity (flood-fill zones, hierarchy, zone-aware search).
+// These modules are pathfinding internals; consumers use `zone`.
+mod zone_build;
+mod zone_hierarchy;
+mod zone_incremental;
+mod zone_map;
+mod zone_search;
+
+/// The declared zone connectivity surface for the rest of the simulation.
+pub mod zone;
 
 // Re-export core types so external code uses crate::sim::pathfinding::PathGrid etc.
 pub use self::core::*;

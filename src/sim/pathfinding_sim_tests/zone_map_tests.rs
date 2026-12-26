@@ -1,6 +1,6 @@
 //! Tests for the zone map: native base topology, row projection and repair.
 
-use crate::sim::pathfinding::zone_map::*;
+use crate::sim::pathfinding::zone::*;
 use crate::map::resolved_terrain::{
     BridgeDirection, BridgeLayer, ResolvedTerrainCell, ResolvedTerrainGrid, zone_class,
 };

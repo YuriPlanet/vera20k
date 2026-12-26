@@ -21,7 +21,7 @@ use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::movement::track_path::track_navcom_stop;
 use crate::sim::movement::track_path::track_zone_drop;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;

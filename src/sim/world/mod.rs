@@ -352,10 +352,10 @@ use crate::sim::overlay_grid::{
 };
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::terrain_speed;
-use crate::sim::pathfinding::zone_incremental::{
+use crate::sim::pathfinding::zone::{
     PackedZoneCoord, ZoneRepairKind, repair_zone_cell,
 };
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 #[cfg(test)]
 use crate::sim::power_system;
 use crate::sim::production::{self, ProductionState};

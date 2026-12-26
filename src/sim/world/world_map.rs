@@ -8,7 +8,7 @@ use crate::map::resolved_terrain::{
 };
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 
 /// The map's state: the terrain and navigation grids, the per-cell overlay,
 /// smudge and bridge state, the scenario crates and the cursors MapClass

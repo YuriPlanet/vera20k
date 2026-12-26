@@ -1729,7 +1729,7 @@ pub(in crate::sim::world) fn target_reach_acts(
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     teams: &dyn TeamRoster,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    zone_grid: Option<&crate::sim::pathfinding::zone::ZoneGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     target: crate::sim::combat::TargetKind,
     entity: &GameEntity,

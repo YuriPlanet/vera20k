@@ -16,7 +16,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneGrid};
+use crate::sim::pathfinding::zone::{ZONE_INVALID, ZoneGrid};
 use crate::sim::world::Simulation;
 
 /// Maximum Chebyshev ring radius searched when snapping a blocked move cell

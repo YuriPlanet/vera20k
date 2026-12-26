@@ -32,7 +32,7 @@ fn snapshot_restore_replays_overlay_passability_and_publishes_canonical_navigati
     use crate::rules::overlay_types::OverlayTypeRegistry;
     use crate::rules::ruleset::RuleSet;
     use crate::sim::overlay_grid::{OverlayGrid, recalc_overlay_passability};
-    use crate::sim::pathfinding::zone_map::ZONE_INVALID;
+    use crate::sim::pathfinding::zone::ZONE_INVALID;
 
     let ini = IniFile::from_str(
         "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
@@ -387,7 +387,7 @@ fn gsi_04_10_destroyed_terrain_snapshot_rebuild_does_not_resurrect_cache() {
     use crate::map::resolved_terrain::zone_class;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
-    use crate::sim::pathfinding::zone_map::ZONE_INVALID;
+    use crate::sim::pathfinding::zone::ZONE_INVALID;
     use crate::sim::terrain_object::{
         TerrainDamageResult, TerrainObjectLifecycle, TerrainObjectState,
         damage_terrain_object_at_cell, mark_terrain_occupation, mark_terrain_raw_occupation,

@@ -10,9 +10,9 @@ use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
 use crate::rules::terrain_rules::LandType;
 use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
-use crate::sim::pathfinding::zone_build::BaseZoneTopology;
-use crate::sim::pathfinding::zone_hierarchy::ZoneHierarchy;
-use crate::sim::pathfinding::zone_map::ZoneId;
+use crate::sim::pathfinding::zone::BaseZoneTopology;
+use crate::sim::pathfinding::zone::ZoneHierarchy;
+use crate::sim::pathfinding::zone::ZoneId;
 
 pub fn hierarchy_base(movement_classes: Vec<u8>, zone_ids: Vec<ZoneId>) -> BaseZoneTopology {
     BaseZoneTopology::new_for_test(movement_classes, zone_ids)

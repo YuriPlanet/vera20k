@@ -1,6 +1,6 @@
 // Actual LivePublication callbacks against original586990 +47D2B0 snapshots.
 // Supplied retained planes/Cells match the native corpus; no Recalc substitution.
-use crate::sim::pathfinding::zone_build::hierarchy::build_zone_hierarchy_with_query;
+use crate::sim::pathfinding::zone::build_zone_hierarchy_with_query;
 use crate::sim::bridge_hierarchy_fixture::{
     assert_native_hierarchy_graphs, hierarchy_native_bounds, hierarchy_native_fixture,
 };
@@ -37,7 +37,7 @@ impl ZoneBatchHost for BatchTrace<'_, '_> {
     fn fine_zone(
         &self,
         coord: CellCoord,
-    ) -> Result<crate::sim::pathfinding::zone_map::ZoneId, String> {
+    ) -> Result<crate::sim::pathfinding::zone::ZoneId, String> {
         ZoneBatchHost::fine_zone(self.live, coord)
     }
     fn patch_hierarchy(&mut self, coord: CellCoord) -> Result<(), String> {
@@ -72,7 +72,7 @@ fn bridge_batch_simulation(case: &serde_json::Value) -> Simulation {
             .as_array()
             .unwrap()
             .iter()
-            .map(|v| v.as_u64().unwrap() as crate::sim::pathfinding::zone_map::ZoneId)
+            .map(|v| v.as_u64().unwrap() as crate::sim::pathfinding::zone::ZoneId)
             .collect();
     }
     crate::map::resolved_terrain::install_bridge_batch_test_catalog(
@@ -205,7 +205,7 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
                 }
                 if let Some(value) = change.get("base_id") {
                     base.zone_ids_mut_for_test()[i] =
-                        value.as_u64().unwrap() as crate::sim::pathfinding::zone_map::ZoneId;
+                        value.as_u64().unwrap() as crate::sim::pathfinding::zone::ZoneId;
                 }
                 if change["clear_level0"] == true {
                     let (_, hierarchy) = zones.base_and_hierarchy_mut();
@@ -503,7 +503,7 @@ fn live_raw_bridge_height_preserves_native_signed_deck_byte_and_dummy_identity()
 
 #[test]
 fn live_bridge_batch_recovers_rust_append_capacity_without_replacing_base_connectivity() {
-    use crate::sim::pathfinding::zone_hierarchy::ZoneRecord;
+    use crate::sim::pathfinding::zone::ZoneRecord;
 
     // Rust storage recovery regression, not a native threshold parity claim.
     // Exhaust only the fine level so coarse levels have already been patched
@@ -525,7 +525,7 @@ fn live_bridge_batch_recovers_rust_append_capacity_without_replacing_base_connec
     let fine = &mut hierarchy.levels_mut()[0];
     while let Ok(id) = u16::try_from(fine.record_slot_count()) {
         assert!(fine.append_record(ZoneRecord::new(
-            id as crate::sim::pathfinding::zone_map::ZoneId,
+            id as crate::sim::pathfinding::zone::ZoneId,
             0,
             0
         )));

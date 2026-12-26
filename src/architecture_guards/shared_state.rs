@@ -1127,6 +1127,35 @@ fn deref_impls_are_smart_pointers_or_guards() {
     assert!(stale.is_empty(), "stale DEREF_TYPES entr(ies): {stale:?}");
 }
 
+/// Pathfinding's zone internals stay private; movement and other simulation
+/// modules reach zone state through the declared `sim::pathfinding::zone` surface.
+#[test]
+fn pathfinding_zone_consumers_use_the_declared_zone_surface() {
+    const INTERNAL_ZONE_MODULES: &[&str] = &[
+        "zone_build",
+        "zone_hierarchy",
+        "zone_incremental",
+        "zone_map",
+        "zone_search",
+    ];
+    let mut offenders = Vec::new();
+    for (rel, code) in engine_production_files() {
+        if rel.starts_with("sim/pathfinding/") || !code.contains("pathfinding") {
+            continue;
+        }
+        for module in INTERNAL_ZONE_MODULES {
+            if code.contains(&format!("{module}::")) {
+                offenders.push(format!("{rel}: {module}"));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "pathfinding zone internals used outside `sim::pathfinding`: {offenders:?}\n\
+         Use the declared `sim::pathfinding::zone` surface instead of a zone_* module path."
+    );
+}
+
 /// The engine boxes no iterator behind `IntoIterator`: a `for` loop over it
 /// would allocate and dispatch through a vtable per element. Name the
 /// concrete iterator type instead.

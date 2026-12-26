@@ -294,7 +294,7 @@ fn scene(golden: &Value, row: &Value) -> Scene {
     }
     let path = PathGrid::from_resolved_terrain(&terrain);
     sim.map.zone_grid = Some(
-        crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
+        crate::sim::pathfinding::zone::ZoneGrid::build_with_native_map_context(
             &path,
             &terrain,
             &[],

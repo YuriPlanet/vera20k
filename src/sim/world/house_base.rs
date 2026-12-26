@@ -151,7 +151,7 @@ fn project_geometry(
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
     terrain_objects: &TerrainObjectStore,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    zone_grid: Option<&crate::sim::pathfinding::zone::ZoneGrid>,
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
@@ -1026,7 +1026,7 @@ pub(crate) fn house_return_cell(
     terrain_objects: &TerrainObjectStore,
     rng: &mut crate::sim::rng::SimRng,
     houses: &Houses,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    zone_grid: Option<&crate::sim::pathfinding::zone::ZoneGrid>,
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
@@ -1122,7 +1122,7 @@ pub(crate) fn recalculate_house_base_geometry(
     interner: &crate::sim::intern::StringInterner,
     terrain_objects: &TerrainObjectStore,
     houses: &mut Houses,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    zone_grid: Option<&crate::sim::pathfinding::zone::ZoneGrid>,
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
@@ -1560,7 +1560,7 @@ pub(super) fn join_house_base_lists(
     interner: &crate::sim::intern::StringInterner,
     terrain_objects: &TerrainObjectStore,
     houses: &mut Houses,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    zone_grid: Option<&crate::sim::pathfinding::zone::ZoneGrid>,
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
@@ -1948,9 +1948,9 @@ mod tests {
                 let x = zone["xy"][0].as_u64().unwrap() as usize;
                 let y = zone["xy"][1].as_u64().unwrap() as usize;
                 base.zone_ids_mut_for_test()[y * 17 + x] =
-                    index as crate::sim::pathfinding::zone_map::ZoneId + 1;
+                    index as crate::sim::pathfinding::zone::ZoneId + 1;
                 base.raw_zone_ids_by_row_mut_for_test()[row][index + 1] =
-                    zone["group"].as_u64().unwrap() as crate::sim::pathfinding::zone_map::ZoneId;
+                    zone["group"].as_u64().unwrap() as crate::sim::pathfinding::zone::ZoneId;
             }
         }
         sim.map.zone_grid = Some(zones.into());

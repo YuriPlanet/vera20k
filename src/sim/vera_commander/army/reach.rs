@@ -387,7 +387,7 @@ fn high_bridge_ends_near(sim: &Simulation, seed: (u16, u16)) -> Option<((u16, u1
         })
         .map(|(index, _)| index)
         .or_else(|| {
-            crate::sim::pathfinding::zone_build::find_high_bridge_record_index(records, 0, seed, 3)
+            crate::sim::pathfinding::zone::find_high_bridge_record_index(records, 0, seed, 3)
                 .filter(|&index| records[index].is_high())
         })?;
     high_bridge_chain_ends(records, start).map(|(a, b, _)| (a, b))

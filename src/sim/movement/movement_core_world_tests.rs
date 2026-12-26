@@ -237,7 +237,7 @@ fn a_ship_goal_under_a_deck_is_answered_by_the_cell_astar() {
     use crate::sim::entity_store::EntityStore;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::movement::locomotor::LocomotorState;
-    use crate::sim::pathfinding::zone_search::PathSearchFailure;
+    use crate::sim::pathfinding::zone::PathSearchFailure;
     use crate::sim::pathfinding::{BlockerNeighborCounts, SearchEntryCandidate, WalkableEntry};
 
     /// The ground-plane receiver, recording the heights the A* asks

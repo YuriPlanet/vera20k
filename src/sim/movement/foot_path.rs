@@ -48,8 +48,8 @@ use crate::sim::movement::walk_path::infantry_stop_driver;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo;
-use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneMap, ZoneQueryCell};
+use crate::sim::pathfinding::zone::ThreatPrecheckMemo;
+use crate::sim::pathfinding::zone::{ZoneGrid, ZoneMap, ZoneQueryCell};
 use crate::sim::pathfinding::{CODE2_CHAIN_MAX_HOPS, TrainSearchPose};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -1138,7 +1138,7 @@ impl Simulation {
                 let core_null = false;
                 if core_null {
                     Err(super::movement_path::MovePathFailure::Search(
-                crate::sim::pathfinding::zone_search::PathSearchFailure::CellSearchExhausted,
+                crate::sim::pathfinding::zone::PathSearchFailure::CellSearchExhausted,
             ))
                 } else {
                     if let Some(zones) = self.map.zone_grid.as_ref()
@@ -1178,7 +1178,7 @@ impl Simulation {
             searched
         } else {
             use super::movement_path::MovePathFailure as Failure;
-            use crate::sim::pathfinding::zone_search::PathSearchFailure as Search;
+            use crate::sim::pathfinding::zone::PathSearchFailure as Search;
             let native = match &searched {
                 Ok(directions) => Some(Some(directions.as_slice())),
                 Err(Failure::Search(Search::NativeEntryRejected | Search::CellSearchExhausted)) => {
@@ -1224,7 +1224,7 @@ impl Simulation {
         //4D3EAC restores Mark1 before the timer and follower continuation.
         self.foot_mark_put(id, rules, registry);
         if let Err(super::movement_path::MovePathFailure::Search(
-            crate::sim::pathfinding::zone_search::PathSearchFailure::CellEntryUnavailable(cause),
+            crate::sim::pathfinding::zone::PathSearchFailure::CellEntryUnavailable(cause),
         )) = &searched
         {
             return Err(cause.clone());
@@ -1237,7 +1237,7 @@ impl Simulation {
         //4D3EB2..3ECA: +640 = (Frame, 0) on success and failure alike.
         actor.navigation.path_runtime_mut().start_movement(frame, 0);
         use super::movement_path::MovePathFailure;
-        use crate::sim::pathfinding::zone_search::PathSearchFailure as Search;
+        use crate::sim::pathfinding::zone::PathSearchFailure as Search;
         // 4D3EF7..4D3F22 takes the full result's last step, even if the
         // copy window truncated it. A failed append can still have a head:
         // native selects word 0 of its unwritten search output in that case.
@@ -1536,7 +1536,7 @@ pub(super) fn foot_core_search(
         corridor_window: (rules.general.astar_corridor
             && !is_train
             && actor.unit_follower().is_none()
-            && !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
+            && !crate::sim::pathfinding::zone::is_active_threat_coefficient(
                 threat_coefficient,
             ))
         .then_some(crate::sim::components::FIND_PATH_WINDOW_WORDS as u16),
@@ -1625,7 +1625,7 @@ pub(super) fn foot_core_search(
             },
         ) {
         Err(super::movement_path::MovePathFailure::Search(
-            crate::sim::pathfinding::zone_search::PathSearchFailure::CellSearchExhausted,
+            crate::sim::pathfinding::zone::PathSearchFailure::CellSearchExhausted,
         ))
     } else {
         searched
@@ -2502,12 +2502,12 @@ fn estimate_zone_cost_in(
     movement_override: Option<MovementZone>,
     memo: Option<&ThreatPrecheckMemo>,
 ) -> Result<i32, String> {
-    use crate::sim::pathfinding::zone_build::find_high_bridge_record_index;
-    use crate::sim::pathfinding::zone_hierarchy::{
+    use crate::sim::pathfinding::zone::find_high_bridge_record_index;
+    use crate::sim::pathfinding::zone::{
         ZonePrecheckExclusions, ZonePrecheckOutcome, ZonePrecheckThreat, zone_precheck_flat,
         zone_precheck_flat_memoized,
     };
-    use crate::sim::pathfinding::zone_search::native_path_entry::live_hierarchy_projection;
+    use crate::sim::pathfinding::zone::live_hierarchy_projection;
 
     let actor = entities.get(id).ok_or("retired zone-cost requester")?;
     let object = interner

@@ -50,7 +50,7 @@ use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
+use crate::sim::pathfinding::zone::{ZoneGrid, ZoneQueryCell};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::Simulation;
 

@@ -5,7 +5,7 @@ use crate::rules::terrain_rules::LandType;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::world::Simulation;
 use serde_json::{Value, json};
 
@@ -34,8 +34,8 @@ pub fn navigation_snapshot(
             let records: Vec<_> =
                 (0..graph.record_slot_count())
                     .map(|index| {
-                        graph.record(index as crate::sim::pathfinding::zone_map::ZoneId).map_or(Value::Null, |record| {
-                let edges: Vec<_> = graph.edges(index as crate::sim::pathfinding::zone_map::ZoneId).iter()
+                        graph.record(index as crate::sim::pathfinding::zone::ZoneId).map_or(Value::Null, |record| {
+                let edges: Vec<_> = graph.edges(index as crate::sim::pathfinding::zone::ZoneId).iter()
                     .map(|edge| [u32::from(edge.neighbor), u32::from(edge.flag)]).collect();
                 json!({"parent":record.parent,"zone_type":record.zone_type,"edges":edges})
             })

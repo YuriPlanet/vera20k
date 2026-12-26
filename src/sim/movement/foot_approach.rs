@@ -43,8 +43,8 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ThreatPrecheckMemo;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -111,7 +111,7 @@ impl ApproachThreatMemoCache {
         zone: crate::rules::locomotor_type::MovementZone,
         coefficient: crate::util::native_x87::NativeF64Bits,
     ) -> Option<ApproachThreatMemoKey> {
-        crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coefficient).then(
+        crate::sim::pathfinding::zone::is_active_threat_coefficient(coefficient).then(
             || {
                 let generation = houses
                     .get(&owner)
@@ -132,7 +132,7 @@ impl ApproachThreatMemoCache {
         key: ApproachThreatMemoKey,
     ) -> &ThreatPrecheckMemo {
         debug_assert!(
-            crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
+            crate::sim::pathfinding::zone::is_active_threat_coefficient(
                 crate::util::native_x87::NativeF64Bits::from_bits(key.3)
             ),
             "inactive threat coefficient should use ZoneHierarchy::memo directly"
@@ -161,7 +161,7 @@ impl ApproachThreatMemoCache {
         }
         for key in keys {
             debug_assert!(
-                crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
+                crate::sim::pathfinding::zone::is_active_threat_coefficient(
                     crate::util::native_x87::NativeF64Bits::from_bits(key.3)
                 ),
                 "inactive threat coefficient should not pollute ApproachThreatMemoCache"

@@ -9,7 +9,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 
 /// Compute the global input-version stamp for [`recalculate_track_cell`].
 #[inline]

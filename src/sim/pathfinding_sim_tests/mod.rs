@@ -14,10 +14,9 @@ pub(crate) mod bridge_hierarchy_native_tests {
         hierarchy_native_sequence,
     };
     use crate::sim::pathfinding::PathGrid;
-    use crate::sim::pathfinding::zone_build::hierarchy::*;
-    use crate::sim::pathfinding::zone_build::*;
-    use crate::sim::pathfinding::zone_hierarchy::{ZoneHierarchy, ZoneLevelGraph};
-    use crate::sim::pathfinding::zone_map::ZoneId;
+    use crate::sim::pathfinding::zone::*;
+    use crate::sim::pathfinding::zone::{ZoneHierarchy, ZoneLevelGraph};
+    use crate::sim::pathfinding::zone::ZoneId;
 
     include!("bridge_hierarchy_native_tests.rs");
 }

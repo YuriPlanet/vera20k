@@ -5,7 +5,7 @@ use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::occupancy::RawCellOccupationGrid;
-use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
+use crate::sim::pathfinding::{PathGrid, zone::ZoneGrid};
 use serde_json::Value;
 pub(super) fn terrain_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
     ResolvedTerrainCell {
@@ -104,7 +104,7 @@ pub(super) fn native_fixture(
     for y in 0..16 {
         for x in 0..16 {
             base.zone_ids_mut_for_test()[y * 16 + x] =
-                crate::sim::pathfinding::zone_map::ZoneId::from(
+                crate::sim::pathfinding::zone::ZoneId::from(
                     row["split"].as_bool().unwrap_or(false) && x >= 8,
                 );
         }

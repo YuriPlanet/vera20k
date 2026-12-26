@@ -140,7 +140,7 @@ impl Fixture {
         sim.set_playfield_size_height_for_test(Some(i32::from(MAP)));
         let terrain = sim.map.resolved_terrain.as_ref().expect("fixture terrain");
         sim.map.zone_grid = Some(
-            crate::sim::pathfinding::zone_map::ZoneGrid::build_with_terrain(
+            crate::sim::pathfinding::zone::ZoneGrid::build_with_terrain(
                 &grid,
                 terrain,
                 &[],
