@@ -147,3 +147,271 @@ impl PlayerAuthority {
         Ok(record)
     }
 }
+
+
+use std::collections::{BTreeSet, VecDeque};
+
+const MAX_PROPOSALS: usize = 64;
+const MAX_SCOPE: usize = 4096;
+const MAX_OBSERVATION_LAG: u32 = 600;
+
+/// Explicit operations, independently granted by the player. Unknown bits
+/// cannot be manufactured through the public API.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Permissions(u8);
+
+impl Permissions {
+    pub const NONE: Self = Self(0);
+    pub const PRODUCTION: Self = Self(1);
+    pub const PLACEMENT: Self = Self(2);
+    pub const FORCES: Self = Self(4);
+    pub const ABILITIES: Self = Self(8);
+    pub const ALL: Self = Self(15);
+
+    pub const fn union(self, other: Self) -> Self { Self(self.0 | other.0) }
+    pub const fn contains(self, other: Self) -> bool { self.0 & other.0 == other.0 }
+
+    fn for_domain(domain: Domain) -> Self {
+        match domain {
+            Domain::Production => Self::PRODUCTION,
+            Domain::Placement => Self::PLACEMENT,
+            Domain::Forces => Self::FORCES,
+            Domain::Abilities => Self::ABILITIES,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ForceScope {
+    AllOwned,
+    Only(BTreeSet<u64>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Grant {
+    pub allowed: Permissions,
+    pub forces: ForceScope,
+    pub exclude_selected: bool,
+}
+
+impl Default for Grant {
+    fn default() -> Self {
+        Self { allowed: Permissions::NONE, forces: ForceScope::Only(BTreeSet::new()),
+            exclude_selected: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProposalTicket {
+    pub generation: u64,
+    pub sequence: u64,
+}
+
+#[derive(Debug)]
+pub enum Admission {
+    /// Native local OutList admitted the record. No claim that it executed.
+    Queued(CommandRecord),
+    Refused(Refusal),
+}
+
+#[derive(Debug)]
+pub struct ProposalResult {
+    pub ticket: ProposalTicket,
+    pub admission: Admission,
+}
+
+struct Staged {
+    ticket: ProposalTicket,
+    observed_frame: u32,
+    subject: Subject,
+    command: Command,
+    cancelled: bool,
+}
+
+/// This is a per-match local host object, deliberately absent from world
+/// serialization and peer checksum. The owner schedules `flush` after
+/// manual input, before native OutList sealing. Workers may only propose via
+/// a separate, trusted broker (not connected in this preview).
+pub struct Copilot {
+    authority: PlayerAuthority,
+    generation: u64,
+    next_sequence: u64,
+    grant: Grant,
+    active: Permissions,
+    selected: BTreeSet<u64>,
+    manual_actors: BTreeSet<u64>,
+    manual_domains: BTreeSet<Domain>,
+    staged: VecDeque<Staged>,
+    revoked: bool,
+}
+
+impl Copilot {
+    pub fn new(sim: &Simulation, policy: Policy) -> Result<Self, Refusal> {
+        Ok(Self { authority: PlayerAuthority::bind(sim, policy)?,
+            generation: 1, next_sequence: 0, grant: Grant::default(),
+            active: Permissions::NONE, selected: BTreeSet::new(),
+            manual_actors: BTreeSet::new(), manual_domains: BTreeSet::new(),
+            staged: VecDeque::new(), revoked: false })
+    }
+
+    fn advance_generation(&mut self) -> Result<(), Refusal> {
+        self.generation = self.generation.checked_add(1).ok_or(Refusal::Capacity)?;
+        Ok(())
+    }
+
+    pub fn generation(&self) -> u64 { self.generation }
+
+    /// Trusted player configuration. Reconfiguration never implicitly enables
+    /// a newly allowed operation, and invalidates all prior proposals.
+    pub fn configure(&mut self, grant: Grant) -> Result<(), Refusal> {
+        if self.revoked { return Err(Refusal::Policy); }
+        if matches!(&grant.forces, ForceScope::Only(ids) if ids.len() > MAX_SCOPE) {
+            return Err(Refusal::Capacity);
+        }
+        self.advance_generation()?;
+        self.active = Permissions(self.active.0 & grant.allowed.0);
+        self.grant = grant;
+        Ok(())
+    }
+
+    pub fn enable(&mut self, active: Permissions) -> Result<(), Refusal> {
+        if self.revoked { return Err(Refusal::Policy); }
+        if !self.grant.allowed.contains(active) { return Err(Refusal::NotDelegated); }
+        self.advance_generation()?;
+        self.active = active;
+        Ok(())
+    }
+
+    /// Full autoplay is a preset of already granted permissions, not a grant.
+    /// Emergency return to manual control invalidates every staged proposal.
+    pub fn autoplay(&mut self, enabled: bool) -> Result<(), Refusal> {
+        self.enable(if enabled { self.grant.allowed } else { Permissions::NONE })
+    }
+
+    /// Room/session shutdown is irreversible on this controller. Construct a
+    /// new controller only after fresh trusted room/player admission.
+    pub fn revoke(&mut self) {
+        self.revoked = true;
+        self.active = Permissions::NONE;
+    }
+
+    /// Player selection is local UI state. It is not sent over lockstep.
+    pub fn selected(&mut self, ids: BTreeSet<u64>) -> Result<(), Refusal> {
+        if ids.len() > MAX_SCOPE { return Err(Refusal::Capacity); }
+        self.selected = ids;
+        if self.grant.exclude_selected {
+            for p in &mut self.staged {
+                if p.subject.actor.is_some_and(|actor| self.selected.contains(&actor)) {
+                    p.cancelled = true;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Manual override persists until an explicit release; there is no
+    /// global timer. Mark older proposals cancelled even if release happens
+    /// before flush. Other units/domains are unaffected.
+    pub fn hold_actor(&mut self, actor: u64) -> Result<(), Refusal> {
+        if self.manual_actors.len() >= MAX_SCOPE && !self.manual_actors.contains(&actor) {
+            return Err(Refusal::Capacity);
+        }
+        self.manual_actors.insert(actor);
+        for p in &mut self.staged {
+            if p.subject.actor == Some(actor) { p.cancelled = true; }
+        }
+        Ok(())
+    }
+
+    pub fn release_actor(&mut self, actor: u64) { self.manual_actors.remove(&actor); }
+
+    pub fn hold_domain(&mut self, domain: Domain) {
+        self.manual_domains.insert(domain);
+        for p in &mut self.staged {
+            if p.subject.domain == domain { p.cancelled = true; }
+        }
+    }
+
+    pub fn release_domain(&mut self, domain: Domain) { self.manual_domains.remove(&domain); }
+
+    fn check_subject(&self, subject: Subject) -> Result<(), Refusal> {
+        if self.revoked { return Err(Refusal::Policy); }
+        if !self.active.contains(Permissions::for_domain(subject.domain)) {
+            return Err(Refusal::NotDelegated);
+        }
+        if self.manual_domains.contains(&subject.domain)
+            || subject.actor.is_some_and(|a| self.manual_actors.contains(&a)
+                || (self.grant.exclude_selected && self.selected.contains(&a)))
+        {
+            return Err(Refusal::ManualPriority);
+        }
+        if let (Some(actor), ForceScope::Only(ids)) = (subject.actor, &self.grant.forces) {
+            if !ids.contains(&actor) { return Err(Refusal::Scope); }
+        }
+        Ok(())
+    }
+
+    /// Proposals carry the grant observed by the producer. A stale grant is
+    /// not refreshed implicitly, even if the same permission was re-enabled.
+    /// The owner calls this on its own thread, never while holding a worker lock.
+    pub fn stage(&mut self, generation: u64, observed_frame: u32, command: Command)
+        -> Result<ProposalTicket, Refusal>
+    {
+        if generation != self.generation { return Err(Refusal::StaleGrant); }
+        let subject = subject(&command)?;
+        self.check_subject(subject)?;
+        if self.staged.len() >= MAX_PROPOSALS { return Err(Refusal::Capacity); }
+        let sequence = self.next_sequence.checked_add(1).ok_or(Refusal::Capacity)?;
+        self.next_sequence = sequence;
+        let ticket = ProposalTicket { generation, sequence };
+        self.staged.push_back(Staged { ticket, observed_frame, subject, command, cancelled: false });
+        Ok(ticket)
+    }
+
+    /// Existing local/native commands take priority over fresh proxy proposals.
+    /// Unknown own-source native records conservatively block all domains.
+    /// No deletion from native OutList or DoList: already sealed ordinary
+    /// commands belong to the synchronized stream, not this controller.
+    fn pending_conflicts(&self, sim: &Simulation, proposed: Subject) -> bool {
+        sim.pending_command_snapshot().iter().any(|entry| {
+            if let Command::SynchronizedRecord { record } | Command::PlanningRecord { record } = &entry.payload {
+                return record.house_id() == self.authority.source;
+            }
+            if entry.owner != self.authority.owner { return false; }
+            match subject(&entry.payload) {
+                Ok(other) => other.domain == proposed.domain
+                    && (proposed.actor.is_none() || other.actor.is_none() || other.actor == proposed.actor),
+                Err(_) => !matches!(&entry.payload, Command::Select { .. } | Command::AssignControlGroup { .. }),
+            }
+        })
+    }
+
+    fn admit(&self, sim: &mut Simulation, rules: &RuleSet, p: &Staged) -> Result<CommandRecord, Refusal> {
+        if self.revoked { return Err(Refusal::Policy); }
+        if p.ticket.generation != self.generation { return Err(Refusal::StaleGrant); }
+        if p.cancelled { return Err(Refusal::ManualPriority); }
+        let frame = sim.session().binary_frame();
+        if p.observed_frame > frame || frame - p.observed_frame > MAX_OBSERVATION_LAG {
+            return Err(Refusal::StaleGrant);
+        }
+        self.check_subject(p.subject)?;
+        self.authority.check(sim)?;
+        if self.pending_conflicts(sim, p.subject) { return Err(Refusal::ManualPriority); }
+        self.authority.issue(sim, rules, &p.command)
+    }
+
+    /// Bounded drain with exactly one admission result per staged ticket.
+    /// A returned Queued record is never retracted by this local object.
+    /// Execution-stage epoch cancellation needs an agreed native wire design.
+    pub fn flush(&mut self, sim: &mut Simulation, rules: &RuleSet) -> Vec<ProposalResult> {
+        let mut results = Vec::with_capacity(self.staged.len());
+        while let Some(p) = self.staged.pop_front() {
+            let admission = match self.admit(sim, rules, &p) {
+                Ok(record) => Admission::Queued(record),
+                Err(reason) => Admission::Refused(reason),
+            };
+            results.push(ProposalResult { ticket: p.ticket, admission });
+        }
+        results
+    }
+}

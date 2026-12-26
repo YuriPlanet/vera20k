@@ -2788,4 +2788,79 @@ mod player_proxy_tests {
         assert_eq!(scene.sim.pending_local_command_count(), 1);
         assert_eq!(scene.sim.pending_command_snapshot()[0].payload, command);
     }
+
+    use crate::sim::ext_modules::player_proxy::{Admission, Copilot, Domain, ForceScope, Grant, Permissions};
+
+    fn enabled(scene: &Arena, allowed: Permissions, scope: ForceScope) -> Copilot {
+        let mut pilot = Copilot::new(&scene.sim, Policy::OfflineOnly).unwrap();
+        pilot.configure(Grant { allowed, forces: scope, exclude_selected: true }).unwrap();
+        pilot.autoplay(true).unwrap();
+        pilot
+    }
+
+    #[test]
+    fn player_proxy_manual_override_cancels_old_tickets_and_is_unit_scoped() {
+        let mut scene = local_scene(false);
+        let a = scene.hidden_enemy;
+        let b = scene.visible_enemy;
+        let frame = scene.sim.session().binary_frame();
+        let mut pilot = enabled(&scene, Permissions::FORCES, ForceScope::Only([a,b].into_iter().collect()));
+        let first = pilot.stage(pilot.generation(), frame, movement(a)).unwrap();
+        let second = pilot.stage(pilot.generation(), frame, movement(b)).unwrap();
+        pilot.hold_actor(a).unwrap();
+        pilot.release_actor(a);
+        let results = pilot.flush(&mut scene.sim, &scene.rules);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].ticket, first);
+        assert!(matches!(&results[0].admission, Admission::Refused(Refusal::ManualPriority)));
+        assert_eq!(results[1].ticket, second);
+        assert!(matches!(&results[1].admission, Admission::Queued(_)));
+        assert_eq!(scene.sim.pending_local_command_count(), 1);
+        pilot.selected([a].into_iter().collect()).unwrap();
+        assert_eq!(pilot.stage(pilot.generation(), frame, movement(a)), Err(Refusal::ManualPriority));
+        pilot.selected(Default::default()).unwrap();
+        assert_eq!(pilot.stage(pilot.generation(), frame, movement(scene.own)), Err(Refusal::Scope));
+    }
+
+    #[test]
+    fn player_proxy_grant_epoch_rejects_old_proposals_and_autoplay_never_escalates() {
+        let mut scene = local_scene(false);
+        let frame = scene.sim.session().binary_frame();
+        let mut pilot = enabled(&scene, Permissions::FORCES, ForceScope::AllOwned);
+        let generation = pilot.generation();
+        let first = pilot.stage(generation, frame, movement(scene.hidden_enemy)).unwrap();
+        assert_eq!(pilot.enable(Permissions::ALL), Err(Refusal::NotDelegated));
+        pilot.autoplay(false).unwrap();
+        pilot.autoplay(true).unwrap();
+        assert_eq!(pilot.stage(generation, frame, movement(scene.hidden_enemy)), Err(Refusal::StaleGrant));
+        let results = pilot.flush(&mut scene.sim, &scene.rules);
+        assert_eq!(results[0].ticket, first);
+        assert!(matches!(&results[0].admission, Admission::Refused(Refusal::StaleGrant)));
+        let next = pilot.stage(pilot.generation(), frame, movement(scene.hidden_enemy)).unwrap();
+        assert!(next.sequence > first.sequence);
+        pilot.revoke();
+        assert!(matches!(&pilot.flush(&mut scene.sim, &scene.rules)[0].admission, Admission::Refused(Refusal::Policy)));
+        assert_eq!(pilot.autoplay(true), Err(Refusal::Policy));
+        assert_eq!(scene.sim.pending_local_command_count(), 0);
+    }
+
+    #[test]
+    fn player_proxy_existing_manual_native_order_precedes_staged_proposal() {
+        let mut scene = local_scene(false);
+        let frame = scene.sim.session().binary_frame();
+        let mut pilot = enabled(&scene, Permissions::FORCES, ForceScope::AllOwned);
+        let a = scene.hidden_enemy;
+        pilot.stage(pilot.generation(), frame, movement(a)).unwrap();
+        let owner = scene.sim.houses().order()[1];
+        let manual = scene.sim.encode_stop_record(owner, a).unwrap();
+        let tick = scene.sim.session().tick();
+        assert!(scene.sim.issue_local_command(CommandEnvelope::synchronized(manual, tick)));
+        let results = pilot.flush(&mut scene.sim, &scene.rules);
+        assert!(matches!(&results[0].admission, Admission::Refused(Refusal::ManualPriority)));
+        assert_eq!(scene.sim.pending_local_command_count(), 1);
+        pilot.hold_domain(Domain::Forces);
+        assert_eq!(pilot.stage(pilot.generation(), frame, movement(a)), Err(Refusal::ManualPriority));
+        pilot.release_domain(Domain::Forces);
+        assert!(pilot.stage(pilot.generation(), frame, movement(a)).is_ok());
+    }
 }
