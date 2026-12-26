@@ -1391,10 +1391,31 @@ pub(crate) fn plan_with_roster(
         && !needs_cover && !situation.income_inactive && factories.war_factories > 0
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
         && situation.enemy_static.value > 0
-        && let (Some(center), Some(robot)) = (rules.object("GAROBO"), rules.object("ROBO"))
-        && center.powers_unit.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("ROBO"))
-        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "ROBO")
-        && !view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "ROBO")
+        && let Some((center, robot, index)) = rules
+            .all_objects()
+            .filter_map(|center| {
+                use crate::rules::locomotor_type::MovementZone;
+                let robot = rules.object(center.powers_unit.as_deref()?)?;
+                let index = rules.type_array_index(
+                    crate::rules::object_type::ObjectCategory::Vehicle,
+                    &robot.id,
+                )?;
+                let id = sim.interner().get(&robot.id)?;
+                let p = profiles.get(id)?;
+                (robot.powered_unit
+                    && p.kind == Kind::Vehicle
+                    && p.hits_ground()
+                    && matches!(
+                        p.zone,
+                        MovementZone::Amphibious
+                            | MovementZone::AmphibiousCrusher
+                            | MovementZone::AmphibiousDestroyer
+                    )
+                    && !view.own.iter().any(|u| u.type_id == id)
+                    && (can_build_obj(robot) || can_build_obj(center)))
+                .then_some((center, robot, index))
+            })
+            .min_by_key(|(_, robot, index)| (robot.cost, *index))
     {
         let ready = can_build_obj(robot);
         let cost = |ty| cost_of(sim.interner(), sim.houses(), owner, ty, rules);
