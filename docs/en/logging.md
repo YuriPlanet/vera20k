@@ -50,7 +50,14 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   symlinks and other reparse points: existing targets open without following a
   final link, new files and temporary names are created exclusively, previous
   session records are read through the same no-follow check, and
-  `--crash-history` ignores symlinked crash files.
+  `--crash-history` ignores symlinked crash files. The live `ra2.log` and
+  capture logs, their emergency logs, the root `except.txt`, panic log appends
+  and log-archive rotation use the same no-follow rule: a symlinked target is
+  rejected instead of truncated or appended to, archive names occupied by any
+  existing entry (including a dangling link) are skipped, and a non-regular
+  live log is left in place rather than renamed into an archive.
+  `--crash-summary` likewise refuses symlinked or reparse-point paths and
+  ignores linked entries inside a crash directory.
   Only directories with real crash evidence count toward crash retention and
   diagnostics export: a non-empty `signal.txt`, a non-zero `.dmp`, a `hang-*`
   or `panic-*` file, or a `report.txt` containing `status=crash`, `status=panic`
@@ -151,11 +158,15 @@ On Linux, macOS and Android, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE` and
 id), then the process exits non-zero. At startup the handler arms a pre-built
 minidump template (`minidump.tmp`) with the system info, module list (from
 `/proc/self/maps` on Linux/Android or dyld on macOS) and one thread entry. On
-a fatal signal the async-signal-safe handler patches only the exception stream,
-thread id and x64 or arm64 register context with `pwrite`, syncs the file and
-renames it to `logs/crashes/<run>/minidump.dmp`; `report.txt` then records
-`dump_status=ok (minidump.dmp)`, or `failed` / `unavailable` if arming, writing
-or renaming failed. Signals map to Windows exception codes (`0xC0000005`
+a fatal signal the handler first writes the signal line and breadcrumbs to
+`signal.txt` and appends `status=crash` with the same event and breadcrumbs to
+`report.txt`, before touching the dump; it then patches only the exception
+stream, thread id and x64 or arm64 register context in the template with
+`pwrite`, syncs the file and renames it to `logs/crashes/<run>/minidump.dmp`.
+It finally appends `dump_status=ok (minidump.dmp)` to `report.txt`, or
+`failed` / `unavailable` if arming, writing or renaming failed, and syncs both
+descriptors. A slow or blocked dump therefore cannot hide the signal and
+report evidence. Signals map to Windows exception codes (`0xC0000005`
 access violation, `0xC0000006` in-page error, `0xC000001D` illegal instruction,
 `0xC0000094` integer divide by zero, `0xC0000409` fail-fast). The template
 reserves a 64 KiB stack range on Linux/Android; on a fatal signal the handler
@@ -344,9 +355,12 @@ directory mode the summary then takes
 `event=native-fastfail` / `event=native-abrupt-exit`) line, notes that source,
 and still resolves the address against the dump's modules. A hang dump has no
 exception stream and is labeled as a live-process dump. Malformed or truncated
-dumps are rejected instead of panicking; nothing is uploaded or modified. Pass
-the reported address or module offset to the local symbolizer listed below for
-source lines.
+dumps are rejected instead of panicking; nothing is uploaded or modified.
+Symlinked or reparse-point paths and linked entries inside a crash directory
+are refused or ignored, and a dump larger than the 64 MB writer limit is
+rejected from its file size without reading it into memory. Pass the reported
+address or module offset to the local symbolizer listed below for source
+lines.
 
 ## Local crash history
 

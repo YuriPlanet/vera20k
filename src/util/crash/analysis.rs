@@ -4,7 +4,6 @@
 //! dependencies.
 
 use std::ffi::OsString;
-use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -78,14 +77,26 @@ fn parse_cli(args: &[OsString]) -> Result<PathBuf, String> {
 
 /// Summarize a crash directory or a single `.dmp` file.
 pub fn summarize_path(path: &Path) -> Result<String, String> {
-    if path.is_dir() {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("crash path does not exist: {}", path.display()));
+        }
+        Err(error) => {
+            return Err(format!("could not inspect {}: {error}", path.display()));
+        }
+    };
+    if super::is_plain_dir_metadata(&metadata) {
         summarize_directory(path)
-    } else if path.is_file() {
+    } else if super::is_plain_file_metadata(&metadata) {
         let mut out = format!("crash path: {}\n", path.display());
         out.push_str(&summarize_dump_file(path)?);
         Ok(out)
     } else {
-        Err(format!("crash path does not exist: {}", path.display()))
+        Err(format!(
+            "crash path is not a regular directory or file (symbolic links are not followed): {}",
+            path.display()
+        ))
     }
 }
 
@@ -95,10 +106,10 @@ fn summarize_directory(dir: &Path) -> Result<String, String> {
     let mut files: Vec<(String, PathBuf, u64)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if !meta.is_file() {
+        if !super::is_plain_file_metadata(&meta) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -176,16 +187,14 @@ fn summarize_directory(dir: &Path) -> Result<String, String> {
     }
     for (name, path) in dumps {
         out.push_str(&format!("\ndmp: {name}\n"));
-        let result = std::fs::read(&path)
-            .map_err(|error| format!("could not read {}: {error}", path.display()))
-            .and_then(|data| {
-                let hint = if is_primary_crash_dump(&name) {
-                    report_fault.as_ref()
-                } else {
-                    None
-                };
-                summarize_dump_bytes_with_hint(&data, hint)
-            });
+        let result = read_dump_file(&path).and_then(|data| {
+            let hint = if is_primary_crash_dump(&name) {
+                report_fault.as_ref()
+            } else {
+                None
+            };
+            summarize_dump_bytes_with_hint(&data, hint)
+        });
         match result {
             Ok(summary) => {
                 for line in summary.lines() {
@@ -244,7 +253,7 @@ fn parse_hex_u64(value: &str) -> Option<u64> {
 }
 
 fn read_text_preview(path: &Path) -> String {
-    let Ok(file) = File::open(path) else {
+    let Ok(file) = crate::util::file_system::regular_file(path) else {
         return String::new();
     };
     let mut text = String::new();
@@ -256,9 +265,39 @@ fn read_text_preview(path: &Path) -> String {
     text
 }
 
-fn summarize_dump_file(path: &Path) -> Result<String, String> {
-    let data = std::fs::read(path)
+/// Read a minidump without following links and without exceeding the same
+/// 64 MiB budget the crash and hang writers enforce. The size is checked on
+/// the directory entry first and the bounded read catches growth afterwards.
+fn read_dump_file(path: &Path) -> Result<Vec<u8>, String> {
+    let metadata = std::fs::symlink_metadata(path)
         .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    if !super::is_plain_file_metadata(&metadata) {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if metadata.len() > super::MAX_MINIDUMP_BYTES {
+        return Err(format!(
+            "minidump is too large ({} bytes; limit {} bytes)",
+            metadata.len(),
+            super::MAX_MINIDUMP_BYTES
+        ));
+    }
+    let file = crate::util::file_system::regular_file(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    let mut data = Vec::new();
+    file.take(super::MAX_MINIDUMP_BYTES + 1)
+        .read_to_end(&mut data)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    if data.len() as u64 > super::MAX_MINIDUMP_BYTES {
+        return Err(format!(
+            "minidump is too large (limit {} bytes)",
+            super::MAX_MINIDUMP_BYTES
+        ));
+    }
+    Ok(data)
+}
+
+fn summarize_dump_file(path: &Path) -> Result<String, String> {
+    let data = read_dump_file(path)?;
     summarize_dump_bytes(&data)
 }
 
@@ -804,6 +843,53 @@ mod tests {
         assert!(summary.contains("from report.txt; dump has no exception stream"));
         assert!(summary.contains("address=0x140001234 tid=42"));
         assert!(summary.contains("crash_location: vera20k.exe+0x1234"));
+    }
+
+    #[test]
+    fn oversized_dump_is_refused_for_a_single_path_and_in_a_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let dump = temp.path().join("minidump.dmp");
+        let file = std::fs::File::create(&dump).unwrap();
+        // A sparse file reports an oversized length without occupying 64 MiB.
+        file.set_len(super::super::MAX_MINIDUMP_BYTES + 1).unwrap();
+        drop(file);
+
+        let error = summarize_path(&dump).unwrap_err();
+        assert!(error.contains("too large"), "{error}");
+        let summary = summarize_path(temp.path()).expect("directory summary");
+        assert!(
+            summary.contains("unreadable: minidump is too large"),
+            "{summary}"
+        );
+        assert!(!summary.contains("exception:"), "{summary}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn summary_does_not_follow_symbolic_links() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let real = temp.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let dump = synthetic_minidump(0x1_4000_1234, 0xc000_0005, 42);
+        std::fs::write(real.join("minidump.dmp"), &dump).unwrap();
+        let outside = temp.path().join("outside.dmp");
+        std::fs::write(&outside, &dump).unwrap();
+
+        let linked_dir = temp.path().join("linked-dir");
+        std::os::unix::fs::symlink(&real, &linked_dir).unwrap();
+        let error = summarize_path(&linked_dir).unwrap_err();
+        assert!(error.contains("not a regular directory or file"), "{error}");
+
+        let linked_dump = temp.path().join("linked.dmp");
+        std::os::unix::fs::symlink(&outside, &linked_dump).unwrap();
+        let error = summarize_path(&linked_dump).unwrap_err();
+        assert!(error.contains("not a regular directory or file"), "{error}");
+
+        // Files inside a real crash directory that are links are skipped too.
+        std::os::unix::fs::symlink(&outside, real.join("linked.dmp")).unwrap();
+        let summary = summarize_path(&real).expect("directory summary");
+        assert!(summary.contains("minidump.dmp"));
+        assert!(!summary.contains("linked.dmp"), "{summary}");
     }
 
     #[test]

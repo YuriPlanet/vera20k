@@ -654,6 +654,50 @@ fn signal_address(info: *const libc::siginfo_t) -> u64 {
     0
 }
 
+fn write_fd_bytes(fd: libc::c_int, bytes: &[u8]) {
+    if fd >= 0 && !bytes.is_empty() {
+        unsafe {
+            let _ = libc::write(fd, bytes.as_ptr().cast(), bytes.len());
+        }
+    }
+}
+
+fn fsync_fd(fd: libc::c_int) {
+    if fd >= 0 {
+        unsafe {
+            let _ = libc::fsync(fd);
+        }
+    }
+}
+
+/// Publish the fatal signal line, breadcrumbs and report event before the
+/// minidump is captured. Reading `/proc/self/mem`, fsyncing or waiting on a
+/// lock during the dump must not delay the evidence other processes read.
+/// `dump_status` is appended afterwards without fsyncing, and both descriptors
+/// are flushed at the end.
+fn publish_signal_then_dump(
+    signal_fd: libc::c_int,
+    report_fd: libc::c_int,
+    event: &[u8],
+    crumbs: &[u8],
+    capture_dump: impl FnOnce() -> Option<bool>,
+) {
+    write_fd_bytes(signal_fd, event);
+    write_fd_bytes(signal_fd, crumbs);
+    write_fd_bytes(report_fd, b"\nstatus=crash\n");
+    write_fd_bytes(report_fd, event);
+    write_fd_bytes(report_fd, crumbs);
+    let dump = capture_dump();
+    let dump_status: &[u8] = match dump {
+        Some(true) => b"\ndump_status=ok (minidump.dmp)\n",
+        Some(false) => b"\ndump_status=failed (minidump.dmp)\n",
+        None => b"\ndump_status=unavailable (minidump.dmp)\n",
+    };
+    write_fd_bytes(report_fd, dump_status);
+    fsync_fd(signal_fd);
+    fsync_fd(report_fd);
+}
+
 extern "C" fn signal_handler(
     signal: libc::c_int,
     info: *mut libc::siginfo_t,
@@ -698,37 +742,15 @@ extern "C" fn signal_handler(
         );
     }
     push_bytes(&mut buffer, &mut len, b"\n");
-    let dump = write_crash_dump(signal, registers.as_ref(), address);
     let mut crumbs = [0u8; 2048];
     let crumbs_len = crate::util::crash::breadcrumb_async(&mut crumbs);
-    let fd = SIGNAL_FD.load(Ordering::Acquire);
-    if fd >= 0 {
-        unsafe {
-            let _ = libc::write(fd, buffer.as_ptr().cast(), len);
-            if crumbs_len > 0 {
-                let _ = libc::write(fd, crumbs.as_ptr().cast(), crumbs_len);
-            }
-            let _ = libc::fsync(fd);
-        }
-    }
-    let report_fd = REPORT_FD.load(Ordering::Acquire);
-    if report_fd >= 0 {
-        let marker = b"\nstatus=crash\n";
-        let dump_status: &[u8] = match dump {
-            Some(true) => b"\ndump_status=ok (minidump.dmp)\n",
-            Some(false) => b"\ndump_status=failed (minidump.dmp)\n",
-            None => b"\ndump_status=unavailable (minidump.dmp)\n",
-        };
-        unsafe {
-            let _ = libc::write(report_fd, marker.as_ptr().cast(), marker.len());
-            let _ = libc::write(report_fd, buffer.as_ptr().cast(), len);
-            let _ = libc::write(report_fd, dump_status.as_ptr().cast(), dump_status.len());
-            if crumbs_len > 0 {
-                let _ = libc::write(report_fd, crumbs.as_ptr().cast(), crumbs_len);
-            }
-            let _ = libc::fsync(report_fd);
-        }
-    }
+    publish_signal_then_dump(
+        SIGNAL_FD.load(Ordering::Acquire),
+        REPORT_FD.load(Ordering::Acquire),
+        &buffer[..len],
+        &crumbs[..crumbs_len],
+        || write_crash_dump(signal, registers.as_ref(), address),
+    );
     #[cfg(target_os = "linux")]
     unsafe {
         libc::syscall(libc::SYS_exit_group, 128 + signal);
@@ -908,6 +930,77 @@ mod fault_address_tests {
             0x1234_5678
         );
         assert_eq!(super::signal_address(std::ptr::null()), 0);
+    }
+}
+
+#[cfg(all(test, tests_util, unix))]
+mod signal_report_tests {
+    use super::publish_signal_then_dump;
+    use std::fs::OpenOptions;
+    use std::os::fd::AsRawFd;
+
+    #[test]
+    fn signal_and_report_evidence_is_written_before_the_dump_runs() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let signal_path = temp.path().join("signal.txt");
+        let report_path = temp.path().join("report.txt");
+        std::fs::write(&report_path, b"status=running\n").unwrap();
+        let signal_file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&signal_path)
+            .unwrap();
+        let report_file = OpenOptions::new().append(true).open(&report_path).unwrap();
+        let event = b"event=native-signal signal=11 code=1 addr=0x0 tid=7\n";
+        let crumbs = b"breadcrumb={\"age_ms\":1,\"label\":\"main/loop\",\"detail\":0}\n";
+
+        publish_signal_then_dump(
+            signal_file.as_raw_fd(),
+            report_file.as_raw_fd(),
+            event,
+            crumbs,
+            || {
+                let signal = std::fs::read_to_string(&signal_path).unwrap();
+                let report = std::fs::read_to_string(&report_path).unwrap();
+                assert!(signal.starts_with("event=native-signal"), "{signal}");
+                assert!(signal.contains("breadcrumb="), "{signal}");
+                assert!(
+                    report.starts_with("status=running\n\nstatus=crash\n"),
+                    "{report}"
+                );
+                assert!(report.contains("event=native-signal"), "{report}");
+                assert!(report.contains("breadcrumb="), "{report}");
+                assert!(
+                    !report.contains("dump_status="),
+                    "dump status must be appended after the capture: {report}"
+                );
+                Some(true)
+            },
+        );
+
+        let signal = std::fs::read_to_string(&signal_path).unwrap();
+        let report = std::fs::read_to_string(&report_path).unwrap();
+        assert_eq!(signal.matches("event=native-signal").count(), 1);
+        assert!(!signal.contains("dump_status="), "{signal}");
+        assert_eq!(report.matches("status=crash").count(), 1);
+        assert_eq!(report.matches("event=native-signal").count(), 1);
+        assert!(
+            report.contains("\ndump_status=ok (minidump.dmp)\n"),
+            "{report}"
+        );
+
+        let unavailable_path = temp.path().join("report-unavailable.txt");
+        std::fs::write(&unavailable_path, b"status=running\n").unwrap();
+        let unavailable = OpenOptions::new()
+            .append(true)
+            .open(&unavailable_path)
+            .unwrap();
+        publish_signal_then_dump(-1, unavailable.as_raw_fd(), event, b"", || None);
+        let report = std::fs::read_to_string(&unavailable_path).unwrap();
+        assert!(
+            report.contains("\ndump_status=unavailable (minidump.dmp)\n"),
+            "{report}"
+        );
     }
 }
 

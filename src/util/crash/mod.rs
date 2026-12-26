@@ -120,8 +120,9 @@ fn is_plain_dir_metadata(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_dir() && !metadata_is_link(metadata)
 }
 
-/// Whether this metadata describes a real regular file.
-fn is_plain_file_metadata(metadata: &fs::Metadata) -> bool {
+/// Whether this metadata describes a real regular file, not a symlink or
+/// other reparse point.
+pub(crate) fn is_plain_file_metadata(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_file() && !metadata_is_link(metadata)
 }
 
@@ -142,6 +143,13 @@ fn plain_file_or_missing(path: &Path) -> bool {
         Ok(meta) => is_plain_file_metadata(&meta),
         Err(error) => error.kind() == io::ErrorKind::NotFound,
     }
+}
+
+/// Size of a non-empty real regular file; symlinks, reparse points, other
+/// file types and empty files return `None`.
+pub fn positive_plain_file_len(path: &Path) -> Option<u64> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    (is_plain_file_metadata(&metadata) && metadata.len() > 0).then_some(metadata.len())
 }
 
 fn not_regular_file(path: &Path) -> io::Error {
@@ -189,7 +197,7 @@ fn open_regular_plain_file(path: &Path, append: bool, truncate: bool) -> io::Res
     }
 }
 
-fn open_append_plain_file(path: &Path, create: bool) -> io::Result<fs::File> {
+pub(crate) fn open_append_plain_file(path: &Path, create: bool) -> io::Result<fs::File> {
     match open_regular_plain_file(path, true, false) {
         Ok(file) => Ok(file),
         Err(error) if error.kind() == io::ErrorKind::NotFound && create => {
@@ -2339,6 +2347,42 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"new content");
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn positive_plain_file_len_requires_a_non_empty_regular_file() {
+        let dir = temp_log_dir("positive-file-len");
+        let file = dir.join("minidump-fallback.dmp");
+        assert_eq!(positive_plain_file_len(&file), None);
+
+        fs::write(&file, b"dump").unwrap();
+        assert_eq!(positive_plain_file_len(&file), Some(4));
+
+        fs::write(&file, b"").unwrap();
+        assert_eq!(positive_plain_file_len(&file), None);
+
+        let directory = dir.join("directory");
+        fs::create_dir(&directory).unwrap();
+        assert_eq!(positive_plain_file_len(&directory), None);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn positive_plain_file_len_refuses_symbolic_links() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_log_dir("positive-file-len-symlink");
+        let target = dir.join("target");
+        fs::write(&target, b"dump").unwrap();
+        let link = dir.join("minidump-fallback.dmp");
+        symlink(&target, &link).unwrap();
+        assert_eq!(positive_plain_file_len(&link), None);
+        let dangling = dir.join("dangling.dmp");
+        symlink(dir.join("missing.dmp"), &dangling).unwrap();
+        assert_eq!(positive_plain_file_len(&dangling), None);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]

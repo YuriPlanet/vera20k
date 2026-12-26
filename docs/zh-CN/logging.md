@@ -39,6 +39,11 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   `signal.txt`、`report.txt`、minidump 和卡死转储目标均拒绝符号链接和其他重解析点：
   已有目标以不跟随末级链接的方式打开，新文件与临时名使用独占创建，读取上次会话记录
   使用同样的不跟随检查，`--crash-history` 也会忽略符号链接形式的崩溃文件。
+  当前 `ra2.log` 与捕获日志、对应应急日志、根目录 `except.txt`、panic 追加日志
+  和日志归档轮转同样遵循不跟随规则：符号链接目标会被拒绝，不会截断或追加到
+  链接目标；候选归档名只要已被任何目录项占用（包括悬空链接）就跳过；不是普通
+  文件的当前日志会保留原处，不会被改名成归档。`--crash-summary` 同样拒绝
+  符号链接或重解析点路径，并忽略崩溃目录内的链接项。
   只有包含真实崩溃证据的目录才占用崩溃保留名额并进入诊断导出：非空
   `signal.txt`、非零 `.dmp`、`hang-*` 或
   `panic-*` 文件，或 `report.txt` 含 `status=crash`、`status=panic`、
@@ -109,14 +114,17 @@ Windows 交互式启动时，辅助进程写完 `hang-<n>.txt` 与 `hang-<n>.dmp
 模态对话框、最小化等待和正常退出阶段不会触发卡死捕获。
 
 Linux、macOS 与 Android 上，`SIGSEGV`、`SIGBUS`、`SIGILL`、`SIGFPE` 与 `SIGABRT`
-由信号处理器写入 `logs/crashes/<run>/signal.txt`（包含信号编号、`si_code`、
-地址与线程号），随后进程以非零状态退出。启动时会在崩溃目录预写一份 minidump
-模板 `minidump.tmp`，其中包含系统信息、模块列表（Linux/Android 读取
-`/proc/self/maps`，macOS 读取 dyld 镜像）和一个线程条目。致命信号到来时，
-保持异步信号安全的处理器只用 `pwrite` 修补异常流、线程号和 x64 或 arm64 寄存器
-上下文，同步文件后重命名为 `logs/crashes/<run>/minidump.dmp`；`report.txt` 随后
-记录 `dump_status=ok (minidump.dmp)`，若模板准备、写入或重命名失败则记为
-`failed` / `unavailable`。信号映射为 Windows 异常码（`0xC0000005` 访问冲突、
+由信号处理器写入 `logs/crashes/<run>/signal.txt`（包含信号编号、`si_code`、地址与线程号），随后
+进程以非零状态退出。启动时会在崩溃目录预写一份 minidump 模板 `minidump.tmp`，
+其中包含系统信息、模块列表（Linux/Android 读取 `/proc/self/maps`，macOS 读取
+dyld 镜像）和一个线程条目。致命信号到来时，处理器先把信号行与面包屑写入
+`signal.txt`，并向 `report.txt` 追加 `status=crash` 及同样的事件与面包屑，然后
+才处理转储：保持异步信号安全的处理器只用 `pwrite` 修补模板中的异常流、线程号和
+x64 或 arm64 寄存器上下文，同步文件后重命名为
+`logs/crashes/<run>/minidump.dmp`；最后向 `report.txt` 追加
+`dump_status=ok (minidump.dmp)`，若模板准备、写入或重命名失败则记为
+`failed` / `unavailable`，并同步两个描述符。因此转储卡住或阻塞时，信号与报告
+证据已经先写入文件。信号映射为 Windows 异常码（`0xC0000005` 访问冲突、
 `0xC0000006` 页内错误、`0xC000001D` 非法指令、`0xC0000094` 整数除零、
 `0xC0000409` fail-fast）。模板为 Linux/Android 预留 64 KiB 栈区，致命信号到来时
 处理器从页对齐的栈指针起通过 `/proc/self/mem` 读取最多 64 KiB，写入转储的
@@ -269,7 +277,9 @@ minidump（Windows 或 Unix）时，它不依赖调试器，直接读取 MDMP �
 `event=native-fastfail` / `event=native-abrupt-exit`）行读取 `code`/`addr`/`tid`
 并注明来源，仍会用转储的模块列表解析地址。卡死转储没有异常流，会标注为活动进程
 转储。损坏或截断的转储会被当作错误拒绝而不会 panic；不会上传或修改任何文件。
-把输出的地址或模块偏移交给下方对应平台的本地符号化命令即可解析源码行。
+符号链接或重解析点路径以及崩溃目录内的链接项会被拒绝或忽略；超过 64 MB 写入
+上限的转储会在读取前按文件大小直接拒绝，不载入内存。把输出的地址或模块偏移
+交给下方对应平台的本地符号化命令即可解析源码行。
 
 ## 本地崩溃历史
 

@@ -274,11 +274,19 @@ const KEPT_LOG_RUNS: usize = 20;
 /// collision adds `-n`. The clock is passed in so each slice carries the time
 /// it was closed, and a test can pin it.
 fn archive_live_log(path: &Path, name: &str, now: SystemTime) -> io::Result<Option<PathBuf>> {
-    match fs::metadata(path) {
-        Ok(meta) if meta.len() > 0 => {}
-        Ok(_) => return Ok(None),
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
+    };
+    if !crate::util::crash::is_plain_file_metadata(&metadata) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    if metadata.len() == 0 {
+        return Ok(None);
     }
     let stamp: String = utc_timestamp(now)
         .chars()
@@ -291,7 +299,8 @@ fn archive_live_log(path: &Path, name: &str, now: SystemTime) -> io::Result<Opti
             format!("{name}-{stamp}-{attempt}.log")
         };
         let archived = path.with_file_name(file);
-        if archived.exists() || crate::util::gzip::archive_path(&archived).exists() {
+        let gzipped = crate::util::gzip::archive_path(&archived);
+        if fs::symlink_metadata(&archived).is_ok() || fs::symlink_metadata(&gzipped).is_ok() {
             continue;
         }
         fs::rename(path, &archived)?;
@@ -389,7 +398,7 @@ impl RollingFile {
         limit: u64,
         clock: fn() -> SystemTime,
     ) -> io::Result<Self> {
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+        let file = crate::util::crash::open_append_plain_file(&path, true)?;
         let len = file.metadata().map_or(0, |meta| meta.len());
         Ok(Self {
             file: Some(file),
@@ -448,10 +457,7 @@ impl RollingFile {
     }
 
     fn reopen(&mut self) -> io::Result<()> {
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        let file = crate::util::crash::open_append_plain_file(&self.path, true)?;
         self.len = file.metadata().map_or(0, |meta| meta.len());
         self.file = Some(file);
         Ok(())
@@ -891,7 +897,7 @@ fn append_emergency(path: &Path, line: &str) -> io::Result<bool> {
     if !line.ends_with('\n') {
         data.push(b'\n');
     }
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    let mut file = crate::util::crash::open_append_plain_file(path, true)?;
     let existing = file.metadata()?.len();
     if existing.saturating_add(data.len() as u64) > EMERGENCY_LOG_MAX_BYTES {
         return Ok(false);
@@ -1756,7 +1762,7 @@ pub fn install_panic_hook(
         log::logger().flush();
 
         if let Some(log_path) = &log_path
-            && let Ok(mut file) = OpenOptions::new().append(true).open(log_path)
+            && let Ok(mut file) = crate::util::crash::open_append_plain_file(log_path, false)
         {
             let _ = writeln!(file, "\n========== PANIC ==========");
             let _ = writeln!(file, "{info}");
@@ -1770,7 +1776,7 @@ pub fn install_panic_hook(
             .is_ok();
         let report = exception_dump_report(info, &backtrace);
         if first {
-            let _ = write_exception_dump_text(&report);
+            let _ = write_exception_dump_text(Path::new("except.txt"), &report);
             crate::util::crash::write_except_copy(&report);
         }
         let thread_name = std::thread::current()
@@ -1820,16 +1826,39 @@ fn exception_dump_report(info: &std::panic::PanicHookInfo<'_>, backtrace: &Backt
     ))
 }
 
-fn write_exception_dump_text(report: &str) -> io::Result<()> {
+fn write_exception_dump_text(path: &Path, report: &str) -> io::Result<()> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a regular file", path.display()),
+        )
+    };
+    if let Ok(metadata) = fs::symlink_metadata(path)
+        && !crate::util::crash::is_plain_file_metadata(&metadata)
+    {
+        return Err(invalid());
+    }
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.share_mode(0).attributes(0x80);
+        // Keep other processes from reading a half-written except.txt, and
+        // open a final reparse point itself so the handle check can refuse it.
+        options
+            .share_mode(0)
+            .attributes(0x80)
+            .custom_flags(0x0020_0000);
     }
-
-    let mut file = options.open("except.txt")?;
+    #[cfg(all(unix, not(target_os = "horizon")))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut file = options.open(path)?;
+    if !crate::util::crash::is_plain_file_metadata(&file.metadata()?) {
+        return Err(invalid());
+    }
     file.write_all(report.as_bytes())?;
     file.flush()
 }
@@ -1852,7 +1881,7 @@ mod tests {
         LogOnce, LogQueues, LogRing, QueueStats, RateLimited, RollingFile, append_emergency,
         archive_live_log, capture_stream_name, claim_exception_dump, format_log_line,
         helper_stream_name, integrity_of, is_capture_stream, is_helper_stream, prune_old_logs,
-        prune_stale_capture_logs, utc_timestamp, utc_timestamp_millis,
+        prune_stale_capture_logs, utc_timestamp, utc_timestamp_millis, write_exception_dump_text,
     };
 
     #[test]
@@ -1974,6 +2003,71 @@ mod tests {
         assert!(newer.exists());
         assert!(archived.exists());
         assert_eq!(std::fs::read(&live).unwrap(), b"live run");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn archiving_rejects_a_directory_without_renaming_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-log-archive-directory-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let live = dir.join("ra2.log");
+        std::fs::create_dir_all(&live).unwrap();
+        assert!(archive_live_log(&live, "ra2", pinned_time()).is_err());
+        assert!(live.is_dir());
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(leftovers, vec![std::ffi::OsString::from("ra2.log")]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_writers_archive_and_except_txt_refuse_symbolic_links() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-log-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("outside.txt");
+        std::fs::write(&target, b"keep").unwrap();
+
+        let live = dir.join("ra2.log");
+        std::os::unix::fs::symlink(&target, &live).unwrap();
+        assert!(
+            RollingFile::open_with_clock(live.clone(), "ra2".to_owned(), 1024, pinned_time)
+                .is_err()
+        );
+        assert!(archive_live_log(&live, "ra2", pinned_time()).is_err());
+        assert!(
+            std::fs::symlink_metadata(&live)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "a rejected live log must stay where the player put it"
+        );
+
+        let emergency = dir.join("ra2-emergency.log");
+        std::os::unix::fs::symlink(&target, &emergency).unwrap();
+        assert!(append_emergency(&emergency, "emergency").is_err());
+
+        let except = dir.join("except.txt");
+        std::os::unix::fs::symlink(&target, &except).unwrap();
+        assert!(write_exception_dump_text(&except, "panic report").is_err());
+
+        let normal = dir.join("plain-except.txt");
+        write_exception_dump_text(&normal, "panic report").unwrap();
+        assert_eq!(std::fs::read(&normal).unwrap(), b"panic report");
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

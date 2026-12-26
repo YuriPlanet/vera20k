@@ -350,13 +350,10 @@ fn native_dump_display(info: &crate::util::crash::CrashDialogInfo) -> (String, O
     // separate name before exiting. The helper's late result (success or
     // failure) must not hide that dump from the dialog.
     let fallback = info.crash_dir.join("minidump-fallback.dmp");
-    if let Ok(meta) = std::fs::metadata(&fallback)
-        && meta.is_file()
-        && meta.len() > 0
-    {
+    if let Some(size) = crate::util::crash::positive_plain_file_len(&fallback) {
         return (
             "minidump-fallback.dmp".to_owned(),
-            Some(format_byte_size(meta.len())),
+            Some(format_byte_size(size)),
         );
     }
     match info.dump_status {
