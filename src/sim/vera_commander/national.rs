@@ -1,14 +1,33 @@
 use super::*;
 use crate::sim::commander_bridge::PlayerBuildRoster;
-pub(super) fn country(sim: &Simulation, owner: InternedId) -> &str {
-    sim.houses().get(&owner).map_or("", |h| {
-        sim.interner()
-            .resolve(h.country().unwrap_or_else(|| h.house_type_id()))
-    })
+use crate::rules::object_type::ObjectType;
+
+pub(super) fn strike_jet(ty: &ObjectType, p: &model::Profile) -> bool {
+    !ty.required_houses.is_empty()
+        && p.airport_bound
+        && !ty.spawned
+        && p.flies
+        && p.rate_vs_buildings() > 0
 }
-pub(super) fn skip(country: &str, id: &str) -> bool {
-    (country.eq_ignore_ascii_case("Germans") && id.eq_ignore_ascii_case("TNKD"))
-        || (country.eq_ignore_ascii_case("Confederation") && id.eq_ignore_ascii_case("TERROR"))
+
+/// Avoid a country-exclusive suicide infantryman or a short-range vehicle
+/// whose anti-armor weapon does almost nothing against infantry and structures.
+pub(super) fn skip(rules: &RuleSet, ty: &ObjectType, p: &model::Profile) -> bool {
+    if ty.required_houses.is_empty() {
+        return false;
+    }
+    match p.kind {
+        model::Kind::Infantry => ty
+            .weapon_at(0)
+            .and_then(|name| rules.weapon(name))
+            .is_some_and(|w| w.suicide),
+        model::Kind::Vehicle if p.ground_range <= 6 && !p.hits_air() && p.passengers == 0 => {
+            let armor = p.vs_ground[3..6].iter().copied().max().unwrap_or(0);
+            let light = p.vs_ground[..3].iter().copied().max().unwrap_or(0);
+            i64::from(armor) > 10 * i64::from(light).max(p.rate_vs_buildings())
+        }
+        _ => false,
+    }
 }
 
 fn full_airfields(airfields: i32, docks: i32, eagles: usize) -> bool {
@@ -32,10 +51,10 @@ pub(super) fn expansion(
 ) -> Option<i32> {
     let owner = view.owner;
     let h = sim.houses().get(&owner)?;
-    let side = country(sim, owner);
-    let french = side.eq_ignore_ascii_case("French");
-    let building = if french {
-        let gun = rules.object("GTGCAN")?;
+    let cannon=rules.all_objects().filter(|ty| crate::sim::ai_tower_caps::siege_cannon(rules,ty)
+        && roster.can_build(sim,rules,ty) && !site_failed(h,ty.base_plan_type_index))
+        .min_by_key(|ty|(ty.cost,ty.base_plan_type_index));
+    let building = if let Some(gun)=cannon {
         let mut caps = crate::sim::ai_tower_caps::Towers::with_commander(
             sim.entities(),
             sim.interner(),
@@ -51,9 +70,10 @@ pub(super) fn expansion(
             return None;
         }
         gun
-    } else if side.eq_ignore_ascii_case("Alliance") && !losses {
-        let eagle = sim.interner().get("BEAG")?;
-        let count = view.own.iter().filter(|u| u.type_id == eagle).count();
+    } else if !losses {
+        let count=view.own.iter().filter(|u| profiles.get(u.type_id)
+            .zip(sim.interner().object_type(u.type_id,rules))
+            .is_some_and(|(p,ty)|strike_jet(ty,p))).count();
         if !full_airfields(factories.airfields, factories.docks, count) {
             return None;
         }
@@ -84,10 +104,37 @@ pub(super) fn expansion(
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn national_rosters_and_full_airfields() {
-    assert!(skip("Germans", "TNKD") && skip("Confederation", "TERROR"));
-    assert!(!skip("Germans", "MTNK") && !skip("Russians", "TERROR"));
     assert!(!full_airfields(1, 4, 3));
     assert!(full_airfields(1, 4, 4));
     assert!(full_airfields(2, 8, 8));
     assert!(!full_airfields(3, 12, 12));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn retail_specialists_follow_their_weapon_and_build_mask() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP26S6.MAP")
+    else {
+        return;
+    };
+    let rules = &data.rules;
+    for id in ["TNKD", "TERROR", "BEAG", "MTNK", "GTGCAN"] {
+        let mut ty = rules.object(id).unwrap().clone();
+        ty.id = "REPLACEMENT".into();
+        let p = model::Profile::of(&ty, rules);
+        assert_eq!(
+            skip(rules, &ty, &p),
+            matches!(id, "TNKD" | "TERROR"),
+            "{id}"
+        );
+        assert_eq!(strike_jet(&ty, &p), id == "BEAG", "{id}");
+        assert_eq!(
+            crate::sim::ai_tower_caps::siege_cannon(rules, &ty),
+            id == "GTGCAN",
+            "{id}"
+        );
+        ty.required_houses.clear();
+        assert!(!skip(rules, &ty, &p));
+        assert!(!strike_jet(&ty, &p));
+    }
 }
