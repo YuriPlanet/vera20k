@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_parser::ini_value::PartialIntPair;
+use crate::util::native_x87::NativeF64Bits;
 
 /// Phobos globals consumed by shrapnel admission and targeting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -95,6 +96,18 @@ pub struct PhobosGlobals {
     /// `[General] ForceAAWeapon.InRange.ApplyRangeModifiers=`, constructor
     /// default **no** (`Body.cpp:235`, `Body.h:698`).
     pub force_aa_weapon_in_range_apply_range_modifiers: bool,
+    /// `[CombatDamage] AllowWeaponSelectAgainstWalls=`, constructor default
+    /// **no** (`Ext/Rules/Body.h:175,720`, read at `Body.cpp:259`): a
+    /// non-turret, non-gattling type may select its secondary weapon against
+    /// an intact wall (`Ext/Techno/WeaponHelpers.cpp:169..230`). A TechnoType's
+    /// `AllowWeaponSelectAgainstWalls` overrides this.
+    pub allow_weapon_select_against_walls: bool,
+    /// `[General] VeteranRange=`, constructor default `1.0`
+    /// (`Ext/Rules/Body.h:297,830`, read at `Body.cpp:394`): the range
+    /// multiplier a veteran or elite firer applies when its Phobos rank
+    /// abilities include `RANGE` (`Ext/WeaponType/Body.cpp:424..468`). A
+    /// TechnoType's `VeteranRange` overrides this.
+    pub veteran_range: NativeF64Bits,
 }
 
 impl Default for PhobosGlobals {
@@ -119,6 +132,8 @@ impl Default for PhobosGlobals {
             force_weapon_in_range_techno_only: true,
             force_weapon_in_range_apply_range_modifiers: false,
             force_aa_weapon_in_range_apply_range_modifiers: false,
+            allow_weapon_select_against_walls: false,
+            veteran_range: NativeF64Bits::ONE,
         }
     }
 }
@@ -268,6 +283,25 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            allow_weapon_select_against_walls: combat.map_or(
+                defaults.allow_weapon_select_against_walls,
+                |section| {
+                    section.read_phobos_bool(
+                        "AllowWeaponSelectAgainstWalls",
+                        defaults.allow_weapon_select_against_walls,
+                    )
+                },
+            ),
+            veteran_range: general.map_or(defaults.veteran_range, |section| {
+                NativeF64Bits::from_bits(
+                    section
+                        .read_phobos_double(
+                            "VeteranRange",
+                            f64::from_bits(defaults.veteran_range.bits()),
+                        )
+                        .to_bits(),
+                )
+            }),
         }
     }
 
@@ -307,11 +341,15 @@ impl PhobosGlobals {
         gameplay.force_weapon_in_range_techno_only = false;
         gameplay.force_weapon_in_range_apply_range_modifiers = false;
         gameplay.force_aa_weapon_in_range_apply_range_modifiers = false;
+        gameplay.allow_weapon_select_against_walls = false;
+        gameplay.veteran_range = NativeF64Bits::ONE;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;
         defaults.ambient_damage_ignore_target = false;
         defaults.force_weapon_in_range_techno_only = false;
+        defaults.allow_weapon_select_against_walls = false;
+        defaults.veteran_range = NativeF64Bits::ONE;
         gameplay == defaults
     }
 }

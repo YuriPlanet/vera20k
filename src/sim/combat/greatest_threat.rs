@@ -3271,13 +3271,69 @@ fn wall_threat_score(ctx: &ScanContext<'_>, state: &mut ScanState, cell: (i16, i
     ) {
         return 0;
     }
-    let Some(weapon) = super::combat_weapon::current_weapon(
-        ctx.scanner,
-        ctx.attacker_obj,
-        ctx.entities,
-        ctx.rules,
-        ctx.interner,
-    ) else {
+    let (weapon_index, weapon) = if ctx.rules.phobos() {
+        // Phobos `Hooks.TargetEvaluation.cpp:115..140` captures the
+        // `EvaluateCell` weapon index at `0x6F8C9D` and makes `GetWeapon`
+        // (`0x6F8CE3`) and `GetWeaponRange` (`0x6F8DD2`) use it.
+        let facts = super::combat_weapon::cell_target_facts(
+            cell.0 as u16,
+            cell.1 as u16,
+            ctx.terrain,
+            overlay.overlay_id,
+            Some(overlay.overlay_data),
+            Some(ctx.rules),
+        );
+        let selection_world = ctx.fire_world.map(|world| WeaponSelectionWorld {
+            houses: world.houses,
+            bombs: world.bombs,
+            occupancy: Some(world.occupancy),
+        });
+        let index = what_weapon_should_i_use_with_world(
+            ctx.rules,
+            ctx.scanner,
+            ctx.entities,
+            ctx.terrain,
+            selection_world.as_ref(),
+            ctx.fire_world.map(|world| world.alliances),
+            ctx.interner,
+            ctx.attacker_obj,
+            &ctx.scanner_facts,
+            Some(&facts),
+            |index| {
+                get_weapon_against(
+                    ctx.scanner,
+                    ctx.attacker_obj,
+                    index,
+                    ctx.entities,
+                    ctx.rules,
+                    ctx.interner,
+                    Some(target),
+                )
+            },
+        );
+        let weapon = get_weapon_against(
+            ctx.scanner,
+            ctx.attacker_obj,
+            index,
+            ctx.entities,
+            ctx.rules,
+            ctx.interner,
+            Some(target),
+        );
+        (index, weapon)
+    } else {
+        let Some(weapon) = super::combat_weapon::current_weapon(
+            ctx.scanner,
+            ctx.attacker_obj,
+            ctx.entities,
+            ctx.rules,
+            ctx.interner,
+        ) else {
+            return 0;
+        };
+        (0, Some(weapon))
+    };
+    let Some(weapon) = weapon else {
         return 0;
     };
     let Some(warhead) = ctx.rules.weapon_warhead(weapon) else {
@@ -3307,7 +3363,7 @@ fn wall_threat_score(ctx: &ScanContext<'_>, state: &mut ScanState, cell: (i16, i
     super::combat_weapon::weapon_range(
         ctx.scanner,
         ctx.attacker_obj,
-        0,
+        weapon_index,
         ctx.entities,
         ctx.rules,
         ctx.interner,

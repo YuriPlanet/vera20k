@@ -158,7 +158,9 @@ impl WorldCheck<'_> {
                 }
                 if let Some(entity) = flight.entity() {
                     let warhead = self.rules.weapon_warhead(weapon);
-                    let attached_bomb = self.bombs.is_some_and(|bombs| bombs.has_bomb(entity.stable_id()));
+                    let attached_bomb = self
+                        .bombs
+                        .is_some_and(|bombs| bombs.has_bomb(entity.stable_id()));
                     if warhead.is_some_and(|w| {
                         if attached_bomb {
                             w.ivan_bomb
@@ -370,14 +372,13 @@ impl WorldCheck<'_> {
     }
 
     fn range_with_modifiers(&self, weapon: &WeaponType, range: i32) -> i32 {
-        let source = crate::sim::attach_effect_state::range_modifier_source(
+        crate::sim::attach_effect_state::range_with_modifiers(
             self.firer,
-            Some(self.entities),
+            &weapon.id,
+            range,
             self.rules,
+            Some(self.entities),
             self.interner,
-        );
-        crate::sim::attach_effect_state::range_with_attach_effects(
-            source, &weapon.id, range, self.rules,
         )
     }
 }
@@ -439,7 +440,12 @@ pub(crate) fn terrain_weapon<'r>(
     };
     run_world_check(check, |extra| {
         what_weapon_should_i_use_with_extra_check(
-            rules, obj, attacker, Some(target), extra, get_weapon,
+            rules,
+            obj,
+            attacker,
+            Some(target),
+            extra,
+            get_weapon,
         )
     })
 }
@@ -736,6 +742,7 @@ mod tests {
             webbable: false,
             overlay_wall: false,
             overlay_wall_wood: false,
+            overlay_wall_intact: false,
             techno_content: None,
         }
     }
@@ -920,5 +927,53 @@ mod tests {
             assert_eq!(facts.is_in_air(), expected, "z={z} marked={marked}");
             assert_eq!(facts.is_high_flying(), expected, "z={z} marked={marked}");
         }
+    }
+
+    /// Phobos `GetRangeWithModifiers` (`Ext/WeaponType/Body.cpp:404..468`)
+    /// applies `max(VeteranRange, 0)` when the source has the `RANGE` rank
+    /// ability: veteran reads `VeteranAbilities`, elite either tier; a type
+    /// override replaces `[General] VeteranRange` (default 1.0).
+    #[test]
+    fn phobos_veteran_range_multiplies_only_with_range_ability() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\nVeteranRange=1.5\n\
+             [VehicleTypes]\n0=TNK\n1=TNK2\n2=TNKZ\n3=TNKNO\n\
+             [TNK]\nStrength=100\nPrimary=W\nVeteranAbilities=RANGE\n\
+             [TNK2]\nStrength=100\nPrimary=W\nVeteranRange=0.5\nVeteranAbilities=RANGE\n\
+             [TNKZ]\nStrength=100\nPrimary=W\nVeteranRange=-2\nVeteranAbilities=RANGE\n\
+             [TNKNO]\nStrength=100\nPrimary=W\n\
+             [WeaponTypes]\n0=W\n[W]\nDamage=1\nRange=4\nWarhead=WH\n\
+             [Warheads]\n0=WH\n[WH]\nVerses=100%\n",
+        ))
+        .unwrap();
+        for name in ["TNK", "TNK2", "TNKZ", "TNKNO"] {
+            crate::sim::intern::test_intern(name);
+        }
+        let interner = crate::sim::intern::test_interner();
+        let range = |name: &str, rank: u16| {
+            let mut entity = GameEntity::test_default(1, name, "Americans", 0, 0);
+            entity.veterancy.set_rank_for_test(rank);
+            let obj = rules.object(name).unwrap();
+            let multiplier =
+                crate::sim::attach_effect_state::veteran_range_multiplier(&entity, obj, &rules);
+            let value = crate::sim::attach_effect_state::range_with_modifiers(
+                &entity, "W", 1024, &rules, None, &interner,
+            );
+            (multiplier, value)
+        };
+        assert_eq!(range("TNK", 0), (None, 1024));
+        assert_eq!(range("TNK", 100), (Some(1.5), 1536));
+        assert_eq!(range("TNK", 200), (Some(1.5), 1536));
+        assert_eq!(range("TNK2", 100), (Some(0.5), 512));
+        assert_eq!(range("TNKZ", 100), (Some(0.0), 0));
+        assert_eq!(range("TNKNO", 100), (None, 1024));
+        let mut veteran = GameEntity::test_default(1, "TNK", "Americans", 0, 0);
+        veteran.veterancy.set_rank_for_test(100);
+        assert_eq!(
+            crate::sim::attach_effect_state::range_with_modifiers(
+                &veteran, "W", -512, &rules, None, &interner,
+            ),
+            -512
+        );
     }
 }

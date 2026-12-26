@@ -144,13 +144,13 @@ fn modified_weapon_range(
     interner: &StringInterner,
     entities: Option<&crate::sim::entity_store::EntityStore>,
 ) -> i64 {
-    let source =
-        crate::sim::attach_effect::range_modifier_source(attacker, entities, rules, interner);
-    i64::from(crate::sim::attach_effect::range_with_attach_effects(
-        source,
+    i64::from(crate::sim::attach_effect::range_with_modifiers(
+        attacker,
         &weapon.id,
         weapon.range_leptons,
         rules,
+        entities,
+        interner,
     ))
 }
 

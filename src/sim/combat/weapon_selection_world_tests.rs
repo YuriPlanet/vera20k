@@ -84,6 +84,7 @@ fn installed_upgrade_records_select_per_index_and_follow_removal() {
             webbable: true,
             overlay_wall: false,
             overlay_wall_wood: false,
+            overlay_wall_intact: false,
             techno_content: None,
         }),
         &world.substrate.entities,

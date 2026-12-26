@@ -1920,7 +1920,48 @@ fn full_foot_entry_inner<'a>(
             let allied = live_overlay
                 .wall_owner
                 .is_some_and(|o| mover.allied_with(live, o));
-            let warhead = mover.primary().and_then(|w| live.rules.weapon_warhead(w));
+            let allow_wall_selection = live.rules.phobos()
+                && obj
+                    .phobos_weapon_selection
+                    .allow_weapon_select_against_walls
+                    .unwrap_or(live.rules.phobos_globals.allow_weapon_select_against_walls);
+            let warhead = if allow_wall_selection {
+                // Phobos hooks 0x51C1F1 (Infantry) / 0x73F495 (Unit)
+                // (`Ext/Techno/Hooks.TargetEvaluation.cpp:91..113`) replace the
+                // primary weapon lookup with `GetWeaponIndexAgainstWall`.
+                let attacker = combat_weapon::attacker_facts(e, *mover.mission_com, obj);
+                let index = combat_weapon::weapon_index_against_wall(
+                    live.rules,
+                    obj,
+                    &attacker,
+                    flags.armor_is_wood,
+                    |weapon| {
+                        crate::sim::attach_effect::weapon_attach_effects_allow_with_view(
+                            live.interner,
+                            Some(live.alliances),
+                            live.houses,
+                            weapon,
+                            None,
+                            Some(e),
+                            live.rules,
+                        )
+                    },
+                    |index| {
+                        combat_weapon::get_weapon(
+                            e,
+                            obj,
+                            index,
+                            live.entities,
+                            live.rules,
+                            live.interner,
+                        )
+                    },
+                );
+                combat_weapon::get_weapon(e, obj, index, live.entities, live.rules, live.interner)
+                    .and_then(|w| live.rules.weapon_warhead(w))
+            } else {
+                mover.primary().and_then(|w| live.rules.weapon_warhead(w))
+            };
             if infantry {
                 //51C1BB..51C223: a wall at damage stage DamageLevels (+0x2A0)
                 //is no wall to Infantry. Otherwise the primary warhead needs

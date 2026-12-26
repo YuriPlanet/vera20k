@@ -1161,6 +1161,12 @@ impl ObjectType {
         self.veteran_crit_chance
     }
 
+    /// Phobos `TechnoTypeExt::VeteranRange`; `None` inherits
+    /// `[General] VeteranRange`.
+    pub fn veteran_range(&self) -> Option<f64> {
+        self.veteran_range
+    }
+
     /// Phobos extension rank abilities (`ReadAdditionalAbilities`).
     #[inline]
     pub fn phobos_abilities(&self) -> &crate::rules::phobos_crit::PhobosAbilityFlags {

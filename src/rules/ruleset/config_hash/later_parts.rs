@@ -11,6 +11,7 @@
 
 use std::hash::{Hash, Hasher};
 
+use crate::util::native_x87::NativeF64Bits;
 use crate::util::state_hasher::StateHasher;
 
 use super::super::general::{
@@ -118,6 +119,19 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_multiweapon,
     },
+    DigestPart {
+        tag: "phobos-multiweapon-selection-range-v1",
+        under: 0x9937_4990,
+        keys: &[
+            "AllowWeaponSelectAgainstWalls",
+            "NoAmmoWeapons",
+            "NoAmmoWeapons.IgnoreNeverUse",
+            "NoAmmoAmount",
+            "NoAmmoWeapon",
+            "VeteranRange",
+        ],
+        fold: fold_multiweapon_selection_range,
+    },
 ];
 
 /// Older rules with ordinary turrets can have allocated but empty voice
@@ -146,7 +160,10 @@ fn fold_multiweapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
             || object.warp_out_weapon.is_some()
             || object.warp_in_weapon_use_distance_as_damage
             || object.voice_weapon_attacks().iter().any(Option::is_some)
-            || object.voice_elite_weapon_attacks().iter().any(Option::is_some)
+            || object
+                .voice_elite_weapon_attacks()
+                .iter()
+                .any(Option::is_some)
             || object.phobos_voice_ifv_repair().is_some()
         {
             1_u8.hash(hasher);
@@ -164,6 +181,45 @@ fn fold_multiweapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
             object.warp_out_weapon.hash(hasher);
             object.warp_in_weapon_use_distance_as_damage.hash(hasher);
             selection.hash_state(hasher);
+        }
+    }
+}
+
+/// Wall weapon selection, no-ammo weapon lists and `VeteranRange` are folded
+/// separately so rules that leave them unset keep the digest written before
+/// this part existed.
+fn fold_multiweapon_selection_range(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let global = &rules.phobos_globals;
+    if global.allow_weapon_select_against_walls
+        || global.veteran_range.bits() != NativeF64Bits::ONE.bits()
+    {
+        0_u8.hash(hasher);
+        global.allow_weapon_select_against_walls.hash(hasher);
+        global.veteran_range.bits().hash(hasher);
+    }
+    for object in &rules.object_list {
+        let selection = &object.phobos_weapon_selection;
+        let no_ammo_weapons = !selection.no_ammo_weapons.is_empty();
+        if selection.allow_weapon_select_against_walls.is_some()
+            || no_ammo_weapons
+            || selection.no_ammo_amount != 0
+            || selection.no_ammo_weapon >= 0
+            || object.veteran_range.is_some()
+        {
+            1_u8.hash(hasher);
+            object.category.hash(hasher);
+            object.id.to_ascii_uppercase().hash(hasher);
+            selection.allow_weapon_select_against_walls.hash(hasher);
+            selection.no_ammo_weapons.hash(hasher);
+            if no_ammo_weapons {
+                selection.no_ammo_weapons_ignore_never_use.hash(hasher);
+            }
+            selection.no_ammo_amount.hash(hasher);
+            selection.no_ammo_weapon.hash(hasher);
+            object.veteran_range.map(f64::to_bits).hash(hasher);
         }
     }
 }

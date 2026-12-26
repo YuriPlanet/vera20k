@@ -47,6 +47,18 @@ ForceAAWeapon.InRange.Overrides=
 ForceAAWeapon.InRange.ApplyRangeModifiers=
 NoSecondaryWeaponFallback=no      ; kein Rückfall von Primär- auf Sekundärwaffe
 NoSecondaryWeaponFallback.AllowAA=no ; Rückfall für AA-Projektile erlauben
+AllowWeaponSelectAgainstWalls=    ; nullbarer Boolean, Standard [CombatDamage]
+NoAmmoWeapons=                    ; Ganzzahlliste von Waffenindizes, Standard leer
+NoAmmoWeapons.IgnoreNeverUse=yes  ; Boolean, Standard yes
+NoAmmoAmount=0                    ; Integer, Schwelle für niedrige Munition
+NoAmmoWeapon=-1                   ; Rückfall-Waffenindex, Standard -1
+VeteranRange=                     ; nullbarer Float, Standard [General]
+
+[CombatDamage]
+AllowWeaponSelectAgainstWalls=no  ; globaler Standard no
+
+[General]
+VeteranRange=1.0                  ; globaler Standard 1.0
 ```
 
 `MultiWeapon.SelectCount` und `MultiWeapon.IsSecondary` hängen von
@@ -92,10 +104,47 @@ zuerst die AA-Liste, mit `TechnoOnly`-Prüfung), dann Zielkategorie-Schlüssel
 positive Einträge nutzen die Zellendistanz aus `Overrides` oder bei
 `ApplyRangeModifiers=yes` die Waffenreichweite mit Modifikatoren; ein negativer
 Eintrag beendet die Prüfung ohne Erzwingen, sobald die aktuelle Distanz in der
-wirksamen Reichweite liegt. In VERA nutzt `ApplyRangeModifiers` weiterhin
-`range_with_attach_effects` (Basis-Upgrades, AttachEffects, WASM-Module und
-Transporter-Reichweitenquellen). Ohne Überschreibung und mit
+wirksamen Reichweite liegt. In VERA nutzt `ApplyRangeModifiers`
+`range_with_modifiers` (Basis-Upgrades, `VeteranRange`/`RANGE`, AttachEffects,
+WASM-Module und Transporter-Reichweitenquellen). Ohne Überschreibung und mit
 `ApplyRangeModifiers=no` bleibt die Reichweite laut Phobos-Referenzquelle 0.
+
+Phobos' `GetWeaponIndexAgainstWall` (`Ext/Techno/WeaponHelpers.cpp:198..230`)
+läuft über den Hook `0x6F33CD` vor OpenTransportWeapon; dieselbe Wandwaffenwahl
+nutzen der WhatAction-Wandcursor (`0x70095A`), die Zellen-Eintrittsprüfungen
+von Infanterie und Fahrzeugen (`0x51C1F1` / `0x73F495`) und die
+Bedrohungsbewertung (`0x6F8C9D`, `0x6F8CE3`, `0x6F8DD2`). Bei einem Zellziel
+wählt es Slot 1, wenn eine Sekundärwaffe existiert, die Primärwaffe nicht
+`SkipWeaponPicking` hat, die Zelle für die Primärwaffe unzulässig ist oder deren
+`AttachEffect.CheckOnFirer` beim Schützen scheitert und `NoSecondaryWeaponFallback`
+aus ist oder `CanFireNoAmmoWeapon(this, 1)` gilt. Bei einem intakten Wand-Overlay
+behalten Typen mit nicht-Gattling-Turm, fehlende Wände oder
+`AllowWeaponSelectAgainstWalls=no` (der Typwert überschreibt die
+`[CombatDamage]`-Globalangabe) die aktuelle Waffe. Andernfalls wird die
+Sekundärwaffe gewählt, wenn die Primärwaffe diese Wand nicht treffen kann
+(`Wall`, oder `Wood` auf einer Holzwand), `CanFireNoAmmoWeapon(this, 1)` gilt
+oder die Primärwaffe durch ihre AttachEffect-Bedingung verboten ist, die
+Sekundärwaffe die Wand treffen kann und nicht verboten ist und entweder
+`NoSecondaryWeaponFallback` aus ist oder die Primärwaffe durch AttachEffect
+verboten ist; sonst bleibt die aktuelle Waffe.
+
+`NoAmmoWeapons` ist der Hook `0x6F3415` nach OpenTransportWeapon und vor den
+Original-Slots (unter Phobos ersetzt er Ares' `0x6F3410`-Hook). Wenn `Ammo >= 0`
+des Typs gilt und die aktuelle Munition des Objekts höchstens `NoAmmoAmount`
+beträgt, werden die aufgeführten Indizes der Reihe nach über
+`MultiWeaponCanFire` geprüft und der erste feuerfähige Index gewinnt; kann
+keiner feuern und ist `NoAmmoWeapon >= 0`, wird dieser Index geliefert; sonst
+läuft die Originalleiter weiter. `NoAmmoAmount` und `NoAmmoWeapon` werden mit
+Ares geteilt und bei aktivem Phobos in Phobos' eigenen Zustand gelesen.
+
+`VeteranRange` wird von `GetRangeWithModifiers` (`Ext/WeaponType/Body.cpp:424..468`)
+bei aktivem Phobos und der Rangfähigkeit `RANGE` des Schützen angewandt: Ein
+Veteran braucht `RANGE` in `VeteranAbilities`, ein Elite in `VeteranAbilities`
+oder `EliteAbilities`, ein Rekrut erhält sie nie. Der Typwert `VeteranRange`
+überschreibt `[General] VeteranRange` (Standard `1.0`); der Multiplikator ist
+nach unten auf 0 begrenzt. VERAs Reihenfolge ist: OpenTopped-Reichweitenquelle,
+Basis-Upgrades, `VeteranRange`-Multiplikator, dann AttachEffects, WASM-Module
+und Transporter-Reichweitenquellen, mit Endwert nicht unter 0.
 
 `NoSecondaryWeaponFallback=yes` verhindert im Original-`PickWeaponIndex`-Hook
 (`0x6F36DB`), dass bei feuerfähiger Primärwaffe auf die Sekundärwaffe
@@ -147,24 +196,29 @@ bleiben unverändert.
 ## Umsetzung in VERA20K
 
 - `rules/object_type`, `rules/native_processing/pass_techno.rs`: Schlüssel,
-  Slots, `IsSecondary`, `ForceWeapon*`/`NoSecondaryWeaponFallback`, Stimmen,
+  Slots, `IsSecondary`, `ForceWeapon*`/`NoSecondaryWeaponFallback`,
+  `AllowWeaponSelectAgainstWalls`, `NoAmmoWeapons*`, `VeteranRange`, Stimmen,
   Warp-Referenzen und Digest.
 - `sim/combat/combat_weapon.rs`, `fire_error.rs`, `greatest_threat.rs`,
-  `threat_range.rs`: Auswahl, erzwungene Waffen, `PickWeaponIndex`,
-  Schadensmittel, Bedrohungsbits und Wachbereich.
+  `threat_range.rs`: Auswahl, erzwungene Waffen, `PickWeaponIndex`, Wandwaffen,
+  `NoAmmoWeapons` und `NoAmmoWeapon`, Schadensmittel, Bedrohungsbits und
+  Wachbereich.
+- `sim/attach_effect_state.rs`: `range_with_modifiers` und der
+  `VeteranRange`-Multiplikator für die Rangfähigkeit `RANGE`.
 - `sim/combat/phobos_multiweapon.rs`: Laufzeit-Reichweiten- und
   AttachEffects-Prüfungen für `MultiWeaponCanFire` und erzwungene Waffen.
-- `sim/world/object_entry.rs`, `sim/movement/path_batch.rs`: weltraumabhängige
-  Waffenauswahl für Geländeobjekte und Umgehung des Batch-Caches.
+- `sim/world/object_entry.rs`, `sim/world/move_cell_input.rs`,
+  `sim/movement/path_batch.rs`: weltraumabhängige Waffenauswahl für
+  Geländeobjekte, Wandcursor-Prüfung und Umgehung des Batch-Caches.
 - `sim/world/selection_voice.rs`: Reihenfolge der Waffenstimmen.
 - `sim/world/object_turn.rs`: Detonationen der Warp-Waffen.
 - `sim/world/sim_combat_commit.rs`: gemeinsamer Sofortdetonations-Helfer.
 
 ## Verbleibende Unterschiede
 
-- `ForceWeapon.InRange.ApplyRangeModifiers` deckt nur VERAs
-  `range_with_attach_effects`-Quellen ab; Phobos' `VeteranRange` und der
-  `RANGE`-Beförderungsmodifikator werden noch nicht gelesen.
-- Phobos' `GetWeaponIndexAgainstWall` (`0x6F33CD`) und `NoAmmoWeapons`
-  (`0x6F3415`) sind noch nicht portiert; `NoSecondaryWeaponFallback` auf
-  Mauerzielen und `NoAmmoWeapons`-Kombinationen sind daher nicht abgedeckt.
+- Phobos `Ext/Techno/Hooks.Firing.cpp:110..117` übergibt `ignoreNeverUse` über
+  einen Kommaausdruck, sodass das Flag den vierten Parameter von
+  `MultiWeaponCanFire` nie erreicht. VERA übergibt
+  `NoAmmoWeapons.IgnoreNeverUse` wie dokumentiert und wie es die Signatur
+  erwartet; mit dem Standard `yes` stimmen beide überein, nur
+  `IgnoreNeverUse=no` unterscheidet sich.

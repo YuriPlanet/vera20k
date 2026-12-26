@@ -6,11 +6,12 @@
 //! `[CombatDamage]`/`[General]` defaults (`Ext/Rules/Body.{h,cpp}`). The
 //! runtime owner is `crate::sim::combat::crit`.
 //!
-//! Read but not consumed by this chain: the `RELOAD`, `EMPTY_RELOAD` and
-//! `RANGE` Phobos rank abilities. `ReadAdditionalAbilities` parses the whole
+//! Read but not consumed by this chain: the `RELOAD` and `EMPTY_RELOAD` Phobos
+//! rank abilities. `ReadAdditionalAbilities` parses the whole
 //! `VeteranAbilities=`/`EliteAbilities=` list per present key, so the three
-//! are retained alongside the two crit gates even though their own consumers
-//! (weapon rearm, range fold) are separate chains.
+//! are retained here; `RANGE` is consumed by the weapon range chain
+//! (`sim::attach_effect_state::veteran_range_multiplier`), while the rearm
+//! abilities belong to their own chains.
 
 use serde::{Deserialize, Serialize};
 

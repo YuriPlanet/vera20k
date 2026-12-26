@@ -15,8 +15,11 @@ use crate::rules::attach_effect::AttachEffectType;
 use crate::rules::phobos_shields::AffectedHouse;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::Simulation;
+#[cfg(all(test, tests_sim_a_b))]
 pub(crate) use vera20k_sim_world::sim::attach_effect_state::range_modifier_source;
-pub use vera20k_sim_world::sim::attach_effect_state::range_with_attach_effects;
+pub use vera20k_sim_world::sim::attach_effect_state::{
+    range_with_attach_effects, range_with_modifiers,
+};
 
 use vera20k_sim_world::sim::attach_effect_state::paired;
 pub use vera20k_sim_world::sim::attach_effect_state::{

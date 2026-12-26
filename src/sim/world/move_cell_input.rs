@@ -1099,8 +1099,60 @@ pub fn cell_attack_rung_admits_with(
                 .is_some_and(|owner| !alliances.is_allied(interner, owner, entity.owner()));
             enemy_owned
                 && overlay.wall
-                && warhead
-                    .is_some_and(|warhead| warhead.wall || (warhead.wood && overlay.armor_is_wood))
+                && {
+                    let allow_wall_selection = rules.phobos()
+                        && object
+                            .phobos_weapon_selection
+                            .allow_weapon_select_against_walls
+                            .unwrap_or(rules.phobos_globals.allow_weapon_select_against_walls);
+                    if allow_wall_selection {
+                        // Phobos hook 0x70095A (`TechnoClass_WhatAction_WallWeapon`)
+                        // selects through `GetWeaponIndexAgainstWall`.
+                        entities
+                            .get_in_hot_slot(id)
+                            .and_then(|(slot, _)| {
+                                let attacker = crate::sim::combat::combat_weapon::attacker_facts(
+                                    entity,
+                                    entities.mission_at(slot),
+                                    object,
+                                );
+                                let index =
+                                    crate::sim::combat::combat_weapon::weapon_index_against_wall(
+                                        rules,
+                                        object,
+                                        &attacker,
+                                        overlay.armor_is_wood,
+                                        |weapon| {
+                                            crate::sim::attach_effect::weapon_attach_effects_allow_with_view(
+                                                interner,
+                                                Some(alliances),
+                                                houses,
+                                                weapon,
+                                                None,
+                                                Some(entity),
+                                                rules,
+                                            )
+                                        },
+                                        |index| {
+                                            crate::sim::combat::combat_weapon::get_weapon(
+                                                entity, object, index, entities, rules, interner,
+                                            )
+                                        },
+                                    );
+                                crate::sim::combat::combat_weapon::get_weapon(
+                                    entity, object, index, entities, rules, interner,
+                                )
+                            })
+                            .and_then(|weapon| rules.weapon_warhead(weapon))
+                            .is_some_and(|warhead| {
+                                warhead.wall || (warhead.wood && overlay.armor_is_wood)
+                            })
+                    } else {
+                        warhead.is_some_and(|warhead| {
+                            warhead.wall || (warhead.wood && overlay.armor_is_wood)
+                        })
+                    }
+                }
         }
     };
     attack_rung

@@ -48,6 +48,18 @@ ForceAAWeapon.InRange.Overrides=
 ForceAAWeapon.InRange.ApplyRangeModifiers=
 NoSecondaryWeaponFallback=no      ; do not fall back from primary to secondary
 NoSecondaryWeaponFallback.AllowAA=no ; still allow fallback for AA projectiles
+AllowWeaponSelectAgainstWalls=    ; nullable boolean, default [CombatDamage]
+NoAmmoWeapons=                    ; integer list of weapon indices, default empty
+NoAmmoWeapons.IgnoreNeverUse=yes  ; boolean, default yes
+NoAmmoAmount=0                    ; integer, low-ammo threshold
+NoAmmoWeapon=-1                   ; fallback weapon index, default -1
+VeteranRange=                     ; nullable float, default [General]
+
+[CombatDamage]
+AllowWeaponSelectAgainstWalls=no  ; global default, no
+
+[General]
+VeteranRange=1.0                  ; global default, 1.0
 ```
 
 `MultiWeapon.SelectCount` and `MultiWeapon.IsSecondary` depend on
@@ -92,9 +104,46 @@ InRange entries are checked in order: positive entries use the cell distance
 from `Overrides`, or the weapon `Range` with modifiers when
 `ApplyRangeModifiers=yes`; a negative entry stops without forcing as soon as the
 current distance is within the effective range. In VERA `ApplyRangeModifiers`
-reuses `range_with_attach_effects` (crate upgrades, AttachEffects, WASM modules
-and transport range sources). Without an override and with
-`ApplyRangeModifiers=no`, the reference Phobos source keeps the range at 0.
+uses `range_with_modifiers` (VERA crate upgrades, `VeteranRange`/`RANGE`,
+AttachEffects, WASM modules and transport range sources). Without an override
+and with `ApplyRangeModifiers=no`, the reference Phobos source keeps the range
+at 0.
+
+Phobos' `GetWeaponIndexAgainstWall` (`Ext/Techno/WeaponHelpers.cpp:198..230`)
+runs through the `0x6F33CD` hook before OpenTransportWeapon, and the same wall
+weapon choice is used by the WhatAction wall cursor (`0x70095A`), infantry and
+unit cell-entry checks (`0x51C1F1` / `0x73F495`) and greatest-threat evaluation
+(`0x6F8C9D`, `0x6F8CE3`, `0x6F8DD2`). For a cell target, if the secondary
+weapon exists and the primary does not `SkipWeaponPicking`, it picks slot 1
+when the cell is not eligible for the primary or the primary's
+`AttachEffect.CheckOnFirer` fails on the firer, and
+`NoSecondaryWeaponFallback` is off or `CanFireNoAmmoWeapon(this, 1)` holds.
+For an intact wall overlay, non-Gattling turret types, missing walls, or
+`AllowWeaponSelectAgainstWalls=no` (the type value overrides the
+`[CombatDamage]` global) keep the current weapon. Otherwise, when the primary
+cannot hit that wall (`Wall`, or `Wood` on a wooden wall), `CanFireNoAmmoWeapon(this, 1)`
+holds, or the primary is forbidden by its AttachEffect requirement, the
+secondary is chosen if it can hit the wall and is not forbidden and either
+`NoSecondaryWeaponFallback` is off or the primary is AttachEffect-forbidden;
+otherwise the current weapon stays.
+
+`NoAmmoWeapons` is the `0x6F3415` hook after OpenTransportWeapon and before the
+stock slots (it replaces Ares' `0x6F3410` hook under Phobos). When the type's
+`Ammo >= 0` and the object's current ammo is at or below `NoAmmoAmount`, the
+listed indices are tried in order through `MultiWeaponCanFire` and the first
+fireable index wins; if none fires and `NoAmmoWeapon >= 0`, that index is
+returned; otherwise the stock ladder continues. `NoAmmoAmount` and
+`NoAmmoWeapon` are shared with Ares and read into Phobos' own state when
+Phobos is on.
+
+`VeteranRange` is applied by `GetRangeWithModifiers`
+(`Ext/WeaponType/Body.cpp:424..468`) when Phobos is on and the firer has the
+`RANGE` rank ability: a veteran needs `RANGE` in `VeteranAbilities`, an elite
+in either `VeteranAbilities` or `EliteAbilities`, and a rookie never gets it.
+The type's `VeteranRange` overrides `[General] VeteranRange` (default `1.0`);
+the multiplier is floored at zero. VERA's order is open-topped range source,
+crate upgrades, the `VeteranRange` multiplier, then AttachEffects, WASM modules
+and transport range sources, with the final result floored at zero.
 
 `NoSecondaryWeaponFallback=yes` stops the stock `PickWeaponIndex` hook
 (`0x6F36DB`) from falling back to the secondary weapon while the primary can
@@ -145,23 +194,27 @@ in Phobos DevBuild #28 and are not read. Chronosphere warps remain unchanged.
 
 - `rules/object_type`, `rules/native_processing/pass_techno.rs`: key reading,
   slot storage, `IsSecondary`, `ForceWeapon*`/`NoSecondaryWeaponFallback`,
-  voices, warp references and rules digest.
+  `AllowWeaponSelectAgainstWalls`, `NoAmmoWeapons*`, `VeteranRange`, voices,
+  warp references and rules digest.
 - `sim/combat/combat_weapon.rs`, `fire_error.rs`, `greatest_threat.rs`,
-  `threat_range.rs`: selection, forced weapons, `PickWeaponIndex`, damage
-  average, threat bits and guard range.
+  `threat_range.rs`: selection, forced weapons, `PickWeaponIndex`, wall weapon
+  choice, `NoAmmoWeapons` and `NoAmmoWeapon`, damage average, threat bits and
+  guard range.
+- `sim/attach_effect_state.rs`: `range_with_modifiers` and the `VeteranRange`
+  multiplier for the `RANGE` rank ability.
 - `sim/combat/phobos_multiweapon.rs`: live-world range/AttachEffects checks for
   `MultiWeaponCanFire` and forced weapons.
-- `sim/world/object_entry.rs`, `sim/movement/path_batch.rs`: world-sensitive
-  weapon selection for terrain objects and batch-cache bypasses.
+- `sim/world/object_entry.rs`, `sim/world/move_cell_input.rs`,
+  `sim/movement/path_batch.rs`: world-sensitive weapon selection for terrain
+  objects, wall cursor checks and batch-cache bypasses.
 - `sim/world/selection_voice.rs`: weapon voice priority.
 - `sim/world/object_turn.rs`: warp weapon detonations.
 - `sim/world/sim_combat_commit.rs`: shared immediate-detonation helper.
 
 ## Remaining differences
 
-- `ForceWeapon.InRange.ApplyRangeModifiers` only covers VERA's
-  `range_with_attach_effects` sources; Phobos `VeteranRange` and the `RANGE`
-  promotion-ability modifier are not read yet.
-- Phobos `GetWeaponIndexAgainstWall` (`0x6F33CD`) and `NoAmmoWeapons`
-  (`0x6F3415`) are not ported yet, so `NoSecondaryWeaponFallback` on wall
-  targets and `NoAmmoWeapons` combinations are not covered.
+- Phobos `Ext/Techno/Hooks.Firing.cpp:110..117` passes `ignoreNeverUse`
+  through a comma expression, so the flag never reaches `MultiWeaponCanFire`'s
+  fourth parameter. VERA passes `NoAmmoWeapons.IgnoreNeverUse` as documented
+  and as the function signature expects; with the default `yes` the two agree,
+  and only `IgnoreNeverUse=no` differs.

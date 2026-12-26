@@ -582,7 +582,8 @@ pub struct BarrelVoxelOffsets {
 }
 
 /// Phobos weapon-selection keys read by `TechnoTypeExt::LoadFromINIFile`:
-/// `ForceWeapon*`, `ForceAAWeapon*`, and `NoSecondaryWeaponFallback*`.
+/// `ForceWeapon*`, `ForceAAWeapon*`, `NoSecondaryWeaponFallback*`,
+/// `AllowWeaponSelectAgainstWalls` and `NoAmmoWeapons*`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct PhobosWeaponSelection {
@@ -608,6 +609,24 @@ pub struct PhobosWeaponSelection {
     pub force_aa_weapon_in_range_apply_range_modifiers: Option<bool>,
     pub no_secondary_weapon_fallback: bool,
     pub no_secondary_weapon_fallback_allow_aa: bool,
+    /// `AllowWeaponSelectAgainstWalls=` (`Nullable<bool>`, unset inherits
+    /// `[CombatDamage] AllowWeaponSelectAgainstWalls`). Gates the secondary
+    /// wall weapon choice of `GetWeaponIndexAgainstWall`.
+    pub allow_weapon_select_against_walls: Option<bool>,
+    /// `NoAmmoWeapons=` (`ValueableVector<int>`, empty by default):
+    /// weapon indices tried through `MultiWeaponCanFire` when `Ammo` is at or
+    /// below `NoAmmoAmount` (`Ext/Techno/Hooks.Firing.cpp:95..126`).
+    pub no_ammo_weapons: Vec<i32>,
+    /// `NoAmmoWeapons.IgnoreNeverUse=`, default **yes**
+    /// (`Ext/TechnoType/Body.h:1299`).
+    pub no_ammo_weapons_ignore_never_use: bool,
+    /// Phobos `NoAmmoAmount=` (`Valueable<int>`, default 0;
+    /// `Ext/TechnoType/Body.cpp:1451`). Shared key with Ares, read without
+    /// recording it as a Phobos switch input.
+    pub no_ammo_amount: i32,
+    /// Phobos `NoAmmoWeapon=` (`Valueable<int>`, default -1;
+    /// `Ext/TechnoType/Body.cpp:1450`), the fallback after `NoAmmoWeapons`.
+    pub no_ammo_weapon: i32,
 }
 
 impl Default for PhobosWeaponSelection {
@@ -635,6 +654,11 @@ impl Default for PhobosWeaponSelection {
             force_aa_weapon_in_range_apply_range_modifiers: None,
             no_secondary_weapon_fallback: false,
             no_secondary_weapon_fallback_allow_aa: false,
+            allow_weapon_select_against_walls: None,
+            no_ammo_weapons: Vec::new(),
+            no_ammo_weapons_ignore_never_use: true,
+            no_ammo_amount: 0,
+            no_ammo_weapon: -1,
         }
     }
 }
@@ -664,6 +688,16 @@ impl PhobosWeaponSelection {
         self.has_force_weapon()
             || self.no_secondary_weapon_fallback
             || self.no_secondary_weapon_fallback_allow_aa
+    }
+
+    /// Whether the wall / no-ammo selection keys can change a live weapon
+    /// choice. Kept separate from [`Self::is_non_default`] so the earlier
+    /// digest part folds nothing for a game that leaves these keys unset.
+    pub fn has_wall_or_no_ammo_selection(&self) -> bool {
+        self.allow_weapon_select_against_walls.is_some()
+            || !self.no_ammo_weapons.is_empty()
+            || self.no_ammo_amount != 0
+            || self.no_ammo_weapon >= 0
     }
 
     pub(crate) fn read_ini(&mut self, section: &crate::rules::ini_parser::IniSection) {
@@ -727,6 +761,25 @@ impl PhobosWeaponSelection {
             "NoSecondaryWeaponFallback.AllowAA",
             self.no_secondary_weapon_fallback_allow_aa,
         );
+        self.allow_weapon_select_against_walls = section.read_phobos_nullable_bool(
+            "AllowWeaponSelectAgainstWalls",
+            self.allow_weapon_select_against_walls,
+        );
+        if let Some(list) = section.read_phobos_int_list("NoAmmoWeapons") {
+            self.no_ammo_weapons = list;
+        }
+        self.no_ammo_weapons_ignore_never_use = section.read_phobos_bool(
+            "NoAmmoWeapons.IgnoreNeverUse",
+            self.no_ammo_weapons_ignore_never_use,
+        );
+        let no_ammo_amount = self.no_ammo_amount;
+        self.no_ammo_amount = crate::rules::phobos_switch::phobos_shared_key_read(|| {
+            section.read_ares_int("NoAmmoAmount", no_ammo_amount)
+        });
+        let no_ammo_weapon = self.no_ammo_weapon;
+        self.no_ammo_weapon = crate::rules::phobos_switch::phobos_shared_key_read(|| {
+            section.read_ares_int("NoAmmoWeapon", no_ammo_weapon)
+        });
     }
 
     pub fn hash_state(&self, state: &mut impl std::hash::Hasher) {
@@ -1951,6 +2004,11 @@ pub struct ObjectType {
     /// `[General] VeteranCritChance`. Read only when the firer's
     /// `CRITCHANCE` rank ability holds.
     pub veteran_crit_chance: Option<f64>,
+    /// Phobos `TechnoTypeExt::VeteranRange`; `None` inherits
+    /// `[General] VeteranRange`. Read only when the firer's `RANGE` rank
+    /// ability holds (`Ext/Techno/Body.cpp:76..82`,
+    /// `Ext/WeaponType/Body.cpp:424..468`).
+    pub veteran_range: Option<f64>,
     /// The five Phobos rank abilities read from the same
     /// `VeteranAbilities=`/`EliteAbilities=` lists as the stock array.
     pub phobos_abilities: crate::rules::phobos_crit::PhobosAbilityFlags,

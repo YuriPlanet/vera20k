@@ -1217,6 +1217,9 @@ impl ObjectType {
             veteran_crit_chance: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_double("VeteranCritChance", None)
             }),
+            veteran_range: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("VeteranRange", None)
+            }),
             phobos_abilities,
             self_healing: section.read_bool("SelfHealing", false),
             // Constructor null; only the ordered Process owner reads it.

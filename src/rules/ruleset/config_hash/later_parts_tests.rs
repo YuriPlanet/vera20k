@@ -84,7 +84,10 @@ fn multiweapon_keeps_default_rules_and_accepts_pre_extension_saves() {
         "[General]\nPhobos=yes\n[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n",
     ))
     .unwrap();
-    let index = LATER_PARTS.iter().position(|part| part.tag == "phobos-multiweapon-warp-v1").unwrap();
+    let index = LATER_PARTS
+        .iter()
+        .position(|part| part.tag == "phobos-multiweapon-warp-v1")
+        .unwrap();
     let through = &LATER_PARTS[..=index];
     let previous = &LATER_PARTS[..index];
     assert!(rules.phobos());

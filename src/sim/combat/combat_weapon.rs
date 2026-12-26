@@ -340,6 +340,10 @@ pub enum TargetFacts<'a> {
         /// The wall overlay's `Armor=wood`, used by Phobos' wood warhead
         /// wall exception.
         overlay_wall_wood: bool,
+        /// `OverlayType->Wall` and `OverlayData >> 4 != OverlayType->DamageLevels`:
+        /// Phobos `0x6F33CD` calls `GetWeaponIndexAgainstWall` only while the
+        /// wall is not at its destroyed damage stage (`Hooks.Firing.cpp:74..86`).
+        overlay_wall_intact: bool,
         /// Whether the cell holds a Techno when the caller knows it
         /// (`None` leaves Phobos' `explicitEmptyCells` check to the live
         /// context). A `Some(false)` with `NO_CONTENT` disallowed rejects.
@@ -816,17 +820,13 @@ pub fn weapon_range(
     let Some(weapon) = get_weapon(entity, obj, index, entities, rules, interner) else {
         return 0;
     };
-    let source = crate::sim::attach_effect_state::range_modifier_source(
+    let range = crate::sim::attach_effect_state::range_with_modifiers(
         entity,
-        Some(entities),
-        rules,
-        interner,
-    );
-    let range = crate::sim::attach_effect_state::range_with_attach_effects(
-        source,
         &weapon.id,
         weapon.range_leptons,
         rules,
+        Some(entities),
+        interner,
     );
     open_topped_cargo_range(entity, obj, entities, rules, interner)
         .map_or(range, |cargo| range.min(cargo))
@@ -858,17 +858,13 @@ pub(crate) fn open_topped_cargo_range(
             continue;
         };
         if let Some(weapon) = current_weapon(passenger, kind, entities, rules, interner) {
-            let source = crate::sim::attach_effect_state::range_modifier_source(
+            let range = crate::sim::attach_effect_state::range_with_modifiers(
                 passenger,
-                Some(entities),
-                rules,
-                interner,
-            );
-            let range = crate::sim::attach_effect_state::range_with_attach_effects(
-                source,
                 &weapon.id,
                 weapon.range_leptons,
                 rules,
+                Some(entities),
+                interner,
             );
             shortest = Some(shortest.map_or(range, |shortest: i32| shortest.min(range)));
         }
@@ -894,6 +890,106 @@ pub fn current_weapon<'r>(
         0
     };
     get_weapon(entity, obj, index, entities, rules, interner)
+}
+
+/// Phobos `TechnoExt::GetCurrentWeapon(pThis, pType, index, secondary)`
+/// (`Ext/Techno/WeaponHelpers.cpp:161..189`): the weapon-slot index and weapon
+/// a wall picking attempt starts from. A non-Gattling turret uses its current
+/// weapon number (`-1` -> slot 0), a Gattling type uses
+/// `CurrentGattlingStage * 2` plus the secondary bit, and every other type
+/// uses slot 0 or 1.
+fn wall_current_weapon<'r>(
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    secondary: bool,
+    get_weapon: &mut dyn FnMut(i32) -> Option<&'r WeaponType>,
+) -> (i32, Option<&'r WeaponType>) {
+    let is_turret = obj.turret_count > 0 && !obj.is_gattling;
+    let index = if is_turret {
+        if secondary {
+            -1
+        } else if attacker.current_weapon_number != -1 {
+            attacker.current_weapon_number
+        } else {
+            0
+        }
+    } else if obj.is_gattling {
+        attacker
+            .gattling_stage
+            .wrapping_mul(2)
+            .wrapping_add(i32::from(secondary))
+    } else {
+        i32::from(secondary)
+    };
+    let weapon = (index >= 0).then(|| get_weapon(index)).flatten();
+    (index, weapon)
+}
+
+/// Phobos `TechnoExt::GetWeaponIndexAgainstWall` (`Ext/Techno/WeaponHelpers.cpp:169..230`,
+/// hooks `0x6F33CD`, `0x70095A`, `0x51C1F1`, `0x73F495`, `0x6F8C9D`): the
+/// weapon index used against an `OverlayType` whose `Wall=yes`. A
+/// non-Gattling turret, `AllowWeaponSelectAgainstWalls=no`, a missing
+/// primary wall warhead, an Ares/Phobos no-ammo primary, or a primary blocked
+/// by `AttachEffect.CheckOnFirer` falls through to the secondary slot when the
+/// secondary warhead can hit the wall and `NoSecondaryWeaponFallback` (or the
+/// primary's AttachEffect refusal) permits it.
+///
+/// `ae_allows` reports whether `AttachEffect.CheckOnFirer` gates on `weapon`
+/// admit the firing object; callers without a live world pass `|_| true`.
+pub fn weapon_index_against_wall<'r>(
+    rules: &'r RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    wall_armor_is_wood: bool,
+    mut ae_allows: impl FnMut(&WeaponType) -> bool,
+    mut get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
+) -> i32 {
+    let allow_selection = rules.phobos()
+        && obj
+            .phobos_weapon_selection
+            .allow_weapon_select_against_walls
+            .unwrap_or(rules.phobos_globals.allow_weapon_select_against_walls);
+    let is_turret = obj.turret_count > 0 && !obj.is_gattling;
+    if is_turret || !allow_selection {
+        return if is_turret {
+            if attacker.current_weapon_number != -1 {
+                attacker.current_weapon_number
+            } else {
+                0
+            }
+        } else if obj.is_gattling {
+            attacker.gattling_stage.wrapping_mul(2)
+        } else {
+            0
+        };
+    }
+    let (weapon_index, primary) = wall_current_weapon(obj, attacker, false, &mut get_weapon);
+    if weapon_index == -1 {
+        return 0;
+    }
+    let primary_ae_forbids = primary.is_some_and(|weapon| {
+        !weapon.skip_weapon_picking() && weapon.attach_effect_check_on_firer && !ae_allows(weapon)
+    });
+    let primary_hits_wall = primary
+        .and_then(|weapon| rules.weapon_warhead(weapon))
+        .is_some_and(|warhead| warhead.wall || (warhead.wood && wall_armor_is_wood));
+    if primary_hits_wall && !can_fire_no_ammo_weapon(obj, attacker, 1) && !primary_ae_forbids {
+        return weapon_index;
+    }
+    let (secondary_index, secondary) = wall_current_weapon(obj, attacker, true, &mut get_weapon);
+    let secondary_ae_forbids = secondary.is_some_and(|weapon| {
+        !weapon.skip_weapon_picking() && weapon.attach_effect_check_on_firer && !ae_allows(weapon)
+    });
+    let secondary_hits_wall = secondary
+        .and_then(|weapon| rules.weapon_warhead(weapon))
+        .is_some_and(|warhead| warhead.wall || (warhead.wood && wall_armor_is_wood));
+    if secondary_hits_wall
+        && (!obj.phobos_weapon_selection.no_secondary_weapon_fallback || primary_ae_forbids)
+        && !secondary_ae_forbids
+    {
+        return secondary_index;
+    }
+    weapon_index
 }
 
 /// [`current_weapon`] of a freshly constructed object that is not on the map,
@@ -1140,6 +1236,18 @@ pub fn fixed_weapon_index_with_slots(
     }
     if !has_target {
         return Some(0);
+    }
+    // On a Phobos game the target-sensitive hooks at `0x6F33CD` (before
+    // OpenTransportWeapon) and `0x6F3415` (NoAmmoWeapons) can choose a
+    // different slot, so leave those cases to the full ladder.
+    let selection = &attacker_obj.phobos_weapon_selection;
+    let low_ammo = attacker_obj.ammo >= 0 && attacker.ammo <= selection.no_ammo_amount;
+    if rules.phobos()
+        && (attacker.open_transport_weapon.is_some()
+            || (low_ammo
+                && (!selection.no_ammo_weapons.is_empty() || selection.no_ammo_weapon >= 0)))
+    {
+        return None;
     }
     // Arm G: open-topped passenger with explicit OpenTransportWeapon.
     if let Some(slot) = attacker.open_transport_weapon {
@@ -1401,7 +1509,7 @@ fn select_multi_weapon<'r>(
                 }
             }
             if secondary_priority {
-                if multi_weapon_can_fire(rules, attacker, target, extra_check, weapon) {
+                if multi_weapon_can_fire(rules, attacker, target, extra_check, weapon, false) {
                     return Some(index);
                 }
                 mark_secondary_candidate(&mut secondary_can_targets, index);
@@ -1417,7 +1525,7 @@ fn select_multi_weapon<'r>(
         let Some(weapon) = get_weapon(index) else {
             continue;
         };
-        if multi_weapon_can_fire(rules, attacker, target, extra_check, weapon) {
+        if multi_weapon_can_fire(rules, attacker, target, extra_check, weapon, false) {
             return Some(index);
         }
     }
@@ -1698,7 +1806,10 @@ pub fn phobos_world_sensitive_weapon_selection<'r>(
     if !rules.phobos() {
         return false;
     }
-    if obj.multi_weapon || obj.phobos_weapon_selection.is_non_default() {
+    if obj.multi_weapon
+        || obj.phobos_weapon_selection.is_non_default()
+        || obj.phobos_weapon_selection.has_wall_or_no_ammo_selection()
+    {
         return true;
     }
     for index in 0..2 {
@@ -1775,11 +1886,10 @@ fn pick_weapon_index(
 
 /// `TechnoExt::CanFireNoAmmoWeapon` (`WeaponHelpers.cpp:109..125`).
 fn can_fire_no_ammo_weapon(obj: &ObjectType, attacker: &AttackerFacts, weapon_index: i32) -> bool {
+    let selection = &obj.phobos_weapon_selection;
     obj.ammo > 0
-        && obj
-            .techno_combat()
-            .ammo()
-            .can_fire_no_ammo_weapon(attacker.ammo, weapon_index)
+        && attacker.ammo <= selection.no_ammo_amount
+        && (selection.no_ammo_weapon == weapon_index || selection.no_ammo_weapon == -1)
 }
 
 fn target_cell_land_type(target: &TargetFacts<'_>) -> Option<u8> {
@@ -1924,8 +2034,9 @@ fn multi_weapon_can_fire(
     target: &TargetFacts<'_>,
     extra_check: Option<&MultiWeaponExtraCheck<'_>>,
     weapon: &crate::rules::weapon_type::WeaponType,
+    ignore_never_use: bool,
 ) -> bool {
-    if weapon.never_use {
+    if weapon.never_use && !ignore_never_use {
         return false;
     }
     // `WeaponHelpers.cpp:366`: a passenger inside an open-topped transport
@@ -2049,14 +2160,75 @@ fn techno_what_weapon_should_i_use<'r>(
     let Some(target) = target else {
         return 0;
     };
+    // Phobos hook 0x6F33CD (`TechnoClass_WhatWeaponShouldIUse_AfterTarget`):
+    // cell targets can pick the secondary when the primary's cell eligibility
+    // or self AttachEffect gate fails, and intact walls use
+    // `GetWeaponIndexAgainstWall` (`Ext/Techno/Hooks.Firing.cpp:54..89`).
+    if rules.phobos()
+        && let TargetFacts::Cell {
+            land_type,
+            bridge_flag,
+            techno_content,
+            overlay_wall,
+            overlay_wall_wood,
+            overlay_wall_intact,
+            ..
+        } = *target
+    {
+        let content = extra_check
+            .and_then(|check| check.cell_techno_content)
+            .and_then(|content| content(target))
+            .or(techno_content);
+        let primary_cell_eligible = cell_eligible(
+            LandType::from_index(land_type),
+            primary.weapon_targeting().can_target,
+            content,
+            bridge_flag,
+        );
+        let ae_forbids_primary = primary.attach_effect_check_on_firer
+            && extra_check
+                .and_then(|check| check.attached_effects_allowed)
+                .is_some_and(|allowed| !allowed(target, primary));
+        if !primary.skip_weapon_picking()
+            && (!primary_cell_eligible || ae_forbids_primary)
+            && (!obj.phobos_weapon_selection.no_secondary_weapon_fallback
+                || can_fire_no_ammo_weapon(obj, attacker, 1))
+        {
+            return 1;
+        }
+        if overlay_wall && overlay_wall_intact {
+            return weapon_index_against_wall(
+                rules,
+                obj,
+                attacker,
+                overlay_wall_wood,
+                |weapon| {
+                    extra_check
+                        .and_then(|check| check.attached_effects_allowed)
+                        .is_none_or(|allowed| allowed(target, weapon))
+                },
+                |index| get_weapon(index),
+            );
+        }
+    }
     // G @ 0x006F33D9: open-topped passengers fire their OpenTransportWeapon.
     if let Some(slot) = attacker.open_transport_weapon {
         return slot;
     }
+    // Phobos hook 0x6F3415 replaces the Ares no-ammo hook for Phobos games
+    // (`Ext/Techno/Hooks.Firing.cpp:91..126`): try `NoAmmoWeapons` through
+    // `MultiWeaponCanFire`, then fall back to `NoAmmoWeapon`.
+    if rules.phobos() {
+        if let Some(slot) =
+            select_phobos_no_ammo_weapon(rules, obj, attacker, target, extra_check, get_weapon)
+        {
+            return slot;
+        }
+    }
     // Ares TechnoClass_SelectWeapon_NoAmmoWeapon (Ares.dll 10047AE0, hook
     // 0x6F3410, before H): a type with `Ammo= >= 0` fires `NoAmmoWeapon`
-    // once its count is at or below `NoAmmoAmount`.
-    if rules.ares()
+    // once its count is at or below `NoAmmoAmount`. Phobos replaces it.
+    else if rules.ares()
         && obj.ammo >= 0
         && let Some(slot) = obj.techno_combat().ammo().no_ammo_weapon(attacker.ammo)
     {
@@ -2253,6 +2425,43 @@ fn techno_what_weapon_should_i_use<'r>(
         return 1;
     }
     0
+}
+
+/// Phobos `TechnoExt::SelectNoAmmoWeapon` hook `0x6F3415`
+/// (`Ext/Techno/Hooks.Firing.cpp:91..126`): when `Ammo >= 0` and the count is
+/// at or below `NoAmmoAmount`, try each `NoAmmoWeapons` index in order with
+/// `MultiWeaponCanFire`, then `NoAmmoWeapon`. The upstream line 112 passes
+/// `ignoreNeverUse` as a discarded comma operand; this reader follows the
+/// declared fourth parameter and the documented `IgnoreNeverUse` meaning.
+fn select_phobos_no_ammo_weapon<'r>(
+    rules: &'r RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: &TargetFacts<'_>,
+    extra_check: Option<&MultiWeaponExtraCheck<'_>>,
+    get_weapon: &mut dyn FnMut(i32) -> Option<&'r WeaponType>,
+) -> Option<i32> {
+    let selection = &obj.phobos_weapon_selection;
+    if obj.ammo < 0 || attacker.ammo > selection.no_ammo_amount {
+        return None;
+    }
+    for &index in &selection.no_ammo_weapons {
+        let Some(weapon) = get_weapon(index) else {
+            continue;
+        };
+        if multi_weapon_can_fire(
+            rules,
+            attacker,
+            target,
+            extra_check,
+            weapon,
+            selection.no_ammo_weapons_ignore_never_use,
+        ) {
+            return Some(index);
+        }
+    }
+    let fallback = selection.no_ammo_weapon;
+    (fallback >= 0).then_some(fallback)
 }
 
 /// Native SelectWeapon (vt+0x2E4) and GetWeapon (vt+0x3F8, [`get_weapon`])
@@ -2545,6 +2754,7 @@ pub fn cell_target_facts(
     ry: u16,
     terrain: Option<&ResolvedTerrainGrid>,
     overlay: Option<crate::rules::overlay_types::OverlayId>,
+    overlay_data: Option<u8>,
     rules: Option<&RuleSet>,
 ) -> TargetFacts<'static> {
     // `0x0062A0C5..0x0062A0D0`: a standing low bridge (overlay 74..=99).
@@ -2554,11 +2764,13 @@ pub fn cell_target_facts(
             crate::sim::bridge_state::ramp_repair::Family::Low,
         )
     });
-    let (overlay_wall, overlay_wall_wood) = overlay
-        .and_then(|overlay| rules.and_then(|rules| rules.overlay_registry().flags(overlay)))
-        .map_or((false, false), |flags| {
-            (flags.wall, flags.wall && flags.armor_is_wood)
-        });
+    let overlay_flags =
+        overlay.and_then(|overlay| rules.and_then(|rules| rules.overlay_registry().flags(overlay)));
+    let overlay_wall = overlay_flags.is_some_and(|flags| flags.wall);
+    let overlay_wall_wood = overlay_flags.is_some_and(|flags| flags.wall && flags.armor_is_wood);
+    let overlay_wall_intact = overlay_flags
+        .zip(overlay_data)
+        .is_some_and(|(flags, data)| flags.wall && i32::from(data >> 4) != flags.damage_levels);
     match terrain.and_then(|grid| grid.cell(rx, ry).map(|cell| (grid, cell))) {
         Some((grid, cell)) => {
             let bridge_flag = cell.bridge_facts.has_structural_bridge();
@@ -2575,6 +2787,7 @@ pub fn cell_target_facts(
                 webbable: !bridge_tile && !bridge_flag && !low_bridge,
                 overlay_wall,
                 overlay_wall_wood,
+                overlay_wall_intact,
                 techno_content: None,
             }
         }
@@ -2586,6 +2799,7 @@ pub fn cell_target_facts(
             webbable: !low_bridge,
             overlay_wall,
             overlay_wall_wood,
+            overlay_wall_intact,
             techno_content: None,
         },
     }
@@ -2599,7 +2813,7 @@ pub fn cell_eligibility_facts(
     overlay: Option<crate::rules::overlay_types::OverlayId>,
     rules: Option<&RuleSet>,
 ) -> CellEligibilityFacts {
-    match cell_target_facts(rx, ry, terrain, overlay, rules) {
+    match cell_target_facts(rx, ry, terrain, overlay, None, rules) {
         TargetFacts::Cell {
             cell,
             land_type,
@@ -3040,6 +3254,7 @@ fn select_weapon_index_against_in_query_resolved(
             ry,
             terrain,
             overlays.and_then(|grid| grid.cell(rx, ry).overlay_id),
+            overlays.map(|grid| grid.cell(rx, ry).overlay_data),
             Some(rules),
         )),
         None => None,
@@ -3756,6 +3971,7 @@ mod tests {
                     webbable: true,
                     overlay_wall: false,
                     overlay_wall_wood: false,
+                    overlay_wall_intact: false,
                     techno_content: None,
                 }),
                 "terrain" => Some(TargetFacts::Terrain { cell: None }),
@@ -3812,6 +4028,101 @@ mod tests {
             })
         };
         assert_eq!((select(2), select(1), select(0)), (0, 1, 1));
+    }
+
+    /// Phobos `GetWeaponIndexAgainstWall` (`WeaponHelpers.cpp:169..230`,
+    /// `Hooks.Firing.cpp:54..89`): an intact wall cell picks the secondary
+    /// when the primary cannot damage it; a primary that fails cell
+    /// eligibility also picks the secondary before the wall branch.
+    #[test]
+    fn phobos_wall_and_cell_hooks_pick_secondary() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[CombatDamage]\nAllowWeaponSelectAgainstWalls=yes\n\
+             [VehicleTypes]\n0=TNK\n1=TNKNO\n2=CELL\n3=TGT\n\
+             [TNK]\nStrength=100\nPrimary=W0\nSecondary=W1\n\
+             [TNKNO]\nStrength=100\nAllowWeaponSelectAgainstWalls=no\nPrimary=W0\nSecondary=W1\n\
+             [CELL]\nStrength=100\nPrimary=C0\nSecondary=C1\n\
+             [TGT]\nStrength=100\nArmor=none\n\
+             [WeaponTypes]\n0=W0\n1=W1\n2=C0\n3=C1\n\
+             [W0]\nDamage=10\nCanTarget=all\nWarhead=WH0\nProjectile=P\n\
+             [W1]\nDamage=10\nCanTarget=all\nWarhead=WH1\nProjectile=P\n\
+             [C0]\nDamage=10\nCanTarget=land\nWarhead=WH0\nProjectile=P\n\
+             [C1]\nDamage=10\nCanTarget=all\nWarhead=WH1\nProjectile=P\n\
+             [Warheads]\n0=WH0\n1=WH1\n\
+             [WH0]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nWall=no\nWood=no\n\
+             [WH1]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nWall=yes\nWood=yes\n\
+             [Projectiles]\n0=P\n[P]\nAG=yes\nAA=no\n",
+        ))
+        .unwrap();
+        let cell = |wall: bool, intact: bool, content: Option<bool>| TargetFacts::Cell {
+            cell: (5, 5),
+            land_type: LandType::Clear.as_index(),
+            tile_in_water_set: false,
+            bridge_flag: false,
+            webbable: false,
+            overlay_wall: wall,
+            overlay_wall_wood: false,
+            overlay_wall_intact: intact,
+            techno_content: content,
+        };
+        let select = |name: &str, target: &TargetFacts<'_>| {
+            let obj = rules.object(name).unwrap();
+            let attacker = facts(TechnoKind::Unit);
+            what_weapon_should_i_use(&rules, obj, &attacker, Some(target), |index| {
+                rules.weapon(weapon_for_index(obj, 0, index)?.weapon_id?)
+            })
+        };
+        assert_eq!(select("TNK", &cell(true, true, None)), 1);
+        assert_eq!(select("TNK", &cell(true, false, None)), 0);
+        assert_eq!(select("TNKNO", &cell(true, true, None)), 0);
+        assert_eq!(select("CELL", &cell(false, false, Some(false))), 1);
+        assert_eq!(select("CELL", &cell(false, false, Some(true))), 0);
+    }
+
+    /// Phobos `NoAmmoWeapons` hook `0x6F3415`
+    /// (`Ext/Techno/Hooks.Firing.cpp:95..126`): at or below `NoAmmoAmount`
+    /// the first fireable `NoAmmoWeapons` index wins, then the
+    /// `NoAmmoWeapon` fallback; above it the stock ladder still decides.
+    #[test]
+    fn phobos_no_ammo_weapons_selects_and_falls_back() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [VehicleTypes]\n0=NA\n1=NB\n2=NC\n3=NC2\n4=TGT\n\
+             [NA]\nStrength=100\nAmmo=4\nNoAmmoAmount=1\nNoAmmoWeapons=1\nPrimary=W0\nSecondary=W1\n\
+             [NB]\nStrength=100\nAmmo=4\nNoAmmoAmount=1\nNoAmmoWeapons=1\nNoAmmoWeapon=1\nPrimary=W0\nSecondary=WZ\n\
+             [NC]\nStrength=100\nAmmo=4\nMultiWeapon=yes\nWeaponCount=3\nMultiWeapon.SelectCount=1\n\
+             NoAmmoAmount=1\nNoAmmoWeapons=2\nNoAmmoWeapons.IgnoreNeverUse=yes\n\
+             Weapon1=W0\nWeapon2=W1\nWeapon3=WN\n\
+             [NC2]\nStrength=100\nAmmo=4\nMultiWeapon=yes\nWeaponCount=3\nMultiWeapon.SelectCount=1\n\
+             NoAmmoAmount=1\nNoAmmoWeapons=2\nNoAmmoWeapons.IgnoreNeverUse=no\n\
+             Weapon1=W0\nWeapon2=W1\nWeapon3=WN\n\
+             [TGT]\nStrength=100\nArmor=none\n\
+             [WeaponTypes]\n0=W0\n1=W1\n2=WZ\n3=WN\n\
+             [W0]\nDamage=10\nWarhead=WH0\nProjectile=P\n\
+             [W1]\nDamage=10\nWarhead=WH1\nProjectile=P\n\
+             [WZ]\nDamage=10\nWarhead=WHZ\nProjectile=P\n\
+             [WN]\nDamage=10\nNeverUse=yes\nWarhead=WH1\nProjectile=P\n\
+             [Warheads]\n0=WH0\n1=WH1\n2=WHZ\n\
+             [WH0]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [WH1]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [WHZ]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n\
+             [Projectiles]\n0=P\n[P]\nAG=yes\nAA=no\n",
+        ))
+        .unwrap();
+        let target_obj = rules.object("TGT").unwrap();
+        let select = |name: &str, ammo: i32| {
+            let obj = rules.object(name).unwrap();
+            let target = techno(target_obj, TechnoKind::Unit);
+            let mut attacker = facts(TechnoKind::Unit);
+            attacker.ammo = ammo;
+            what_weapon_should_i_use(&rules, obj, &attacker, Some(&target), |index| {
+                rules.weapon(weapon_for_index(obj, 0, index)?.weapon_id?)
+            })
+        };
+        assert_eq!((select("NA", 2), select("NA", 1)), (0, 1));
+        assert_eq!((select("NB", 2), select("NB", 1)), (0, 1));
+        assert_eq!((select("NC", 2), select("NC", 1)), (0, 2));
+        assert_eq!((select("NC2", 2), select("NC2", 1)), (0, 0));
     }
 
     /// Phobos `MultiWeapon=yes` with `WeaponCount=3` reads `Weapon3` and its
@@ -4154,6 +4465,7 @@ mod tests {
             webbable: true,
             overlay_wall: false,
             overlay_wall_wood: false,
+            overlay_wall_intact: false,
             techno_content: None,
         };
         assert_eq!(select(cell), 0, "target-kind keys skip non-Techno targets");
@@ -4197,6 +4509,7 @@ mod tests {
                     webbable: true,
                     overlay_wall: false,
                     overlay_wall_wood: false,
+                    overlay_wall_intact: false,
                     techno_content: None,
                 },
             };

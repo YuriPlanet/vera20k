@@ -9,7 +9,7 @@ use crate::sim::world::Simulation;
 use super::{
     AttachAnimState, AttachEffectInstance, AttachEffectWeaponShot, affects_house,
     attach_country_effects, attach_effect_duration_factors, attach_initial_effects,
-    effect_admits_type, range_modifier_source, range_with_attach_effects, scale_i32,
+    effect_admits_type, range_with_modifiers, scale_i32,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -222,12 +222,13 @@ fn phobos_discard_facts(
                 Some(&world),
             )?;
             let range = selected.map_or(-1, |selected| {
-                let source = range_modifier_source(entity, Some(entities), rules, interner);
-                range_with_attach_effects(
-                    source,
+                range_with_modifiers(
+                    entity,
                     &selected.weapon.id,
                     selected.weapon.range_leptons,
                     rules,
+                    Some(entities),
+                    interner,
                 )
             });
             Some((distance, range))
