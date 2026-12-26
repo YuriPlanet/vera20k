@@ -522,7 +522,14 @@ impl GlobalChannel {
     }
 
     pub fn discard_failed_sends(&mut self) -> usize {
-        self.send.discard_failed()
+        self.discard_failed_with(|_, _| {})
+    }
+
+    pub(super) fn discard_failed_with(
+        &mut self,
+        dropped: impl FnMut(GlobalDestination, u32),
+    ) -> usize {
+        self.send.discard_failed(dropped)
     }
 
     /// Global53FF10 only visits logical index0. A consumed first entry blocks

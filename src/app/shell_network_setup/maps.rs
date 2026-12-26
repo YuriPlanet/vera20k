@@ -6,6 +6,7 @@ use crate::app::PlatformState;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
+use crate::app::lan_service::maps::{MapPumpAction, Transfers};
 use crate::app::maps::Maps;
 pub use crate::app::match_protocol::maps::{
     GeneratedMapManifest, checked_staging, generated_selection, host_generated_manifest,
@@ -18,6 +19,7 @@ use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::map::source::{
     LoadedMapIni, LoadedMapSource, LoadedTransferAsset, TransferContent, TransferResource,
 };
+use crate::net::lan_messages::SessionScope;
 use crate::ui::coop_score_shell::CoopScorePage;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
@@ -314,6 +316,130 @@ pub fn republish_changed_map(
         .requests
         .push(super::NetworkSetupRequest::PublishOptions);
     Ok(true)
+}
+
+/// What a LAN map transfer asks of the client once its own actions have run.
+pub enum TransferEffect {
+    /// The room shows the notice labelled `key`.
+    RoomNotice(&'static str),
+    /// A transferred asset is accepted into the room; the transfer then moves
+    /// on to its next resource.
+    AcceptAsset {
+        loaded: LoadedTransferAsset,
+        resource: TransferResource,
+        generated: Option<GeneratedMapManifest>,
+    },
+    /// The map is complete: the agreement is rechecked and the room takes
+    /// the map as `effective`.
+    Finalize { effective: String },
+}
+
+/// Run a LAN map transfer's actions from `action` on as far as they need only
+/// the transfer, the setup owner and the session (its progress, and the
+/// local and host-preview sources it asks for). Returns the first action the
+/// client applies.
+pub fn transfer_actions(
+    transfers: &mut Transfers,
+    game_config: Option<&GameConfig>,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    maps: &Maps,
+    session: &mut MatchSession,
+    process_assets: &ProcessAssets,
+    action: Option<MapPumpAction>,
+) -> Result<Option<TransferEffect>> {
+    let mut pending = action;
+    while let Some(current) = pending.take() {
+        match current {
+            MapPumpAction::RoomNotice(key) => return Ok(Some(TransferEffect::RoomNotice(key))),
+            MapPumpAction::Progress(progress) => {
+                super::set_network_map_progress(protocol, session, progress);
+            }
+            MapPumpAction::NeedLocalSource { resource } => {
+                let local = local_transfer_source(
+                    game_config,
+                    protocol,
+                    maps,
+                    session,
+                    process_assets,
+                    resource,
+                )?;
+                let settings_dir = game_config.map(|config| config.paths.settings_dir());
+                pending =
+                    transfers.provide_local_source(settings_dir, session, process_assets, local)?;
+            }
+            MapPumpAction::NeedHostPreview { bytes } => {
+                let source = local_transfer_source(
+                    game_config,
+                    protocol,
+                    maps,
+                    session,
+                    process_assets,
+                    TransferResource::Preview,
+                )?;
+                pending = transfers.provide_host_preview(session, source, bytes)?;
+            }
+            MapPumpAction::AcceptTransferAsset {
+                loaded,
+                resource,
+                generated,
+            } => {
+                return Ok(Some(TransferEffect::AcceptAsset {
+                    loaded,
+                    resource,
+                    generated,
+                }));
+            }
+            MapPumpAction::Finalize { effective } => {
+                return Ok(Some(TransferEffect::Finalize { effective }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Bring the room's LAN map transfers in line with the setup scope before
+/// they step. With no published scope or no room they stop; the host selects
+/// the room's map for a new scope; a transfer for another scope stops.
+/// Returns whether the transfers step on.
+pub fn align_transfers(
+    transfers: &mut Transfers,
+    scope: Option<SessionScope>,
+    game_config: Option<&GameConfig>,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    runtime: &mut MultiplayerShellRuntime,
+    session: &mut MatchSession,
+) -> Result<bool> {
+    let scope = scope
+        .filter(|scope| scope.revision > 0)
+        .filter(|_| protocol.is_some() && session.network_setup().is_some());
+    let Some(scope) = scope else {
+        if transfers.has_active_work() {
+            transfers.cancel();
+            super::set_network_map_progress(protocol, session, None);
+        }
+        return Ok(false);
+    };
+    if session.host() && transfers.scope() != Some(scope) {
+        let generated = host_generated_manifest(game_config, runtime, session)?;
+        if let Some(total) = transfers.select(runtime, session, scope, generated)? {
+            super::set_network_map_progress(protocol, session, Some((0, total)));
+        }
+    }
+    if transfers.scope().is_some_and(|current| current != scope) {
+        transfers.cancel();
+        super::set_network_map_progress(protocol, session, None);
+    }
+    Ok(true)
+}
+
+/// A failed LAN map transfer stops, and the room's progress clears.
+pub fn fail_transfer(
+    transfers: &mut Transfers,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    session: &MatchSession,
+) {
+    transfers.fail();
+    super::set_network_map_progress(protocol, session, None);
 }
 
 #[cfg(all(test, tests_app_online))]

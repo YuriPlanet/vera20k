@@ -30,17 +30,28 @@ pub const STARTING_MCV_FACING: u8 = 0;
 pub const STARTING_MCV_FALLBACK_MAX_RADIUS: i32 = 31;
 pub const STARTING_EXTRA_UNIT_FALLBACK_START_RADIUS: i32 = 4;
 
+/// A base vehicle can try an allocated cell outside the playable area.
+/// Every candidate of the nearby search must also pass the search filters.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartCellCheck {
+    Vehicle,
+    Search,
+}
+
 pub(super) fn place_starting_mcv(
     sim: &mut Simulation,
     mcv_type: &str,
     owner: &str,
     base_rx: u16,
     base_ry: u16,
+    check: StartCellCheck,
     bounds: NativeStartBounds,
     rules: &RuleSet,
     resolved_terrain: &ResolvedTerrainGrid,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Option<u64> {
+    let first = (check == StartCellCheck::Vehicle && (base_rx, base_ry) != (0, 0))
+        .then_some((base_rx, base_ry, check));
     place_starting_object_near_base(
         sim,
         mcv_type,
@@ -48,6 +59,7 @@ pub(super) fn place_starting_mcv(
         base_rx,
         base_ry,
         STARTING_MCV_FACING,
+        first,
         1,
         bounds,
         rules,
@@ -80,18 +92,12 @@ const UNHOLY_BASE_UNIT_FALLBACK_START_RADIUS: i32 = 3;
 /// lookup skips it: gamemd's list holds UnitTypes only
 /// (`UnitTypeClass::FindOrAllocate @ 0x007480D0` allocates an empty one for
 /// such a name), and VERA has no such type to build.
-///
-/// RESIDUAL: gamemd calls entry 0's Unlimbo directly, without the fallback's
-/// playfield test (`0x00578460`); this admits that cell as the fallback
-/// admits its seed cell. Trigger: an Unholy Alliance start whose base cell
-/// plus (3, 3) is off the playfield. Effect: the first base unit takes a ring
-/// cell where gamemd may put it on that cell. Frequency: rare; LAN and
-/// online only.
 pub(super) fn place_unholy_base_units(
     sim: &mut Simulation,
     owner: &str,
     base_rx: u16,
     base_ry: u16,
+    check: StartCellCheck,
     bounds: NativeStartBounds,
     rules: &RuleSet,
     resolved_terrain: &ResolvedTerrainGrid,
@@ -106,33 +112,28 @@ pub(super) fn place_unholy_base_units(
         {
             continue;
         }
-        let stable_id = if index == 0 {
-            place_unholy_first_base_unit(
-                sim,
-                type_id,
-                owner,
-                base_rx,
-                base_ry,
-                bounds,
-                rules,
-                resolved_terrain,
-                overlay_registry,
-            )
+        let first = if index == 0 {
+            base_rx
+                .checked_add(3)
+                .zip(base_ry.checked_add(3))
+                .map(|(x, y)| (x, y, check))
         } else {
-            place_starting_object_near_base(
-                sim,
-                type_id,
-                owner,
-                base_rx,
-                base_ry,
-                STARTING_MCV_FACING,
-                UNHOLY_BASE_UNIT_FALLBACK_START_RADIUS,
-                bounds,
-                rules,
-                resolved_terrain,
-                overlay_registry,
-            )
+            None
         };
+        let stable_id = place_starting_object_near_base(
+            sim,
+            type_id,
+            owner,
+            base_rx,
+            base_ry,
+            STARTING_MCV_FACING,
+            first,
+            UNHOLY_BASE_UNIT_FALLBACK_START_RADIUS,
+            bounds,
+            rules,
+            resolved_terrain,
+            overlay_registry,
+        );
         if stable_id.is_some() {
             placed += 1;
         } else {
@@ -140,59 +141,6 @@ pub(super) fn place_unholy_base_units(
         }
     }
     (placed, complete)
-}
-
-/// Entry 0 of [`place_unholy_base_units`]: the base cell plus (3, 3), then
-/// the shared fallback at the base cell.
-fn place_unholy_first_base_unit(
-    sim: &mut Simulation,
-    type_id: &str,
-    owner: &str,
-    base_rx: u16,
-    base_ry: u16,
-    bounds: NativeStartBounds,
-    rules: &RuleSet,
-    resolved_terrain: &ResolvedTerrainGrid,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-) -> Option<u64> {
-    let (stable_id, category) = construct_starting_object(
-        sim,
-        type_id,
-        owner,
-        base_rx,
-        base_ry,
-        STARTING_MCV_FACING,
-        rules,
-        resolved_terrain,
-    )?;
-    // `ADD CX,3` / `ADD AX,3` at `0x005CB4B0..0x005CB4B4`, 16-bit.
-    let (rx, ry) = (base_rx.wrapping_add(3), base_ry.wrapping_add(3));
-    if unlimbo_starting_object_at(
-        sim,
-        stable_id,
-        category,
-        rx,
-        ry,
-        STARTING_MCV_FACING,
-        rules,
-        resolved_terrain,
-        overlay_registry,
-    ) {
-        return Some(stable_id);
-    }
-    unlimbo_starting_object_near_base(
-        sim,
-        stable_id,
-        category,
-        base_rx,
-        base_ry,
-        STARTING_MCV_FACING,
-        UNHOLY_BASE_UNIT_FALLBACK_START_RADIUS,
-        bounds,
-        rules,
-        resolved_terrain,
-        overlay_registry,
-    )
 }
 
 /// Ares 3.0 MPGameMode_SpawnBaseUnit_BuildConst (1001F0B0, hook 0x5D7048,
@@ -376,13 +324,14 @@ pub(super) fn ares_settle_starting_construction_yards(
     }
 }
 
-pub(super) fn place_starting_object_near_base(
+fn place_starting_object_near_base(
     sim: &mut Simulation,
     type_id: &str,
     owner: &str,
     base_rx: u16,
     base_ry: u16,
     facing: u8,
+    first: Option<(u16, u16, StartCellCheck)>,
     start_radius: i32,
     bounds: NativeStartBounds,
     rules: &RuleSet,
@@ -399,6 +348,22 @@ pub(super) fn place_starting_object_near_base(
         rules,
         resolved_terrain,
     )?;
+    if let Some((rx, ry, check)) = first
+        && unlimbo_starting_object_at(
+            sim,
+            stable_id,
+            category,
+            rx,
+            ry,
+            facing,
+            check,
+            rules,
+            resolved_terrain,
+            overlay_registry,
+        )
+    {
+        return Some(stable_id);
+    }
     unlimbo_starting_object_near_base(
         sim,
         stable_id,
@@ -468,6 +433,7 @@ fn unlimbo_starting_object_near_base(
         base_rx,
         base_ry,
         facing,
+        StartCellCheck::Search,
         rules,
         resolved_terrain,
         overlay_registry,
@@ -507,6 +473,7 @@ fn unlimbo_starting_object_near_base(
                         rx,
                         ry,
                         facing,
+                        StartCellCheck::Search,
                         rules,
                         resolved_terrain,
                         overlay_registry,
@@ -535,28 +502,33 @@ fn unlimbo_starting_object_at(
     rx: u16,
     ry: u16,
     facing: u8,
+    check: StartCellCheck,
     rules: &RuleSet,
     resolved_terrain: &ResolvedTerrainGrid,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
-    if !starting_object_cell_placeable(
-        sim.playfield_bounds(),
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        resolved_terrain,
-        rx,
-        ry,
-        category,
-    ) {
+    if check == StartCellCheck::Search
+        && !starting_object_cell_placeable(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            resolved_terrain,
+            rx,
+            ry,
+            category,
+        )
+    {
         return false;
     }
-    let z = resolved_terrain.cell(rx, ry).map_or(0, |cell| cell.level);
+    let Some(cell) = resolved_terrain.cell(rx, ry) else {
+        return false;
+    };
     sim.reveal_constructed_object_at_height_with_overlay_context(
         stable_id,
         rx,
         ry,
         facing,
-        z,
+        cell.level,
         PlacementEvidence::EvaluateMark,
         rules,
         overlay_registry,
@@ -590,33 +562,21 @@ pub fn seed_starting_extra_units(
     unit_count: i32,
     initial_veteran: bool,
 ) -> u32 {
-    seed_starting_extra_units_with_overlay_registry(
+    let budget = launch_unit_budget(sim, rules, unit_count);
+    seed_starting_extra_units_from_budget(
         sim,
         slots,
         rules,
         resolved_terrain,
         bounds,
-        unit_count,
+        budget,
         initial_veteran,
         None,
     )
 }
 
-pub(super) fn seed_starting_extra_units_with_overlay_registry(
-    sim: &mut Simulation,
-    slots: &[NormalizedSkirmishSlot],
-    rules: &RuleSet,
-    resolved_terrain: &ResolvedTerrainGrid,
-    bounds: NativeStartBounds,
-    unit_count: i32,
-    initial_veteran: bool,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-) -> u32 {
-    if unit_count <= 0 {
-        return 0;
-    }
-    let ares = rules.ares_form();
-    let budget = starting_unit_budget(
+pub(super) fn launch_unit_budget(sim: &Simulation, rules: &RuleSet, unit_count: i32) -> i32 {
+    starting_unit_budget(
         rules,
         sim.houses.values().filter_map(|house| {
             house
@@ -625,10 +585,23 @@ pub(super) fn seed_starting_extra_units_with_overlay_registry(
         }),
         sim.session.game_options().tech_level,
         unit_count,
-    );
+    )
+}
+
+pub(super) fn seed_starting_extra_units_from_budget(
+    sim: &mut Simulation,
+    slots: &[NormalizedSkirmishSlot],
+    rules: &RuleSet,
+    resolved_terrain: &ResolvedTerrainGrid,
+    bounds: NativeStartBounds,
+    budget: i32,
+    initial_veteran: bool,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+) -> u32 {
     if budget <= 0 {
         return 0;
     }
+    let ares = rules.ares_form();
     let mut spawned = 0;
 
     for slot in slots {
@@ -709,6 +682,7 @@ pub(super) fn seed_starting_extra_units_with_overlay_registry(
                 base_center.0,
                 base_center.1,
                 STARTING_MCV_FACING,
+                None,
                 STARTING_EXTRA_UNIT_FALLBACK_START_RADIUS,
                 bounds,
                 rules,

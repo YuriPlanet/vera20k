@@ -105,13 +105,54 @@ fn start_waiting_until(deadline: Instant, relay_acknowledged: bool) -> PendingSt
     }
 }
 
+#[test]
+fn relay_connection_and_peer_timing_have_separate_deadlines() {
+    use crate::net::reliable::{LanConnections, RetryTiming};
+    use crate::net::udp::UdpBindConfig;
+
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    for spawned in [false, true] {
+        let (mut service, _input, _output) = control_service(None);
+        if spawned {
+            service.configure_spawned(false, Duration::from_secs(60), "Player".into(), false, "m");
+        }
+        let local = SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0);
+        let transport = LanUdpTransport::bind(
+            UdpBindConfig {
+                primary: local,
+                alternate: local,
+            },
+            LanConnections::new(Default::default(), RetryTiming::LAN_GUEST_COMPLETED_GLOBAL),
+        )
+        .unwrap();
+        service.begin_pending_start("m".into(), "Host".into(), transport, None, start);
+        assert_eq!(service.expired_admission(at(30)), None);
+        assert_eq!(service.expired_admission(at(59)), None);
+        assert_eq!(
+            service.expired_admission(at(60)),
+            Some("VERA:StartRelayNotReached")
+        );
+
+        service.acknowledge_pending_relay();
+        assert!(service.start_confirmed_needs_probes("m").unwrap());
+        service.mark_pending_probes_started(at(59));
+        assert!(!service.start_confirmed_needs_probes("m").unwrap());
+        assert_eq!(service.expired_admission(at(88)), None);
+        assert_eq!(
+            service.expired_admission(at(89)),
+            Some("VERA:StartLatencyCheckFailed")
+        );
+    }
+}
+
 /// A start that runs out says whose game it waited on: one whose own
 /// relay answered used to read that it could not connect.
 #[test]
 fn an_expired_start_says_whose_game_could_not_reach_the_relay() {
     let (mut service, input, _output) = control_service(None);
     let now = Instant::now();
-    let expired = now + RELAY_TIMEOUT;
+    let expired = now + service.relay_timeout();
     service.pending = Some(start_waiting_until(expired, false));
     assert_eq!(service.expired_admission(now), None);
     assert_eq!(
@@ -507,7 +548,43 @@ fn spawned_exit_cleanup_handles_rematch_pending_abort_resume_and_quick_match() {
     let (mut service, _in, _out) = control_service(Some("m-watch"));
     service.spawned = true;
     service.spawned_watch = Some("m-watch".into());
+    service.was_spawned_watch = true;
     begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Quit, false, now);
     assert!(service.finishing.is_none());
     assert!(service.leaving.is_none());
+}
+
+#[test]
+fn kicked_spawned_watcher_stops_polling_and_retires_cleanly() {
+    let (mut service, input, _output) = control_service(None);
+    service.configure_spawned(
+        false,
+        RELAY_TIMEOUT,
+        "11111111-1111-1111-1111-111111111111".into(),
+        true,
+        "m-watch",
+    );
+    assert_eq!(service.relay_timeout(), Duration::from_secs(240));
+    assert_eq!(service.spawned_watch(), Some("m-watch"));
+    assert!(service.was_spawned_watch());
+
+    // Receiving `watch_kicked` clears `spawned_watch` while retaining `was_spawned_watch`
+    // and instructing the worker to stop polling `/v1/events`.
+    service.clear_watching();
+    assert_eq!(service.spawned_watch(), None);
+    assert!(service.was_spawned_watch());
+    assert!(matches!(input.try_recv(), Ok(http::Request::StopWatch)));
+
+    // Even after `clear_watching()`, a kicked spawned watcher must never send
+    // player commands (e.g., `leave` or `finish`).
+    service.command("leave", json!({}));
+    assert!(input.try_recv().is_err());
+
+    // Retiring the kicked spawned watcher stops the worker immediately without
+    // sending `finish`, `leave`, or `logout`.
+    let stopping = Arc::clone(&service.stopping);
+    let mut cleanup = OnlineCleanup::default();
+    cleanup.retire(service, Instant::now());
+    assert!(stopping.load(Ordering::Acquire));
+    assert!(input.try_recv().is_err());
 }

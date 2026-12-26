@@ -4,16 +4,14 @@
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
-use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::destroy_anim_with_context;
 use crate::sim::anim_class::set_anim_owner_object;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
-use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
-use crate::sim::light_sources::retain_anim_cell_light;
+use crate::sim::light_sources::{LightingSources, retain_anim_cell_light};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -29,16 +27,15 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
-use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cost_of;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Value};
 use crate::util::retail_trig::TrigTable;
 
-/// Shared AttachTo/ExitUnit/grapple cleanup. Delete broadcasts expiry before
+/// Shared AttachTo/ExitUnit/grapple cleanup, for a caller without the world.
+/// Delete broadcasts expiry before
 /// the held pointer and invalidation latch clear (62A7E0..62A84B).
 pub(crate) fn reset_parasite_grapple(
     object_placement_scope_depth: u32,
@@ -67,12 +64,7 @@ pub(crate) fn reset_parasite_grapple(
     owner: u64,
     rules: &RuleSet,
 ) {
-    let anim = substrate
-        .entities
-        .get_mut(owner)
-        .and_then(|entity| entity.parasite_class_mut())
-        .and_then(|state| state.grapple_mut().reset_progress());
-    if let Some(anim) = anim {
+    if let Some(anim) = reset_grapple_progress(&mut substrate.entities, owner) {
         destroy_anim_with_context(
             object_placement_scope_depth,
             substrate,
@@ -101,8 +93,19 @@ pub(crate) fn reset_parasite_grapple(
             rules,
         );
     }
-    if let Some(state) = substrate
-        .entities
+    clear_grapple(&mut substrate.entities, owner);
+}
+
+/// Put the grapple's phase, stage and delay back. Answers the held animation,
+/// which the caller destroys before [`clear_grapple`].
+pub(super) fn reset_grapple_progress(entities: &mut EntityStore, owner: u64) -> Option<u64> {
+    let state = entities.get_mut(owner)?.parasite_class_mut()?;
+    state.grapple_mut().reset_progress()
+}
+
+/// Clear the held pointer and the invalidation latch with the rest.
+pub(super) fn clear_grapple(entities: &mut EntityStore, owner: u64) {
+    if let Some(state) = entities
         .get_mut(owner)
         .and_then(|entity| entity.parasite_class_mut())
     {
@@ -110,47 +113,45 @@ pub(crate) fn reset_parasite_grapple(
     }
 }
 
-impl Simulation {
-    /// Helper629720: only a stage advance writes the Anim frame/timer.
-    /// Reaching stage10 returns before writing; the new phase gets its own
-    /// immediate helper visit in the caller.
-    fn advance_grapple_stage(
-        session: &ScenarioSession,
-        substrate: &mut ObjectSubstrate,
-        owner: u64,
-        victim: u64,
-    ) -> bool {
-        let facing = substrate
-            .entities
-            .body_facing_current(victim, session.binary_frame())
-            .unwrap_or(0);
-        let Some(state) = substrate
-            .entities
-            .get_mut(owner)
-            .and_then(|entity| entity.parasite_class_mut())
-        else {
-            return false;
-        };
-        let (base, cadence) = match state.grapple().phase() {
-            0 | 1 => (0, 3),
-            2 => (80, 4),
-            _ => (160, 4),
-        };
-        let Some((stage, anim)) = state.grapple_mut().step_cadence(cadence) else {
-            return false;
-        };
-        if stage >= 10 {
-            return true;
-        }
-        let frame = base + i32::from(dir_from_facing16(facing)) * 10 + stage;
-        if let Some(anim) = anim {
-            Self::set_anim_manual_frame(session, substrate, anim, frame, 128);
-        }
-        false
+/// Helper629720: only a stage advance writes the Anim frame/timer.
+/// Reaching stage10 returns before writing; the new phase gets its own
+/// immediate helper visit in the caller.
+fn advance_grapple_stage(
+    session: &ScenarioSession,
+    substrate: &mut ObjectSubstrate,
+    owner: u64,
+    victim: u64,
+) -> bool {
+    let facing = substrate
+        .entities
+        .body_facing_current(victim, session.binary_frame())
+        .unwrap_or(0);
+    let Some(state) = substrate
+        .entities
+        .get_mut(owner)
+        .and_then(|entity| entity.parasite_class_mut())
+    else {
+        return false;
+    };
+    let (base, cadence) = match state.grapple().phase() {
+        0 | 1 => (0, 3),
+        2 => (80, 4),
+        _ => (160, 4),
+    };
+    let Some((stage, anim)) = state.grapple_mut().step_cadence(cadence) else {
+        return false;
+    };
+    if stage >= 10 {
+        return true;
     }
+    let frame = base + i32::from(dir_from_facing16(facing)) * 10 + stage;
+    if let Some(anim) = anim {
+        Simulation::set_anim_manual_frame(session, substrate, anim, frame, 128);
+    }
+    false
 }
 
-fn start_grapple_roll(
+pub(super) fn start_grapple_roll(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -184,7 +185,7 @@ fn start_grapple_roll(
             .grapple_mut()
             .enter_phase(if choice == 0 { 3 } else { 2 });
     }
-    crate::sim::world::Simulation::advance_grapple_stage(session, &mut *substrate, owner, victim);
+    advance_grapple_stage(session, substrate, owner, victim);
     grapple_wakes(
         object_placement_scope_depth,
         substrate,
@@ -210,308 +211,175 @@ fn start_grapple_roll(
     );
 }
 
-impl Simulation {
-    pub(super) fn parasite_grapple(
-        &mut self,
-        owner: u64,
-        victim: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(source) = self.substrate.entities.get(owner) else {
-            return;
-        };
-        let Some(kind) = self.object_type(source.type_ref(), rules) else {
-            return;
-        };
-        let Some(weapon) = weapon_zero(rules, kind, source.veterancy.rank()) else {
-            return;
-        };
-        let Some(warhead_name) = weapon.warhead.as_deref() else {
-            return;
-        };
-        let Some(warhead) = rules.weapon_warhead(weapon) else {
-            return;
-        };
-        let Some(target) = self.substrate.entities.get(victim) else {
-            return;
-        };
-        let origin = ground_pose::position_world_coord(&target.position);
-        let origin = AnimWorldCoord {
-            x: origin.x,
-            y: origin.y,
-            z: origin.z,
-        };
-        //62983A: a present unsuitable Cell releases. MapClass's shared dummy
-        // is present too; only an absent map in a component fixture skips it.
-        if self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
-            !terrain.native_cell_is_water_set_tile(
-                terrain.native_cell_identity((
-                    target.position.rx() as i16,
-                    target.position.ry() as i16,
-                )),
-            )
-        }) {
-            self.parasite_exit_unit(owner, rules, effects);
-            if let Some(source) = self.substrate.entities.get_mut(owner) {
-                source
-                    .parasite_mut()
-                    .end_paralysis(self.session.binary_frame());
-            }
-            return;
+/// What a grapple visit's phase leaves for the class AI, which holds the
+/// world.
+pub(super) enum GrappleStep {
+    Hold,
+    /// Phase 0 makes the grapple's animation, if its warhead has one, then
+    /// opens the grapple with it ([`open_grapple`]).
+    Open(Option<AnimClassSpawnDescriptor>),
+    /// The victim starts to roll ([`start_grapple_roll`]).
+    Roll,
+    /// The roll is over: splashes, then the cull or the squeeze.
+    Squeeze,
+    /// No phase of the grapple: it lets go.
+    Release,
+}
+
+/// Where the grappled victim is, and whether that is ashore.
+pub(super) fn grapple_site(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    victim: u64,
+) -> Option<(AnimWorldCoord, bool)> {
+    let target = entities.get(victim)?;
+    let origin = ground_pose::position_world_coord(&target.position);
+    let origin = AnimWorldCoord {
+        x: origin.x,
+        y: origin.y,
+        z: origin.z,
+    };
+    //62983A: a present unsuitable Cell releases. MapClass's shared dummy
+    // is present too; only an absent map in a component fixture skips it.
+    let ashore = terrain.is_some_and(|terrain| {
+        !terrain.native_cell_is_water_set_tile(
+            terrain
+                .native_cell_identity((target.position.rx() as i16, target.position.ry() as i16)),
+        )
+    });
+    Some((origin, ashore))
+}
+
+/// Paralyze the victim and run the grapple's current phase, up to what the
+/// world must do for it.
+pub(super) fn grapple_step(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    visit: &ParasiteVisit<'_>,
+    origin: AnimWorldCoord,
+    rules: &RuleSet,
+) -> GrappleStep {
+    let ParasiteVisit { owner, victim, .. } = *visit;
+    substrate
+        .entities
+        .get_mut(victim)
+        .unwrap()
+        .parasite_mut()
+        .arm_paralysis(session.binary_frame(), visit.warhead.paralyzes);
+    let grapple = |substrate: &ObjectSubstrate| {
+        let state = substrate.entities.get(owner).unwrap().parasite().class();
+        let grapple = state.unwrap().grapple();
+        (grapple.phase(), grapple.stage())
+    };
+    let (phase, _) = grapple(substrate);
+    match phase {
+        0 => {
+            substrate.write_grapple_roll(victim, SimFixed::ZERO);
+            // Phobos `ParasiteClass_AI_GrippleAnim` hooks gamemd
+            // `ParasiteClass::UpdateSquidGrapple` (0x6297F0; hook at
+            // 0x6298CC): the warhead's nullable animation, then
+            // `[AudioVisual] Parasite.GrappleAnim`, then the stock SQDG.
+            // Lookup-only 427CB0 (`findIndex`), not a factory creating an
+            // unknown type.
+            let name = rules.parasite_grapple_anim_for(visit.warhead);
+            GrappleStep::Open(name.map(|name| anim_at(interner, name, origin)))
         }
-        self.substrate
-            .entities
-            .get_mut(victim)
-            .unwrap()
-            .parasite_mut()
-            .arm_paralysis(self.session.binary_frame(), warhead.paralyzes);
-        let phase = self
-            .substrate
-            .entities
-            .get(owner)
-            .unwrap()
-            .parasite()
-            .class()
-            .unwrap()
-            .grapple()
-            .phase();
-        match phase {
-            0 => {
-                self.substrate.write_grapple_roll(victim, SimFixed::ZERO);
-                // Phobos `ParasiteClass_AI_GrippleAnim` hooks gamemd
-                // `ParasiteClass::UpdateSquidGrapple` (0x6297F0; hook at
-                // 0x6298CC): the warhead's nullable animation, then
-                // `[AudioVisual] Parasite.GrappleAnim`, then the stock SQDG.
-                // Lookup-only 427CB0 (`findIndex`), not a factory creating an
-                // unknown type.
-                let name = rules.parasite_grapple_anim_for(warhead);
-                let anim = if let Some(name) = name {
-                    let type_id = self.interner.intern(name);
-                    let (rx, ry, sx, sy, z) = origin.to_cell_sub_z();
-                    let descriptor = AnimClassSpawnDescriptor {
-                        draw_flags: 0x600,
-                        ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sx, sy, z)
-                    };
-                    self.spawn_anim_at_world(rules, descriptor, origin).ok()
-                } else {
-                    None
-                };
-                self.substrate
-                    .entities
-                    .begin_parasite_grapple(owner, anim)
-                    .unwrap();
-                Self::advance_grapple_stage(&self.session, &mut self.substrate, owner, victim);
+        1 if advance_grapple_stage(session, substrate, owner, victim) => GrappleStep::Roll,
+        1 => GrappleStep::Hold,
+        2 | 3 => {
+            if advance_grapple_stage(session, substrate, owner, victim) {
+                let state = substrate.entities.get_mut(owner).unwrap();
+                let state = state.parasite_class_mut().unwrap();
+                state.grapple_mut().enter_phase(4);
+                advance_grapple_stage(session, substrate, owner, victim);
             }
-            1 => {
-                if Self::advance_grapple_stage(&self.session, &mut self.substrate, owner, victim) {
-                    start_grapple_roll(
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        &mut self.map.overlay_grid,
-                        &mut self.map.smudge_grid,
-                        &mut self.dirty_cells,
-                        &mut self.alpha_shapes,
-                        owner,
-                        victim,
-                        origin,
-                        rules,
-                    );
-                }
-            }
-            2 | 3 => {
-                if Self::advance_grapple_stage(&self.session, &mut self.substrate, owner, victim) {
-                    let state = self
-                        .substrate
-                        .entities
-                        .get_mut(owner)
-                        .unwrap()
-                        .parasite_class_mut()
-                        .unwrap();
-                    state.grapple_mut().enter_phase(4);
-                    Self::advance_grapple_stage(&self.session, &mut self.substrate, owner, victim);
-                }
-                let stage = self
-                    .substrate
-                    .entities
-                    .get(owner)
-                    .unwrap()
-                    .parasite()
-                    .class()
-                    .unwrap()
-                    .grapple()
-                    .stage();
-                self.substrate
-                    .write_grapple_roll(victim, grapple_roll(stage, phase == 2));
-            }
-            4 => {
-                self.substrate.write_grapple_roll(victim, SimFixed::ZERO);
-                grapple_splashes(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &mut self.alpha_shapes,
-                    victim,
-                    origin,
-                    rules,
-                );
-                if warhead.culling
-                    && grapple_cull_admitted(
-                        &self.substrate.entities,
-                        &self.interner,
-                        &mut self.scenario_rng,
-                        owner,
-                        victim,
-                        warhead,
-                        rules,
-                    )
-                {
-                    self.grapple_cull(owner, victim, rules, effects);
-                    return;
-                }
-                let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-                    victim,
-                    weapon.damage,
-                    0,
-                    owner,
-                    None,
-                    self.interner.intern(warhead_name),
-                    crate::sim::combat::ReceiverCallFlags {
-                        ignore_defenses: false,
-                        arg6: true,
-                    },
-                );
-                self.commit_direct_damage_receiver(rules, registry, event, effects);
-                if self
-                    .substrate
-                    .entities
-                    .get(owner)
-                    .and_then(|entity| entity.parasite().class())
-                    .and_then(|state| state.victim())
-                    == Some(victim)
-                {
-                    start_grapple_roll(
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        &mut self.map.overlay_grid,
-                        &mut self.map.smudge_grid,
-                        &mut self.dirty_cells,
-                        &mut self.alpha_shapes,
-                        owner,
-                        victim,
-                        origin,
-                        rules,
-                    );
-                } else {
-                    reset_parasite_grapple(
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &self.building_upgrade_art_names,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.fog,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &mut self.expiry_listeners,
-                        &mut self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        &mut self.map.overlay_grid,
-                        &mut self.map.smudge_grid,
-                        &mut self.dirty_cells,
-                        &self.power_states,
-                        &mut self.alpha_shapes,
-                        owner,
-                        rules,
-                    );
-                }
-            }
-            _ => self.parasite_exit_unit(owner, rules, effects),
+            let (_, stage) = grapple(substrate);
+            substrate.write_grapple_roll(victim, grapple_roll(stage, phase == 2));
+            GrappleStep::Hold
         }
-        //629D97: attachment/remap only when the Anim changes owner.
-        let Some(anim) = self
-            .substrate
-            .entities
-            .get(owner)
-            .and_then(|entity| entity.parasite().class())
-            .and_then(|state| state.grapple().anim())
-        else {
-            return;
-        };
-        if self
-            .anim(anim)
-            .is_some_and(|anim| anim.owner_entity() != Some(victim))
-        {
-            set_anim_owner_object(
-                &mut self.substrate,
-                &self.interner,
-                &mut self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                anim,
-                Some(victim),
-                rules,
-            );
-            if let Some(source) = self.substrate.entities.get(owner) {
-                self.substrate
-                    .anims
-                    .set_anim_house_remap(anim, source.owner());
-            }
-            // Original ParasiteUpdateSquidGrapple629DE5 copies Cell+10A
-            // into Anim+FC only at this owner-change edge, not on later ticks.
-            let cell = self
-                .substrate
-                .entities
-                .get(victim)
-                .map(|entity| (entity.position.rx(), entity.position.ry()));
-            if let Some(cell) = cell {
-                retain_anim_cell_light(&mut self.lighting_sources, anim, Some(cell));
-            }
+        4 => {
+            substrate.write_grapple_roll(victim, SimFixed::ZERO);
+            GrappleStep::Squeeze
         }
+        _ => GrappleStep::Release,
+    }
+}
+
+/// Start phase 1 with the animation its maker spawned for it.
+pub(super) fn open_grapple(
+    substrate: &mut ObjectSubstrate,
+    session: &ScenarioSession,
+    owner: u64,
+    victim: u64,
+    anim: Option<u64>,
+) {
+    substrate
+        .entities
+        .begin_parasite_grapple(owner, anim)
+        .unwrap();
+    advance_grapple_stage(session, substrate, owner, victim);
+}
+
+/// Whether `owner` still holds `victim`.
+pub(super) fn grapple_holds(entities: &EntityStore, owner: u64, victim: u64) -> bool {
+    entities
+        .get(owner)
+        .and_then(|entity| entity.parasite().class())
+        .and_then(|state| state.victim())
+        == Some(victim)
+}
+
+/// A squid that let go can act at once.
+pub(super) fn end_owner_paralysis(entities: &mut EntityStore, owner: u64, frame: u32) {
+    if let Some(source) = entities.get_mut(owner) {
+        source.parasite_mut().end_paralysis(frame);
+    }
+}
+
+/// 629D97: attachment/remap only when the Anim changes owner.
+pub(super) fn attach_grapple_anim(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    lighting_sources: &mut LightingSources,
+    owner: u64,
+    victim: u64,
+    rules: &RuleSet,
+) {
+    let Some(anim) = substrate
+        .entities
+        .get(owner)
+        .and_then(|entity| entity.parasite().class())
+        .and_then(|state| state.grapple().anim())
+    else {
+        return;
+    };
+    if substrate
+        .anims
+        .get(anim)
+        .is_none_or(|anim| anim.owner_entity() == Some(victim))
+    {
+        return;
+    }
+    set_anim_owner_object(
+        substrate,
+        interner,
+        terrain_objects,
+        terrain,
+        anim,
+        Some(victim),
+        rules,
+    );
+    if let Some(source) = substrate.entities.get(owner) {
+        substrate.anims.set_anim_house_remap(anim, source.owner());
+    }
+    // Original ParasiteUpdateSquidGrapple629DE5 copies Cell+10A
+    // into Anim+FC only at this owner-change edge, not on later ticks.
+    if let Some(victim) = substrate.entities.get(victim) {
+        let cell = (victim.position.rx(), victim.position.ry());
+        retain_anim_cell_light(lighting_sources, anim, Some(cell));
     }
 }
 
@@ -589,7 +457,7 @@ fn grapple_wakes(
     }
 }
 
-fn grapple_splashes(
+pub(super) fn grapple_splashes(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -723,15 +591,19 @@ fn spawn_grapple_effect(
     }
 }
 
-fn grapple_cull_admitted(
+pub(super) fn grapple_cull_admitted(
     entities: &EntityStore,
     interner: &StringInterner,
     rng: &mut SimRng,
-    owner: u64,
-    victim: u64,
-    warhead: &crate::rules::warhead_type::WarheadType,
+    visit: &ParasiteVisit<'_>,
     rules: &RuleSet,
 ) -> bool {
+    let ParasiteVisit {
+        owner,
+        victim,
+        warhead,
+        ..
+    } = *visit;
     let Some((target, target_core)) = entities.get_with_core(victim) else {
         return false;
     };
@@ -772,66 +644,49 @@ fn grapple_cull_admitted(
     admitted
 }
 
-impl Simulation {
-    fn grapple_cull(
-        &mut self,
+/// How a squid's cull ends its victim, once it let go of it.
+pub(super) struct GrappleCull {
+    /// The stock `IsSinking=1` / Destroyed / Stun block.
+    pub(super) sinks: bool,
+    source_house: InternedId,
+    victim_strength: i32,
+}
+
+impl GrappleCull {
+    /// The cull's own half, before ExitUnit: the squid's kill experience and
+    /// how its victim ends.
+    pub(super) fn begin(
+        entities: &mut EntityStore,
+        interner: &StringInterner,
+        houses: &Houses,
+        alliances: &HouseAlliances,
         owner: u64,
         victim: u64,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(source) = self.substrate.entities.get(owner) else {
-            return;
-        };
-        let Some(source_type) = self.object_type(source.type_ref(), rules) else {
-            return;
-        };
-        let Some(target) = self.substrate.entities.get(victim) else {
-            return;
-        };
-        let Some(target_type) = self.object_type(target.type_ref(), rules) else {
-            return;
-        };
+    ) -> Option<Self> {
+        let source = entities.get(owner)?;
+        let source_type = interner.object_type(source.type_ref(), rules)?;
+        let target = entities.get(victim)?;
+        let target_type = interner.object_type(target.type_ref(), rules)?;
         let source_house = source.owner();
         let target_house = target.owner();
-        let target_is_unit = target.category() == crate::map::entities::EntityCategory::Unit;
-        let target_strength = target_type.strength;
-        let source_cost = cost_of(
-            &self.interner,
-            &self.houses,
-            source_house,
-            source_type,
-            rules,
-        );
-        let target_cost = cost_of(
-            &self.interner,
-            &self.houses,
-            target_house,
-            target_type,
-            rules,
-        );
+        let target_is_unit = target.category() == EntityCategory::Unit;
+        let source_cost = cost_of(interner, houses, source_house, source_type, rules);
+        let target_cost = cost_of(interner, houses, target_house, target_type, rules);
         // Ares 10053AC0 resumes past this experience block (0x629C5D) when
         // the victim's house counts the squid's house an ally (the owner
         // itself included), else at the block (0x629BF3).
-        let gains = !rules.ares()
-            || !self
-                .house_alliances
-                .is_allied(&self.interner, target_house, source_house);
+        let gains = !rules.ares() || !alliances.is_allied(interner, target_house, source_house);
         if gains && source_type.trainable {
-            self.substrate
-                .entities
-                .get_mut(owner)
-                .unwrap()
-                .veterancy
-                .award_kill(
-                    source_cost,
-                    target_cost,
-                    true,
-                    rules.general.veteran_ratio,
-                    rules.general.veteran_cap,
-                );
+            entities.get_mut(owner).unwrap().veterancy.award_kill(
+                source_cost,
+                target_cost,
+                true,
+                rules.general.veteran_ratio,
+                rules.general.veteran_cap,
+            );
         }
-        let sink_directly = if target_is_unit && rules.phobos() {
+        let sinks = if target_is_unit && rules.phobos() {
             target_type
                 .sinkable_squid_grab()
                 .unwrap_or(rules.general.sinkable_squid_grab)
@@ -841,78 +696,37 @@ impl Simulation {
             // `IsSinking=1` / Destroyed / Stun block.
             true
         };
-        let c4_warhead = rules.bridge_warheads.c4_name.clone();
-        self.parasite_exit_unit(owner, rules, effects);
-        if sink_directly {
-            begin_living_ship_sinking(
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &mut self.interner,
-                &self.session,
-                &mut self.sound_events,
-                &self.houses,
-                victim,
-                crate::sim::world::LivingSinkTrigger::ParasiteCull,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, effects);
-        } else {
-            // Phobos `0x629C67`: `ReceiveDamage(&Strength, 0,
-            // C4Warhead, pOwner, true, false, pOwner->Owner)`. The ordinary
-            // death receiver then applies `UnitTypeExt::Sinkable` and the
-            // Water/warp checks instead of forcing the living sink here.
-            let warhead = self.interner.intern(&c4_warhead);
-            let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-                victim,
-                target_strength,
-                0,
-                owner,
-                Some(source_house),
-                warhead,
-                crate::sim::combat::ReceiverCallFlags {
-                    ignore_defenses: true,
-                    arg6: false,
-                },
-            );
-            self.commit_direct_damage_receiver(
-                rules,
-                Some(rules.overlay_registry()),
-                event,
-                effects,
-            );
-        }
-        reset_parasite_grapple(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.building_upgrade_art_names,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.expiry_listeners,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &self.power_states,
-            &mut self.alpha_shapes,
+        Some(Self {
+            sinks,
+            source_house,
+            victim_strength: target_type.strength,
+        })
+    }
+
+    /// Phobos `0x629C67`, for a victim that does not sink directly:
+    /// `ReceiveDamage(&Strength, 0, C4Warhead, pOwner, true, false,
+    /// pOwner->Owner)`. The ordinary death receiver then applies
+    /// `UnitTypeExt::Sinkable` and the Water/warp checks instead of forcing
+    /// the living sink here.
+    pub(super) fn damage_event(
+        &self,
+        interner: &mut StringInterner,
+        owner: u64,
+        victim: u64,
+        rules: &RuleSet,
+    ) -> EntityDamageEvent {
+        EntityDamageEvent::direct_receiver(
+            victim,
+            self.victim_strength,
+            0,
             owner,
-            rules,
-        );
-        if let Some(source) = self.substrate.entities.get_mut(owner) {
-            source
-                .parasite_mut()
-                .end_paralysis(self.session.binary_frame());
-        }
+            Some(self.source_house),
+            interner.intern(&rules.bridge_warheads.c4_name),
+            ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: false,
+            },
+        )
     }
 }
 

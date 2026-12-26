@@ -52,6 +52,12 @@ impl SelectedActionLine {
             self.start.x += dx;
             self.start.y += dy;
             if let Some(target) = self.target {
+                // Radar places an enemy out of sight no better than its contact.
+                if let Some(contact) = motion.painted_anchors().radar_contacts.get(&target) {
+                    let [x, y] = contact.world;
+                    self.end = ScreenPoint { x, y };
+                    return self;
+                }
                 let [dx, dy] = motion.offset(target);
                 self.end.x += dx;
                 self.end.y += dy;
@@ -837,11 +843,11 @@ mod tests {
     fn boot_and_live_presentation_gates_follow_the_profile_projection() {
         let mut target_lines = TargetLineState::default();
         let mut tooltips = crate::ui::tooltips::TooltipService::new();
-        assert!(tooltips.register(crate::ui::tooltips::TipRegion {
-            id: 7,
-            rect: crate::ui::tooltips::TipRect::new(0, 0, 10, 10),
-            text: "profile tip".to_string(),
-        }));
+        assert!(tooltips.register(crate::ui::tooltips::TipRegion::new(
+            7,
+            crate::ui::tooltips::TipRect::new(0, 0, 10, 10),
+            "profile tip".to_string(),
+        )));
 
         let disabled = crate::ui::shell::in_game_options_state::InGameOptionsState {
             unit_action_lines: false,

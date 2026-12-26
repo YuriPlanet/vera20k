@@ -112,9 +112,8 @@ cites each hook.
   retail data.
 - Presentation and input: `Message.SilosNeeded`
   (0x4F8C23), the Money SW tooltip (0x6A932B),
-  the observer strip (0x6AA0CA, 0x6AA164),
-  the amphibious water sound (0x51D799) and the bullet anim's
-  MakeInfantryOwner outside Phobos (0x469C4E).
+  the observer strip (0x6AA0CA, 0x6AA164) and
+  the amphibious water sound (0x51D799).
 - GarrisonedIn (0x51DF38, 0x51DFFD, 0x518434).
 
 ## Hook table
@@ -316,7 +315,7 @@ DLL removed are not listed.
 
 | Hook | Name | Ares.dll | Disposition |
 |---|---|---|---|
-| `469C4E` | BulletClass_DetonateAt_DamageAnimSelected | `10025C90` | residual: bullet damage anim MakeInfantryOwner outside Phobos (dormant: no retail AnimList anim has MakeInfantry); its -15 ZAdjust equals Explosion_Z_Adjust |
+| `469C4E` | BulletClass_DetonateAt_DamageAnimSelected | `10025C90` | Projectile impact animations that create infantry now apply `MakeInfantryOwner` and the selected house's remap. |
 | `5183DE` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | ported: paradrop InfantryVirus owner, kept without SpawnsParticle (`emit_inline_virus_particle`) |
 | `51849A` | InfantryClass_ReceiveDamage_DeathAnim | `10025D60` | residual: `DeathAnims=` owner: the stock DeathAnims rung is not ported (dormant on retail) |
 | `518575` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | ported: NotHuman InfantryVirus owner, same |

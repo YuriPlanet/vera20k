@@ -1,5 +1,6 @@
 //! Selection4AE750's ordered object loop4AE829..4AE85A, independent of capability grouping.
 use super::*;
+use crate::sim::vision_fixtures::FogStateFixtures;
 
 #[test]
 fn mixed_engineer_c4_batches_restore_original_selection_order() {

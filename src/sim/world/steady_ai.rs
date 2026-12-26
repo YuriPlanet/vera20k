@@ -19,7 +19,7 @@
 //! - with a target, the illegal drop (`0x006FA472`) when its sixteenth-frame
 //!   GetFireError answers ILLEGAL or CANT, the reach block (`0x006FAB48`)
 //!   outside a team, and the allied drop (`0x006FA30C`) when its house is
-//!   allied with the target's;
+//!   allied with the target's and no bot holds its `Forces`;
 //! - hurt, the house heal arms (`0x006FA79A`) on their frames;
 //! - with a mission queued, the Ready/Commence (`0x00736465`, `0x0051BC51`)
 //!   when the object is ready to commence it: a mover on another mission
@@ -295,6 +295,7 @@ pub(super) fn steady_visit(
             world.session,
             world.alliances,
             world.houses,
+            view.ext_modules,
             world.terrain,
             target,
             entity,

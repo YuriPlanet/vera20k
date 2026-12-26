@@ -933,3 +933,348 @@ fn multi_wave_multi_atlas_and_near_one_zoom_translucent_shps_match_strict_order(
         }
     }
 }
+
+#[test]
+#[ignore = "requires GPU; disjoint warping composites batch while halo-adjacent and overlapping warps match strict parent order"]
+fn disjoint_and_halo_overlapping_warping_composites_match_strict_order() {
+    let gpu = Gpu::new();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+    batch.write_camera(&gpu.queue, camera(SIZE));
+    let color = gpu.target(SIZE, format);
+    let cv = color.create_view(&Default::default());
+    let depth = gpu.target(SIZE, wgpu::TextureFormat::Depth32Float);
+    let dv = depth.create_view(&Default::default());
+    let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
+    let page = |rgba: &[u8], index: &[u8]| {
+        batch.create_texture_on_device(&gpu.device, &gpu.queue, rgba, 2, 1, Some(index))
+    };
+    let atlas = SpriteAtlas::from_test_pages(vec![
+        page(&[40, 120, 220, 255, 220, 180, 40, 255], &[1, 2]),
+        page(&[220, 60, 180, 255, 60, 220, 100, 255], &[3, 4]),
+    ]);
+
+    let mut parents = Vec::new();
+    let mut id = 0u64;
+    // Background stripes so warp horizontal displacement reads distinct words.
+    for stripe in 0..16 {
+        let mut bg = sprite([10.0 + stripe as f32 * 60.0, 20.0], [56.0, 320.0], -5.0);
+        bg.draw_state = DrawState::from_native_selector(0, 0);
+        parents.push(parent(
+            id,
+            vec![piece(
+                ObjectTexture::ShpPage(stripe % 2),
+                RenderZPolicy::ReadWrite,
+                bg,
+            )],
+        ));
+        id += 1;
+    }
+    // 8 widely spaced disjoint warping composites (selector 8 | 4 = 12, ReadOnly):
+    // all 8 must share one packed wave.
+    for k in 0..8 {
+        let x = 20.0 + k as f32 * 116.0;
+        let mut warp = sprite([x, 40.0], [40.0, 40.0], -10.0);
+        warp.draw_state = DrawState::from_native_selector(0, 8 | 4);
+        parents.push(parent(
+            id,
+            vec![piece(
+                ObjectTexture::ShpPage(k % 2),
+                RenderZPolicy::ReadOnly,
+                warp,
+            )],
+        ));
+        id += 1;
+    }
+    // Two composites separated by 2 px horizontally: the left warp's 3 px read
+    // halo intersects the right composite, so they must stay strictly ordered.
+    let mut right_first = sprite([162.0, 140.0], [40.0, 40.0], -12.0);
+    right_first.draw_state = DrawState::from_native_selector(0, 8 | 2);
+    parents.push(parent(
+        id,
+        vec![piece(
+            ObjectTexture::ShpPage(1),
+            RenderZPolicy::ReadOnly,
+            right_first,
+        )],
+    ));
+    id += 1;
+    let mut left_reads_right = sprite([120.0, 140.0], [40.0, 40.0], -14.0);
+    left_reads_right.draw_state = DrawState::from_native_selector(0, 8 | 6);
+    parents.push(parent(
+        id,
+        vec![piece(
+            ObjectTexture::ShpPage(0),
+            RenderZPolicy::ReadOnly,
+            left_reads_right,
+        )],
+    ));
+    id += 1;
+    // Directly overlapping warping composite over the left one.
+    let mut overlap = sprite([130.0, 150.0], [40.0, 40.0], -16.0);
+    overlap.draw_state = DrawState::from_native_selector(0, 8 | 4);
+    parents.push(parent(
+        id,
+        vec![piece(
+            ObjectTexture::ShpPage(1),
+            RenderZPolicy::ReadOnly,
+            overlap,
+        )],
+    ));
+
+    let layers = lower_object_instances(parents.into());
+    let layer = &layers[2];
+    let mut pool = InstanceBufferPool::new();
+    pool.upload_on_device(&gpu.device, &gpu.queue, "warps", &layer.instances);
+    let mut replay = |serial: bool| -> (usize, usize, Vec<Vec<u8>>) {
+        SERIAL.set(serial);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        clear(
+            &mut encoder,
+            &cv,
+            &dv,
+            40000,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        );
+        let _ = gpu.queue.submit([encoder.finish()]);
+        terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        draw_native_object_pass(
+            &mut encoder,
+            ObjectDrawPhase::Display,
+            &cv,
+            &dv,
+            &mut terrain,
+            [0, 0, SIZE[0], SIZE[1]],
+            &batch,
+            pool.get("warps"),
+            layer,
+            None,
+            None,
+            None,
+            Some(&atlas),
+            None,
+            batch.default_zshape_bind_group(),
+            None,
+            None,
+        );
+        SERIAL.set(false);
+        let reads = [
+            gpu.read(&mut encoder, &color),
+            gpu.read(&mut encoder, &depth),
+        ];
+        (
+            terrain.closed_passes(),
+            terrain.packed_frame_stats().waves,
+            gpu.finish(encoder, &reads, SIZE),
+        )
+    };
+    let (serial_passes, _, expected) = replay(true);
+    let (staged_passes, waves, output) = replay(false);
+    assert!(output[0] == expected[0], "warp colour equals strict order");
+    assert!(output[1] == expected[1], "warp depth equals strict order");
+    assert!(
+        waves <= 4 && staged_passes < serial_passes / 2,
+        "disjoint warping composites collapse waves (waves={waves}, staged={staged_passes}, serial={serial_passes})"
+    );
+}
+
+#[test]
+#[ignore = "requires GPU; cached ordinary sprite state binds and multi-replay translucent SHP windows match strict order"]
+fn cached_ordinary_binds_and_packed_translucent_windows_match_strict_order() {
+    let gpu = Gpu::new();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+    let cam = camera(SIZE);
+    batch.write_camera(&gpu.queue, cam);
+    let color = gpu.target(SIZE, format);
+    let cv = color.create_view(&Default::default());
+    let depth = gpu.target(SIZE, wgpu::TextureFormat::Depth32Float);
+    let dv = depth.create_view(&Default::default());
+    let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
+
+    let (tex_w, tex_h) = (24u32, 24u32);
+    let make_page = |rgb: [u8; 3], idx: u8| {
+        let mut rgba = vec![0u8; (tex_w * tex_h * 4) as usize];
+        let mut indices = vec![0u8; (tex_w * tex_h) as usize];
+        for y in 2..tex_h - 2 {
+            for x in 2..tex_w - 2 {
+                let p = (y * tex_w + x) as usize;
+                rgba[p * 4..p * 4 + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+                indices[p] = idx;
+            }
+        }
+        batch.create_texture_on_device(&gpu.device, &gpu.queue, &rgba, tex_w, tex_h, Some(&indices))
+    };
+    let atlas = SpriteAtlas::from_test_pages(vec![
+        make_page([210, 60, 40], 12),
+        make_page([50, 175, 220], 24),
+    ]);
+
+    let make_sprite = |pos: [f32; 2], z_adjust: f32, selector: u8| {
+        let mut s = sprite(pos, [tex_w as f32, tex_h as f32], z_adjust);
+        if selector != 0 {
+            s.draw_state = DrawState::from_native_selector(0, selector);
+        }
+        s
+    };
+
+    let mut parents = Vec::new();
+    let mut id = 1u64;
+    // 1) Alternating ordinary sprites across ShpPage(0)/ShpPage(1) and Z policies:
+    //    mix of disjoint, overlapping same-key, and overlapping cross-key sprites.
+    for i in 0..8u32 {
+        let page = (i % 2) as usize;
+        let x = 16.0 + (i as f32) * 28.0;
+        let policy = if i % 3 == 0 {
+            RenderZPolicy::ReadWrite
+        } else {
+            RenderZPolicy::ReadOnly
+        };
+        parents.push(parent(
+            id,
+            vec![piece(
+                ObjectTexture::ShpPage(page),
+                policy,
+                make_sprite([x, 20.0], -10.0 - i as f32, 0),
+            )],
+        ));
+        id += 1;
+    }
+    // Cross-key overlap chain on the same pixels (page 0 -> page 1 -> page 0).
+    for (step, (page, policy, z)) in [
+        (0, RenderZPolicy::ReadWrite, -12.0),
+        (1, RenderZPolicy::ReadOnly, -12.0),
+        (0, RenderZPolicy::ReadWrite, -12.0),
+        (1, RenderZPolicy::None, 0.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        parents.push(parent(
+            id,
+            vec![piece(
+                ObjectTexture::ShpPage(page),
+                policy,
+                make_sprite([60.0 + step as f32 * 4.0, 80.0 + step as f32 * 3.0], z, 0),
+            )],
+        ));
+        id += 1;
+    }
+
+    // 2) Disjoint translucent SHP sprites plus replaying plumes on mixed atlas
+    //    pages so packed records cross the 32-bit `earlier.x -> earlier.y` lane
+    //    boundary (`shift >= 32`) inside one shared 128-slot uniform buffer.
+    for slot in 0..34u32 {
+        let col = slot % 17;
+        let row = slot / 17;
+        let x = 20.0 + col as f32 * 56.0;
+        let y = 140.0 + row as f32 * 56.0;
+        parents.push(parent(
+            id,
+            vec![piece(
+                ObjectTexture::ShpPage(0),
+                RenderZPolicy::ReadOnly,
+                make_sprite([x, y], -20.0, 2),
+            )],
+        ));
+        id += 1;
+    }
+    for &(page, base_x, base_y) in &[
+        (0usize, 30.0f32, 280.0f32),
+        (1usize, 180.0f32, 280.0f32),
+        (0usize, 330.0f32, 280.0f32),
+    ] {
+        for (k, selector) in [2u8, 4, 6].into_iter().enumerate() {
+            parents.push(parent(
+                id,
+                vec![piece(
+                    ObjectTexture::ShpPage(page),
+                    RenderZPolicy::ReadOnly,
+                    make_sprite(
+                        [base_x + k as f32 * 6.0, base_y + k as f32 * 5.0],
+                        -20.0,
+                        selector,
+                    ),
+                )],
+            ));
+            id += 1;
+        }
+    }
+
+    // 3) Disjoint warping packed composites mixing ReadOnly and ReadWrite in
+    //    one wave to exercise `draw_packed_disjoint` and coalesced
+    //    `snap_rects + clear_rects` and `read_scratch + write_scratch` uploads.
+    for &(policy, x) in &[
+        (RenderZPolicy::ReadOnly, 520.0f32),
+        (RenderZPolicy::ReadWrite, 640.0f32),
+    ] {
+        let mut warp = make_sprite([x, 280.0], -15.0, 4);
+        warp.draw_state = DrawState::from_native_selector(0, 4 | 8);
+        parents.push(parent(
+            id,
+            vec![piece(ObjectTexture::ShpPage(0), policy, warp)],
+        ));
+        id += 1;
+    }
+
+    let layers = lower_object_instances(parents.into());
+    let layer = &layers[2];
+    let mut pool = InstanceBufferPool::new();
+    pool.upload_on_device(&gpu.device, &gpu.queue, "ord_trans", &layer.instances);
+
+    let mut replay = |serial: bool| -> Vec<Vec<u8>> {
+        SERIAL.set(serial);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        clear(
+            &mut encoder,
+            &cv,
+            &dv,
+            45000,
+            wgpu::LoadOp::Clear(wgpu::Color {
+                r: 0.2,
+                g: 0.3,
+                b: 0.25,
+                a: 1.0,
+            }),
+        );
+        let _ = gpu.queue.submit([encoder.finish()]);
+        terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        draw_native_object_pass(
+            &mut encoder,
+            ObjectDrawPhase::Display,
+            &cv,
+            &dv,
+            &mut terrain,
+            [0, 0, SIZE[0], SIZE[1]],
+            &batch,
+            pool.get("ord_trans"),
+            layer,
+            None,
+            None,
+            None,
+            Some(&atlas),
+            None,
+            batch.default_zshape_bind_group(),
+            None,
+            None,
+        );
+        SERIAL.set(false);
+        let reads = [
+            gpu.read(&mut encoder, &color),
+            gpu.read(&mut encoder, &depth),
+        ];
+        gpu.finish(encoder, &reads, SIZE)
+    };
+    let expected = replay(true);
+    let output = replay(false);
+    assert!(
+        output[0] == expected[0],
+        "cached ordinary binds and multi-replay translucent colour must equal strict order"
+    );
+    assert!(
+        output[1] == expected[1],
+        "cached ordinary binds and multi-replay translucent depth must equal strict order"
+    );
+}

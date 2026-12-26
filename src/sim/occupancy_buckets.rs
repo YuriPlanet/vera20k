@@ -7,13 +7,32 @@ pub const AIR_SPATIAL_BUCKET_SIDE: u16 = 20;
 
 /// Map a cell coordinate into gamemd's clamped 20 x 20 airborne spatial grid.
 ///
-/// The native helpers divide each non-negative cell component by the matching
-/// map span divided by 20, then clamp the bucket component to 19. Retail maps
-/// are wider than 20 cells; the `max(1)` only keeps small focused fixtures from
-/// dividing by zero while preserving the same partition for production maps.
-pub fn air_spatial_bucket_index(rx: u16, ry: u16, map_width: u16, map_height: u16) -> u16 {
-    let bucket_width = (map_width / AIR_SPATIAL_BUCKET_SIDE).max(1);
-    let bucket_height = (map_height / AIR_SPATIAL_BUCKET_SIDE).max(1);
+/// Both the session and terrain include storage for index zero. The tracking
+/// rectangle starts at one, so divide its span by 20, leaving the cell itself
+/// unshifted. Tiny synthetic grids still get a nonzero bucket size.
+#[inline]
+pub fn air_spatial_bucket_index(rx: u16, ry: u16, grid_width: u16, grid_height: u16) -> u16 {
+    let bounds = crate::sim::sim_geo::NativeStartBounds::from_extents(grid_width, grid_height);
+    bucket_for_span(rx, ry, bounds.width, bounds.height)
+}
+
+/// Match only memberships written using the old allocation-sized span.
+/// In particular, preserve independent cache values in other saves.
+pub fn migrated_air_bucket(
+    cell: (i16, i16),
+    saved: u16,
+    grid_width: u16,
+    grid_height: u16,
+) -> Option<u16> {
+    let (x, y) = (cell.0 as u16, cell.1 as u16);
+    let current = air_spatial_bucket_index(x, y, grid_width, grid_height);
+    (current != saved && saved == bucket_for_span(x, y, grid_width, grid_height)).then_some(current)
+}
+
+#[inline]
+fn bucket_for_span(rx: u16, ry: u16, width: u16, height: u16) -> u16 {
+    let bucket_width = (width / AIR_SPATIAL_BUCKET_SIDE).max(1);
+    let bucket_height = (height / AIR_SPATIAL_BUCKET_SIDE).max(1);
     let bx = (rx / bucket_width).min(AIR_SPATIAL_BUCKET_SIDE - 1);
     let by = (ry / bucket_height).min(AIR_SPATIAL_BUCKET_SIDE - 1);
     bx + by * AIR_SPATIAL_BUCKET_SIDE

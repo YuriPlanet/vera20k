@@ -356,11 +356,15 @@ pub mod test_support {
             let stop = Arc::new(AtomicBool::new(false));
             let arrivals = Arc::new(Mutex::new(Vec::new()));
             let (stopped, noted) = (Arc::clone(&stop), Arc::clone(&arrivals));
+            // A late receiver would drain queued probes together and hit the
+            // relay's per-second limit despite the sender spacing them out.
+            let (ready, started) = std::sync::mpsc::sync_channel(0);
             let thread = std::thread::spawn(move || {
                 let mut server = RelayServer::new(SecretKey::new(secret), 4);
                 let packet_key = derive_packet_key(&SecretKey::new(secret), &ticket);
                 let mut buf = [0u8; MAX_DATAGRAM + 1];
                 let mut last_cookie = None;
+                ready.send(()).unwrap();
                 while !stopped.load(Ordering::Acquire) {
                     let Ok((len, SocketAddr::V4(from))) = socket.recv_from(&mut buf) else {
                         continue;
@@ -382,6 +386,9 @@ pub mod test_support {
                 }
                 (server, last_cookie)
             });
+            started
+                .recv()
+                .expect("loopback relay exited before startup");
             Self {
                 address,
                 stop,
@@ -420,12 +427,13 @@ mod tests {
         let relay = LoopbackRelay::start(secret, ticket, 1);
         let relay_addr = relay.address();
 
-        // Also include an unreachable port to verify mixed reachable + unreachable results.
+        // Keep the silent target bound throughout the pass. Closing it lets
+        // another test claim the port and can inject ICMP resets into the
+        // socket shared with the live relay on Windows.
         let blackhole = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let SocketAddr::V4(dead_addr) = blackhole.local_addr().unwrap() else {
             unreachable!()
         };
-        drop(blackhole);
 
         let targets = vec![
             ProbeTarget::new(relay_addr, ticket, packet_key),
@@ -451,6 +459,12 @@ mod tests {
         assert_eq!(results[1].received, 0);
         assert_eq!(results[1].rtt_ms, None);
         assert_eq!(results[1].jitter_ms, None);
+        // The silent endpoint actually received every probe and replied to none.
+        blackhole.set_read_timeout(Some(TAIL_WAIT)).unwrap();
+        let mut packet = [0u8; MAX_DATAGRAM];
+        for _ in 0..PROBE_ATTEMPTS {
+            blackhole.recv_from(&mut packet).unwrap();
+        }
 
         // The HELLOs to one relay keep their spacing, so the relay's eight
         // handshakes a second for one watcher answered every one.

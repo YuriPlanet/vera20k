@@ -907,7 +907,6 @@ pub(crate) fn discover_by_player(
         map.resolved_terrain.as_ref(),
         id,
         cell_put,
-        context.terrain(),
     ) else {
         return;
     };
@@ -948,16 +947,9 @@ pub(crate) fn leave_player_discovery(
     cell: (u16, u16),
     rules: &RuleSet,
 ) {
-    let Some((viewer, views)) = player_discovery_viewer(
-        &*entities,
-        session,
-        fog,
-        &*houses,
-        terrain,
-        id,
-        Some(cell),
-        None,
-    ) else {
+    let Some((viewer, views)) =
+        player_discovery_viewer(&*entities, session, fog, &*houses, terrain, id, Some(cell))
+    else {
         return;
     };
     leave_techno_discovery(
@@ -995,7 +987,6 @@ pub(crate) fn player_discovery_is_noop(
         resolved_terrain,
         id,
         Some(cell),
-        None,
     ) else {
         return true;
     };
@@ -1022,7 +1013,6 @@ fn player_discovery_viewer(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     cell_put: Option<(u16, u16)>,
-    terrain: Option<&ResolvedTerrainGrid>,
 ) -> Option<(InternedId, u32)> {
     if session.execution_topology().is_lockstep() {
         let owner = entities.get(id)?.owner();
@@ -1048,8 +1038,7 @@ fn player_discovery_viewer(
     if let Some(cell) = cell_put
         && session.uses_local_player_shroud()
     {
-        let terrain = terrain.or(resolved_terrain)?;
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(resolved_terrain?);
         if crate::sim::vision::cell_is_shrouded(fog, &cells, viewer, cell) {
             return None;
         }

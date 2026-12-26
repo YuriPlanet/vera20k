@@ -26,8 +26,6 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::sim_combat_commit::dispatch_unit_lost_events;
 
-pub use vera20k_sim_world::sim::world::sinking_state::SinkingState;
-
 /// Native callers of a living, still-marked hull's sink transition.
 pub(crate) enum LivingSinkTrigger {
     PostWarpValidation,

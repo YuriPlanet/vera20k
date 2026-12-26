@@ -4,10 +4,9 @@
 //! Executed controls: tools/projectile_oracle/guided_step.py.
 
 use super::native_math::*;
-use super::{
-    ProjectileCollisionPolicy, ProjectileCoord as Coord, ProjectileGuidance,
-    ProjectileVelocity as Velocity,
-};
+use crate::sim::projectile::coord::ProjectileCoord as Coord;
+use crate::sim::projectile::{ProjectileCollisionPolicy, ProjectileGuidance};
+use crate::sim::projectile_state::ProjectileVelocity as Velocity;
 use crate::util::direction_tables::{facing16_from_angle, round_facing16_to_8};
 use crate::util::native_x87::{
     MaskedX87Chop53 as M, MaskedX87Value, NativeF64Bits as D, X87Chop53 as X, X87Ordering,
@@ -299,9 +298,8 @@ pub(super) fn step(
             let floor = super::projectile_ground_z(terrain, shared_cell_dummy, coord);
             let cell = super::projectile_cell_at(terrain, shared_cell_dummy, coord);
             if super::is_structural_bridge_cell(&cell) {
-                super::fixed_deck_z_for_cell_ref(terrain, &cell).unwrap_or_else(|| {
-                    crate::sim::movement::ground_pose::z_at_height(floor, 0, true)
-                })
+                super::fixed_deck_z_for_cell_ref(terrain, &cell)
+                    .unwrap_or_else(|| crate::sim::sim_geo::z_at_height(floor, 0, true))
             } else {
                 floor
             }
@@ -368,7 +366,7 @@ pub(super) fn step(
         if let Some(bridge) = bridge {
             let floor = super::projectile_ground_z(terrain, shared_cell_dummy, candidate);
             let deck = super::fixed_deck_z_for_cell_ref(terrain, &bridge)
-                .unwrap_or_else(|| crate::sim::movement::ground_pose::z_at_height(floor, 0, true));
+                .unwrap_or_else(|| crate::sim::sim_geo::z_at_height(floor, 0, true));
             if (previous_position.z < deck && candidate.z > deck)
                 || (previous_position.z > deck && candidate.z < deck)
             {
@@ -385,7 +383,7 @@ pub(super) fn step(
     }
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use serde_json::Value;

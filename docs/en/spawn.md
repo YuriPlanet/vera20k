@@ -160,9 +160,8 @@ decision.
   only in `ai` would play such a match together, though their digests differ: a launcher that
   compares `rules_digest` keeps them apart as before.
 - `settings`: the Options switches the game plays (`terrain_deformation`, `superweapon_limit`,
-  `building_production_queue` and `original_ai`, the last two left out while off and only ever on
-  in a single-player game: a network launch plays them off, as the probe reports them, and its
-  computers play [VERA AI](vera-ai.md)), the Ares setting as the digest
+  and `building_production_queue`, which is omitted when off and only enabled
+  in single-player games), the Ares setting as the digest
   counts it (`on` or `off` where the setting decides which game opens; `auto` for Auto and for a
   setting that opens the game Auto opens, such as Off without a mod), whether
   `ares.mix` is mounted, `kratos: true` when the startup rules enable Kratos,
@@ -450,6 +449,12 @@ Room=room.json   ; the room's options, in spawn.ini's folder
 Cursor=4096      ; where the launcher stopped reading the session's events
 BackToRoom=Yes   ; optional: ask the lobby for `room_reopened` on `finish` (custom rooms)
 ```
+
+The lobby waits up to 60 seconds from `game_started` for all players to connect.
+The launcher's preparation and the engine's startup both count toward that limit.
+`[Relay] AdmissionTimeout` sets the client's local connection timeout in seconds
+(default 60, range 30–180). A longer local timeout cannot extend the lobby's deadline.
+After all players connect, the game has a fresh 30 seconds to measure peer latency.
 
 `Room` names a file in spawn.ini's folder (a name without a folder, at most 256 KiB) that holds
 the room's `official_ruleset` and `options` as the lobby last sent them:

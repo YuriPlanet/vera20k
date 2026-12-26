@@ -228,10 +228,6 @@ impl AnimObject {
         self.draw_runtime.kratos_translucent = translucent;
     }
 
-    pub(crate) fn set_kratos_translucent(&mut self, translucent: bool) {
-        self.draw_runtime.kratos_translucent = translucent;
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn draw_runtime_mut_for_test(&mut self) -> &mut AnimDrawRuntime {
         &mut self.draw_runtime

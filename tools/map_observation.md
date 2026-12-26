@@ -54,9 +54,10 @@ capture refuses, so move the view with `camera_cell`.
 An optional `"wheel_zoom"` in the same block sets the mouse-wheel view distance
 (`[VERA] MouseWheelZoom=`), as a multiple of the stock view.
 0.25 is the closest zoom and 1 is the stock view. The profile admits values up
-to 128. The actual maximum depends on the map and viewport. It is one wheel
-notch past the distance that fits the whole playable area, or 1 if the map
-already fits with that much space at stock zoom.
+to 128. The actual maximum depends on the map and viewport: it stops once the
+tactical viewport reaches the playable map edges on either axis (never exposing
+space outside the map), or 1 if the map is already smaller than the viewport at
+stock zoom.
 
 The capture eases to 1 / `wheel_zoom` around the centre of the tactical viewport,
 then centres `camera_cell` and records the first frame. If the requested distance
@@ -2159,7 +2160,12 @@ A miner row contains `cargo_bales`, `capacity_bales`, `unload_active` and
 contact-slot array, including null holes, and the optional `dock_entered_with`
 stable ID on both the miner and refinery. House rows follow requested-owner order
 and expose the existing economy's `credits`, `spent_credits` and `score`. A
-missing House has null economy; the observer never creates a wallet. The score is
+missing House has null economy; the observer never creates a wallet. Each present
+row carries `house_index`, its zero-based position in the simulation's House
+array, and a missing House carries null. A stored-name selector that matches more
+than one House (for example two Houses both named `GDI`) therefore emits one row
+per matching House in House array order, told apart by `house_index`; legacy
+receipts without the field still validate as one row per requested owner. The score is
 House+0x54E8, fed by refinery deposits (x5 per bale), kills and captures, rather
 than spendable cash. These immutable reads never send
 radio queries, advance timers or change cargo.

@@ -151,21 +151,20 @@ impl FlyingCredits {
         let Some(offset) = family(Mark::FlyingCredits) else {
             return out;
         };
+        let [left, top, width, height] =
+            super::ui_overlays::world_overlay_clip(zoom, viewport.map(|v| v as i32))
+                .map(|v| v as f32);
         for record in &self.live {
             let (x, y) = crate::util::lepton::absolute_leptons_to_screen(
                 record.coord.x,
                 record.coord.y,
                 record.coord.z,
             );
-            // The world attachment is already composited through wheel zoom
-            // before Tactical's text pass. Keep glyph size/rise in frame pixels
-            // while placing the anchor on the same zoomed map point.
-            let (x, y) = shifted(((x - camera[0]) * zoom, (y - camera[1]) * zoom), offset);
+            let (x, y) = shifted((x - camera[0], y - camera[1]), offset);
             let (x, y) = (
                 x + record.pixel_offset[0] as f32,
                 y + record.pixel_offset[1] as f32,
             );
-            let [left, top, width, height] = viewport.map(|side| side as f32);
             if x >= left && y >= top && x < left + width && y < top + height {
                 let rise = (record.life - 70).min(0);
                 let left = x - (font.text_width(&record.text) / 2) as f32;
@@ -192,6 +191,7 @@ impl FlyingCredits {
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
+    use crate::sim::vision_fixtures::FogStateFixtures;
 
     #[test]
     fn bounty_text_obeys_shroud_and_ages_once_per_composite() {
@@ -254,6 +254,15 @@ mod tests {
         }
         let rising = composite(&mut credits, camera, [0, 0, 2048, 2048]);
         assert_eq!(rising[0].position[1], first[0].position[1] - 1.0);
+        for zoom in [0.25, 1.25, 1.5, 1.99, 2.25, 4.0] {
+            let side = (2048.0 * zoom) as u32;
+            let scaled = credits.build_instances(&font, camera, zoom, [0, 0, side, side]);
+            assert_eq!(scaled.len(), rising.len());
+            for (glyph, original) in scaled.iter().zip(&rising) {
+                assert_eq!(glyph.position, original.position);
+                assert_eq!(glyph.size, original.size);
+            }
+        }
         assert!(
             rising.iter().all(|glyph| glyph.alpha == 1.0),
             "native labels do not fade"

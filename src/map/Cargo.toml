@@ -43,6 +43,7 @@ tests-map = []
 [dependencies]
 vera20k-util = { path = "../util" }
 vera20k-rules = { path = "../rules" }
+vera20k-values = { path = "../values" }
 glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

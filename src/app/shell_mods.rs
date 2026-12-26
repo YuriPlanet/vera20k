@@ -446,7 +446,7 @@ fn mods_notice(
         dialogs,
         process_assets,
         options_profile,
-        ShellBox::notice(text, ok),
+        ShellBox::readable_notice(text, ok),
         ShellMessageBoxPurpose::ModNotice,
     );
 }

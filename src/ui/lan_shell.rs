@@ -236,6 +236,18 @@ pub fn chat_key(
     code: Option<winit::keyboard::KeyCode>,
     text: Option<&str>,
 ) -> Option<Vec<u16>> {
+    chat_key_with_command(controller, dialog, code, text, None)
+}
+
+/// A local setup command can list all 120 seats. Applying either chat
+/// limit could silently drop a digit from the last player's amount.
+pub fn chat_key_with_command(
+    controller: &mut DialogController,
+    dialog: DialogResourceId,
+    code: Option<winit::keyboard::KeyCode>,
+    text: Option<&str>,
+    command: Option<&str>,
+) -> Option<Vec<u16>> {
     let node = controller.control(dialog, CHAT)?;
     if controller.focused_control(dialog) != Some(CHAT) {
         return None;
@@ -246,7 +258,27 @@ pub fn chat_key(
         let submitted = controller.drain_events().into_iter().any(
             |event| matches!(event, vera20k_gui::UiEvent::Submitted { node: n, .. } if n == node),
         );
-        if submitted {
+        if let Some(prefix) = command
+            && let Some(edit) = controller.gui_mut().edit_state(node)
+            && String::from_utf16_lossy(&edit.units)
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case(prefix))
+        {
+            if edit.units.len() > 2048 {
+                // An oversized paste must stay invalid even if more digits follow.
+                let invalid = format!("{prefix} ?");
+                if submitted {
+                    controller.set_text(dialog, CHAT, "");
+                    sent = Some(invalid.encode_utf16().collect());
+                } else {
+                    controller.set_text(dialog, CHAT, &invalid);
+                }
+            } else if submitted {
+                controller.set_text(dialog, CHAT, "");
+                sent = Some(edit.units);
+            }
+        } else if submitted {
             sent = submit_chat_edit(controller.gui_mut(), node);
         } else {
             cap_chat_edit(controller.gui_mut(), node);
@@ -948,6 +980,25 @@ mod tests {
         chat.append_message(message("ok"), 600, measure, |r, d| heard.push((r, d)));
         assert_eq!(rows(&chat), [hint, "ok"]);
         assert_eq!(heard, [(0, 0), (1, 0), (1, 0), (2, 0)]);
+    }
+
+    #[test]
+    fn room_credit_commands_keep_every_digit_without_extending_chat() {
+        let submit = |line: &str, command: Option<&str>| {
+            let (mut controller, _) = bb();
+            let enter = Some(winit::keyboard::KeyCode::Enter);
+            chat_key_with_command(&mut controller, PAGE.dialog, None, Some(line), command);
+            let sent = chat_key_with_command(&mut controller, PAGE.dialog, enter, None, command);
+            assert_eq!(controller.text(PAGE.dialog, CHAT), "");
+            String::from_utf16(&sent.unwrap()).unwrap()
+        };
+        for (seats, amount) in [(18, "10000"), (120, "1,000,000")] {
+            let line = format!(" /HC {}", vec![amount; seats].join("/"));
+            assert_eq!(submit(&line, Some("/hc")), line);
+            assert_eq!(submit(&line, None).len(), 110);
+        }
+        assert_eq!(submit(&format!("/hcz {}", "1".repeat(145)), Some("/hc")).len(), 110);
+        assert_eq!(submit(&format!("/hc {}", "1".repeat(2045)), Some("/hc")), "/hc ?");
     }
 
     #[test]

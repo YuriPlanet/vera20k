@@ -137,7 +137,7 @@ fn object_threshold_and_first_damage_order_matches_original_eighteen_controls() 
         let mut packet = input["damage"].as_i64().unwrap() as i32;
         let admitted = packet != 0;
         let (result, draws) = crate::sim::rng::trace_draws(|| {
-            commit(
+            receive(
                 &mut host,
                 &mut packet,
                 strength.get(),
@@ -215,7 +215,14 @@ fn object_live_reads_and_callback_returns_match_original_twenty_three_mutations(
                     "health":health.current(), "alive":u8::from(status.is_object_alive())}));
                 json!({"family":"tag", "kind":kind, "source":with_source})
             } else {
-                observe_virtual(health, status, callback, mode, i64::from(source), &mut virtuals);
+                observe_virtual(
+                    health,
+                    status,
+                    callback,
+                    mode,
+                    i64::from(source),
+                    &mut virtuals,
+                );
                 json!({"family":"virtual", "slot":virtual_slot(callback)})
             };
             let mut returned = identity.clone();
@@ -241,7 +248,9 @@ fn object_live_reads_and_callback_returns_match_original_twenty_three_mutations(
                         health.set_for_test(hp as i32);
                     }
                     if let Some(value) = writes["alive"].as_bool() {
-                        status.lifecycle_mut_for_test().set_object_alive_for_test(value);
+                        status
+                            .lifecycle_mut_for_test()
+                            .set_object_alive_for_test(value);
                     }
                     if let Some(value) = writes["strength"].as_i64() {
                         strength.set(value as i32);
@@ -262,7 +271,7 @@ fn object_live_reads_and_callback_returns_match_original_twenty_three_mutations(
         };
         let mut packet = input["damage"].as_i64().unwrap() as i32;
         let (result, draws) = crate::sim::rng::trace_draws(|| {
-            commit(
+            receive(
                 &mut host,
                 &mut packet,
                 strength.get(),

@@ -135,7 +135,8 @@ impl MatchSession {
         if was_observer && !observer {
             change.roster = true;
             change.options = true;
-            if self.network_no_open_player_row() {
+            let in_place = self.network_no_open_player_row();
+            if in_place && !self.network_playable_spectator_rows().contains(&row) {
                 // VERA's rooms keep the spectator watching, in the join
                 // queue for the next free seat.
                 if self.network_several_observers() {
@@ -156,9 +157,13 @@ impl MatchSession {
                 observer_row.unwrap_or(row)
             };
             self.change_network_row_kind(left, NetworkRowKind::OpenObserver, own_move)?;
-            let free = self
-                .network_free_row(false)
-                .ok_or_else(|| anyhow::anyhow!("no Open row after 0x5E9510"))?;
+            let free = if in_place {
+                row
+            } else {
+                self.network_free_row(false).ok_or_else(|| {
+                    anyhow::anyhow!("no Open player row after leaving the spectator seat")
+                })?
+            };
             let human = &mut self.editable_network_setup()?.humans[index];
             human.set_observer(false);
             human.slot.country_random = true;

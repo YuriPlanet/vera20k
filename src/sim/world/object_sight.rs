@@ -385,13 +385,12 @@ fn update_object_sight_for_viewers_source(
     if fog_state.width() == 0 || fog_state.height() == 0 {
         return;
     }
-    let terrain = context.terrain().or(resolved_terrain);
     let geometry = vision::entity_sight_geometry(
         entity,
         status.on_bridge(),
         owner,
         config,
-        terrain,
+        resolved_terrain,
         config.sight_ability(entity, interner, context.rules()),
         override_radius,
     );
@@ -441,7 +440,7 @@ fn update_object_sight_for_viewers_source(
             geometry,
             config,
             heights.and_then(|heights| heights.cell_levels(resolved_terrain)),
-            terrain,
+            resolved_terrain,
             cells,
         )
     };
@@ -948,7 +947,7 @@ pub(super) fn refresh_object_sight_border_on(
         crate::sim::movement::ground_pose::object_world_z_leptons(
             entity,
             status.on_bridge(),
-            context.terrain().or(resolved_terrain.as_ref()),
+            resolved_terrain.as_ref(),
         ),
     );
     //567DA0 has no RevealArea house gate: an enemy's source still
@@ -965,12 +964,7 @@ pub(super) fn refresh_object_sight_border_on(
         },
     };
     for &viewer in viewers {
-        let _seat = seat_map_walk(
-            session,
-            houses,
-            context.terrain().or(resolved_terrain.as_ref()),
-            viewer,
-        );
+        let _seat = seat_map_walk(session, houses, resolved_terrain.as_ref(), viewer);
         //The border reads this client's native +0x260, not a
         //viewer-local contribution. An alternate RevealToAll walk leaves
         //that ordinary cache intact; constructor `0x006F2D96` starts it
@@ -1022,9 +1016,8 @@ impl Simulation {
                 trace.border_scans.push((origin, radius));
             }
         });
-        let cells = context
-            .terrain()
-            .or(resolved_terrain.as_ref())
+        let cells = resolved_terrain
+            .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         fog.refresh_sight_border(
             viewer,
@@ -1095,7 +1088,7 @@ pub fn reveal_uncached_object_sight(
         if crate::sim::movement::air_movement::current_fly_height(
             entity,
             status.on_bridge(),
-            context.terrain().or(resolved_terrain.as_ref()),
+            resolved_terrain.as_ref(),
         ) == 0
         {
             radius = 1;
@@ -1119,7 +1112,7 @@ pub fn reveal_uncached_object_sight(
             let location = crate::sim::movement::ground_pose::object_location(
                 entity,
                 status.on_bridge(),
-                context.terrain().or(resolved_terrain.as_ref()),
+                resolved_terrain.as_ref(),
             );
             let cell = ((location.x / 256) as u16, (location.y / 256) as u16);
             let config = sight_reveal_config(
@@ -1191,7 +1184,7 @@ pub fn reveal_uncached_object_sight(
         status.on_bridge(),
         entity.owner(),
         &config,
-        context.terrain().or(resolved_terrain.as_ref()),
+        resolved_terrain.as_ref(),
         config.sight_ability(entity, interner, context.rules()),
         None,
     );
@@ -1247,12 +1240,7 @@ pub fn reveal_uncached_object_sight(
     }
     let heights = sight_height_grid(&*fog, path_grid_slot, resolved_terrain.as_ref(), &config);
     for &viewer in viewers.iter() {
-        let _seat = seat_map_walk(
-            session,
-            &*houses,
-            context.terrain().or(resolved_terrain.as_ref()),
-            viewer,
-        );
+        let _seat = seat_map_walk(session, &*houses, resolved_terrain.as_ref(), viewer);
         let border_origin = reveal_area(
             object_placement_scope_depth,
             occupancy,

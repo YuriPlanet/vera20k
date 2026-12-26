@@ -218,7 +218,8 @@ pub fn build_ares_software_cursor(
             let Some((start, count, interval_ms)) = layout(cursor, mini) else {
                 continue;
             };
-            let sequence_frames: Vec<SoftwareCursorFrame> = (start..start + count)
+            let end = start.saturating_add(count).min(art.frames);
+            let sequence_frames: Vec<SoftwareCursorFrame> = (start..end)
                 .filter_map(|frame| {
                     frames
                         .entry(frame)

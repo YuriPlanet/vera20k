@@ -57,32 +57,25 @@ fn menu_combo_rect(
     let show_seat = plan.shows_lobby(LobbyElement::SeatMenu);
     let show_copilot = state.shows_copilot_menu();
 
-    // Anchor Profile above the optional tools in every layout. The wide
-    // column packs just the visible tools below it.
-    if id == SkirmishComboId::ProfileMenu {
-        return layout.statics.get(PROFILE_MENU);
-    }
+    // Pack the visible tools from the first slot. On two-column layouts
+    // with profiles, the picker and co-pilot keep their own row above the tools.
+    let profiles = plan.shows_profiles();
     let tools = [
+        (SkirmishComboId::ProfileMenu, PROFILE_MENU, profiles),
         (SkirmishComboId::TeamMenu, TEAM_MENU, show_team),
         (SkirmishComboId::SeatMenu, SEAT_MENU, show_seat),
         (SkirmishComboId::CopilotMenu, COPILOT_MENU, show_copilot),
     ];
-    let mut slot = 0;
-    for (combo, key, shown) in tools {
-        if !shown {
-            continue;
-        }
-        if combo == id {
-            let at = if layout.keeps_monitor() {
-                tools[slot].1
-            } else {
-                key
-            };
-            return layout.statics.get(at);
-        }
-        slot += 1;
-    }
-    None
+    let mut visible = tools.into_iter().filter(|&(_, _, shown)| shown);
+    let key = if layout.keeps_monitor() {
+        tools[visible.position(|(combo, _, _)| combo == id)?].1
+    } else if profiles {
+        visible.find(|&(combo, _, _)| combo == id)?.1
+    } else {
+        let slots = [PROFILE_MENU, COPILOT_MENU, TEAM_MENU, SEAT_MENU];
+        slots[visible.position(|(combo, _, _)| combo == id)?]
+    };
+    layout.statics.get(key)
 }
 
 pub const fn combo_dropdown_max_visible_rows(id: SkirmishComboId) -> i32 {
@@ -166,6 +159,7 @@ pub fn combo_items(
         SkirmishComboId::Team(_) => team_items(state, maps),
         SkirmishComboId::TeamMenu => super::team_menus::team_menu_items(state, maps),
         SkirmishComboId::SeatMenu => super::team_menus::seat_menu_items(state, maps),
+        SkirmishComboId::ProfileMenu if !state.menu_plan().shows_profiles() => Vec::new(),
         SkirmishComboId::ProfileMenu => (0..state.profile_choices.len())
             .map(SkirmishComboItem::ProfileChoice)
             .chain([SkirmishComboItem::CustomizeProfiles])
@@ -410,11 +404,9 @@ pub fn combo_open(state: &SkirmishShellState, id: SkirmishComboId) -> bool {
                     .get(row.saturating_sub(1))
                     .is_some_and(SkirmishShellOpponent::is_active)
         }
-        // Teams follow the same gate; seats, Play Profiles, and Co-pilot are always available.
         SkirmishComboId::TeamMenu => state.selected_mode_allies_allowed,
-        SkirmishComboId::SeatMenu
-        | SkirmishComboId::ProfileMenu
-        | SkirmishComboId::CopilotMenu => true,
+        SkirmishComboId::ProfileMenu => state.menu_plan().shows_profiles(),
+        SkirmishComboId::SeatMenu | SkirmishComboId::CopilotMenu => true,
     }
 }
 

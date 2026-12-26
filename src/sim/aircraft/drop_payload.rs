@@ -68,12 +68,13 @@
 //!
 //! ## Dependency rules
 //! - Part of sim/ — depends on rules/, map/, util/native_trig, sim/cell_rect,
-//!   sim/movement, sim/passenger, sim/world.
+//!   sim/find_nearby_cell, sim/movement, sim/passenger, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::map::bridge_facts::{BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::cell_passability_map;
@@ -83,6 +84,9 @@ use crate::sim::cell_rect::{
 use crate::sim::components::DriveCoord;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::{
+    NearbyArgs, NearbyFootprint, PassabilityArgs, nearby_passable_cell,
+};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -92,7 +96,7 @@ use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::parachute_descent::attach_parachute_anim;
 use crate::sim::movement::parachute_descent::begin_parachute_descent;
 use crate::sim::movement::{ground_pose, walk_head};
-use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::occupancy::{OccupancyGrid, RawCellOccupationGrid};
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::passenger::PassengerRole;
 use crate::sim::passenger::{DepartureFailure, DepartureRoute, depart_cargo_head};
@@ -596,26 +600,8 @@ fn paradrop(
         return Err(DepartureFailure::Placement);
     }
 
-    let (speed_type, movement_zone) = {
-        let rider = entities
-            .get(passenger)
-            .ok_or(DepartureFailure::MissingPassenger)?;
-        let object_type = interner.object_type(rider.type_ref(), rules);
-        (
-            rider
-                .locomotor
-                .as_ref()
-                .map(|locomotor| locomotor.speed_type())
-                .or_else(|| object_type.map(|object_type| object_type.speed_type))
-                .unwrap_or(crate::rules::locomotor_type::SpeedType::Foot),
-            rider
-                .locomotor
-                .as_ref()
-                .map(|locomotor| locomotor.movement_zone())
-                .or_else(|| object_type.map(|object_type| object_type.movement_zone))
-                .unwrap_or(crate::rules::locomotor_type::MovementZone::Normal),
-        )
-    };
+    let (speed_type, movement_zone) = passenger_movement(entities, interner, rules, passenger)
+        .ok_or(DepartureFailure::MissingPassenger)?;
     let admitted = landing_cell.is_some_and(|(terrain, cell)| {
         check_cell_passability(
             &canonical_cell_ref(terrain, cell),
@@ -668,6 +654,105 @@ fn paradrop(
         placement: PlacementEvidence::MarkSucceeded,
         logic_eligible: true,
     })
+}
+
+/// The SpeedType and MovementZone [`paradrop`] tests a landing cell with.
+fn passenger_movement(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    passenger: u64,
+) -> Option<(SpeedType, MovementZone)> {
+    let rider = entities.get(passenger)?;
+    let locomotor = rider.locomotor.as_ref();
+    let object_type = interner.object_type(rider.type_ref(), rules);
+    Some((
+        locomotor
+            .map(|locomotor| locomotor.speed_type())
+            .or_else(|| object_type.map(|object_type| object_type.speed_type))
+            .unwrap_or(SpeedType::Foot),
+        locomotor
+            .map(|locomotor| locomotor.movement_zone())
+            .or_else(|| object_type.map(|object_type| object_type.movement_zone))
+            .unwrap_or(MovementZone::Normal),
+    ))
+}
+
+/// VERA ([`RuleSet::paradrops_beside_crowd`]): a cell near `target` with room
+/// for `plane`'s next passenger. A clear three by three block comes first, as
+/// the plane drops half a cell to the side of its course, then a single cell;
+/// ground connected to `target` comes before ground that is not. The search is
+/// [`nearby_passable_cell`], whose cell test is the one [`paradrop`] makes, and
+/// draws no random number.
+pub(super) fn open_ground_near(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    interner: &StringInterner,
+    map: &WorldMap,
+    frame: u32,
+    rules: &RuleSet,
+    plane: u64,
+    target: (i32, i32),
+) -> Option<(u16, u16)> {
+    let cargo = entities.get(plane)?.passenger_role().cargo()?;
+    let passenger = *cargo.passengers().first()?;
+    let (speed_type, movement_zone) = passenger_movement(entities, interner, rules, passenger)?;
+    let terrain = map.resolved_terrain.as_ref()?;
+    let zone = map.zone_grid.as_ref().and_then(|zones| {
+        zones.get_zone_id_native(
+            terrain,
+            (target.0 as u16, target.1 as u16),
+            movement_zone,
+            false,
+        )
+    });
+    let search = |required_zone_id, size: i32| {
+        // The search anchors a block at its corner; this centres it.
+        let half = size / 2;
+        nearby_passable_cell(
+            playfield_bounds,
+            playfield_size_height,
+            occupancy,
+            raw_occupation,
+            entities,
+            terrain_objects,
+            map.zone_grid.as_ref(),
+            map.path_grid.as_deref(),
+            Some(terrain),
+            map.overlay_grid.as_ref(),
+            frame,
+            (target.0 - half, target.1 - half),
+            NearbyArgs {
+                allow_bridge_cells: false,
+                ..NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type,
+                        required_zone_id,
+                        movement_zone,
+                        bridge_aware_zone: false,
+                    },
+                    NearbyFootprint::new(size, size),
+                )
+            },
+        )
+        .filter(|&cell| cell != (0, 0))
+        .map(|(x, y)| (x + half as u16, y + half as u16))
+        // The search tests a block's corner alone for the playfield and for a
+        // bridge; [`paradrop`] refuses its centre over either.
+        .filter(|&(x, y)| {
+            let (x, y) = (i32::from(x) * 256 + 128, i32::from(y) * 256 + 128);
+            let cell = NativeCellQuery::canonical(terrain).lookup_world(x, y);
+            terrain.native_cell_flags(cell) & BRIDGE_FLAG_STRUCTURAL == 0
+                && cell_is_in_playfield_leptons((x, y, 0), playfield_bounds, Some(terrain))
+        })
+    };
+    zone.and_then(|zone| search(Some(zone), 3).or_else(|| search(Some(zone), 1)))
+        .or_else(|| search(None, 3))
+        .or_else(|| search(None, 1))
 }
 
 /// Drop_Payload's success tail (`0x00415DF6..0x00415EAA`) up to the

@@ -230,7 +230,7 @@ pub(crate) fn launch(
         "ForceShield launched at ({}, {}) by '{}', {} buildings shielded",
         target_rx,
         target_ry,
-        interner.resolve(owner),
+        houses.display_name(owner, interner),
         shielded.len()
     );
 

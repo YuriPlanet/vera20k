@@ -144,6 +144,11 @@ pub(in crate::app::shell_wol) fn service_event(
                 if high_score {
                     request(owners.wol.as_mut(), WolServiceRequest::HighScores(vec![key]));
                 }
+                // 0x007A6495: queue the joining user's locale (`0xB765F8`).
+                if let Some(visit) = owners.wol.as_mut() {
+                    visit.queue_locale(&name);
+                    visit.flush_locale_queue();
+                }
                 sort_lobby(
                     owners.wol.as_mut(),
                     owners.wol_lobby_globals,
@@ -804,6 +809,7 @@ pub(in crate::app::shell_wol) fn net_status(
             return;
         }
         visit.disconnected = true;
+        visit.clear_locale_queue();
         if let Some(lobby) = visit.lobby_mut() {
             lobby.current = None;
             lobby.pending = None;
@@ -814,6 +820,7 @@ pub(in crate::app::shell_wol) fn net_status(
     }
     visit.connected = false;
     visit.disconnected = true;
+    visit.clear_locale_queue();
     let Some(lobby) = visit.lobby_mut() else {
         return;
     };
@@ -1128,8 +1135,9 @@ pub(in crate::app::shell_wol) fn page_received(
         color: wol_chat::PAGE_COLOR,
     };
     if in_game {
-        let row = String::from_utf16_lossy(&line.text);
-        effects.in_match_rows.push(row);
+        effects
+            .in_match_pages
+            .push((from.name.clone(), String::from_utf16_lossy(&text)));
     } else {
         super::page::append_page_line(owners.wol.as_mut(), rt.dialogs, rt.renderer, line.clone());
         // The walk down the stack stops at the first `0x53F`: the lobby's

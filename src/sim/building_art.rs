@@ -12,6 +12,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::util::native_x87::MaskedX87Ordering::Greater;
+pub use vera20k_sim_world::sim::building_art_state::firestorm_body_frames;
 
 pub(crate) use vera20k_sim_world::sim::building_art_state::BUILDING_ANIM_SLOTS;
 pub use vera20k_sim_world::sim::building_art_state::{BuildingArt, BuildingTintSample};
@@ -76,7 +77,6 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::grant_house_self_heal;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::reveal_sight_to_current_house;
-pub(crate) use admission::HasEngineer;
 pub(crate) use admission::disable_returned_tech_building;
 pub(crate) use admission::enable_building_after_owner_change;
 pub(crate) use admission::finish_authored_building_enable;
@@ -547,6 +547,19 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.building_art.mark_actually_placed();
         }
+        crate::sim::world::create_building_gap_on_grand_opening(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.fog,
+            &self.house_alliances,
+            &self.session,
+            &self.houses,
+            &self.map.resolved_terrain,
+            &self.power_states,
+            &self.reveal_viewers,
+            id,
+            rules,
+        );
         announce_super_weapon_building_complete(
             &self.substrate.entities,
             &mut self.interner,
@@ -589,29 +602,32 @@ impl Simulation {
         if rules.ares() {
             self.create_ares_initial_payload(id, rules, effects);
         }
-        // 446EE2..446FAA: a HoverPad building's bundled PadAircraft, spawned
-        // at the dock when SeparateAircraft is off and this is not a capture.
-        // Phobos replaces the 446F67 PoseDir call with GetLandingDir, so the
-        // building's AircraftDockingDir wins, then PoseDir.Production; a stock
-        // game uses stock PoseDir.
+        // A HoverPad building spawns its bundled PadAircraft at the building's
+        // center coordinate (ground level, without DockingOffset shifts) when
+        // SeparateAircraft is off and the building is not being captured.
+        // Phobos overrides the spawn facing through the building's dock dir,
+        // then PoseDir.Production; stock rules use PoseDir.
         if !captured
             && !rules.general.separate_aircraft
             && hover_pad
             && let Some(type_id) = pad_aircraft_type.as_deref()
-            && let Some(dock) = crate::sim::movement::building_dock_coordinate(
-                &self.substrate.entities,
-                id,
-                None,
-                self.map.resolved_terrain.as_ref(),
-                rules,
-                &self.interner,
-            )
+            && let Some(center) =
+                self.substrate
+                    .entities
+                    .get_with_status(id)
+                    .map(|(building, status)| {
+                        crate::sim::movement::ground_pose::object_get_coords(
+                            building,
+                            status.on_bridge(),
+                            self.map.resolved_terrain.as_ref(),
+                        )
+                    })
             && let (Ok(rx), Ok(ry)) = (
-                u16::try_from(crate::util::lepton::lepton_to_cell(dock.x)),
-                u16::try_from(crate::util::lepton::lepton_to_cell(dock.y)),
+                u16::try_from(crate::util::lepton::lepton_to_cell(center.x)),
+                u16::try_from(crate::util::lepton::lepton_to_cell(center.y)),
             )
         {
-            let z = u8::try_from(dock.z / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+            let z = u8::try_from(center.z / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
                 .unwrap_or(0);
             let facing = if rules.phobos() {
                 self.substrate
@@ -631,19 +647,20 @@ impl Simulation {
             } else {
                 rules.pose_dir_production()
             };
-            if let Some(spawned) = self
-                .construct_object_limbo_at_height(type_id, owner, rx, ry, facing, z, rules, effects)
-                && self
-                    .reveal_constructed_object_at_coord_with_overlay_context(
-                        spawned,
-                        dock,
-                        facing,
-                        crate::sim::world::PlacementEvidence::EvaluateMark,
-                        rules,
-                        registry,
-                        effects,
-                    )
-                    .is_some()
+            let bracket = self.open_object_placement_scope();
+            if let Some(spawned) = self.construct_object_limbo_at_height(
+                type_id, owner, rx, ry, facing, z, rules, effects,
+            ) && self
+                .reveal_constructed_object_at_coord_with_overlay_context(
+                    spawned,
+                    center,
+                    facing,
+                    crate::sim::world::PlacementEvidence::EvaluateMark,
+                    rules,
+                    registry,
+                    effects,
+                )
+                .is_some()
             {
                 let frame = self.session.binary_frame();
                 let _ = self.mission_queue_exact(
@@ -655,21 +672,26 @@ impl Simulation {
                     frame,
                     &crate::sim::mission::authority::LiveReadyInputProvider { rules },
                 );
-                for message in [
+                crate::sim::radio::transmit(
+                    self,
+                    spawned,
+                    id,
                     crate::sim::radio::RadioMessage::Hello,
+                    crate::sim::radio::RadioPayload::default(),
+                    rules,
+                    effects,
+                );
+                crate::sim::radio::transmit(
+                    self,
+                    id,
+                    spawned,
                     crate::sim::radio::RadioMessage::Tether,
-                ] {
-                    crate::sim::radio::transmit(
-                        self,
-                        id,
-                        spawned,
-                        message,
-                        crate::sim::radio::RadioPayload::default(),
-                        rules,
-                        effects,
-                    );
-                }
+                    crate::sim::radio::RadioPayload::default(),
+                    rules,
+                    effects,
+                );
             }
+            self.close_object_placement_scope(bracket);
         }
     }
 }
@@ -2455,19 +2477,6 @@ fn firestorm_body_frame(
     } else {
         object.firestorm_wall.then_some(0)
     }
-}
-
-/// Every frame [`firestorm_body_frame`] can answer for `object` beyond the
-/// ordinary ones, for a consumer that must hold an image before DrawBody
-/// asks for it: an Ares `Firestorm.Wall` section's connection frames. A
-/// stock `FirestormWall=` type keeps frame 0.
-pub fn firestorm_body_frames(object: &ObjectType, rules: &RuleSet) -> impl Iterator<Item = u16> {
-    rules
-        .ares_form()
-        .then(|| crate::sim::ares_firestorm::firewall_body_frames(object))
-        .flatten()
-        .into_iter()
-        .flatten()
 }
 
 /// Current `BuildingClass::GetCurrentFrame @ 0x0043EF90`, shared by live

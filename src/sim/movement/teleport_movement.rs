@@ -229,81 +229,6 @@ pub use vera20k_sim_world::sim::movement::teleport_state::{
     ChronoWarp, ChronoWarpDelay, TeleportPhase, TeleportRuntime, TeleportState, WarpInExtraDelay,
 };
 
-impl crate::sim::game_entity::GameEntity {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn chrono_warp_for_test(&self) -> Option<&ChronoWarp> {
-        self.chrono_warp()
-    }
-
-    /// The Chronosphere warp, on the active Teleport or one a Drive suspended:
-    /// it holds the owner's `+0x271` and `+0x27C` whichever locomotor is active.
-    pub(crate) fn chrono_warp(&self) -> Option<&ChronoWarp> {
-        self.locomotor.as_ref()?.warp_teleport()?.chrono()
-    }
-
-    pub(crate) fn chrono_warp_mut(&mut self) -> Option<&mut ChronoWarp> {
-        self.locomotor.as_mut()?.warp_teleport_mut()?.chrono_mut()
-    }
-
-    /// The warp on the active Teleport, whose Process runs its states: this
-    /// Teleport's own state (`+0x38`, `0x0071935F`) or the owner's latch
-    /// (`0x00719351`), which only the active warp Teleport holds.
-    pub(crate) fn active_chrono_warp(&self) -> Option<&ChronoWarp> {
-        self.locomotor.as_ref()?.teleport_runtime()?.chrono()
-    }
-
-    /// Techno `+0x27C`, the Chronosphere's warp latch.
-    pub fn chrono_warp_latch(&self) -> bool {
-        self.chrono_warp().is_some_and(ChronoWarp::latched)
-    }
-
-    /// View of the owned Teleport effect, including a suspended instance.
-    /// Active locomotor queries and Process use only the active payload.
-    pub fn teleport_state(&self) -> Option<&TeleportState> {
-        self.locomotor.as_ref()?.teleport_effect_state()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_teleport_state_for_test(&mut self, state: Option<TeleportState>) {
-        use super::locomotor::LocomotorState;
-        if self
-            .locomotor
-            .as_ref()
-            .is_none_or(|l| !l.has_teleport_instance())
-        {
-            if state.is_none() {
-                return;
-            }
-            let teleport = LocomotorState::for_test_kind(LocomotorKind::Teleport);
-            if let Some(active) = self.locomotor.take() {
-                // Supplied Foot warp flags must not reclassify an already
-                // active Walk/Drive fixture or discard its paid state. Keep
-                // the effect in the same suspended-instance view used above.
-                self.locomotor = Some(super::locomotion::piggyback::suspend_effect_for_test(
-                    active, teleport,
-                ));
-            } else {
-                self.locomotor = Some(teleport);
-            }
-        }
-        let runtime = self
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .teleport_instance_for_test_mut()
-            .unwrap();
-        runtime.install_state_for_test(state);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn teleport_state_for_test_mut(&mut self) -> Option<&mut TeleportState> {
-        self.locomotor
-            .as_mut()?
-            .teleport_instance_for_test_mut()?
-            .warp_mut_for_test()
-    }
-}
-
 /// The four chrono-delay inputs (`ChronoTrigger`, `ChronoDistanceFactor`,
 /// `ChronoMinimumDelay`, `ChronoRangeMinimum`), taken from `[General]` or from
 /// a Phobos type override.
@@ -1681,6 +1606,7 @@ mod cell_destination_tests;
 #[cfg(all(test, tests_sim_movement))]
 mod tests {
     use super::*;
+    use crate::sim::game_entity::GameEntityFixtures;
 
     use crate::rules::locomotor_type::LocomotorKind;
     use crate::sim::game_entity::GameEntity;

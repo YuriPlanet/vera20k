@@ -485,7 +485,9 @@ pub struct RadiationState {
     /// Exactly positive-zero entries are omitted; negative results clamp to 0.
     cells: RadCells,
     /// Sparse retained Phobos CellExt::RadLevels contributions, keyed by the
-    /// site that wrote them. `serde(default)` accepts a stock save.
+    /// site that wrote them. Site ids allocate in creation order, so this
+    /// ordered map iterates in the same append order as native's vector
+    /// `CellExt::RadLevels`. `serde(default)` accepts a stock save.
     site_cells: RadSiteCells,
     /// Sites by stable identity. A stock game has at most one per center;
     /// Phobos keeps one per distinct (center, spread, type, invoker) field.
@@ -951,8 +953,10 @@ impl RadiationState {
         self.cells.get(&cell).copied().unwrap_or(0.0)
     }
 
-    /// Per-site levels of one cell, in site-ID order: the input the damage
-    /// path groups by radiation type, as native `CellExt::RadLevels` is.
+    /// Per-site levels of one cell in site-ID (creation) order, the input the
+    /// damage path groups by radiation type. Native `CellExt::RadLevels` is a
+    /// `std::vector<RadLevel>` appended when each site activates, so this is
+    /// the same order.
     pub fn cell_site_levels(
         &self,
         cell: (u16, u16),
@@ -1254,17 +1258,9 @@ impl RadiationState {
     /// (`BuildingClass::ReceiveDamage @ 0x00442230`, spawning `DamageFireTypes`
     /// anims) but no stock warhead sets it — all 29 are `Sparky=no`.
     ///
-    /// RESIDUAL (GSI-04.21) — one live non-radiation hazard exists and belongs to a
-    /// different owner: `AnimTypeClass Damage=` (`+0x2A8`) accumulates in
-    /// `AnimClass::AI @ 0x00423AC0` and applies through `Apply_area_damage @
-    /// 0x00489280`. In ordinary skirmish its only producers are building and bridge
-    /// debris (`DBRIS*`, `Damage=10/20`, `Warhead=HE`), so the gap is owned by
-    /// `sim/anim_class.rs`, not by this module.
-    /// - Trigger: standing next to a collapsing building or bridge.
-    /// - Player effect: debris that should hurt is inert.
-    /// - Frequency: every structure and bridge death.
-    /// - Downstream risk: it spawns damage events from the animation pass, so it
-    ///   needs the same ordering care as any other non-combat damage commit.
+    /// Animation damage belongs to `sim::anim_class`. Non-bouncing animations
+    /// accumulate positive `Damage=` each frame. Stock building and bridge
+    /// debris bounce and deal damage on contact or landing.
     pub fn apply_detonation(
         &mut self,
         det: RadDetonation,

@@ -9,7 +9,7 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{
-    ABSTRACT_OBJECT_TARGET_KIND, CELL_TARGET_KIND, Command, CommandEnvelope, CommandRecord,
+    ABSTRACT_OBJECT_TARGET_KIND, Command, CommandEnvelope, CommandRecord,
     MEGAMISSION_ACTION_OFFSET, MEGAMISSION_DESTINATION_KIND_OFFSET,
     MEGAMISSION_DESTINATION_VALUE_OFFSET, MEGAMISSION_OPCODE, MEGAMISSION_SECONDARY_KIND_OFFSET,
     MEGAMISSION_SECONDARY_VALUE_OFFSET, MEGAMISSION_SOURCE_KIND_OFFSET,
@@ -41,7 +41,7 @@ struct FormationKey {
 
 fn cell_key(action: u8, target: i32, (rx, ry): (u16, u16)) -> Option<FormationKey> {
     let (x, y) = (rx as i16, ry as i16);
-    let (destination, _) = MegaMissionTarget::Cell { x, y }.token().ok()?;
+    let (destination, _) = MegaMissionTarget::Cell { x, y }.order_token().ok()?;
     Some(FormationKey {
         action,
         target,
@@ -81,9 +81,7 @@ fn record_key(record: &CommandRecord) -> Option<FormationKey> {
         );
     }
     let p = record.payload();
-    if record.opcode() != MEGAMISSION_OPCODE
-        || p[MEGAMISSION_DESTINATION_KIND_OFFSET] != CELL_TARGET_KIND
-    {
+    if record.opcode() != MEGAMISSION_OPCODE {
         return None;
     }
     let destination = i32::from_le_bytes(
@@ -92,7 +90,7 @@ fn record_key(record: &CommandRecord) -> Option<FormationKey> {
             .ok()?,
     );
     let MegaMissionTarget::Cell { x, y } =
-        MegaMissionTarget::from_token(destination, CELL_TARGET_KIND)?
+        MegaMissionTarget::from_order_token(destination, p[MEGAMISSION_DESTINATION_KIND_OFFSET])?
     else {
         return None;
     };
@@ -153,11 +151,11 @@ pub(super) trait FormationCommand {
 fn write_formation_destination(record: &mut CommandRecord, destination: (i16, i16)) {
     // A raw token can decode to coordinates we cannot encode. Keep
     // the original order in that case, just as a single order would.
-    let Ok((token, _)) = MegaMissionTarget::Cell {
+    let Ok((token, kind)) = MegaMissionTarget::Cell {
         x: destination.0,
         y: destination.1,
     }
-    .token() else {
+    .order_token() else {
         return;
     };
     if record.opcode() == MoveTogetherRecord::OPCODE {
@@ -166,6 +164,8 @@ fn write_formation_destination(record: &mut CommandRecord, destination: (i16, i1
     }
     record.payload_mut()[MEGAMISSION_DESTINATION_VALUE_OFFSET..MEGAMISSION_DESTINATION_KIND_OFFSET]
         .copy_from_slice(&token.to_le_bytes());
+    // A formation can straddle the boundary in either direction.
+    record.payload_mut()[MEGAMISSION_DESTINATION_KIND_OFFSET] = kind;
 }
 
 impl FormationCommand for Command {

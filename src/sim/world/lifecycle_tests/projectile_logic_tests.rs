@@ -514,6 +514,7 @@ fn gsi_05_02_lethal_terrain_unregisters_and_inactive_slot_cannot_roundtrip() {
                 distance_leptons: 0,
                 warhead_ref,
                 near_center_ic_isolation_eligible: false,
+                ignore_defenses: false,
             },
         )],
         &mut crate::sim::world::FrameEffects::default(),

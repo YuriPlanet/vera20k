@@ -19,7 +19,6 @@ use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, 
 use crate::render::batch::{DepthAxis, SpriteInstance};
 use crate::render::draw_state::DrawState;
 use crate::render::native_z::{ZGradient, pack_z_gradient, shp_frame_flag};
-use crate::render::palette_light::PaletteLight;
 use crate::render::sprite_atlas::{ShpSpriteEntry, ShpSpriteKey, SpriteAtlas, tiled_anim_key};
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::render::terrain_draw::TerrainPiece;
@@ -351,7 +350,9 @@ fn tiled_column(
         // Stock ANIM.PAL convert at [0x0087F6C0]: 53-row Convert.
         53
     };
-    tile.palette_light = PaletteLight::plain(palette_rows, body.palette_light.brightness())
+    tile.palette_light = body
+        .palette_light
+        .as_plain_light(palette_rows)
         .with_colour_word(body.palette_light.colour_word());
     tile.tint = [1.0; 3];
     tile.alpha = 1.0;

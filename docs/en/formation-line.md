@@ -43,6 +43,22 @@ dot.
 - Shift counts when the mouse button goes down. The orders are the same
   ordinary Moves as for the line.
 
+## Queue formations
+
+Hold **Z** for Planning Mode, then hold **F** and drag with the left mouse
+button. Release the mouse to add a waypoint. Keep Z held and draw more lines,
+hold Shift as you start a drag for a block, or release F to add ordinary
+waypoints. Release Z to start the route.
+
+While you hold Z, a dashed line runs from each unit to its first green dot
+and then to its own dot in every following formation. An ordinary waypoint
+brings the lines together. Each formation has one shared marker for editing.
+Deleting a waypoint removes its dots and reconnects the remaining route.
+
+If a selected unit cannot take its spot, the game skips the entire new
+formation and keeps the earlier waypoints. Make sure all units can move
+before you try again.
+
 ## Formation lock
 
 Select two or more units and press **Formation Lock** (O by default). The

@@ -14,9 +14,26 @@ use super::{
 };
 use crate::util::lookup_hash::LookupMap;
 
+/// In-place type conversion applies only to mobile actors. A building keeps
+/// its type until removal or replacement, so both lists have the same writers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum OwnedList {
+    Category(EntityCategory),
+    Building(InternedId),
+}
+
+fn owned_lists(entity: &GameEntity) -> impl Iterator<Item = (InternedId, OwnedList)> {
+    let owner = entity.owner();
+    let category = entity.category();
+    std::iter::once((owner, OwnedList::Category(category))).chain(
+        (category == EntityCategory::Structure)
+            .then(|| (owner, OwnedList::Building(entity.type_ref()))),
+    )
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Indexes {
-    owned: LookupMap<(InternedId, EntityCategory), Vec<u64>>,
+    owned: LookupMap<(InternedId, OwnedList), Vec<u64>>,
     /// Bucket, enter order and stable ID in tracker query order.
     airborne: BTreeSet<(u16, u64, u64)>,
     /// An animation can be cleared before it expires. Its expiry may visit
@@ -26,14 +43,14 @@ pub(super) struct Indexes {
 
 impl Indexes {
     pub(super) fn add(&mut self, id: u64, entity: &GameEntity) {
-        self.list_owned(id, (entity.owner(), entity.category()));
+        self.list_owned(id, entity);
         self.airborne.extend(airborne_entry(entity));
         self.anim_holders
             .extend(entity.held_anims().map(|anim| (anim, id)));
     }
 
     pub(super) fn remove(&mut self, id: u64, entity: &GameEntity) {
-        self.unlist_owned(id, (entity.owner(), entity.category()));
+        self.unlist_owned(id, entity);
         if let Some(entry) = airborne_entry(entity) {
             self.airborne.remove(&entry);
         }
@@ -42,44 +59,45 @@ impl Indexes {
         }
     }
 
-    /// Put `id` on the `key` owner's list, in order. Ids mostly arrive
-    /// ascending, so this mostly appends.
-    fn list_owned(&mut self, id: u64, key: (InternedId, EntityCategory)) {
-        let ids = self.owned.entry(key).or_default();
-        if let Err(index) = ids.binary_search(&id) {
-            ids.insert(index, id);
+    /// IDs mostly arrive in ascending order, so this usually appends.
+    fn list_owned(&mut self, id: u64, entity: &GameEntity) {
+        for key in owned_lists(entity) {
+            let ids = self.owned.entry(key).or_default();
+            if let Err(index) = ids.binary_search(&id) {
+                ids.insert(index, id);
+            }
         }
     }
 
-    /// Take `id` off the `key` owner's list.
-    fn unlist_owned(&mut self, id: u64, key: (InternedId, EntityCategory)) {
-        if let Some(ids) = self.owned.get_mut(&key)
-            && let Ok(index) = ids.binary_search(&id)
-        {
-            ids.remove(index);
+    fn unlist_owned(&mut self, id: u64, entity: &GameEntity) {
+        for key in owned_lists(entity) {
+            if let Some(ids) = self.owned.get_mut(&key)
+                && let Ok(index) = ids.binary_search(&id)
+            {
+                ids.remove(index);
+                if ids.is_empty() {
+                    self.owned.remove(&key);
+                }
+            }
         }
     }
 }
 
 impl EntityStore {
-    pub(in crate::sim) fn hold_parachute_animation(
-        &mut self,
-        holder: u64,
-        anim: u64,
-    ) -> Option<()> {
+    pub fn hold_parachute_animation(&mut self, holder: u64, anim: u64) -> Option<()> {
         self.write_held_anim(holder, |entity, authority| {
             entity.hold_parachute_animation(anim, authority)
         })
     }
 
-    pub(in crate::sim) fn hold_emp_sparkle(&mut self, holder: u64, anim: u64) -> Option<()> {
+    pub fn hold_emp_sparkle(&mut self, holder: u64, anim: u64) -> Option<()> {
         self.write_held_anim(holder, |entity, authority| {
             entity.hold_emp_sparkle(anim, authority)
         })
     }
 
     /// Return the Anim replaced at `index`, if the effect held one.
-    pub(in crate::sim) fn hold_attached_effect_anim(
+    pub fn hold_attached_effect_anim(
         &mut self,
         holder: u64,
         index: usize,
@@ -91,11 +109,7 @@ impl EntityStore {
         .flatten()
     }
 
-    pub(in crate::sim) fn begin_parasite_grapple(
-        &mut self,
-        holder: u64,
-        anim: Option<u64>,
-    ) -> Option<()> {
+    pub fn begin_parasite_grapple(&mut self, holder: u64, anim: Option<u64>) -> Option<()> {
         self.write_held_anim(holder, |entity, authority| {
             entity
                 .parasite_if_stored_mut()?
@@ -135,7 +149,7 @@ impl EntityStore {
     /// it: the caller, `Simulation::notify_anim_pointer_expired`, clears
     /// every such field naming it. Debug builds check that every stored
     /// entity holding it is among them (the live-read check).
-    pub(crate) fn take_anim_holders(&mut self, anim: u64) -> Vec<u64> {
+    pub fn take_anim_holders(&mut self, anim: u64) -> Vec<u64> {
         let mut holders: Vec<u64> = self
             .cols
             .indexes
@@ -171,15 +185,10 @@ impl EntityStore {
             if let Some(e) = self.cols.entities[idx].as_mut()
                 && e.owner() != new_owner
             {
-                let (old_owner, category) = (e.owner(), e.category());
+                self.cols.indexes.unlist_owned(stable_id, e);
                 e.set_owner_from_store(new_owner, OwnerChangeAuthority::issue());
                 self.cols.owners[idx] = new_owner;
-                self.cols
-                    .indexes
-                    .unlist_owned(stable_id, (old_owner, category));
-                self.cols
-                    .indexes
-                    .list_owned(stable_id, (new_owner, category));
+                self.cols.indexes.list_owned(stable_id, e);
                 self.looks.note(stable_id, self.cols.slots.len());
                 self.owner_changes = self.owner_changes.wrapping_add(1);
             }
@@ -195,7 +204,7 @@ impl EntityStore {
             .cols
             .indexes
             .owned
-            .get(&(owner, category))
+            .get(&(owner, OwnedList::Category(category)))
             .map_or(&[][..], Vec::as_slice);
         debug_assert!(
             !crate::sim::live_read_check_enabled()
@@ -208,16 +217,35 @@ impl EntityStore {
         ids
     }
 
+    /// Buildings of a single type in stable ID order. Membership includes
+    /// every stored building, leaving placement and mission checks to callers.
+    pub fn owned_building_ids(&self, owner: InternedId, kind: InternedId) -> &[u64] {
+        let ids = self
+            .cols
+            .indexes
+            .owned
+            .get(&(owner, OwnedList::Building(kind)))
+            .map_or(&[][..], Vec::as_slice);
+        debug_assert!(
+            !crate::sim::live_read_check_enabled()
+                || ids.iter().copied().eq(self
+                    .iter_sorted()
+                    .filter(|(_, entity)| {
+                        entity.owner() == owner
+                            && entity.category() == EntityCategory::Structure
+                            && entity.type_ref() == kind
+                    })
+                    .map(|(id, _)| id)),
+            "building index disagrees with the entities of {owner:?} for {kind:?}"
+        );
+        ids
+    }
+
     /// Write `stable_id`'s AircraftTracker membership, its bucket (`None`:
     /// not tracked) and enter order, and the airborne set with it. The
     /// tracker's Add, Remove and Update (`Simulation::aircraft_tracker_add`
     /// and its siblings) are the only callers. No-op if the entity is absent.
-    pub(crate) fn set_air_membership(
-        &mut self,
-        stable_id: u64,
-        bucket: Option<u16>,
-        enter_order: u64,
-    ) {
+    pub fn set_air_membership(&mut self, stable_id: u64, bucket: Option<u16>, enter_order: u64) {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
@@ -240,14 +268,14 @@ impl EntityStore {
     }
 
     /// The ids the AircraftTracker holds, in no order a caller may rely on.
-    pub(crate) fn airborne_ids(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn airborne_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.cols.indexes.airborne.iter().map(|&(_, _, id)| id)
     }
 
     /// The stored entities the AircraftTracker holds, by enter order and,
     /// for the ties only fixtures make, stable_id.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn airborne(&self) -> impl Iterator<Item = &GameEntity> {
+    pub fn airborne(&self) -> impl Iterator<Item = &GameEntity> {
         let mut entries: Vec<(u64, u64)> = self
             .cols
             .indexes
@@ -267,9 +295,9 @@ impl EntityStore {
     /// against a walk of every entity on every call (the live-read check).
     /// The ids are read as the caller takes them, from the store it borrows,
     /// so the copy needs no list of its own.
-    pub(crate) fn airborne_in_query_order(
+    pub fn airborne_in_query_order(
         &self,
-        center_cell: &crate::sim::cell_rect::CellRef<'_>,
+        center_cell: &crate::sim::sim_geo::CellRef<'_>,
         radius_cells: i32,
         map_extent: (u16, u16),
     ) -> impl Iterator<Item = u64> + use<'_> {
@@ -288,7 +316,7 @@ impl EntityStore {
             !crate::sim::live_read_check_enabled() || *airborne == self.walk_airborne(),
             "the airborne set disagrees with the entities"
         );
-        crate::sim::occupancy::air_spatial_query_bucket_order(
+        crate::sim::occupancy_buckets::air_spatial_query_bucket_order(
             center.0,
             center.1,
             radius_cells,

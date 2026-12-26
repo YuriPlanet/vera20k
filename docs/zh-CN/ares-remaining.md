@@ -53,7 +53,7 @@ lang: zh-CN
 | UnInit 只在 Limbo 失败时宣布到期；VERA 保留两次广播及其顺序 | `0x5F6612` | [ares-bugfixes.md](ares-bugfixes.md) |
 | 过期的 Flamer/Scorch 动画不会生成 SmallFire/LargeFire 动画（需要 `MapClass::GetRandomCoordsNear`）；原版两个键都没有设置 | `0x4250C9`, `0x42511B`, `0x42513F` | [ares-anim-particles.md](ares-anim-particles.md) |
 | 在原版数据上休眠：Doggie、`DeathAnims=` 的所有者、Mission_Guard 的超级武器门、ICBM 箱的 Ares 核弹类型、Phobos 之外的子弹伤害动画 MakeInfantryOwner | `0x51F628`, `0x518CB3`, `0x51ABD7`, `0x5200C1`, `0x51849A`, `0x449716`, `0x6CEEB0`, `0x469C4E` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
-| 超级武器资金：用 `Money.Amount` 激活充能消耗 | 无 | [ares-superweapon-money.md](ares-superweapon-money.md) |
+| 除 `Type=Battery` 外，充能消耗型超级武器用 `Money.Amount` 激活 | 无 | [ares-superweapon-money.md](ares-superweapon-money.md) |
 | 国家电厂：没有候选的阵营在原生下是致命错误（`0x1001DEF6`）；VERA 不做拼接 | 无 | [ares-country-powerplants.md](ares-country-powerplants.md) |
 | 与 Phobos 同用时：Phobos 的 `SuperWeaponSidebar.*Houses` 保留 0x80 缓冲区 | `0x4750EC`, `0x475107` | [ares-bugfixes.md](ares-bugfixes.md) |
 
@@ -77,7 +77,6 @@ lang: zh-CN
 - Ares 的战役菜单（uimd.ini `[UISettings]` 的 `CampaignList`、`Campaign1`..`Campaign4`，以及战役键 `DebugOnly`/`HoverSound`/`Summary`）与不限数量的玩家颜色（`[Colors] Count` 大于 8）。Ares 的默认值与引擎一致。见 [ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md)。
 - Ares 的 MapSnapshot 键盘命令（钩子 `0x533058`）；FPSCounter、TogglePower 与调试命令在 [ares-commands.md](ares-commands.md) 中。
 - 下面“未触及”清单里的前端钩子：遭遇战的 MultiEngineer 选项与 uimd.ini 设置。DLL 管道（校验和、存档流、复制保护、日志、swizzling、启动与命令行）见 [ares-skipped-hooks.md](ares-skipped-hooks.md)。
-- 覆盖层雷达颜色（OverlayTypeClass_GetRadarColor、`1006ACC0`、钩子 `0x5FED00`）：Ares 返回 OverlayType 的 `RadarColor` 字段，而 VERA 为地图预览读取的是 SHP 帧头颜色。`Misc/RMG.cpp` 的其余部分见 [ares-rmg.md](ares-rmg.md)。
 
 ## 如何继续
 

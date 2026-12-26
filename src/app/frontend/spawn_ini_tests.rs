@@ -36,6 +36,23 @@ HouseAllyOne=0
 ";
 
 #[test]
+fn offline_launch_resolves_nested_windows_map_paths_before_mode_admission() {
+    use crate::map::source::test_support::TestDirectory;
+
+    let directory = TestDirectory::new("spawn-nested");
+    let map = directory.path().join("Maps/Standard/delta.map");
+    std::fs::create_dir_all(map.parent().unwrap()).unwrap();
+    std::fs::write(&map, b"[Basic]\nName=Delta\n").unwrap();
+    let text = SKIRMISH.replace("spawnmap.ini", r"Maps\Standard\delta.map");
+    directory.write("spawn.ini", text.as_bytes());
+    let request = SpawnRequest::read(&directory.path().join("spawn.ini")).unwrap();
+    let SpawnGame::Skirmish(session) = request.admit_loaded_modes(&[]).unwrap().game else {
+        panic!("expected skirmish")
+    };
+    assert_eq!(session.selected_map_file.as_deref().map(Path::new), Some(map.as_path()));
+}
+
+#[test]
 fn vera_seat_from_launcher_preserves_brutal_and_rejects_unknown_codes() {
     let text = SKIRMISH.replace("Multi3=2", "Multi3=3");
     let SpawnGame::Skirmish(session) = SpawnRequest::parse(&text).unwrap().game else {
@@ -235,15 +252,42 @@ fn relay_section_at(source: u8, sources_mask: u32, tick_hz: u16) -> String {
     }
     .sign(&key)
     .unwrap();
-    format!(
+    let section = format!(
         "[Relay]\nAddress=203.0.113.5:5000\nMatchId=11111111-1111-1111-1111-111111111111\n\
          PlayerId=22222222-2222-2222-2222-222222222222\nTicket={}\nPacketKey={}\nPayloadKey={}\n\
-         OrderingCertificate={}\nServiceUrl=https://match.example.com/\nToken=bearer-secret\n",
+         OrderingCertificate={}\nServiceUrl=https://match.example.com/\n",
         encode(&ticket),
         encode(&[5; 32]),
         encode(&[7; 32]),
         encode(&certificate)
-    )
+    );
+    // The parser requires a nonempty player marker. Use a synthetic one
+    // derived from the same player index as the rest of this fixture.
+    String::from_utf8(crate::util::ini_writer::set_ini_values(
+        section.as_bytes(),
+        "Relay",
+        &[("Token", &format!("fixture-player-{source}"))],
+    ))
+    .unwrap()
+}
+
+#[test]
+fn relay_spawn_admission_timeout_defaults_to_a_minute_and_honors_overrides() {
+    let text = network_spawn(2, 1, &relay_section(1, 0b11));
+    for (extra, seconds) in [
+        ("", 60),
+        ("AdmissionTimeout=30", 30),
+        ("AdmissionTimeout=180", 180),
+    ] {
+        let game = parse_network(&format!("{text}\n{extra}\n"));
+        let SpawnTransport::Relay(relay) = game.transport else {
+            panic!("relay transport")
+        };
+        assert_eq!(relay.admission_timeout.as_secs(), seconds);
+    }
+    for invalid in [29, 181] {
+        assert!(SpawnRequest::parse(&format!("{text}\nAdmissionTimeout={invalid}\n")).is_err());
+    }
 }
 
 #[test]
@@ -902,10 +946,8 @@ fn a_preview_reads_the_launch_without_its_transport() {
         "spawn.ini",
         network_spawn(2, 1, &relay_section(1, 0b11)).as_bytes(),
     );
-    let placeholder = "[Relay]\nAddress=127.0.0.1:1\nMatchId=preview\nPlayerId=preview\n\
-                       Ticket=preview\nPacketKey=preview\nPayloadKey=preview\n\
-                       OrderingCertificate=preview\nServiceUrl=https://match.example.com/\n\
-                       Token=preview\n";
+    // The start probe runs before the lobby grants any transport data.
+    let placeholder = "[Relay]\nAddress=unassigned\n";
     directory.write("preview.ini", network_spawn(2, 1, placeholder).as_bytes());
     assert!(SpawnRequest::read(&directory.path().join("preview.ini")).is_err());
     let read = SpawnRequest::read(&directory.path().join("spawn.ini")).unwrap();

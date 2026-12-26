@@ -170,10 +170,12 @@ impl RulesPassProcessor {
                 // TechnoRead715B10..716005 reads the WeaponStruct geometry
                 // after the retained Image selects this pass's fixed ART.
                 let slots = &mut member.weapon_slots;
-                slots.offsets.read_pass(
+                slots.offsets.read_pass_with_multi_weapon(
                     &fixed_art.section_or_empty(&image),
                     slots.turret_count,
                     slots.weapon_count,
+                    slots.multi_weapon,
+                    phobos_art_image_swap,
                 );
                 // Phobos `UnitTypeExt::LoadFromINIFile` reads the multi-turret
                 // ART fields at the end of the UnitType pass only.
@@ -573,12 +575,29 @@ impl RulesPassProcessor {
                                 .building_foundation
                                 .read_custom_pass(fixed_art.section_or_empty(&image));
                         }
-                        if let Some(unit) = self.resolve_scalar_from(
-                            &raw,
-                            "FreeUnit",
-                            RulesTypeFamily::Vehicle,
-                            0x80,
-                        ) {
+                        let free_unit_name = raw.read_string("FreeUnit", "", 0x80);
+                        if !free_unit_name.is_empty() {
+                            // FreeUnit is a UnitType in gamemd, but mod data may name an
+                            // InfantryType (e.g. a building spawning an infantry unit).
+                            // Prefer the registered Infantry entry when the name exists
+                            // only there; otherwise preserve the established Vehicle
+                            // resolution. Find-or-allocate keeps existing types intact.
+                            let free_unit_family = if self
+                                .find_existing(RulesTypeFamily::Infantry, &free_unit_name)
+                                .is_some()
+                                && self
+                                    .find_existing(RulesTypeFamily::Vehicle, &free_unit_name)
+                                    .is_none()
+                            {
+                                RulesTypeFamily::Infantry
+                            } else {
+                                RulesTypeFamily::Vehicle
+                            };
+                            let unit = self
+                                .find_or_allocate(free_unit_family, &free_unit_name)
+                                .map(|unit_index| {
+                                    self.resolved_type_key(free_unit_family, unit_index)
+                                });
                             self.family_mut(family)[index].techno_references.free_unit = unit;
                         }
                         // Building4605BB..460683: three ReadString128 and
@@ -1023,11 +1042,41 @@ impl RulesPassProcessor {
             .read_int("WeaponCount", slots.weapon_count)
             .min(crate::rules::object_type::WEAPON_COUNT_LIMIT);
         slots.clear_all_weapons = raw.read_bool("ClearAllWeapons", slots.clear_all_weapons);
-        if slots.turret_count > 0 {
+        // Final launch and INI switches also govern the weapon key layout.
+        if self.phobos_art_image_swap {
+            slots.multi_weapon = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_bool("MultiWeapon", slots.multi_weapon)
+            });
+            slots.multi_weapon_select_count = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_nullable_int("MultiWeapon.SelectCount", slots.multi_weapon_select_count)
+            });
+            if let Some(indices) = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_int_list("MultiWeapon.IsSecondary")
+            }) {
+                slots.multi_weapon_is_secondary = indices;
+            }
+        } else {
+            slots.multi_weapon = false;
+            slots.multi_weapon_select_count = None;
+            slots.multi_weapon_is_secondary.clear();
+        }
+        let uses_numbered = slots.uses_numbered_weapons();
+        let mut read_slot = |processor: &mut Self, key: &str, capacity, primary: bool| {
+            let weapon =
+                processor.resolve_scalar_index_from(raw, key, RulesTypeFamily::Weapon, capacity)?;
+            if primary {
+                slots.primary_index = weapon;
+            }
+            Some(weapon.map(|i| processor.resolved_type_key(RulesTypeFamily::Weapon, i)))
+        };
+        if uses_numbered {
+            let allow_extra_slots = ares_way || slots.multi_weapon;
             if ares_way {
                 self.family_mut(family)[index]
                     .gunner_turrets
                     .prepare_numbered_read(slots.weapon_count);
+            }
+            if allow_extra_slots {
                 //10040020 resizes before reading: shrinking destroys the
                 // extra tail; regrowing supplies null WeaponStruct pointers.
                 let extra = usize::try_from(slots.weapon_count)
@@ -1036,16 +1085,11 @@ impl RulesPassProcessor {
                 slots.extra_base.resize(extra, None);
                 slots.extra_elite.resize(extra, None);
             }
-            let capacity = if ares_way { 2048 } else { 0x80 };
+            let capacity = if allow_extra_slots { 2048 } else { 0x80 };
             for slot in 1..=slots.weapon_count {
                 // Ares1003C6B0 ->10010570 retains Find-or-Allocate semantics
                 // (constructor trampoline100103C0 -> WeaponType771C70).
-                let base = self.resolve_scalar_from(
-                    raw,
-                    &format!("Weapon{slot}"),
-                    RulesTypeFamily::Weapon,
-                    capacity,
-                );
+                let base = read_slot(self, &format!("Weapon{slot}"), capacity, slot == 1);
                 let elite = self.resolve_scalar_from(
                     raw,
                     &format!("EliteWeapon{slot}"),
@@ -1060,7 +1104,7 @@ impl RulesPassProcessor {
                     if let Some(weapon) = elite {
                         slots.elite[index] = weapon;
                     }
-                } else if ares_way {
+                } else if allow_extra_slots {
                     if let Some(weapon) = base {
                         slots.extra_base[index - WEAPON_SLOT_COUNT] = weapon;
                     }
@@ -1080,9 +1124,7 @@ impl RulesPassProcessor {
                 ("ElitePrimary", true, 0),
                 ("EliteSecondary", true, 1),
             ] {
-                if let Some(weapon) =
-                    self.resolve_scalar_from(raw, key, RulesTypeFamily::Weapon, 0x80)
-                {
+                if let Some(weapon) = read_slot(self, key, 0x80, !elite && slot == 0) {
                     let array = if elite {
                         &mut slots.elite
                     } else {
@@ -1092,13 +1134,35 @@ impl RulesPassProcessor {
                 }
             }
         }
+        // The airfield fits only one weapon. Register the alternatives
+        // without equipping them as additional combat slots.
+        if family == RulesTypeFamily::Aircraft {
+            for key in ["Flight.AA", "Flight.Bomb"] {
+                self.resolve_scalar_from(raw, key, RulesTypeFamily::Weapon, 0x80);
+            }
+        }
         if slots.clear_all_weapons {
             // 0x00712A8F..0x00712AAD clears slots 0 and 1 after either branch.
+            slots.primary_index = None;
             for array in [&mut slots.base, &mut slots.elite] {
                 array[0] = None;
                 array[1] = None;
             }
         }
+        // Each actor section samples base slot zero after resolving its
+        // weapons. This layer's damage reads still lie ahead. A weapon-only
+        // layer never reaches this point and leaves the previous flag alone.
+        if slots.primary_index.is_none()
+            && let Some(id) = slots.base[0].as_deref()
+        {
+            // A new actor pass over a restored registry can retain a saved slot.
+            slots.primary_index = self.find_existing(RulesTypeFamily::Weapon, id);
+        }
+        slots.select_at_front = Some(
+            slots
+                .primary_index
+                .is_some_and(|i| self.families[&RulesTypeFamily::Weapon][i].weapon.damage > 0),
+        );
         self.family_mut(family)[index].weapon_slots = slots;
         // Phobos `TechnoTypeExt::LoadFromINIFile` reads `WeaponGroupAs1..N`
         // after the type body's `WeaponCount`; only a `Gunner` type reads

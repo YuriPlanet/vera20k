@@ -374,8 +374,8 @@ pub fn follow_scale(
 }
 
 /// The pieces of a chrome atlas that the sidebar's surfaces draw, packed on
-/// their own: the atlas stacks every piece at x 0, and the pause menu's
-/// backgrounds alone would make a scaled copy of it too tall for a texture.
+/// their own: with the pause menu's backgrounds a scaled copy of the atlas
+/// would be too tall for a texture.
 pub struct SidebarPieces {
     source: SmoothSource,
     atlas_size: [f32; 2],
@@ -387,7 +387,9 @@ pub struct SidebarPieces {
 
 impl SidebarPieces {
     /// Pack `pieces`, `[x, y, width, height]` rectangles of the atlas `rgba`
-    /// that share no row, with `padding` clear pixels between them.
+    /// laid on shelves (`sidebar_chrome::plan_chrome_shelves`: those that
+    /// share a row start on the same one), with `padding` clear pixels between
+    /// them.
     pub fn gather(
         rgba: &[u8],
         atlas_size: [u32; 2],
@@ -469,11 +471,19 @@ impl SidebarPieces {
         let after = self
             .rows
             .partition_point(|&(row, _)| row as f32 <= middle[1]);
-        let &(_, index) = self.rows.get(after.checked_sub(1)?)?;
-        let [ax, ay, aw, ah] = self.in_atlas[index].map(|value| value as f32);
-        if !(ax..ax + aw).contains(&middle[0]) || !(ay..ay + ah).contains(&middle[1]) {
-            return None;
-        }
+        // The pieces of one shelf start on one row, side by side.
+        let started = &self.rows[..after];
+        let shelf_row = started.last()?.0;
+        let index = started
+            .iter()
+            .rev()
+            .take_while(|(row, _)| *row == shelf_row)
+            .map(|&(_, index)| index)
+            .find(|&index| {
+                let [x, y, width, height] = self.in_atlas[index].map(|value| value as f32);
+                (x..x + width).contains(&middle[0]) && (y..y + height).contains(&middle[1])
+            })?;
+        let [ax, ay, _, _] = self.in_atlas[index].map(|value| value as f32);
         let [px, py, _, _] = self.source.pieces[index].map(|value| value as f32);
         Some((
             [

@@ -6,6 +6,7 @@
 //! receiver transaction and re-exports this entry.
 
 use super::*;
+use crate::sim::world::damage_consequences::DamageConsequences;
 
 /// `Apply_area_damage @ 0x00489280` outside a damage transaction (an
 /// anim's landing at `0x00423EAB`, the Psychic Dominator at `0x0053B16B`, a
@@ -68,7 +69,8 @@ pub fn apply_area_damage(
         run.effects(),
     );
     let navigation = run.finish();
-    let receipt = world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
+    let receipt =
+        DamageConsequences::immediate(death, pings, navigation).commit(world, rules, effects);
     AreaDamageApply {
         bridge_state_changed: receipt.bridge_state_changed,
         crit_active,

@@ -93,7 +93,7 @@ pub enum SurfaceDraw {
 mod antialiased;
 #[cfg(test)]
 pub use antialiased::CUBIC_TABLE;
-pub use antialiased::antialiased_line;
+pub use antialiased::{antialiased_line, full_intensity_weights};
 
 /// Presentation safety budget for authored shapes. Clipping alone does not
 /// bound the native wrapping midpoint loops. The largest radial native

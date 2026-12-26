@@ -452,6 +452,7 @@ fn gsi_04_10_entity_fatal_hook_and_later_terrain_share_raw_occupation() {
             distance_leptons: 0,
             warhead_ref,
             near_center_ic_isolation_eligible: false,
+            ignore_defenses: false,
         }),
     ];
     sim.commit_noncombat_aoe_receivers(

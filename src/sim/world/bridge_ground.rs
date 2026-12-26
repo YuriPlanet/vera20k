@@ -81,14 +81,9 @@ pub(super) fn apply(
                         distance_leptons: 0,
                         warhead_ref,
                         near_center_ic_isolation_eligible: false,
+                        ignore_defenses: true,
                     };
-                    sim.commit_direct_terrain_damage_receiver(
-                        rules,
-                        registry,
-                        event,
-                        true,
-                        frame_effects,
-                    );
+                    sim.commit_direct_damage_receiver(rules, registry, event, frame_effects);
                 }
             }
         }

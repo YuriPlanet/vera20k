@@ -324,6 +324,8 @@ impl IniSection {
     /// per-game Ares switch (`rules::ares_switch`). The store's own merges
     /// and walks use [`Self::get`] and are not reads.
     fn value(&self, key: &str) -> Option<&str> {
+        #[cfg(any(test, feature = "test-support"))]
+        crate::rules::ares_switch::note_asked(&self.name, key);
         let value = self.get(key);
         if value.is_some() {
             crate::rules::ares_switch::note_found(&self.name, key);
@@ -359,6 +361,8 @@ impl IniSection {
     /// The values successive Rules passes gave `key`, for a reader (noted as
     /// [`Self::value`] notes them).
     fn projected_values(&self, key: &str) -> Option<&[String]> {
+        #[cfg(any(test, feature = "test-support"))]
+        crate::rules::ares_switch::note_asked(&self.name, key);
         let values = self.projected_values.get(key).map(Vec::as_slice);
         if values.is_some() {
             crate::rules::ares_switch::note_found(&self.name, key);

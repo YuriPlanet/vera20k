@@ -1176,6 +1176,18 @@ pub struct ProcessedRulesLayers {
     phobos_inputs: crate::rules::phobos_switch::PhobosInputs,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl ProcessedRulesLayers {
+    /// Test seam for save conversions whose rules fixture has no NPatch
+    /// `OverlayWalls=` list.
+    pub fn test_set_overlay_walls(&mut self, walls: Vec<crate::rules::overlay_types::OverlayId>) {
+        self.native_type_construction_trace
+            .registry_state
+            .rules_building_types
+            .overlay_walls = walls;
+    }
+}
+
 #[cfg(all(test, tests_rules_a_n))]
 #[path = "ares_country_veterancy_tests.rs"]
 mod ares_country_veterancy_tests;

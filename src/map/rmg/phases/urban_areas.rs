@@ -65,6 +65,13 @@ pub struct UrbanCatalog {
     /// the theater's street trees, set along the roads of a filled district
     /// ([`decorate_streets`]). Empty for Ares' lists.
     pub props: Vec<UrbanStructure>,
+    /// VERA extension: the props by kind, for planned towns
+    /// (`planned_towns`): what lines a pavement (hydrants, mail boxes, phone
+    /// booths, bus stops), the traffic lights of its crossings and the
+    /// benches of its parks. Each is also in `props`.
+    pub kerb: Vec<UrbanStructure>,
+    pub traffic_lights: Vec<UrbanStructure>,
+    pub benches: Vec<UrbanStructure>,
     pub trees: Vec<String>,
     /// VERA extension: the theater's farm buildings and monuments, for the
     /// Countryside and Landmark Extras (`embellish`). Empty for Ares' lists.

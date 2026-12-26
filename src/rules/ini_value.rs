@@ -169,6 +169,11 @@ const ACTION_NAMES: [&str; 73] = [
 pub(crate) const NPATCH_ACTION_NAMES: [&str; 3] =
     ["NewIronCurtain", "NewChronoSphere", "NewChronoWarp"];
 
+/// DeeZire mode-swap `Action=PsychicGas` (used by `PsychicGasSpecial`).
+/// `gamemd.exe`'s action table has no such name, so VERA accepts it as an
+/// explicit compatibility action without changing the stock 73-name table.
+pub(crate) const PSYCHICGAS_ACTION_NAMES: [&str; 1] = ["PsychicGas"];
+
 /// AbstractType_From_Name40DCE0's compiled table at816EE0, read from Steam
 /// gamemd. Values are explicit: Temporal precedes RadSite in
 /// the name table but their RTTI values are70 and69, respectively.

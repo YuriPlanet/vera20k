@@ -17,6 +17,7 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::world::Simulation;
+pub use vera20k_sim_world::sim::radar_state::RadarEventRequest;
 
 /// The owner's radar as its House last assessed it.
 ///
@@ -36,25 +37,6 @@ pub fn has_radar_for_owner(sim: &Simulation, _rules: &RuleSet, owner: &str) -> b
 // The event's type, compiled in `vera20k-sim-base` so the saved local view
 // that names it sits below the simulation too.
 pub use vera20k_sim_base::sim::radar_event_type::RadarEventType;
-
-/// A `CreateRadarEvent(type, cell)` call the simulation reached.
-///
-/// It carries no acceptance result: the live event array that dedupes it is
-/// the local client's, so the consumer that filters the event to the local
-/// player also decides admission and any EVA line gated on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RadarEventRequest {
-    pub event_type: RadarEventType,
-    /// Isometric cell of the event.
-    pub rx: u16,
-    pub ry: u16,
-}
-
-impl RadarEventRequest {
-    pub const fn new(event_type: RadarEventType, rx: u16, ry: u16) -> Self {
-        Self { event_type, rx, ry }
-    }
-}
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {

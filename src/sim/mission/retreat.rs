@@ -3,37 +3,52 @@
 //! their ordinary virtual-dispatch paths.
 
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
-use crate::sim::mission::MissionType;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::object_center_xy;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::teams::TeamRoster;
 use crate::sim::world::edge_cell::{Edge, pick_retreat_edge_cell};
-use crate::sim::world::{FrameEffects, Simulation, entity_object_type};
+use crate::sim::world::{ObjectSubstrate, WorldMap, entity_object_type};
+
+/// The destination the Retreat handler asks its caller to assign before the
+/// handler state and cadence epilogue are written.
+pub(crate) struct MissionRetreatOutcome {
+    pub(crate) destination: Option<NavTargetRef>,
+    pub(crate) next_state: Option<u32>,
+}
 
 pub(crate) fn mission_retreat(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    team_script_vm: &dyn TeamRoster,
+    session: &ScenarioSession,
+    map: &WorldMap,
+    scenario_rng: &mut SimRng,
     id: u64,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-) -> i32 {
-    let actor = sim
-        .substrate
+) -> MissionRetreatOutcome {
+    let actor = substrate
         .entities
         .get(id)
         .expect("live Foot mission receiver");
     let has_destination = actor.navigation.nav_com().is_some();
-    let next_state = match sim
-        .substrate
+    let mut destination = None;
+    let next_state = match substrate
         .entities
         .mission(id)
         .expect("live Foot mission receiver")
         .handler_state()
     {
         0 => {
-            if !has_destination
-                && let Some(object) = entity_object_type(&sim.interner, actor, rules)
-            {
+            if !has_destination && let Some(object) = entity_object_type(interner, actor, rules) {
                 let speed = object.speed_type;
-                let edge = sim.houses.get(&actor.owner()).map_or(Edge::North, |house| {
+                let edge = houses.get(&actor.owner()).map_or(Edge::North, |house| {
                     // HouseClass::GetStartingEdge50DAA0 reads authored Edge.
                     u8::try_from(house.authored_edge())
                         .ok()
@@ -42,43 +57,35 @@ pub(crate) fn mission_retreat(
                 });
                 let [x, y] = object_center_xy(actor);
                 let current = ((x / 256) as i16, (y / 256) as i16);
-                let team_origin = sim
-                    .team_script_vm
+                let team_origin = team_script_vm
                     .member_team_type(id)
                     .and_then(|team| {
-                        sim.session
-                            .waypoint_cell(sim.team_script_vm.team_type_waypoint(team.id))
+                        session.waypoint_cell(team_script_vm.team_type_waypoint(team.id))
                     })
                     .filter(|&cell| cell != (0, 0));
-                let bounds = sim.playfield_bounds();
                 let mut pick_edge = |reference| {
                     pick_retreat_edge_cell(
-                        bounds,
-                        &sim.map,
-                        &sim.substrate,
-                        &mut sim.scenario_rng,
+                        playfield_bounds,
+                        map,
+                        substrate,
+                        scenario_rng,
                         edge,
                         reference,
                         speed,
                     )
                 };
-                let destination = team_origin
+                let picked = team_origin
                     .and_then(&mut pick_edge)
                     .filter(|&cell| cell != (0, 0))
                     .or_else(|| pick_edge(current));
-                if let Some((rx, ry)) = destination
-                    && let Some(terrain) = sim.map.resolved_terrain.as_ref()
+                if let Some((rx, ry)) = picked
+                    && let Some(terrain) = map.resolved_terrain.as_ref()
                 {
                     // Even the empty result goes through Map5657A0 and
                     // Assign_Destination(vt+480, mode 1), including Dummy.
                     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                     let (x, y) = cells.coord(cells.lookup((rx as i16, ry as i16)));
-                    let _ = sim.assign_destination_represented(
-                        id,
-                        Some(NavTargetRef::cell(x as u16, y as u16)),
-                        rules,
-                        effects,
-                    );
+                    destination = Some(NavTargetRef::cell(x as u16, y as u16));
                 }
             }
             Some(1)
@@ -86,18 +93,10 @@ pub(crate) fn mission_retreat(
         1 if !has_destination => Some(0),
         _ => None,
     };
-    if let Some(state) = next_state
-        && let Some(mission) = sim.substrate.entities.mission_mut(id)
-    {
-        mission.set_handler_state(state);
+    MissionRetreatOutcome {
+        destination,
+        next_state,
     }
-    Simulation::mission_rate_epilogue_for(
-        &mut sim.scenario_rng,
-        &sim.substrate,
-        rules,
-        id,
-        MissionType::Retreat,
-    )
 }
 
 #[cfg(all(test, tests_sim_h_o))]
@@ -108,9 +107,46 @@ mod tests {
     use crate::map::map_file::MapFile;
     use crate::map::resolved_terrain::test_flat_ground_grid;
     use crate::sim::mission::MissionDispatchTimer;
+    use crate::sim::mission::MissionType;
     use crate::sim::runtime::{SimResources, SimRuntime, populate_staged_fixture};
     use crate::sim::scenario_session::ScenarioDescriptor;
     use crate::sim::world::TickLane;
+    use crate::sim::world::{FrameEffects, Simulation};
+
+    fn run_mission_retreat(
+        sim: &mut Simulation,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let outcome = mission_retreat(
+            sim.playfield_bounds(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            &*sim.team_script_vm,
+            &sim.session,
+            &sim.map,
+            &mut sim.scenario_rng,
+            id,
+            rules,
+        );
+        if let Some(destination) = outcome.destination {
+            let _ = sim.assign_destination_represented(id, Some(destination), rules, effects);
+        }
+        if let Some(state) = outcome.next_state
+            && let Some(mission) = sim.substrate.entities.mission_mut(id)
+        {
+            mission.set_handler_state(state);
+        }
+        let _ = Simulation::mission_rate_epilogue_for(
+            &mut sim.scenario_rng,
+            &sim.substrate,
+            rules,
+            id,
+            MissionType::Retreat,
+        );
+    }
 
     fn authored_retreat_runtime() -> SimRuntime {
         let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
@@ -217,7 +253,7 @@ mod tests {
             .iter_sorted()
             .find(|(_, actor)| actor.category() == EntityCategory::Infantry)
             .unwrap();
-        mission_retreat(sim, id, rules, &mut FrameEffects::default());
+        run_mission_retreat(sim, id, rules, &mut FrameEffects::default());
         assert_eq!(
             sim.entities().get(id).unwrap().navigation.nav_com(),
             Some(NavTargetRef::cell(36, 31))
@@ -239,7 +275,7 @@ mod tests {
         // map's allocation and must overwrite a previous Dummy coordinate.
         terrain.test_set_native_allocated_cells(&[(72, 83)]);
         NativeCellQuery::canonical(terrain).lookup((-3, 8));
-        mission_retreat(sim, id, rules, &mut FrameEffects::default());
+        run_mission_retreat(sim, id, rules, &mut FrameEffects::default());
         let actor = sim.entities().get(id).unwrap();
         assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::cell(0, 0)));
         let dest = actor

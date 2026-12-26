@@ -53,15 +53,32 @@ impl crate::sim::world::Simulation {
     /// waiting on it, as a stock variable's change resets Tag timers
     /// (appendix 4.4).
     pub fn set_module_var(&mut self, var: i32, holder: Holder, value: i64) {
-        let changed = self.ext_modules.vars().get(var, holder) != value;
-        self.ext_modules.vars.set(var, holder, value);
-        let polled = vera20k_wasm_ext_abi::triggers::EVENT_VARIABLE_POLL;
-        if changed && self.trigger_runtime.module_listens(polled) {
-            let frame = self.session.binary_frame();
-            self.trigger_runtime
-                .module_triggers_mut()
-                .reset_variable_polls(var, frame);
-        }
+        set_module_var(
+            &mut self.ext_modules,
+            &mut self.trigger_runtime,
+            &self.session,
+            var,
+            holder,
+            value,
+        );
+    }
+}
+
+pub(crate) fn set_module_var(
+    modules: &mut super::ExtModules,
+    triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    var: i32,
+    holder: Holder,
+    value: i64,
+) {
+    let changed = modules.vars().get(var, holder) != value;
+    modules.vars.set(var, holder, value);
+    let polled = vera20k_wasm_ext_abi::triggers::EVENT_VARIABLE_POLL;
+    if changed && triggers.module_listens(polled) {
+        triggers
+            .module_triggers_mut()
+            .reset_variable_polls(var, session.binary_frame());
     }
 }
 

@@ -240,11 +240,10 @@ fn supplied_world(
         off_108: signed(&map[5]),
     });
     sim.playfield_size_height = Some(signed(&map[1]));
-    // The oracle's tracker allocation is an independent supplied extent;
-    // Map+F4/+F8 above remains the In_Bounds authority.
+    // The supplied tracking span excludes the grid's row and column zero.
     let tracker_extent = cell(&world["tracker_extent"]);
-    sim.session.set_map_width_for_test(tracker_extent.0);
-    sim.session.set_map_height_for_test(tracker_extent.1);
+    sim.session.set_map_width_for_test(tracker_extent.0 + 1);
+    sim.session.set_map_height_for_test(tracker_extent.1 + 1);
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, None, true, 0, 10);
     house.set_player_control_for_test(true);

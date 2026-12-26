@@ -965,3 +965,219 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
         "the rocket is rebuilt at the first manager pass after SpawnRegenRate"
     );
 }
+
+#[test]
+#[ignore = "requires the configured retail install and stock XMP08T2"]
+fn dreadnought_overshoot_after_scatter_and_move() {
+    let retail = std::path::PathBuf::from(std::env::var("RA2_DIR").unwrap());
+    let flight = |fix: bool, scatter: bool| {
+        let mut scenario = crate::headless_scenario::load(&retail, "XMP08T2", 0x0B21_D6E5).unwrap();
+        let runtime = &mut scenario.runtime;
+        runtime.resources_mut().rules.general.fix_original_bugs = fix;
+        let sim = &mut runtime.simulation;
+        let owner = sim.test_parts().session.current_house().unwrap();
+        let name = sim.test_parts().interner.resolve(owner).to_owned();
+        let (x, y, tx) = if scatter { (51, 48, 60) } else { (54, 45, 39) };
+        let ship = sim
+            .spawn_object("DRED", &name, x, y, 0, &runtime.resources.rules)
+            .unwrap();
+        sim.resolve_type_handles(&runtime.resources.rules);
+        let missiles: Vec<_> = sim
+            .test_parts()
+            .substrate
+            .spawn_managers
+            .get(ship)
+            .unwrap()
+            .slots()
+            .iter()
+            .map(|slot| slot.spawn().unwrap())
+            .collect();
+        assert_eq!(missiles.len(), 2);
+        let mut tracks = [Vec::new(), Vec::new()];
+        for frame in 0..if scatter { 1120 } else { 310 } {
+            let command = match frame {
+                0 => Some(Command::ForceAttackCell {
+                    attacker_id: ship,
+                    target_rx: tx,
+                    target_ry: y,
+                }),
+                1..=10 if scatter => Some(Command::Scatter { entity_id: ship }),
+                11 if scatter => Some(Command::Move {
+                    entity_id: ship,
+                    target_rx: tx,
+                    target_ry: y,
+                }),
+                _ => None,
+            };
+            let tick = runtime.simulation.test_parts().session.tick() + 1;
+            let commands: Vec<_> = command
+                .into_iter()
+                .map(|cmd| CommandEnvelope::new(owner, tick, cmd))
+                .collect();
+            runtime
+                .advance_frame_for_tooling(&commands, SIM_TICK_MS)
+                .unwrap();
+            let parts = runtime.simulation.test_parts();
+            for (&id, track) in missiles.iter().zip(&mut tracks) {
+                if let Some((entity, _)) = parts
+                    .substrate
+                    .entities
+                    .get_with_status(id)
+                    .filter(|(_, status)| status.is_object_alive() && !status.in_limbo())
+                {
+                    track.push((frame, position_world_coord(&entity.position)));
+                }
+            }
+        }
+        tracks
+    };
+    let normal = flight(false, false);
+    assert!(
+        normal
+            .iter()
+            .all(|t| t.last().is_some_and(|(f, _)| *f < 300))
+    );
+    assert_eq!(normal, flight(true, false));
+    let original = flight(false, true);
+    let fixed = flight(true, true);
+    for (stuck, ended) in original.iter().zip(&fixed) {
+        assert_eq!(stuck.last().unwrap().0, 1119);
+        assert_eq!(stuck.last().unwrap().1, stuck[stuck.len() - 21].1);
+        assert!(
+            ended.last().is_some_and(|(f, _)| (600..700).contains(f)),
+            "missed dive should end before the boundary: {:?}",
+            ended.last()
+        );
+        // Removing the first missile can shift the second by one tick.
+        // Both paths must match through the approach and initial dive.
+        for (a, b) in ended.iter().zip(stuck).take_while(|(a, _)| a.0 <= 630) {
+            assert_eq!(a, b);
+        }
+        let last = ended.last().unwrap().1;
+        assert!(stuck.windows(2).any(|pair| {
+            pair[0].1 == last && pair[1].1.z == last.z && pair[1].1.x < last.x
+        }));
+    }
+}
+
+/// A force attack on a grounded aircraft. It leaves during the launch
+/// sequence, either for a distant cell or for a second airfield.
+fn departing_target(launcher: &str) {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::mission::MissionType;
+    let v3 = launcher == "V3";
+    let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
+    let (map, origin, start) = if v3 {
+        ("XMP08T2.MAP", (43, 34), (53, 34))
+    } else {
+        ("XMP14T2.MAP", (44, 68), (59, 68))
+    };
+    let mut scenario = crate::headless_scenario::load(&retail, map, 0x0B21_D6E5).unwrap();
+    let owner = scenario.sim().test_parts().session.current_house().unwrap();
+    let name = scenario
+        .sim()
+        .test_parts()
+        .interner
+        .resolve(owner)
+        .to_owned();
+    let runtime = &mut scenario.runtime;
+    let rules = &mut std::sync::Arc::get_mut(&mut runtime.resources)
+        .unwrap()
+        .rules;
+    rules.general.fix_original_bugs = true;
+    let sim = &mut runtime.simulation;
+    let mut spawn = |kind: &str, (x, y)| sim.spawn_object(kind, &name, x, y, 0, rules).unwrap();
+    let target = spawn(if v3 { "SHAD" } else { "ORCA" }, start);
+    let parent = spawn(launcher, origin);
+    let pads = (!v3).then(|| [spawn("GAAIRC", (61, 69)), spawn("GAAIRC", (95, 121))]);
+    sim.resolve_type_handles(rules);
+    let children: Vec<_> = sim
+        .test_parts()
+        .substrate
+        .spawn_managers
+        .get(parent)
+        .unwrap()
+        .slots()
+        .iter()
+        .map(|slot| slot.spawn().unwrap())
+        .collect();
+    let mut launched = false;
+    let mut attacked = false;
+    for frame in 0..900 {
+        let order = match frame {
+            0 | 421 if !v3 => Some(Command::clicked_mission(
+                target,
+                MissionType::Enter,
+                TargetKind::Entity(pads.unwrap()[usize::from(frame != 0)]),
+            )),
+            400 => Some(Command::Attack {
+                attacker_id: parent,
+                target_id: target,
+            }),
+            425 if v3 => Some(Command::Move {
+                entity_id: target,
+                target_rx: 85,
+                target_ry: 103,
+            }),
+            _ => None,
+        };
+        let tick = runtime.simulation.test_parts().session.tick() + 1;
+        let commands = order.map(|cmd| CommandEnvelope::new(owner, tick, cmd));
+        runtime
+            .advance_frame_for_tooling(commands.as_slice(), SIM_TICK_MS)
+            .unwrap();
+        let parts = runtime.simulation.test_parts();
+        let entities = &parts.substrate.entities;
+        let child = children[usize::from(launcher == "DRED")];
+        let (unit, hot) = entities.get_with_hot(child).unwrap();
+        if hot.status().in_limbo() {
+            if launched {
+                assert!(attacked);
+                assert!(entities.get(target).unwrap().position.ry() > start.1 + 10);
+                return;
+            }
+            continue;
+        }
+        launched = true;
+        if launcher == "CARRIER" {
+            attacked |= hot.mission().current().known() == Some(MissionType::Attack);
+            continue;
+        }
+        let dest = unit
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .rocket_runtime()
+            .unwrap()
+            .destination();
+        let plane = entities.get(target).unwrap();
+        assert!(plane.navigation.nav_com().is_some());
+        assert_eq!(
+            (dest.x / 256, dest.y / 256),
+            (
+                i32::from(plane.position.rx()),
+                i32::from(plane.position.ry())
+            )
+        );
+        return;
+    }
+    panic!("{launcher} failed to launch or recall its aircraft");
+}
+
+#[test]
+#[ignore = "requires retail XMP08T2"]
+fn moving_spawn_targets_v3_ignores_the_jumpjets_waypoint() {
+    departing_target("V3");
+}
+
+#[test]
+#[ignore = "requires retail XMP14T2"]
+fn moving_spawn_targets_second_missile_has_an_aim_during_transfer() {
+    departing_target("DRED");
+}
+
+#[test]
+#[ignore = "requires retail XMP14T2"]
+fn moving_spawn_targets_hornets_return_before_the_plane_lands() {
+    departing_target("CARRIER");
+}

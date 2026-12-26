@@ -17,11 +17,6 @@
 //! and its vt+0x37C answers yes (`GameEntity::is_under_emp`).
 //!
 //! No retail ARTMD type sets `DeathFrames=`.
-//!
-//! RESIDUAL: gamemd steps the count before its tube test (`0x007363A4`);
-//! VERA's object turn leaves a tube Unit before this step. A tube Unit is
-//! below ground, so its Crash is refused and the receiver UnInits it: none
-//! counts.
 
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;

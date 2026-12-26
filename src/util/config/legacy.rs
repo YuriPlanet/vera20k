@@ -93,7 +93,7 @@ fn read_only(directory: &Path) -> bool {
             .open(directory)
             .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
     }
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "horizon")))]
     {
         use std::os::unix::ffi::OsStrExt;
         let Ok(path) = std::ffi::CString::new(directory.as_os_str().as_bytes()) else {
@@ -107,8 +107,11 @@ fn read_only(directory: &Path) -> bool {
                 .metadata()
                 .is_ok_and(|m| m.permissions().readonly())
     }
-    #[cfg(not(any(unix, windows)))]
-    false
+    #[cfg(any(target_os = "horizon", not(any(unix, windows))))]
+    {
+        let _ = directory;
+        false
+    }
 }
 
 #[derive(Debug)]
@@ -351,6 +354,7 @@ impl Migration {
                 ("profile", "name") => ("VERA", "PlayerName"),
                 ("graphics", "extra_animations") => ("VERA", "ExtraAnimations"),
                 ("graphics", "translucent_fog") => ("VERA", "TranslucentFog"),
+                ("graphics", "fog_hides_objects") => ("VERA", "FogHidesObjects"),
                 ("graphics", "high_terrain_building_lift") => ("VERA", "HighTerrainBuildingLift"),
                 ("gameplay", "input_delay_ticks") => ("VERA", "InputDelayTicks"),
                 ("gameplay", "pause_on_focus_loss") => ("VERA", "PauseOnFocusLoss"),

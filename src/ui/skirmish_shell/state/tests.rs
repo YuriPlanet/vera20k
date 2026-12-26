@@ -964,3 +964,56 @@ fn the_wheel_scrolls_the_open_colour_list_and_leaves_a_closed_one_alone() {
         picked
     );
 }
+
+#[test]
+fn accepted_smaller_map_resets_start_positions_past_capacity() {
+    let maps = [
+        test_map_entry_with_starts("eight.mmx", 8),
+        test_map_entry_with_starts("four.mmx", 4),
+    ];
+    let mut shell = SkirmishShellState {
+        selected_map_idx: 0,
+        player_start_position: LaunchStartPosition::Position(7),
+        ..Default::default()
+    };
+    shell.opponents[0].row_type = SkirmishAiRowType::Hard;
+    shell.opponents[0].enabled = true;
+    shell.opponents[0].start_position = LaunchStartPosition::Position(5);
+    shell.opponents[1].row_type = SkirmishAiRowType::Normal;
+    shell.opponents[1].enabled = true;
+    shell.opponents[1].start_position = LaunchStartPosition::Position(3);
+
+    assert!(accept_selected_map(&mut shell, &maps, 1));
+
+    assert_eq!(shell.player_start_position, LaunchStartPosition::Auto);
+    assert_eq!(shell.opponents[0].start_position, LaunchStartPosition::Auto);
+    assert_eq!(
+        shell.opponents[1].start_position,
+        LaunchStartPosition::Position(3)
+    );
+}
+
+#[test]
+fn initialized_smaller_map_resets_start_positions_past_capacity() {
+    let maps = [test_map_entry_with_starts("four.mmx", 4)];
+    let mut shell = SkirmishShellState {
+        selected_map_idx: 0,
+        player_start_position: LaunchStartPosition::Position(7),
+        ..Default::default()
+    };
+    shell.opponents[0].row_type = SkirmishAiRowType::Hard;
+    shell.opponents[0].enabled = true;
+    shell.opponents[0].start_position = LaunchStartPosition::Position(5);
+    shell.opponents[1].row_type = SkirmishAiRowType::Normal;
+    shell.opponents[1].enabled = true;
+    shell.opponents[1].start_position = LaunchStartPosition::Position(3);
+
+    initialize_rows_for_selected_map(&mut shell, &maps);
+
+    assert_eq!(shell.player_start_position, LaunchStartPosition::Auto);
+    assert_eq!(shell.opponents[0].start_position, LaunchStartPosition::Auto);
+    assert_eq!(
+        shell.opponents[1].start_position,
+        LaunchStartPosition::Position(3)
+    );
+}

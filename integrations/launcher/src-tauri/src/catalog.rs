@@ -663,6 +663,79 @@ pub fn parse_replay_header_bytes(head: &str) -> (String, u32, u32, bool) {
     (map_name, tick_hz, version, playable)
 }
 
+/// What the launcher shows and checks of a replay.
+#[derive(Debug, Default, PartialEq)]
+struct ReplayFacts {
+    map_name: String,
+    tick_hz: u32,
+    version: u32,
+    /// Frames of the match, where the file says so.
+    ticks: Option<u64>,
+    playable: bool,
+}
+
+fn is_packed_replay(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("vrep"))
+}
+
+fn is_gzip_replay(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"))
+}
+
+fn read_replay_facts(path: &Path) -> Result<ReplayFacts, String> {
+    if is_packed_replay(path) {
+        let file = File::open(path).map_err(|e| format!("Failed to open replay: {e}"))?;
+        return read_packed_facts(file);
+    }
+    let head = read_replay_head(path, is_gzip_replay(path))?;
+    let (map_name, tick_hz, version, playable) = parse_replay_header_bytes(&head);
+    Ok(ReplayFacts {
+        map_name,
+        tick_hz,
+        version,
+        ticks: None,
+        playable,
+    })
+}
+
+/// The directory at the start of a `.vrep` file (the game's
+/// `sim::replay::archive`): the signature, the directory's length and SHA-256,
+/// then the directory as JSON. The game checks the rest when it opens it.
+fn read_packed_facts(mut file: impl Read) -> Result<ReplayFacts, String> {
+    #[derive(serde::Deserialize)]
+    struct Directory {
+        map_name: String,
+        version: u32,
+        records: u64,
+        interval: u32,
+    }
+    const MAX_DIRECTORY: usize = 1 << 20;
+    let mut prefix = [0u8; 8 + 4 + 32];
+    let damaged = |_| "This is not a complete .vrep replay.".to_string();
+    file.read_exact(&mut prefix).map_err(damaged)?;
+    if &prefix[..8] != b"VERAREP\x01" {
+        return Err("This .vrep replay needs a newer launcher.".to_string());
+    }
+    let len = u32::from_le_bytes([prefix[8], prefix[9], prefix[10], prefix[11]]) as usize;
+    if !(1..=MAX_DIRECTORY).contains(&len) {
+        return Err("This .vrep replay is damaged.".to_string());
+    }
+    let mut data = vec![0u8; len];
+    file.read_exact(&mut data).map_err(damaged)?;
+    let directory: Directory =
+        serde_json::from_slice(&data).map_err(|e| format!("This .vrep replay is damaged: {e}"))?;
+    Ok(ReplayFacts {
+        map_name: directory.map_name,
+        // One interval is a minute.
+        tick_hz: directory.interval / 60,
+        version: directory.version,
+        ticks: Some(directory.records),
+        playable: true,
+    })
+}
+
 fn read_replay_head(path: &Path, compressed: bool) -> Result<String, String> {
     let file = File::open(path).map_err(|e| format!("Failed to open replay: {e}"))?;
     let mut buf = vec![0u8; 16 * 1024];
@@ -725,7 +798,7 @@ pub fn scan_local_replays(vera_bin: Option<&str>) -> LocalReplayCatalog {
             }
             let lower = filename.to_ascii_lowercase();
             let compressed = lower.ends_with(".json.gz");
-            if !compressed && !lower.ends_with(".json") {
+            if !compressed && !lower.ends_with(".json") && !is_packed_replay(&path) {
                 continue;
             }
             let canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
@@ -735,20 +808,19 @@ pub fn scan_local_replays(vera_bin: Option<&str>) -> LocalReplayCatalog {
             let Ok(meta) = entry.metadata() else {
                 continue;
             };
-            let head = read_replay_head(&path, compressed).unwrap_or_default();
-            let (map_name, tick_hz, version, playable) = parse_replay_header_bytes(&head);
+            let facts = read_replay_facts(&path).unwrap_or_default();
             replays.push(LocalReplayEntry {
                 filename: filename.to_string(),
                 path: path.to_string_lossy().to_string(),
-                map_name: if map_name.is_empty() {
+                map_name: if facts.map_name.is_empty() {
                     filename.to_string()
                 } else {
-                    map_name
+                    facts.map_name
                 },
-                tick_hz,
-                version,
-                ticks_hint: parse_ticks_from_filename(filename),
-                playable,
+                tick_hz: facts.tick_hz,
+                version: facts.version,
+                ticks_hint: facts.ticks.or_else(|| parse_ticks_from_filename(filename)),
+                playable: facts.playable,
                 compressed,
                 size_bytes: meta.len(),
                 modified_epoch_ms: modified_ms(&meta),
@@ -805,7 +877,7 @@ fn check_replay_format(recorded: u32, supported: Option<u32>) -> Result<(), Stri
     Ok(())
 }
 
-/// Launches `vera20k --replay <replay.json> --ra2-dir <ra2_dir>` with exact positional arguments.
+/// Launches `vera20k --replay <replay> --ra2-dir <ra2_dir>` with exact positional arguments.
 pub fn launch_replay_managed(
     app: &AppHandle,
     running: &RunningEngine,
@@ -825,11 +897,10 @@ pub fn launch_replay_managed(
         return Err(format!("Replay file not found: {replay_path}"));
     }
 
-    let lower = replay_path.to_ascii_lowercase();
-    let is_gz = lower.ends_with(".gz");
-    let head = read_replay_head(src_path, is_gz)?;
-    let (map_name, _, recorded, playable) = parse_replay_header_bytes(&head);
-    if !playable {
+    let is_gz = is_gzip_replay(src_path);
+    let facts = read_replay_facts(src_path)?;
+    let (map_name, recorded) = (facts.map_name, facts.version);
+    if !facts.playable {
         return Err(
             "This recording is a diagnostic-only replay (missing startup state) and cannot be opened in playback mode."
                 .to_string(),
@@ -851,7 +922,10 @@ pub fn launch_replay_managed(
     // Reserve engine slot atomically before decompressing/staging replay files.
     running.try_reserve(&label)?;
 
-    let matching_map = find_matching_map_file(vera_bin, &map_name);
+    // A .vrep file brings its own map.
+    let matching_map = (!is_packed_replay(src_path))
+        .then(|| find_matching_map_file(vera_bin, &map_name))
+        .flatten();
     let already_beside = src_path
         .parent()
         .is_some_and(|p| !map_name.is_empty() && p.join(&map_name).is_file());
@@ -1455,8 +1529,10 @@ fn validate_replay_path_in_dirs(
         ".json.gz"
     } else if lower.ends_with(".json") {
         ".json"
+    } else if lower.ends_with(".vrep") {
+        ".vrep"
     } else {
-        return Err("Only .json and .json.gz replay files may be modified.".to_string());
+        return Err("Only .vrep, .json and .json.gz replay files may be modified.".to_string());
     };
 
     let inside = allowed_dirs.iter().any(|dir| {
@@ -1878,6 +1954,35 @@ Theater=TEMPERATE
         assert!(!gplayable);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_the_directory_of_a_packed_replay() {
+        let directory = br#"{"map_name":"Maps\\Custom\\delta.map","version":9,"mode":"Skirmish","layout":1,"records":2700,"interval":900,"journal":{},"map":{},"minutes":[]}"#;
+        let pack = |signature: &[u8; 8], length: u32| {
+            let mut bytes = signature.to_vec();
+            bytes.extend_from_slice(&length.to_le_bytes());
+            bytes.extend_from_slice(&[0; 32]);
+            bytes.extend_from_slice(directory);
+            bytes.extend_from_slice(b"compressed blocks");
+            bytes
+        };
+        let length = directory.len() as u32;
+        let file = pack(b"VERAREP\x01", length);
+        assert_eq!(
+            read_packed_facts(file.as_slice()),
+            Ok(ReplayFacts {
+                map_name: r"Maps\Custom\delta.map".into(),
+                tick_hz: 15,
+                version: 9,
+                ticks: Some(2700),
+                playable: true,
+            })
+        );
+        assert!(read_packed_facts(&file[..60]).is_err());
+        assert!(read_packed_facts(pack(b"VERAREP\x02", length).as_slice()).is_err());
+        assert!(read_packed_facts(pack(b"VERAREP\x01", u32::MAX).as_slice()).is_err());
+        assert!(read_packed_facts(pack(b"VERAREP\x01", length - 1).as_slice()).is_err());
     }
 
     #[test]

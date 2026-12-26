@@ -6,6 +6,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 

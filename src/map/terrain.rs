@@ -589,15 +589,15 @@ pub fn build_terrain_grid_from_resolved(
     resolved: &ResolvedTerrainGrid,
     bridge_middle_tiles: Option<crate::map::theater::BridgeMiddleTiles>,
 ) -> TerrainGrid {
-    let mut cells: Vec<TerrainCell> = Vec::with_capacity(resolved.cells().len());
+    let mut cells: Vec<TerrainCell> = Vec::with_capacity(resolved.slot_count());
     let mut min_x: f32 = f32::MAX;
     let mut min_y: f32 = f32::MAX;
     let mut max_x: f32 = f32::MIN;
     let mut max_y: f32 = f32::MIN;
 
-    for cell in resolved.iter() {
+    for ((rx, ry), cell) in resolved.tile_attributes() {
         let (tile_id, sub_tile) = resolved.presentation_tile(cell);
-        let (sx, sy) = iso_to_screen(cell.rx, cell.ry, cell.level);
+        let (sx, sy) = iso_to_screen(rx, ry, cell.level);
         // Border filler cells (outside LocalSize) are kept: gamemd draws every
         // allocated cell and hides the border purely by clamping the tactical
         // camera to LocalSize. Dropping them while the fog still reveals them
@@ -609,8 +609,8 @@ pub fn build_terrain_grid_from_resolved(
             tile_id,
             sub_tile,
             z: cell.level,
-            rx: cell.rx,
-            ry: cell.ry,
+            rx,
+            ry,
             variant: cell.variant,
             tint: [1.0, 1.0, 1.0],
             radar_left: cell.radar_left,

@@ -30,6 +30,7 @@ import {
   type MapCardPreview,
   type OnlineMapCatalogResponse,
   type ProbeResult,
+  type RejoinOffer,
   type RememberedInfo,
   type RetailArchiveStatus,
   type RoomMapProbeResult,
@@ -66,8 +67,7 @@ import {
 } from './catalog';
 
 export interface LauncherEngineState {
-  matchDefaults: (MatchDefaults & { target: string; revision: string }) | null;
-  savingSkirmishRules: boolean;
+  matchDefaults: (MatchDefaults & { target: string }) | null;
   veraBin: string | null;
   ra2Dir: string | null;
   ra2Valid: boolean;
@@ -227,6 +227,8 @@ export interface LauncherOnlineState {
   maintenanceMessage: string | null;
   upgradeRequiredMessage: string | null;
   resumableMatch: ResumableMatchInfo | null;
+  rejoinOffer: RejoinOffer | null;
+  rejoining: boolean;
   room: LauncherOnlineRoomState;
   qm: LauncherOnlineQmState;
 }
@@ -511,7 +513,6 @@ export function createInitialLauncherState(): LauncherState {
     lastMapId: 'heck',
     engine: {
       matchDefaults: null,
-      savingSkirmishRules: false,
       veraBin: null,
       ra2Dir: null,
       ra2Valid: false,
@@ -656,6 +657,8 @@ export function createInitialLauncherState(): LauncherState {
       maintenanceMessage: null,
       upgradeRequiredMessage: null,
       resumableMatch: null,
+      rejoinOffer: null,
+      rejoining: false,
       room: {
         inRoom: false,
         channelName: '',

@@ -53,23 +53,7 @@ pub struct FireCoordinate {
     pub offset_y: i32,
 }
 
-/// Kratos `AttachFire::FireCustomWeapon` source override (`AttachFire.cpp:15`):
-/// the FLH is `ExtraFire.*FLH` / `AutoWeapon.FireFLH`, and `is_on_target`
-/// rotates it around the target coordinate instead of the firing object
-/// (`GetSourcePosOnTarget`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CustomFireLaunch {
-    pub flh: [i32; 3],
-    pub is_on_target: bool,
-    /// `AttachFire` `isOnBody`: `GetFLHAbsoluteCoords(..., !isOnBody)` skips
-    /// the `TurretOffset` and turret turn, using the body transform only
-    /// (`FLH.cpp:123..147`).
-    pub on_body: bool,
-    /// `FireCustomWeapon` `sourcePos`: an explicit world launch coordinate
-    /// (AutoWeapon `LaunchFromProjectile` uses the AE warhead location). A
-    /// non-zero value skips `GetSourcePos` entirely, as upstream.
-    pub source_pos: Option<[i32; 3]>,
-}
+pub use crate::sim::kratos_attach_effect::CustomFireLaunch;
 
 /// Computed custom launch coordinate and its building `ZAdjust` Y delta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -423,15 +407,11 @@ pub fn turret_pivot_coordinate(
 ///
 /// RESIDUALS on the `BarrelAnimIsVoxel` arm, which no retail type arms, so
 /// each reaches modded types only:
-/// - Nothing initializes the type's `+0x1728` chain scale or its
-///   `VoxelBarrelOffsetTo*` triples: the constructor `0x0045DD90` skips
-///   `+0x1718..+0x175F`, `FindOrAllocate @ 0x004653C0` does not zero the
-///   heap block, and no instruction stores the scale. Native fires with
-///   that block's stale content as the scale and as any pivot no rules
-///   layer sets (`Read3Int`'s self-default); VERA uses 0.0 and `(0,0,0)`,
-///   a never-used page's content. The difference moves the projectile's
-///   start coordinate (simulation state), its muzzle animation and report
-///   sound.
+/// - The original reads an uninitialized scale and any unset pivots from
+///   the heap. VERA uses zero for the scale and for missing pivots. This
+///   can move the projectile's start coordinate, muzzle flash and sound.
+///   The projection uses the three configured `VoxelBarrelOffsetTo*`
+///   pivots from `BarrelVoxelOffsets`.
 /// - `VoxelBarrelOffsetToBarrelEnd=` (`+0x1754`, read at `0x00464712`) and
 ///   the weapon `Burst` that signs it (`0x00453C02..0x00453C67`) feed only
 ///   the point VERA's zero scale multiplies away (see the projection fn),
@@ -508,7 +488,7 @@ pub fn fire_coordinate(
 
     // GetFLH6F3B28 reads virtual GetWeapon's complete record, including an
     // installed upgrade's normal FLH (Building4526F0), at this query point.
-    let (flh, turret_space) = if weapon_index < 0 {
+    let (flh, burst_flh_override, turret_space) = if weapon_index < 0 {
         // Phobos `TechnoClass_GetFLH` (`Ext/Techno/Hooks.Firing.cpp:1062-1071`)
         // reads `AlternateFLH.OnTurret` only for the alternate arm. Its
         // `GetFLHAbsoluteCoords` applies the turret matrix only when
@@ -519,6 +499,7 @@ pub fn fire_coordinate(
         let on_turret = alternate_flh_on_turret(rules, obj);
         (
             obj.alternate_fire_flh((-i64::from(weapon_index) - 1) as usize, rules.phobos()),
+            false,
             flh_turret_space(rules, obj, snap.category, on_turret),
         )
     } else {
@@ -539,14 +520,23 @@ pub fn fire_coordinate(
         // still applies `(pType->Turret || !isFoot)`. A Phobos game therefore
         // keeps turret space for a building or a `Turret=yes` mobile type and
         // uses hull space for a turretless one; stock keeps its old transform.
+        let use_elite = snap.veterancy >= crate::sim::combat::veterancy::RANK_ELITE_U16;
+        let burst_override = if rules.phobos() {
+            obj.burst_flh(weapon_index, use_elite, burst_index)
+        } else {
+            None
+        };
+        let flh =
+            burst_override.unwrap_or_else(|| record.map_or_else(Flh::default, |record| record.flh));
         (
-            record.map_or_else(Flh::default, |record| record.flh),
+            flh,
+            burst_override.is_some(),
             flh_turret_space(rules, obj, snap.category, true),
         )
     };
     // Phobos mirrors the weapon's own offset before adding the launch
-    // offset. Alternate ports never mirror in a Phobos game.
-    let lateral = if rules.phobos() && weapon_index >= 0 {
+    // offset. Alternate ports and explicit `Burst.FLH` overrides never mirror.
+    let lateral = if rules.phobos() && weapon_index >= 0 && !burst_flh_override {
         crate::util::flh_transform::flh_lateral_for_burst(flh.lateral, burst_index as u8)
     } else {
         flh.lateral
@@ -3161,11 +3151,8 @@ mod control_link_port_tests {
                 )
                 .unwrap();
             let actor_target = sim.substrate.entities.attack_target_of(id);
-            let (actor, actor_facing) = sim
-                .substrate
-                .entities
-                .get_mut_with_body_facing(id)
-                .unwrap();
+            let (actor, actor_facing) =
+                sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
             actor.position.put_world_xy([2688, 2688]);
             actor.position.set_exact_z_leptons_for_test(Some(416));
             let pose = crate::sim::movement::ground_pose::position_world_coord(&actor.position);

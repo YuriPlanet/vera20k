@@ -336,25 +336,25 @@ impl OverlayGrid {
             "finalized wall-neighbor plane shape"
         );
         let mut presence = Box::new(OverlayPresence::default());
-        let cells = finalized
-            .into_iter()
-            .map(|cell| {
-                let overlay_id = cell.overlay_id();
-                if let Some(id) = overlay_id {
-                    presence.add(id);
-                }
-                OverlayCell {
-                    overlay_id,
-                    overlay_data: cell.state(),
-                    wall_owner: None,
-                    rubble_building_type: None,
-                }
-            })
-            .collect::<Vec<_>>();
+        // Write straight into the live overlay chunks. A temporary vector
+        // of the same cells would coexist with both storage layouts.
+        let mut cells = crate::util::synced::ChunkedVec::new();
+        for cell in finalized {
+            let overlay_id = cell.overlay_id();
+            if let Some(id) = overlay_id {
+                presence.add(id);
+            }
+            cells.push(OverlayCell {
+                overlay_id,
+                overlay_data: cell.state(),
+                wall_owner: None,
+                rubble_building_type: None,
+            });
+        }
         Self {
             width,
             height,
-            cells: cells.into(),
+            cells,
             retained_neighbor_counts: retained_neighbor_counts.into(),
             presence: Some(presence),
             dirty_cells: Vec::new(),
@@ -1387,7 +1387,7 @@ impl WallPointerTarget {
     ) -> Self {
         match cell {
             crate::map::cell_index::NativeCellIdentity::Real(index) => {
-                let cell = &terrain.cells()[index];
+                let cell = terrain.draw_cell_at(index);
                 Self::Real(cell.rx, cell.ry)
             }
             crate::map::cell_index::NativeCellIdentity::Dummy => Self::SharedDummy,
@@ -1469,7 +1469,7 @@ fn native_runtime_overlay_cell_lookup(
     let narrowed_x = i32::from(x as i16);
     let narrowed_y = i32::from(y as i16);
     if let Some(index) = terrain.native_fixed_cell_index(x as i16, y as i16)
-        && let Some(cell) = terrain.cells().get(index)
+        && let cell = terrain.draw_cell_at(index)
         && cell.rx < width
         && cell.ry < height
     {
@@ -1524,6 +1524,8 @@ pub struct WallDamageResult {
     /// Cells where overlay_data changed (need re-render).
     pub changed_cells: Vec<(u16, u16)>,
     /// Cells where wall was fully destroyed (need zone rebuild + render removal).
+    /// A shared Dummy removal contributes a packed coordinate resolving to the
+    /// Dummy, for target-detach sweeps by allocation identity.
     pub destroyed_cells: Vec<(u16, u16)>,
     /// Exact mutation order. This is deliberately a wall-local trace, not a
     /// generalized gameplay event system.
@@ -1690,9 +1692,9 @@ fn damage_wall_recursive(
     // CellClass::DestroyOverlay dirties the tactical footprint for every
     // accepted wall hit before writing the upper damage nibble. A rejected RNG
     // attempt emits nothing; a retained partial hit emits no radar step.
-    if let Some(coord) =
-        native_runtime_overlay_target_packed_coord(resolved_terrain.as_deref(), target)
-    {
+    let target_coord =
+        native_runtime_overlay_target_packed_coord(resolved_terrain.as_deref(), target);
+    if let Some(coord) = target_coord {
         publish_wall_dirty_step(host, result, WallDirtyStep::Tactical, coord);
     }
 
@@ -1787,6 +1789,11 @@ fn damage_wall_recursive(
             ry,
             kind: WallMutationKind::DirectRemoved,
         });
+    } else if let Some(coord) = target_coord {
+        // The shared Dummy is one target regardless of its restamped
+        // coordinate; keep its pre-chain packed coordinate so outer sweeps
+        // can match the direct target without double-reporting it.
+        result.destroyed_cells.push(coord);
     }
 
     // Native clears the direct cell and runs its RecalcAttributes before any
@@ -2266,9 +2273,9 @@ fn cleanup_wall_neighbors_into(
             ) else {
                 continue;
             };
-            if let Some(coord) =
-                native_runtime_overlay_target_packed_coord(resolved_terrain.as_deref(), target)
-            {
+            let target_coord =
+                native_runtime_overlay_target_packed_coord(resolved_terrain.as_deref(), target);
+            if let Some(coord) = target_coord {
                 // PostDestructionWallCleanup submits both calls before it
                 // checks overlay identity or Wall=. Capture once so later
                 // shared-dummy probes cannot split the pair across coords.
@@ -2301,7 +2308,14 @@ fn cleanup_wall_neighbors_into(
                 // RecalcAttributes' first identity check suppresses the shared
                 // dummy. Its overlay state and coordinate walk above remain
                 // live, including pointer expiry when cleanup cleared it, but
-                // no real-cell mutation or zone/count output exists.
+                // no real-cell mutation or zone/count output exists. Report
+                // its pre-probe coordinate when cleanup destroyed it so the
+                // caller's target sweep reaches attackers of the shared Dummy.
+                if recomputed == RecomputeResult::Destroyed
+                    && let Some(coord) = target_coord
+                {
+                    result.destroyed_cells.push(coord);
+                }
                 continue;
             };
             match recomputed {
@@ -3019,6 +3033,34 @@ NoUseTileLandType=no
         assert_eq!(centre.overlay_data >> 4, 2);
         assert_eq!(neighbour.overlay_id, Some(gawall));
         assert_eq!(neighbour.overlay_data >> 4, 1);
+    }
+
+    #[test]
+    fn destroyed_shared_dummy_wall_reports_its_packed_coordinate() {
+        let registry = cardinal_chain_registry();
+        let gawall = registry.id_for_name("GAWALL").unwrap();
+        let mut grid = OverlayGrid::new(12, 12);
+        let mut terrain = clear_terrain_grid(12, 12);
+        terrain.set_overlay_types_for_test(&registry);
+        let dummy = terrain.shared_cell_dummy();
+        dummy.set_overlay_fields(Some(gawall), 0x20);
+        terrain.stamp_dummy_cell_requested_coord(12, 5);
+
+        let mut rng = crate::sim::rng::SimRng::new(6);
+        let result = damage_wall_overlay_with_runtime_host(
+            &mut grid,
+            &registry,
+            Some(&mut terrain),
+            WallPointerTarget::SharedDummy,
+            -1,
+            200,
+            &mut rng,
+            None,
+            false,
+        );
+
+        assert_eq!(result.destroyed_cells, vec![(12, 5)]);
+        assert_eq!(dummy.overlay_identity_state(), (-1, 0));
     }
 
     #[test]

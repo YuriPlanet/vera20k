@@ -509,6 +509,7 @@ impl App {
             )),
         );
         let assets = init_helpers::finish_presentation_assets(
+            false,
             gpu,
             batch,
             assets,

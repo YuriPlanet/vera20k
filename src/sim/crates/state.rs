@@ -59,6 +59,16 @@ impl Default for CrateAuthority {
 }
 
 impl CrateAuthority {
+    /// Every live slot timer counts `frames` later (the dropship loadout
+    /// phase).
+    pub fn delay_timers(&mut self, frames: i32) {
+        for slot in &mut self.slots {
+            if slot.start_frame != crate::sim::timer::PAUSED_START_FRAME {
+                slot.start_frame = slot.start_frame.wrapping_add(frames);
+            }
+        }
+    }
+
     pub fn first_empty_index(&self) -> Option<usize> {
         self.slots.iter().position(|slot| slot.is_empty())
     }
@@ -136,11 +146,7 @@ impl<'a> CrateSlotUpdates<'a> {
 /// [`minutes_timer_frames`] draws from `CrateRegen=`, then
 /// `0x004A18BA..0x004A18C5` store the start frame, the high dword of the
 /// stored upper bound and that duration.
-pub fn crate_timer_words(
-    regen: NativeF64Bits,
-    draw: u32,
-    current_frame: i32,
-) -> (i32, u32, i32) {
+pub fn crate_timer_words(regen: NativeF64Bits, draw: u32, current_frame: i32) -> (i32, u32, i32) {
     debug_assert!(draw <= 0x7fff_fffe);
     let (duration, upper) = minutes_timer_frames(regen, draw);
     (current_frame, (upper.bits() >> 32) as u32, duration)

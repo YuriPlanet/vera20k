@@ -104,19 +104,32 @@ fn piece_palette(
     sim: &Simulation,
     house_colors: &HouseColorMap,
     light: &CellLightGrid,
+    smooth_lighting: bool,
 ) -> (u32, u32, PaletteLight) {
     let location = piece.world_coord();
     let [x, y] = [location.x, location.y]
         .map(|lepton| lepton.div_euclid(256).clamp(0, i32::from(u16::MAX)) as u16);
+    let smooth_lift = smooth_lighting.then(|| adjust_for_z_standard(location.z));
     let Some(owner) = piece.owner_house() else {
-        let brightness = if kind.is_tiberium {
-            light
-                .cell_light_at((x, y))
-                .map_or(1000, |cell| cell.top_scalar)
-        } else {
-            1000
-        };
-        return (0, 1, PaletteLight::plain(53, brightness));
+        if kind.is_tiberium {
+            let palette = match smooth_lift {
+                Some(lift) => PaletteLight::plain(
+                    53,
+                    light
+                        .cell_light_at((x, y))
+                        .map_or(1000, |cell| cell.base_top_no_lights()),
+                )
+                .with_smooth(lift, crate::render::palette_light::SMOOTH_MODE_LIFT),
+                None => PaletteLight::plain(
+                    53,
+                    light
+                        .cell_light_at((x, y))
+                        .map_or(1000, |cell| cell.top_scalar),
+                ),
+            };
+            return (0, 1, palette);
+        }
+        return (0, 1, PaletteLight::plain(53, 1000));
     };
     let scheme = house_colors
         .get(sim.interner().resolve(owner))
@@ -125,7 +138,12 @@ fn piece_palette(
     (
         super::units::house_color_to_remap_row(scheme),
         0,
-        crate::app::presentation::lighting::body_palette_light(light, (x, y), 0),
+        crate::app::presentation::lighting::body_palette_light_with_smooth(
+            light,
+            (x, y),
+            0,
+            smooth_lift,
+        ),
     )
 }
 
@@ -186,6 +204,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
         axis: super::helpers::depth_axis(&match_state.match_presentation),
     };
     let presentation = match_state.match_presentation;
+    let smooth_lighting = renderer.smooth_lightmap.is_enabled();
     Some(
         move |caches: &mut crate::app::renderer_state::UnitFrameCaches,
               objects: &mut PlannedObjects,
@@ -210,6 +229,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
                     sim,
                     presentation.effective_house_color_map(),
                     presentation.effects().lighting().grid(),
+                    smooth_lighting,
                 );
                 let remap_row = palette.0;
                 voxel_anim_draw_instance(
@@ -243,6 +263,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
                 sim,
                 presentation.effective_house_color_map(),
                 presentation.effects().lighting().grid(),
+                smooth_lighting,
             );
             voxel_anim_draw_instance(
                 id,

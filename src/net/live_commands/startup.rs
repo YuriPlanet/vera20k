@@ -72,7 +72,7 @@ impl StartupAgreement {
         let mut seen_houses = 0u32;
         let mut original = 0u32;
         if houses.is_empty()
-            || houses.len() > crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT
+            || houses.len() > crate::NETWORK_PLAYER_SLOT_COUNT
             || max_ahead < 0
             || fps == 0
             || frame_send_rate.get() > u32::from(u8::MAX)
@@ -80,7 +80,7 @@ impl StartupAgreement {
             return Err(StartupError::InvalidAdmission);
         }
         for &(row, house) in &houses {
-            if usize::from(row) >= crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT
+            if usize::from(row) >= crate::NETWORK_PLAYER_SLOT_COUNT
                 || original & (1u32 << row) != 0
                 || !(0..32).contains(&house)
                 || seen_houses & (1u32 << house) != 0

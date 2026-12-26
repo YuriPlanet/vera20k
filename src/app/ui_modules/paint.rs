@@ -12,7 +12,8 @@
 //! button a framed box with its label or its picture, a text in the side's
 //! colour on black, a bar a frame filled from the left, a list its rows one
 //! under another, a picture at its own size; what a module disabled in
-//! grey. A button under the pointer and one held down look as the tree
+//! grey. A node with a `Tint` draws in it instead of the side's colour. A
+//! button under the pointer and one held down look as the tree
 //! says ([`UiTree::button_look`](super::tree::UiTree::button_look)): a
 //! shade of the side's colour inside, the colours swapped, a picture's
 //! frame 1 while held. A `Label` or an item shows its string-table entry
@@ -395,6 +396,10 @@ fn node_part(
         disabled: !gui.enabled(node),
         node: true,
         backdrop: true,
+        fit: tree.art_fit(node),
+        color: tree
+            .tint(node)
+            .map(|rgb| [16, 8, 0].map(|shift| ((rgb >> shift) & 0xFF) as f32 / 255.0)),
     };
     match kind {
         // A map text's `Value=` is the value itself.
@@ -761,7 +766,7 @@ mod tests {
         assert_eq!(looks(&tree, &gui), (true, false, Some(0.0)));
         tree.pointer_down(&mut gui, 5, 5, 0, None);
         assert_eq!(looks(&tree, &gui), (false, true, Some(0.5)));
-        tree.pointer_up(0);
+        tree.pointer_up(&gui, 5, 5, 0);
         assert_eq!(looks(&tree, &gui), (true, false, Some(0.0)));
         // Disabled while the pointer stays: no look, before a layout too.
         tree.set(
@@ -853,7 +858,7 @@ mod tests {
             .unwrap();
         assert_ne!(tree.looks(), key, "a backdrop write asks for a redraw");
         assert_eq!(
-            tree.get(&gui, words, prop("Backdrop")).unwrap(),
+            tree.get(&gui, Source::Mod, words, prop("Backdrop")).unwrap(),
             (0, Status::Ok)
         );
         let (runs, _) = paint(&tree, &gui);
@@ -966,7 +971,8 @@ mod tests {
         tree.set_bytes(&mut gui, Source::Mod, MapUi::Overlay, image, prop("Art"), b"spin.png")
             .unwrap();
         let get = |tree: &UiTree, gui: &Gui, name: &str| {
-            tree.get_with(gui, image, prop(name), Some(&pictures)).unwrap()
+            tree.get_with(gui, Source::Mod, image, prop(name), Some(&pictures))
+                .unwrap()
         };
         let set = |tree: &mut UiTree, gui: &mut Gui, name: &str, value: i64| {
             let pictures = Some(&pictures);
@@ -1008,17 +1014,23 @@ mod tests {
         let key = phase(&mut tree, 1_200);
         assert_eq!(phase(&mut tree, 1_240), key, "still frame 0");
         assert_ne!(phase(&mut tree, 1_260), key, "frame 1");
-        let mut events = Vec::new();
         tree.set_clock(1_340);
         tree.end_art(&gui, &pictures);
-        tree.take_events(&mut events);
-        assert!(events.is_empty(), "frame 2 still shows");
+        let events = tree.take_events();
+        assert!(events[Source::Mod as usize].is_empty(), "frame 2 still shows");
         tree.set_clock(1_360);
         tree.end_art(&gui, &pictures);
         tree.end_art(&gui, &pictures);
-        tree.take_events(&mut events);
-        let ended: Vec<_> = events.iter().map(|event| (event.kind, event.reference)).collect();
+        let events = tree.take_events();
+        let ended: Vec<_> = events[Source::Mod as usize]
+            .iter()
+            .map(|event| (event.kind, event.reference))
+            .collect();
         assert_eq!(ended, [(client_event::ART_ENDED, image)], "once");
+        assert!(
+            events[Source::Player as usize].is_empty(),
+            "player co-pilot must not receive mod ArtEnded events"
+        );
         tree.set_clock(5_000);
         assert_eq!(get(&tree, &gui, "ArtFrame"), (2, Status::Ok), "the last held");
         // `ArtLoop` written after the end plays it once more from the start.
@@ -1026,15 +1038,15 @@ mod tests {
         assert_eq!(get(&tree, &gui, "ArtFrame"), (0, Status::Ok));
         tree.set_clock(5_200);
         tree.end_art(&gui, &pictures);
-        events.clear();
-        tree.take_events(&mut events);
-        assert_eq!(events.len(), 1, "ended again");
+        let events = tree.take_events();
+        assert_eq!(events[Source::Mod as usize].len(), 1, "ended again");
         // A text has no animation.
         let (text, _) = tree
             .create(&mut gui, Source::Mod, MapUi::Overlay, node_kind::TEXT, 0, &[])
             .unwrap();
         assert_eq!(
-            tree.get_with(&gui, text, prop("ArtFrame"), Some(&pictures)).unwrap(),
+            tree.get_with(&gui, Source::Mod, text, prop("ArtFrame"), Some(&pictures))
+                .unwrap(),
             (0, Status::Unsupported)
         );
     }

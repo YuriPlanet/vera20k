@@ -34,94 +34,7 @@ use crate::util::native_x87::{
 };
 use crate::util::retail_trig::AcosTable;
 use glam::{Mat4, Vec3};
-
-fn zero_angle_bits() -> NativeF32Bits {
-    NativeF32Bits::POSITIVE_ZERO
-}
-
-/// Keep the saved wire layout byte- and schema-compatible with the previous
-/// raw `f32` fields while the runtime holds exact native bit patterns.
-mod native_f32_serde {
-    use super::NativeF32Bits;
-
-    pub fn serialize<S>(bits: &NativeF32Bits, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_f32(f32::from_bits(bits.bits()))
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<NativeF32Bits, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        <f32 as serde::Deserialize>::deserialize(deserializer)
-            .map(|value| NativeF32Bits::from_bits(value.to_bits()))
-    }
-}
-
-/// Kratos `AircraftAttitude` per-object runtime state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename = "KratosAircraftAttitude")]
-pub(crate) struct KratosAircraftAttitude {
-    /// `PitchAngle` (Kratos component member), retained as native binary32 bits.
-    #[serde(with = "native_f32_serde", default = "zero_angle_bits")]
-    pitch: NativeF32Bits,
-    /// `_targetAngle`.
-    #[serde(with = "native_f32_serde", default = "zero_angle_bits")]
-    target: NativeF32Bits,
-    /// Retained `_location` snapshot, `[X, Y, Z]` leptons.
-    #[serde(default)]
-    pub location: [i32; 3],
-    /// Interned id index the state was set up for; a type change resets it
-    /// like Kratos `ExtChanged -> Setup`.
-    #[serde(default)]
-    pub type_ref: u32,
-}
-
-impl Default for KratosAircraftAttitude {
-    fn default() -> Self {
-        Self {
-            pitch: NativeF32Bits::POSITIVE_ZERO,
-            target: NativeF32Bits::POSITIVE_ZERO,
-            location: [0; 3],
-            type_ref: 0,
-        }
-    }
-}
-
-impl KratosAircraftAttitude {
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_radians(pitch: f32, target: f32, location: [i32; 3], type_ref: u32) -> Self {
-        Self {
-            pitch: NativeF32Bits::from_bits(pitch.to_bits()),
-            target: NativeF32Bits::from_bits(target.to_bits()),
-            location,
-            type_ref,
-        }
-    }
-
-    pub(crate) fn pitch_radians(&self) -> f32 {
-        f32::from_bits(self.pitch.bits())
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn target_radians(&self) -> f32 {
-        f32::from_bits(self.target.bits())
-    }
-
-    pub(crate) fn pitch_bits(&self) -> u32 {
-        self.pitch.bits()
-    }
-
-    pub(crate) fn target_bits(&self) -> u32 {
-        self.target.bits()
-    }
-
-    pub(crate) fn is_active(&self) -> bool {
-        !self.pitch.is_zero() || !self.target.is_zero()
-    }
-}
+pub(crate) use vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude;
 
 /// `angelStep = Math::atan2(20, 256)` converted to binary32. The value is
 /// constant for the process, so compute it once instead of per simulation tick.
@@ -501,30 +414,23 @@ pub(crate) fn on_update(
         .get(id)
         .and_then(|entity| entity.kratos_aircraft_attitude())
         .copied()
-        .unwrap_or(KratosAircraftAttitude {
-            pitch: NativeF32Bits::POSITIVE_ZERO,
-            target: NativeF32Bits::POSITIVE_ZERO,
-            location,
-            type_ref: type_ref.index(),
-        });
+        .unwrap_or(KratosAircraftAttitude::setup(location, type_ref.index()));
     if att.type_ref != type_ref.index() {
-        att.pitch = NativeF32Bits::POSITIVE_ZERO;
-        att.target = NativeF32Bits::POSITIVE_ZERO;
-        att.location = location;
-        att.type_ref = type_ref.index();
+        att = KratosAircraftAttitude::setup(location, type_ref.index());
     }
 
     if !dead {
         if carryall {
-            att.pitch = NativeF32Bits::POSITIVE_ZERO;
+            att.level();
         } else {
-            att.pitch = smooth_pitch(att.pitch, att.target, angel_step());
+            let (pitch, target) = att.pitch_and_target_mut();
+            *pitch = smooth_pitch(*pitch, *target, angel_step());
         }
         att.location = location;
         if data.auto_pitch_enabled() {
             let dest_empty = dest.x == 0 && dest.y == 0 && dest.z == 0;
             if dest_empty {
-                att.pitch = NativeF32Bits::POSITIVE_ZERO;
+                att.level();
             } else {
                 let mut dest_pos = [dest.x, dest.y, dest.z];
                 if coord2cell(dest_pos) != coord2cell(location) {
@@ -562,7 +468,8 @@ pub(crate) fn on_update(
                     current_speed,
                     location,
                 };
-                update_head_to_coord(&mut att.pitch, &mut att.target, next_pos, &ctx, terrain);
+                let (pitch, target) = att.pitch_and_target_mut();
+                update_head_to_coord(pitch, target, next_pos, &ctx, terrain);
             }
         }
     }

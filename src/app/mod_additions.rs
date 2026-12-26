@@ -79,8 +79,9 @@ pub struct MapAdditions {
 }
 
 impl MapAdditions {
-    /// Paste the selected client mode's code into the authored map through
-    /// the same merge as other additions. The client may also ask for map
+    /// Paste the selected client mode's code and any default-enabled
+    /// `GameOptions.ini` map-code files into the authored map through the
+    /// same merge as other additions. The client may also ask for map
     /// object replacement or another mode-dependent INI. Those are not a
     /// plain INI merge and must not be silently ignored.
     pub fn client_mode(
@@ -91,13 +92,86 @@ impl MapAdditions {
         let Some(client) = assets.client_install() else {
             return Ok(None);
         };
+        // Launchers may pass a relative catalog key or an absolute map path.
+        // Normalize separators before resolving paths, including on Unix.
+        let normalized = map.replace('\\', "/");
+        let relative = assets.mod_dir().and_then(|root| {
+            let root = file_system::canonicalize(root).ok()?;
+            let candidate = if Path::new(map).is_absolute() {
+                Path::new(map)
+            } else {
+                Path::new(&normalized)
+            };
+            let path = file_system::canonicalize(root.join(candidate))
+                .or_else(|_| file_system::canonicalize(candidate))
+                .ok()?;
+            let name = path.strip_prefix(&root).ok()?;
+            Some(name.to_string_lossy().replace('\\', "/"))
+        });
+        let normalized_map = relative.as_deref().unwrap_or(&normalized);
         let Some(map) = client
             .maps
             .iter()
-            .find(|entry| entry.file_name.eq_ignore_ascii_case(map))
+            .find(|entry| entry.file_name.eq_ignore_ascii_case(normalized_map))
         else {
             return Ok(None);
         };
+        Self::for_catalog_entry(assets, client, map, mode)
+    }
+
+    /// An absolute launch path becomes a bare filename in the journal and the
+    /// embedded copy lives outside the catalog. Only use a matching name's
+    /// additions when they reproduce the recorded INI. In particular, leave
+    /// an unrelated map with the same name alone.
+    pub fn replay_client_mode(
+        assets: &crate::assets::asset_manager::AssetManager,
+        name: &str,
+        mode: &crate::skirmish_launch::SkirmishLaunchMode,
+        original: &IniFile,
+        later: Option<&Self>,
+        expected: u64,
+    ) -> Option<Self> {
+        let client = assets.client_install()?;
+        // Match the loader's order. A mod can add its own INIs after
+        // the client options, including on an unrelated external map.
+        let matches = |code: Option<&Self>| {
+            if code.is_none() && later.is_none() {
+                return original.content_hash() == expected;
+            }
+            let mut merged = original.clone();
+            for layer in code.into_iter().chain(later) {
+                for file in layer.files() {
+                    merged.merge_source_sections(file, true);
+                }
+                merged.remove_digest_for_checked_load();
+            }
+            merged.content_hash() == expected
+        };
+        if matches(None) {
+            return None;
+        }
+        client
+            .maps
+            .iter()
+            .filter(|entry| {
+                entry
+                    .file_name
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|leaf| leaf.eq_ignore_ascii_case(name))
+            })
+            .find_map(|entry| {
+                let code = Self::for_catalog_entry(assets, client, entry, mode).ok()??;
+                matches(Some(&code)).then_some(code)
+            })
+    }
+
+    fn for_catalog_entry(
+        assets: &crate::assets::asset_manager::AssetManager,
+        client: &crate::assets::client_install::ClientInstall,
+        map: &crate::assets::client_install::ClientMap,
+        mode: &crate::skirmish_launch::SkirmishLaunchMode,
+    ) -> Result<Option<Self>, String> {
         let supports_mode = |mode_name: &str| {
             map.game_modes
                 .iter()
@@ -133,35 +207,49 @@ impl MapAdditions {
                 "This map does not support the {mode_name} mode. Choose another map or mode."
             ));
         }
-        let Some(path) = client
+        let mut paths = Vec::new();
+        if let Some(path) = client
             .modes
             .iter()
             .find(|entry| entry.name.eq_ignore_ascii_case(mode_name))
             .and_then(|entry| entry.map_code.as_deref())
-        else {
-            return Ok(None);
-        };
-        let file = read_file(path)
-            .map_err(|error| format!("Could not read map code from {}: {error}", path.display()))?;
-        if [
-            "GameModeIncludes",
-            "ReplaceMapAircraft",
-            "ReplaceMapInfantry",
-            "ReplaceMapUnits",
-            "ReplaceMapStructures",
-            "ReplaceMapTerrain",
-        ]
-        .iter()
-        .any(|section| file.section(section).is_some())
         {
-            return Err(format!(
-                "The {mode_name} mode uses map code this build cannot apply. Choose another mode."
-            ));
+            paths.push(path);
         }
-        Ok(Some(Self {
-            names: vec![path.display().to_string()],
-            files: vec![file],
-        }))
+        for option_path in &client.default_option_code {
+            let option_path = option_path.as_path();
+            if !paths.contains(&option_path) {
+                paths.push(option_path);
+            }
+        }
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        let mut names = Vec::with_capacity(paths.len());
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            let file = read_file(path).map_err(|error| {
+                format!("Could not read map code from {}: {error}", path.display())
+            })?;
+            if [
+                "GameModeIncludes",
+                "ReplaceMapAircraft",
+                "ReplaceMapInfantry",
+                "ReplaceMapUnits",
+                "ReplaceMapStructures",
+                "ReplaceMapTerrain",
+            ]
+            .iter()
+            .any(|section| file.section(section).is_some())
+            {
+                return Err(format!(
+                    "The {mode_name} mode uses map code this build cannot apply. Choose another mode."
+                ));
+            }
+            names.push(path.display().to_string());
+            files.push(file);
+        }
+        Ok(Some(Self { names, files }))
     }
 
     /// The additions of the mod in `dir`; `None` when the folder holds none,
@@ -261,13 +349,13 @@ fn is_addition(name: &str, roots: &[String]) -> bool {
 }
 
 fn read_file(path: &Path) -> Result<IniFile, String> {
-    let size = file_system::metadata(path)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size > FILE_LIMIT {
-        return Err(format!("it is larger than {} MB", FILE_LIMIT >> 20));
-    }
-    let mut bytes = crate::util::content_crypt::read(path).map_err(|error| error.to_string())?;
+    let mut bytes = crate::util::content_crypt::read_bounded(path, FILE_LIMIT).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::FileTooLarge {
+            format!("it is larger than {} MB", FILE_LIMIT >> 20)
+        } else {
+            error.to_string()
+        }
+    })?;
     // The INI reader drops a last line that has no line end, as gamemd's
     // does; a launcher wrote the merged map with one.
     if bytes.last().is_some_and(|last| *last != b'\n') {
@@ -292,13 +380,27 @@ mod tests {
     fn an_extracted_client_folder_supplies_skirmish_maps_and_mode_code() {
         let install = audio_test_install("asset-client-catalog");
         let mod_dir = TestDirectory::new("extracted-client");
-        for dir in ["Resources", "INI/Map Code", "Maps/Standard"] {
+        for dir in [
+            "Resources",
+            "INI/Map Code",
+            "INI/Game Options",
+            "Maps/Standard",
+        ] {
             std::fs::create_dir_all(mod_dir.path().join(dir)).unwrap();
         }
         for (file, data) in [
             (
                 "Resources/ClientDefinitions.ini",
                 "[Settings]\nMPMapsPath=INI\\maps.ini\n",
+            ),
+            (
+                "Resources/GameOptions.ini",
+                "[SkirmishLobby]\nCheckBoxes=chkStolenTech\n\
+                 [chkStolenTech]\nChecked=True\nCustomIniPath=INI\\Game Options\\Stolen Tech.ini\n",
+            ),
+            (
+                "INI/Game Options/Stolen Tech.ini",
+                "[GACNST]\nSpyable=yes\n",
             ),
             (
                 "INI/maps.ini",
@@ -311,7 +413,7 @@ mod tests {
             (
                 "Maps/Standard/delta.map",
                 "[Map]\nSize=0,0,25,25\nLocalSize=1,4,23,18\nTheater=TEMPERATE\n\
-                 [Waypoints]\n0=10005\n1=20015\n2=15007\n",
+                 [Waypoints]\n0=10005\n1=20015\n2=15007\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n",
             ),
             ("Maps/Standard/other.map", "[Waypoints]\n0=10005\n1=20015\n"),
             (
@@ -361,6 +463,58 @@ mod tests {
                 .section_or_empty("General")
                 .read_bool("TeamRetaliate", true)
         );
+        assert!(
+            code.files()[1]
+                .section_or_empty("GACNST")
+                .read_bool("Spyable", false)
+        );
+        let abs_map = mod_dir.path().join(&map.file_name);
+        let absolute = abs_map.to_str().unwrap();
+        for path in [absolute, &absolute.replace('/', "\\"), r"Maps\Standard\delta.map"] {
+            let code = MapAdditions::client_mode(&assets, path, &mode).unwrap().unwrap();
+            assert_eq!(code.files().len(), 2);
+            assert!(code.files()[1].section_or_empty("GACNST").read_bool("Spyable", false));
+        }
+        let external = install.path().join("delta.map");
+        std::fs::write(&external, "[Map]\n").unwrap();
+        assert!(MapAdditions::client_mode(&assets, external.to_str().unwrap(), &mode).unwrap().is_none());
+        // A packed replay of the absolute launch has just the basename and
+        // the original bytes. Its parsed hash distinguishes an external map.
+        let bytes = std::fs::read(&abs_map).unwrap();
+        let original = crate::map::map_file::MapFile::from_bytes(&bytes).unwrap();
+        let expected = crate::map::map_file::MapFile::from_bytes(&bytes)
+            .unwrap()
+            .with_additions(code.files())
+            .unwrap()
+            .ini
+            .content_hash();
+        let recover = |name, hash| {
+            MapAdditions::replay_client_mode(&assets, name, &mode, &original.ini, None, hash)
+        };
+        let restored = recover("DELTA.map", expected).unwrap();
+        assert_eq!(restored.digest(), code.digest());
+        assert!(recover("delta.map", original.ini.content_hash()).is_none());
+        assert!(recover("delta.map", expected ^ 1).is_none());
+        assert!(recover("other.map", expected).is_none());
+        let extra = MapAdditions {
+            names: vec!["Additional.ini".into()],
+            files: vec![IniFile::from_bytes(b"[General]\nTeamRetaliate=yes\n").unwrap()],
+        };
+        let combined = crate::map::map_file::MapFile::from_bytes(&bytes)
+            .unwrap()
+            .with_additions(code.files())
+            .unwrap()
+            .with_additions(extra.files())
+            .unwrap();
+        let recovered = MapAdditions::replay_client_mode(
+            &assets,
+            "delta.map",
+            &mode,
+            &original.ini,
+            Some(&extra),
+            combined.ini.content_hash(),
+        );
+        assert_eq!(recovered.unwrap().digest(), code.digest());
         mode.map_filter = "clientonly".to_string();
         assert!(MapAdditions::client_mode(&assets, &map.file_name, &mode).is_err());
     }

@@ -573,6 +573,13 @@ pub(crate) enum CanLoad {
     AskOccupied,
 }
 
+fn accepts_miner(
+    building: &crate::rules::object_type::ObjectType,
+    unit: &crate::rules::object_type::ObjectType,
+) -> bool {
+    building.dock_unload && unit.harvester || building.weeder && unit.weeder
+}
+
 /// CAN_LOAD0F, Building43C2D0: common admission, then class/type arm.
 /// The refinery scanner and pending depot entry use this same receiver.
 /// Effective mission43C310, body43C34C, contacts43C35A, Naval/Balloon/online
@@ -791,10 +798,7 @@ pub(crate) fn can_load(
             RadioResponse::Negatory
         });
     }
-    if unit.category() == EntityCategory::Unit
-        && (building_type.dock_unload && unit_type.harvester
-            || building_type.weeder && unit_type.weeder)
-    {
+    if unit.category() == EntityCategory::Unit && accepts_miner(building_type, unit_type) {
         // Native passenger-head+118 is never filled by a refinery unload.
         return CanLoad::Answer(RadioResponse::Roger);
     }
@@ -975,6 +979,20 @@ fn building_docking(
     let Some(object) = sim.object_type(building.type_ref(), rules) else {
         return RadioResponse::None;
     };
+    // A unit can inherit a miner's Enter in Planning Mode without the
+    // CAN_LOAD click check. Refuse it before HELLO reserves the pad and
+    // DOCK_NOW queues its own Unload (0x0043C788..0x0043C7B2).
+    if object.dock_unload
+        && rules.checks_refinery_docking()
+        && sim.substrate.entities.get(from).is_some_and(|unit| {
+            unit.category() == EntityCategory::Unit
+                && sim
+                    .object_type(unit.type_ref(), rules)
+                    .is_some_and(|ty| !accepts_miner(object, ty))
+        })
+    {
+        return RadioResponse::Negatory;
+    }
     // UnitRepair43C814..849 asks the existing contact whether its
     // signed Health/Strength is full before any HELLO or movement probe.
     // Firestorm 2.0's depot asks it message 0x20 (`BuildingClass::
@@ -1038,9 +1056,9 @@ fn building_docking(
     } else {
         DOCK_PAD_OFFSET
     };
-    // Building43C882/43CB0C..CBC0: Hospital bypasses the general dock's
-    // HELLO/NeedToMove arm. Full contacts may release a finished patient.
-    if object.hospital {
+    // Hospitals and Armories bypass the general dock HELLO/NeedToMove arm.
+    // Full contacts may release a finished patient or trainee.
+    if object.hospital || object.armory() {
         if !building.seldom.radio_contacts.has_free_or(from) {
             let capacity = building.seldom.radio_contacts.capacity();
             for slot in 0..capacity {
@@ -2821,8 +2839,47 @@ fn foot_object_arms(
         RadioMessage::IsOccupied => {
             foot_is_occupied(&substrate.occupancy, &substrate.entities, foot, sender)
         }
-        // 0x11 has no represented sender.
-        RadioMessage::IsUnitLinked => RadioResponse::None,
+        RadioMessage::IsUnitLinked => {
+            let enter = MissionId::from_known(MissionType::Enter);
+            let loading = substrate
+                .entities
+                .mission(foot)
+                .is_some_and(|mission| mission.current() == enter || mission.queued() == enter);
+            if loading {
+                let _ = techno_object_arms(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
+                    foot,
+                    sender,
+                    msg,
+                    rules,
+                );
+                RadioResponse::Roger
+            } else {
+                techno_object_arms(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
+                    foot,
+                    sender,
+                    msg,
+                    rules,
+                )
+            }
+        }
         _ => techno_object_arms(
             substrate,
             interner,

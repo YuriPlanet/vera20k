@@ -205,7 +205,10 @@ impl ReplayVideoRequest {
             "--every {every} does not divide the replay's {tick_hz} Hz tick rate"
         );
         let map_sha256 = replay_log.standalone_startup()?.map_sha256();
-        let map_beside = resolve_map_beside(&path, &replay_log.header.map_name, map_sha256)?;
+        let map_beside = match replay_log.embedded_map() {
+            Some(map) => Some(map.to_owned()),
+            None => resolve_map_beside(&path, &replay_log.header.map_name, map_sha256)?,
+        };
         let replay_name = path
             .file_name()
             .context("--replay must name a file")?

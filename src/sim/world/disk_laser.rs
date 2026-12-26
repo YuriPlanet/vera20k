@@ -132,7 +132,7 @@ struct DiskLaser {
 /// Shared stable IDs are strictly increasing. Thus key order is the original
 /// vector's birth order; removal is stable without a second ordered registry.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(super) struct DiskLasers {
+pub(crate) struct DiskLasers {
     shots: BTreeMap<u64, DiskLaser>,
 }
 
@@ -203,15 +203,6 @@ pub(crate) fn has_disk_laser(
     disk_lasers.shots.contains_key(&id)
 }
 
-impl Simulation {
-    /// Ctor4A7A30 calls Abstract410170, which leaves UniqueID=-1. It never
-    /// calls Create_ID410230/68BCB0 or spends Scenario+214. Reserve only the
-    /// independent Rust handle, before FireAt's GetROF continuation.
-    pub(crate) fn construct_disk_laser(&mut self) -> u64 {
-        construct_disk_laser(&mut self.substrate, &mut self.disk_lasers)
-    }
-}
-
 /// Ctor4A7A30 calls Abstract410170, which leaves UniqueID=-1. It never
 /// calls Create_ID410230/68BCB0 or spends Scenario+214. Reserve only the
 /// independent Rust handle, before FireAt's GetROF continuation.
@@ -222,33 +213,6 @@ pub(crate) fn construct_disk_laser(
     let id = substrate.allocate_stable_id();
     assert!(disk_lasers.shots.insert(id, DiskLaser::default()).is_none());
     id
-}
-
-impl Simulation {
-    /// Fire4A71A0. NULL input queues the unchanged constructor body; valid
-    /// pointers retain current raw GetCoords and initialize the ring cursor.
-    pub(crate) fn fire_disk_laser(
-        &mut self,
-        id: u64,
-        source: Option<u64>,
-        target: Option<TargetKind>,
-        weapon: Option<InternedId>,
-        damage: i32,
-    ) {
-        fire_disk_laser(
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &mut self.substrate.pending_delete,
-            &self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            &mut self.disk_lasers,
-            id,
-            source,
-            target,
-            weapon,
-            damage,
-        )
-    }
 }
 
 /// Fire4A71A0. NULL input queues the unchanged constructor body; valid

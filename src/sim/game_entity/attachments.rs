@@ -11,7 +11,7 @@ impl Attachments {
         voxel_recoil: None,
         rare_links: Sparse::EMPTY,
         passenger_role: Sparse::EMPTY,
-        pending_entry: crate::sim::docking::building_dock::PendingEntry::EMPTY,
+        pending_entry: crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
         cloak: None,
         capture_manager: None,
         parasite: FootParasite::UNLINKED,
@@ -42,18 +42,18 @@ impl GameEntity {
     /// parasite, berserk, cloak, passenger role, lift, temporal, gattling, EMP,
     /// fall) is guaranteed to hold its default value.
     #[inline]
-    pub(crate) const fn has_attachments(&self) -> bool {
+    pub const fn has_attachments(&self) -> bool {
         self.attachments.is_some()
     }
 
     #[inline]
-    pub(super) fn attachments(&self) -> &Attachments {
+    pub fn attachments(&self) -> &Attachments {
         static EMPTY: Attachments = Attachments::EMPTY;
         self.attachments.as_deref().unwrap_or(&EMPTY)
     }
 
     #[inline]
-    pub(super) fn attachments_mut(&mut self) -> &mut Attachments {
+    pub fn attachments_mut(&mut self) -> &mut Attachments {
         self.attachments.get_or_insert_default()
     }
 }
@@ -85,7 +85,7 @@ impl GameEntity {
     /// The class this object owns as a parasite, if any. An object without
     /// attachments owns none, so this never allocates.
     #[inline]
-    pub(in crate::sim) fn parasite_class_mut(&mut self) -> Option<&mut ParasiteState> {
+    pub fn parasite_class_mut(&mut self) -> Option<&mut ParasiteState> {
         self.parasite_if_stored_mut()?.class_mut()
     }
 
@@ -98,7 +98,7 @@ impl GameEntity {
     }
 
     #[inline]
-    pub(in crate::sim) fn invulnerability_mut(&mut self) -> Option<&mut InvulnerabilityState> {
+    pub fn invulnerability_mut(&mut self) -> Option<&mut InvulnerabilityState> {
         self.attachments.as_deref_mut()?.invulnerability.as_mut()
     }
 
@@ -111,7 +111,7 @@ impl GameEntity {
     }
 
     /// The curtain slot itself, for a writer that installs a state in it.
-    pub(crate) fn invulnerability_slot_mut(&mut self) -> &mut Option<InvulnerabilityState> {
+    pub fn invulnerability_slot_mut(&mut self) -> &mut Option<InvulnerabilityState> {
         &mut self.attachments_mut().invulnerability
     }
 
@@ -127,7 +127,7 @@ impl GameEntity {
     }
 
     #[inline]
-    pub(in crate::sim) fn berserk_if_stored_mut(&mut self) -> Option<&mut BerserkState> {
+    pub fn berserk_if_stored_mut(&mut self) -> Option<&mut BerserkState> {
         self.attachments
             .as_deref_mut()
             .map(|fields| &mut fields.berserk)
@@ -135,17 +135,17 @@ impl GameEntity {
 
     /// The approach pitch.
     #[inline]
-    pub(crate) fn flight_attitude(&self) -> &FlightAttitude {
+    pub fn flight_attitude(&self) -> &FlightAttitude {
         &self.attachments().flight_attitude
     }
 
     #[inline]
-    pub(crate) fn flight_attitude_mut(&mut self) -> &mut FlightAttitude {
+    pub fn flight_attitude_mut(&mut self) -> &mut FlightAttitude {
         &mut self.attachments_mut().flight_attitude
     }
 
     #[inline]
-    pub(crate) fn flight_attitude_if_stored_mut(&mut self) -> Option<&mut FlightAttitude> {
+    pub fn flight_attitude_if_stored_mut(&mut self) -> Option<&mut FlightAttitude> {
         self.attachments
             .as_deref_mut()
             .map(|fields| &mut fields.flight_attitude)
@@ -162,18 +162,18 @@ impl GameEntity {
 
     /// Kratos `AircraftAttitude` runtime, absent while it is at rest.
     #[inline]
-    pub(crate) fn kratos_aircraft_attitude(
+    pub fn kratos_aircraft_attitude(
         &self,
-    ) -> Option<&crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude> {
+    ) -> Option<&crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
         self.attachments
             .as_deref()
             .and_then(|fields| fields.kratos_aircraft_attitude.as_deref())
     }
 
     #[inline]
-    pub(crate) fn set_kratos_aircraft_attitude(
+    pub fn set_kratos_aircraft_attitude(
         &mut self,
-        attitude: crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude,
+        attitude: crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
     ) {
         let fields = self.attachments_mut();
         if let Some(slot) = fields.kratos_aircraft_attitude.as_deref_mut() {
@@ -184,7 +184,7 @@ impl GameEntity {
     }
 
     #[inline]
-    pub(crate) fn clear_kratos_aircraft_attitude(&mut self) {
+    pub fn clear_kratos_aircraft_attitude(&mut self) {
         if let Some(fields) = self.attachments.as_deref_mut() {
             fields.kratos_aircraft_attitude = None;
         }
@@ -197,7 +197,7 @@ impl GameEntity {
     }
 
     #[inline]
-    pub(in crate::sim) fn sinking_mut(&mut self) -> &mut SinkingState {
+    pub fn sinking_mut(&mut self) -> &mut SinkingState {
         &mut self.attachments_mut().sinking
     }
 
@@ -224,7 +224,7 @@ impl GameEntity {
     }
 
     #[inline]
-    pub(in crate::sim) fn lift_if_stored_mut(&mut self) -> Option<&mut LocomotorLift> {
+    pub fn lift_if_stored_mut(&mut self) -> Option<&mut LocomotorLift> {
         self.attachments.as_deref_mut()?.lift.stored_mut()
     }
 
@@ -235,7 +235,7 @@ impl GameEntity {
     }
 
     #[inline]
-    pub(in crate::sim) fn gattling_is_stored(&self) -> bool {
+    pub fn gattling_is_stored(&self) -> bool {
         self.attachments().gattling.is_stored()
     }
 
@@ -245,13 +245,13 @@ impl GameEntity {
     }
 
     #[inline]
-    pub(in crate::sim) fn gattling_if_stored_mut(&mut self) -> Option<&mut GattlingState> {
+    pub fn gattling_if_stored_mut(&mut self) -> Option<&mut GattlingState> {
         self.attachments.as_deref_mut()?.gattling.stored_mut()
     }
 
     /// Store the Gattling state, in place once it has storage. The default
     /// stores nothing, and frees any storage the state had.
-    pub(in crate::sim) fn set_gattling(&mut self, state: GattlingState) {
+    pub fn set_gattling(&mut self, state: GattlingState) {
         if self.has_attachments() || state != *GattlingState::sparse_default() {
             self.attachments_mut().gattling.set_value(state);
         }
@@ -281,23 +281,23 @@ impl GameEntity {
     }
 
     #[inline]
-    pub(in crate::sim) fn temporal_is_stored(&self) -> bool {
+    pub fn temporal_is_stored(&self) -> bool {
         self.attachments().temporal.is_stored()
     }
 
     #[inline]
-    pub(in crate::sim) fn temporal_mut(&mut self) -> &mut TemporalState {
+    pub fn temporal_mut(&mut self) -> &mut TemporalState {
         &mut self.attachments_mut().temporal
     }
 
     #[inline]
-    pub(in crate::sim) fn temporal_if_stored_mut(&mut self) -> Option<&mut TemporalState> {
+    pub fn temporal_if_stored_mut(&mut self) -> Option<&mut TemporalState> {
         self.attachments.as_deref_mut()?.temporal.stored_mut()
     }
 
     /// Store the temporal state. The default stores nothing, and frees any
     /// storage the state had.
-    pub(in crate::sim) fn set_temporal(&mut self, state: TemporalState) {
+    pub fn set_temporal(&mut self, state: TemporalState) {
         if self.has_attachments() || state != *TemporalState::sparse_default() {
             self.attachments_mut().temporal.set_value(state);
         }
@@ -305,17 +305,17 @@ impl GameEntity {
 
     /// The damage-fire transition cache and its animation slots.
     #[inline]
-    pub(crate) fn damage_fires(&self) -> &DamageFires {
+    pub fn damage_fires(&self) -> &DamageFires {
         &self.attachments().damage_fires
     }
 
     #[inline]
-    pub(crate) fn damage_fires_is_stored(&self) -> bool {
+    pub fn damage_fires_is_stored(&self) -> bool {
         self.attachments().damage_fires.is_stored()
     }
 
     #[inline]
-    pub(crate) fn damage_fires_mut(&mut self) -> &mut DamageFires {
+    pub fn damage_fires_mut(&mut self) -> &mut DamageFires {
         &mut self.attachments_mut().damage_fires
     }
 
@@ -328,7 +328,7 @@ impl GameEntity {
     /// The body-rocking state, created at its native zero on the first
     /// producer's write.
     #[inline]
-    pub(crate) fn rocking_mut(&mut self) -> &mut RockingState {
+    pub fn rocking_mut(&mut self) -> &mut RockingState {
         self.attachments_mut()
             .rocking
             .get_or_insert_with(Box::default)
@@ -349,7 +349,7 @@ impl GameEntity {
 
     /// Borrow an existing slot directly. For an actor with no attachments,
     /// allocate only if the writer actually supplied a rocking state.
-    pub(crate) fn with_rocking_slot<R>(
+    pub fn with_rocking_slot<R>(
         &mut self,
         write: impl FnOnce(&mut Option<Box<RockingState>>) -> R,
     ) -> R {

@@ -12,7 +12,7 @@
 //! | Reference | This player | Anyone else |
 //! | --- | --- | --- |
 //! | Own house | every `all` and `own` property | — |
-//! | Other house (allies too) | — | `Name`, `Country`, `Side`, `Index`, `IsDefeated`, `IsHuman`, `IsCivilian`, `Relation`; the rest `Refused` |
+//! | Other house (allies too) | — | `Name`, `Country`, `Side`, `Index`, `IsDefeated`, `IsHuman`, `IsCivilian`, `Relation`, `Difficulty`; the rest `Refused` |
 //! | Own object, own superweapon | every `all`, `own`, `seen` property | — |
 //! | Other object seen now | — | `Type`, `Owner`, `Category`, `Health`, `Strength`, `HealthPercent`, `X`, `Y`, `Z`, `Cell`, `OnMap`, `OnBridge`, `UnderConstruction`, `DoorOpen`, `Animating`, tint, laser trail and `ImageOverride`; the rest `Refused` |
 //! | Other object not seen now | — | `Gone` (and `find` skips it) |
@@ -21,7 +21,8 @@
 //! | Type, global rules | everything (viewpoint: the own house) | |
 //!
 //! `sim` properties (`Team`, `Tag`, `ControlDomains`, `AiTriggersActive`,
-//! `CellTag`, projectile `Data0`/`Data1`) and the sim-only objects (modifiers,
+//! the `Bot*` house properties, `CellTag`, projectile `Data0`/`Data1`; the
+//! presentation copy holds no module slots or claims) and the sim-only objects (modifiers,
 //! triggers, tags, teams) answer an empty value and `Refused`, and so do the
 //! sim-only `find` scopes. `Selected` and `ControlGroup` are the client's
 //! own ([`LocalFacts`]), for any object this player sees.
@@ -62,9 +63,9 @@ use std::collections::HashSet;
 use vera20k_wasm_ext::client::{client_action, client_event, node_kind};
 use vera20k_wasm_ext::{
     Clause, ClauseSubject, FindPage, Invalid, NAME_ACTION_KIND, NAME_KINDS, NAME_PROPERTY,
-    NAME_TECHNO_TYPE, NAME_VARIABLE, Op, Query, SCOPE_MODIFIERS, SCOPE_OBJECTS, Status,
-    TABLE_NAME_KIND, TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name, property_id,
-    property_name,
+    NAME_TECHNO_TYPE, NAME_VARIABLE, Op, Query, SCOPE_MODIFIERS, SCOPE_OBJECTS, SCOPE_PROJECTILES,
+    Status, TABLE_NAME_KIND, TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name,
+    property_id, property_name,
 };
 
 use super::vars::FIRST_DECLARED_VAR;
@@ -75,7 +76,7 @@ use super::{
 use crate::map::entities::EntityCategory;
 use crate::map::ext_module_pack::{RULES_PACK, UI_PACK};
 use crate::rules::ini_parser::{IniFile, IniSection};
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::{GameEntity, GameEntityRuntime};
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::Projectile;
 use crate::sim::runtime::SimRuntime;
@@ -98,8 +99,8 @@ use crate::sim::world::object_seen_by;
 /// simulation's declared notify table, `Hotkey` to the module's own.
 use vera20k_wasm_ext::{NAME_HOTKEY, NAME_NOTIFY};
 /// `find` scopes that are the simulation's only (appendix 8.2): `Teams`,
-/// `Triggers`, `Tags` and `Modifiers`.
-const SIM_SCOPES: [i32; 4] = [4, 5, 6, SCOPE_MODIFIERS];
+/// `Triggers`, `Tags`, `Modifiers` and `Projectiles`.
+const SIM_SCOPES: [i32; 5] = [4, 5, 6, SCOPE_MODIFIERS, SCOPE_PROJECTILES];
 /// `has_kind` tables the client adds (appendix 8.3 `Table`).
 const TABLE_NODE_KIND: i32 = 5;
 const TABLE_CLIENT_EVENT: i32 = 6;
@@ -143,8 +144,17 @@ const PUBLIC_HOUSE: &[&str] = &[
     "IsHuman",
     "IsCivilian",
     "Relation",
+    "Difficulty",
 ];
-const SIM_HOUSE: &[&str] = &["AiTriggersActive", "ControlDomains"];
+const SIM_HOUSE: &[&str] = &[
+    "AiTriggersActive",
+    "ControlDomains",
+    "BotStatus",
+    "BotSeat",
+    "BotFile",
+    "BotDigest",
+    "BotFrameOps",
+];
 /// Cell properties (appendix 7.6): public (with every `Zone.*`), the own
 /// house's viewpoint ones and `sim`; the rest need the cell in sight.
 const PUBLIC_CELL: &[&str] = &["LandType", "Height", "Waypoint", "Cell"];
@@ -163,6 +173,7 @@ const CLIENT_PROPERTIES: &[&str] = &[
     "ArtFrames",
     "ArtSpeed",
     "ArtLoop",
+    "ArtFit",
     "X",
     "Y",
     "Width",
@@ -174,10 +185,12 @@ const CLIENT_PROPERTIES: &[&str] = &[
     "Dismissable",
     "Clickable",
     "Hoverable",
+    "Draggable",
     "Items",
     "ItemTooltips",
     "Fill",
     "Backdrop",
+    "Tint",
     "Cell",
     "Viewer",
     "IsSpectator",
@@ -412,6 +425,7 @@ impl ClientView<'_> {
             fog: self.runtime.simulation.fog(),
             alliances: self.runtime.simulation.house_alliances(),
             projectiles: self.runtime.simulation.projectiles(),
+            logic: self.runtime.simulation.logic(),
             active_wave_links: self.runtime.simulation.active_wave_links(),
             teams: self.runtime.simulation.team_script_vm(),
             houses: self.runtime.simulation.houses(),
@@ -533,13 +547,12 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> Sight
         sim.interner(),
         sim.session(),
         sim.houses(),
-        sim.fog(),
+        sim.fog().client_sight(viewer),
         sim.house_alliances(),
         sim.resolved_terrain(),
         rules,
         entity,
         status,
-        viewer,
     ) {
         return Sight::Unseen;
     }
@@ -1026,7 +1039,7 @@ pub fn has_kind(view: &ClientView<'_>, table: i32, id: i32) -> bool {
                 || crate::sim::ext_modules::has_kind(rules, table, id)
         }
         TABLE_NODE_KIND => (node_kind::TEXT..=node_kind::BAR).contains(&id),
-        TABLE_CLIENT_EVENT => (client_event::CLICK..=client_event::ART_ENDED).contains(&id),
+        TABLE_CLIENT_EVENT => (client_event::CLICK..=client_event::DRAG_ENDED).contains(&id),
         TABLE_CLIENT_ACTION => {
             (client_action::PLAY_SOUND..=client_action::BEGIN_PLACEMENT).contains(&id)
                 && id != client_action::HOME_CAMERA

@@ -148,20 +148,7 @@ pub struct BridgeDamageDrivers<'a> {
     pub frame_effects: FrameEffects<'a>,
 }
 
-impl<'a> BridgeDamageDrivers<'a> {
-    pub fn new(
-        sim: &'a mut Simulation,
-        rules: &'a RuleSet,
-        frame_effects: FrameEffects<'a>,
-    ) -> Self {
-        Self {
-            sim,
-            rules,
-            collapsed: false,
-            frame_effects,
-        }
-    }
-
+impl BridgeDamageDrivers<'_> {
     /// ApplyDamageToCell `0x00587180`: the driver is chosen again from live
     /// cell state on every call ([`damage_dispatch::select_driver`]); no
     /// match returns false. The resident Map+D4 vector is cleared on both
@@ -217,12 +204,6 @@ impl<'a> BridgeDamageDrivers<'a> {
         }
         self.sim.map.pending_bridge_collapses.clear();
         returned
-    }
-
-    /// Read-only receipt of the cascades already published by this owner.
-    /// The bridge state and mutation services remain private to the host.
-    pub(crate) fn collapsed(&self) -> bool {
-        self.collapsed
     }
 
     /// One driver at `input`: DamageOrdinaryWoodBridge (`0x0057BAA0`) or
@@ -346,7 +327,12 @@ pub(in crate::sim::world) fn dispatch_event(
         .unwrap()
         .native_cell_identity((event.rx as i16, event.ry as i16));
     let mut host = LiveDamage {
-        drivers: BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow()),
+        drivers: BridgeDamageDrivers {
+            sim,
+            rules,
+            collapsed: false,
+            frame_effects: frame_effects.reborrow(),
+        },
         event,
         strength,
     };

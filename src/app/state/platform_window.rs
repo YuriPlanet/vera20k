@@ -146,8 +146,8 @@ impl PlatformWindow {
         }
     }
 
-    // Horizon window-backend calls (winit-horizon). A hidden run has no
-    // window, so each answers what its no-op counterpart does.
+    // Horizon window-backend and gamepad calls (winit-horizon). A hidden run
+    // has no window, so each answers what its no-op counterpart does.
 
     #[cfg(target_os = "horizon")]
     pub fn horizon_touch_pan(&self) -> winit::platform::horizon::TouchPan {
@@ -156,9 +156,35 @@ impl PlatformWindow {
     }
 
     #[cfg(target_os = "horizon")]
+    pub fn horizon_camera_pan(&self) -> winit::platform::horizon::CameraPan {
+        self.winit()
+            .map_or(Default::default(), |window| window.horizon_camera_pan())
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn horizon_set_pad_settings(&self, settings: winit::platform::horizon::PadSettings) {
+        if let Some(window) = self.winit() {
+            window.horizon_set_pad_settings(settings);
+        }
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn horizon_take_pad_actions(&self) -> Vec<&'static str> {
+        self.winit()
+            .map_or_else(Vec::new, |window| window.horizon_take_pad_actions())
+    }
+
+    #[cfg(target_os = "horizon")]
     pub fn request_ime_open(&self) {
         if let Some(window) = self.winit() {
             window.request_ime_open();
+        }
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn horizon_set_pad_diagnostic(&self, diagnostic: bool) {
+        if let Some(window) = self.winit() {
+            window.horizon_set_pad_diagnostic(diagnostic);
         }
     }
 
@@ -173,6 +199,14 @@ impl PlatformWindow {
     pub fn set_ime_purpose(&self, purpose: winit::window::ImePurpose) {
         if let Some(window) = self.winit() {
             window.set_ime_purpose(purpose);
+        }
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn horizon_take_pad_sample(&self) -> (winit::platform::horizon::PadSample, u64, u64) {
+        match self.winit() {
+            Some(window) => window.horizon_take_pad_sample(),
+            None => (Default::default(), 0, 0),
         }
     }
 

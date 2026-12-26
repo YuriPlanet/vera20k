@@ -24,6 +24,13 @@ pub(in crate::app::diagnostics::tactical_capture::session) struct MapObservation
     pub(super) audio_tail_started: Option<Instant>,
     pub(super) audio_tail_draws: u32,
     pub(super) audio: Option<Value>,
+    pub(super) dropship_loadout: Option<MapDropshipCapture>,
+}
+
+pub(super) struct MapDropshipCapture {
+    pub(super) open: Vec<u8>,
+    pub(super) picked: Vec<u8>,
+    pub(super) receipt: Value,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -69,9 +76,10 @@ pub(super) fn sound_state(
         .simulation;
     let rng = sim.rng_views();
     let actors = sim.entities().iter_sorted().filter_map(|(id, entity)| {
-        let owner = sim.interner().resolve(entity.owner());
+        let owner_key = sim.interner().resolve(entity.owner());
+        let owner = sim.house_display_name(entity.owner());
         let type_id = sim.interner().resolve(entity.type_ref());
-        (profile.observe_owners().iter().any(|watch| watch == owner)
+        (profile.observes_owner(owner_key, owner)
             && profile.observe_types.as_ref().is_none_or(|types| types.iter().any(|watch| watch == type_id)))
             .then(|| {
                 let hot = sim.entities().hot_of(id).unwrap_or_default();
@@ -134,18 +142,19 @@ pub(super) fn capture_tooltip(match_state: &TacticalMatchView<'_>) -> Result<Val
         .current_house()
         .context("tooltip observation lost current House")?;
     let input = match_state.input;
-    let world = crate::app::input::camera::screen_point_to_world(
-        input,
-        input.cursor_x(),
-        input.cursor_y(),
-    );
+    let world =
+        crate::app::input::camera::screen_point_to_world(input, input.cursor_x(), input.cursor_y());
     let point = crate::map::terrain::screen_to_plane_leptons(world.0, world.1);
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
     let cell = cells.lookup_world(point.x, point.y);
-    let active = match_state.match_presentation.tooltips().active().map(|tip| {
-        json!({"id": tip.id, "text": tip.text, "cursor_px": [tip.x, tip.y],
+    let active = match_state
+        .match_presentation
+        .tooltips()
+        .active()
+        .map(|tip| {
+            json!({"id": tip.id, "text": tip.text, "cursor_px": [tip.x, tip.y],
                "shown_at_ms": tip.shown_at_ms})
-    });
+        });
     Ok(json!({
         "cursor_px": input.cursor_px(),
         "camera_top_left": [input.camera_x(), input.camera_y()],
@@ -199,11 +208,12 @@ impl MapObservation {
         &self,
         profile: &MapCaptureProfile,
         id: u64,
-        owner: &str,
+        owner_key: &str,
+        owner_name: &str,
         type_name: &str,
     ) -> bool {
         self.observed_ids.contains(&id)
-            || (profile.observe_owners().iter().any(|watch| watch == owner)
+            || (profile.observes_owner(owner_key, owner_name)
                 && profile
                     .observe_types
                     .as_ref()

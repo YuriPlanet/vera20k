@@ -1407,6 +1407,21 @@ impl Simulation {
             return;
         };
         if object.harvester || object.weeder {
+            // Fix Original Gameplay Bugs (#6778). A Drive product leaves on the
+            // factory's exit track with no NavCom. A Hover or Mech one goes to
+            // the exit cell instead, and its arrival cannot clear that NavCom while
+            // contact 0 is still the War Factory: the factory arm of the Unit
+            // setter (`unit_factory_exit_arm`) returns first. The clearance
+            // above has just dropped the contact, so NavCom would name the
+            // Unit's own cell for good, and the ore search skips a Unit that
+            // has one. As in the original, the harvester then stays parked.
+            if rules.fixes_original_bugs()
+                && contact.is_some_and(|contact| self.is_weapons_factory(contact, rules))
+                && nav_com == Some(NavTargetRef::cell(cell.0, cell.1))
+                && let Some(unit) = self.substrate.entities.get_mut(id)
+            {
+                unit.navigation.stop_moving();
+            }
             // Type+E0E/E0F at73A9AE/73A9C2 select73AAE6. PUSH1/PUSH0xA
             // at73AAE9/73AAEB calls Queue_Mission(+1E8) at73AAEF, after
             // radio8's reciprocal cleanup and before the later Ready call.
@@ -2840,7 +2855,7 @@ impl Simulation {
                 ares_hunter_seeker_parting_strike(
                     &self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
-                    &self.interner,
+                    &mut self.interner,
                     id,
                     rules,
                 );

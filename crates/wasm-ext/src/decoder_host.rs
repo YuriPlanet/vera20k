@@ -14,6 +14,27 @@ macro_rules! for_each_decoder_import {
 }
 pub(crate) use for_each_decoder_import;
 
+const _: () = {
+    let mut names = [""; vera20k_wasm_ext_abi::decoder::DECODER_IMPORTS.len()];
+    let mut idx = 0usize;
+    macro_rules! record {
+        ($mod:ident, $name:literal, $f:ident ( $($arg:ident : $ty:ty),* ) -> $ret:ty) => {
+            assert!(
+                idx < names.len(),
+                "for_each_decoder_import! has more entries than abi::decoder::DECODER_IMPORTS"
+            );
+            names[idx] = $name;
+            idx += 1;
+        };
+    }
+    for_each_decoder_import!(record);
+    assert!(
+        idx == names.len(),
+        "for_each_decoder_import! has fewer entries than abi::decoder::DECODER_IMPORTS"
+    );
+    crate::host::assert_import_names_match(vera20k_wasm_ext_abi::decoder::DECODER_IMPORTS, &names);
+};
+
 /// Copies up to `cap` bytes of the session blob to `out`; the blob's whole length.
 pub(crate) fn session_blob(g: &mut dyn Guest, out: i32, cap: i32) -> R<i32> {
     charge(g, HOST_CALL_COST)?;

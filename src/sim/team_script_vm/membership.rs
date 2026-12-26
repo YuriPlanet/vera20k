@@ -234,13 +234,7 @@ pub(crate) fn team_type_can_recruit(
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
-                crate::sim::combat::combat_weapon::weapon_for_index(
-                    object,
-                    entity.veterancy.rank(),
-                    0,
-                )
-                .and_then(|record| record.weapon_id)
-                .is_some()
+                crate::sim::combat::combat_weapon::own_primary_named(entity, object, rules)
             })
         && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
     {
@@ -342,9 +336,7 @@ pub(crate) fn team_can_add(
         return None;
     }
     if aircraft
-        && crate::sim::combat::combat_weapon::weapon_for_index(object, entity.veterancy.rank(), 0)
-            .and_then(|record| record.weapon_id)
-            .is_some()
+        && crate::sim::combat::combat_weapon::own_primary_named(entity, object, rules)
         && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
     {
         return None;

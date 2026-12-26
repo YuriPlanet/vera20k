@@ -4,6 +4,7 @@
 
 use super::{EVENT_ANY, TagEventInput, TriggerRuntime};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -320,6 +321,7 @@ impl Simulation {
         record_trigger_springs(
             &self.interner,
             &mut self.trigger_runtime,
+            &self.houses,
             self.session.binary_frame(),
             on,
         )
@@ -332,6 +334,7 @@ impl Simulation {
 pub fn record_trigger_springs(
     interner: &StringInterner,
     triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
+    houses: &Houses,
     binary_frame: u32,
     on: bool,
 ) {
@@ -348,7 +351,12 @@ pub fn record_trigger_springs(
     let houses = runtime
         .house_tags
         .iter()
-        .map(|(&house, tags)| (interner.resolve(house).to_owned(), tags.clone()))
+        .map(|(&house, tags)| {
+            (
+                houses.display_name(house, interner).to_owned(),
+                tags.clone(),
+            )
+        })
         .collect();
     let init = TriggerTraceEvent::Init {
         seq: 0,

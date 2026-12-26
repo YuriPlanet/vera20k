@@ -771,6 +771,20 @@ impl LanUdpTransport {
     pub fn relay_ready(&self) -> bool {
         self.lock().relay_ready()
     }
+
+    /// Recheck an apparently established route when Ready has stopped
+    /// getting a status. Leave a handshake or renewal already in flight alone.
+    pub(super) fn retry_relay_start(&mut self) {
+        let mut io = self.lock();
+        if let Some(route) = active_relay(&mut io.relay)
+            && route.session.is_ready()
+            && route.renewing.is_none()
+        {
+            route.session.forget_readiness();
+            route.last_probe = None;
+        }
+    }
+
     pub fn relay_source(&self) -> Option<u8> {
         self.lock().relay_source()
     }
@@ -1266,6 +1280,7 @@ struct PeerProbe {
     endpoint: SocketAddrV4,
     sequence: u32,
     elapsed: Option<u32>,
+    replacements: u8,
 }
 
 impl std::fmt::Debug for RelayRoute {
@@ -1601,10 +1616,46 @@ impl UdpIo {
                     endpoint,
                     sequence,
                     elapsed: None,
+                    replacements: 0,
                 })
                 .collect(),
         );
         Ok(())
+    }
+
+    /// A reliable attempt expires after about 10 s. The lobby waits 30 s.
+    /// Reuse the freed slot for a new measurement, with its own sequence
+    /// and first-send time. A late ACK of the old attempt cannot time it.
+    fn discard_failed_global_sends(&mut self) -> usize {
+        let Some(probes) =
+            active_relay(&mut self.relay).and_then(|route| route.peer_probes.as_mut())
+        else {
+            return self.global.discard_failed_sends();
+        };
+        let mut retry = Vec::new();
+        let mut failed = self.global.discard_failed_with(|destination, sequence| {
+            if let Some(index) = probes.iter().position(|p| {
+                p.elapsed.is_none()
+                    && p.replacements < 2
+                    && p.sequence == sequence
+                    && destination == GlobalDestination::direct(p.endpoint)
+            }) {
+                retry.push(index);
+            }
+        });
+        for index in retry {
+            if let Some(probe) = probes.get_mut(index)
+                && let Some(sequence) = self
+                    .global
+                    .send_reliable_batch(&[], &[probe.endpoint])
+                    .and_then(|batch| batch.sequences().next())
+            {
+                probe.sequence = sequence;
+                probe.replacements += 1;
+                failed -= 1;
+            }
+        }
+        failed
     }
 
     /// One actual round-trip measurement per remote canonical source, in ms.
@@ -1956,7 +2007,7 @@ impl UdpIo {
                 &mut report,
             );
         }) {
-            report.discarded_global_sends = self.global.discard_failed_sends();
+            report.discarded_global_sends = self.discard_failed_global_sends();
         }
         while let Some(response) = self.global.pop_response_time() {
             if let Some(probes) = self

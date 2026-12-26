@@ -69,13 +69,11 @@ pub(crate) fn trigger_clear_all_smudges(
     {
         return false;
     }
-    let context = UninitContext::new(rules);
     while let Some(source) = next_allocated_map_cell(
         playfield_bounds,
         playfield_size_height,
         resolved_terrain,
         native_allocated_cell_cursor_slot,
-        &context,
     ) {
         if let (Some(grid), Some(terrain)) = (smudge_grid_slot.as_mut(), resolved_terrain)
             && grid

@@ -268,13 +268,11 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        // A pilot never placed: no Wasm module `FatalDamage`
-        // (`record_the_kill`).
-        self.record_the_kill_by_warhead(
+        // A pilot never placed: no Wasm module `FatalDamage`.
+        self.record_the_kill(
             id,
             KillSource::Techno(dying.attacker),
-            KillCallback::Terminal,
-            -1,
+            KillCallback::Settled { warhead: -1 },
             UninitContext::new(rules).with_effects(effects),
         );
         self.discard_constructed_limbo(id, rules, effects);

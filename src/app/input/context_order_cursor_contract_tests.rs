@@ -3,6 +3,7 @@ use super::*;
 use crate::app::input::cursor::{capability_cursor_for_hover, cursor_id_for_feedback};
 use crate::app::types::CursorId;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 fn arena(rules: &RuleSet) -> Simulation {

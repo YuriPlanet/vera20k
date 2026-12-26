@@ -176,6 +176,12 @@ impl GattlingState {
         }
     }
 
+    /// Rewinding within a replay keeps the sound-loop decision. Player
+    /// saves clear it on purpose. Repeating the decision consumes RNG.
+    pub fn resume_report_loop(&mut self) {
+        self.report_latch = true;
+    }
+
     /// Whether a `Report=` loop handle is still held.
     pub const fn report_latched(&self) -> bool {
         self.report_latch

@@ -149,19 +149,18 @@ impl NativeOverlayMapShape {
     /// which on a Size one cell wide ends after (1, 1). Dimensions must fit
     /// the selected cell grid.
     pub fn recalc_cells(self) -> Vec<(i16, i16)> {
-        if !(1..=crate::map::cell_index::MAX_CELL_SIDE as i32).contains(&self.width)
-            || !(1..=crate::map::cell_index::MAX_CELL_SIDE as i32).contains(&self.height)
-        {
-            return Vec::new();
-        }
-        let mut cells =
-            Vec::with_capacity(usize::try_from(self.height * (2 * self.width - 1)).unwrap_or(0));
-        cells.extend(
-            crate::map::playfield::SizeDiamond::from_size(self.width, self.height)
-                .allocated_cells()
-                .map(|(x, y)| (x as i16, y as i16)),
-        );
-        cells
+        self.recalc_walk().collect()
+    }
+
+    /// Startup visits cells in order and never needs a second list of their
+    /// coordinates. Keep the dimension gates even for malformed map headers.
+    pub fn recalc_walk(self) -> impl Iterator<Item = (i16, i16)> {
+        let valid = 1..=i32::from(crate::map::cell_index::MAX_CELL_SIDE);
+        (valid.contains(&self.width) && valid.contains(&self.height))
+            .then(|| crate::map::playfield::SizeDiamond::from_size(self.width, self.height))
+            .into_iter()
+            .flat_map(|diamond| diamond.allocated_cells())
+            .map(|(x, y)| (x as i16, y as i16))
     }
 }
 
@@ -584,7 +583,7 @@ impl<'load, 'resources, H: AuthoredOverlayLoadHost> AuthoredOverlayFinalizer<'lo
         self.host
             .drain_deferred()
             .map_err(AuthoredOverlayFinalizeError::Host)?;
-        for coord in self.shape.recalc_cells() {
+        for coord in self.shape.recalc_walk() {
             let cell = self.cells.cell_ref(coord.0, coord.1);
             self.recalc_cell(cell)?;
         }

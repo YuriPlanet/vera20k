@@ -3,6 +3,8 @@
 //! Unit7435DA, Aircraft41B3A5, Infantry51FE5C, Building44FB67.
 
 use super::*;
+use crate::map::cell_index::NativeCellIdentity;
+use crate::map::resolved_terrain::NativeCellQuery;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X87};
 
 pub(super) fn map_object_type<'a>(
@@ -79,6 +81,8 @@ impl Simulation {
         entity: GameEntity,
         hot: crate::sim::entity_store::HotRow,
         authored: i32,
+        check_infantry_cell: bool,
+        terrain: Option<&ResolvedTerrainGrid>,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> (u64, RevealOutcome) {
@@ -98,6 +102,20 @@ impl Simulation {
             rules,
             &mut super::FrameEffects::default(),
         );
+        // A map infantry row consumes its constructor identity even on a
+        // missing cell. Real cells outside the playable area remain legal.
+        if check_infantry_cell && let Some(terrain) = terrain.or(self.map.resolved_terrain.as_ref())
+        {
+            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&position);
+            if NativeCellQuery::canonical(terrain).lookup_world(x, y) == NativeCellIdentity::Dummy {
+                return (
+                    id,
+                    RevealOutcome::Failed(
+                        crate::sim::world::lifecycle::RevealFailure::RejectedEarly,
+                    ),
+                );
+            }
+        }
         if building {
             let entity = self
                 .substrate

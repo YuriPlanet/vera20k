@@ -1410,12 +1410,69 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
         .lifecycle_mut_for_test()
         .set_in_limbo_for_test(false);
 
+    sim.substrate.entities.reset_live_row_visits_for_test();
     bias_base_center_to_spawn(&mut sim, &rules, owner);
+    assert_eq!(
+        sim.substrate.entities.live_row_visits_for_test(),
+        0,
+        "the spawn bias must use the owner's structure index"
+    );
 
     assert_eq!(
         sim.houses[&owner].base_center(),
         Some((22, 22)),
         "the living yard takes the centre, not the nearer zero-health yard or unit"
+    );
+}
+
+/// The commander's live-MCV check reads the owner's unit index rather than
+/// walking the whole entity store.
+#[test]
+fn commander_mcv_check_uses_the_owned_unit_index() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AI]\nBuildConst=NACNST\n\
+         [Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=NACNST\n[VehicleTypes]\n0=SMCV\n\
+         [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\n\
+         Factory=BuildingType\nTechLevel=1\n\
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\n\
+         DeploysInto=NACNST\nTechLevel=1\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 6);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    }
+    let _mcv = sim
+        .spawn_object("SMCV", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    // Another house's unit is in the store but not in this owner's index.
+    let _other = sim
+        .spawn_object("SMCV", "Americans", 8, 8, 0, &rules)
+        .unwrap();
+
+    sim.substrate.entities.reset_live_row_visits_for_test();
+    assert!(commander_has_live_mcv(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        owner
+    ));
+    assert_eq!(
+        sim.substrate.entities.live_row_visits_for_test(),
+        0,
+        "the commander's MCV check must use the owner's unit index"
     );
 }
 

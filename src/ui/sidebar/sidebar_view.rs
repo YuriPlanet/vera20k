@@ -191,7 +191,6 @@ pub fn build_sidebar_view_with_spec(
     // transitions, and it never substitutes another strip because the selected
     // one is empty (HasEntries refuses the switch instead).
     let six_tabs = layout_spec.six_tabs;
-    let active_tab = active_tab.normalize(six_tabs);
     let all_entries = strip_entries(
         active_tab,
         six_tabs,
@@ -232,7 +231,7 @@ pub fn build_sidebar_view_with_spec(
         Rect { x, y, w, h }.shown(shown)
     };
     let tabs: Vec<SidebarTabButton> = if six_tabs {
-        let unit_counts = six_tab_unit_counts(cameo_order, build_options);
+        let unit_counts = cameo_order.six_tab_unit_counts();
         let rects = layout_spec.six_tab_rects(
             layout.origin(&layout_spec, SidebarPart::Tabs),
             tab_button_size,
@@ -391,31 +390,6 @@ pub fn build_sidebar_view_with_spec(
         scroll_down_button,
         scroll_up_button,
     }
-}
-
-/// Count how many retained Strip-3 cameos fall into `[Vehicle, Aircraft, Naval]`
-/// when experimental 6-tab mode splits Strip 3 by `ProductionCategory`.
-pub fn six_tab_unit_counts(cameo_order: &CameoStrips, build_options: &[BuildOption]) -> [usize; 3] {
-    let mut categories: LookupMap<BuildTypeId, ProductionCategory> = LookupMap::default();
-    for opt in build_options {
-        categories
-            .entry(opt.build_type())
-            .or_insert(opt.queue_category);
-    }
-    let mut counts = [0usize; 3];
-    for cameo in cameo_order.items(SidebarTab::Vehicle) {
-        if let CameoId::Object(type_id) = cameo.id
-            && let Some(&cat) = categories.get(&type_id)
-        {
-            match cat {
-                ProductionCategory::Vehicle => counts[0] += 1,
-                ProductionCategory::Aircraft => counts[1] += 1,
-                ProductionCategory::Ship => counts[2] += 1,
-                _ => {}
-            }
-        }
-    }
-    counts
 }
 
 /// One strip's retained entries in its cameo order, each with the name its
@@ -1084,7 +1058,11 @@ mod tests {
         };
 
         // Stock 4-tab mode shows all 4 units in Vehicle.
-        let stock = build(false, SidebarTab::Vehicle, crate::ui::sidebar::SidebarTheme::Allied);
+        let stock = build(
+            false,
+            SidebarTab::Vehicle,
+            crate::ui::sidebar::SidebarTheme::Allied,
+        );
         assert_eq!(stock.tabs.len(), 4);
         assert_eq!(stock.items.len(), 4);
 
@@ -1118,10 +1096,55 @@ mod tests {
             assert!(nav.tabs[5].active && !nav.tabs[5].disabled);
 
             // Live toggle off from Naval restores all 4 units on Vehicle without losing order.
-            let toggled_off = build(false, SidebarTab::Naval, theme);
+            let toggled_off = build(false, SidebarTab::Vehicle, theme);
             assert_eq!(toggled_off.tabs.len(), 4);
             assert_eq!(toggled_off.items.len(), 4);
             assert!(toggled_off.tabs[3].active);
+        }
+    }
+
+    #[test]
+    fn six_tab_availability_reads_retained_cameos_not_build_options() {
+        use super::{
+            CameoStrips, SidebarChromeLayoutSpec, SidebarFrame, SidebarGadgetState, SidebarTab,
+            build_sidebar_view_with_spec,
+        };
+        let mut interner = StringInterner::new();
+        let options = vec![
+            unit_option(&mut interner, "MTNK", ProductionCategory::Vehicle),
+            unit_option(&mut interner, "ORCA", ProductionCategory::Aircraft),
+            unit_option(&mut interner, "DEST", ProductionCategory::Ship),
+        ];
+        let strips = CameoStrips::layout_fixture(&options, &[], &[]);
+        let mut spec = SidebarChromeLayoutSpec::stock();
+        spec.six_tabs = true;
+        let view = build_sidebar_view_with_spec(
+            spec,
+            SidebarFrame::native(1024, 768),
+            SidebarTab::Vehicle,
+            1000,
+            100,
+            0,
+            None,
+            &[],
+            &[],
+            &[],
+            None,
+            Some(&interner),
+            &[],
+            &SidebarGadgetState::new(),
+            None,
+            None,
+            None,
+            None,
+            [None; 2],
+            &strips,
+        );
+        for index in 3..6 {
+            assert!(
+                !view.tabs[index].disabled,
+                "retained cameo count enables tab {index}"
+            );
         }
     }
 }

@@ -63,6 +63,7 @@ pub(crate) fn receive_damage(
         psychedelic_value: None,
         invulnerability_impact_damage: None,
         reached_survivor_postlude: false,
+        accepted: false,
     };
 
     // Positive receiver divides (`0x0070192B..0x00701933` skips them for
@@ -131,6 +132,7 @@ pub(crate) fn receive_damage(
                 psychedelic_value: Some(psychedelic_value),
                 invulnerability_impact_damage: None,
                 reached_survivor_postlude: false,
+                accepted: true,
             };
         }
         DamageGate::Pass => {}
@@ -152,10 +154,12 @@ pub(crate) fn receive_damage(
     // bridge, C4 and Ivan expiry receivers and Blowup_All.
     // The `Health < 1` half is UNCONDITIONAL — only the Immune clause is behind
     // `ignoreDefenses`, which VERA's C4 and Ivan expiry receivers set.
-    if target.current_hp < 1 || dmg == 0 || (!gates.ignore_defenses && target.object_immune) {
+    let immune = !gates.ignore_defenses && target.object_immune;
+    if target.current_hp < 1 || dmg == 0 || immune {
         return DamageOutcome {
             post_object_damage: Some(dmg),
             reached_survivor_postlude: true,
+            accepted: target.current_hp >= 1 && !immune,
             ..unaffected
         };
     }
@@ -188,6 +192,7 @@ pub(crate) fn receive_damage(
         psychedelic_value: None,
         invulnerability_impact_damage: None,
         reached_survivor_postlude: true,
+        accepted: true,
     }
 }
 

@@ -506,16 +506,26 @@ impl ZoneLevelGraph {
         }
     }
 
+    /// A fragmented map can run out of subzone IDs before it runs out of
+    /// cell addresses. The level's slots retain that distinction on restore.
+    pub(super) fn uses_wide_ids(&self) -> bool {
+        self.cell_grid().is_extended() || self.records.len() > usize::from(u16::MAX) + 1
+    }
+
     /// Append one replacement record without reusing stale slots. Native local
     /// hierarchy repair keeps cleared records as holes and advances the
     /// one-past-highest identifier.
     pub fn append_record(&mut self, record: ZoneRecord) -> bool {
+        // A compact level that only exhausted its patch history still
+        // rebuilds from scratch before deciding whether to widen.
+        self.append_level_record(record, self.uses_wide_ids())
+    }
+
+    pub(super) fn append_level_record(&mut self, record: ZoneRecord, wide_ids: bool) -> bool {
         let Ok(expected) = ZoneId::try_from(self.records.len()) else {
             return false;
         };
-        if (!self.cell_grid().is_extended() && expected > u32::from(u16::MAX))
-            || record.zone_id != expected
-        {
+        if (!wide_ids && expected > u32::from(u16::MAX)) || record.zone_id != expected {
             return false;
         }
         self.records.push(Some(record));
@@ -690,6 +700,10 @@ pub struct ZoneHierarchy {
 }
 
 impl ZoneHierarchy {
+    pub(super) fn uses_wide_ids(&self) -> bool {
+        self.levels.iter().any(ZoneLevelGraph::uses_wide_ids)
+    }
+
     pub fn saved_levels(&self) -> &[ZoneLevelGraph; ZONE_PRECHECK_LEVELS] {
         &self.levels
     }

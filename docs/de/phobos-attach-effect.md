@@ -25,8 +25,8 @@ Cloakable=no                        ; the carrier gains cloak ability
 ForceDecloak=no                     ; attach decloaks the carrier
 Unkillable=no                       ; clamps lethal damage; the carrier survives
 PenetratesIronCurtain=no
-AllowTransfer=                      ; retained; no transfer site consumes it
-AllowTransfer.Convert=              ; retained; no transfer site consumes it
+AllowTransfer=                      ; a type conversion keeps the effect; default no for the type's own, yes for others
+AllowTransfer.Convert=              ; overrides AllowTransfer for a type conversion
 Animation=                          ; AnimType shown on the carrier
 Animation.ResetOnReapply=no         ; refresh kills and recreates the AnimClass
 Animation.TemporalAction=none       ; none/hides/temporal/paused/pausedtemporal
@@ -228,6 +228,6 @@ Mit `ApplyPerTargetEffectsOnDetonate=yes` wirken Effekte auf einzelne Ziele vor 
 ## Reste
 
 - `LaserTrail.Type` wird als Rohschlüsseltext beibehalten: VERA20K hat noch keinen LaserTrail-Katalog oder Trail-Besitzer, daher wird kein Trail gezeichnet.
-- `AllowTransfer` wird beibehalten (`Nullable<bool>`, `AllowTransfer.Convert` daneben), aber noch keine Übertragungsstelle verbraucht es.
+- `AllowTransfer` und `AllowTransfer.Convert` gelten nur für eine Typumwandlung: Die eigenen Effekte des alten Typs entfallen, sofern der Schlüssel sie nicht behält oder der neue Typ sie ebenfalls anhängt; fremde Effekte bleiben, sofern der Schlüssel oder `AffectTypes`/`IgnoreTypes`/`AffectsTarget` den neuen Typ nicht ausschließt; danach wird die Liste `AttachEffect.AttachTypes` des neuen Typs angehängt. Von einem Techno auf ein anderes geht noch kein Effekt über.
 - `Duration.ApplyFirepowerMult` und `Duration.ApplyArmorMultOnTarget` falten die aktuelle Feuerkraft des Aufrufers und die aktuelle Panzerung des Ziels in `RefreshDuration`, auch bei einer Override-Dauer. Eine aktualisierte Animation folgt `Animation.ResetOnReapply`; ein temporal eingefrorenes Ziel wendet `Animation.TemporalAction` in seinem Temporal-Durchlauf an; und eine kumulative Liste mit `CumulativeAnimations.RestartOnChange=no` ändert den Typ der vorhandenen AnimClass an Ort und Stelle und behält den Prozentwert durch `End`. `DiscardOn.OwnerChange.IgnoreRevertOnExit` liest das Transport-Exit-Revert-Latch, aber VERA20K setzt `Passengers.SyncOwner_RevertOnExit` derzeit nirgends, sodass dieser Zweig bis zum Producer ruht.
 - Der Dauer-Panzerungsfaktor faltet jetzt die Einheitenpanzerung, die Kategorie-Panzerung des Besitzerlandes, das unbedingte AttachEffect-Produkt und die STRONGER-Rangstufe; bei der Konstruktion multipliziert zusätzlich der eigene unbedingte `ArmorMultiplier` des neuen Typs in diesen Divisor, und ein erneutes Anhängen wendet seinen eigenen `DurationOverrides`-Wert an. Der bedingte AttachEffect-Panzerungszweig, dessen Chance pro Effekt mit Sprengkopf und Quellhaus gezogen wird, fehlt noch. Der Feuerkraftfaktor faltet jetzt die Besatzungs-, Bunker- und typbezogenen Open-Topped-/Transport-Stufen über ihren Globals.

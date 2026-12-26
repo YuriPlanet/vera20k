@@ -174,23 +174,23 @@ impl OreReach<'_> {
                     }
                 })
         });
-        let harvesters = self.entities.iter_with_core().filter_map(|(_, unit, core)| {
-            if unit.owner() != owner
-                || unit.category() != EntityCategory::Unit
-                || !live(core)
-            {
-                return None;
-            }
-            let kind = self
-                .interner
-                .object_type(unit.type_ref(), self.rules)
-                .filter(|kind| kind.harvester)?;
-            Some(Centre {
-                cell: (unit.position.rx(), unit.position.ry()),
-                on_bridge: core.status().on_bridge(),
-                harvester: kind,
-            })
-        });
+        let harvesters = self
+            .entities
+            .iter_with_core()
+            .filter_map(|(_, unit, core)| {
+                if unit.owner() != owner || unit.category() != EntityCategory::Unit || !live(core) {
+                    return None;
+                }
+                let kind = self
+                    .interner
+                    .object_type(unit.type_ref(), self.rules)
+                    .filter(|kind| kind.harvester)?;
+                Some(Centre {
+                    cell: (unit.position.rx(), unit.position.ry()),
+                    on_bridge: core.status().on_bridge(),
+                    harvester: kind,
+                })
+            });
         refineries
             .chain(harvesters)
             .any(|centre| self.ore_near(&cells, zones, bounds, size_height, &centre))
@@ -306,7 +306,7 @@ impl Simulation {
             log::info!(
                 target: "vera_ai",
                 "{} f={frame}: ore in reach again, harvesters wanted",
-                self.interner.resolve(owner)
+                self.house_display_name(owner)
             );
         }
     }

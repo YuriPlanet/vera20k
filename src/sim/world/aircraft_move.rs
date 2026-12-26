@@ -510,7 +510,8 @@ impl move_mission::MoveHost for WorldMove<'_> {
         let extended =
             object.extended_aircraft_missions(self.rules.general.extended_aircraft_missions);
         if !object.airport_bound
-            || !object.extended_aircraft_smooth_moving(extended)
+            || !(object.extended_aircraft_smooth_moving(extended)
+                || self.sim.flight_panel(self.id, self.rules).is_some())
             || entity.seldom.airstrike.is_linked()
             || entity.is_mission_only()
             || self.sim.team_script_vm.team_of(self.id).is_some()
@@ -547,7 +548,17 @@ impl move_mission::MoveHost for WorldMove<'_> {
         } else {
             0
         };
-        let threshold = (object.slowdown_distance / 2).max(turning_radius);
+        let mut threshold = (object.slowdown_distance / 2).max(turning_radius);
+        // Leave room to roll onto a tangent at cruise speed. Keep intermediate
+        // waypoints and other queued missions on their normal arrival radius.
+        if matches!(nav, NavTargetRef::Cell { .. })
+            && mission.queued().known().is_none()
+            && self.sim.flight_panel(self.id, self.rules).is_some()
+            && crate::sim::world::fuel::has_flight_controls(self.sim.ext_modules.vars())
+            && !crate::sim::world::planning::planning_has_remaining_nodes(&self.sim.planning, self.id)
+        {
+            threshold = threshold.max(7 * 256);
+        }
         if distance > threshold {
             return false;
         }

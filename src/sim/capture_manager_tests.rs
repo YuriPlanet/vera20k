@@ -8,6 +8,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
 use crate::sim::world::intern_rule_type_ids;

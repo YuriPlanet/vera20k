@@ -850,6 +850,32 @@ fn multi_tactics_siege_chopper_deploys_at_standoff_and_undeploys_on_retreat() {
         "undeployed Siege Chopper over clear land within artillery range must deploy"
     );
 
+    let mobile = BrainTuning {
+        multi_tactics: true,
+        next_gen: true,
+        kite_air: true,
+        ..Default::default()
+    };
+    // A pair of flying choppers must not qualify the group for the
+    // two-artillery shortcut to launching an assault.
+    let second = Own { id: 2, ..chopper.clone() };
+    let pair = [&chopper, &second];
+    assert!(formation::has_siege_pair(&pair, &profiles, &tuning));
+    assert!(!formation::has_siege_pair(&pair, &profiles, &mobile));
+    let mut air_orders = Orders::new(view.owner, 500, 500);
+    let mut flying = ArmyState::default();
+    tactics::manage_siege_choppers(
+        &sim, &view, &profiles, &mobile, &mut flying, &mut air_orders, &mut Vec::new(),
+    );
+    assert!(air_orders.groups().is_empty() && !air_orders.held(1));
+    view.own[0].deployed = true;
+    tactics::manage_siege_choppers(
+        &sim, &view, &profiles, &mobile, &mut flying, &mut air_orders, &mut Vec::new(),
+    );
+    assert!(air_orders.held(1));
+    assert!(air_orders.groups().iter().flatten().any(|env|
+        matches!(env.payload, Command::DeployMcv { entity_id: 1 })));
+
     // On Retreat, a deployed Siege Chopper must pack back up.
     state.mode = Mode::Retreat;
     let mut deployed_chopper = chopper;
@@ -2116,6 +2142,13 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
         ic_orders.groups().is_empty(),
         "Iron Curtain must not fire when an enemy heavy tank overlaps the 3x3 box"
     );
+    ic_view.seen.clear();
+    superweapons::try_iron_curtain_for_test(
+        &ic_sim, &ic_rules, &ic_view, &ic_profiles, &mut ic_state, &mut ic_orders, &ic_refs,
+    );
+    let mut commands = ic_orders.groups().iter().flatten();
+    assert!(matches!(commands.next().unwrap().payload, Command::LaunchSuperWeapon { .. }));
+    assert!(commands.next().is_some(), "charge immediately after shielding");
 }
 
 #[test]
@@ -4048,6 +4081,7 @@ fn nighthawk_raiders_plant_c4_and_deploy_against_buildings_while_boarding_gis_do
         &sim,
         &view,
         &profiles,
+        &tuning,
         &mut state,
         &mut dep_orders,
         &mut Vec::new(),
@@ -5140,4 +5174,58 @@ fn the_army_withdraws_from_troops_outside_their_representatives_radius() {
         assert_eq!(fight.local.value, 3 * 700);
         assert!(fight.withdraw);
     }
+}
+
+/// `HomeRally=`: the army waits at the edge of its base, three cells past
+/// its front building and at most three past `BaseRadius=`, and at most a
+/// third of the way to the enemy; off, six cells past that building and up
+/// to half the way.
+#[test]
+fn home_rally_waits_at_the_edge_of_the_base() {
+    let building = |id: u64, cell: (u16, u16)| Own {
+        kind: Kind::Building,
+        category: crate::map::entities::EntityCategory::Structure,
+        ..engineer_at(id, cell)
+    };
+    let off = BrainTuning {
+        next_gen: true,
+        rally_distance: 10,
+        base_radius: 13,
+        ..BrainTuning::default()
+    };
+    let on = BrainTuning {
+        home_rally: true,
+        ..off.clone()
+    };
+    // The base's middle at (10, 10); its front building 10 cells east.
+    let view = huts_view(3000, vec![building(1, (20, 10))], Vec::new());
+    assert_eq!(rally_distance(&view, &off, (70, 10)), 16);
+    assert_eq!(rally_distance(&view, &on, (70, 10)), 13);
+    // At 30 cells the 33% cap rounds down to 9, below RallyDistance.
+    assert_eq!(rally_distance(&view, &off, (40, 10)), 15);
+    assert_eq!(rally_distance(&view, &on, (40, 10)), 9);
+    // A front building 16 cells out: past BaseRadius= by three at most.
+    let view = huts_view(3000, vec![building(1, (26, 10))], Vec::new());
+    assert_eq!(rally_distance(&view, &off, (70, 10)), 22);
+    assert_eq!(rally_distance(&view, &on, (70, 10)), 16);
+    // A large configured radius must leave room for the three-cell margin.
+    let wide = BrainTuning {
+        base_radius: i32::MAX,
+        ..on.clone()
+    };
+    assert_eq!(rally_distance(&view, &wide, (70, 10)), 19);
+    // A small base: at least RallyDistance=.
+    let view = huts_view(3000, vec![building(1, (12, 10))], Vec::new());
+    assert_eq!(rally_distance(&view, &on, (70, 10)), 10);
+}
+
+#[test]
+fn crossing_watch_uses_the_home_bank_or_the_middle_of_a_narrow_strip() {
+    let path: Vec<_> = (0..=20).rev().map(|i| (10 + 4 * i, 50)).collect();
+    let home = (10, 50);
+    assert_eq!(crossing_post(&path, home, 15, |c| c.0 == 46, |_| false), Some((42, 50)));
+    assert_eq!(crossing_post(&path, home, 15, |_| false, |(x, y)| {
+        (42..=58).contains(&x) && y.abs_diff(50) >= 5
+    }), Some((50, 50)));
+    assert_eq!(crossing_post(&path, home, 15, |_| false, |_| false), None);
 }

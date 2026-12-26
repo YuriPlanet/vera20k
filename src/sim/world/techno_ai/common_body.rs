@@ -918,6 +918,10 @@ pub(super) fn techno_common_steps(
     // Kratos `AttachEffect::OnUpdate`: lifetime, delays, Next hand-off and the
     // status cache used by the shared Phobos-compatible getters.
     sim.update_kratos_attach_effects(id, rules, effects);
+    if !ai_alive(&sim.substrate, id) {
+        return false;
+    }
+
     if rules.ares() {
         update_ares_operator_operability(
             &sim.substrate.occupancy,
@@ -1076,6 +1080,11 @@ pub(super) fn techno_common_steps(
     if rules.ares() {
         // Ares TechnoClass_Update_Veterancy1004F2E0 (hook6FA054..6FA14B).
         sim.update_ares_veterancy(id, false, true, rules, effects);
+        // Its promotion can convert the type, whose old AttachEffects can
+        // fire an expire weapon that kills the object.
+        if !ai_alive(&sim.substrate, id) {
+            return false;
+        }
     } else if !quiet
         && let Some(promotion) = veterancy_promotion_step(
             &mut sim.interner,
@@ -1218,6 +1227,7 @@ pub(super) fn techno_common_steps(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
+        &sim.ext_modules,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         id,
@@ -1767,7 +1777,8 @@ pub(in crate::sim::world) fn target_reach_acts(
 /// allied with (`HouseClass::Is_Ally_ByObject @ 0x004F9AF0`). The deciding
 /// house is the controller's when the object rides a mind-controlled
 /// `OpenTopped=` transport (`+0x11C`, `+0x5E4`, `+0x2C0`), else its own; a
-/// human house never drops (`0x0050B730`). It keeps the target when
+/// human house keeps the target. A bot holding `Forces` keeps own and
+/// allied targets (RFC 0001, section 6j). Other houses keep the target when
 /// - it is an infantryman and the target a building that would admit it as an
 ///   occupant (`0x00457CE0`);
 /// - it is an `Engineer=` infantryman (`+0xEC3`);
@@ -1789,6 +1800,7 @@ pub(super) fn allied_target_drop_step(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     id: u64,
@@ -1802,6 +1814,7 @@ pub(super) fn allied_target_drop_step(
         session,
         alliances,
         houses,
+        ext_modules,
         terrain,
         id,
         rules,
@@ -1839,6 +1852,7 @@ pub(in crate::sim::world) fn allied_target_drops(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
@@ -1860,6 +1874,7 @@ pub(in crate::sim::world) fn allied_target_drops(
         session,
         alliances,
         houses,
+        ext_modules,
         terrain,
         target,
         entity,
@@ -1885,6 +1900,7 @@ pub(in crate::sim::world) fn retained_target(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     terrain: Option<&ResolvedTerrainGrid>,
     target_kind: crate::sim::combat::TargetKind,
     entity: &GameEntity,
@@ -1918,15 +1934,30 @@ pub(in crate::sim::world) fn retained_target(
     };
     // Kratos can let a computer keep an allied target. Retain the
     // target slot as well so later checks still see changes to it.
+    // Limit the bot exemption to allies so Ares healers still drop enemies.
     if rules.allows_ai_attack_friendlies()
         || (!rules.ares() && !allied)
         || owner_is_human(session, houses, house)
+        || (allied && house_keeps_allied_targets(houses, ext_modules, house))
     {
         return Some(watch);
     }
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return Some(watch);
     };
+    // A repair IFV uses an Attack mission to weld an ally. Only a
+    // non-gattling turret reports the selected weapon's damage here.
+    // Other vehicles average the first two weapons, which can hide a gun.
+    if allied
+        && !rules.ares()
+        && obj.gunner
+        && obj.turret_count > 0
+        && !obj.is_gattling
+        && houses.get(&house).is_some_and(|h| h.plays_commander())
+        && combat_weapon::weapon_damage_value(entity, obj, entities, rules, interner) < 0
+    {
+        return Some(watch);
+    }
     // Ares 3.0 TechnoClass_Update_LoseTarget (1004E4C0, hook 0x6FA361): a
     // healer (`0x006F3970(-1) < 0`) keeps an allied target and takes a
     // non-allied one, a cell included, to the drop below (0x006FA39D);
@@ -1975,6 +2006,29 @@ pub(in crate::sim::world) fn retained_target(
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault);
     (engineer || overpowers || occupiable || entity.berserk().is_active()).then_some(watch)
+}
+
+/// Whether `house`'s objects keep an own or allied target as a human house's
+/// do (VERA-only, RFC 0001 6j): a bot plays the house and holds its `Forces`,
+/// so the bot, as a player would, decides what the house's objects attack.
+/// A house the mod's or the map's module claims, and a bot's house once the
+/// bot hands `Forces` back, drop the target as natively. Without a claim this
+/// is one emptiness check.
+fn house_keeps_allied_targets(
+    houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    house: crate::sim::intern::InternedId,
+) -> bool {
+    // Only the bot may claim on its own house, so a `Forces` bit there is
+    // the bot's.
+    crate::sim::ext_modules::module_claims(
+        houses,
+        ext_modules,
+        house,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
+    ) && houses
+        .index_of(house)
+        .is_some_and(|index| ext_modules.claims().is_bot_house(index))
 }
 
 /// The attached manager calls in `TechnoClass::AI_Update` (0x006FA6F5..0x006FA735).
@@ -2556,17 +2610,17 @@ pub fn object_seen_by(
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
-    fog: &FogState,
+    sight: crate::sim::vision::ObjectSight<'_>,
     alliances: &HouseAlliances,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
-    viewer: crate::sim::intern::InternedId,
 ) -> bool {
     if !status.is_object_alive() || status.in_limbo() {
         return false;
     }
+    let viewer = sight.viewer();
     let owner = entity.owner();
     if owner != viewer && !alliances.is_allied(interner, viewer, owner) {
         let fog_of_war = session.game_options().fog_of_war;
@@ -2574,21 +2628,36 @@ pub fn object_seen_by(
         // changes to the live building behind it.
         if fog_of_war
             && entity.category() == EntityCategory::Structure
-            && fog.is_object_fogged(viewer, entity.stable_id())
+            && sight.is_object_fogged(entity.stable_id())
         {
             return false;
         }
-        if !fog.shows_objects_to(
-            viewer,
-            entity.position.rx(),
-            entity.position.ry(),
-            houses.requires_local_sight(viewer, fog_of_war),
-            terrain,
-        ) {
+        let current = sight.match_requires_sight(owner);
+        let shown = if let Some(current) = current
+            && entity.category() == EntityCategory::Structure
+        {
+            sight.shows_building(entity, current, terrain)
+        } else {
+            sight.shows_objects_at(
+                entity.position.rx(),
+                entity.position.ry(),
+                current.unwrap_or_else(|| houses.requires_local_sight(viewer, fog_of_war)),
+                terrain,
+            )
+        };
+        if !shown {
             return false;
         }
     }
-    object_visible_on_known_cell(interner, session, fog, alliances, entity, rules, viewer)
+    object_visible_on_known_cell(
+        interner,
+        session,
+        sight.fog(),
+        alliances,
+        entity,
+        rules,
+        viewer,
+    )
 }
 
 /// The viewer can see the object itself once its cell is in sight. A computer

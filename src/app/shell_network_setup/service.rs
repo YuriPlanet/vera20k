@@ -308,6 +308,11 @@ pub fn service_event(
                 .and_then(|launch| launch.humans.get(index))
                 .map(|human| human.name.clone());
             session.remove_network_participant(index)?;
+            if let Some(name) = name.as_deref()
+                && let Some(chooser) = skirmish_shell_state.choose_map_modal_mut()
+            {
+                chooser.guest_left(name);
+            }
             // Online the part sink tells it, as it knows a kick
             // (super::wol::user_left).
             if !dialog.wol()
@@ -1288,6 +1293,28 @@ pub fn prepare_lan_guest_handoff(
     Ok(())
 }
 
+/// Which notice a failed GO handoff opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoFailure {
+    /// The handoff could not go on.
+    Handoff,
+    /// GO's delivery failed: the other system is not responding.
+    Delivery,
+}
+
+impl GoFailure {
+    /// The notice's string label and its fallback text.
+    pub fn notice(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Handoff => ("TXT_UNABLE_PLAY_WAAUGH", "TXT_UNABLE_PLAY_WAAUGH"),
+            Self::Delivery => (
+                "TXT_SYSTEM_NOT_RESPONDING",
+                "The other system is not responding.",
+            ),
+        }
+    }
+}
+
 /// Record a GO handoff failure and open its notice modal, returning `true`
 /// when an external direct launch must terminate instead.
 pub fn fail_go_handoff_with_notice(
@@ -1297,6 +1324,24 @@ pub fn fail_go_handoff_with_notice(
     strings: &Strings,
     label: &str,
     fallback: &str,
+) -> bool {
+    fail_go_handoff_with_message(
+        multiplayer_setup,
+        protocol,
+        dialogs,
+        strings,
+        strings.label(label, fallback),
+    )
+}
+
+/// Record a GO handoff failure with a preformatted notice message, returning
+/// `true` when an external direct launch must terminate instead.
+pub fn fail_go_handoff_with_message(
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    dialogs: &mut DialogController,
+    strings: &Strings,
+    message: String,
 ) -> bool {
     if protocol.as_ref().is_some_and(|protocol| {
         matches!(
@@ -1312,7 +1357,6 @@ pub fn fail_go_handoff_with_notice(
         }
         return true;
     }
-    let message = strings.label(label, fallback);
     let ok = strings.label("TXT_OK", "OK");
     multiplayer_setup.as_mut().expect("setup interaction").notice =
         Some(ShellBox::notice(message, ok));
@@ -1618,7 +1662,8 @@ fn invalidate_local_acceptance(
 /// MPGameOptions5E3D10's material-change report consumed by5E3AB0.
 /// Human color and AI color/difficulty are deliberately outside this test.
 /// VERA's room adds its own options: bridges, allying, the bans, No
-/// Harvester Auto-Attack, Upgrade Crate Limit and Extra Upgrade Crates.
+/// Harvester Auto-Attack, Upgrade Crate Limit, Extra Upgrade Crates and the
+/// seats' own starting credits.
 fn settings_materially_changed(old: &SkirmishLaunchSession, new: &SkirmishLaunchSession) -> bool {
     let a = &old.options;
     let b = &new.options;
@@ -1637,6 +1682,7 @@ fn settings_materially_changed(old: &SkirmishLaunchSession, new: &SkirmishLaunch
         || a.upgrade_crate_limit != b.upgrade_crate_limit
         || a.extra_upgrade_crates != b.extra_upgrade_crates
         || a.host_rules != b.host_rules
+        || a.seat_credits != b.seat_credits
         || old.humans.len() != new.humans.len()
         || old
             .humans

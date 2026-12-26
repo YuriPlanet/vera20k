@@ -133,6 +133,10 @@ impl Simulation {
             {
                 entity.mission_leaf.set_unit_deployed(0);
             }
+            // An expire weapon the conversion fired can kill the unit.
+            if !self.substrate.entities.is_object_alive(id) {
+                return Ok(1);
+            }
             let entity = self
                 .substrate
                 .entities

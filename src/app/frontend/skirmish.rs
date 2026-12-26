@@ -2,7 +2,7 @@
 //!
 //! Split from `loading::init_helpers` for file-size limits.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::pal_file::Palette;
@@ -14,7 +14,7 @@ use crate::render::batch::BatchRenderer;
 use crate::render::bridge_atlas::{self, BridgeAtlas};
 use crate::render::gpu::GpuContext;
 use crate::render::overlay_assets::render_overlay_names;
-use crate::render::overlay_atlas::{self, OverlayAtlas};
+use crate::render::overlay_atlas::{self, OverlayAtlas, OverlayRadarColors};
 use crate::rules::color_scheme::{ColorSchemeEntry, scheme_entry_by_name};
 use crate::rules::house_colors::{DEFAULT_SCHEME_ENTRY, HouseColorIndex};
 use crate::rules::ruleset::RuleSet;
@@ -69,7 +69,7 @@ pub struct OverlayPresentationAssets {
     pub overlay_atlas: Option<OverlayAtlas>,
     pub bridge_atlas: Option<BridgeAtlas>,
     pub overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
-    pub overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    pub overlay_radar_colors: OverlayRadarColors,
 }
 
 /// Build resident images from the current world descriptors. Fresh loading
@@ -146,16 +146,16 @@ pub fn build_overlay_presentation(
         .cloned()
         .or_else(|| first_palette(&["temperat.pal", "snow.pal", "urban.pal"]));
 
-    let overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]> =
-        overlay_atlas::compute_overlay_radar_colors(
-            asset_manager,
-            overlay_registry,
-            overlay_atlas::OverlayRadarColorSource::Cell,
-            &overlay_names,
-            theater_ext,
-            theater_name,
-            art_registry,
-        );
+    let overlay_radar_colors = overlay_atlas::compute_overlay_radar_colors(
+        asset_manager,
+        overlay_registry,
+        overlay_atlas::OverlayRadarColorSource::Cell,
+        &overlay_names,
+        theater_ext,
+        theater_name,
+        art_registry,
+        rules.ares(),
+    );
 
     // The browser build's rubble shadow stencils, read by the overlay atlas
     // beside its rubble frames for the bridge atlas, so each rubble picture
@@ -503,6 +503,62 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn a_seat_with_its_own_credits_builds_its_house_with_them() {
+        let mut session = test_session();
+        session
+            .options
+            .set_seat_credits(vec![
+                crate::skirmish_launch::SeatCredits {
+                    row: 1,
+                    player: None,
+                    credits: 30_000,
+                },
+                crate::skirmish_launch::SeatCredits {
+                    row: 0,
+                    player: Some("Player".into()),
+                    credits: 9050,
+                },
+            ])
+            .unwrap();
+        let credits = |session: &SkirmishLaunchSession| {
+            normalized_launch_slots(session)
+                .iter()
+                .map(|slot| (slot.owner_name.clone(), slot.starting_credits))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            credits(&session),
+            [("Player".into(), 9050), ("Computer1".into(), 30_000)]
+        );
+        // Credits a Cooperative room was left with go unplayed: a mission
+        // plays its campaign's money.
+        let mut cooperative = session.clone();
+        cooperative.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
+        assert_eq!(
+            credits(&cooperative),
+            [("Player".into(), 10_000), ("Computer1".into(), 10_000)]
+        );
+        // Another person in the seat, or one watching, starts with the
+        // room's credits.
+        session.humans[0].name = "Late".into();
+        assert_eq!(
+            credits(&session),
+            [("Late".into(), 10_000), ("Computer1".into(), 30_000)]
+        );
+        session.humans[0].name = "Player".into();
+        session.options.seat_credits = vec![crate::skirmish_launch::SeatCredits {
+            row: 0,
+            player: Some("Player".into()),
+            credits: 9050,
+        }];
+        session.humans[0].set_observer(true);
+        assert_eq!(
+            credits(&session),
+            [("Player".into(), 10_000), ("Computer1".into(), 10_000)]
+        );
     }
 
     #[test]

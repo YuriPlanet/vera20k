@@ -424,6 +424,7 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
                 distance_leptons: 0,
                 warhead_ref,
                 near_center_ic_isolation_eligible: false,
+                ignore_defenses: false,
             },
         )],
         &mut FrameEffects::for_sound(&mut lethal),

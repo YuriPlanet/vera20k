@@ -330,6 +330,23 @@ pub(crate) fn produce_cash_on_grand_opening(
     }
 }
 
+/// Every armed cash timer counts `frames` later (the dropship loadout phase):
+/// a building its House owns from the start arms it as the scenario loads, and
+/// a stock timer whose last frame passes unseen never pays again
+/// ([`produce_cash_fires`]).
+pub(crate) fn delay_cash_timers(substrate: &mut ObjectSubstrate, frames: i32) {
+    for id in substrate.entities.keys_sorted() {
+        if let Some((entity, cash)) = substrate.entities.get_mut_with_produce_cash(id) {
+            for slot in 0..=entity.seldom.ares.cash_upgrade_timers.len() {
+                let timer = ares_cash_timer_mut(entity, cash, slot);
+                if timer.duration() != 0 {
+                    timer.delay(frames);
+                }
+            }
+        }
+    }
+}
+
 /// Ares `BuildingClass_Put_ProduceCash @ 10014490` (hook `0x004409F4`):
 /// an upgrade put with a nonzero `ProduceCashDelay` starts its own timer,
 /// CashUpgradeTimers[UpgradeLevel - 1], with a stock Start (no extra frame).
@@ -1259,7 +1276,7 @@ mod tests {
     /// retail `DiskDrain` range and retail `Sight=9`: `Sight` defaults to 0
     /// here, and a sightless disc never reveals the victim's cell, so the
     /// first Attack dispatch drops the target on the fog-visibility retarget
-    /// (`combat::resolve_attacker_fire`) before any shot is resolved.
+    /// (`combat::world_fire::visit_fire`) before any shot is resolved.
     fn rules() -> RuleSet {
         rules_with_refinery_foundation("2x2", 30, 30)
     }

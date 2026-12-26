@@ -63,12 +63,6 @@
 //!     retains the previous cloak state. Ordinary in-playfield MTNK
 //!     passengers do not meet this gate; cloakable passengers at the map
 //!     edge remain a separate placement limitation.
-//!   - The selection hand-over reads `HouseClass::IsHumanPlayer
-//!     @ 0x0050B6F0` as "owned by the local player". That is its skirmish
-//!     arm. In a campaign it admits any house with IsHuman (`+0x1EC`) or
-//!     PlayerControl (`+0x1ED`). Trigger: a selected unit of a
-//!     player-controlled allied campaign house dying. Effect: its escapees
-//!     and crewman stay unselected. Frequency: rare.
 //!   - A foreign open-topped escapee's Assign_Target(NULL) runs
 //!     `InfantryClass::Assign_Target`'s head (`0x0051B203..0x0051B24F`).
 //!     The head clears the fire latch `+0x68D`, then forces Deployed,
@@ -142,8 +136,6 @@ use crate::util::native_random::unit_draw_threshold;
 use crate::util::native_x87::NativeF64Bits;
 pub(crate) use ares_survivors::ares_survivor_spot;
 
-pub(crate) use vera20k_sim_world::sim::crew_survival_state::{HasBeenCaptured, NoSurvivor};
-
 /// Phase B's in-cell request `(cell.x*256+0x80, cell.y*256+0xA4)`: 36 leptons
 /// south of the centre, inside the 60-lepton centre radius, so
 /// PlaceInfantryInCell takes its centre row draw.
@@ -205,7 +197,7 @@ impl CrewUnlimbo {
 /// What `UnitClass::ReceiveDamage` holds for a dying transport's passenger
 /// block: the killing call's attacker (arg4, credited for each passenger that
 /// dies) and IgnoreDefenses (arg5), and whether the unit was selected by the
-/// local player on entry (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
+/// human player on entry (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
 /// `HouseClass::IsHumanPlayer @ 0x0050B6F0`), before the kill's Destroy
 /// callback (`ObjectClass::Detach_All @ 0x005F5280`) deselected it.
 #[derive(Clone, Copy, Debug)]
@@ -279,7 +271,7 @@ impl Simulation {
     }
 
     /// `BuildingClass::How_Many_Survivors @ 0x00451330`: zero when
-    /// [`NoSurvivor`] (`+0x6E0`), uncrewed or owned by a house outside the
+    /// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) (`+0x6E0`), uncrewed or owned by a house outside the
     /// three sides; otherwise the refund over the side's divisor (doubled once
     /// captured), clamped to 1..5.
     pub fn building_survivor_count(&self, rules: &RuleSet, building_id: u64) -> i32 {
@@ -295,7 +287,7 @@ impl Simulation {
 }
 
 /// `BuildingClass::How_Many_Survivors @ 0x00451330`: zero when
-/// [`NoSurvivor`] (`+0x6E0`), uncrewed or owned by a house outside the
+/// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) (`+0x6E0`), uncrewed or owned by a house outside the
 /// three sides; otherwise the refund over the side's divisor (doubled once
 /// captured), clamped to 1..5.
 pub fn building_survivor_count(
@@ -359,7 +351,7 @@ impl Simulation {
     /// `BuildingClass::SpawnSurvivors @ 0x00442D90`: from DestructionEffects
     /// for a dying building still on the map, and again from Update after
     /// the Limbo of one that outlived its killing blow (`0x004400D4`). Its
-    /// [`NoSurvivor`] byte holds the killing call's IgnoreDefenses; a C4
+    /// [`NoSurvivor`](vera20k_sim_world::sim::crew_survival_state::NoSurvivor) byte holds the killing call's IgnoreDefenses; a C4
     /// expiry passes it set (`0x00440345`). `commit_cell_smudge` places one
     /// foundation cell's scorch/crater mark through the smudge owner, after
     /// that cell's survivor roll.

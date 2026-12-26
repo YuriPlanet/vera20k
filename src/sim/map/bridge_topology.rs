@@ -52,13 +52,13 @@ pub struct CellBridgeView {
 impl CellBridgeView {
     /// The view of the cell a Map lookup answered through `cells`: a real cell
     /// or the shared dummy, whose level and flags are current state too.
-    pub(crate) fn from_query(cells: &NativeCellQuery<'_>, cell: NativeCellIdentity) -> Self {
+    pub fn from_query(cells: &NativeCellQuery<'_>, cell: NativeCellIdentity) -> Self {
         Self::from_fields(cells.ground_fields(cell).0, cells.flags(cell))
     }
 
     /// Read a retained Cell pointer at this receiver boundary. In particular,
     /// an aliased Dummy may have changed since the lookup that returned it.
-    pub(crate) fn from_cell_ref(cell: &crate::sim::cell_rect::CellRef<'_>) -> Self {
+    pub fn from_cell_ref(cell: &crate::sim::cell_rect::CellRef<'_>) -> Self {
         Self::from_fields(cell.signed_level() as u8, cell.bridge_flags_0x1180())
     }
 

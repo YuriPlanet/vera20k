@@ -1037,6 +1037,28 @@ pub struct WeaponSlots {
     pub(super) turret_count: i32,
     pub(super) weapon_count: i32,
     pub(super) clear_all_weapons: bool,
+    /// Phobos `MultiWeapon=` (`Valueable<bool>`, default `false`): enables
+    /// `Weapon1..WeaponCount` / `EliteWeapon1..WeaponCount` and numbered
+    /// `Weapon%dFLH` / `Weapon%dFLH.BurstN` without requiring `TurretCount > 0`.
+    #[serde(default)]
+    pub(super) multi_weapon: bool,
+    /// Phobos `MultiWeapon.SelectCount=` (`Valueable<int>`, default `2`):
+    /// number of leading weapon slots evaluated by automatic weapon selection
+    /// and multi-weapon guard range. `None` means omitted (resolves to `2`).
+    #[serde(default)]
+    pub(super) multi_weapon_select_count: Option<i32>,
+    /// Phobos `MultiWeapon.IsSecondary=` (`ValueableVector<int>`): zero-based
+    /// weapon slot indices treated as secondary weapons during selection.
+    #[serde(default)]
+    pub(super) multi_weapon_is_secondary: Vec<i32>,
+    /// Whether a successful selection puts this actor first. A missing value
+    /// means the type has never been read or the save predates this flag.
+    #[serde(default)]
+    pub(super) select_at_front: Option<bool>,
+    /// Keep the exact binding across live passes. Stored IDs can collide
+    /// after truncation. Saved games already carry the sampled decision.
+    #[serde(skip)]
+    pub(super) primary_index: Option<usize>,
     /// Base (+898) and elite (+A94) arrays, as stored WeaponType IDs.
     pub(super) base: [Option<String>; WEAPON_SLOT_COUNT],
     pub(super) elite: [Option<String>; WEAPON_SLOT_COUNT],
@@ -1052,6 +1074,17 @@ pub struct WeaponSlots {
 }
 
 impl WeaponSlots {
+    pub(crate) fn select_at_front(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        // An old save has only the final damage. Preserve its original order
+        // policy once on load. A type never read has no primary.
+        self.select_at_front.unwrap_or_else(|| {
+            self.base[0]
+                .as_deref()
+                .and_then(|id| rules.weapon(id))
+                .is_some_and(|weapon| weapon.damage > 0)
+        })
+    }
+
     pub fn offsets(&self) -> &crate::rules::weapon_offsets::WeaponOffsets {
         &self.offsets
     }
@@ -1062,6 +1095,22 @@ impl WeaponSlots {
 
     pub fn weapon_count(&self) -> i32 {
         self.weapon_count
+    }
+
+    pub fn multi_weapon(&self) -> bool {
+        self.multi_weapon
+    }
+
+    pub fn multi_weapon_select_count(&self) -> i32 {
+        self.multi_weapon_select_count.unwrap_or(2)
+    }
+
+    pub fn multi_weapon_is_secondary(&self) -> &[i32] {
+        &self.multi_weapon_is_secondary
+    }
+
+    pub(crate) fn uses_numbered_weapons(&self) -> bool {
+        self.turret_count > 0 || (self.multi_weapon && self.weapon_count > 0)
     }
 
     pub fn base(&self) -> Vec<Option<String>> {

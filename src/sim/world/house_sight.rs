@@ -1008,7 +1008,7 @@ pub(crate) fn reveal_sight_to_current_house(
         {
             continue;
         }
-        let _seat = seat_map_walk(session, &*houses, context.terrain().or(terrain), viewer);
+        let _seat = seat_map_walk(session, &*houses, terrain, viewer);
         reveal_sight_for_house(
             playfield_bounds,
             playfield_size_height,

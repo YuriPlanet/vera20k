@@ -36,33 +36,33 @@ type SightCaches = (
 
 /// What a journaled stretch of fog writes did ([`FogState::end_journal`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct JournalOutcome {
+pub struct JournalOutcome {
     /// The maps written, changed or not.
-    pub(crate) written: BTreeSet<InternedId>,
+    pub written: BTreeSet<InternedId>,
     /// The maps whose state differs from before the first write.
-    pub(crate) changed: BTreeSet<InternedId>,
+    pub changed: BTreeSet<InternedId>,
     /// Whether a write reached state no map owns, or a cell notification's
     /// receivers ran: what changed is then not known.
-    pub(crate) shared: bool,
+    pub shared: bool,
 }
 
 impl FogState {
     /// Start journaling which maps the fog writes change, until
     /// [`Self::end_journal`].
-    pub(crate) fn journal(&mut self) {
+    pub fn journal(&mut self) {
         assert!(self.journal.is_none(), "fog journals do not nest");
         self.journal = Some(Box::default());
         self.by_owner.journal();
     }
 
     /// Whether the fog writes are journaled.
-    pub(crate) fn journaling(&self) -> bool {
+    pub fn journaling(&self) -> bool {
         self.journal.is_some()
     }
 
     /// Stop journaling. `deposit` reads `(id, viewer)`'s Building gap
     /// deposit as it is now.
-    pub(crate) fn end_journal(
+    pub fn end_journal(
         &mut self,
         deposit: impl Fn(u64, InternedId) -> Option<(bool, i32)>,
     ) -> JournalOutcome {
@@ -128,12 +128,7 @@ impl FogState {
 
     /// Before the Building gap deposit writer changes `(id, viewer)`'s
     /// deposit, which holds `before`.
-    pub(crate) fn note_gap_deposit(
-        &mut self,
-        id: u64,
-        viewer: InternedId,
-        before: Option<(bool, i32)>,
-    ) {
+    pub fn note_gap_deposit(&mut self, id: u64, viewer: InternedId, before: Option<(bool, i32)>) {
         if let Some(journal) = &mut self.journal {
             journal.deposits.entry((id, viewer)).or_insert(before);
         }
@@ -141,7 +136,7 @@ impl FogState {
 
     /// Before a write outside every map's state, or a cell notification's
     /// receivers.
-    pub(crate) fn note_shared_write(&mut self) {
+    pub fn note_shared_write(&mut self) {
         if let Some(journal) = &mut self.journal {
             journal.shared = true;
         }

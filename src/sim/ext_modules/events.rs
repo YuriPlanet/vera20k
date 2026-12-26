@@ -124,11 +124,11 @@
 //!   is due and read the types of that phase's objects alone (RFC 15.1
 //!   item 1 wants a side column). A type-bound trigger's `Timer` reads every
 //!   object's type when due.
-//! - The other 4.3 events answer `Unsupported`: `HitByWarhead` and
-//!   `HitTarget` (no raise point apart from `TakeDamage` that knows the
-//!   immune hit or the shooter's weapon), `SpawnFire`, `MissionChanged`
+//! - `HitByWarhead` and `HitTarget` miss a `Webby=` hit that webs its
+//!   infantry, which leaves the receiver before any damage; `HitTarget` also
+//!   misses hits without a projectile (`ModuleEvent::hits`).
+//! - The other 4.3 events answer `Unsupported`: `SpawnFire`, `MissionChanged`
 //!   (`ext_modules::control`),
-//!   `ProjectileIncoming`,
 //!   `HouseTransfer` (before ChangeOwner, which would have to recheck),
 //!   the modifier events and `ProductionCancelled` (House Abandon 0x004FAA10
 //!   also settles every delivery).
@@ -139,8 +139,8 @@ use std::collections::BTreeSet;
 
 use vera20k_wasm_ext::triggers::{
     ACTION_MODULE, EVENT_ATTACKED_BY, EVENT_BIRTH, EVENT_CRUSHED, EVENT_DETONATED,
-    EVENT_DISTANCE_POLL, EVENT_FATAL_DAMAGE, EVENT_FIRE, EVENT_HOUSE_POWER_POLL,
-    EVENT_HOUSE_TRANSFERRED, EVENT_INI_ENTRY, EVENT_INI_KEY, EVENT_KILLED,
+    EVENT_DISTANCE_POLL, EVENT_FATAL_DAMAGE, EVENT_FIRE, EVENT_HIT_BY_WARHEAD, EVENT_HIT_TARGET,
+    EVENT_HOUSE_POWER_POLL, EVENT_HOUSE_TRANSFERRED, EVENT_INI_ENTRY, EVENT_INI_KEY, EVENT_KILLED,
     EVENT_MODIFIER_COUNT_POLL, EVENT_MODIFIER_EXPIRE, EVENT_MODIFIER_STACKS, EVENT_MODIFIER_START,
     EVENT_MODULE, EVENT_PASSENGER_ADDED, EVENT_PASSENGER_REMOVED, EVENT_PROPERTY_POLL,
     EVENT_SUPER_WEAPON_LAUNCHED, EVENT_TAKE_DAMAGE, EVENT_TIMER, EVENT_TRANSPORT_ENTERED,
@@ -148,7 +148,7 @@ use vera20k_wasm_ext::triggers::{
 };
 use vera20k_wasm_ext::triggers::{
     EVENT_CLOAKED, EVENT_COMMANDED, EVENT_DECLOAKED, EVENT_DEPLOYED, EVENT_EXPERIENCE_GAINED,
-    EVENT_ORDER_REFUSED, EVENT_PROMOTED, EVENT_TARGET_CHANGED,
+    EVENT_ORDER_REFUSED, EVENT_PROJECTILE_INCOMING, EVENT_PROMOTED, EVENT_TARGET_CHANGED,
 };
 use vera20k_wasm_ext::{Invalid, Status, VarScope, property_id, property_name};
 
@@ -176,8 +176,11 @@ use crate::sim::world::{FrameEffects, Simulation};
 
 /// New delivered events this engine raises (appendix 4.3, and the INI
 /// module event of RFC 0001 section 6h).
-const DELIVERED: [i32; 27] = [
+const DELIVERED: [i32; 30] = [
+    EVENT_PROJECTILE_INCOMING,
     EVENT_TAKE_DAMAGE,
+    EVENT_HIT_BY_WARHEAD,
+    EVENT_HIT_TARGET,
     EVENT_DETONATED,
     EVENT_CRUSHED,
     EVENT_TARGET_CHANGED,
@@ -391,13 +394,16 @@ impl Host<'_, '_> {
             | vera20k_wasm_ext::decide::EVENT_MOVE_FRAME
             | vera20k_wasm_ext::decide::EVENT_PATH_FOUND
             | vera20k_wasm_ext::decide::EVENT_APPROACH_POINT => object,
-            // `Fire`, `Launch` and `Detonated` also bind the weapon, warhead
-            // and projectile type; `ProjectileFrame` binds the projectile type.
+            // `Fire`, `Launch`, `Detonated` and the hits also bind the weapon,
+            // warhead and projectile type; `ProjectileFrame` binds the projectile type.
             EVENT_FIRE
             | EVENT_DETONATED
+            | EVENT_HIT_BY_WARHEAD
+            | EVENT_HIT_TARGET
             | vera20k_wasm_ext::decide::EVENT_LAUNCH
             | vera20k_wasm_ext::decide::EVENT_PROJECTILE_FRAME => TriggerScope::Object { weapon: true },
             EVENT_TAKE_DAMAGE
+            | EVENT_PROJECTILE_INCOMING
             | EVENT_ATTACKED_BY
             | EVENT_CRUSHED
             | EVENT_FATAL_DAMAGE

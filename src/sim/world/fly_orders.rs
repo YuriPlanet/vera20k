@@ -120,6 +120,11 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             return;
         };
+        // Nothing is left to steer once an aircraft's deferred delete has run,
+        // and the pad departure and Foot setter below read the entity.
+        if !self.substrate.entities.contains(id) {
+            return;
+        }
         let high = requested.object_id().is_some_and(|target| {
             self.substrate
                 .entities
@@ -505,10 +510,9 @@ fn aircraft_pad_departure(
     destination: Option<NavTargetRef>,
     rules: &RuleSet,
 ) {
-    let entity = substrate
-        .entities
-        .get(id)
-        .expect("aircraft destination owner");
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
     let coord = ground_pose::position_world_coord(&entity.position);
     let bridge = resolved_terrain.is_some_and(|terrain| {
         let cell = terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16));
@@ -1226,6 +1230,44 @@ mod tests {
         object_type::{ObjectCategory, ObjectType},
     };
     use crate::sim::movement::locomotor::LocomotorState;
+
+    /// A destination for an aircraft whose deferred delete already ran used
+    /// to panic in the pad-departure step ("aircraft destination owner").
+    /// The setter now leaves the missing aircraft alone.
+    #[test]
+    fn a_removed_aircraft_ignores_a_new_destination() {
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::components::NavTargetRef;
+        use crate::sim::world::FrameEffects;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[AircraftTypes]\n0=ORCA\n\
+             [ORCA]\nStrength=100\nSpeed=12\n\
+             Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n",
+        ))
+        .unwrap();
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+        let plane = sim
+            .spawn_object("ORCA", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let other = sim
+            .spawn_object("ORCA", "Russians", 20, 20, 0, &rules)
+            .unwrap();
+        sim.uninit(plane);
+        sim.process_pending_delete();
+        assert!(!sim.substrate.entities.contains(plane));
+        for requested in [
+            NavTargetRef::Cell { rx: 15, ry: 10 },
+            NavTargetRef::object(other),
+        ] {
+            sim.assign_aircraft_destination(
+                plane,
+                Some(requested),
+                &rules,
+                &mut FrameEffects::default(),
+            );
+        }
+        assert!(!sim.substrate.entities.contains(plane));
+    }
 
     #[test]
     fn fly_link_retains_native_aircraft_only_airport_binding() {

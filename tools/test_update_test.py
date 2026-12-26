@@ -25,6 +25,103 @@ def install(work, release, program, game_folder, quarantine):
 
 
 class UpdateTestRunTests(unittest.TestCase):
+    def test_require_menu_waits_for_the_updated_versions_menu_after_log_rotation(self):
+        with tempfile.TemporaryDirectory() as base:
+            base = Path(base)
+            game = update_test.Game(base / "program", base, ["start"], ["stop"])
+            game.program.write_bytes(b"old")
+            game.log.parent.mkdir()
+            game.log.write_text("previous run\nVERA20k 0.5.2 main menu ready\n")
+
+            def start(*args, **kwargs):
+                game.program.write_bytes(b"new")
+                game.log.write_text("VERA20k 0.5.1 main menu ready\nVERA20k 0.5.2 starting\n"
+                                    "Updater: no newer release\n")
+
+            def show_menu(seconds):
+                if seconds == 0.5:
+                    game.log.write_text("VERA20k 0.5.2 main menu ready\n")
+
+            with (mock.patch.object(game, "files", return_value={}),
+                  mock.patch.object(subprocess, "Popen", side_effect=start),
+                  mock.patch.object(subprocess, "run"),
+                  mock.patch.object(update_test.time, "monotonic", side_effect=range(400)),
+                  mock.patch.object(update_test.time, "sleep", side_effect=show_menu) as sleep,
+                  contextlib.redirect_stdout(io.StringIO()) as output):
+                update_test.play(game, "update", "0.5.2", attended=False, require_menu=True)
+            sleep.assert_any_call(0.5)
+            self.assertIn("VERA20k 0.5.2 main menu ready", output.getvalue())
+
+    def test_timeout_identifies_a_started_game_that_never_reached_the_menu(self):
+        with tempfile.TemporaryDirectory() as base:
+            game = update_test.Game(Path(base) / "program", Path(base), [], [])
+            game.log.parent.mkdir()
+            game.log.write_text("VERA20k 0.5.2 starting\nWindow deactivated\n" + "x" * 4500)
+            with (mock.patch.object(update_test.time, "monotonic", side_effect=[0, 0, 2]),
+                  mock.patch.object(update_test.time, "sleep"),
+                  self.assertRaises(SystemExit) as error):
+                update_test.wait_for(game, (b"", 0), {"updated": "VERA20k 0.5.2 main menu ready"}, 1)
+            self.assertIn("VERA20k 0.5.2 starting", str(error.exception))
+            self.assertIn("Window deactivated", str(error.exception))
+
+    def test_require_menu_rejects_the_stand_in_before_installing(self):
+        with contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+            update_test.main(["run", "--key", "key", "--release", "new", "--version", "0.5.2",
+                              "--program", "old", "--require-menu"])
+        self.assertIn("--require-menu needs --game", errors.getvalue())
+
+    def test_mac_reopen_failure_is_visible_without_raw_system_log_messages(self):
+        lines = """2026-12-20 12:00:00.011 Df open[123:abc] private path
+2026-12-20 12:00:00.012 Df open[123:abc] unrelated
+2026-12-20 12:00:00.013 E  CoreServicesUIAgent[45:def] NSOSStatusErrorDomain Code=-1 other app
+2026-12-20 12:00:00.048 E  CoreServicesUIAgent[45:def] NSOSStatusErrorDomain Code=-600 'aevt'/'rapp' VERA20K path"""
+        self.assertEqual(update_test.mac_launch_events(lines), [
+            "2026-12-20 12:00:00.011 open pid=123",
+            "2026-12-20 12:00:00.048 VERA20K reopen NSOSStatusErrorDomain Code=-600",
+        ])
+
+    def test_mac_handoff_reports_replacement_and_only_this_runs_restart_stages(self):
+        with tempfile.TemporaryDirectory() as base:
+            base = Path(base)
+            game = update_test.Game(base / "program", base, [], [], staging=base)
+            game.program.write_bytes(b"old")
+            game.original_hash = update_test.sha256(game.program)
+            game.program.write_bytes(b"new")
+            game.log.parent.mkdir()
+            trace = game.log.with_name("update-restart.log")
+            trace.write_text("restart: parent pipe closed\nprivate path\nrestart: open status=1\n")
+            game.started_ns = trace.stat().st_mtime_ns
+            with (mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "")),
+                  contextlib.redirect_stdout(io.StringIO()) as output):
+                update_test.mac_handoff(game)
+                text = output.getvalue()
+                self.assertIn("program replaced, staging present=True", text)
+                self.assertIn("restart: parent pipe closed\nrestart: open status=1", text)
+                self.assertNotIn("private path", text)
+                game.started_ns += 1
+                update_test.mac_handoff(game)
+                self.assertIn("No restart trace", output.getvalue()[len(text):])
+                self.assertNotIn("open status", output.getvalue()[len(text):])
+
+    def test_mac_report_samples_live_process_before_system_log_and_survives_sample_timeout(self):
+        with tempfile.TemporaryDirectory() as base:
+            work = Path(base)
+            game = update_test.Game(update_test.MAC_APP / "Contents/MacOS/VERA20K", work, [], [])
+            game.started_ns = 1
+            listing = f"PID PPID PGID STAT ELAPSED COMMAND\n12 1 12 S 00:05 {game.program}\n"
+            for timeout in ("sample", "/usr/bin/log"):
+                def run(command, **kwargs):
+                    if command[0] == timeout:
+                        raise subprocess.TimeoutExpired(command[0], 120)
+                    return subprocess.CompletedProcess(command, 0, listing if command[0] == "ps" else "", "")
+
+                with (self.subTest(timeout=timeout), mock.patch.object(update_test, "platform", return_value="macos"),
+                      mock.patch.object(subprocess, "run", side_effect=run) as calls,
+                      contextlib.redirect_stdout(io.StringIO())):
+                    update_test.report(work, game)
+                    self.assertEqual([call.args[0][0] for call in calls.call_args_list],
+                                     ["ps", "sample", "/usr/bin/log"])
+
     def test_a_failed_run_removes_its_folder_but_not_the_game_folder(self):
         with tempfile.TemporaryDirectory() as base:
             base = Path(base)

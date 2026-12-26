@@ -1,4 +1,5 @@
 """Install in an isolated Git repository. Exercise real hooks with worker startup locked."""
+import ast
 import os
 from pathlib import Path
 import subprocess
@@ -80,6 +81,19 @@ class Hooks(unittest.TestCase):
 
 
 class WorkerScheduling(unittest.TestCase):
+    def test_the_worker_copy_holds_every_module_a_sweep_imports(self):
+        # cargo_run and _cargo_queue also import modules that only a build needs.
+        for name in set(storage_hooks.MODULES) - {'cargo_run', '_cargo_queue'}:
+            source = Path(storage_hooks.__file__).with_name(f'{name}.py').read_text(encoding='utf-8')
+            imported = set()
+            for node in ast.walk(ast.parse(source)):
+                if isinstance(node, ast.ImportFrom) and node.module == 'tools':
+                    imported.update(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('tools.'):
+                    imported.add(node.module.removeprefix('tools.'))
+            with self.subTest(name):
+                self.assertLessEqual(imported, set(storage_hooks.MODULES))
+
     def test_only_queued_visits_get_a_concurrent_batch(self):
         import threading
         batched = threading.Event()

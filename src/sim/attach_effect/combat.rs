@@ -17,11 +17,12 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::destroy_anim_with_context;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
-use crate::sim::intern::StringInterner;
+use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -592,50 +593,17 @@ fn attach_effect_warhead_detonation(
 }
 
 impl Simulation {
-    /// Detonate the given shots through the ordinary bullet receiver chain.
-    /// Returns the bridge-state receipt the caller publishes.
-    pub(crate) fn commit_attach_effect_detonations(
-        &mut self,
-        detonations: &[crate::sim::projectile::ProjectileDetonation],
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) -> bool {
-        if detonations.is_empty() {
-            return false;
-        }
-        let mut run =
-            crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(effects);
-        let commit = crate::sim::combat::world_receiver::commit_projectiles(
-            self,
-            &mut run,
-            detonations,
-            rules,
-            overlay_registry,
-        );
-        let navigation = run.finish();
-        self.absorb_noncombat_damage_effects(
-            rules,
-            commit.effects,
-            commit.under_attack_events,
-            navigation,
-            effects,
-        )
-        .bridge_state_changed
-    }
-
-    /// Phobos `TechnoClass_ReceiveDamage_ReflectDamage` (`0x701E18`): every
-    /// active effect with `ReflectDamage` may deal the received, defense-
-    /// divided damage back to the attacker, under its chance, warhead,
-    /// multiplier/override and house gates. A reflected hit whose warhead is
-    /// already marked `Reflected` never reflects again. `attack` is the
-    /// post-divide value the native hook reads from `args->Damage`.
+    /// Phobos `TechnoClass_ReceiveDamage_ReflectDamage` (`0x701E18`): deal
+    /// the target's [`reflections`] back to the attacker. A reflected hit
+    /// whose warhead is already marked `Reflected` never reflects again.
+    /// `damage` is the post-divide value the native hook reads from
+    /// `args->Damage`.
     pub(crate) fn apply_attach_effect_reflect_damage(
         &mut self,
         target_id: u64,
         attacker_id: u64,
-        source_house: Option<crate::sim::intern::InternedId>,
-        warhead_ref: crate::sim::intern::InternedId,
+        source_house: Option<InternedId>,
+        warhead_ref: InternedId,
         damage: i32,
         rules: &crate::rules::ruleset::RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -644,347 +612,336 @@ impl Simulation {
         if !rules.phobos() || damage <= 0 || self.reflected_warhead == Some(warhead_ref) {
             return;
         }
-        let Some(warhead) = self.interner.warhead_type(warhead_ref, rules) else {
-            return;
-        };
-        let rules_info = &warhead.attach_effect;
-        // Without a source object the native hook has nothing to hit. The
-        // list stays borrowed while the walk below draws from the scenario
-        // stream, a field of its own.
-        let Some(list) = self
-            .substrate
-            .entities
-            .get(target_id)
-            .map(|target| target.phobos_attach_effects())
-        else {
-            return;
-        };
-        let victim_owner = self
-            .substrate
-            .entities
-            .get(target_id)
-            .map(|target| target.owner())
-            .expect("the gated target still exists");
-        let Some(attacker_owner) = source_house.or_else(|| {
-            self.substrate
-                .entities
-                .get(attacker_id)
-                .map(|attacker| attacker.owner())
-        }) else {
-            return;
-        };
-        let suppress = rules_info.suppress_reflect_damage;
-        let suppress_by_type = !rules_info.suppress_reflect_damage_types.is_empty();
-        let suppress_by_group = !rules_info.suppress_reflect_damage_groups.is_empty();
-        // `(!suppress || suppressByType || suppressByGroup)` gates the loop,
-        // so a bare `SuppressReflectDamage` suppresses every effect before any
-        // chance draw.
-        if suppress && !suppress_by_type && !suppress_by_group {
-            return;
-        }
-        let effects_table = rules.attach_effect_types().types();
-        let mut actions: Vec<(
-            bool,
-            i32,
-            Option<u64>,
-            Option<crate::sim::intern::InternedId>,
-            &str,
-            usize,
-            i32,
-        )> = Vec::new();
         let frame = self.session.binary_frame() as i32;
-        for (instance_index, instance) in list.instances().iter().enumerate() {
-            if !instance.is_active(instance.is_self_owned()) {
-                continue;
-            }
-            let Some(effect) = effects_table.get(instance.type_index()) else {
-                continue;
-            };
-            if !effect.reflect_damage {
-                continue;
-            }
-            // `attachEffect->ReflectDamageTimer.InProgress()` skips before the
-            // chance draw (`Hooks.ReceiveDamage.cpp:429`).
-            if effect.reflect_damage_delay > 0
-                && instance.reflect_damage_timer().remaining(frame) > 0
-            {
-                continue;
-            }
-            if effect.reflect_damage_chance < self.scenario_rng.random_double() {
-                continue;
-            }
-            if suppress {
-                if suppress_by_type
-                    && rules_info
-                        .suppress_reflect_damage_types
-                        .iter()
-                        .any(|name| name.eq_ignore_ascii_case(&effect.name))
-                {
-                    continue;
-                }
-                if suppress_by_group
-                    && effect.groups.iter().any(|group| {
-                        rules_info
-                            .suppress_reflect_damage_groups
-                            .iter()
-                            .any(|suppressed| suppressed.eq_ignore_ascii_case(group))
-                    })
-                {
-                    continue;
-                }
-            }
-            let reflected = effect
-                .reflect_damage_override
-                .unwrap_or_else(|| scale_i32(damage, effect.reflect_damage_multiplier));
-            let warhead_name = effect
-                .reflect_damage_warhead
-                .as_deref()
-                .unwrap_or(&rules.bridge_warheads.c4_name);
-            if warhead_name.is_empty() || rules.warhead(warhead_name).is_none() {
-                continue;
-            }
-            let affects = effect.reflect_damage_affects_house;
-            let shot = if effect.reflect_damage_use_invoker_as_owner {
-                let invoker = instance.source().and_then(|source| source.invoker);
-                let house = instance.source().and_then(|source| source.invoker_house);
-                let invoker_house = invoker.and_then(|entity| {
-                    self.substrate
-                        .entities
-                        .get(entity)
-                        .map(|entity| entity.owner())
-                });
-                if invoker.is_some()
-                    && affects_house(
-                        affects,
-                        invoker_house,
-                        attacker_owner,
-                        &self.houses,
-                        &self.house_alliances,
-                        &self.interner,
-                    )
-                {
-                    Some((invoker, invoker_house, true))
-                } else if affects_house(
-                    affects,
-                    house,
-                    attacker_owner,
-                    &self.houses,
-                    &self.house_alliances,
-                    &self.interner,
-                ) {
-                    Some((None, house, true))
-                } else {
-                    None
-                }
-            } else if affects_house(
-                affects,
-                Some(victim_owner),
-                attacker_owner,
-                &self.houses,
-                &self.house_alliances,
-                &self.interner,
-            ) {
-                Some((Some(target_id), Some(victim_owner), false))
-            } else {
-                None
-            };
-            if let Some((invoker, house, detonate)) = shot {
-                actions.push((
-                    detonate,
-                    reflected,
-                    invoker,
-                    house,
-                    warhead_name,
-                    instance_index,
-                    effect.reflect_damage_delay,
-                ));
-            }
-        }
-
-        for (detonate, reflected, invoker, house, warhead_name, instance_index, delay) in actions {
-            let interned = self.interner.intern(warhead_name);
-            let previous = self.reflected_warhead;
-            self.reflected_warhead = Some(interned);
-            if detonate {
-                if let Some((detonation, _)) = attach_effect_warhead_detonation(
+        let reflections = reflections(
+            &self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            &self.house_alliances,
+            &mut self.scenario_rng,
+            frame,
+            target_id,
+            attacker_id,
+            source_house,
+            warhead_ref,
+            damage,
+            rules,
+        );
+        for reflection in reflections {
+            let warhead = self.interner.intern(reflection.warhead_name);
+            let previous = self.reflected_warhead.replace(warhead);
+            if reflection.detonate {
+                let detonation = attach_effect_warhead_detonation(
                     &self.substrate.entities,
                     &mut self.interner,
                     self.map.resolved_terrain.as_ref(),
-                    warhead_name,
-                    reflected,
+                    reflection.warhead_name,
+                    reflection.damage,
                     attacker_id,
-                    invoker,
-                    house,
+                    reflection.invoker,
+                    reflection.house,
                     rules,
-                ) {
-                    self.commit_attach_effect_detonations(
-                        &[detonation],
+                );
+                if let Some((detonation, _)) = detonation {
+                    self.commit_projectile_detonations(
                         rules,
                         overlay_registry,
+                        &[detonation],
                         effects,
                     );
                 }
             } else {
-                let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-                    attacker_id,
-                    reflected,
-                    0,
-                    invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-                    house,
-                    self.interner.intern(warhead_name),
-                    crate::sim::combat::ReceiverCallFlags {
-                        ignore_defenses: false,
-                        arg6: false,
-                    },
-                );
+                let event = reflection.receiver_event(attacker_id, warhead);
                 self.commit_direct_damage_receiver(rules, overlay_registry, event, effects);
             }
-            // The reflection starts the per-instance delay before the
-            // reflected flag clears (`Hooks.ReceiveDamage.cpp:461..464`).
-            if delay > 0
-                && let Some(instance) =
-                    self.substrate
-                        .entities
-                        .get_mut(target_id)
-                        .and_then(|target| {
-                            (!target.phobos_attach_effects().is_empty()).then(|| {
-                                target
-                                    .phobos_attach_effects_mut()
-                                    .instance_mut(instance_index)
-                            })?
-                        })
-            {
-                instance.start_reflect_timer(frame, delay);
-            }
+            reflection.start_delay(&mut self.substrate.entities, target_id, frame);
             self.reflected_warhead = previous;
         }
     }
+}
 
-    /// Phobos `TechnoExt::ApplyRevengeWeapon` (`src/Ext/Techno/WeaponHelpers.cpp:254`):
-    /// once a victim dies from a sourced hit, every active effect carrying
-    /// `RevengeWeapon` fires that weapon at the attacker, under the effect's
-    /// house gate and invoker ownership.
-    pub(crate) fn apply_attach_effect_revenge_weapons(
-        &mut self,
-        victim_id: u64,
-        attacker_id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) {
-        if !rules.phobos() {
-            return;
+/// One active effect's reflection of a hit.
+struct Reflection<'r> {
+    /// `ReflectDamage.UseInvokerAsOwner`: a detonation at the attacker
+    /// instead of a direct receiver call.
+    detonate: bool,
+    damage: i32,
+    invoker: Option<u64>,
+    house: Option<InternedId>,
+    warhead_name: &'r str,
+    instance_index: usize,
+    delay: i32,
+}
+
+impl Reflection<'_> {
+    fn receiver_event(&self, attacker_id: u64, warhead: InternedId) -> EntityDamageEvent {
+        EntityDamageEvent::direct_receiver(
+            attacker_id,
+            self.damage,
+            0,
+            self.invoker.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+            self.house,
+            warhead,
+            ReceiverCallFlags {
+                ignore_defenses: false,
+                arg6: false,
+            },
+        )
+    }
+
+    /// The reflection starts the per-instance delay before the reflected flag
+    /// clears (`Hooks.ReceiveDamage.cpp:461..464`).
+    fn start_delay(&self, entities: &mut EntityStore, target_id: u64, frame: i32) {
+        if self.delay > 0
+            && let Some(target) = entities.get_mut(target_id)
+            && !target.phobos_attach_effects().is_empty()
+            && let Some(instance) = target
+                .phobos_attach_effects_mut()
+                .instance_mut(self.instance_index)
+        {
+            instance.start_reflect_timer(frame, self.delay);
         }
-        let Some(victim) = self.substrate.entities.get(victim_id) else {
-            return;
+    }
+}
+
+/// The reflections a hit on `target_id` causes, in attach order: every active
+/// effect with `ReflectDamage` may deal the received, defense-divided damage
+/// back to the attacker, under its chance, warhead, multiplier/override and
+/// house gates.
+fn reflections<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    alliances: &HouseAlliances,
+    rng: &mut SimRng,
+    frame: i32,
+    target_id: u64,
+    attacker_id: u64,
+    source_house: Option<InternedId>,
+    warhead_ref: InternedId,
+    damage: i32,
+    rules: &'r crate::rules::ruleset::RuleSet,
+) -> Vec<Reflection<'r>> {
+    let mut reflections = Vec::new();
+    let Some(warhead) = interner.warhead_type(warhead_ref, rules) else {
+        return reflections;
+    };
+    let rules_info = &warhead.attach_effect;
+    let Some(target) = entities.get(target_id) else {
+        return reflections;
+    };
+    let victim_owner = target.owner();
+    // Without a source object the native hook has nothing to hit.
+    let Some(attacker_owner) =
+        source_house.or_else(|| entities.get(attacker_id).map(|attacker| attacker.owner()))
+    else {
+        return reflections;
+    };
+    let suppress = rules_info.suppress_reflect_damage;
+    let suppress_by_type = !rules_info.suppress_reflect_damage_types.is_empty();
+    let suppress_by_group = !rules_info.suppress_reflect_damage_groups.is_empty();
+    // `(!suppress || suppressByType || suppressByGroup)` gates the loop,
+    // so a bare `SuppressReflectDamage` suppresses every effect before any
+    // chance draw.
+    if suppress && !suppress_by_type && !suppress_by_group {
+        return reflections;
+    }
+    let effects_table = rules.attach_effect_types().types();
+    let admits =
+        |affects, source, house| affects_house(affects, source, house, houses, alliances, interner);
+    for (instance_index, instance) in target
+        .phobos_attach_effects()
+        .instances()
+        .iter()
+        .enumerate()
+    {
+        if !instance.is_active(instance.is_self_owned()) {
+            continue;
+        }
+        let Some(effect) = effects_table.get(instance.type_index()) else {
+            continue;
         };
-        let Some(attacker) = self.substrate.entities.get(attacker_id) else {
-            return;
-        };
-        let victim_owner = victim.owner();
-        let attacker_owner = attacker.owner();
-        let table = rules.attach_effect_types().types();
-        let mut shots = Vec::new();
-        for (instance, effect) in victim.phobos_attach_effects().active_effects(table) {
-            if effect.revenge_weapon.is_none() {
+        if !effect.reflect_damage {
+            continue;
+        }
+        // `attachEffect->ReflectDamageTimer.InProgress()` skips before the
+        // chance draw (`Hooks.ReceiveDamage.cpp:429`).
+        if effect.reflect_damage_delay > 0 && instance.reflect_damage_timer().remaining(frame) > 0 {
+            continue;
+        }
+        if effect.reflect_damage_chance < rng.random_double() {
+            continue;
+        }
+        if suppress {
+            if suppress_by_type
+                && rules_info
+                    .suppress_reflect_damage_types
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&effect.name))
+            {
                 continue;
             }
-            let Some(shot) = instance.revenge_weapon_shot(effect, victim_id, victim_owner) else {
-                continue;
-            };
-            if !affects_house(
-                effect.revenge_weapon_affects_house,
-                shot.house,
-                attacker_owner,
-                &self.houses,
-                &self.house_alliances,
-                &self.interner,
-            ) {
+            if suppress_by_group
+                && effect.groups.iter().any(|group| {
+                    rules_info
+                        .suppress_reflect_damage_groups
+                        .iter()
+                        .any(|suppressed| suppressed.eq_ignore_ascii_case(group))
+                })
+            {
                 continue;
             }
+        }
+        let warhead_name = effect
+            .reflect_damage_warhead
+            .as_deref()
+            .unwrap_or(&rules.bridge_warheads.c4_name);
+        if warhead_name.is_empty() || rules.warhead(warhead_name).is_none() {
+            continue;
+        }
+        let affects = effect.reflect_damage_affects_house;
+        let (invoker, house) = if effect.reflect_damage_use_invoker_as_owner {
+            let invoker = instance.source().and_then(|source| source.invoker);
+            let house = instance.source().and_then(|source| source.invoker_house);
+            let invoker_house =
+                invoker.and_then(|entity| entities.get(entity).map(|entity| entity.owner()));
+            if invoker.is_some() && admits(affects, invoker_house, attacker_owner) {
+                (invoker, invoker_house)
+            } else if admits(affects, house, attacker_owner) {
+                (None, house)
+            } else {
+                continue;
+            }
+        } else if admits(affects, Some(victim_owner), attacker_owner) {
+            (Some(target_id), Some(victim_owner))
+        } else {
+            continue;
+        };
+        reflections.push(Reflection {
+            detonate: effect.reflect_damage_use_invoker_as_owner,
+            damage: effect
+                .reflect_damage_override
+                .unwrap_or_else(|| scale_i32(damage, effect.reflect_damage_multiplier)),
+            invoker,
+            house,
+            warhead_name,
+            instance_index,
+            delay: effect.reflect_damage_delay,
+        });
+    }
+    reflections
+}
+
+/// Phobos `TechnoExt::ApplyRevengeWeapon` (`src/Ext/Techno/WeaponHelpers.cpp:254`):
+/// once a victim dies from a sourced hit, every active effect carrying
+/// `RevengeWeapon` fires that weapon at the attacker, under the effect's
+/// house gate and invoker ownership.
+pub(crate) fn attach_effect_revenge_detonations(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    houses: &Houses,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    victim_id: u64,
+    attacker_id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Vec<crate::sim::projectile::ProjectileDetonation> {
+    if !rules.phobos() {
+        return Vec::new();
+    }
+    let Some(victim) = entities.get(victim_id) else {
+        return Vec::new();
+    };
+    let Some(attacker) = entities.get(attacker_id) else {
+        return Vec::new();
+    };
+    let victim_owner = victim.owner();
+    let attacker_owner = attacker.owner();
+    let table = rules.attach_effect_types().types();
+    let mut shots = Vec::new();
+    for (instance, effect) in victim.phobos_attach_effects().active_effects(table) {
+        if effect.revenge_weapon.is_none() {
+            continue;
+        }
+        let Some(shot) = instance.revenge_weapon_shot(effect, victim_id, victim_owner) else {
+            continue;
+        };
+        if !affects_house(
+            effect.revenge_weapon_affects_house,
+            shot.house,
+            attacker_owner,
+            houses,
+            alliances,
+            interner,
+        ) {
+            continue;
+        }
+        shots.push(shot);
+    }
+    shots
+        .iter()
+        .filter_map(|shot| {
+            attach_effect_weapon_detonation(entities, interner, terrain, shot, attacker_id, rules)
+        })
+        .collect()
+}
+
+/// Phobos `TechnoClass_ReceiveDamage_AttachEffectExpireWeapon`
+/// (`0x702050`, `src/Ext/Techno/Hooks.ReceiveDamage.cpp:350`): when a techno
+/// dies, every attached instance whose type has `ExpireWeapon` and
+/// `TriggerOn=death` fires that weapon at the dying object's coordinates,
+/// before the native death weapon. A cumulative type with
+/// `CumulativeOnlyOnce` fires once; the scan follows attach order.
+pub(crate) fn attach_effect_death_detonations(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    dead_id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Vec<crate::sim::projectile::ProjectileDetonation> {
+    if !rules.phobos() {
+        return Vec::new();
+    }
+    let Some(victim) = entities.get(dead_id) else {
+        return Vec::new();
+    };
+    let owner_house = victim.owner();
+    let table = rules.attach_effect_types().types();
+    let mut once = std::collections::HashSet::new();
+    let mut shots = Vec::new();
+    // The native hook walks every instance, not just active ones.
+    for instance in victim.phobos_attach_effects().instances() {
+        let Some(effect) = table.get(instance.type_index()) else {
+            continue;
+        };
+        if effect.expire_weapon.is_none()
+            || !effect
+                .expire_weapon_trigger_on
+                .contains(ExpireWeaponCondition::DEATH)
+        {
+            continue;
+        }
+        if effect.cumulative
+            && effect.expire_weapon_cumulative_only_once
+            && !once.insert(instance.type_index())
+        {
+            continue;
+        }
+        if let Some(shot) = instance.expire_weapon_shot_identity(
+            effect,
+            ExpireWeaponCondition::DEATH,
+            dead_id,
+            owner_house,
+        ) {
             shots.push(shot);
         }
-        let detonations: Vec<_> = shots
-            .iter()
-            .filter_map(|shot| {
-                attach_effect_weapon_detonation(
-                    &self.substrate.entities,
-                    &mut self.interner,
-                    self.map.resolved_terrain.as_ref(),
-                    shot,
-                    attacker_id,
-                    rules,
-                )
-            })
-            .collect();
-        self.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
     }
-
-    /// Phobos `TechnoClass_ReceiveDamage_AttachEffectExpireWeapon`
-    /// (`0x702050`, `src/Ext/Techno/Hooks.ReceiveDamage.cpp:350`): when a techno
-    /// dies, every attached instance whose type has `ExpireWeapon` and
-    /// `TriggerOn=death` fires that weapon at the dying object's coordinates,
-    /// before the native death weapon. A cumulative type with
-    /// `CumulativeOnlyOnce` fires once; the scan follows attach order.
-    pub(crate) fn apply_attach_effect_death_weapons(
-        &mut self,
-        dead_id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) {
-        if !rules.phobos() {
-            return;
-        }
-        let Some(victim) = self.substrate.entities.get(dead_id) else {
-            return;
-        };
-        let owner_house = victim.owner();
-        let table = rules.attach_effect_types().types();
-        let mut once = std::collections::HashSet::new();
-        let mut shots = Vec::new();
-        // The native hook walks every instance, not just active ones.
-        for instance in victim.phobos_attach_effects().instances() {
-            let Some(effect) = table.get(instance.type_index()) else {
-                continue;
-            };
-            if effect.expire_weapon.is_none()
-                || !effect
-                    .expire_weapon_trigger_on
-                    .contains(ExpireWeaponCondition::DEATH)
-            {
-                continue;
-            }
-            if effect.cumulative
-                && effect.expire_weapon_cumulative_only_once
-                && !once.insert(instance.type_index())
-            {
-                continue;
-            }
-            if let Some(shot) = instance.expire_weapon_shot_identity(
-                effect,
-                ExpireWeaponCondition::DEATH,
-                dead_id,
-                owner_house,
-            ) {
-                shots.push(shot);
-            }
-        }
-        let detonations: Vec<_> = shots
-            .iter()
-            .filter_map(|shot| {
-                attach_effect_weapon_detonation(
-                    &self.substrate.entities,
-                    &mut self.interner,
-                    self.map.resolved_terrain.as_ref(),
-                    shot,
-                    dead_id,
-                    rules,
-                )
-            })
-            .collect();
-        self.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
-    }
+    shots
+        .iter()
+        .filter_map(|shot| {
+            attach_effect_weapon_detonation(entities, interner, terrain, shot, dead_id, rules)
+        })
+        .collect()
 }
 
 /// `AttachEffectClass::RemoveAllOfType` (`AttachEffectClass.cpp:1131`): the
@@ -1107,69 +1064,38 @@ fn remove_attach_effect_type(
     shots
 }
 
-impl Simulation {
-    /// Phobos `WarheadTypeExt::ApplyAttachEffects` (`src/Ext/WarheadType/Detonate.cpp:726`),
-    /// reached per target before its damage: attach every `AttachTypes` entry,
-    /// then remove `RemoveTypes` and every type carrying a `RemoveGroups`
-    /// group. `invoker` and `source_house` are the detonation's attacker and
-    /// decided house; the caller, `crate::sim::combat::crit::detonate`, owns
-    /// `DetonateOnOneUnit`'s target gate.
-    pub(crate) fn apply_warhead_attach_effects(
-        &mut self,
-        target_id: u64,
-        warhead_ref: crate::sim::intern::InternedId,
-        invoker: Option<u64>,
-        source_house: Option<crate::sim::intern::InternedId>,
-        rules: &crate::rules::ruleset::RuleSet,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) {
-        if !rules.phobos() {
-            return;
-        }
-        let Some(warhead) = self.interner.warhead_type(warhead_ref, rules) else {
-            return;
-        };
-        // `Attach` passes `hasDelay = false`: `InitialDelays` still apply.
-        let info = &warhead.attach_effect.info;
-        let detonations = apply_attach_effect_info(
-            target_id,
-            info,
-            AttachSource {
-                invoker,
-                source: Some(u64::from(warhead_ref.index())),
-                invoker_house: source_house,
-            },
-            rules,
-            &mut super::AttachEffectAnimOwners {
-                object_placement_scope_depth: self.object_placement_scope_depth(),
-                substrate: &mut self.substrate,
-                interner: &mut self.interner,
-                building_upgrade_art_names: &self.building_upgrade_art_names,
-                terrain_objects: &mut self.terrain_objects,
-                ore_growth_config: &self.ore_growth_config,
-                ore_growth_state: &mut self.ore_growth_state,
-                houses: &self.houses,
-                session: &self.session,
-                rng: &mut self.scenario_rng,
-                native_unique_ids: &mut self.native_unique_ids,
-                fog: &mut self.fog,
-                lifecycle_test_events: &mut self.lifecycle_test_events,
-                sounds: &mut self.sound_events,
-                projectiles: &mut self.projectiles,
-                waves: &mut self.waves,
-                expiry_listeners: &mut self.expiry_listeners,
-                resolved_terrain: &mut self.map.resolved_terrain,
-                shared_cell_dummy: &self.map.shared_cell_dummy,
-                overlay_grid: &mut self.map.overlay_grid,
-                smudge_grid_slot: &mut self.map.smudge_grid,
-                dirty_cells: &mut self.dirty_cells,
-                power_states: &self.power_states,
-                alpha_shapes: &mut self.alpha_shapes,
-            },
-        );
-        self.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
+/// Phobos `WarheadTypeExt::ApplyAttachEffects` (`src/Ext/WarheadType/Detonate.cpp:726`),
+/// reached per target before its damage: attach every `AttachTypes` entry,
+/// then remove `RemoveTypes` and every type carrying a `RemoveGroups`
+/// group. `invoker` and `source_house` are the detonation's attacker and
+/// decided house; the caller, `crate::sim::combat::crit::detonate`, owns
+/// `DetonateOnOneUnit`'s target gate and commits the returned shots.
+pub(crate) fn apply_warhead_attach_effects(
+    target_id: u64,
+    warhead_ref: InternedId,
+    invoker: Option<u64>,
+    source_house: Option<InternedId>,
+    rules: &crate::rules::ruleset::RuleSet,
+    owners: &mut super::AttachEffectAnimOwners<'_>,
+) -> Vec<crate::sim::projectile::ProjectileDetonation> {
+    if !rules.phobos() {
+        return Vec::new();
     }
+    let Some(warhead) = owners.interner.warhead_type(warhead_ref, rules) else {
+        return Vec::new();
+    };
+    // `Attach` passes `hasDelay = false`: `InitialDelays` still apply.
+    apply_attach_effect_info(
+        target_id,
+        &warhead.attach_effect.info,
+        AttachSource {
+            invoker,
+            source: Some(u64::from(warhead_ref.index())),
+            invoker_house: source_house,
+        },
+        rules,
+        owners,
+    )
 }
 
 /// Phobos `WeaponTypeExt::AttachEffects` at the firing hook

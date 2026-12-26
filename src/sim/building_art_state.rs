@@ -2,6 +2,7 @@
 //! turret animation and storage, which `building_art` advances.
 
 use crate::rules::object_type::ObjectType;
+use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tiberium_storage_state::TiberiumStore;
 use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, NativeF64Bits};
@@ -577,4 +578,17 @@ impl BuildingStorage {
             refinery_tier,
         }
     }
+}
+
+/// Every frame [`firestorm_body_frame`] can answer for `object` beyond the
+/// ordinary ones, for a consumer that must hold an image before DrawBody
+/// asks for it: an Ares `Firestorm.Wall` section's connection frames. A
+/// stock `FirestormWall=` type keeps frame 0.
+pub fn firestorm_body_frames(object: &ObjectType, rules: &RuleSet) -> impl Iterator<Item = u16> {
+    rules
+        .ares_form()
+        .then(|| crate::sim::ares_firestorm_state::firewall_body_frames(object))
+        .flatten()
+        .into_iter()
+        .flatten()
 }

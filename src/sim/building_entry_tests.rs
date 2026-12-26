@@ -1034,6 +1034,126 @@ fn a_bio_reactor_unlimbo_failure_keeps_the_placement_draw_and_restores_cargo() {
     assert!(!sim.power_states[&owner].power_recheck_for_test());
 }
 
+/// A `UnitAbsorb=` building unloads a vehicle through
+/// MapClass::Find_Nearby_Passable_Cell at the accepted adjacent seed, then
+/// queues Move and Set_Destination (the strict pass's beyond cell). The
+/// InfantryAbsorb-only sound and house-tracking tail must not run.
+#[test]
+fn a_unit_absorber_unloads_a_vehicle_into_a_nearby_passable_cell() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "UABSORB", "YuriCountry", 16, 10);
+    let passenger = sim
+        .construct_object_limbo_at_height(
+            "YTNK",
+            "YuriCountry",
+            1,
+            1,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("absorbed unit");
+    sim.substrate
+        .entities
+        .get_mut(passenger)
+        .unwrap()
+        .set_passenger_role_for_test(PassengerRole::inside_for_test(building, false));
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .cargo_mut()
+        .unwrap()
+        .board_forced_chain(&[(passenger, 1.0)]);
+    let owner = entity(&sim, building).owner();
+    let health = sim.substrate.entities.health(passenger).unwrap().current();
+    sim.power_states.map_mut_for_test().insert(
+        owner,
+        crate::sim::power_system::PowerState::settled_for_test(),
+    );
+
+    let delay = crate::sim::transport_unload::building_mission_unload_absorber(
+        &mut sim,
+        &rules,
+        building,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert!((14..=16).contains(&delay));
+    assert!(
+        entity(&sim, building)
+            .passenger_role()
+            .cargo()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!sim.substrate.entities.in_limbo(passenger));
+    assert!(
+        sim.substrate
+            .entities
+            .status(passenger)
+            .unwrap()
+            .cell_marked()
+    );
+    assert_eq!(
+        entity(&sim, passenger)
+            .passenger_role()
+            .inside_transport_id(),
+        None
+    );
+    assert_eq!(
+        sim.substrate.entities.health(passenger).unwrap().current(),
+        health
+    );
+    let exit = (
+        entity(&sim, passenger).position.rx(),
+        entity(&sim, passenger).position.ry(),
+    );
+    assert_ne!(
+        sim.substrate.occupancy.first_building_on_layer(
+            exit.0,
+            exit.1,
+            crate::sim::movement::locomotor::MovementLayer::Ground
+        ),
+        Some(building),
+        "Find_Nearby_Passable_Cell clears the building footprint"
+    );
+    let mission = sim
+        .substrate
+        .entities
+        .mission(passenger)
+        .expect("unit mission");
+    assert_eq!(
+        mission.queued(),
+        MissionId::from_known(MissionType::Move),
+        "the unloaded unit queues Move at the object-AI boundary"
+    );
+    let destination = entity(&sim, passenger)
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.selected_drive_runtime())
+        .and_then(|runtime| runtime.retained())
+        .and_then(|motion| motion.destination())
+        .map(|coord| {
+            (
+                (coord.x.div_euclid(256)) as u16,
+                (coord.y.div_euclid(256)) as u16,
+            )
+        });
+    assert!(destination.is_some(), "Set_Destination wrote a target cell");
+    assert!(
+        sim.sound_events.iter().all(|event| !matches!(
+            event,
+            crate::sim::world::SimSoundEvent::VocAt { sound_id, .. }
+                if sound_id.name_in(&rules) == "BioReactorExit"
+        )),
+        "UnitAbsorb without InfantryAbsorb skips the bio-reactor sound"
+    );
+    assert!(!sim.power_states[&owner].power_recheck_for_test());
+}
+
 /// A real Bio Reactor boarding first removes House+0x2F4 and clears the
 /// once-counted latch. Both native successful-exit owners—SpawnSurvivors and
 /// Selling—must restore that total exactly once while leaving the per-type
@@ -1720,7 +1840,11 @@ fn nearest_occupiable_production_matches_native_controls() {
         );
         if returned {
             assert_eq!(
-                sim.substrate.entities.mission(actor.stable_id()).unwrap().current(),
+                sim.substrate
+                    .entities
+                    .mission(actor.stable_id())
+                    .unwrap()
+                    .current(),
                 MissionId::from_known(MissionType::Capture),
                 "row {number}: mission"
             );

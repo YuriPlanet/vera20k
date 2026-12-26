@@ -28,17 +28,17 @@ target that is immune to psionics is still rejected.
 
 The warhead's own targeting flags still apply: `AffectsAllies=no` continues to
 refuse allied targets, so the switch enables allied berserk only for warheads
-that already allow allied hits. When both Phobos and Ares are active, the
-Ares house-target check (`CanTargetHouse`) is skipped for `Psychedelic=yes`
-warheads, matching Phobos' Ares compatibility hook; without Ares that check is
-not present.
+that already allow allied hits. When both Phobos and Ares are active, Ares'
+`CanTargetHouse` check (`AffectsOwner`, `AffectsAllies` and `AffectsEnemies`)
+still runs first; Phobos only removes Ares' later Psychedelic ally check, and
+Phobos' own ally/berserk gate then decides whether the target is admitted.
+
+The switch affects the `Psychedelic=yes` berserk gate only: it does not make
+other mind-control warheads affect allies, and psionic immunity and building
+immunity still refuse the target. With Phobos and Ares both active, Ares'
+`AffectsOwner=no` continues to refuse a same-owner target before the berserk
+gate runs.
 
 The key is a boolean with default `false`. With Phobos off, or the key left at
 its default, the stock ally rejection remains. Its value enters the multiplayer
 rules digest when it differs from the default.
-
-## Residuals
-
-The switch affects the `Psychedelic=yes` berserk gate only; it does not make
-other mind-control warheads affect allies or waive `AffectsAllies`,
-`AffectsOwn`, psionic immunity or building immunity.

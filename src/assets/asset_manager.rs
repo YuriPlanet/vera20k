@@ -16,6 +16,20 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(target_os = "horizon")]
+static HORIZON_STARTUP_ARCHIVES: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(target_os = "horizon")]
+pub fn reset_horizon_archive_progress() {
+    HORIZON_STARTUP_ARCHIVES.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(target_os = "horizon")]
+pub fn horizon_archive_progress() -> u32 {
+    HORIZON_STARTUP_ARCHIVES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 use crate::assets::audio_bag::AudioIndex;
 use crate::assets::client_install::ClientInstall;
 use crate::assets::error::AssetError;
@@ -898,6 +912,29 @@ impl<Room: RoomIniSources> AssetStore<Room> {
                 .is_some_and(|path| path.starts_with(folder)),
             None => false,
         }
+    }
+
+    /// Whether any loaded archive or loose asset in this manager is encrypted
+    /// (`content_crypt`). Checks mounted/nested archives and already-snapshotted
+    /// loose files in memory, plus unread loose files owned by the active mod.
+    pub fn has_encrypted_content(&self) -> bool {
+        if self
+            .archives
+            .iter()
+            .chain(&self.archive_catalog)
+            .any(|named| named.archive.is_decrypted())
+        {
+            return true;
+        }
+        let mod_root = self.mod_dir.as_deref();
+        self.loose_files.values().any(|asset| match asset.bytes.get() {
+            Some(Some(snapshot)) => snapshot.encrypted,
+            Some(None) => false,
+            None => {
+                mod_root.is_some_and(|root| asset.path.starts_with(root))
+                    && content_crypt::file_is_encrypted(&asset.path)
+            }
+        })
     }
 
     /// Whether `name` resolves to a file the game decrypted (an encrypted
@@ -2437,6 +2474,8 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             named.archive.entry_count()
         );
         self.archives.push(named);
+        #[cfg(target_os = "horizon")]
+        HORIZON_STARTUP_ARCHIVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[cfg(test)]
@@ -3223,6 +3262,20 @@ mod tests {
         let cached = manager.local_ref_bounded("child.ini", 8).unwrap().unwrap();
         assert_eq!(cached.bytes, b"archived");
         assert!(manager.from_encrypted_file("child.ini"));
+        assert!(manager.has_encrypted_content());
+    }
+
+    #[test]
+    fn has_encrypted_content_detects_unread_encrypted_loose_mod_files() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let dir = TestDirectory::new("encrypted-loose-mod");
+        std::fs::write(dir.path().join("custom.shp"), seal(b"shpdata", 16, 0x12)).unwrap();
+        let mut manager = AssetManager::from_loose_root_for_test(dir.path());
+        manager.mod_dir = Some(crate::util::mod_package::ModFolder::loose(
+            dir.path().to_path_buf(),
+        ));
+        assert!(manager.has_encrypted_content());
     }
 
     #[test]

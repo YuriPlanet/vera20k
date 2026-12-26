@@ -271,7 +271,7 @@ fn gate_cell(
     input: &SparkleInput<'_>,
     cells: &NativeCellQuery<'_>,
 ) -> Option<(u8, &'static SparkleParams)> {
-    let cell = input.resolved_terrain.cell(rx, ry)?;
+    let cell = input.resolved_terrain.draw_attributes(rx, ry)?;
     let has_ore = ore_value_nonzero(rx, ry, input);
     // L17: `CMP dword ptr [ESI + 0xEC], 0x2` @ 0x006D7A6C, the cell's
     // LandType against Water.
@@ -404,6 +404,7 @@ impl PixelFxCells {
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+    use crate::sim_runtime::vision_fixtures::FogStateFixtures;
 
     #[test]
     fn the_walk_reaches_every_cell_centred_in_a_view_away_from_the_map_corner() {

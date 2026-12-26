@@ -323,3 +323,120 @@ fn ra2_ammo_zero_hospital_accepts_wounded_infantry() {
         "YR Ammo=0 hospital refuses"
     );
 }
+
+#[test]
+fn yr_hospital_entry_cursor_enforces_damage_ctrl_and_deployer_rules() {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[InfantryTypes]\n0=E1\n[BuildingTypes]\n0=HOSP\n\
+         [E1]\nStrength=100\nDeployer=yes\n\
+         [HOSP]\nStrength=800\nHospital=yes\nAmmo=4\nPassengers=0\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 60);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let hospital = sim
+        .spawn_object("HOSP", "Americans", 20, 10, 0, &rules)
+        .unwrap();
+    let gi = sim
+        .spawn_object("E1", "Americans", 12, 10, 0, &rules)
+        .unwrap();
+
+    // Full-health infantry gets NoEnter on a YR Hospital=yes structure, even when deployed under Alt.
+    assert_eq!(
+        sim.entry_click_action_with(
+            &sim.control_projection(),
+            gi,
+            hospital,
+            crate::sim::world::EntryBaseAction::Select,
+            &rules
+        ),
+        Some(crate::sim::world::EntryClickAction::NoEnter),
+        "full-health infantry receives NoEnter over a YR Hospital=yes building"
+    );
+    sim.substrate
+        .entities
+        .get_mut(gi)
+        .unwrap()
+        .mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 28);
+    assert_eq!(
+        sim.entry_click_action_with_modifiers(
+            &sim.control_projection(),
+            gi,
+            hospital,
+            crate::sim::world::EntryBaseAction::Other,
+            false,
+            true,
+            &rules
+        ),
+        Some(crate::sim::world::EntryClickAction::NoEnter),
+        "deployed full-health infantry still receives NoEnter over Hospital under Alt"
+    );
+    sim.substrate
+        .entities
+        .get_mut(gi)
+        .unwrap()
+        .mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 0);
+
+    // Wounded infantry gets Enter under Select, but None when Ctrl force-fire is held.
+    sim.substrate
+        .entities
+        .health_mut_for_test(gi)
+        .unwrap()
+        .set_for_test(50);
+    assert_eq!(
+        sim.entry_click_action_with(
+            &sim.control_projection(),
+            gi,
+            hospital,
+            crate::sim::world::EntryBaseAction::Select,
+            &rules
+        ),
+        Some(crate::sim::world::EntryClickAction::Enter),
+        "wounded infantry enters a YR Hospital=yes building with remaining ammo"
+    );
+    assert_eq!(
+        sim.entry_click_action_with_modifiers(
+            &sim.control_projection(),
+            gi,
+            hospital,
+            crate::sim::world::EntryBaseAction::Select,
+            true,
+            false,
+            &rules
+        ),
+        None,
+        "holding Ctrl suppresses Hospital entry even for unarmed Select base action"
+    );
+    assert_eq!(
+        sim.entry_click_action_with(
+            &sim.control_projection(),
+            gi,
+            hospital,
+            crate::sim::world::EntryBaseAction::Attack,
+            &rules
+        ),
+        None,
+        "holding Ctrl suppresses Hospital entry so force-fire stands"
+    );
+
+    // Deployed Deployer infantry keeps base action while wounded (falling through to NoMove under Alt).
+    sim.substrate
+        .entities
+        .get_mut(gi)
+        .unwrap()
+        .mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 28);
+    assert_eq!(
+        sim.entry_click_action_with_modifiers(
+            &sim.control_projection(),
+            gi,
+            hospital,
+            crate::sim::world::EntryBaseAction::Other,
+            false,
+            true,
+            &rules
+        ),
+        None,
+        "deployed wounded Deployer infantry keeps base action over Hospital"
+    );
+}

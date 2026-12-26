@@ -241,6 +241,16 @@ pub struct MouseCursors {
     entries: Vec<CursorTypeEntry>,
 }
 
+fn hotspot(token: &str, near: &str, centre: &str, far: &str) -> Option<i32> {
+    [
+        (near, HOTSPOT_NEAR),
+        (centre, HOTSPOT_CENTRE),
+        (far, HOTSPOT_FAR),
+    ]
+    .into_iter()
+    .find_map(|(name, value)| token.trim().eq_ignore_ascii_case(name).then_some(value))
+}
+
 impl Default for MouseCursors {
     fn default() -> Self {
         let mut cursors = Self {
@@ -291,6 +301,9 @@ impl MouseCursors {
     }
 
     fn position(&self, name: &str) -> Option<usize> {
+        if name.is_empty() {
+            return None;
+        }
         self.entries
             .iter()
             .position(|entry| entry.name.eq_ignore_ascii_case(name))
@@ -336,6 +349,9 @@ impl MouseCursors {
             self.find_or_allocate(name);
         }
         for index in 0..self.entries.len() {
+            if self.entries[index].name.is_empty() {
+                continue;
+            }
             let Some(value) = section.read_name(&self.entries[index].name, 0x800) else {
                 continue;
             };
@@ -359,15 +375,6 @@ impl MouseCursors {
                     *field = value;
                 }
             }
-            let hotspot = |token: &str, near: &str, centre: &str, far: &str| {
-                [
-                    (near, HOTSPOT_NEAR),
-                    (centre, HOTSPOT_CENTRE),
-                    (far, HOTSPOT_FAR),
-                ]
-                .into_iter()
-                .find_map(|(name, value)| token.eq_ignore_ascii_case(name).then_some(value))
-            };
             if let Some(value) = tokens
                 .next()
                 .and_then(|token| hotspot(token, "left", "center", "right"))
@@ -521,13 +528,10 @@ impl SuperWeaponCursors {
             self.cursor = cursor;
         }
     }
-
-    pub fn read_pass(&mut self, section: &IniSection, cursors: &MouseCursors) {
-        let _ares = crate::rules::ares_switch::ares_reads();
-        self.cursor = cursors.read(section, "Cursor", self.cursor);
-        self.no_cursor = cursors.read(section, "NoCursor", self.no_cursor);
-    }
 }
+
+#[path = "ares_mouse_cursor_legacy.rs"]
+mod legacy;
 
 #[cfg(all(test, tests_rules_a_n))]
 mod tests {

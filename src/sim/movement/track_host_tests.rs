@@ -1,5 +1,6 @@
 use super::*;
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
+use crate::sim::occupancy::OccupancyGridFixtures;
 
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::rng_state;

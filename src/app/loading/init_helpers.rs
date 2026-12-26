@@ -336,12 +336,9 @@ pub(crate) fn load_rules_with_prefix_for_test(
 
 pub(crate) use crate::rules::asset_binding::{bind_rules_art_metadata, bind_rules_asset_closure};
 
-/// Palette variants reachable from scenario-start crate CellAnim before the
-/// post-map placer has constructed those AnimObjects. Initial atlases are built
-/// earlier in the loading funnel, so live-object discovery alone is too late.
-pub(crate) fn startup_crate_anim_remap_keys(
+fn startup_crate_ids(
     rules: &RuleSet,
-) -> HashSet<sprite_atlas::AnimRemapKey> {
+) -> impl Iterator<Item = crate::rules::overlay_types::OverlayId> + '_ {
     let overlay_registry = rules.overlay_registry();
     [
         rules.crate_rules.wood_crate_img.as_deref(),
@@ -350,29 +347,39 @@ pub(crate) fn startup_crate_anim_remap_keys(
     ]
     .into_iter()
     .flatten()
-    .filter_map(|name| overlay_registry.id_for_name(name))
-    .filter_map(|overlay_id| {
-        let flags = overlay_registry.flags(overlay_id)?;
-        let anim = flags.cell_anim.as_deref()?;
-        // This is speculative prefetch, not a reached Mark: an unused
-        // cold-null Image needs no palette. Actual CellAnim Mark is checked.
-        let Ok(Some(type_id)) =
-            overlay_registry.tiberium_type_for_overlay(&rules.tiberium_types, overlay_id)
-        else {
-            return None;
-        };
-        let tiberium = rules.tiberium_types.get(type_id)?;
-        let color = u8::try_from(tiberium.color_scheme() / 2)
-            .ok()
-            .map(crate::rules::house_colors::HouseColorIndex)?;
-        Some((
-            anim.trim().to_ascii_uppercase(),
-            sprite_atlas::ShpPaletteContext::SelectedScheme,
-            color,
-        ))
-    })
-    .filter(|(anim, _, _)| !anim.is_empty())
-    .collect()
+    .filter_map(move |name| overlay_registry.id_for_name(name))
+}
+
+/// Palette variants reachable from scenario-start crate CellAnim before the
+/// post-map placer has constructed those AnimObjects. Initial atlases are built
+/// earlier in the loading funnel, so live-object discovery alone is too late.
+pub(crate) fn startup_crate_anim_remap_keys(
+    rules: &RuleSet,
+) -> HashSet<sprite_atlas::AnimRemapKey> {
+    let overlay_registry = rules.overlay_registry();
+    startup_crate_ids(rules)
+        .filter_map(|overlay_id| {
+            let flags = overlay_registry.flags(overlay_id)?;
+            let anim = flags.cell_anim.as_deref()?;
+            // This is speculative prefetch, not a reached Mark: an unused
+            // cold-null Image needs no palette. Actual CellAnim Mark is checked.
+            let Ok(Some(type_id)) =
+                overlay_registry.tiberium_type_for_overlay(&rules.tiberium_types, overlay_id)
+            else {
+                return None;
+            };
+            let tiberium = rules.tiberium_types.get(type_id)?;
+            let color = u8::try_from(tiberium.color_scheme() / 2)
+                .ok()
+                .map(crate::rules::house_colors::HouseColorIndex)?;
+            Some((
+                anim.trim().to_ascii_uppercase(),
+                sprite_atlas::ShpPaletteContext::SelectedScheme,
+                color,
+            ))
+        })
+        .filter(|(anim, _, _)| !anim.is_empty())
+        .collect()
 }
 
 #[path = "presentation_jobs.rs"]
@@ -429,7 +436,7 @@ pub(crate) fn prepare_presentation_manifest(
     sim: &Simulation,
     asset_manager: &AssetManager,
     gpu: &GpuContext,
-    _batch: &BatchRenderer,
+    batch: &BatchRenderer,
     theater_ext: &str,
     theater_name: &str,
     rules: Option<&RuleSet>,
@@ -465,6 +472,9 @@ pub(crate) fn prepare_presentation_manifest(
             .extend(startup_crate_anim_remap_keys(rules));
     }
     let sprite_work = palette.map(|pal| {
+        let static_animations = batch
+            .static_preview_atlases()
+            .then(|| sprite_atlas::static_animation_types(sim));
         sprite_atlas::prepare_sprite_atlas(
             gpu.device().limits().max_texture_dimension_2d,
             sim.entities(),
@@ -483,6 +493,7 @@ pub(crate) fn prepare_presentation_manifest(
             theater_iso_palette,
             None, // initial build — no existing cache
             Some(sim.interner()),
+            static_animations.as_ref(),
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             &coverage.anim_demand,
         )
@@ -536,6 +547,7 @@ fn read_match_layouts(asset_manager: &AssetManager) -> Option<crate::rules::ini_
 /// Optional missing assets retain the ordinary fresh-load fallback policy;
 /// all returned resources belong to the incoming world, never the outgoing one.
 pub(crate) fn finish_presentation_assets(
+    world_only_preview: bool,
     gpu: &GpuContext,
     batch: &BatchRenderer,
     asset_manager: &mut AssetManager,
@@ -550,6 +562,50 @@ pub(crate) fn finish_presentation_assets(
     house_color_map: HouseColorMap,
     csf: Option<crate::assets::csf_file::CsfFile>,
 ) -> anyhow::Result<crate::app::loading::init::PresentationLoadAssets> {
+    let building_zshape =
+        crate::render::building_zshape::BuildingZShape::load(gpu, batch, asset_manager);
+    if building_zshape.is_none() {
+        log::warn!(
+            "{} not loaded: building bodies write flat depth",
+            crate::render::building_zshape::buildngz_file()
+        );
+    }
+    // The one-shot picture installs its light grid from ordered startup
+    // events. Do not build a second, immediately replaced grid here.
+    let lighting_grid = if resolved_terrain.is_picture() {
+        crate::map::lighting::CellLightGrid::new()
+    } else {
+        crate::app::presentation::lighting::rebuild_lighting_grid_from_sim(
+            resolved_terrain,
+            lighting_config,
+            Some(simulation),
+            detail_level,
+        )
+    };
+    // Keep the layout that determines the camera rectangle, along with
+    // every world atlas and lighting table. The hidden helper never
+    // displays a sidebar, cursor, end screen or command bar.
+    let world = crate::app::loading::init::PresentationLoadAssets {
+        tile_atlas,
+        building_zshape,
+        unit_atlas: manifest.unit_atlas,
+        palette_set: manifest.palette_set,
+        sprite_atlas: manifest.sprite_atlas,
+        overlay_atlas: overlays.overlay_atlas,
+        bridge_atlas: overlays.bridge_atlas,
+        overlay_names: overlays.overlay_names,
+        overlay_radar_colors: overlays.overlay_radar_colors,
+        house_color_map,
+        lighting_grid,
+        csf,
+        ..Default::default()
+    };
+    if world_only_preview {
+        return Ok(crate::app::loading::init::PresentationLoadAssets {
+            match_layout_ini: read_match_layouts(asset_manager),
+            ..world
+        });
+    }
     // These nested MIXes live inside local.mix/localmd.mix and are not
     // auto-extracted by the two-level archive discovery pass.
     for cameo_mix in ["cameomd.mix", "cameo.mix"] {
@@ -658,14 +714,6 @@ pub(crate) fn finish_presentation_assets(
         }
     };
     let fnt_file = crate::render::shell_ui_style_assets::load_game_font(asset_manager);
-    let building_zshape =
-        crate::render::building_zshape::BuildingZShape::load(gpu, batch, asset_manager);
-    if building_zshape.is_none() {
-        log::warn!(
-            "{} not loaded: building bodies write flat depth",
-            crate::render::building_zshape::buildngz_file()
-        );
-    }
     // Ares draws every cursor through the scenario's [MouseCursors] list
     // (`render::cursor_atlas`, hook 0x5BDC8C).
     let software_cursor = if crate::app::input::ares_cursor::draws_through_list(rules) {
@@ -689,20 +737,7 @@ pub(crate) fn finish_presentation_assets(
     } else {
         log::warn!("Software cursor NOT loaded (mouse.sha missing?) — using OS cursor");
     }
-    let lighting_grid = crate::app::presentation::lighting::rebuild_lighting_grid_from_sim(
-        resolved_terrain,
-        lighting_config,
-        Some(simulation),
-        detail_level,
-    );
     Ok(crate::app::loading::init::PresentationLoadAssets {
-        tile_atlas,
-        building_zshape,
-        unit_atlas: manifest.unit_atlas,
-        palette_set: manifest.palette_set,
-        sprite_atlas: manifest.sprite_atlas,
-        overlay_atlas: overlays.overlay_atlas,
-        bridge_atlas: overlays.bridge_atlas,
         sidebar_cameo_atlas,
         sidebar_chrome,
         match_layout_ini,
@@ -713,12 +748,8 @@ pub(crate) fn finish_presentation_assets(
         outcome_banner_side_art,
         end_game_banner,
         software_cursor,
-        overlay_names: overlays.overlay_names,
-        overlay_radar_colors: overlays.overlay_radar_colors,
-        house_color_map,
-        lighting_grid,
-        csf,
         fnt_file,
+        ..world
     })
 }
 

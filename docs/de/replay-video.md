@@ -18,7 +18,7 @@ Auslieferungsbinaries nichts davon:
 ```sh
 cargo build --features video --bin vera20k
 vera20k --replay-video \
-  --replay replays/replay_tick20000_1795269539.json \
+  --replay replays/replay_tick20000_1795269539.vrep \
   --ra2-dir /path/to/ra2 \
   --out /path/to/match.mp4
 ```
@@ -35,7 +35,7 @@ Retail-Installation verwendet.
 
 | Option | Standard | Bedeutung |
 |---|---|---|
-| `--replay <file.json>` | erforderlich | Das zu rendernde Replay. |
+| `--replay <file>` | erforderlich | Das zu rendernde Replay, `.json` oder `.vrep`. |
 | `--ra2-dir <dir>` | erforderlich | Retail-Installation mit den Regeln und Grafiken, gegen die das Replay aufgezeichnet wurde. `RA2_DIR` wird in diesem Modus nicht gelesen. |
 | `--out <new.mp4>` | erforderlich | Absoluter Pfad zu einer neuen MP4. Eine vorhandene Datei wird nie überschrieben. Muss außerhalb eines Quellcode-Checkouts liegen. |
 | `--width <px> --height <px>` | `1920 x 1080` | Größe des verborgenen Fensters und des Videos. Beide müssen gerade und höchstens 8192 sein. |

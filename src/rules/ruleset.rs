@@ -54,13 +54,13 @@ pub mod sections;
 pub mod sound_names;
 
 pub use general::DEFAULT_MISSING_CAMEO;
-pub use general::GeneralRules;
 pub(crate) use general::default_missing_cameo;
 pub use general::{
     DEFAULT_AMBIENT_CHANGE_RATE, DEFAULT_AMBIENT_CHANGE_STEP, DEFAULT_MAXIMUM_CHEER_RATE,
     DEFAULT_SURVIVOR_DIVISORS, ambient_change_terms, default_fog_rate, default_shroud_rate,
     read_cliff_back_impassability,
 };
+pub use general::{DropshipRemasteredTheme, GeneralRules};
 pub use sections::{
     BridgeRules, DetailRules, DifficultyRules, ElevationModel, GarrisonRules, GeneralBuildingTypes,
     ParadropList, PrismSupportRules, ProductionRules, RadiationRules,
@@ -657,7 +657,9 @@ fn next_rule_set_serial() -> u64 {
 /// O(1) index into `RuleSet::object_list`. Resolved once from a name (or from an
 /// interned id via the sim `TypeHandleTable`), then dereferenced directly —
 /// avoiding the per-call string round-trip + hash lookup of name resolution.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize,
+)]
 pub struct TypeHandle(pub u32);
 
 /// O(1) index into a `RuleSet`'s weapons, which [`RuleSet::weapon_handle`]
@@ -1127,6 +1129,8 @@ pub struct RuleSet {
     /// Phobos `[GlobalControls] AllowParallelAIQueues=` and the
     /// `ForbidParallelAIQueues.*` category switches.
     parallel_ai_queues: crate::rules::phobos_parallel_ai_queues::ParallelAiQueueRules,
+    /// Phobos PR 2270 `[Basic] DropshipLoadout.*` scenario keys.
+    dropship_loadout: crate::rules::phobos_dropship_loadout::DropshipLoadoutRules,
     /// Rules-driven terrain land-type semantics keyed by TMP land byte.
     pub terrain_rules: TerrainRules,
     /// Native `[Tiberiums]` definitions in GameMD type order.

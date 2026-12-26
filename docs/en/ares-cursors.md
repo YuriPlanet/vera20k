@@ -30,6 +30,31 @@ Cursor=SpyPlane                         ; handler default; constructor Attack
 NoCursor=Disallowed                     ; over a cell it may not fire at
 ```
 
+## Legacy superweapon cursors
+
+Older Ares mods can supply the frames on the superweapon itself. These
+two examples choose the same animated cursor.
+
+```ini
+[BeaconSpecial]
+Cursor.Frame=77
+Cursor.Count=6
+Cursor.Interval=3
+Cursor.MiniFrame=171
+Cursor.MiniCount=4
+Cursor.HotSpot=Right,Top
+
+[ScanSpecial]
+Cursor=77,6,3,171,4,Right,Top
+```
+
+Use the same fields with `NoCursor` for blocked targets. When omitted,
+the blocked cursor follows the inline cursor. `Cursor.MiniFrame=-1`
+disables minimap targeting. A valid named cursor or explicit `none`
+takes precedence over inline fields for that key in the same rules layer.
+Later layers can adjust an inline cursor without changing other powers
+that use the same frames.
+
 ## Where VERA20K owns it
 
 - `rules/ares_mouse_cursor.rs`: the list (`MouseCursorTypes`). The defaults

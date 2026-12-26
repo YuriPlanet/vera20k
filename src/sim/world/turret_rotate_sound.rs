@@ -77,8 +77,6 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::client_world;
 
-pub(crate) use vera20k_sim_world::sim::world::turret_rotate_state::TurretRotateLatch;
-
 /// The loop-handle owner of a techno's turret rotation sound
 /// (`TechnoClass+0x488`). A tag bit keeps it apart from the object's own sound
 /// handle (`FootClass+0x544`, keyed by the bare object id), from

@@ -23,6 +23,12 @@ mod vera_ai_tests;
 
 use std::path::Path;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ai_batch;
+
+/// Headless AI match records, reason-code events and model-readable digests.
+pub mod ai_report;
+
 use crate::assets::asset_manager::AssetManager;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::drivers::SimDrivers;
@@ -32,6 +38,7 @@ use crate::skirmish_launch::SkirmishLaunchSession;
 
 pub use crate::sim::headless_scenario::{
     CampaignStageCheck, HeadlessScenario, SIM_TICK_MS, battle_session, record_authored_match,
+    record_checkpoint, record_frames, record_match,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::sim::headless_scenario::{RetailHarrierDockScene, bridge_test_evidence};
@@ -95,6 +102,21 @@ pub fn attach_sim_drivers(sim: &mut Simulation) {
 /// re-creates its modules, and the restored world keeps the drivers.
 pub fn attach_snapshot_drivers(snapshot: &mut crate::sim::snapshot::GameSnapshot) {
     snapshot.attach_drivers(sim_drivers());
+}
+
+mod scenario_check;
+pub use loader::SelectedScenario;
+pub use scenario_check::{ScenarioCheck, check_selected};
+
+/// Load a map from a selected mod with the same drivers as a retail game.
+pub fn load_selected(
+    retail_dir: &Path,
+    map: &str,
+    seed: u32,
+    assets: &mut AssetManager,
+    scenario: SelectedScenario<'_>,
+) -> Result<HeadlessScenario, String> {
+    loader::load_selected(&HeadlessPlugins, retail_dir, map, seed, assets, scenario)
 }
 
 /// Load `map_file_name` from the retail install at `retail_dir` with a pinned seed.
@@ -208,6 +230,17 @@ pub fn verify_replay(
     map_beside: Option<&str>,
 ) -> anyhow::Result<crate::sim::replay::ReplayVerification> {
     loader::verify_replay(&HeadlessPlugins, retail_dir, replay, map_beside)
+}
+
+/// [`loader::pack_replay`]: check a recording and write it as one file.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn pack_replay(
+    retail_dir: &Path,
+    replay: crate::sim::replay::ReplayLog,
+    map_beside: Option<&str>,
+    output: &Path,
+) -> anyhow::Result<crate::sim::replay::ReplayVerification> {
+    loader::pack_replay(&HeadlessPlugins, retail_dir, replay, map_beside, output)
 }
 
 /// [`loader::retail_harrier_dock_scene`] on `Death.mmx`.

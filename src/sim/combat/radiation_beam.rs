@@ -14,35 +14,9 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameChannel;
 use crate::util::native_x87::{MaskedX87Chop53 as M, NativeF64Bits};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RadiationBeamBirth {
-    pub frame: i32,
-    pub from: ProjectileCoord,
-    pub to: ProjectileCoord,
-    pub z_adjust: i32,
-    pub color: [u8; 3],
-    /// The House whose colour presentation substitutes for `color`, and
-    /// which of its colours, before the beam is stored.
-    pub house: Option<crate::sim::intern::InternedId>,
-    pub house_color: BeamHouseColor,
-    pub duration: i32,
-    pub amplitude: NativeF64Bits,
-    /// Registry kind2 (SpawnRadEruption), drawn by RadBeam659CA0; otherwise
-    /// the straight kind1 copied modes.
-    pub eruption: bool,
-}
-
-/// Which colour of [`RadiationBeamBirth::house`] replaces the copied one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BeamHouseColor {
-    /// The copied colour stands.
-    None,
-    /// Phobos `Beam.IsHouseColor`: the House's laser colour (+0x56FC).
-    Laser,
-    /// Ares `Beam.IsHouseColor`: the House colour (+0x56F9) that
-    /// TechnoClass_FireRadBeam1 (Ares.dll 10056010, hook 0x6FD64A) stores.
-    House,
-}
+pub use vera20k_sim_world::sim::combat::radiation_beam_state::{
+    BeamHouseColor, RadiationBeamBirth,
+};
 
 /// SpawnRadBeam's copied-endpoint modes0/1. Attached Magna mode2 has a
 /// different lifecycle and does not belong to this birth transport.

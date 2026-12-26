@@ -80,9 +80,8 @@ pub(crate) const REORDER_FRAMES: u32 = 450;
 /// Ore within a known enemy defense's ground reach and this many cells more
 /// is not safe.
 pub(crate) const DEFENSE_MARGIN: i32 = 3;
-/// Ore within this many cells of an enemy building it knows, or of a start
-/// place it has not seen while some enemy has no building it knows, is the
-/// enemy's doorstep.
+/// Ore within this many cells of an enemy building it knows is the enemy's
+/// doorstep.
 pub(crate) const DOORSTEP_CELLS: i32 = 16;
 /// Ore within this many cells of one of its buildings is its base's: enemy
 /// fighters there do not keep its harvesters off.
@@ -227,17 +226,23 @@ pub(crate) struct Routes {
     losses: Vec<((u16, u16), u32)>,
 }
 
-/// One of its harvesters as it last saw it.
-#[derive(Clone, Copy, Debug)]
-struct Tracked {
-    cell: (u16, u16),
-    /// Since when it has stood idle on `cell`.
-    idle_since: Option<u32>,
-    /// When it was last sent off idle or from a spent field.
-    sent: Option<u32>,
-}
+use crate::sim::commander_bridge::{MinerTrips, TrackedMiner as Tracked};
 
 impl Routes {
+    pub(super) fn replay_trips(&self) -> MinerTrips {
+        MinerTrips {
+            trips: self.trips.clone(),
+            harvesters: self.harvesters.clone(),
+            losses: self.losses.clone(),
+        }
+    }
+
+    pub(super) fn resume(&mut self, record: MinerTrips) {
+        self.trips = record.trips;
+        self.harvesters = record.harvesters;
+        self.losses = record.losses;
+    }
+
     /// The harvesters it has weighed a trip for.
     #[cfg(test)]
     pub(crate) fn trips_for_test(&self) -> &BTreeMap<u64, (u16, u16)> {

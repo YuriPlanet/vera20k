@@ -104,6 +104,7 @@ fn recentered_art_extent(registry: &SmudgeTypeRegistry, art: ArtExtent) -> ArtEx
 /// out in the tile walk's order (no Z orders smudges), each to be drawn after
 /// the tiles [`VisibleSmudges::cuts`] counts. The SHP frame is always zero;
 /// the stored cell-data byte controls only position.
+#[allow(clippy::too_many_arguments)]
 pub fn build_visible_instances(
     grid: &SmudgeGrid,
     registry: &SmudgeTypeRegistry,
@@ -116,6 +117,37 @@ pub fn build_visible_instances(
     screen_w: f32,
     screen_h: f32,
 ) -> VisibleSmudges {
+    build_visible_instances_with_smooth(
+        grid,
+        registry,
+        resolved_terrain,
+        cell_lights,
+        atlas_lookup,
+        art,
+        camera_x,
+        camera_y,
+        screen_w,
+        screen_h,
+        false,
+    )
+}
+
+/// [`build_visible_instances`] with optional smooth sub-cell lepton lightmap
+/// tagging.
+#[allow(clippy::too_many_arguments)]
+pub fn build_visible_instances_with_smooth(
+    grid: &SmudgeGrid,
+    registry: &SmudgeTypeRegistry,
+    resolved_terrain: &ResolvedTerrainGrid,
+    cell_lights: &CellLightGrid,
+    atlas_lookup: &dyn Fn(u16, u8) -> Option<TilePlacement>,
+    art: ArtExtent,
+    camera_x: f32,
+    camera_y: f32,
+    screen_w: f32,
+    screen_h: f32,
+    smooth_lighting: bool,
+) -> VisibleSmudges {
     let build = |window: CellWindow| {
         visible_instances_in(
             window,
@@ -125,6 +157,7 @@ pub fn build_visible_instances(
             cell_lights,
             atlas_lookup,
             [camera_x, camera_y, screen_w, screen_h],
+            smooth_lighting,
         )
     };
     // The cull below admits art drawn half a tile right of the source anchor,
@@ -212,6 +245,24 @@ fn last_redraw_key(
 /// its NW origin cell occupied and every surviving footprint cell shares the
 /// exact same ground elevation and cell lighting, making a single collapsed
 /// redraw after the walk-last cell pixel-identical to per-cell draws.
+fn smudge_palette_light(
+    cell_lights: &CellLightGrid,
+    cell: (u16, u16),
+    level: u8,
+    smooth_lighting: bool,
+) -> PaletteLight {
+    if smooth_lighting {
+        PaletteLight::cell_smooth(
+            cell_lights,
+            cell,
+            i32::from(level as i8) * 15,
+            crate::render::palette_light::SMOOTH_MODE_LIFT,
+        )
+    } else {
+        PaletteLight::cell(cell_lights, cell, false)
+    }
+}
+
 fn footprint_collapses_uniformly(
     grid: &SmudgeGrid,
     definition: &SmudgeTypeDef,
@@ -219,6 +270,7 @@ fn footprint_collapses_uniformly(
     (origin_x, origin_y): (u16, u16),
     resolved_terrain: &ResolvedTerrainGrid,
     cell_lights: &CellLightGrid,
+    smooth_lighting: bool,
 ) -> bool {
     if !can_collapse_footprint(definition) {
         return false;
@@ -233,7 +285,12 @@ fn footprint_collapses_uniformly(
     let Some(origin_terrain) = resolved_terrain.cell(origin_x, origin_y) else {
         return false;
     };
-    let origin_light = PaletteLight::cell(cell_lights, (origin_x, origin_y), false);
+    let origin_light = smudge_palette_light(
+        cell_lights,
+        (origin_x, origin_y),
+        origin_terrain.level,
+        smooth_lighting,
+    );
     for y in 0..definition.height {
         for x in 0..definition.width {
             let (Ok(dx), Ok(dy), Ok(data)) = (
@@ -254,7 +311,8 @@ fn footprint_collapses_uniformly(
                 return false;
             };
             if terrain_cell.level != origin_terrain.level
-                || PaletteLight::cell(cell_lights, (cx, cy), false) != origin_light
+                || smudge_palette_light(cell_lights, (cx, cy), terrain_cell.level, smooth_lighting)
+                    != origin_light
             {
                 return false;
             }
@@ -263,6 +321,7 @@ fn footprint_collapses_uniformly(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 fn visible_instances_in(
     window: CellWindow,
     grid: &SmudgeGrid,
@@ -271,6 +330,7 @@ fn visible_instances_in(
     cell_lights: &CellLightGrid,
     atlas_lookup: &dyn Fn(u16, u8) -> Option<TilePlacement>,
     [camera_x, camera_y, screen_w, screen_h]: [f32; 4],
+    smooth_lighting: bool,
 ) -> VisibleSmudges {
     let mut instances: Vec<(u32, SmudgeInstance)> = Vec::with_capacity(64);
     let view_right: f32 = camera_x + screen_w;
@@ -312,6 +372,7 @@ fn visible_instances_in(
                 (rx, ry),
                 resolved_terrain,
                 cell_lights,
+                smooth_lighting,
             )
         } else if i32::from(cell.frame_offset) < definition.width * definition.height {
             let origin = definition
@@ -330,6 +391,7 @@ fn visible_instances_in(
                     origin,
                     resolved_terrain,
                     cell_lights,
+                    smooth_lighting,
                 )
             }) {
                 continue;
@@ -377,7 +439,12 @@ fn visible_instances_in(
                 depth: SMUDGE_DEPTH,
                 tint: [1.0, 1.0, 1.0],
                 alpha: 1.0,
-                palette_light: PaletteLight::cell(cell_lights, (rx, ry), false),
+                palette_light: smudge_palette_light(
+                    cell_lights,
+                    (rx, ry),
+                    terrain_cell.level,
+                    smooth_lighting,
+                ),
                 ..Default::default()
             },
         ));
@@ -644,6 +711,7 @@ mod tests {
             &CellLightGrid::new(),
             &|_, _| Some(placement),
             [-400.0, 0.0, 800.0, 600.0],
+            false,
         );
         assert_eq!(with_extra.instances.len(), 2);
         assert_eq!(with_extra.walk, [walk_key(10, 12), walk_key(11, 11)]);

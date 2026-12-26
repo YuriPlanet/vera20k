@@ -46,7 +46,7 @@ fn house_count(houses: &Houses, owner: InternedId, type_id: InternedId) -> i32 {
 }
 
 fn house_label(interner: &StringInterner, houses: &Houses, house: InternedId) -> String {
-    let name = interner.resolve(house);
+    let name = houses.display_name(house, interner);
     let index = houses
         .index_of(house)
         .map_or_else(|| "?".to_string(), |index| index.to_string());

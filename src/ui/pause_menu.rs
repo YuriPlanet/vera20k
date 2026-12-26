@@ -79,6 +79,8 @@ pub enum InGameMenuState {
     Diplomacy,
     /// The mission restate briefing, dialog 0x10C. (gamemd: 9)
     MissionBriefing,
+    /// TS `Dropship_Screen` 0x004B6C30, opened by Start_Scenario before the first frame.
+    DropshipLoadout,
     /// Native558DD0 browser nested beneath B5. Its mode has no independent
     /// scenario-state number: native keeps the parent hidden during this call.
     SavedGame(crate::ui::skirmish_shell::SavedSeedMode),
@@ -89,6 +91,17 @@ impl InGameMenuState {
     /// the simulation for exactly this condition.
     pub fn is_open(self) -> bool {
         !matches!(self, Self::Closed)
+    }
+
+    /// Where a move from this state to `next` ends. The dropship loadout
+    /// screen stays open under the in-game menu (Esc), so closing the menu's
+    /// pages returns to it while `loadout_open`.
+    pub fn move_to(self, next: Self, loadout_open: bool) -> Self {
+        if next == Self::Closed && self != Self::DropshipLoadout && loadout_open {
+            Self::DropshipLoadout
+        } else {
+            next
+        }
     }
 
     /// The battlefield keeps drawing under this modal: the modal pump's
@@ -120,6 +133,7 @@ impl InGameMenuState {
             // neither Return 0x423 nor in its box tables. Escape is ignored.
             // The 0x10C proc keys Return the same way (0x0065F710).
             Self::SavedGame(_) | Self::Sound | Self::Diplomacy | Self::MissionBriefing => self,
+            Self::DropshipLoadout => self,
             Self::Keyboard => Self::GameControls,
             Self::GameControls => Self::Menu,
             // ShellMessageBox's callback 0x005D36A0 answers IDCANCEL with
@@ -205,6 +219,20 @@ mod tests {
         assert!(InGameMenuState::Keyboard.is_open());
         assert!(InGameMenuState::Diplomacy.is_open());
         assert!(InGameMenuState::MissionBriefing.is_open());
+    }
+
+    /// The menu over the loadout screen closes back to it; the loadout's own
+    /// end, and a menu that outlives it, close to the battle.
+    #[test]
+    fn closing_the_menu_over_the_loadout_screen_returns_to_it() {
+        use InGameMenuState::*;
+        assert_eq!(DropshipLoadout.move_to(Menu, true), Menu);
+        assert_eq!(Menu.move_to(AbortConfirm, true), AbortConfirm);
+        for page in [Menu, AbortConfirm, Surrender] {
+            assert_eq!(page.move_to(Closed, true), DropshipLoadout);
+            assert_eq!(page.move_to(Closed, false), Closed);
+        }
+        assert_eq!(DropshipLoadout.move_to(Closed, true), Closed);
     }
 
     /// Dialogs 0x73 and 0x10C have no cancel path: only Return closes them.

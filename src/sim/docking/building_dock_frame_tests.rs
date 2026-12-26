@@ -146,6 +146,50 @@ fn retail_shipyard_repairs_and_releases_a_damaged_destroyer() {
     );
 }
 
+fn damaged_tanks_at_depot<const N: usize>(
+    rules: &RuleSet,
+    xs: [u16; N],
+) -> (Simulation, u64, [u64; N]) {
+    let mut sim = Simulation::with_seed(31);
+    crate::sim::arena_fixture::flat_arena(&mut sim, rules);
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(owner, 0, Some(owner), true, 20_000, 10));
+    let tanks = xs.map(|x| {
+        sim.spawn_object("MTNK", "Americans", x, 11, 0, rules)
+            .expect("constructed tank Reveal")
+    });
+    let ap = sim.interner.intern("AP");
+    for tank in tanks {
+        // A prepared nonfatal direct ReceiveDamage input. Do not write
+        // health/estimated-health or bypass their shared receiver owner.
+        sim.commit_direct_damage_receiver(
+            rules,
+            None,
+            EntityDamageEvent::direct_receiver(
+                tank,
+                200,
+                0,
+                0,
+                None,
+                ap,
+                ReceiverCallFlags {
+                    ignore_defenses: true,
+                    arg6: false,
+                },
+            ),
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(sim.substrate.entities.health(tank).unwrap().current(), 100);
+    }
+    sim.spawn_object("GAPOWR", "Americans", 20, 20, 0, rules)
+        .expect("constructed power plant Reveal");
+    let depot = sim
+        .spawn_object("GADEPT", "Americans", 10, 10, 0, rules)
+        .expect("constructed depot Reveal");
+    (sim, depot, tanks)
+}
+
 #[test]
 #[ignore = "slow; run when changing what it covers"]
 fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
@@ -155,46 +199,7 @@ fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
     };
     let rules = &retail.rules;
     for reverse_waiter_visits in [false, true] {
-        let mut sim = Simulation::with_seed(31);
-        crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-        let owner = sim.interner.intern("Americans");
-        sim.houses
-            .register(HouseState::new(owner, 0, Some(owner), true, 20_000, 10));
-        let tanks = std::array::from_fn::<_, 3, _>(|i| {
-            sim.spawn_object("MTNK", "Americans", 14 + i as u16, 11, 0, rules)
-                .expect("constructed tank Reveal")
-        });
-        let ap = sim.interner.intern("AP");
-        for tank in tanks {
-            // A prepared nonfatal direct ReceiveDamage input. Do not write
-            // health/estimated-health or bypass their shared receiver owner.
-            sim.commit_direct_damage_receiver(
-                rules,
-                None,
-                EntityDamageEvent::direct_receiver(
-                    tank,
-                    200,
-                    0,
-                    0,
-                    None,
-                    ap,
-                    ReceiverCallFlags {
-                        ignore_defenses: true,
-                        arg6: false,
-                    },
-                ),
-                &mut crate::sim::world::FrameEffects::default(),
-            );
-            assert_eq!(
-                sim.substrate.entities.health(tank).unwrap().current(),
-                100
-            );
-        }
-        sim.spawn_object("GAPOWR", "Americans", 20, 20, 0, rules)
-            .expect("constructed power plant Reveal");
-        let depot = sim
-            .spawn_object("GADEPT", "Americans", 10, 10, 0, rules)
-            .expect("constructed depot Reveal");
+        let (mut sim, depot, tanks) = damaged_tanks_at_depot(rules, [14, 15, 16]);
         for y in 10..13 {
             for x in 10..13 {
                 assert_ne!(
@@ -315,5 +320,68 @@ fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
             complete,
             "all three tanks repair, detach and drive off the marked foundation"
         );
+    }
+}
+
+#[test]
+fn p29_only_repairs_a_trapped_waiter_under_retail_rules() {
+    let Some(mut retail) =
+        crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    for fix in [false, true] {
+        retail.rules.general.fix_original_bugs = fix;
+        let rules = &retail.rules;
+        let (mut sim, depot, [helper, trapped]) = damaged_tanks_at_depot(rules, [14, 24]);
+        let owner = sim.interner.intern("Americans");
+        for x in 23..=25 {
+            for y in 10..=12 {
+                if (x, y) != (24, 11) {
+                    sim.spawn_object("GAPILL", "Americans", x, y, 0, rules)
+                        .unwrap();
+                }
+            }
+        }
+        let enter = |tank| {
+            Command::clicked_mission(
+                tank,
+                MissionType::Enter,
+                crate::sim::combat::TargetKind::Entity(depot),
+            )
+        };
+        for _ in 0..30 {
+            advance(&mut sim, rules);
+        }
+        assert!(sim.apply_command("Americans", &enter(helper), Some(rules)));
+        let hp = |sim: &Simulation, id| sim.substrate.entities.health(id).unwrap().current();
+        for _ in 0..500 {
+            advance(&mut sim, rules);
+            if hp(&sim, helper) > 100 {
+                break;
+            }
+        }
+        assert!(hp(&sim, helper) > 100 && linked(&sim, depot, helper));
+        let credits = sim.houses[&owner].economy().credits();
+        assert!(sim.apply_command("Americans", &enter(trapped), Some(rules)));
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::Move {
+                entity_id: helper,
+                target_rx: 5,
+                target_ry: 15
+            },
+            Some(rules)
+        ));
+        let mut admitted = false;
+        for _ in 0..500 {
+            advance(&mut sim, rules);
+            admitted |= linked(&sim, depot, trapped);
+            let pos = &sim.substrate.entities.get(trapped).unwrap().position;
+            assert_eq!((pos.rx(), pos.ry()), (24, 11));
+        }
+        assert!(admitted);
+        assert_eq!(hp(&sim, trapped), if fix { 100 } else { 300 });
+        assert_eq!(sim.houses[&owner].economy().credits() == credits, fix);
     }
 }

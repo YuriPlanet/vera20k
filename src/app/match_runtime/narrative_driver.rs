@@ -92,7 +92,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
         }
         state.match_state.scenario_elapsed_clock.pause(wall_ms);
         super::sim_tick::prepare_replay_recording(
-            &state.match_state.sim_runtime,
+            &mut state.match_state.sim_runtime,
             &state.match_state.session,
             &state.match_state.startup,
             &mut state.match_state.match_diagnostics,
@@ -192,7 +192,10 @@ fn play_next_clip(state: &mut AppState) {
                 .and_then(|rules| rules.movies().name(index))
                 .map(str::to_owned);
             if let Some(name) = name {
-                App::start_fullscreen_movie(state, &name, MovieReturn::RunningScenario);
+                App::fullscreen_movie(
+                    state,
+                    crate::app::shell_driver::MovieStep::Start(&name, MovieReturn::RunningScenario),
+                );
             }
         }
         Some(Clip::Radar(index)) => {
@@ -257,7 +260,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                 },
             );
         }
-        App::finish_fullscreen_movie(state);
+        App::fullscreen_movie(state, crate::app::shell_driver::MovieStep::Finish);
         App::return_disconnected_to_main_menu(state);
         crate::app::shell_main_menu::open_shell_notice(
             &state.platform.window,

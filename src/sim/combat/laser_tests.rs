@@ -23,6 +23,25 @@ fn native() -> &'static Value {
     crate::test_fixture::json("tools/spatial_oracle/building_prism.json")
 }
 
+/// [`laser::laser_tracking_update`] over `sim`'s owners, as the client hands
+/// them over.
+fn tracking_update(
+    sim: &Simulation,
+    rules: &RuleSet,
+    follow: &laser::LaserFollow,
+) -> laser::LaserTrackingUpdate {
+    laser::laser_tracking_update(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.effective_shared_cell_dummy(),
+        sim.session.binary_frame(),
+        rules,
+        follow,
+    )
+}
+
 fn xyz(value: &Value) -> [i32; 3] {
     std::array::from_fn(|axis| value[axis].as_i64().unwrap() as i32)
 }
@@ -559,7 +578,7 @@ fn phobos_laser_position_update_tracks_firer_and_target() {
     );
     assert_eq!(follow.original_type, Some(sim.interner.intern("UNIT")));
 
-    let update = sim.laser_tracking_update(&rules, &follow);
+    let update = tracking_update(&sim, &rules, &follow);
     assert_eq!(update.from, Some(birth.from));
     assert_eq!(update.to, Some(birth.to));
 
@@ -571,7 +590,7 @@ fn phobos_laser_position_update_tracks_firer_and_target() {
         .unwrap()
         .position
         .set_rx_for_test(13);
-    let update = sim.laser_tracking_update(&rules, &follow);
+    let update = tracking_update(&sim, &rules, &follow);
     assert_eq!(
         update.from,
         Some(ProjectileCoord::new(
@@ -583,7 +602,7 @@ fn phobos_laser_position_update_tracks_firer_and_target() {
     assert_eq!(update.to, Some(birth.to));
 
     sim.substrate.entities.remove(2);
-    let update = sim.laser_tracking_update(&rules, &follow);
+    let update = tracking_update(&sim, &rules, &follow);
     assert_eq!(
         update.from,
         Some(ProjectileCoord::new(
@@ -604,7 +623,7 @@ fn phobos_laser_position_update_tracks_firer_and_target() {
         .get_mut(1)
         .unwrap()
         .set_type_ref_for_test(converted);
-    let update = sim.laser_tracking_update(&rules, &follow);
+    let update = tracking_update(&sim, &rules, &follow);
     assert_eq!(update.from, None);
     assert!(
         update.clear_shooter,
@@ -615,7 +634,7 @@ fn phobos_laser_position_update_tracks_firer_and_target() {
     // empty original type must leave the firer tracked.
     let mut without_original = follow;
     without_original.original_type = None;
-    let update = sim.laser_tracking_update(&rules, &without_original);
+    let update = tracking_update(&sim, &rules, &without_original);
     assert!(
         update.from.is_some(),
         "an absent OriginalType does not latch a conversion"
@@ -660,7 +679,7 @@ fn phobos_tracking_preserves_the_birth_point_when_the_local_sum_wraps() {
     assert_eq!(follow.local_flh.height, height);
     assert_eq!(birth.from.z, height + 256);
     assert_eq!(
-        sim.laser_tracking_update(&rules, &follow).from,
+        tracking_update(&sim, &rules, &follow).from,
         Some(birth.from)
     );
 }
@@ -693,7 +712,7 @@ fn phobos_tracking_rotates_the_frozen_local_offset_after_a_shot() {
         assert_eq!(follow.local_flh, Flh::from([0, 32, 0]));
         assert_eq!(follow.frozen_burst_index, burst);
         assert_eq!(
-            sim.laser_tracking_update(&rules, &follow).from,
+            tracking_update(&sim, &rules, &follow).from,
             Some(birth.from)
         );
 
@@ -706,7 +725,7 @@ fn phobos_tracking_rotates_the_frozen_local_offset_after_a_shot() {
             .weapon_burst
             .complete_shot(2);
         *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(0x4000, 5);
-        let after = sim.laser_tracking_update(&rules, &follow).from.unwrap();
+        let after = tracking_update(&sim, &rules, &follow).from.unwrap();
         if burst == 1 {
             // The mirrored weapon and the unmirrored base cancel.
             assert_eq!(after, birth.from);

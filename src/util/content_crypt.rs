@@ -5,9 +5,10 @@
 //! the decoder's own header come first, then the blocks: `block_size` bytes of plaintext each
 //! (the last one shorter), each sealed and followed by a `tag_len`-byte tag. The game knows no
 //! algorithm: it hands the whole header and one sealed block at a time to the [`Decoder`]
-//! [`install`]ed at start-up (a Wasm module, `vera:decoder@1.0`, see `vera20k_wasm_ext`) and
+//! installed at start-up ([`install_once`], or [`install_replacing`] at idle host boundaries; a
+//! Wasm module, `vera:decoder@1.0`, see `vera20k_wasm_ext`) and
 //! keeps the plaintext only in memory. Blocks are read as a reader asks for them, so an archive
-//! is never decrypted whole; a few recent blocks are kept ([`CACHE_BLOCKS`]). Without a decoder
+//! is never decrypted whole; a few recent blocks are kept ([`CACHE_BLOCKS`], [`CACHE_MAX_BYTES`]). Without a decoder
 //! such a file does not open ([`is_missing_decoder`]).
 //!
 //! Every player of a match holds the same encrypted bytes, so whatever identifies a file by its
@@ -41,12 +42,18 @@ pub const FIXED_LEN: usize = 32;
 const MAX_HEADER: u64 = 64 << 10;
 const MAX_BLOCK: u32 = 16 << 20;
 const MAX_TAG: u16 = 64;
-/// Decrypted blocks kept across files, the most recently used ones (at most a few MiB): an
+/// Decrypted blocks kept across files, the most recently used ones: an
 /// archive's neighbouring entries, read one after another while a match loads, share a block.
 pub const CACHE_BLOCKS: usize = 8;
+/// Total decrypted plaintext bytes kept in the block cache across all open files
+/// (enough for two maximum-sized blocks without thrashing on alternating reads).
+pub const CACHE_MAX_BYTES: usize = 32 << 20;
 
 /// The command-line switch that hands the decoder over on standard input.
 pub const STDIN_FLAG: &str = "--content-decoder-stdin";
+/// Maximum time to wait for a piped content decoder handoff on standard input.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub const STDIN_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const HANDOFF_MAGIC: [u8; 4] = *b"VDEC";
 const MAX_HANDOFF_PART: usize = 16 << 20;
 
@@ -66,23 +73,106 @@ pub trait Decoder: Send + Sync {
     fn close(&self, file: u32);
 }
 
-static DECODER: RwLock<Option<Arc<dyn Decoder>>> = RwLock::new(None);
-static HANDOFF: Mutex<Option<Arc<Handoff>>> = Mutex::new(None);
+#[derive(Clone)]
+struct InstalledDecoder {
+    decoder: Arc<dyn Decoder>,
+    handoff: Arc<Handoff>,
+}
 
-/// Makes `decoder` the one every encrypted file opens with from now on, and keeps the handoff
-/// it came in to pass to child processes.
-pub fn install(decoder: Arc<dyn Decoder>, handoff: Handoff) {
-    if let Ok(mut slot) = DECODER.write() {
-        *slot = Some(decoder);
+struct DecoderSlot {
+    inner: RwLock<Option<InstalledDecoder>>,
+}
+
+impl DecoderSlot {
+    const fn new() -> Self {
+        Self {
+            inner: RwLock::new(None),
+        }
     }
-    if let Ok(mut slot) = HANDOFF.lock() {
-        *slot = Some(Arc::new(handoff));
+
+    fn install_once(
+        &self,
+        decoder: Arc<dyn Decoder>,
+        handoff: Arc<Handoff>,
+        cache: &Mutex<BlockCache>,
+    ) -> Result<(), String> {
+        let mut slot = self
+            .inner
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.is_some() {
+            return Err("a content decoder is already installed".into());
+        }
+        *slot = Some(InstalledDecoder { decoder, handoff });
+        cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        Ok(())
     }
+
+    fn install_replacing(
+        &self,
+        decoder: Arc<dyn Decoder>,
+        handoff: Arc<Handoff>,
+        cache: &Mutex<BlockCache>,
+    ) {
+        let mut slot = self
+            .inner
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = Some(InstalledDecoder { decoder, handoff });
+        cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    fn installed(&self) -> bool {
+        self.inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    fn decoder(&self) -> io::Result<Arc<dyn Decoder>> {
+        self.inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|installed| Arc::clone(&installed.decoder))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, MissingDecoder))
+    }
+
+    fn handoff(&self) -> Option<Arc<Handoff>> {
+        self.inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|installed| Arc::clone(&installed.handoff))
+    }
+}
+
+static INSTALLED: DecoderSlot = DecoderSlot::new();
+
+/// Installs `decoder` and its `handoff` once for this process; refuses a
+/// second installation so a running desktop or Android game cannot swap its
+/// decoder mid-process.
+pub fn install_once(decoder: Arc<dyn Decoder>, handoff: Arc<Handoff>) -> Result<(), String> {
+    INSTALLED.install_once(decoder, handoff, &CACHE)
+}
+
+/// Installs `decoder` and its `handoff`, replacing any earlier decoder and
+/// clearing the decrypted block cache so blocks from an earlier session are
+/// never reused. Intended for idle boundaries between runs (browser host and
+/// Android headless probes).
+pub fn install_replacing(decoder: Arc<dyn Decoder>, handoff: Arc<Handoff>) {
+    INSTALLED.install_replacing(decoder, handoff, &CACHE);
 }
 
 /// Whether a decoder is installed.
 pub fn installed() -> bool {
-    DECODER.read().is_ok_and(|slot| slot.is_some())
+    INSTALLED.installed()
 }
 
 /// Whether the file at `path` is encrypted; false when it cannot be read.
@@ -98,20 +188,102 @@ pub fn file_is_encrypted(path: &Path) -> bool {
     }
 }
 
-/// What a reader that read `raw` (the start or the whole of the file at `path`, as it lies on
-/// disk) should see: when `raw` is an encrypted file's, the file's whole plaintext, at most
-/// `limit` bytes; else `raw` itself.
-pub fn decrypt_read(path: &Path, raw: Vec<u8>, limit: Option<u64>) -> io::Result<Vec<u8>> {
-    if !is_encrypted(&raw) {
-        return Ok(raw);
+/// Reads an open file as a reader sees it, bounding plaintext (or raw bytes
+/// when unencrypted) to `limit` bytes without reopening the path.
+/// Returns [`io::ErrorKind::FileTooLarge`] when the plaintext exceeds `limit`.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn read_file_bounded(mut file: std::fs::File, limit: u64) -> io::Result<Vec<u8>> {
+    use std::io::{Seek, SeekFrom};
+
+    #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
+    {
+        if let Some(sealed) = EncryptedFile::open_file(&file)? {
+            if sealed.len() > limit {
+                return Err(io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    "file larger than the limit",
+                ));
+            }
+            return sealed.read_all();
+        }
+        // Rewind explicitly before reading sequentially: on Windows, `try_clone()`
+        // shares the kernel file position and `seek_read` advances it past the magic.
+        file.seek(SeekFrom::Start(0))?;
     }
-    let Some(file) = EncryptedFile::open_path(path)? else {
-        return Ok(raw);
-    };
-    if limit.is_some_and(|limit| file.len() > limit) {
-        return Err(io::Error::new(io::ErrorKind::FileTooLarge, "file larger than the limit"));
+    #[cfg(any(target_os = "wasi", target_os = "horizon"))]
+    {
+        let mut prefix = [0u8; MAGIC.len()];
+        let mut got = 0usize;
+        while got < prefix.len() {
+            match file.read(&mut prefix[got..]) {
+                Ok(0) => break,
+                Ok(n) => got += n,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        file.seek(SeekFrom::Start(0))?;
+        if got == prefix.len() && is_encrypted(&prefix) {
+            let sealed = EncryptedFile::open(Sealed::Seekable(Mutex::new(file)))?;
+            if sealed.len() > limit {
+                return Err(io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    "file larger than the limit",
+                ));
+            }
+            return sealed.read_all();
+        }
     }
-    file.read_all()
+    let meta = file.metadata()?;
+    if meta.is_file() && meta.len() > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "file larger than the limit",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    if is_encrypted(&bytes) {
+        return decode(bytes, Some(limit));
+    }
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "file larger than the limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Reads the file at `path` as a reader sees it, bounding its plaintext (or
+/// raw bytes when unencrypted) to `limit` bytes.
+/// Returns [`io::ErrorKind::FileTooLarge`] when the plaintext exceeds `limit`.
+pub fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        read_file_bounded(std::fs::File::open(path)?, limit)
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        if let Some(sealed) = EncryptedFile::open_path(path)? {
+            if sealed.len() > limit {
+                return Err(io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    "file larger than the limit",
+                ));
+            }
+            return sealed.read_all();
+        }
+        let take = usize::try_from(limit.saturating_add(1)).unwrap_or(usize::MAX);
+        let bytes = crate::util::file_system::read_range(path, 0, take)?;
+        if bytes.len() as u64 > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "file larger than the limit",
+            ));
+        }
+        Ok(bytes)
+    }
 }
 
 /// The error an encrypted file gives when no decoder is installed.
@@ -132,11 +304,7 @@ pub fn is_missing_decoder(error: &io::Error) -> bool {
 }
 
 fn decoder() -> io::Result<Arc<dyn Decoder>> {
-    DECODER
-        .read()
-        .ok()
-        .and_then(|slot| slot.clone())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, MissingDecoder))
+    INSTALLED.decoder()
 }
 
 fn invalid(why: impl Into<String>) -> io::Error {
@@ -263,12 +431,73 @@ impl Sealed {
     }
 }
 
-/// Recently decrypted blocks, by file and block.
+/// Recently decrypted blocks, by file and block, bounded by both block count
+/// and total plaintext bytes (least recently used at the front).
 struct BlockCache {
     blocks: VecDeque<((u64, u64), Arc<[u8]>)>,
+    bytes: usize,
+    max_blocks: usize,
+    max_bytes: usize,
 }
 
-static CACHE: Mutex<BlockCache> = Mutex::new(BlockCache { blocks: VecDeque::new() });
+impl BlockCache {
+    const fn new(max_blocks: usize, max_bytes: usize) -> Self {
+        Self {
+            blocks: VecDeque::new(),
+            bytes: 0,
+            max_blocks,
+            max_bytes,
+        }
+    }
+
+    fn get(&mut self, key: (u64, u64)) -> Option<Arc<[u8]>> {
+        let pos = self.blocks.iter().position(|(k, _)| *k == key)?;
+        let entry = self.blocks.remove(pos)?;
+        let block = Arc::clone(&entry.1);
+        self.blocks.push_back(entry);
+        Some(block)
+    }
+
+    fn insert(&mut self, key: (u64, u64), block: Arc<[u8]>) {
+        if self.max_blocks == 0 || block.len() > self.max_bytes {
+            return;
+        }
+        // Deduplicate concurrent misses on the same key and refresh recency.
+        if let Some(pos) = self.blocks.iter().position(|(k, _)| *k == key)
+            && let Some((_, old)) = self.blocks.remove(pos)
+        {
+            self.bytes = self.bytes.saturating_sub(old.len());
+        }
+        while self.blocks.len() >= self.max_blocks
+            || self.bytes.saturating_add(block.len()) > self.max_bytes
+        {
+            let Some((_, evicted)) = self.blocks.pop_front() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(evicted.len());
+        }
+        self.bytes = self.bytes.saturating_add(block.len());
+        self.blocks.push_back((key, block));
+    }
+
+    fn remove_file(&mut self, file_id: u64) {
+        self.blocks.retain(|((file, _), block)| {
+            if *file == file_id {
+                self.bytes = self.bytes.saturating_sub(block.len());
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn clear(&mut self) {
+        self.blocks.clear();
+        self.bytes = 0;
+    }
+}
+
+static CACHE: Mutex<BlockCache> = Mutex::new(BlockCache::new(CACHE_BLOCKS, CACHE_MAX_BYTES));
 static NEXT_FILE: AtomicU64 = AtomicU64::new(1);
 
 /// An encrypted file open for reading: its plaintext, decrypted a block at a time as asked for.
@@ -323,10 +552,35 @@ impl EncryptedFile {
     }
 
     /// [`Self::open_path`] for a file a reader has open: its first bytes read
-    /// where they lie, the file itself left to the reader.
+    /// where they lie, the file itself left to the reader at its original cursor.
     #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
     pub fn open_file(file: &std::fs::File) -> io::Result<Option<EncryptedFile>> {
-        Self::open_if_sealed(Sealed::File(file.try_clone()?))
+        let cloned = file.try_clone()?;
+        // On Windows, `try_clone()` duplicates a handle sharing the kernel file
+        // position and `FileExt::seek_read` advances it; save and restore it so
+        // callers reading an unencrypted file afterwards never lose the first bytes.
+        #[cfg(windows)]
+        let saved_pos = {
+            use std::io::Seek;
+            let mut cursor = file;
+            cursor.stream_position()?
+        };
+        let result = Self::open_if_sealed(Sealed::File(cloned));
+        #[cfg(windows)]
+        match &result {
+            Ok(None) => {
+                use std::io::{Seek, SeekFrom};
+                let mut cursor = file;
+                cursor.seek(SeekFrom::Start(saved_pos))?;
+            }
+            Err(_) => {
+                use std::io::{Seek, SeekFrom};
+                let mut cursor = file;
+                let _ = cursor.seek(SeekFrom::Start(saved_pos));
+            }
+            Ok(Some(_)) => {}
+        }
+        result
     }
 
     fn open_if_sealed(sealed: Sealed) -> io::Result<Option<EncryptedFile>> {
@@ -367,18 +621,18 @@ impl EncryptedFile {
 
     fn block(&self, index: u64) -> io::Result<Arc<[u8]>> {
         let key = (self.id, index);
-        if let Ok(cache) = CACHE.lock()
-            && let Some((_, block)) = cache.blocks.iter().find(|(k, _)| *k == key)
+        if let Some(block) = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(key)
         {
-            return Ok(block.clone());
+            return Ok(block);
         }
         let block = self.decrypt(index)?;
-        if let Ok(mut cache) = CACHE.lock() {
-            if cache.blocks.len() >= CACHE_BLOCKS {
-                cache.blocks.pop_front();
-            }
-            cache.blocks.push_back((key, block.clone()));
-        }
+        CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key, Arc::clone(&block));
         Ok(block)
     }
 
@@ -423,9 +677,10 @@ impl EncryptedFile {
 impl Drop for EncryptedFile {
     fn drop(&mut self) {
         self.decoder.close(self.handle);
-        if let Ok(mut cache) = CACHE.lock() {
-            cache.blocks.retain(|((file, _), _)| *file != self.id);
-        }
+        CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove_file(self.id);
     }
 }
 
@@ -482,6 +737,56 @@ impl Handoff {
         Ok(Handoff { decoder: part()?, session: part()? })
     }
 
+    /// Reads a handoff from `input` on a helper thread, failing with
+    /// [`io::ErrorKind::TimedOut`] if it does not finish within `timeout`.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn read_from_with_timeout(
+        mut input: impl Read + Send + 'static,
+        timeout: std::time::Duration,
+    ) -> io::Result<Handoff> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("decoder-handoff-in".into())
+            .spawn(move || {
+                let _ = tx.send(Handoff::read_from(&mut input));
+            })?;
+        match rx.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out waiting for the decoder handoff",
+            )),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::other(
+                "decoder handoff reader stopped unexpectedly",
+            )),
+        }
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    fn read_from_guarded(
+        is_terminal: bool,
+        input: impl Read + Send + 'static,
+        timeout: std::time::Duration,
+    ) -> io::Result<Handoff> {
+        if is_terminal {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "standard input is a terminal; expected a piped decoder handoff",
+            ));
+        }
+        Self::read_from_with_timeout(input, timeout)
+    }
+
+    /// Reads a handoff from standard input, failing fast when stdin is a
+    /// terminal and timing out after `timeout` if the pipe stalls.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn read_from_stdin(timeout: std::time::Duration) -> io::Result<Handoff> {
+        use std::io::IsTerminal;
+        let stdin = std::io::stdin();
+        let is_terminal = stdin.is_terminal();
+        Self::read_from_guarded(is_terminal, stdin, timeout)
+    }
+
     pub fn write_to(&self, out: &mut impl Write) -> io::Result<()> {
         out.write_all(&HANDOFF_MAGIC)?;
         for part in [&self.decoder, &self.session] {
@@ -497,9 +802,7 @@ impl Handoff {
 /// pipes its standard input. Call [`finish_pass_to_child`] once it has started. False, and
 /// nothing changed, when no decoder is installed.
 pub fn pass_to_child(command: &mut std::process::Command) -> bool {
-    if cfg!(all(target_arch = "wasm32", target_os = "unknown"))
-        || !HANDOFF.lock().is_ok_and(|slot| slot.is_some())
-    {
+    if cfg!(all(target_arch = "wasm32", target_os = "unknown")) || !INSTALLED.installed() {
         return false;
     }
     command.arg(STDIN_FLAG).stdin(std::process::Stdio::piped());
@@ -512,7 +815,8 @@ pub fn finish_pass_to_child(
     child: &mut std::process::Child,
 ) -> io::Result<std::sync::mpsc::Receiver<io::Result<()>>> {
     let mut stdin = child.stdin.take().ok_or_else(|| invalid("missing child input"))?;
-    let handoff = HANDOFF.lock().ok().and_then(|slot| slot.clone())
+    let handoff = INSTALLED
+        .handoff()
         .ok_or_else(|| invalid("missing decoder handoff"))?;
     let (done, completion) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("decoder-handoff".into()).spawn(move || {
@@ -553,7 +857,13 @@ pub mod testing {
 
     /// Installs [`XorDecoder`].
     pub fn install_xor() {
-        install(Arc::new(XorDecoder), Handoff { decoder: vec![], session: vec![] });
+        install_replacing(
+            Arc::new(XorDecoder),
+            Arc::new(Handoff {
+                decoder: vec![],
+                session: vec![],
+            }),
+        );
     }
 
     /// `plain` encrypted for [`XorDecoder`] in blocks of `block` bytes under `key`.
@@ -616,5 +926,186 @@ mod tests {
         let read = Handoff::read_from(&mut bytes.as_slice()).unwrap();
         assert_eq!((read.decoder, read.session), (handoff.decoder, handoff.session));
         assert!(Handoff::read_from(&mut &b"nope"[..]).is_err());
+    }
+
+    #[test]
+    fn block_cache_enforces_lru_byte_cap_and_deduplication() {
+        assert!(CACHE_MAX_BYTES >= 2 * MAX_BLOCK as usize);
+        let mut cache = BlockCache::new(4, 10);
+        let mk = |len: usize, fill: u8| -> Arc<[u8]> { vec![fill; len].into() };
+
+        // Insert 3 blocks totalling 9 bytes (within count=4, bytes=10).
+        cache.insert((1, 0), mk(3, 0));
+        cache.insert((1, 1), mk(3, 1));
+        cache.insert((1, 2), mk(3, 2));
+        assert_eq!((cache.blocks.len(), cache.bytes), (3, 9));
+
+        // Touch (1, 0) so (1, 1) becomes least recently used.
+        assert_eq!(cache.get((1, 0)).as_deref(), Some(&[0, 0, 0][..]));
+
+        // Inserting a 4-byte block needs 9 + 4 > 10, evicting LRU (1, 1) -> 6 + 4 = 10.
+        cache.insert((1, 3), mk(4, 3));
+        assert!(cache.get((1, 1)).is_none());
+        assert!(cache.get((1, 0)).is_some());
+        assert!(cache.get((1, 2)).is_some());
+        assert!(cache.get((1, 3)).is_some());
+        assert_eq!((cache.blocks.len(), cache.bytes), (3, 10));
+
+        // Duplicate insert for an existing key replaces it without duplicating or leaking bytes.
+        cache.insert((1, 3), mk(4, 33));
+        assert_eq!((cache.blocks.len(), cache.bytes), (3, 10));
+        assert_eq!(cache.get((1, 3)).as_deref(), Some(&[33, 33, 33, 33][..]));
+
+        // Oversized single block (> max_bytes) is skipped without evicting existing entries.
+        cache.insert((1, 9), mk(11, 9));
+        assert!(cache.get((1, 9)).is_none());
+        assert_eq!((cache.blocks.len(), cache.bytes), (3, 10));
+
+        // Dropping a file removes only its blocks and updates byte accounting.
+        cache.insert((2, 0), mk(2, 20));
+        cache.remove_file(1);
+        assert_eq!((cache.blocks.len(), cache.bytes), (1, 2));
+        assert!(cache.get((2, 0)).is_some());
+
+        cache.clear();
+        assert_eq!((cache.blocks.len(), cache.bytes), (0, 0));
+    }
+
+    #[test]
+    fn decoder_slot_pairs_decoder_and_handoff_and_enforces_write_once() {
+        let slot = DecoderSlot::new();
+        let cache = Mutex::new(BlockCache::new(4, 1024));
+        cache.lock().unwrap().insert((7, 0), vec![1, 2, 3].into());
+
+        let first_handoff = Arc::new(Handoff {
+            decoder: vec![1],
+            session: vec![10],
+        });
+        let second_handoff = Arc::new(Handoff {
+            decoder: vec![2],
+            session: vec![20],
+        });
+
+        assert!(
+            slot.install_once(Arc::new(testing::XorDecoder), Arc::clone(&first_handoff), &cache)
+                .is_ok()
+        );
+        assert!(slot.installed());
+        assert_eq!(slot.handoff().unwrap().session, vec![10]);
+        assert_eq!(cache.lock().unwrap().blocks.len(), 0);
+
+        // Second install_once is rejected and leaves the original handoff intact.
+        let err = slot
+            .install_once(Arc::new(testing::XorDecoder), Arc::clone(&second_handoff), &cache)
+            .unwrap_err();
+        assert!(err.contains("already installed"), "{err}");
+        assert_eq!(slot.handoff().unwrap().session, vec![10]);
+
+        // install_replacing swaps atomically and clears any cached blocks from the previous decoder.
+        cache.lock().unwrap().insert((8, 0), vec![4, 5, 6].into());
+        assert_eq!(cache.lock().unwrap().blocks.len(), 1);
+        slot.install_replacing(Arc::new(testing::XorDecoder), second_handoff, &cache);
+        assert_eq!(slot.handoff().unwrap().session, vec![20]);
+        assert_eq!(cache.lock().unwrap().blocks.len(), 0);
+        assert_eq!(cache.lock().unwrap().bytes, 0);
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn handoff_stdin_guard_rejects_tty_and_times_out_stalled_pipe() {
+        let handoff = Handoff {
+            decoder: b"\0asm".to_vec(),
+            session: vec![42; 8],
+        };
+        let mut wire = Vec::new();
+        handoff.write_to(&mut wire).unwrap();
+
+        // TTY fails fast before reading.
+        let err = Handoff::read_from_guarded(
+            true,
+            std::io::Cursor::new(wire.clone()),
+            std::time::Duration::from_secs(1),
+        )
+        .err()
+        .expect("TTY stdin must be rejected");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+        // Non-TTY valid stream completes cleanly within timeout.
+        let got = Handoff::read_from_guarded(
+            false,
+            std::io::Cursor::new(wire),
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!((got.decoder, got.session), (handoff.decoder, handoff.session));
+
+        // Stalled reader times out cleanly instead of hanging startup.
+        struct BlockingReader(std::sync::mpsc::Receiver<()>);
+        impl Read for BlockingReader {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(0)
+            }
+        }
+        let (release, wait) = std::sync::mpsc::channel();
+        let err = Handoff::read_from_with_timeout(
+            BlockingReader(wait),
+            std::time::Duration::from_millis(50),
+        )
+        .err()
+        .expect("stalled stdin must time out");
+        let _ = release.send(());
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn read_bounded_checks_plaintext_length_for_encrypted_files() {
+        install_xor();
+        let dir = tempfile::tempdir().unwrap();
+        let plain = vec![0xABu8; 256];
+        let sealed = seal(&plain, 64, 0x33);
+        assert!(sealed.len() > plain.len());
+
+        let enc_path = dir.path().join("sealed.bin");
+        std::fs::write(&enc_path, &sealed).unwrap();
+
+        // Raw sealed file exceeds 256 bytes, yet plaintext is exactly 256 bytes -> accepted.
+        assert_eq!(read_bounded(&enc_path, 256).unwrap(), plain);
+        // Plaintext exceeding limit is rejected with FileTooLarge.
+        let err = read_bounded(&enc_path, 255).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::FileTooLarge);
+
+        let plain_path = dir.path().join("plain.bin");
+        std::fs::write(&plain_path, &plain).unwrap();
+        assert_eq!(read_bounded(&plain_path, 256).unwrap(), plain);
+        let err = read_bounded(&plain_path, 255).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::FileTooLarge);
+    }
+
+    #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
+    #[test]
+    fn open_file_and_read_file_bounded_preserve_full_unencrypted_bytes_from_offset_zero() {
+        use std::io::{Seek, SeekFrom};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("unencrypted.txt");
+        let expected = b"0123456789abcdefghijklmnopqrstuvwxyz";
+        std::fs::write(&path, expected).unwrap();
+
+        // Probing an unencrypted file via `open_file` must leave its cursor intact.
+        let mut file = std::fs::File::open(&path).unwrap();
+        assert!(EncryptedFile::open_file(&file).unwrap().is_none());
+        let mut read_back = Vec::new();
+        file.read_to_end(&mut read_back).unwrap();
+        assert_eq!(read_back, expected);
+
+        // `read_file_bounded` must read from byte 0 even if the handle cursor was non-zero.
+        let mut shifted = std::fs::File::open(&path).unwrap();
+        shifted.seek(SeekFrom::Start(8)).unwrap();
+        assert_eq!(
+            read_file_bounded(shifted, expected.len() as u64).unwrap(),
+            expected
+        );
     }
 }

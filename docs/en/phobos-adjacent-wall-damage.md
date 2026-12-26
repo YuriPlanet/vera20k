@@ -57,13 +57,14 @@ neighbours first — as in the original.
 The value is part of the multiplayer rules digest while Phobos is on, so a room
 whose players disagree on it is refused instead of starting.
 
-## Residuals
+## Behaviour notes
 
 - The chain still uses the wall's own `DamageLevels` gate. A wall type with
   `DamageLevels` of 2 or less never reaches the penultimate stage and therefore
   never chains, whatever the value says; that is the native test.
 - The neighbour's frame and connectivity are recomputed by the native cleanup
   path, not by this key.
-- A unit force-firing a wall that a neighbour's destruction removes is a
-  separate fix under [Fix Original Gameplay Bugs](original-bug-fixes.md); this
-  key only changes the damage a surviving neighbour takes.
+- A unit force-firing a wall that a neighbour's destruction removes is detached
+  by the same fix as in [Fix Original Gameplay Bugs](original-bug-fixes.md),
+  which also plays while Phobos is on; this key only changes the damage a
+  surviving neighbour takes.

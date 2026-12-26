@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use super::{Columns, EntityStore, GameEntity, HotRow};
-use crate::sim::game_entity::{GameEntityWire, GameEntityWireRef};
+use crate::sim::game_entity_state::{GameEntityWire, GameEntityWireRef};
 
 impl Columns {
     fn reserve(&mut self, additional: usize) {
@@ -45,7 +45,7 @@ impl Columns {
 impl EntityStore {
     /// Insert or replace a constructed actor. The pointer-expiry index reads
     /// all its names, including any written before it entered this store.
-    pub(crate) fn insert_with_hot(&mut self, mut entity: GameEntity, hot: HotRow) -> u64 {
+    pub fn insert_with_hot(&mut self, mut entity: GameEntity, hot: HotRow) -> u64 {
         let id = entity.stable_id();
         let _ = entity.note_names();
         let stored = self.len();
@@ -79,7 +79,7 @@ impl EntityStore {
         Some(removed)
     }
 
-    pub(crate) fn compact_if_needed(&mut self) {
+    pub fn compact_if_needed(&mut self) {
         let rows = self.cols.slots.ids().len();
         let empty = rows - self.cols.slots.len();
         if empty >= 64 && empty >= rows.div_ceil(4) {

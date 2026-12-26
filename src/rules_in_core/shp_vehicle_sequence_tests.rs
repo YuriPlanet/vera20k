@@ -215,6 +215,8 @@ fn make_art_entry(walk: Option<u16>, firing: Option<u16>) -> ArtEntry {
         turret_offset: [0, 0, 0],
         y_draw_offset: 0,
         x_draw_offset: 0,
+        use_turret_shadow: false,
+        weapon1_turret_locked: false,
         building_anims: Vec::new(),
         building_anim_power: [Default::default(); 21],
         building_gate_stages: 9,

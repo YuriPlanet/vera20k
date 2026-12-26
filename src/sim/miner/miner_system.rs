@@ -2659,6 +2659,7 @@ pub(crate) fn counts_as_purifier(
         && !status.in_limbo()
         && !e.building_up(mission)
         && e.category() == EntityCategory::Structure
+        && e.building_art.actually_placed()
         && interner
             .object_type(e.type_ref(), rules)
             .is_some_and(|obj| obj.ore_purifier)

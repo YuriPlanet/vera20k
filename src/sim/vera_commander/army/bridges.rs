@@ -16,7 +16,7 @@ const BLOWN_HUT_CELLS: i32 = 16;
 const DECK_SHUN: i32 = 3;
 
 /// Whether `cell` is part of a bridge's deck.
-fn deck_at(sim: &Simulation, cell: (u16, u16)) -> bool {
+pub(super) fn deck_at(sim: &Simulation, cell: (u16, u16)) -> bool {
     sim.resolved_terrain()
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
         .is_some_and(|cell| cell.bridge_facts.has_structural_bridge())

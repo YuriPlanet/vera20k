@@ -22,7 +22,7 @@ pub const SKIRMISH_AI_SLOT_COUNT: usize = SKIRMISH_PLAYER_SLOT_COUNT - 1;
 /// VERA seats up to thirty players in a network room: its rooms page their
 /// roster, and its lobbies list a colour for each
 /// ([`crate::rules::skirmish_colors`]).
-pub const NETWORK_PLAYER_SLOT_COUNT: usize = 30;
+pub use vera20k_values::values::NETWORK_PLAYER_SLOT_COUNT;
 // The most player rows a Skirmish map may seat. The rules own it: their House
 // selectors (`<Player @ A>` and on) count one per row.
 pub use crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT;
@@ -611,6 +611,70 @@ pub struct SkirmishLaunchOptions {
     /// out while all are off.
     #[serde(default, skip_serializing_if = "HostRules::is_empty")]
     pub host_rules: HostRules,
+    /// VERA's per-seat starting credits: the seats the host gave their own
+    /// amount in place of [`Self::starting_credits`] ([`SeatCredits`]),
+    /// written only through [`Self::set_seat_credits`]. Left out while
+    /// empty, so a room without them sends the options it sent before them.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "seat_credits_input"
+    )]
+    pub seat_credits: Vec<SeatCredits>,
+}
+
+/// The most a seat may start with ([`SeatCredits`]).
+pub const MAX_SEAT_CREDITS: i32 = 1_000_000;
+
+/// VERA: one seat's starting credits, set by a room's host for a handicap
+/// or a bid. `row` is the seat's `raw_slot_index` and `player` the person
+/// on it, `None` for an AI. The House built for that seat starts with
+/// `credits` in place of the room's Credits while the same player (or an AI)
+/// sits there; anyone else seated there later gets the room's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeatCredits {
+    pub row: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<String>,
+    pub credits: i32,
+}
+
+/// The longest player name a seat's credits keep, in bytes.
+const MAX_SEAT_PLAYER_NAME: usize = 64;
+
+/// Seat credits a launch admits: rows inside the Skirmish rows, each once,
+/// in row order, with `0..=MAX_SEAT_CREDITS` credits.
+pub fn checked_seat_credits(mut seats: Vec<SeatCredits>) -> Result<Vec<SeatCredits>, String> {
+    seats.sort_by_key(|seat| seat.row);
+    if seats
+        .iter()
+        .any(|seat| usize::from(seat.row) >= SKIRMISH_MAX_SLOT_COUNT)
+        || seats.windows(2).any(|pair| pair[0].row == pair[1].row)
+    {
+        return Err("seat credits need distinct rows inside the Skirmish rows".into());
+    }
+    if seats.iter().any(|seat| {
+        seat.player
+            .as_ref()
+            .is_some_and(|name| name.is_empty() || name.len() > MAX_SEAT_PLAYER_NAME)
+    }) {
+        return Err("seat credits name a player of 1 to 64 bytes".into());
+    }
+    if seats
+        .iter()
+        .any(|seat| !(0..=MAX_SEAT_CREDITS).contains(&seat.credits))
+    {
+        return Err(format!("seat credits must be 0..={MAX_SEAT_CREDITS}"));
+    }
+    Ok(seats)
+}
+
+/// Deserializes [`SkirmishLaunchOptions::seat_credits`] ([`checked_seat_credits`]).
+pub fn seat_credits_input<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<SeatCredits>, D::Error> {
+    checked_seat_credits(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
 /// VERA: the rules a network room plays besides its options, which only its
@@ -771,6 +835,7 @@ impl Default for SkirmishLaunchOptions {
             auto_balance: false,
             queue: Vec::new(),
             host_rules: Default::default(),
+            seat_credits: Vec::new(),
         }
     }
 }
@@ -811,7 +876,31 @@ impl SkirmishLaunchOptions {
             auto_balance: false,
             queue: Vec::new(),
             host_rules: Default::default(),
+            seat_credits: Vec::new(),
         }
+    }
+
+    /// Gives the seats their own starting credits, replacing any before
+    /// ([`checked_seat_credits`]).
+    pub fn set_seat_credits(&mut self, seats: Vec<SeatCredits>) -> Result<(), String> {
+        self.seat_credits = checked_seat_credits(seats)?;
+        Ok(())
+    }
+
+    /// The credits the host gave the seat in `row` while `player` (`None`
+    /// for an AI) sits there.
+    pub fn own_seat_credits(&self, row: u8, player: Option<&str>) -> Option<i32> {
+        self.seat_credits
+            .iter()
+            .find(|seat| seat.row == row && seat.player.as_deref() == player)
+            .map(|seat| seat.credits)
+    }
+
+    /// What the seat in `row` starts with while `player` sits there: its own
+    /// credits, else the room's.
+    pub fn seat_starting_credits(&self, row: Option<u8>, player: Option<&str>) -> i32 {
+        row.and_then(|row| self.own_seat_credits(row, player))
+            .unwrap_or(self.starting_credits)
     }
 
     pub fn to_game_options(&self, ai_players: i32) -> GameOptions {
@@ -901,6 +990,15 @@ impl Default for SessionOptions {
 }
 
 impl SkirmishLaunchOptions {
+    /// A fresh battle with fog starts with known terrain. Apply this only
+    /// when committing a new match so the replay records its initial state
+    /// and resumed games keep their own discovery.
+    pub fn apply_fog_start(&mut self) {
+        if self.fog_of_war {
+            self.shroud = false;
+        }
+    }
+
     pub fn room_options(&self) -> RoomOptions {
         RoomOptions {
             bridges_destroyable: self.bridges_destroyable,
@@ -1178,9 +1276,9 @@ pub struct SkirmishLaunchSession {
     /// so a launch without such seats serializes as before.
     pub mod_ai_slots: Vec<u8>,
     /// Explicit Original AI overrides for comparisons and recorded seats.
-    /// New Brutal seats already use Original AI without an override.
+    /// New Easy, Medium and Brutal seats already use Original AI.
     pub original_ai_slots: Vec<u8>,
-    /// Historical Hard seats played by the earlier VERA commander. Only
+    /// Historical seats played by the earlier VERA commander. Only
     /// replays and controlled comparisons request this profile.
     pub legacy_commander_slots: Vec<u8>,
     /// VERA seats that use the pre-commander team AI. Historical replays
@@ -1191,6 +1289,9 @@ pub struct SkirmishLaunchSession {
     /// empty, so a launch without bots serializes, and so hashes, as before;
     /// with them every network peer's launch carries each seat's digest.
     bot_seats: Vec<BotSeat>,
+    /// Local replay reconstruction only. Never deserialized from a room or
+    /// included in an ordinary launch. The blueprint still names each seat.
+    replay_bot_inputs: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1518,11 +1619,12 @@ impl SkirmishLaunchSession {
             legacy_commander_slots: Vec::new(),
             previous_vera_slots: Vec::new(),
             bot_seats: Vec::new(),
+            replay_bot_inputs: false,
         }
     }
 
-    /// The selected controller, before applying campaign or match-wide
-    /// restrictions. Both Brutal and VERA AI index the Hard difficulty row.
+    /// Fresh matches use the selected opponent. Recorded and benchmark
+    /// seats can explicitly reproduce an older controller.
     pub fn computer_profile(&self, opponent: &SkirmishAiSlot) -> crate::rules::vera_ai::AiProfile {
         use crate::rules::vera_ai::AiProfile;
         let slot = opponent.raw_slot_index;
@@ -1533,9 +1635,8 @@ impl SkirmishLaunchSession {
             return AiProfile::Vera;
         }
         match opponent.difficulty {
-            AiDifficulty::Hard => AiProfile::Original,
+            AiDifficulty::Easy | AiDifficulty::Normal | AiDifficulty::Hard => AiProfile::Original,
             AiDifficulty::Vera => AiProfile::Adaptive,
-            AiDifficulty::Normal | AiDifficulty::Easy => AiProfile::Vera,
         }
     }
 
@@ -1595,7 +1696,9 @@ impl SkirmishLaunchSession {
             legacy_commander_slots,
             previous_vera_slots,
             bot_seats,
+            replay_bot_inputs,
         } = source;
+        self.replay_bot_inputs = *replay_bot_inputs;
         self.mod_ai_slots = mod_ai_slots.clone();
         self.original_ai_slots = original_ai_slots.clone();
         self.legacy_commander_slots = legacy_commander_slots.clone();
@@ -1609,6 +1712,14 @@ impl SkirmishLaunchSession {
     /// The bot seats, as [`Self::set_bot_seats`] admitted them.
     pub fn bot_seats(&self) -> &[BotSeat] {
         &self.bot_seats
+    }
+
+    pub fn retain_replay_bot_inputs(&mut self) {
+        self.replay_bot_inputs = true;
+    }
+
+    pub fn uses_replay_bot_inputs(&self) -> bool {
+        self.replay_bot_inputs
     }
 
     /// The bot seats with the name the launch gives each one's house
@@ -1792,6 +1903,21 @@ impl SkirmishLaunchSession {
 
     /// One playing human per occupied start, except in Cooperative where
     /// the mission still reserves both partners' scripted positions.
+    /// VERA: the seats that build an army's House, in row order: each
+    /// shared House's leader and each AI, with the person on it (`None` for
+    /// an AI). Spectators and players sharing another's start are left out.
+    pub fn army_seats(&self) -> Vec<(u8, Option<&str>)> {
+        let mut seats: Vec<_> = self
+            .humans_with_house_leaders()
+            .filter(|(index, human, leader)| index == leader && !human.is_observer())
+            .filter_map(|(_, human, _)| Some((human.raw_slot_index?, Some(human.name.as_str()))))
+            .chain(self.opponents.iter().map(|ai| (ai.raw_slot_index, None)))
+            .collect();
+        seats.sort_unstable_by_key(|&(row, _)| row);
+        seats.dedup_by_key(|&mut (row, _)| row);
+        seats
+    }
+
     pub fn human_start_owners(&self) -> impl Iterator<Item = &SkirmishHumanSlot> {
         let cooperative = self.mode.class.uses_cooperative_setup();
         self.humans_with_house_leaders()
@@ -2038,6 +2164,61 @@ pub fn battle_session(
 #[cfg(all(test, tests_skirmish_launch))]
 mod tests {
     use super::*;
+
+    /// A room without seat credits sends what it sent before them; with
+    /// them each seat's amount travels, and a launch takes only rows inside
+    /// the Skirmish rows, each once, with an admitted amount.
+    #[test]
+    fn seat_credits_travel_with_the_options_and_are_checked() {
+        let mut options = SkirmishLaunchOptions::default();
+        let plain = serde_json::to_value(&options).unwrap();
+        assert!(plain.get("seat_credits").is_none());
+        options
+            .set_seat_credits(vec![
+                SeatCredits {
+                    row: 3,
+                    player: None,
+                    credits: 10950,
+                },
+                SeatCredits {
+                    row: 0,
+                    player: Some("Host".into()),
+                    credits: 9050,
+                },
+            ])
+            .unwrap();
+        assert_eq!(options.seat_credits[0].row, 0);
+        assert_eq!(options.seat_starting_credits(Some(0), Some("Host")), 9050);
+        assert_eq!(options.seat_starting_credits(Some(3), None), 10950);
+        // Someone else seated there later gets the room's.
+        assert_eq!(options.seat_starting_credits(Some(0), Some("Guest")), 10000);
+        assert_eq!(options.seat_starting_credits(Some(3), Some("Guest")), 10000);
+        assert_eq!(options.seat_starting_credits(Some(1), None), 10000);
+        assert_eq!(options.seat_starting_credits(None, Some("Host")), 10000);
+        let sent = serde_json::to_value(&options).unwrap();
+        assert_eq!(
+            sent["seat_credits"],
+            serde_json::json!([
+                {"row": 0, "player": "Host", "credits": 9050},
+                {"row": 3, "credits": 10950}
+            ])
+        );
+        assert_eq!(
+            serde_json::from_value::<SkirmishLaunchOptions>(sent.clone()).unwrap(),
+            options
+        );
+        for bad in [
+            serde_json::json!([{"row": 0, "credits": 1}, {"row": 0, "credits": 2}]),
+            serde_json::json!([{"row": 120, "credits": 1}]),
+            serde_json::json!([{"row": 1, "credits": -1}]),
+            serde_json::json!([{"row": 1, "credits": MAX_SEAT_CREDITS + 1}]),
+            serde_json::json!([{"row": 1, "player": "", "credits": 1}]),
+        ] {
+            let mut sent = sent.clone();
+            sent["seat_credits"] = bad;
+            assert!(serde_json::from_value::<SkirmishLaunchOptions>(sent).is_err());
+        }
+    }
 
     /// A room does not carry the Superweapons page: the lobby takes only
     /// the room rules it knows, so a host's rows stay out of what the room

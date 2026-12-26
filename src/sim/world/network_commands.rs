@@ -19,8 +19,8 @@ use crate::sim::world::command_schedule::admit_queued_command;
 use crate::sim::world::command_schedule::issue_local_command;
 use crate::sim::world::command_schedule::local_command_source;
 // The transport's view of the queues and its vocabulary, kept in
-// `vera20k-sim-world` so the network transport does not depend on this crate.
-pub use vera20k_sim_world::sim::world::network_queue::{
+// `vera20k-sim-command` so the network transport does not depend on this crate.
+pub use vera20k_sim_command::sim::world::network_queue::{
     NetworkInterruption, NetworkQueueContext, NetworkQueueError, NetworkQueuePass, NetworkQueues,
 };
 

@@ -16,7 +16,7 @@ INI 键或网络消息。渲染器只在 `video` 特性下编译，因此默认�
 ```sh
 cargo build --features video --bin vera20k
 vera20k --replay-video \
-  --replay replays/replay_tick20000_1795269539.json \
+  --replay replays/replay_tick20000_1795269539.vrep \
   --ra2-dir /path/to/ra2 \
   --out /path/to/match.mp4
 ```
@@ -30,7 +30,7 @@ vera20k --replay-video \
 
 | 选项 | 默认 | 含义 |
 |---|---|---|
-| `--replay <file.json>` | 必填 | 要渲染的回放。 |
+| `--replay <file>` | 必填 | 要渲染的回放，`.json` 或 `.vrep`。 |
 | `--ra2-dir <dir>` | 必填 | 录制该回放时所用规则与美术资源的原版安装目录。此模式不读取 `RA2_DIR`。 |
 | `--out <new.mp4>` | 必填 | 新 MP4 的绝对路径。已存在的文件绝不覆盖。必须位于源码检出之外。 |
 | `--width <px> --height <px>` | `1920 x 1080` | 隐藏窗口与视频尺寸。两者都必须是偶数且不超过 8192。 |

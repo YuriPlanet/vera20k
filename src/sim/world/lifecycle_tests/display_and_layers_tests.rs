@@ -483,7 +483,6 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                         &sim.map.resolved_terrain,
                         id,
                         &rules,
-                        None,
                     ),
                     "particle" => {
                         reveal_particle_system(
@@ -682,7 +681,6 @@ fn display_registration_expires_with_a_resubmitted_uninit_owner() {
         &sim.map.resolved_terrain,
         id,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
     );
     assert_eq!(
         sim.substrate.display.layer_of(id),

@@ -27,14 +27,17 @@ use crate::render::sprite_atlas::{
 };
 use crate::render::unit_atlas::{self, UnitAtlas};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::Touched;
-use crate::sim::world::{ChangedLooks, Simulation};
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+use crate::sim::render_view::AnimLook;
+use crate::sim::render_view::AtlasWorld;
+use crate::sim::touch_log::Touched;
+use crate::sim::world::world_state::ChangedLooks;
 use crate::util::time::Instant;
 
 /// What a growth is prepared from: the world, its rules and files, and the
 /// match's colours and theater.
-pub struct GrowthSource<'a> {
-    pub sim: &'a Simulation,
+pub struct GrowthSource<'a, W: AtlasWorld> {
+    pub sim: &'a W,
     pub rules: Option<&'a RuleSet>,
     pub asset_manager: &'a AssetManager,
     pub house_colors: &'a HouseColorMap,
@@ -66,7 +69,7 @@ fn elapsed_ms(since: Instant) -> f64 {
 }
 
 /// What the entity atlases are still to be checked against: the objects whose
-/// look changed since the last check ([`Simulation::take_looks`]), the
+/// look changed since the last check (the Simulation's `take_looks`), the
 /// FoggedObject records stored since, and the house colours it used. A tick
 /// that changes no look checks nothing; a death or a move changes none.
 /// [`Self::finds_miss`] asks for [`EntityAtlasGrowth::start`]'s full check
@@ -80,6 +83,9 @@ pub struct EntityAtlasCheck {
     fogged_through: u64,
     /// The colours of the last check; `None` before the first.
     house_colors: Option<HouseColorMap>,
+    /// Local player when we last checked `IsVeins` keys. The outer option
+    /// is empty until the first check.
+    local_player: Option<Option<crate::sim::intern::InternedId>>,
 }
 
 impl Default for EntityAtlasCheck {
@@ -90,6 +96,7 @@ impl Default for EntityAtlasCheck {
             anims: Touched::All,
             fogged_through: 0,
             house_colors: None,
+            local_player: None,
         }
     }
 }
@@ -106,7 +113,7 @@ impl EntityAtlasCheck {
     /// a log lost track or the colours changed.
     pub fn finds_miss(
         &self,
-        sim: &Simulation,
+        sim: &impl AtlasWorld,
         rules: Option<&RuleSet>,
         sprite_atlas: Option<&SpriteAtlas>,
         unit_atlas: Option<&UnitAtlas>,
@@ -115,7 +122,10 @@ impl EntityAtlasCheck {
         let (Touched::Ids(entities), Touched::Ids(anims)) = (&self.entities, &self.anims) else {
             return true;
         };
-        if self.house_colors.as_ref() != Some(house_colors) {
+        let local_player = sim.current_house();
+        if self.house_colors.as_ref() != Some(house_colors)
+            || self.local_player != Some(local_player)
+        {
             return true;
         }
         let objects: Vec<_> = entities
@@ -154,6 +164,7 @@ impl EntityAtlasCheck {
             &anims,
             records,
             sim.interner(),
+            local_player,
             rules,
             house_colors,
         ) && unit_atlas::atlas_covers_objects(
@@ -166,7 +177,7 @@ impl EntityAtlasCheck {
 
     /// The atlases were checked against all of `sim` in `house_colors`:
     /// nothing is left to check.
-    pub fn checked(&mut self, sim: &Simulation, house_colors: &HouseColorMap) {
+    pub fn checked(&mut self, sim: &impl AtlasWorld, house_colors: &HouseColorMap) {
         for log in [&mut self.entities, &mut self.anims] {
             match log {
                 Touched::Ids(ids) => ids.clear(),
@@ -181,6 +192,7 @@ impl EntityAtlasCheck {
         if self.house_colors.as_ref() != Some(house_colors) {
             self.house_colors = Some(house_colors.clone());
         }
+        self.local_player = Some(sim.current_house());
     }
 }
 
@@ -190,7 +202,11 @@ impl EntityAtlasGrowth {
     /// or a FoggedObject frame the world now draws. The checks are per object
     /// type, never per sprite key, but walk the whole world: the tick asks
     /// for this only when [`EntityAtlasCheck`] finds a miss.
-    pub fn start(&mut self, source: &GrowthSource, sprite_atlas: Option<&SpriteAtlas>) {
+    pub fn start<W: AtlasWorld>(
+        &mut self,
+        source: &GrowthSource<W>,
+        sprite_atlas: Option<&SpriteAtlas>,
+    ) {
         let sim = source.sim;
         if self.sprite.is_some() {
             return;
@@ -251,6 +267,7 @@ impl EntityAtlasGrowth {
             Some(&cell_palette),
             sprite_atlas,
             Some(sim.interner()),
+            None,
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             &coverage.anim_demand,
         );

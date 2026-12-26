@@ -174,9 +174,13 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         match ref_route(reference) {
-            RefRoute::Tree => self
-                .tree
-                .get_with(self.gui, reference, prop, Some(self.pictures)),
+            RefRoute::Tree => self.tree.get_with(
+                self.gui,
+                self.source,
+                reference,
+                prop,
+                Some(self.pictures),
+            ),
             RefRoute::LocalGlobal => {
                 self.local
                     .global_get(self.inputs, self.view.viewer, reference, prop)
@@ -276,8 +280,13 @@ impl ClientHost for FrameHost<'_, '_> {
     }
 
     fn send_message(&mut self, data: &[u8]) -> Result<Status, Invalid> {
-        self.local
-            .send_message(self.effects, self.view, self.source, data)
+        self.local.send_message(
+            self.effects,
+            self.view,
+            self.source,
+            self.inputs.message_frame,
+            data,
+        )
     }
 
     fn storage_read(&mut self, key: &str) -> Result<(Option<Vec<u8>>, Status), Invalid> {

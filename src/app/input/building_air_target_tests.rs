@@ -7,6 +7,7 @@ use crate::rules::retail_ini_fixture::{
     retail_battle_rules, retail_battle_rules_for_map_with_patch,
 };
 use crate::rules::ruleset::RuleSet;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::{FrameEffects, SimFireEvent, SimFrameOutput, Simulation, TickLane};
 
 fn advance(sim: &mut Simulation, rules: &RuleSet) -> SimFrameOutput {

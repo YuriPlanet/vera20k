@@ -202,11 +202,7 @@ impl ReplayLaunch {
     ) -> anyhow::Result<Self> {
         let (replay, digest) = crate::sim::replay::ReplayLog::load_bound(path)?;
         let startup = replay.standalone_startup()?;
-        let map = crate::app::frontend::launch::map_beside_replay(
-            path,
-            startup.map_name(),
-            startup.map_sha256(),
-        )?;
+        let map = crate::app::frontend::launch::replay_map_file(path, &replay)?;
         let loading = LoadingRequest::replay(startup, map.as_deref())?;
         Ok(Self {
             from,
@@ -218,6 +214,7 @@ impl ReplayLaunch {
 }
 
 pub(crate) struct LoadingRequest {
+    replay_map_hash: Option<u64>,
     recorded_room_rules: Option<crate::rules::room_inis::RecordedRoomRules>,
     recorded_phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     startup: LoadingStartup,
@@ -261,13 +258,17 @@ impl LoadingRequest {
                 seed,
                 game_mode,
                 native_id_prefix,
+                smudge_placement: startup.smudge_placement(),
             }
         } else {
             LoadingStartup::Replay {
-                launch: Box::new(startup.launch_descriptor(map_file)?),
+                launch: Box::new(startup.launch_descriptor()?),
+                local_map: map_file.to_owned(),
                 game_mode,
                 native_id_prefix,
+                smudge_placement: startup.smudge_placement(),
                 seed,
+                saved_loads: startup.saved_loads(),
             }
         };
         Ok(Self {
@@ -279,6 +280,7 @@ impl LoadingRequest {
             supplied_tiberium: Some(startup.tiberium_flags()),
             recorded_room_rules: startup.room_inis.clone(),
             recorded_phobos_setting: startup.phobos_setting(),
+            replay_map_hash: Some(startup.parsed_map_hash()),
         })
     }
 
@@ -292,6 +294,7 @@ impl LoadingRequest {
             supplied_tiberium: None,
             recorded_room_rules: None,
             recorded_phobos_setting: None,
+            replay_map_hash: None,
         }
     }
 
@@ -309,6 +312,7 @@ impl LoadingRequest {
             supplied_tiberium: None,
             recorded_room_rules: None,
             recorded_phobos_setting: None,
+            replay_map_hash: None,
         }
     }
 
@@ -322,6 +326,7 @@ impl LoadingRequest {
             supplied_tiberium: None,
             recorded_room_rules: None,
             recorded_phobos_setting: None,
+            replay_map_hash: None,
         }
     }
 
@@ -341,6 +346,7 @@ impl LoadingRequest {
             supplied_tiberium: None,
             recorded_room_rules: None,
             recorded_phobos_setting: None,
+            replay_map_hash: None,
         }
     }
 
@@ -357,6 +363,7 @@ impl LoadingRequest {
             supplied_tiberium: None,
             recorded_room_rules: None,
             recorded_phobos_setting: None,
+            replay_map_hash: None,
         }
     }
 
@@ -459,14 +466,36 @@ impl LoadingRequest {
         if self.startup().session_mode()
             == crate::app::match_runtime::session::SessionMode::Skirmish
             && let Some(session) = self.skirmish_launch_session()
-            && let Some(additions) = crate::app::mod_additions::MapAdditions::client_mode(
-                asset_manager,
-                self.selected_map_file(),
-                &session.mode,
-            )
-            .map_err(anyhow::Error::msg)?
         {
-            loaded = loaded.with_mod_additions(&additions)?;
+            let additions = |map: &str| {
+                crate::app::mod_additions::MapAdditions::client_mode(
+                    asset_manager,
+                    map,
+                    &session.mode,
+                )
+                .map_err(anyhow::Error::msg)
+            };
+            let name = self.selected_map_file();
+            let additions = if let Some(expected) = self.replay_map_hash
+                && !name.contains(['/', '\\'])
+            {
+                crate::app::mod_additions::MapAdditions::replay_client_mode(
+                    asset_manager,
+                    name,
+                    &session.mode,
+                    &loaded.map_data().ini,
+                    map_additions,
+                    expected,
+                )
+            } else {
+                match additions(name)? {
+                    None => additions(self.startup().physical_map_file())?,
+                    found => found,
+                }
+            };
+            if let Some(additions) = additions {
+                loaded = loaded.with_mod_additions(&additions)?;
+            }
         }
         match map_additions {
             Some(additions) => loaded.with_mod_additions(additions),
@@ -1348,6 +1377,20 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // atlases and their HD twins so GPU memory actually frees before the new
     // match allocates its own.
     state.renderer.terrain_picture.clear();
+    #[cfg(target_os = "horizon")]
+    {
+        state
+            .match_state
+            .match_presentation
+            .drop_outgoing_match_gpu();
+        state.renderer.unit_frame.reset_world_art();
+        state.shell_art.release_chrome();
+        let submission = state.renderer.gpu.queue().submit(std::iter::empty());
+        let _ = state.renderer.gpu.device().poll(wgpu::PollType::Wait {
+            submission_index: submission,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        });
+    }
     state.loading.begin(
         &mut state.match_state.startup,
         &mut state.process_assets,
@@ -1944,6 +1987,8 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                     progress.runtime_color_scheme_count,
                 );
                 let result = load.step(init::FreshMapLoadServices {
+                    world_only_preview: state.platform.capture.world_only_preview(),
+                    purpose: state.platform.capture.scenario_purpose(),
                     gpu: &state.renderer.gpu,
                     batch: &state.renderer.batch_renderer,
                     asset_manager,
@@ -2119,6 +2164,8 @@ fn pump_map_construction(
         );
         let _canonical = shared_cell_dummy.attach_canonical();
         constructing.load.step(init::FreshMapLoadServices {
+            world_only_preview: platform.capture.world_only_preview(),
+            purpose: platform.capture.scenario_purpose(),
             gpu: &renderer.gpu,
             batch: &renderer.batch_renderer,
             asset_manager,
@@ -3012,14 +3059,12 @@ pub(crate) fn ensure_native_loading_atlas(
             wide,
             presentation.theme,
         );
-        if atlas.is_none() && !presentation.background_name.is_empty() {
-            anyhow::bail!(
-                "campaign loading assets unavailable for {}",
-                presentation.background_name
-            );
+        if atlas.is_some() {
+            log::info!("Native campaign loading atlas ready");
+        } else if !presentation.background_name.is_empty() {
+            log::warn!("Campaign loading screen unavailable; loading continues on a blank frame");
         }
         loading.show_campaign_art(presentation, ares_text_rgb, names, atlas);
-        log::info!("Native campaign loading atlas ready");
         return Ok(());
     }
     let variant = selected_loading_art_variant(frontend.chrome.screen(), loading);
@@ -3511,7 +3556,7 @@ fn fail_loading_with(
     );
     reset_loading_presentation(&mut state.renderer, &mut state.loading);
     if state.frontend.replays.playing() {
-        crate::app::App::return_to_replays(state);
+        crate::app::App::replays(state, crate::app::shell_driver::ReplaysStep::Return);
         if notify {
             crate::app::shell_movies_credits::replay_error(
                 &state.platform,

@@ -455,32 +455,41 @@ impl Dispatch {
             by_slot,
             parts,
         } = self;
+        // Clear only the slots the previous turn occupied, then publish the
+        // registrations of the new turn. The table keeps its high-water
+        // length, so idle slots stay zero without a per-turn memset.
+        for entry in turn.iter() {
+            if entry.slot != NO_SLOT
+                && let Some(slot) = by_slot.get_mut(entry.slot as usize)
+            {
+                *slot = 0;
+            }
+        }
         turn.clear();
         std::mem::swap(turn, pending);
-        by_slot.clear();
-        // Missing hints use u32::MAX, so their one-based extent is zero.
-        let extent = turn
-            .iter()
-            .map(|entry| entry.slot.wrapping_add(1))
-            .max()
-            .unwrap_or(0);
-        by_slot.resize(extent as usize, 0);
         let mut strays = BTreeMap::new();
+        let mut extent = 0usize;
         for (i, &Entry { id, slot, .. }) in turn.iter().enumerate() {
             if slot == NO_SLOT {
                 strays.insert(id, i);
             } else {
                 let index = slot as usize;
+                if index >= by_slot.len() {
+                    let grown = by_slot.len().saturating_mul(2).max(256).max(index + 1);
+                    by_slot.resize(grown, 0);
+                }
                 by_slot[index] = (i + 1) as u32;
+                extent = extent.max(index + 1);
             }
         }
+        let active = &mut by_slot[..extent];
         let cursors = [next_repath[0], next_repath[1], *next_turn];
         let workers = if turn.len() >= PARALLEL_ENLIST_MIN && strays.is_empty() {
             crate::sim::parallel::pool_threads()
         } else {
             1
         };
-        let chunks = by_slot.chunks(by_slot.len().div_ceil(workers).max(1));
+        let chunks = active.chunks(active.len().div_ceil(workers).max(1));
         let count = chunks.len().max(1);
         if parts.len() < count {
             parts.resize_with(count, Enlistment::default);
@@ -500,7 +509,7 @@ impl Dispatch {
                 }
             };
             if count == 1 {
-                enlist_slots(by_slot, &mut parts[0]);
+                enlist_slots(active, &mut parts[0]);
             } else {
                 let mut jobs: smallvec::SmallVec<[_; 16]> = chunks.zip(parts.iter_mut()).collect();
                 crate::sim::parallel::for_each_mut(&mut jobs, |(slots, part)| {
@@ -508,7 +517,7 @@ impl Dispatch {
                 });
             }
         } else {
-            merge_strays(turn, by_slot, strays, |at, entry| {
+            merge_strays(turn, active, strays, |at, entry| {
                 parts[0].enlist(at, entry, &cursors, &limits);
             });
         }
@@ -730,6 +739,68 @@ mod tests {
             [2; LANES],
         );
         assert_eq!(batch.waiting(slot, 129), None);
+    }
+
+    #[test]
+    fn reused_dispatch_table_clears_slots_of_earlier_turns() {
+        let mut pending = vec![
+            Entry::at(1, WaitingRequest::NoQueue, 2),
+            Entry::at(2, WaitingRequest::NoQueue, 9),
+        ];
+        let mut batch = Dispatch::default();
+        let mut cursors = [0, 0];
+        let mut fresh = 0;
+        let mut retries = BTreeMap::new();
+        batch.take(
+            &mut pending,
+            &mut cursors,
+            &mut fresh,
+            &mut retries,
+            [1; LANES],
+        );
+        assert_eq!(batch.by_slot[2], 1);
+        assert_eq!(batch.by_slot[9], 2);
+        pending.push(Entry::at(3, WaitingRequest::NoQueue, 1));
+        batch.take(
+            &mut pending,
+            &mut cursors,
+            &mut fresh,
+            &mut retries,
+            [1; LANES],
+        );
+        assert_eq!(batch.by_slot[1], 1);
+        assert_eq!(batch.by_slot[2], 0);
+        assert_eq!(batch.by_slot[9], 0);
+
+        // Growth past the initial 256-slot floor, stray override, and an empty
+        // turn all leave stale slots cleared without shrinking the buffer.
+        pending.push(Entry::at(4, WaitingRequest::NoQueue, 300));
+        pending.push(Entry::from((4, WaitingRequest::Code2Ladder { urgency: 2 })));
+        let turn = batch.take(
+            &mut pending,
+            &mut cursors,
+            &mut fresh,
+            &mut retries,
+            [1; LANES],
+        );
+        assert!(batch.by_slot.len() >= 301);
+        assert_eq!(batch.by_slot[1], 0);
+        assert_eq!(batch.by_slot[300], 2);
+        assert_eq!(
+            turn.requests[0].order(),
+            (4, WaitingRequest::Code2Ladder { urgency: 2 })
+        );
+
+        let empty = batch.take(
+            &mut pending,
+            &mut cursors,
+            &mut fresh,
+            &mut retries,
+            [1; LANES],
+        );
+        assert_eq!(empty.waiting, 0);
+        assert!(empty.requests.is_empty());
+        assert_eq!(batch.by_slot[300], 0);
     }
 
     #[test]

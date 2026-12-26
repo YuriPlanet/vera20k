@@ -6,7 +6,7 @@
 //! Decision points (each checks `TriggerRuntime::module_decides` first and
 //! builds nothing without a decider):
 //! - `TakeDamage` → final damage: Object5F5390's port
-//!   (`combat::object_health::commit`), after the Ares cull hook
+//!   (`combat::receiver_health`), after the Ares cull hook
 //!   (`0x005F5456`) and before the packet's zero and sign tests
 //!   (`0x005F5458` and `0x005F5468`) and the Strength write. Observation-only
 //!   receivers ask nothing. Clamped to

@@ -16,8 +16,10 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::ruleset::general::DropshipDeliveryMode;
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::components::DriveCoord;
+use crate::sim::dropship_loadout::{DropshipDelivery, LoadoutType};
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
@@ -75,6 +77,22 @@ fn team_type_house(
             rules,
         ),
     }
+}
+
+/// Tiberian Sun's dropship test in `Do_Reinforcements`: the TaskForce's one
+/// class is a dropship ([`is_dropship_type`]).
+///
+/// [`is_dropship_type`]: crate::sim::dropship_loadout::is_dropship_type
+pub(super) fn is_loadout_dropship(
+    entry: crate::sim::team_script_vm::TeamTaskForceEntry,
+    interner: &StringInterner,
+    rules: &RuleSet,
+) -> bool {
+    entry.member_type.category == crate::rules::object_type::ObjectCategory::Aircraft
+        && crate::sim::dropship_loadout::is_dropship_type(
+            interner.resolve(entry.member_type.id),
+            rules,
+        )
 }
 
 /// Ares 3.0 TeamTypeClass_ValidateHouse (1005D170, hooks 0x65D8FB and
@@ -211,6 +229,27 @@ pub(crate) trait SimTeamReinforcements {
         effects: &mut FrameEffects<'_>,
     ) -> (bool, Option<(i16, i16)>);
 
+    fn spawn_dropship_loadout_transport(
+        &mut self,
+        team_type: InternedId,
+        ship: i32,
+        persistent: bool,
+        owner_override: Option<i32>,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool;
+
+    fn spawn_team_reinforcements_with(
+        &mut self,
+        team_type: InternedId,
+        waypoint_override: i32,
+        forced_cargo: Option<(Vec<LoadoutType>, Option<InternedId>, Option<String>)>,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> (bool, Option<(i16, i16)>);
+
     fn spawn_chrono_team_reinforcements(
         &mut self,
         team_type: InternedId,
@@ -219,6 +258,25 @@ pub(crate) trait SimTeamReinforcements {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> (bool, Option<(i16, i16)>);
+
+    fn warp_in_members(
+        &mut self,
+        members: Vec<u64>,
+        origin: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool;
+
+    fn warp_in_loadout(
+        &mut self,
+        owner: InternedId,
+        units: &[LoadoutType],
+        cell: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool;
 
     fn place_paradrop_reinforcement_members(
         &mut self,
@@ -233,6 +291,16 @@ pub(crate) trait SimTeamReinforcements {
     fn create_reinforcement_members(
         &mut self,
         team_type: InternedId,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> Option<Vec<u64>>;
+
+    fn create_reinforcement_members_carried(
+        &mut self,
+        team_type: InternedId,
+        dropship_cargo: &[LoadoutType],
+        carrier_owner: Option<InternedId>,
+        carrier: Option<&str>,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Option<Vec<u64>>;
@@ -274,6 +342,126 @@ impl SimTeamReinforcements for Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> (bool, Option<(i16, i16)>) {
+        self.spawn_team_reinforcements_with(
+            team_type,
+            waypoint_override,
+            None,
+            rules,
+            registry,
+            effects,
+        )
+    }
+
+    /// Phobos PR 2270 action 901, Create Dropship Loadout Transport
+    /// (`TActionExt::CreateDropshipLoadoutTransport`, through Phobos's
+    /// `TActionClass_Execute` hook at `0x006DD8B0`): the TeamType's team at
+    /// its own waypoint, carrying the team House's loadout of dropship
+    /// `ship`, which stays for another call when `persistent`. Campaign and
+    /// skirmish only, while Phobos plays. VERA carries the cargo in the
+    /// TeamType's lone dropship class, as the Tiberian Sun delivery does;
+    /// Phobos's `DropshipLoadout.Carriers` and veteran promotion of the
+    /// cargo are not ported yet.
+    fn spawn_dropship_loadout_transport(
+        &mut self,
+        team_type: InternedId,
+        ship: i32,
+        persistent: bool,
+        owner_override: Option<i32>,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        // VERA `DropshipDelivery=Trigger` plays the action in every game;
+        // Phobos keeps it to its own, offline. The engine's own dropship
+        // comes when the map has none.
+        let default_dropship =
+            crate::map::default_dropship::is_team_type(self.interner().resolve(team_type));
+        if default_dropship && !self.uses_default_dropship(rules) {
+            return true;
+        }
+        let by_trigger = rules.general.dropship_delivery == DropshipDeliveryMode::Trigger;
+        if !by_trigger
+            && !default_dropship
+            && (!rules.phobos() || self.session().execution_topology().is_lockstep())
+        {
+            return true;
+        }
+        let Ok(ship) = usize::try_from(ship) else {
+            return true;
+        };
+        let definitions = &self.team_script_vm().vm().definitions;
+        let lone_dropship = definitions
+            .team_type(team_type)
+            .and_then(|definition| definitions.task_force(definition.task_force_id))
+            .is_some_and(|task_force| match task_force.entries.as_slice() {
+                [entry] => is_loadout_dropship(*entry, self.interner(), rules),
+                _ => false,
+            });
+        if !lone_dropship {
+            return true;
+        }
+        let Some(owner) = team_type_house(
+            self.interner(),
+            self.session(),
+            self.team_script_vm().vm(),
+            self.houses(),
+            team_type,
+            rules,
+        ) else {
+            return true;
+        };
+        // `OverwriteOwner=1`: `OwnerIndex` names the carrier's House, by
+        // multiplayer slot or country index (`HouseClass::Index_IsMP`); the
+        // cargo stays the team House's.
+        let carrier_owner = match owner_override {
+            Some(selector) => {
+                let Some(house) = house_by_trigger_selector(
+                    self.interner(),
+                    self.session(),
+                    self.houses(),
+                    selector,
+                    rules,
+                ) else {
+                    return true;
+                };
+                Some(house)
+            }
+            None => None,
+        };
+        let Some(cargo) = self.take_dropship_ship(owner, ship, persistent) else {
+            return true;
+        };
+        // The screen held this dropship to its `DropshipCarriers` aircraft.
+        let carrier = default_dropship
+            .then(|| self.session().dropship_loadouts().carrier(owner, ship))
+            .flatten()
+            .map(str::to_owned);
+        let kept = default_dropship.then(|| cargo.clone());
+        let (arrived, _) = self.spawn_team_reinforcements_with(
+            team_type,
+            -1,
+            Some((cargo, carrier_owner, carrier)),
+            rules,
+            registry,
+            effects,
+        );
+        // The engine's own dropship found no way in: its units come by plane
+        // (`bring_default_dropships`).
+        if !arrived && let Some(cargo) = kept {
+            self.return_dropship_ship(owner, ship, cargo);
+        }
+        true
+    }
+
+    fn spawn_team_reinforcements_with(
+        &mut self,
+        team_type: InternedId,
+        waypoint_override: i32,
+        forced_cargo: Option<(Vec<LoadoutType>, Option<InternedId>, Option<String>)>,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> (bool, Option<(i16, i16)>) {
         if rules.ares_form()
             && !ares_reinforcement_house_valid(
                 self.interner(),
@@ -306,6 +494,55 @@ impl SimTeamReinforcements for Simulation {
         if task_force.entries.is_empty() {
             return (false, None);
         }
+        let lone_entry = match task_force.entries.as_slice() {
+            [entry] => Some(*entry),
+            _ => None,
+        };
+        // Tiberian Sun Do_Reinforcements (OpenTS code/reinf.cpp): a TaskForce
+        // of one class that is the dropship (`DSHP`, or for VERA any
+        // `IsDropship=yes` aircraft) takes its House's next loadout. YR's
+        // 65D8E0 has no such branch: it runs only while the map's
+        // StartingDropships turns the loadout on.
+        let mut dropship_cargo = Vec::new();
+        let mut carrier_owner = None;
+        // VERA `DropshipCarriers`: the aircraft that brings this dropship.
+        let mut carrier: Option<String> = None;
+        if let Some((cargo, owner, aircraft)) = forced_cargo {
+            dropship_cargo = cargo;
+            carrier_owner = owner;
+            carrier = aircraft;
+        } else if self.session().dropship_loadouts().enabled()
+            && let Some(entry) = lone_entry
+            && is_loadout_dropship(entry, self.interner(), rules)
+        {
+            // The loadout comes another way, so its dropship stays away
+            // rather than fly in empty.
+            if rules.general.dropship_delivery != DropshipDeliveryMode::Default {
+                return (false, None);
+            }
+            let Some(owner) = team_type_house(
+                self.interner(),
+                self.session(),
+                self.team_script_vm().vm(),
+                self.houses(),
+                team_type,
+                rules,
+            ) else {
+                return (false, None);
+            };
+            match self.take_dropship_delivery(owner) {
+                DropshipDelivery::Ordinary => {}
+                DropshipDelivery::Empty => return (false, None),
+                DropshipDelivery::Cargo(cargo) => {
+                    dropship_cargo = cargo;
+                    let loadouts = self.session().dropship_loadouts();
+                    carrier = loadouts
+                        .last_taken(owner)
+                        .and_then(|ship| loadouts.carrier(owner, ship))
+                        .map(str::to_owned);
+                }
+            }
+        }
         let metadata = self
             .team_script_vm()
             .vm()
@@ -323,17 +560,26 @@ impl SimTeamReinforcements for Simulation {
         {
             return (false, None);
         }
-        let Some(members) = self.create_reinforcement_members(team_type, rules, effects) else {
+        let Some(members) = self.create_reinforcement_members_carried(
+            team_type,
+            &dropship_cargo,
+            carrier_owner,
+            carrier.as_deref(),
+            rules,
+            effects,
+        ) else {
             return (false, None);
         };
-        let Some(owner) = team_type_house(
-            self.interner(),
-            self.session(),
-            self.team_script_vm().vm(),
-            self.houses(),
-            team_type,
-            rules,
-        ) else {
+        let Some(owner) = carrier_owner.or_else(|| {
+            team_type_house(
+                self.interner(),
+                self.session(),
+                self.team_script_vm().vm(),
+                self.houses(),
+                team_type,
+                rules,
+            )
+        }) else {
             return (false, None);
         };
         let waypoint = if waypoint_override == -1 {
@@ -341,7 +587,20 @@ impl SimTeamReinforcements for Simulation {
         } else {
             waypoint_override
         };
-        let origin = self.session().waypoint_cell(waypoint).unwrap_or((0, 0));
+        // The engine's own dropship has no waypoint: it comes from its
+        // House's edge, as the paradrop planes do.
+        let from_edge =
+            crate::map::default_dropship::is_team_type(self.interner().resolve(team_type));
+        let origin = if from_edge {
+            let (authored, waypoint) = self.houses().get(&owner).map_or((-1, 0), |house| {
+                (house.authored_edge(), house.waypoint_edge())
+            });
+            let edge = crate::sim::world::edge_cell::Edge::authored_or_waypoint(authored, waypoint);
+            self.aircraft_edge_cell(edge)
+                .map_or((0, 0), |(x, y)| (x as i16, y as i16))
+        } else {
+            self.session().waypoint_cell(waypoint).unwrap_or((0, 0))
+        };
         //65D9E6..65DB20: before ordinary placement, an all-Infantry chain
         //with a nonzero origin can leave through a nearby building. This is
         //the live-game47C520 query; keep its ground-list and last-match order.
@@ -445,6 +704,10 @@ impl SimTeamReinforcements for Simulation {
                         .is_allied(self.interner(), owner, current)
             })
             .map(|_| origin);
+        // The engine's own dropship found no cell on the edge to enter by.
+        if from_edge && !placed {
+            return (false, None);
+        }
         //65DB9C returns true regardless of PlaceMembers' result. Ordinary
         //refusals use scalar cleanup; a failed Droppod carrier retains the
         //already constructed Team/member chain, as65DBF0/65DD08 do.
@@ -535,6 +798,39 @@ impl SimTeamReinforcements for Simulation {
             waypoint_override
         };
         let origin = self.session().waypoint_cell(waypoint).unwrap_or((0, 0));
+        if !self.warp_in_members(members, origin, rules, registry, effects) {
+            return (false, None);
+        }
+        let review = team_type_house(
+            self.interner(),
+            self.session(),
+            self.team_script_vm().vm(),
+            self.houses(),
+            team_type,
+            rules,
+        )
+        .and_then(|owner| {
+            self.session()
+                .current_house()
+                .filter(|&current| {
+                    self.house_alliances()
+                        .is_allied(self.interner(), owner, current)
+                })
+                .map(|_| origin)
+        });
+        (true, review)
+    }
+
+    /// 65EC30's placement of its constructed members around `origin`, each
+    /// warping in. Whether any was placed.
+    fn warp_in_members(
+        &mut self,
+        members: Vec<u64>,
+        origin: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
         let frame = self.session().binary_frame();
         let mut successes = Vec::with_capacity(members.len());
         for member in members {
@@ -652,6 +948,7 @@ impl SimTeamReinforcements for Simulation {
             self.close_object_placement_scope(bracket);
             if !placed {
                 //65F016 decrements A8E7AC before the scalar deleting destructor.
+                log::warn!("Chrono reinforcement: no room for a unit near {origin:?}");
                 self.discard_constructed_limbo(member, rules, effects);
                 continue;
             }
@@ -668,7 +965,7 @@ impl SimTeamReinforcements for Simulation {
         if successes.is_empty() {
             //65F281 similarly dereferences a null success head before its test.
             log::warn!("Chrono reinforcement placed no members (native invalid state)");
-            return (false, None);
+            return false;
         }
         for member in successes.into_iter().rev() {
             //65F29F publishes pending3 after Mark0 and before Commence5B3570.
@@ -678,24 +975,30 @@ impl SimTeamReinforcements for Simulation {
             // has commenced its warp in.
             self.raise_module_event(rules, effects, ModuleEvent::birth(member, None));
         }
-        let review = team_type_house(
-            self.interner(),
-            self.session(),
-            self.team_script_vm().vm(),
-            self.houses(),
-            team_type,
-            rules,
-        )
-        .and_then(|owner| {
-            self.session()
-                .current_house()
-                .filter(|&current| {
-                    self.house_alliances()
-                        .is_allied(self.interner(), owner, current)
-                })
-                .map(|_| origin)
-        });
-        (true, review)
+        true
+    }
+
+    /// VERA `DropshipDelivery=Chrono`: `units` of `owner` warp in around
+    /// `cell` as a Chrono reinforcement's members do, outside any Team, so
+    /// they wait for their player's orders. Whether any arrived.
+    fn warp_in_loadout(
+        &mut self,
+        owner: InternedId,
+        units: &[LoadoutType],
+        cell: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let mut members = Vec::with_capacity(units.len());
+        for object in units.iter().filter_map(|unit| unit.object(rules)) {
+            let bracket = self.open_object_placement_scope();
+            members.extend(self.construct_resolved_object_limbo_at_height(
+                object, owner, 0, 0, 0, 0, rules, effects,
+            ));
+            self.close_object_placement_scope(bracket);
+        }
+        !members.is_empty() && self.warp_in_members(members, cell, rules, registry, effects)
     }
 
     /// SpawnReinforcements65DBA6..65DD08: Droppod is an ordinary PDPLANE
@@ -849,9 +1152,26 @@ impl SimTeamReinforcements for Simulation {
     /// Original CreateMembers65DD30: concrete constructor/AddMember order,
     /// separate reverse-construction chains and the one Full cargo attach.
     /// The normal, Full and Droppod placement callers share this owner.
+    ///
+    /// `dropship_cargo` is the house's next Tiberian Sun dropship loadout.
+    /// Its members ride in the team's sole dropship as a Full team's do.
     fn create_reinforcement_members(
         &mut self,
         team_type: InternedId,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> Option<Vec<u64>> {
+        self.create_reinforcement_members_carried(team_type, &[], None, None, rules, effects)
+    }
+
+    /// [`Self::create_reinforcement_members`] whose dropship is `carrier`
+    /// (an aircraft ID, VERA `DropshipCarriers`) instead of the TaskForce's.
+    fn create_reinforcement_members_carried(
+        &mut self,
+        team_type: InternedId,
+        dropship_cargo: &[LoadoutType],
+        carrier_owner: Option<InternedId>,
+        carrier: Option<&str>,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Option<Vec<u64>> {
@@ -907,7 +1227,9 @@ impl SimTeamReinforcements for Simulation {
             );
             return None;
         }
-        let owner = team_type_house(
+        // Phobos action 901's `OverwriteOwner` gives the team and its carrier
+        // another House; the loadout's cargo stays the team House's.
+        let cargo_owner = team_type_house(
             self.interner(),
             self.session(),
             self.team_script_vm().vm(),
@@ -915,6 +1237,7 @@ impl SimTeamReinforcements for Simulation {
             team_type,
             rules,
         )?;
+        let owner = carrier_owner.unwrap_or(cargo_owner);
         let team = self.construct_team_unlimited(team_type, owner)?;
         let state = self
             .team_script_vm_mut()
@@ -947,36 +1270,58 @@ impl SimTeamReinforcements for Simulation {
             .definitions
             .script(definition.script_id)
             .is_some_and(|script| script.actions.iter().any(|action| action.action_id == 8));
+        // The TaskForce's resolved types and counts, collected first: the
+        // constructors and AddMember below take the whole simulation, and
+        // nothing they run writes TaskForce definitions (only the registry
+        // install does). A dropship team's clone counts its one dropship
+        // once and adds each loadout entry once.
+        let dropship = !dropship_cargo.is_empty();
+        let plan: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| {
+                let object = rules.object_in_category(
+                    entry.member_type.category,
+                    self.interner().resolve(entry.member_type.id),
+                )?;
+                let substitute = carrier
+                    .filter(|_| dropship)
+                    .and_then(|id| rules.object(id))
+                    .filter(|replacement| replacement.id != object.id);
+                Some((
+                    substitute.unwrap_or(object),
+                    if dropship { 1 } else { entry.count },
+                    owner,
+                    substitute.is_some(),
+                ))
+            })
+            .chain(
+                dropship_cargo
+                    .iter()
+                    .filter_map(|cargo| Some((cargo.object(rules)?, 1, cargo_owner, false))),
+            )
+            .collect();
+        let load_cargo = metadata.full() || dropship;
         let mut members = Vec::new();
         let mut transports = Vec::new();
-        // Walked by index: the constructors and AddMember below take the
-        // whole simulation, and nothing they run writes TaskForce
-        // definitions (only the registry install does).
-        for index in 0..entries.len() {
-            let Some(entry) = self
-                .team_script_vm()
-                .vm()
-                .task_force_entry(task_force_id, index)
-            else {
-                break;
-            };
-            let Some(object) = rules.object_in_category(
-                entry.member_type.category,
-                self.interner().resolve(entry.member_type.id),
-            ) else {
-                continue;
-            };
+        for (object, count, member_owner, substitute) in plan {
             let full_storage = if metadata.full() {
                 object.storage.max(0)
             } else {
                 0
             };
-            for _ in 0..entry.count.min(REINFORCEMENT_ENTRY_LIMIT) {
+            for _ in 0..count.min(REINFORCEMENT_ENTRY_LIMIT) {
                 // CreateMembers65DE36 calls the retained TaskForce Type's
                 // CreateObject virtual, shared with the existing typed ctor.
                 let bracket = self.open_object_placement_scope();
                 let member = self.construct_resolved_object_limbo_at_height(
-                    object, owner, 0, 0, 0, 0, rules, effects,
+                    object,
+                    member_owner,
+                    0,
+                    0,
+                    0,
+                    0,
+                    rules,
+                    effects,
                 );
                 self.close_object_placement_scope(bracket);
                 let Some(member) = member else {
@@ -998,7 +1343,18 @@ impl SimTeamReinforcements for Simulation {
                 }
                 self.set_reinforcement_veteran_level(member, metadata.veteran_level());
                 let bracket = self.open_object_placement_scope();
-                self.team_add_member(team, member, false, rules);
+                // A replacement carrier must fly the team script even if
+                // its type is missing from the task force. Keep normal slot
+                // accounting for types accepted by TeamMember.ConsideredAs.
+                let unmatched = substitute
+                    && self.entities().get(member).is_some_and(|entity| {
+                        let vm = self.team_script_vm().vm();
+                        let entries = vm.task_force_entries_of(task_force_id);
+                        vm.definitions()
+                            .entry_slot(entries, super::member_type_identity(entity))
+                            .is_none()
+                    });
+                self.team_add_member(team, member, unmatched, rules);
                 self.apply_call_follow_ups(rules, effects);
 
                 self.close_object_placement_scope(bracket);
@@ -1014,7 +1370,7 @@ impl SimTeamReinforcements for Simulation {
                     link.initiated = true;
                 }
                 let is_transport =
-                    metadata.full()
+                    load_cargo
                         && self.entities().get(member).is_some_and(|entity| {
                             entity.category()
                                 == if air_transports {

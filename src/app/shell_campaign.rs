@@ -748,6 +748,7 @@ mod tests {
                     modes: vec![],
                     campaigns: Some(vec![]),
                     theme: Default::default(),
+                    default_option_code: vec![],
                 }
                 .into(),
             ),

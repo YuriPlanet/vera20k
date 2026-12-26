@@ -69,9 +69,7 @@ keys, so the defaults above apply.
 | `0x5A6619` | `1006AB70` | MapSeedClass_Generate_PlaceUrbanStructures_Loop | Ported: same |
 | `0x5A66B0` | `1006AB90` | MapSeedClass_Generate_PlaceUrbanStructures_SanityCheck | Ported: same |
 | `0x5A6998` | `1006AAD0` | MapSeedClass_Generate_PlaceUrbanFoots | Ported: `urban_areas.rs` `place_foots` |
-
-`0x5FED00` (OverlayTypeClass_GetRadarColor, `1006ACC0`) is not part of this
-chain; see [remaining work](ares-remaining.md).
+| `0x5FED00` | `1006ACC0` | OverlayTypeClass_GetRadarColor | Ported: `render/overlay_atlas.rs` `compute_overlay_radar_colors` (returns `OverlayTypeClass::RadarColor` for every frame in both in-game radar and RMG preview; `CellClass::GetRadarColor`'s Tiberium `CellAnim` path bypasses `0x5FED00`) |
 
 ## Where VERA20K owns it
 
@@ -96,8 +94,7 @@ chain; see [remaining work](ares-remaining.md).
   footprints from art `Foundation=` like the tech buildings.
 - The dialog's Urban Areas box is `RandomMapSetupControl::UrbanAreas5000`
   at Ares' resource rect, with `GUI:UrbanAreas` and `STT:RMGUrbanAreas`. VERA's
-  Advanced view puts its seventh slider there, so the box shows in the basic
-  view only.
+  tabs put their seventh row there, so the box shows on the Map tab only.
 
 ## Residuals
 

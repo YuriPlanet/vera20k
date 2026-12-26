@@ -99,6 +99,8 @@ pub fn trailing_prod() -> u32 {
         self.assertEqual(code_stats.subsystem_of("crates/wasm-ext/src/lib.rs"), "crates/wasm-ext")
         self.assertEqual(code_stats.subsystem_of("services/relay/src/main.rs"), "services/relay")
         self.assertEqual(code_stats.subsystem_of("src/map_in_core/load.rs"), "map")
+        self.assertEqual(code_stats.subsystem_of("src/values/target_kind.rs"), "values")
+        self.assertIn("values", code_stats.SUBSYSTEM_CATALOG)
         self.assertEqual(code_stats.subsystem_of("tests/smoke.rs"), "sim/scenario-tests")
 
     def test_parse_arch_ratchets(self) -> None:

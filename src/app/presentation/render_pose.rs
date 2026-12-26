@@ -12,6 +12,8 @@ pub struct RenderPose {
     /// Bank direction read from the native SecondaryFacing owner at this
     /// binary frame, without advancing or duplicating its timer.
     pub fly_bank_direction: Option<crate::sim::movement::facing_class::RotationDirection>,
+    /// Pitch and bank from an active player-controlled flight manoeuvre.
+    pub flight_tilt: Option<[f32; 2]>,
     pub angles: [f32; 2],
     pub rocket_pitch: f32,
     /// Kratos `AircraftAttitude.PitchAngle` for voxel Fly aircraft.
@@ -54,6 +56,7 @@ impl RenderPose {
             fly_bank_direction: secondary
                 .filter(|_| fly)
                 .and_then(|f| f.rotation_direction_at(frame)),
+            flight_tilt: None,
             angles: entity.rocking().map_or([0.; 2], |r| r.angles_native()),
             rocket_pitch: entity
                 .locomotor

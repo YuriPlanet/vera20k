@@ -57,3 +57,5 @@ impl FootAirState {
         }
     }
 }
+
+pub const NATIVE_NULL_CELL: (i16, i16) = (0, 0);

@@ -31,7 +31,7 @@ Map=maps/opening.map
 
 无需修改地图。如果本关要求两到四名玩家，在 `[Stage Opening]` 下设置 `MinPlayers=2` 和 `MaxPlayers=4`。要限制为单人，设置 `MaxPlayers=1`。
 
-`campaign.ini` 以 UTF-8 保存，大小不超过 64 KiB。分号开始注释。节名、键名、关卡 ID、角色 ID 与分支 ID 都按 ASCII 忽略大小写比较。ID 使用 ASCII 字母、数字、下划线与连字符。地图路径相对于系列目录，使用正斜杠。清单与其地图都必须落在系列目录内。使用普通文件名，不要盘符、上级目录段，也不要 `CON`、`COM1` 之类的 Windows 保留设备名。
+`campaign.ini` 以 UTF-8 保存，大小不超过 64 KiB。分号开始注释。节名、键名、关卡 ID、角色 ID、分支 ID 以及 House ID/House 引用（`[Roles]` 与 `[Grants]` 中）都按 ASCII 忽略大小写比较。ID 使用 ASCII 字母、数字、下划线与连字符。地图路径相对于系列目录，使用正斜杠。清单与其地图都必须落在系列目录内。使用普通文件名，不要盘符、上级目录段，也不要 `CON`、`COM1` 之类的 Windows 保留设备名。
 
 标题解析依次使用完整区域代码、基础语言，最后是 `Title`。例如 `Title.zh-CN` 先于 `Title.zh`。设置列表按解析出的标题排序。所有翻译都放在同一份清单里。清单摘要包含注释与换行，房间会把它与地图的精确 SHA-256、以及展开 include 之后的地图摘要一起比对。
 

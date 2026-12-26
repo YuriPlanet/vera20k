@@ -272,9 +272,17 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
     let next = poses
         .render_unit_shadow(&atlas, &key, [0, 0], parts)
         .unwrap();
+    assert_eq!(
+        (next.page, next.uv_origin),
+        (first.page, first.uv_origin),
+        "stable atlas-only shadow masks survive begin_frame without re-uploading"
+    );
+    let posed_after = poses
+        .render_unit_shadow(&atlas, &key, [0, 15], posed)
+        .unwrap();
     assert_ne!(
-        next.page, first.page,
-        "begin_frame must discard old shadow-source identities"
+        posed_after.page, masked.page,
+        "begin_frame must discard frame-local posed shadow-source identities"
     );
     poses.submit(&gpu.device, &gpu.queue, &batch);
     let tex = poses.page_texture(next.page).unwrap();
@@ -286,6 +294,19 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
             next.pixel_size.map(|v| v as u32)
         ),
         expected(&data["cases"][0])
+    );
+    let posed_tex = poses.page_texture(posed_after.page).unwrap();
+    assert!(
+        gpu.read_uint_texels(
+            &posed_tex.view,
+            posed_after
+                .uv_origin
+                .map(|v| (v * posed_tex.width as f32).round() as u32),
+            posed_after.pixel_size.map(|v| v as u32)
+        )
+        .iter()
+        .any(|&p| p != 0),
+        "cleared frame-local page must not reuse the previous frame's opaque mask"
     );
 }
 

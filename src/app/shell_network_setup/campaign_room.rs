@@ -26,11 +26,16 @@ use crate::map::campaign_manifest::{CampaignManifest, CampaignStage};
 use crate::map::houses::HouseRoster;
 use crate::map::source::{LoadedMapIni, LoadedMapSource, is_logical_name};
 use crate::sim::campaign_carry_over::StageCarryOver;
+use crate::ui::campaign_shell::CampaignSide;
 use crate::ui::shell::controller::DialogController;
+use crate::ui::skirmish_shell::map_browser::{Campaigns, MissionPick};
 use crate::util::config::GameConfig;
 use crate::util::file_system;
 
+mod briefing;
 mod installed;
+use briefing::MissionKeys;
+pub use briefing::{RoomBriefing, room_briefing};
 
 const CAMPAIGNS: &str = "campaigns";
 const MANIFEST: &str = "campaign.ini";
@@ -39,6 +44,115 @@ pub(super) struct CampaignSeries {
     id: String,
     manifest: CampaignManifest,
     installed_label: Option<String>,
+    mission_keys: Vec<MissionKeys>,
+}
+
+impl CampaignSeries {
+    fn title(&self, strings: &Strings, locale: &str) -> String {
+        match self.installed_label.as_deref() {
+            Some(key) if !key.is_empty() => {
+                return strings
+                    .table()
+                    .and_then(|csf| csf.get(key))
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or(key)
+                    .to_owned();
+            }
+            None => return self.manifest.title(locale).to_owned(),
+            _ => {}
+        }
+        self.manifest
+            .stages
+            .first()
+            .map_or_else(|| self.id.clone(), |s| s.map.clone())
+    }
+
+    fn mission_title(&self, index: usize, strings: &Strings, locale: &str) -> String {
+        if let Some(keys) = self
+            .mission_keys
+            .get(index)
+            .filter(|keys| !keys.title.is_empty())
+            && let Some(csf) = strings.table()
+        {
+            let key = &keys.title;
+            // The short title after the campaign/number in a save name fits
+            // the room's narrow caption. Other translations keep their UI name.
+            let save_key = format!("{key}Sav");
+            if let Some((_, title)) = csf.get(&save_key).and_then(|s| s.split_once(" - "))
+                && !title.is_empty()
+            {
+                return title.to_owned();
+            }
+            if let Some(title) = csf.get(key).filter(|name| !name.is_empty()) {
+                return title.to_owned();
+            }
+        }
+        self.manifest.stages[index].title(locale).to_owned()
+    }
+}
+
+/// An installed campaign uses its menu emblem. Authored missions without
+/// one never borrow a previous map's picture.
+pub fn emblem(process: &ProcessAssets, series: &str) -> Option<CampaignSide> {
+    let registry = process.campaigns()?.get(installed::index(series)?)?;
+    CampaignSide::ALL
+        .into_iter()
+        .find(|side| registry.id().eq_ignore_ascii_case(side.campaign_name()))
+}
+
+/// Build the online host's local picker from the same catalog used to
+/// validate room selections. Merely browsing never publishes an option.
+pub(super) fn chooser(
+    entries: &[CampaignSeries],
+    room: Option<&CampaignRoom>,
+    strings: &Strings,
+    process: &ProcessAssets,
+) -> Campaigns {
+    let locale = crate::i18n::selected_language();
+    let mut list = Campaigns::new(room.map(|room| MissionPick {
+        series: room.series().to_owned(),
+        stage: room.stage().to_owned(),
+    }));
+    for entry in entries {
+        list.add_series(
+            &entry.id,
+            entry.title(strings, &locale),
+            emblem(process, &entry.id),
+            entry
+                .manifest
+                .stages
+                .iter()
+                .enumerate()
+                .map(|(index, stage)| {
+                    (
+                        stage.id.clone(),
+                        entry.mission_title(index, strings, &locale),
+                    )
+                }),
+        );
+    }
+    list
+}
+
+pub(super) fn online_labels(
+    entries: &[CampaignSeries],
+    room: &CampaignRoom,
+    strings: &Strings,
+) -> (String, String) {
+    let locale = crate::i18n::selected_language();
+    if let Some(entry) = selected_series(entries, room)
+        && let Some(index) = entry.manifest.stage_index(room.stage())
+    {
+        let mut title = entry.title(strings, &locale);
+        if entry.installed_label.is_some()
+            && let Some(end) = title.find(" - ")
+        {
+            title.truncate(end);
+        }
+        (title, entry.mission_title(index, strings, &locale))
+    } else {
+        (room.series().to_owned(), room.stage().to_owned())
+    }
 }
 
 fn campaign_roots(game_config: Option<&GameConfig>) -> Vec<PathBuf> {
@@ -79,6 +193,7 @@ pub(super) fn discover(
                     id,
                     manifest,
                     installed_label: None,
+                    mission_keys: Vec::new(),
                 }),
                 Err(error) => log::debug!("Campaign series {id} is unavailable: {error:#}"),
             }
@@ -481,7 +596,7 @@ pub fn online_map_metadata(
     ))
 }
 
-pub(super) fn speed_and_options(session: &MatchSession) -> Result<i32> {
+fn speed_and_options(session: &MatchSession) -> Result<i32> {
     session
         .network_setup()
         .map(|launch| launch.options.game_speed)
@@ -790,6 +905,17 @@ pub(super) fn role_choices(
     stage_role_choices(visible_stage(protocol, session), assigned, room)
 }
 
+/// A stage with no assignable roles has one caption for the entire roster.
+pub fn fixed_role(stage: &CampaignStage) -> Option<&'static str> {
+    stage.roles.is_empty().then(|| {
+        if stage_player_limit(stage) > 1 {
+            "VERA:CampaignSharedHouse"
+        } else {
+            "VERA:CampaignOwnHouse"
+        }
+    })
+}
+
 fn stage_role_choices(
     stage: Option<&CampaignStage>,
     assigned: Option<&PlayingSource>,
@@ -798,12 +924,7 @@ fn stage_role_choices(
     Vec<crate::ui::multiplayer_setup::SetupChoice>,
     Option<usize>,
 ) {
-    if let Some(stage) = stage.filter(|stage| stage.roles.is_empty()) {
-        let label = if stage_player_limit(stage) > 1 {
-            "VERA:CampaignSharedHouse"
-        } else {
-            "VERA:CampaignOwnHouse"
-        };
+    if let Some(label) = stage.and_then(fixed_role) {
         return (vec![choice(-1, crate::i18n::tr(label))], Some(0));
     }
     let mut choices = stage.map_or_else(Vec::new, |stage| {
@@ -840,6 +961,45 @@ fn stage_role_choices(
     (choices, Some(index))
 }
 
+pub(super) enum Edit {
+    Mission(MissionPick),
+    Combo { control: u16, row: u8, value: i32 },
+}
+
+fn select_mission(
+    game_config: Option<&GameConfig>,
+    session: &MatchSession,
+    process_assets: &ProcessAssets,
+    entries: &[CampaignSeries],
+    pick: &MissionPick,
+) -> Result<CampaignRoom> {
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == pick.series)
+        .context("unknown campaign")?;
+    let stage = entry
+        .manifest
+        .stage(&pick.stage)
+        .context("unknown campaign mission")?;
+    let previous = session
+        .campaign_room()
+        .filter(|room| room.series() == entry.id);
+    let room = selected_room(
+        game_config,
+        session,
+        process_assets,
+        &entry.id,
+        &stage.id,
+        previous,
+        Default::default(),
+    )?;
+    ensure!(
+        room.manifest_sha256() == entry.manifest.digest,
+        "campaign catalog changed"
+    );
+    Ok(room)
+}
+
 pub(super) fn select(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
@@ -853,14 +1013,19 @@ pub(super) fn select(
     session_mode: SessionMode,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    control: u16,
-    row: u8,
-    value: i32,
+    edit: Edit,
 ) -> Result<()> {
     use crate::ui::multiplayer_setup::{CAMPAIGN_SERIES, CAMPAIGN_STAGE};
 
-    ensure!(session.host(), "only the host assigns campaign roles");
-    if control == CAMPAIGN_SERIES && value == 0 {
+    ensure!(session.host(), "only the host edits campaigns");
+    if matches!(
+        edit,
+        Edit::Combo {
+            control: CAMPAIGN_SERIES,
+            value: 0,
+            ..
+        }
+    ) {
         return committed_room(
             renderer,
             route,
@@ -895,6 +1060,17 @@ pub(super) fn select(
     }
     let next = (|| -> Result<Option<CampaignRoom>> {
         let entries = &protocol.as_ref().context("no setup")?.campaign_catalog;
+        let (control, row, value) = match edit {
+            Edit::Mission(pick) => {
+                return select_mission(game_config, session, process_assets, entries, &pick)
+                    .map(Some);
+            }
+            Edit::Combo {
+                control,
+                row,
+                value,
+            } => (control, row, value),
+        };
         if control == CAMPAIGN_SERIES {
             let entry = entries
                 .get(usize::try_from(value - 1)?)
@@ -1207,16 +1383,16 @@ mod tests {
                 .unwrap();
             assert_eq!(entry.manifest.stages.len(), 7, "{first}");
             for (index, stage) in entry.manifest.stages.iter().enumerate() {
-                let room = selected_room(
-                    Some(&config),
-                    &session,
-                    &process,
-                    &entry.id,
-                    &stage.id,
-                    None,
-                    Default::default(),
-                )
-                .unwrap();
+                let pick = MissionPick {
+                    series: entry.id.clone(),
+                    stage: stage.id.clone(),
+                };
+                let room =
+                    select_mission(Some(&config), &session, &process, &entries, &pick).unwrap();
+                assert!(session.campaign_room().is_none());
+                assert_eq!(room.stage(), stage.id);
+                assert_eq!(room.series(), entry.id);
+                assert_eq!(room.attempt, 1);
                 let wire = serde_json::to_vec(&room).unwrap();
                 let received: CampaignRoom = serde_json::from_slice(&wire).unwrap();
                 let start = prepare_current(Some(&config), &session, &process, &received).unwrap();
@@ -1253,6 +1429,7 @@ mod tests {
                 )
                 .unwrap(),
                 installed_label: label.map(str::to_owned),
+                mission_keys: Vec::new(),
             });
         }
         let selectors = setup_selectors(&protocol.campaign_catalog, None, true, "Spiel", |_, _| {
@@ -1278,6 +1455,7 @@ mod tests {
             id: "match".into(),
             manifest,
             installed_label: None,
+            mission_keys: Vec::new(),
         }];
         let selectors = setup_selectors(&series, None, true, "Kooperativ", |_, fallback| {
             fallback.to_owned()

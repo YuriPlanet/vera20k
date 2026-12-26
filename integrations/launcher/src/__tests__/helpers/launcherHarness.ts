@@ -110,6 +110,9 @@ export const mocks = {
   },
   // Protocol v4 online backend mocks
   fetchLobbyStats: vi.fn(async () => null as unknown),
+  fetchRejoinOffer: vi.fn(async () => null as unknown),
+  rejoinSavedMatch: vi.fn(async () => ({ pid: 8888, backToRoom: false }) as unknown),
+  forgetRejoin: vi.fn(async () => {}),
   fetchLobbyStatus: vi.fn(async () => null as unknown),
   fetchRememberedAccount: vi.fn(async () => null as unknown),
   forgetRememberedAccount: vi.fn(async () => {}),
@@ -262,6 +265,8 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.maintenanceMessage = null;
   app.state.online.upgradeRequiredMessage = null;
   app.state.online.resumableMatch = null;
+  app.state.online.rejoinOffer = null;
+  app.state.online.rejoining = false;
   app.state.activeRoom.modeId = 1;
   app.state.activeRoom.mode = 'Battle';
   app.state.activeRoom.options.superweaponLimit = 0;
@@ -387,6 +392,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   mocks.runVeraProbe.mockResolvedValue(sampleProbe());
   mocks.fetchLobbyStats.mockResolvedValue(null);
   mocks.fetchLobbyStatus.mockResolvedValue(null);
+  mocks.fetchRejoinOffer.mockResolvedValue(null);
   mocks.fetchLobbyLeaderboard.mockResolvedValue(null);
   mocks.sendLobbyCommand.mockResolvedValue({ events: [] });
 }

@@ -11,44 +11,9 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::Simulation;
 
-pub(super) const NULL_COORD: DriveCoord = DriveCoord { x: 0, y: 0, z: 0 };
-
-pub(super) fn head_or_current(stored: Option<DriveCoord>, current: DriveCoord) -> DriveCoord {
-    stored
-        .filter(|coord| *coord != NULL_COORD)
-        .unwrap_or(current)
-}
-
-/// Physical Object+9C projection: retained XY and the object's world Z,
-/// without resampling changed terrain (an object without an exact coordinate
-/// uses its stored level plus its altitude source).
-pub(super) fn current_coordinate(entity: &GameEntity) -> DriveCoord {
-    let [x, y] = super::ground_pose::position_world_xy(&entity.position);
-    DriveCoord {
-        x,
-        y,
-        z: super::ground_pose::object_world_z_leptons(entity, false, None),
-    }
-}
-
-/// Stored head, before the Head_To null fallback. AtCoord's handoff transform
-/// needs these original XY values even when Head_To resolves to current XYZ.
-pub(super) fn stored_head(entity: &GameEntity) -> Option<DriveCoord> {
-    match entity.locomotor.as_ref()?.active_kind() {
-        LocomotorKind::Drive => entity
-            .locomotor
-            .as_ref()?
-            .track_head(super::track_process::TrackFamily::Drive),
-        LocomotorKind::Ship => entity
-            .locomotor
-            .as_ref()?
-            .track_head(super::track_process::TrackFamily::Ship),
-        LocomotorKind::Walk | LocomotorKind::Mech | LocomotorKind::Hover => {
-            entity.locomotor.as_ref()?.step_head()
-        }
-        _ => None,
-    }
-}
+pub(super) use vera20k_sim_movement_core::sim::movement::foot_coordinate_core::{
+    NULL_COORD, current_coordinate, head_or_current, stored_head,
+};
 
 pub(super) fn navigation_coordinate(
     entity: &GameEntity,

@@ -301,7 +301,7 @@ fn tick_world(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     drop(world);
     let detonations =
         super::shield_break_detonations(&mut sim.interner, emissions.into_shots(), rules);
-    sim.commit_attach_effect_detonations(&detonations, rules, None, &mut effects);
+    sim.commit_projectile_detonations(rules, None, &detonations, &mut effects);
 }
 fn health(sim: &Simulation) -> i32 {
     sim.substrate.entities.health(1).unwrap().current()

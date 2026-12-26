@@ -12,13 +12,13 @@ impl GameEntity {
     }
 
     /// UpdateBehindIndicator (`0x0070F257`) retains the constructed Anim.
-    pub(crate) fn retain_behind_anim(&mut self, anim: AnimId) {
+    pub fn retain_behind_anim(&mut self, anim: AnimId) {
         self.attachments_mut().rare_links.behind_anim = Some(anim);
     }
 
     /// `TechnoClass::Detach @ 0x00710410` (`0x00710415..0x00710421`) clears
     /// only the matching pointer.
-    pub(crate) fn expire_behind_anim(&mut self, anim: AnimId) {
+    pub fn expire_behind_anim(&mut self, anim: AnimId) {
         if self.attachments().rare_links.behind_anim == Some(anim) {
             self.attachments_mut().rare_links.behind_anim = None;
         }
@@ -26,7 +26,7 @@ impl GameEntity {
 
     /// The AI's removal (`0x006FA2F8..0x006FA306`) and the Techno destructor
     /// (`0x006F4667..0x006F4679`) take the Anim for UnInit.
-    pub(crate) fn take_behind_anim(&mut self) -> Option<AnimId> {
+    pub fn take_behind_anim(&mut self) -> Option<AnimId> {
         if self.attachments().rare_links.behind_anim.is_some() {
             self.attachments_mut().rare_links.behind_anim.take()
         } else {
@@ -35,7 +35,7 @@ impl GameEntity {
     }
 
     /// Folded only while held, so objects without one keep their hash.
-    pub(crate) fn hash_behind_anim(&self, hasher: &mut impl Hasher) {
+    pub fn hash_behind_anim(&self, hasher: &mut impl Hasher) {
         if let Some(anim) = self.attachments().rare_links.behind_anim {
             b"behind-anim".hash(hasher);
             anim.hash(hasher);

@@ -28,6 +28,9 @@ pub const MESSAGE_BOX_H: i32 = 326;
 
 /// The wait box's template, whose body is centred (`0x5B2` is SS_CENTER).
 pub const WAIT_TEMPLATE: &str = "0xC4";
+/// VERA's readable notice box: `0xCE`'s retail margins and OK button with a
+/// taller natural-wrap body.
+pub const NOTICE_TEMPLATE: &str = "0xCE.Notice";
 /// VERA's Esc menu: the three-button template, its buttons in a footer.
 pub const FOOTER_TEMPLATE: &str = "0x121.Footer";
 
@@ -143,11 +146,12 @@ pub struct BoxParts {
     pub dialog: RectPx,
     pub body: RectPx,
     pub centred: bool,
+    pub natural_wrap: bool,
     pub buttons: RectTable,
     pub scale: geom::ShellScale,
 }
 
-vera20k_gui::scaled_rects!(BoxParts { [scale] dialog, body, buttons; keep: centred });
+vera20k_gui::scaled_rects!(BoxParts { [scale] dialog, body, buttons; keep: centred, natural_wrap });
 
 impl BoxParts {
     pub fn rect_of(&self, id: u16) -> Option<RectPx> {
@@ -178,6 +182,7 @@ fn parts_in(template: &str, area: RectPx) -> BoxParts {
         dialog,
         body: rects.next().map_or(dialog, |(_, rect)| rect),
         centred: template == WAIT_TEMPLATE,
+        natural_wrap: template == NOTICE_TEMPLATE,
         buttons: rects.collect(),
         scale: geom::RETAIL_SCALE,
     }
@@ -258,6 +263,13 @@ impl ShellBox {
     /// [`Self::message`] with OK only (`0xCE`).
     pub fn notice(body: String, ok: String) -> Self {
         Self::message(body, ok, String::new(), String::new())
+    }
+
+    /// VERA's OK-only notice (`0xCE`) keeping retail margins and OK button
+    /// placement while extending body height with natural wrapping so longer
+    /// prose and diagnostics never squeeze.
+    pub fn readable_notice(body: String, ok: String) -> Self {
+        Self::notice(body, ok).template(NOTICE_TEMPLATE)
     }
 
     pub fn button(mut self, id: u16, caption: impl Into<String>) -> Self {
@@ -364,8 +376,14 @@ impl ShellBox {
         use vera20k_gui::{NodeKind, Prop, Value};
         let body = body_node(gui, root).or_else(|| gui.create(NodeKind::Text, Some(root)).ok());
         if let Some(body) = body {
-            let align = [geom::ShellAlign::NONE, geom::ShellAlign::H_CENTER];
-            let align = Value::Int(i32::from(align[usize::from(parts.centred)].0));
+            let align = if parts.centred {
+                geom::ShellAlign::H_CENTER
+            } else if parts.natural_wrap {
+                geom::ShellAlign::NATURAL_WRAP
+            } else {
+                geom::ShellAlign::NONE
+            };
+            let align = Value::Int(i32::from(align.0));
             set_node_text(gui, body, Prop::Text, &self.body);
             set_if_changed(gui, body, Prop::Align, align);
             set_if_changed(gui, body, Prop::Rect, Value::Rect(parts.body));
@@ -373,9 +391,16 @@ impl ShellBox {
         }
         // Each button's first node: the hidden IDOK may share an id.
         let mut synced = 0u64;
-        let count = gui.tree().children(root).map_or(0, <[vera20k_gui::NodeId]>::len);
+        let count = gui
+            .tree()
+            .children(root)
+            .map_or(0, <[vera20k_gui::NodeId]>::len);
         for index in 0..count {
-            let child = gui.tree().children(root).ok().and_then(|c| c.get(index).copied());
+            let child = gui
+                .tree()
+                .children(root)
+                .ok()
+                .and_then(|c| c.get(index).copied());
             let Some(node) = child else { break };
             let id = gui.id_of(node).and_then(|id| u16::try_from(id).ok());
             let Some(at) = id.and_then(|id| self.buttons.iter().position(|b| b.id == id)) else {
@@ -795,11 +820,7 @@ pub struct WolVerifyLayout {
     pub boxes: [RectPx; 8],
 }
 
-pub fn wol_verify_layout(
-    screen_w: i32,
-    screen_h: i32,
-    scale: geom::ShellScale,
-) -> WolVerifyLayout {
+pub fn wol_verify_layout(screen_w: i32, screen_h: i32, scale: geom::ShellScale) -> WolVerifyLayout {
     // Modern rooms carry the fitted room transform. The classic popup retains
     // its executed native geometry, even in a larger fitted shell.
     let dialog = if scale.is_unscaled() {
@@ -1117,5 +1138,55 @@ mod tests {
             }
         }
         assert_eq!(checked, 27);
+    }
+
+    #[test]
+    fn readable_notice_keeps_retail_margins_and_dialog_id() {
+        let notice = ShellBox::readable_notice("Detail".into(), "OK".into());
+        assert_eq!(notice.dialog, DialogResourceId(0xCE));
+        let parts = notice.parts(800, 600, geom::RETAIL_SCALE);
+        let retail = ShellBox::notice("Detail".into(), "OK".into());
+        let retail_parts = retail.parts(800, 600, geom::RETAIL_SCALE);
+
+        assert!(parts.natural_wrap);
+        assert!(!parts.centred);
+        assert!(!retail_parts.natural_wrap);
+        assert_eq!(parts.dialog, retail_parts.dialog);
+        assert_eq!(
+            (parts.body.x, parts.body.y, parts.body.w),
+            (
+                retail_parts.body.x,
+                retail_parts.body.y,
+                retail_parts.body.w
+            )
+        );
+        assert_eq!(parts.body.h, 208);
+        assert_eq!(
+            parts.rect_of(control::OK),
+            retail_parts.rect_of(control::OK)
+        );
+        let ok = parts.rect_of(control::OK).unwrap();
+        assert!(parts.body.y + parts.body.h < ok.y);
+
+        // `natural_wrap` survives scaling through `scaled_rects!`.
+        for (w, h) in [(1280, 720), (1920, 1080)] {
+            let scale = geom::shell_scale_for_window(w, h);
+            let scaled = notice.parts(w, h, scale);
+            assert!(scaled.natural_wrap);
+            assert!(!scaled.centred);
+            assert!(scaled.body.y + scaled.body.h < scaled.rect_of(control::OK).unwrap().y);
+        }
+
+        let mut gui = vera20k_gui::Gui::new(16);
+        let root = gui.create(vera20k_gui::NodeKind::Dialog, None).unwrap();
+        super::super::page::ensure_built(&mut gui, root, || notice.nodes());
+        notice.sync(&mut gui, root, &parts);
+        let body = body_node(&gui, root).unwrap();
+        assert_eq!(
+            gui.get(body, vera20k_gui::Prop::Align),
+            Ok(Some(&vera20k_gui::Value::Int(i32::from(
+                geom::ShellAlign::NATURAL_WRAP.0
+            ))))
+        );
     }
 }

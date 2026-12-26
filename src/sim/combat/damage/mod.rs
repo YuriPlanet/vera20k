@@ -202,4 +202,8 @@ pub(crate) struct DamageOutcome {
     /// hostile-hit latch lives in that postlude, so a zero HP delta can still
     /// be observable while an early Techno gate or Psychedelic return cannot.
     pub reached_survivor_postlude: bool,
+    /// The warhead's packet passed every immunity on a living object, also
+    /// when it comes to zero or heals: what a Wasm module's `HitByWarhead`
+    /// reports. No native receiver reads it.
+    pub accepted: bool,
 }

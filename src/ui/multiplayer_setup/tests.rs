@@ -3,6 +3,167 @@
 use super::*;
 
 #[test]
+fn online_campaign_layout_keeps_every_page_of_players_clear_of_controls() {
+    for host in [true, false] {
+        let dialog = SetupDialog {
+            host,
+            modern: true,
+            flavor: SetupFlavor::Wol,
+        };
+        for (w, h) in [
+            (640, 480),
+            (800, 600),
+            (1280, 720),
+            (1440, 900),
+            (1920, 1080),
+        ] {
+            let fitted = w > 800;
+            let mut layout = MultiplayerSetupLayout::new(dialog, w, h, fitted);
+            let sidebar = (layout.map_preview, layout.mode_label, layout.map_label);
+            layout.arrange_campaign(dialog);
+            let panels = layout.campaign.unwrap();
+            // Four multi-line tasks still need the full briefing on the small shell.
+            assert!(panels.briefing.h >= 214);
+            let scale = layout.page.scale;
+            let inside = |outer: RectPx, r: RectPx| {
+                assert!(
+                    r.w > 0
+                        && r.h > 0
+                        && r.x >= outer.x
+                        && r.y >= outer.y
+                        && r.x + r.w <= outer.x + outer.w
+                        && r.y + r.h <= outer.y + outer.h,
+                    "{w}x{h} {r:?} outside {outer:?}"
+                );
+            };
+            let items = vec![RosterItem::Row; 30];
+            let frame = layout.roster_frame();
+            let scroll = roster_scroll(&items, frame);
+            assert!(scroll.max_top > 0);
+            let places = roster_page(&items, scroll.stops[scroll.max_top], frame);
+            assert_eq!(places.last().unwrap().item, 29);
+            layout.arrange_roster(&places, &std::array::from_fn(|_| None));
+            layout.fit_team_bar(dialog, false, host);
+            for (i, _) in places.iter().enumerate() {
+                let panel = scale.scale_rect(panels.players);
+                inside(panel, layout.roster_rows[i]);
+                inside(panel, layout.status_rect(i).unwrap());
+                inside(panel, layout.combos[i][0]);
+                inside(panel, layout.combos[i][1]);
+                assert!(layout.combos[i][0].x + layout.combos[i][0].w <= layout.combos[i][1].x);
+            }
+            let settings = scale.scale_rect(panels.settings);
+            let screen = RectPx::new(0, 0, w, h);
+            for panel in [
+                panels.players,
+                panels.briefing,
+                panels.settings,
+                panels.chat,
+            ] {
+                inside(screen, scale.scale_rect(panel));
+                assert!(scale.scale_rect(panel).x + scale.scale_rect(panel).w <= sidebar.0.x);
+            }
+            inside(scale.scale_rect(panels.chat), layout.chat);
+            inside(settings, layout.control_rect(DIFFICULTY).unwrap());
+            if host {
+                for id in [ROOM_SIZE, AUTO_READY, SEAT_MENU] {
+                    inside(settings, layout.control_rect(id).unwrap());
+                }
+            } else {
+                assert!(layout.auto_ready.is_none() && layout.seat_menu.is_none());
+            }
+            let mut open = MultiplayerSetupLayout::new_with_chat_log(dialog, w, h, fitted, true);
+            open.arrange_campaign(dialog);
+            assert_eq!(layout.chat_log, open.chat_log);
+            assert!(!layout.chat_log_expanded());
+            assert!(
+                layout.chat_log.y
+                    >= scale.scale_rect(panels.briefing).y + scale.scale_rect(panels.briefing).h
+            );
+            assert!(layout.chat_log.x >= settings.x + settings.w);
+            assert_eq!(
+                sidebar,
+                (layout.map_preview, layout.mode_label, layout.map_label)
+            );
+        }
+    }
+}
+
+#[test]
+fn campaign_status_reuses_the_whole_side_cell_and_controls_hit_their_new_rects() {
+    let mut view = vera_room_view();
+    view.campaign = true;
+    let status = SetupColumn::Country.control(0);
+    view.combos.push(SetupCombo {
+        id: status,
+        row: 0,
+        enabled: false,
+        visible: true,
+        selected: Some(0),
+        choices: vec![SetupChoice {
+            value: -1,
+            text: "Ready".into(),
+            swatch: None,
+            greyed: false,
+        }],
+        list_w: 0,
+    });
+    for id in [DIFFICULTY, ROOM_SIZE] {
+        view.trackbars.push(SetupTrackbar {
+            id,
+            value: 1,
+            range: TrackbarRange::new(0, 2, 1),
+            enabled: true,
+            visible: true,
+        });
+    }
+    let ui = MultiplayerSetupState::default();
+    for (w, h) in [(640, 480), (800, 600), (1280, 720)] {
+        let mut layout = MultiplayerSetupLayout::new(view.dialog, w, h, w > 800);
+        layout.arrange_campaign(view.dialog);
+        view.places = roster_page(&[RosterItem::Row], 0, layout.roster_frame());
+        layout.arrange_roster(&view.places, &view.headers);
+        let controller = widgets(&ui, &view, &layout);
+        assert_eq!(
+            controller.prop(view.page().dialog, status, Prop::TextInset),
+            Some(&Value::Rect(RectPx::default())),
+        );
+        for id in [DIFFICULTY, ROOM_SIZE, CHAT] {
+            let r = layout.control_rect(id).unwrap();
+            let center = (r.x + r.w / 2, r.y + r.h / 2);
+            assert_eq!(hit(&controller, center, false), Some(id), "{w}x{h} {id}");
+        }
+    }
+}
+
+#[test]
+fn classic_and_lan_campaigns_keep_their_layout() {
+    for (flavor, modern) in [(SetupFlavor::Lan, true), (SetupFlavor::Wol, false)] {
+        let dialog = SetupDialog {
+            host: true,
+            modern,
+            flavor,
+        };
+        let mut layout = MultiplayerSetupLayout::new(dialog, 800, 600, true);
+        let original = (
+            layout.chat_log,
+            layout.control_rect(DIFFICULTY),
+            layout.roster_area,
+        );
+        layout.arrange_campaign(dialog);
+        assert!(layout.campaign.is_none());
+        assert_eq!(
+            original,
+            (
+                layout.chat_log,
+                layout.control_rect(DIFFICULTY),
+                layout.roster_area
+            )
+        );
+    }
+}
+
+#[test]
 fn chat_drawer_animates_upward_and_reverses_smoothly() {
     let rest = RectPx::new(120, 420, 520, 96);
     let expanded = RectPx::new(120, 40, 520, 476);
@@ -1159,7 +1320,7 @@ fn vera_room_view() -> SetupView {
         trackbars: Vec::new(),
         checks: [false; 5],
         session_checks: [false; 5],
-        room_checks: [false; 11],
+        room_checks: [false; 10],
         vera_pathfinding: true,
         row_icons: std::array::from_fn(|_| None),
         headers: std::array::from_fn(|_| None),
@@ -1182,6 +1343,20 @@ fn accept_prompt_flash_starts_off_stops_and_restarts_at_its_own_phase() {
     assert!(!ui.accept_highlight(false, now + std::time::Duration::from_millis(1500)));
     assert!(!ui.accept_highlight(true, now + std::time::Duration::from_millis(1600)));
     assert!(ui.accept_highlight(true, now + std::time::Duration::from_millis(2600)));
+}
+
+#[test]
+fn only_an_unlocked_online_host_can_reopen_the_map_picker_during_a_campaign() {
+    let mut view = vera_room_view();
+    view.campaign = true;
+    assert!(view.enabled(CHOOSE_MAP));
+    view.locked = true;
+    assert!(!view.enabled(CHOOSE_MAP));
+    view.locked = false;
+    view.dialog.host = false;
+    assert!(!view.enabled(CHOOSE_MAP));
+    view.dialog = dialog(true, SetupFlavor::Lan, true);
+    assert!(!view.enabled(CHOOSE_MAP));
 }
 
 #[test]
@@ -1313,60 +1488,12 @@ fn unit_rebalance_checkbox_shows_help_and_only_the_host_can_toggle_it() {
 }
 
 #[test]
-fn allow_automation_checkbox_shows_help_and_only_the_host_can_toggle_it() {
-    let index = ROOM_CHECKBOXES
-        .iter()
-        .position(|&id| id == ALLOW_AUTOMATION)
-        .unwrap();
-    for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
-        let mut view = vera_room_view();
-        let page = RoomBox::MoreOptions;
-        let toggle =
-            |view: &SetupView, on| action(view, page, PageEvent::Toggled(ALLOW_AUTOMATION, on));
-        let mut ui = MultiplayerSetupState::default();
-        ui.show_game_options(Some(RoomBox::MoreOptions));
-        for enabled in [false, true] {
-            view.room_checks[index] = enabled;
-            view.dialog = dialog(true, flavor, true);
-            assert!(view.enabled(ALLOW_AUTOMATION));
-            assert_eq!(
-                tooltip_key(view.dialog, ALLOW_AUTOMATION).as_deref(),
-                Some(game_options::ALLOW_AUTOMATION_HELP)
-            );
-            assert_eq!(
-                toggle(&view, !enabled),
-                Some(SetupAction::Toggle {
-                    control: ALLOW_AUTOMATION
-                })
-            );
-            view.locked = true;
-            assert!(!view.enabled(ALLOW_AUTOMATION));
-            view.locked = false;
-            view.dialog = dialog(false, flavor, true);
-            assert!(!view.enabled(ALLOW_AUTOMATION));
-            assert_eq!(
-                tooltip_key(view.dialog, ALLOW_AUTOMATION).as_deref(),
-                Some(game_options::ALLOW_AUTOMATION_HELP)
-            );
-            let layout = MultiplayerSetupLayout::new(view.dialog, 800, 600, false);
-            let controller = widgets(&ui, &view, &layout);
-            let root = controller.root_in(GAME_OPTIONS_BOX).unwrap();
-            let gui = controller.gui();
-            let node = gui.find_id(root, i32::from(ALLOW_AUTOMATION)).unwrap();
-            assert_eq!(
-                gui.get(node, Prop::Visible).unwrap(),
-                Some(&Value::Bool(true))
-            );
-            assert_eq!(
-                gui.get(node, Prop::Enabled).unwrap(),
-                Some(&Value::Bool(false))
-            );
-            assert_eq!(
-                gui.get(node, Prop::Checked).unwrap(),
-                Some(&Value::Bool(enabled))
-            );
-        }
-    }
+fn allow_automation_checkbox_is_hidden_from_room_game_options() {
+    assert!(
+        ROOM_CHECKBOX_LABELS
+            .iter()
+            .all(|&label| label != "VERA:AllowAutomation")
+    );
 }
 
 /// The open popup takes every press, over the room's rows too; closed,

@@ -328,6 +328,161 @@ fn sequenced_pair_paced(
     )
 }
 
+/// Complete the same hop handshake the lobby needs before loading. No game
+/// has sent its ordering Ready yet.
+fn admitted_before_loading(boundaries: &[Boundary], relay: &mut LoopbackRelay) {
+    for now in (16_000..17_000u32).step_by(16) {
+        for boundary in boundaries {
+            boundary.live.borrow_mut().transport.service(now >> 4);
+        }
+        relay.pass(u64::from(now), |_| true);
+        if boundaries
+            .iter()
+            .all(|b| b.live.borrow().transport.relay_ready())
+        {
+            return;
+        }
+    }
+    panic!("relay did not admit both loading players");
+}
+
+#[test]
+fn peer_timing_recovers_after_the_first_reliable_request_expired() {
+    let (_, _, _, boundaries, mut relay) = sequenced_pair();
+    admitted_before_loading(&boundaries, &mut relay);
+    let mut first = boundaries[0].live.borrow_mut();
+    let mut second = boundaries[1].live.borrow_mut();
+    let sender = &mut first.transport;
+    let peer = &mut second.transport;
+    sender.set_retry_timing(
+        RetryTiming {
+            retry_delta: 15,
+            max_retries: u32::MAX,
+            timeout: 600,
+        },
+        true,
+    );
+    let initial = sender.global().next_send_sequence();
+    sender.begin_relay_peer_probes(&[1]).unwrap();
+    // Lose all replies for eleven seconds. This outlasts one reliable
+    // measurement but leaves time inside the lobby's 30-second deadline.
+    for now in (17_008..35_008u32).step_by(32) {
+        let report = sender.service(now >> 4);
+        peer.service(now >> 4);
+        relay.pass(u64::from(now), |_| now >= 28_008);
+        assert!(!report.delivery_failed(), "probe lost at {now}");
+        if sender.relay_peer_round_trips().is_some() {
+            assert!(now >= 28_008);
+            break;
+        }
+    }
+    let measurements = sender.relay_peer_round_trips().expect("missing timing");
+    assert_eq!(measurements.len(), 1);
+    assert_eq!(measurements[0].0, 1);
+    assert!(measurements[0].1 < 5000, "measure from the new request");
+    assert_eq!(sender.global().next_send_sequence(), initial + 2);
+}
+
+#[test]
+fn peer_timing_replaces_only_the_missing_request_and_has_a_retry_limit() {
+    use crate::net::udp::relay_peer_endpoint;
+
+    let (_, _, _, boundaries, mut relay) = sequenced_pair();
+    admitted_before_loading(&boundaries, &mut relay);
+    let mut first = boundaries[0].live.borrow_mut();
+    let mut second = boundaries[1].live.borrow_mut();
+    let sender = &mut first.transport;
+    sender.set_retry_timing(
+        RetryTiming {
+            retry_delta: 1,
+            max_retries: u32::MAX,
+            timeout: 20,
+        },
+        true,
+    );
+    let initial = sender.global().next_send_sequence();
+    // Only player 1 answers. An unrelated send to 2 must still fail.
+    sender.begin_relay_peer_probes(&[1, 2]).unwrap();
+    sender
+        .global_mut()
+        .send_reliable_batch(b"ordinary", &[relay_peer_endpoint(2).unwrap()])
+        .unwrap();
+    let mut discarded = 0;
+    for now in (17_008..19_008u32).step_by(16) {
+        discarded += sender.service(now >> 4).discarded_global_sends;
+        second.transport.service(now >> 4);
+        relay.pass(u64::from(now), |_| true);
+    }
+    assert_eq!(discarded, 2, "ordinary send and exhausted probe");
+    assert_eq!(sender.global().next_send_sequence(), initial + 3 + 2);
+    assert_eq!(sender.global().queued_send_count(), 0);
+    assert_eq!(sender.relay_peer_round_trips(), None);
+}
+
+#[test]
+fn a_short_break_during_loading_rechecks_the_hop_and_starts_both_players() {
+    let (_, _, _, boundaries, mut relay) = sequenced_pair();
+    admitted_before_loading(&boundaries, &mut relay);
+    // Lose the first game's requests between admission and ordering. The
+    // second game reaches Ready and keeps receiving a waiting status.
+    let mut retried = false;
+    for now in (17_008..25_008u32).step_by(32) {
+        {
+            let mut first = boundaries[0].live.borrow_mut();
+            first.service_transport(now >> 4);
+            if now < 20_508 {
+                retried |= !first.transport.relay_ready();
+                relay.received();
+            }
+        }
+        boundaries[1].live.borrow_mut().service_transport(now >> 4);
+        relay.pass(u64::from(now), |_| true);
+        if boundaries
+            .iter()
+            .all(|b| b.live.borrow().delivery_counters().unwrap().started)
+        {
+            break;
+        }
+    }
+    assert!(
+        retried,
+        "recheck the hop before its usual ten-second timeout"
+    );
+    for boundary in &boundaries {
+        let counts = boundary.live.borrow().delivery_counters().unwrap();
+        assert!(counts.started);
+        assert_eq!(counts.failure, None);
+    }
+}
+
+#[test]
+fn an_unanswered_start_ends_and_names_which_step_failed() {
+    for (admitted, replied, expected) in [
+        (false, false, "start_send_failed"),
+        (true, false, "start_no_reply"),
+        (true, true, "start_reply_lost"),
+    ] {
+        let (_, _, _, boundaries, mut relay) = sequenced_pair();
+        if admitted {
+            admitted_before_loading(&boundaries, &mut relay);
+        }
+        let mut game = boundaries[0].live.borrow_mut();
+        for now in (17_008..82_000u32).step_by(160) {
+            game.service_transport(now >> 4);
+            if replied && now < 18_000 {
+                relay.pass(u64::from(now), |_| true);
+            }
+            if now < 77_008 {
+                assert!(!game.has_terminal_network_error());
+            }
+        }
+        assert!(game.has_terminal_network_error());
+        let counts = game.delivery_counters().unwrap();
+        assert!(!counts.started);
+        assert_eq!(counts.failure, Some(expected));
+    }
+}
+
 /// The relay answers a second game with a different start agreement by an
 /// error it counts nowhere, so that game's report has to name it.
 #[test]

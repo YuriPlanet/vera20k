@@ -285,7 +285,51 @@ pub struct ScreenSpan {
 
 /// Last presented world-pixel anchors of interpolated mobile units, by entity
 /// stable id (`presentation::unit_motion::UnitMotion::painted_anchors`).
-pub type PaintedAnchors = crate::util::lookup_hash::LookupMap<u64, [f32; 2]>;
+#[derive(Clone, Debug, Default)]
+pub struct PaintedAnchors {
+    pub units: crate::util::lookup_hash::LookupMap<u64, [f32; 2]>,
+    /// Where VERA's radar contacts show (`presentation::radar_coverage`), each
+    /// by the id of the unseen object it stands for.
+    pub radar_contacts: std::collections::BTreeMap<u64, PaintedContact>,
+    /// How far from one the pointer still picks it.
+    pub radar_contact_reach: f32,
+}
+
+/// The displayed estimate in the two coordinate systems used for picking.
+#[derive(Clone, Copy, Debug)]
+pub struct PaintedContact {
+    pub world: [f32; 2],
+    pub map: [f32; 2],
+}
+
+/// Only the hover animation needs an identity. Orders use the estimated cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RadarContact {
+    pub stable_id: u64,
+    pub cell: (u16, u16),
+}
+
+impl PaintedAnchors {
+    pub fn nearest_contact(
+        &self,
+        pointer: [f32; 2],
+        reach: f32,
+        project: impl Fn(&PaintedContact) -> [f32; 2],
+    ) -> Option<RadarContact> {
+        self.radar_contacts
+            .iter()
+            .filter_map(|(&stable_id, contact)| {
+                let [x, y] = project(contact);
+                let distance = (x - pointer[0]).powi(2) + (y - pointer[1]).powi(2);
+                (distance < reach * reach).then_some((distance, stable_id, contact.map))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, stable_id, [x, y])| RadarContact {
+                stable_id,
+                cell: (x as u16, y as u16),
+            })
+    }
+}
 
 // Cursor identity and software-cursor DTOs are render-owned (F06);
 // re-exported so app consumers keep their paths.
@@ -477,6 +521,9 @@ pub struct BuildingPlacementTarget {
     product_id: Option<u64>,
     /// House+30 at4FB8C4 is captured as the existing command House identity.
     owner: crate::sim::intern::InternedId,
+    /// Offline Cheat Panel placement has no factory product; it reuses the
+    /// same placement grid/latch/ghost with a relaxed admission authority.
+    cheat: bool,
 }
 
 impl BuildingPlacementTarget {
@@ -489,7 +536,21 @@ impl BuildingPlacementTarget {
             type_id,
             product_id,
             owner,
+            cheat: false,
         }
+    }
+
+    pub fn new_cheat(type_id: String, owner: crate::sim::intern::InternedId) -> Self {
+        Self {
+            type_id,
+            product_id: None,
+            owner,
+            cheat: true,
+        }
+    }
+
+    pub fn is_cheat(&self) -> bool {
+        self.cheat
     }
 
     pub fn type_id(&self) -> &str {
@@ -527,6 +588,15 @@ pub enum TargetingMode {
 }
 
 impl TargetingMode {
+    /// Arm the foundation placement cursor for an offline Cheat Panel
+    /// building order, with no factory product behind it.
+    pub fn cheat_building_placement(
+        type_id: String,
+        owner: crate::sim::intern::InternedId,
+    ) -> Self {
+        Self::BuildingPlacement(BuildingPlacementTarget::new_cheat(type_id, owner))
+    }
+
     pub fn as_building_placement(&self) -> Option<&str> {
         match self {
             Self::BuildingPlacement(target) => Some(target.type_id()),

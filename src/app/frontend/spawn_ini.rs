@@ -251,7 +251,7 @@ pub struct RelaySpawn {
     pub watch: bool,
     /// The launch speed the ordering certificate's fixed clock names.
     pub game_speed: i32,
-    /// `[Relay] AdmissionTimeout`: each admission barrier's client deadline.
+    /// `[Relay] AdmissionTimeout`: the client's relay connection deadline.
     pub admission_timeout: crate::util::time::Duration,
     /// `[Relay] ResumePings`/`ResumeCursor`: this process replaces one that
     /// left a match already under way.
@@ -436,7 +436,17 @@ impl SpawnRequest {
             relay.room = Some(room);
         }
         match &mut request.game {
-            SpawnGame::Skirmish(session) => resolve_client_map(directory, session, None)?,
+            SpawnGame::Skirmish(session) => {
+                // Some launchers write Windows separators even on Unix. Prefer
+                // an existing literal filename before trying the portable path.
+                if let Some(raw) = session.selected_map_file.as_mut()
+                    && raw.contains('\\')
+                    && !crate::util::file_system::is_file(directory.join(&*raw))
+                {
+                    *raw = raw.replace('\\', "/");
+                }
+                resolve_client_map(directory, session, None)?;
+            }
             SpawnGame::Network(network) => {
                 let room_map = match &network.transport {
                     SpawnTransport::Relay(relay) => {
@@ -1071,6 +1081,7 @@ fn skirmish(
         auto_balance: false,
         queue: Vec::new(),
         host_rules: Default::default(),
+        seat_credits: Vec::new(),
     };
     let mut session = SkirmishLaunchSession::from_rows(
         mode,
@@ -1525,7 +1536,13 @@ fn transport(
             token.bytes().all(|byte| byte.is_ascii_graphic()),
             "[Relay] Token must be visible ASCII"
         );
-        let admission_timeout = ranged(relay, "AdmissionTimeout", 30, 30, 180)?;
+        let admission_timeout = ranged(
+            relay,
+            "AdmissionTimeout",
+            crate::app::shell_wol::live_service::RELAY_ADMISSION_TIMEOUT.as_secs() as i32,
+            30,
+            180,
+        )?;
         let resume = relay
             .is_present("ResumePings")
             .then(|| relay_resume(relay, player_count))

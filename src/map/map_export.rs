@@ -8,11 +8,13 @@
 //! one caller is `RandomMapSetupDialog__Proc` at 0x00596A8B), is not ported.
 //! This writer emits the formats gamemd's readers take (`ReadIsoMapPack5`
 //! 0x0056BB93, the overlay packs, `[Terrain]` and `[Waypoints]` at radix 1000).
+//! Only columns beyond the decimal X range use VERA's marked cell format.
 //! A map holding an overlay id above 254 is written with `NewINIFormat=5` and
 //! the word-width `OverlayPack` that Phobos' reader expects.
 
 use std::fmt::Write as _;
 
+use crate::map::cell_text;
 use crate::map::entities::{EntityCategory, MapEntity};
 use crate::map::map_file::MapFile;
 use crate::util::base64::base64_encode;
@@ -23,8 +25,6 @@ const PACK_BLOCK: usize = 8192;
 const PACK_LINE: usize = 70;
 /// The overlay byte of a cell without one.
 const NO_OVERLAY: u8 = 0xFF;
-/// `[Terrain]` and `[Waypoints]` key radix under `NewINIFormat=4`.
-const CELL_RADIX: u32 = 1000;
 
 /// A map thumbnail for `[Preview]` / `[PreviewPack]`: `width * height` RGBA
 /// pixels, rows top down.
@@ -83,7 +83,7 @@ fn write_map_text(
         "[Basic]\nName={name}\nNewINIFormat={new_ini_format}\nMultiplayerOnly=1\nOfficial=no\n\
          GameMode=standard\nMinPlayer={min_players}\nMaxPlayer={max_players}\n\
          MinPlayers={min_players}\nMaxPlayers={max_players}\n\n\
-         [Map]\nTheater={}\nSize=0,0,{},{}\nLocalSize={},{},{},{}\n\n",
+         [Map]\nTheater={}\nSize=0,0,{},{}\nLocalSize={},{},{},{}\n",
         header.theater,
         header.width,
         header.height,
@@ -92,6 +92,19 @@ fn write_map_text(
         header.local_width,
         header.local_height,
     )?;
+
+    if map
+        .waypoints
+        .values()
+        .any(|w| cell_text::needs_wide(w.rx, w.ry))
+        || map
+            .terrain_objects
+            .iter()
+            .any(|t| cell_text::needs_wide(t.rx, t.ry))
+    {
+        writeln!(out, "{}={}", cell_text::FORMAT_KEY, cell_text::WIDE_VERSION)?;
+    }
+    out.push('\n');
 
     // The generated map's own extra sections (lighting, rules overrides).
     // Every caller exports a freshly generated map whose ini holds only those:
@@ -157,14 +170,14 @@ fn write_map_text(
     waypoints.sort_by_key(|(index, _)| **index);
     out.push_str("[Waypoints]\n");
     for (index, waypoint) in waypoints {
-        let cell = u32::from(waypoint.ry) * CELL_RADIX + u32::from(waypoint.rx);
+        let cell = cell_text::encode(waypoint.rx, waypoint.ry);
         writeln!(out, "{index}={cell}")?;
     }
     out.push('\n');
 
     out.push_str("[Terrain]\n");
     for object in &map.terrain_objects {
-        let cell = u32::from(object.ry) * CELL_RADIX + u32::from(object.rx);
+        let cell = cell_text::encode(object.rx, object.ry);
         writeln!(out, "{cell}={}", object.name)?;
     }
     out.push('\n');
@@ -274,6 +287,8 @@ fn object_line(entity: &MapEntity) -> String {
         ..
     } = entity;
     let high = u8::from(entity.high);
+    let recruitable_a = u8::from(entity.recruitable_a);
+    let recruitable_b = u8::from(entity.recruitable_b);
     let group = entity.group;
     let veterancy = entity.veterancy.unwrap_or(0);
     let base = format!("{owner},{type_id},{health},{cell_x},{cell_y}");
@@ -286,11 +301,15 @@ fn object_line(entity: &MapEntity) -> String {
         }
         // ...,SubCell,Mission,Facing,Tag,Veterancy,Group,High,Recruitable A/B
         EntityCategory::Infantry => {
-            format!("{base},{sub_cell},None,{facing},None,{veterancy},{group},{high},1,0")
+            format!(
+                "{base},{sub_cell},None,{facing},None,{veterancy},{group},{high},{recruitable_a},{recruitable_b}"
+            )
         }
         // ...,Facing,Mission,Tag,Veterancy,Group,High,FollowsIndex,Recruitable A/B
         EntityCategory::Unit => {
-            format!("{base},{facing},None,None,{veterancy},{group},{high},-1,1,0")
+            format!(
+                "{base},{facing},None,None,{veterancy},{group},{high},-1,{recruitable_a},{recruitable_b}"
+            )
         }
         // ...,Facing,Mission,Tag,Veterancy,Group,Recruitable A/B
         EntityCategory::Aircraft => {
@@ -316,7 +335,105 @@ fn push_pack(out: &mut String, section: &str, bytes: &[u8]) -> std::fmt::Result 
 #[cfg(all(test, tests_map))]
 mod tests {
     use super::*;
-    use crate::map::overlay::OverlayEntry;
+    use crate::map::overlay::{OverlayEntry, TerrainObject};
+    use crate::map::waypoints::Waypoint;
+
+    fn colossal_map() -> MapFile {
+        let mut map = crate::map::rmg::emit::empty_map_file(&Default::default(), 500, 500);
+        map.cells.push(crate::map::map_file::MapCell {
+            rx: 1000,
+            ry: 510,
+            tile_index: 0,
+            sub_tile: 0,
+            z: 0,
+            legacy_ice_byte: 0,
+        });
+        map
+    }
+
+    #[test]
+    fn colossal_starts_and_trees_round_trip_including_colliding_decimal_keys() {
+        use crate::map::playfield::{PlayfieldBounds, size_diamond_contains};
+
+        let mut map = colossal_map();
+        let field = PlayfieldBounds::from_map_header(&map.header);
+        for (index, rx, ry) in [
+            (0, 999, 510),
+            (1, 1000, 510),
+            (2, 1007, 509),
+            (702, 1006, 508),
+        ] {
+            assert!(size_diamond_contains(504, 512, (rx as i16, ry as i16)));
+            assert!(field.contains_geometry_packed(rx.into(), ry.into()));
+            map.waypoints.insert(index, Waypoint { index, rx, ry });
+            map.terrain_objects.push(TerrainObject {
+                rx,
+                ry,
+                name: "TREE01".into(),
+            });
+        }
+        // An unrelated raw entry occupies the old alias of (1000,510).
+        map.terrain_objects.insert(
+            2,
+            TerrainObject {
+                rx: 0,
+                ry: 511,
+                name: "TREE02".into(),
+            },
+        );
+        let text = multiplayer_map_text(&map, "Colossal", 2, 3, None, None);
+        assert!(text.contains("VeraCellFormat=1\n"));
+        assert!(text.contains("[Waypoints]\n0=510999\n1=105101000\n2=105091007\n"));
+        assert!(text.contains("[Terrain]\n510999=TREE01\n105101000=TREE01\n511000=TREE02\n"));
+        let loaded = MapFile::from_bytes(text.as_bytes()).unwrap();
+        assert_eq!(loaded.waypoints, map.waypoints);
+        let terrain = |map: &MapFile| {
+            map.terrain_objects
+                .iter()
+                .map(|t| (t.rx, t.ry, t.name.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(terrain(&loaded), terrain(&map));
+        let menu = crate::map::scenario_menu::read_map_menu_entry_from_ini(&loaded.ini, "edge.map");
+        assert_eq!(menu.player_capacity, 3);
+        assert_eq!(
+            menu.multiplayer_start_waypoints,
+            [map.waypoints[&0], map.waypoints[&1], map.waypoints[&2]]
+        );
+    }
+
+    #[test]
+    fn only_wide_text_sections_require_the_cell_marker() {
+        let mut map = colossal_map();
+        map.waypoints.insert(
+            0,
+            Waypoint {
+                index: 0,
+                rx: 999,
+                ry: 510,
+            },
+        );
+        map.terrain_objects.push(TerrainObject {
+            rx: 999,
+            ry: 510,
+            name: "TREE01".into(),
+        });
+        let export = |map: &MapFile| multiplayer_map_text(map, "Ordinary", 2, 2, None, None);
+        let ordinary = export(&map);
+        assert!(!ordinary.contains("VeraCellFormat"));
+        assert!(ordinary.contains(
+            "LocalSize=2,5,500,500\n\n[Waypoints]\n0=510999\n\n[Terrain]\n510999=TREE01\n\n"
+        ));
+        map.terrain_objects[0].rx = 1000;
+        let trees = MapFile::from_bytes(export(&map).as_bytes()).unwrap();
+        assert_eq!(trees.terrain_objects[0].rx, 1000);
+        assert_eq!(trees.waypoints[&0].rx, 999);
+        map.terrain_objects[0].rx = 999;
+        map.waypoints.get_mut(&0).unwrap().rx = 1000;
+        let starts = MapFile::from_bytes(export(&map).as_bytes()).unwrap();
+        assert_eq!(starts.terrain_objects[0].rx, 999);
+        assert_eq!(starts.waypoints[&0].rx, 1000);
+    }
 
     /// The overlay planes take the row width the map reader uses for this
     /// `Size`, even when no overlay itself sits at 512 or beyond.
@@ -376,6 +493,55 @@ mod tests {
             .map(|o| (o.rx, o.ry, o.overlay_id, o.frame))
             .collect();
         assert_eq!(placed, [(3, 1, 300, 7)]);
+    }
+
+    #[test]
+    fn generated_neutral_defenders_keep_both_recruitment_flags_on_export() {
+        use crate::map::rmg::{
+            MapGeometry, RmgGrid, RmgOptions, emit, phases::urban_areas::UrbanObject,
+        };
+
+        let options = RmgOptions::default();
+        let geometry = MapGeometry::from_options(&options);
+        let mut map = emit::empty_map_from_geometry(&options, geometry);
+        emit::populate(&mut map, &RmgGrid::from_geometry(geometry), &[], &[], &[]);
+        let guards = [
+            ("SREF", EntityCategory::Unit, (44, 50)),
+            ("VIRUS", EntityCategory::Infantry, (43, 52)),
+        ]
+        .map(|(name, category, cell)| UrbanObject {
+            name: name.into(),
+            category,
+            cell,
+            facing: 64,
+            derelict: false,
+        });
+        emit::populate_urban(&mut map, &guards);
+
+        // A base defense call needs both permissions. Check asymmetric
+        // pairs as well to catch swapped columns or a fixed pair of ones.
+        assert!(
+            map.entities
+                .iter()
+                .all(|e| e.recruitable_a && e.recruitable_b)
+        );
+        for flags in [(true, true), (false, true), (true, false), (false, false)] {
+            for guard in &mut map.entities {
+                (guard.recruitable_a, guard.recruitable_b) = flags;
+            }
+            let text = multiplayer_map_text(&map, "Defenders", 2, 2, None, None);
+            let read = MapFile::from_bytes(text.as_bytes()).unwrap();
+            assert_eq!(read.entities.len(), guards.len());
+            for guard in &guards {
+                let e = read
+                    .entities
+                    .iter()
+                    .find(|e| e.type_id == guard.name)
+                    .unwrap();
+                assert_eq!(e.category, guard.category);
+                assert_eq!((e.recruitable_a, e.recruitable_b), flags, "{}", guard.name);
+            }
+        }
     }
 
     /// VERA extension: a derelict's unpowered flag survives export, where the

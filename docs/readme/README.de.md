@@ -51,6 +51,10 @@ Spielst du auf einem HarmonyOS-PC? Probier die inoffizielle [HRA20K-Portierung](
 
 ## Mitmachen
 
+VERA20K braucht alle möglichen Leute, die mithelfen — egal, ob du programmierst, testest,
+übersetzt, Dokumentation schreibst, Karten erstellst oder auf andere Weise hilfst. Komm einfach
+auf den [VERA20K-Discord](https://discord.gg/kmjRUn5m5F), und wir helfen uns gegenseitig.
+
 **Geschätzte Pull Requests** — Refactoring, Performance, Wegfindung, UI/UX, Zufallskartengenerator.
 
 Mitwirkende können Verantwortung für Bereiche der Engine übernehmen und haben dabei viel

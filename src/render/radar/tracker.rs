@@ -27,8 +27,8 @@ use crate::render::snapshot::SnapshotObject;
 use crate::rules::house_colors::HouseColorRamps;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
+use crate::sim::render_view::{RadarControl, RadarHouses};
 use crate::sim::vision::FogState;
-use crate::sim::world::ControlProjection;
 use crate::util::lookup_hash::{LookupMap, LookupSet};
 
 use super::geometry::NativeRadarSurfaceGeometry;
@@ -159,12 +159,12 @@ pub(super) fn radar_combat_flash_inverts(
 pub fn radar_pixel_candidate_eligible(
     entry: RadarTrackerEntry,
     frame: &impl crate::render::snapshot::SnapshotObjects,
-    houses: &crate::sim::houses::Houses,
+    houses: &impl RadarHouses,
     local_owner: Option<InternedId>,
     fog: &FogState,
-    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    alliances: &crate::sim::house_diplomacy_state::HouseAlliances,
     full_visibility: bool,
-    control: &ControlProjection<'_>,
+    control: &impl RadarControl,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
     pixel_cell: Option<(u16, u16)>,
@@ -194,9 +194,7 @@ pub fn radar_pixel_candidate_eligible(
         // `RadarInvisibleToHouse`/`CanTargetHouse` buckets.
         if let Some(object_type) = object.filter(|object| object.radar_invisible) {
             let hides = if rules.is_some_and(|rules| rules.phobos()) {
-                let viewer_is_neutral = houses
-                    .get(&local_owner)
-                    .is_some_and(|house| house.multiplay_passive());
+                let viewer_is_neutral = houses.multiplay_passive(local_owner).unwrap_or(false);
                 radar_invisible_to_house_hides(
                     object_type.radar_invisible_to_house,
                     entity.owner(),
@@ -219,8 +217,8 @@ pub fn radar_pixel_candidate_eligible(
 
     if object.is_some_and(|object| object.insignificant && !object.radar_visible)
         && !houses
-            .get(&entity.owner())
-            .is_some_and(|house| !house.multiplay_passive())
+            .multiplay_passive(entity.owner())
+            .is_some_and(|passive| !passive)
     {
         return false;
     }
@@ -242,7 +240,7 @@ fn radar_invisible_to_house_hides(
     viewer: InternedId,
     viewer_is_neutral: bool,
     interner: Option<&crate::sim::intern::StringInterner>,
-    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    alliances: &crate::sim::house_diplomacy_state::HouseAlliances,
 ) -> bool {
     use crate::rules::phobos_shields::AffectedHouse;
     if owner == viewer {

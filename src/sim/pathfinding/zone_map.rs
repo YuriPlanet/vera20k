@@ -57,7 +57,7 @@ pub mod bridge_repair_zones;
 
 /// Zone ID: 0 = impassable/unassigned, 1+ = valid zone.
 // In-memory IDs can address a large hierarchy. Native word interpretation
-// remains selected by each map; snapshot layout versions describe this storage.
+// depends on the cell grid and the capacity of the movement hierarchy.
 pub type ZoneId = u32;
 
 #[inline]
@@ -1142,9 +1142,7 @@ impl ZoneGrid {
                 .ok_or("583820 requires the native hierarchy node")?;
             // The native load sign-extends the stored short, whereas its
             // requested zone argument is the zero-extended path identifier.
-            if if crate::map::cell_index::CellGrid::for_extent(self.width, self.height)
-                .is_extended()
-            {
+            if if self.hierarchy.uses_wide_ids() {
                 found == zone
             } else {
                 i64::from(found as i16) == i64::from(zone)

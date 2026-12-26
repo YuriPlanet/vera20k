@@ -94,9 +94,9 @@ pub(super) fn request_start(
         session_mode,
     );
     let launch = session
-        .network_setup()
+        .network_lobby_setup()
         .ok_or_else(|| anyhow::anyhow!("no setup"))?
-        .clone();
+        .into_owned();
     let humans = launch
         .humans
         .iter()

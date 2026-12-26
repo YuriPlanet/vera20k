@@ -301,14 +301,7 @@ impl CellRef<'_> {
     #[inline]
     pub fn get_coords(&self) -> DriveCoord {
         let (x, y, level, slope) = self.packed_ground();
-        cell_own_coords(x, y, level, slope).unwrap_or_else(|| {
-            let point = cell_center(CellCoordinate { x, y }, 0);
-            DriveCoord {
-                x: point.x,
-                y: point.y,
-                z: point.z,
-            }
-        })
+        cell_coords_or_flat(x, y, level, slope)
     }
 
     /// The signed packed coordinate, level and slope GetCoords reads.
@@ -344,6 +337,19 @@ pub fn cell_own_coords(x: i32, y: i32, level: u8, slope: u8) -> Option<DriveCoor
     })
 }
 
+/// Project a cell with the same out-of-table slope fallback as GetCoords.
+#[inline]
+pub fn cell_coords_or_flat(x: i32, y: i32, level: u8, slope: u8) -> DriveCoord {
+    cell_own_coords(x, y, level, slope).unwrap_or_else(|| {
+        let point = cell_center(CellCoordinate { x, y }, 0);
+        DriveCoord {
+            x: point.x,
+            y: point.y,
+            z: point.z,
+        }
+    })
+}
+
 #[inline]
 fn detached_dummy(x: i32, y: i32) -> SharedCellDummy {
     let dummy = SharedCellDummy::fresh();
@@ -373,7 +379,7 @@ pub fn get_cellclass_fallback<'a>(
 #[inline]
 pub fn native_cell_ref<'a>(query: &NativeCellQuery<'a>, cell: NativeCellIdentity) -> CellRef<'a> {
     match cell {
-        NativeCellIdentity::Real(index) => CellRef::Real(&query.terrain().cells()[index]),
+        NativeCellIdentity::Real(index) => CellRef::Real(query.terrain().draw_cell_at(index)),
         NativeCellIdentity::Dummy => CellRef::Dummy {
             cell: query.dummy(),
         },

@@ -28,7 +28,7 @@ struct DepthTestedOutput {
 };
 
 fn depth_tested(input: VertexOutput, shadow: bool, wrapped: bool) -> DepthTestedOutput {
-    let pixel = own_pixel(input);
+    let pixel = own_pixel(input, shadow);
     if pixel.candidate > 65535 || (pixel.candidate < 0) != wrapped { discard; }
     var output: DepthTestedOutput;
     output.depth = stored_native_depth(pixel.candidate);

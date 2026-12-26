@@ -321,7 +321,12 @@ fn collapse_hits_incoming_tank_on_depressed_side_lane() {
         .raw_cell_occupation
         .mark_deck(3, 4, VEHICLE_OCCUPATION_BIT);
 
-    let mut drivers = BridgeDamageDrivers::new(&mut sim, &rules, FrameEffects::default());
+    let mut drivers = BridgeDamageDrivers {
+        sim: &mut sim,
+        rules: &rules,
+        collapsed: false,
+        frame_effects: FrameEffects::default(),
+    };
     assert!(drivers.apply_damage_to_cell((3, 4)));
     assert_eq!(
         sim.map

@@ -112,9 +112,6 @@ use crate::sim::world::house_occupiables;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::native_x87::object_distance;
 
-pub(crate) use vera20k_sim_world::sim::building_entry_state::BuildingEntryLatches;
-pub(crate) use vera20k_sim_world::sim::building_entry_state::GrindingWeaponState;
-
 /// EnterBioReactor's decision (`0x004DFB87..0x004DFC81`) over its walk:
 /// each absorber from the house list's last entry as `(id, answered ROGER,
 /// distance)`. Of those answering ROGER the first strictly nearest is the
@@ -295,13 +292,6 @@ pub(crate) fn foot_enter_grinder(
         commence: false,
     });
     true
-}
-
-impl GameEntity {
-    /// `FootClass::Is_Seeking_Building_Entry @ 0x004E0080`.
-    pub fn seeking_building_entry(&self) -> bool {
-        self.seldom.building_entry.seeking()
-    }
 }
 
 impl Simulation {
@@ -663,7 +653,7 @@ impl Simulation {
             .with_source_house(Some(owner)),
             reason: crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon,
         };
-        self.commit_attach_effect_detonations(&[detonation], rules, registry, effects);
+        self.commit_projectile_detonations(rules, registry, &[detonation], effects);
     }
 }
 
@@ -1169,14 +1159,6 @@ fn walk_from_last(
             (building, distance)
         })
         .collect()
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl GameEntity {
-    /// Sets `+0x68F` as a seek that found an absorber would.
-    pub fn set_should_enter_absorber_for_test(&mut self, value: bool) {
-        self.seldom.building_entry.seek_absorber(value);
-    }
 }
 
 /// Sets `+0x690` as a seek that found an occupiable building would.

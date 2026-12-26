@@ -43,8 +43,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::techno_ai::target_scan::greatest_threat_represented;
 
-pub(crate) use vera20k_sim_world::sim::world::foot_patrol_state::PatrolPost;
-
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "foot_patrol_tests.rs"]
 mod tests;

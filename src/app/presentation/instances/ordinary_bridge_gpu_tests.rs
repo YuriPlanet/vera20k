@@ -358,6 +358,7 @@ impl Probe {
                 fallback_house_colors: None,
                 fog: None,
                 fog_of_war: false,
+                smooth_lighting: false,
             },
             &mut bodies,
         );
@@ -1230,6 +1231,7 @@ fn assert_retail_cell_body_then_shadow(packet: &Value) {
                 fallback_house_colors: None,
                 fog: None,
                 fog_of_war: false,
+                smooth_lighting: false,
             },
             &mut bodies,
         );

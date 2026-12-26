@@ -20,6 +20,7 @@ pub struct TranslatedMatchLine {
     pub name: String,
     pub text: String,
     pub color: i32,
+    pub scope: crate::net::lan_messages::ingame::ChatScope,
 }
 
 /// Where a translation is shown: under a WOL transcript line, with that
@@ -111,10 +112,11 @@ pub fn show(
             window.request_redraw();
             None
         }
-        TranslatedLine::Match { name, color } if in_match => Some(TranslatedMatchLine {
+        TranslatedLine::Match { name, color, scope } if in_match => Some(TranslatedMatchLine {
             name,
             text: format!("{MARKER}{translated}"),
             color,
+            scope,
         }),
         _ => None,
     }

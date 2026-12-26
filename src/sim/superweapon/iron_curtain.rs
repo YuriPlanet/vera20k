@@ -179,7 +179,7 @@ pub(crate) fn launch(
     ) {
         sim.apply_call_follow_ups(rules, frame_effects);
     }
-    finish_launch(&sim.interner, walk);
+    finish_launch(&sim.interner, &sim.houses, walk);
     true
 }
 
@@ -322,12 +322,16 @@ pub(super) fn step_launch(
 }
 
 /// Log completion of an [`IronCurtainWalk`].
-pub(super) fn finish_launch(interner: &StringInterner, walk: IronCurtainWalk) {
+pub(super) fn finish_launch(
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    walk: IronCurtainWalk,
+) {
     log::info!(
         "IronCurtain launched at ({}, {}) by '{}', {} objects called",
         walk.target_rx,
         walk.target_ry,
-        interner.resolve(walk.owner),
+        houses.display_name(walk.owner, interner),
         walk.curtained
     );
 }

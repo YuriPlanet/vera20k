@@ -115,6 +115,12 @@ impl DormantTeams {
         self.reported
     }
 
+    /// Whether this world runs without the scripts on purpose.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn runs_without_scripts_for_test(&self) -> bool {
+        self.on_purpose
+    }
+
     /// Runs this world without the scripts on purpose, as a test of this
     /// stand-in above this crate does: its team work is reported and logged,
     /// and a debug build does not stop.

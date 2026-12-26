@@ -144,6 +144,9 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/diagnostics/replay_video/", Layer::Capture),
     ("app/diagnostics/shell_capture", Layer::Capture),
     ("app/diagnostics/tactical_capture/", Layer::Capture),
+    ("app/dropship_driver.rs", Layer::Entry),
+    ("app/dropship_overlay.rs", Layer::Presentation),
+    ("app/dropship_screen.rs", Layer::Pages),
     ("app/external_launch.rs", Layer::Leaf),
     ("app/frame.rs", Layer::Entry),
     ("app/frontend/", Layer::Pages),
@@ -178,6 +181,8 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/input/chrome_input.rs", Layer::Presentation),
     ("app/input/command_bar_input.rs", Layer::Presentation),
     ("app/input/connection.rs", Layer::Menus),
+    ("app/input/controller.rs", Layer::Menus),
+    ("app/input/controller_capture.rs", Layer::Menus),
     ("app/input/coop_score.rs", Layer::Pages),
     ("app/input/dialog_page.rs", Layer::Menus),
     ("app/input/diplomacy.rs", Layer::Menus),
@@ -215,6 +220,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/match_audio.rs", Layer::Match),
     ("app/match_bootstrap.rs", Layer::Match),
     ("app/match_diagnostics.rs", Layer::Match),
+    ("app/match_diagnostics/", Layer::Match),
     ("app/match_hold.rs", Layer::Entry),
     ("app/match_layer/", Layer::Match),
     ("app/match_protocol/", Layer::Match),
@@ -257,6 +263,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/shell_capture_layer/", Layer::Capture),
     ("app/shell_cursor_context.rs", Layer::Entry),
     ("app/shell_driver.rs", Layer::Entry),
+    ("app/shell_driver/", Layer::Entry),
     ("app/shell_lan.rs", Layer::Pages),
     ("app/shell_load_saved_game.rs", Layer::Pages),
     ("app/shell_main_menu.rs", Layer::Pages),
@@ -1891,7 +1898,10 @@ fn assert_manifest_excludes_deps(manifest_rel: &str, forbidden: &[&str]) {
             section = line[1..line.len() - 1].trim().to_string();
             let parts: Vec<&str> = section.split('.').map(str::trim).collect();
             let dep_table = |s: &str| {
-                matches!(s, "dependencies" | "dev-dependencies" | "build-dependencies")
+                matches!(
+                    s,
+                    "dependencies" | "dev-dependencies" | "build-dependencies"
+                )
             };
             in_dep_table = parts.iter().any(|part| dep_table(part));
             // Check dotted dependency subtable name: e.g. `[dependencies.vera20k-core]`

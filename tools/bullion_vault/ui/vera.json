@@ -1,0 +1,1 @@
+{ "kind": "ui", "entry": "src/index.ts", "runtime": "stub" }

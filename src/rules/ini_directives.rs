@@ -168,14 +168,21 @@ pub struct DirectiveDiagnostic {
 
 impl std::fmt::Display for DirectiveDiagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{:?} in {}: {} (chain: {})",
+        write!(f, "{}: {}", self.source_name, self.message)?;
+        let embeds_target = matches!(
             self.kind,
-            self.source_name,
-            self.message,
-            self.reference_chain.join(" -> ")
-        )
+            DiagnosticKind::IncludeMissing | DiagnosticKind::IncludeLoadFailed
+        );
+        let redundant = self.reference_chain.is_empty()
+            || (self.reference_chain.len() == 1 && self.reference_chain[0] == self.source_name)
+            || (embeds_target
+                && self.reference_chain.len() == 2
+                && self.reference_chain[0] == self.source_name
+                && self.message.contains(&self.reference_chain[1]));
+        if !redundant {
+            write!(f, " ({})", self.reference_chain.join(" -> "))?;
+        }
+        Ok(())
     }
 }
 

@@ -4,15 +4,17 @@ A VERA-only switch for the battlefield and the sidebar. With HD art on and an
 HD art pack installed, the battlefield draws buildings, infantry, effects, the
 map's tiles, overlays, trees and voxel units from 2x art (upscaled by AI, for
 example), from 100% zoom up and sharpest at 200%, and the sidebar
-draws its cameos and frame from HD pictures. gamemd has nothing like it. It
+draws its cameos and frame from HD pictures. A pack can also lay the map's
+ground from seamless materials, zoomed out too
+([Ground materials](#ground-materials)). gamemd has nothing like it. It
 is off by default; off, or without a pack, the game draws the original
 picture, byte for byte.
 
 It only touches the battlefield and the sidebar. Health bars, timers,
-messages, tooltips, menus and the cursor keep their original pictures; a
-unit's health bar stays over the zoomed unit and grows with it by whole
-steps, so it is twice its size at 200%, every pixel doubled. It is
-presentation only: nothing reaches the simulation, a save, a replay or the
+messages, tooltips, menus and the cursor keep their original pictures.
+A unit's health bar stays over the unit and follows the camera scale
+continuously. At 200% each original pixel doubles in size. These changes
+affect only presentation. Nothing reaches the simulation, a save, a replay or the
 network, so players in one match can use different settings.
 
 ## Install an HD art pack
@@ -29,6 +31,8 @@ Mods/
         reference.pal
         <hash>.png ...
         terrain/<hash>.png ...
+        ground/plans_<name>.tsv ...
+        objects/<hash>.png ...
         sidebar/<hash>.png ...
         voxels/<hash>.png ...
 ```
@@ -38,7 +42,7 @@ animated WebP, the same size and frames), the rule every picture follows
 (`picture_file::find_picture`); the PNG wins where both are.
 `python3 -m tools.webp_twins <pack> <new pack>` converts a pack: each frame
 takes the lowest lossy quality whose SSIMULACRA2 score against the PNG is at
-least 90 at 1:1, else lossless; house-colour masks are lossless.
+least 90 at 1:1, else lossless; house-colour masks and ground plan sheets are lossless.
 
 Pick it in the Mods menu, or import its ZIP with Add Mod. A gameplay mod can
 ship its own `hd_art/pack` the same way, for its own art. The selected mod's
@@ -89,7 +93,9 @@ same light, Z, palette rows, house ramps and silhouettes, only the colour
 comes from the art. Each HD copy has a 2x and a
 1x level, so 100% reads the art averaged to 1x, a zoom between 100% and 200%
 blends the levels and 200% or more magnifies the 2x one. Zoomed out below
-100%, the 1x art draws. HD art shows wherever the 1x frame draws, also under
+100%, the 1x art draws, but for a pack's
+[ground materials](#ground-materials) and [object pictures](#object-pictures).
+HD art shows wherever the 1x frame draws, also under
 units, effects and fog edges. Not on the WebGL2 fallback.
 
 The art lives in a pack folder ([Install an HD art pack](#install-an-hd-art-pack)). It holds `reference.pal` and one `<hash>.png` per
@@ -165,16 +171,36 @@ place of the voxel pictures. Off, or zoomed out below 100%, the voxels draw.
 - The draw blends the 4x picture and a 2x copy of it, so the zooms just above
   100% stay sharp.
 
-It draws a level vehicle, multi-frame HVA animations included. On a slope,
-rocking, crashing or otherwise tilted the vehicle keeps its voxels, and so
-does every vehicle until all its pictures are read, off the render thread: a
-turret picture without the body's, or the reverse, is not drawn. A vehicle
+It draws multi-frame HVA animations too. For a vehicle on a slope the game
+makes a tilted picture itself (`render::hd_tilt`), off the render thread, so a
+pack needs none: the voxel model, tilted, says which point of the vehicle each
+pixel shows, and its colour comes from the level pictures, from another
+heading's where this one does not show that side. There is one for each tilt
+of the ground and one halfway between two, made the first time a vehicle
+comes there in that heading. The nearest one ready, the level picture
+included, leans the rest of the way to the ground. A tunnelling vehicle and a
+pitched rocket keep their voxels, and so does every vehicle until all its
+pictures are read, off the render thread: a turret picture without the body's,
+or the reverse, is not drawn. A vehicle
 whose turret picks between models (an IFV) takes the picture of the one it
 shows. One with both a `TurretOffset=` and a separate barrel (a Flak Track)
 draws its combined turret-and-barrel picture at the offset turret pivot
 (without reproducing the native pitched-barrel pivot drift). The place, depth,
 light, cloaking and shadow are the voxel's, and nothing else changes: the type
 stays a voxel type in the simulation.
+
+The voxel gun on a building (`TurretAnimIsVoxel=`: a Sentry Gun, a Grand
+Cannon, a deployed Slave Miner) takes one picture too, placed at its
+`TurretAnimX=`/`TurretAnimY=` point. It is named by its turret's VXL followed
+by its barrel's when it has one (`GTGCANTUR.VXL`, then `GTGCANBARL.VXL`), or
+by the only VXL it loads (`SAM.VXL`). It moves with the turret's recoil, not
+with a barrel's own. For that, give the turret and the barrel a file each,
+named by its own VXL. When the pack has both, the barrel recoils independently.
+For pictures with more than 32 frames, the gun's counter advances the whole
+gun or the separate turret by one bank per step. A separate barrel paired
+with a turret always uses bank 0. A Gattling Cannon can therefore use more
+than its VXL's two animation steps in a single gun picture. The building
+under it draws as before.
 
 The frames stream onto HD pages of their own (512 MiB at most) the way
 `Picture=` frames do (`render::hd_voxel`, `render::picture_stream`). When the
@@ -191,6 +217,8 @@ doubled at first, then the pack's picture where it has one, with the 1x
 picture's coverage. While HD art draws, the tile and overlay draws read that
 copy in place of their page; cell lighting, shadows and Z stay the draw's
 own. A copy past the GPU's texture limit is left out, and its page stays 1x.
+A ground tile keeps its 1x outline at every zoom: the copy gives only the
+colour, so tiles that meet at a corner leave no hole between them.
 
 The pictures are in the pack's `terrain` folder: `<hash>.png`, exactly 2x
 the tile's rectangle, the hash being FNV-1a 64 over the tile's width and
@@ -212,6 +240,66 @@ with each sprite's own edge colours instead of the tile lattice. Beside them,
 `manifest.tsv` names where each comes from: its hash, SHP file, frame,
 palette file, category (`overlay`, `terrain`, `rubble` or `smudge`) and
 theater, one line per hash, added to by every theater dumped.
+
+## Ground materials
+
+A 60x30 tile repeats every cell however far its picture is upscaled. A pack
+with a `ground` folder draws the map's ground from seamless materials laid
+over the whole map instead (`render::hd_ground`, `hd_ground.wgsl`), and the
+tiles only say which material is where. The materials are placed by world
+position and sampled at the window's resolution, so they stay sharp at every
+zoom; below about 40% the original tiles take over. Where two materials meet,
+the one that stands higher shows (grass blades over sand). Instances, Z, the
+tiles' outline, map light and fog are the ordinary ground draw's. Water moves,
+30 steps a second while some is on screen, by the machine's own clock.
+
+- `plans_<name>.tsv`: one line for each tile, tab-separated: its hash (that of
+  `terrain/<hash>.png`), `x`, `y`, `width` and `height` of its plan in
+  `plans_<name>.png`, and up to four material names between commas. The
+  fourth takes the weight the first three leave; after a `+` it instead
+  grains the tile's own picture where that shows: by its light, not its
+  colours, and faintly under `shallows`. Lines
+  `!deep`, `!middle` and `!shallow`, a tab and `r,g,b` (0 to 1) set the
+  water's colours. Of several lists, the one that knows the most tiles of the
+  map is used.
+- `plans_<name>.png` or lossless `plans_<name>.webp`: RGBA. R, G and B weigh the three materials, A is the
+  shade over 2 (128 leaves the light alone). Weights that sum to less than 1
+  leave the rest to the tile's own picture: kerbs, road paint, rocks. Three
+  names are water. `sea`: the open sea covers that much of the ground.
+  `shallows`: the tile's own picture of shallow water stays, and waves of
+  that strength pass over it, with a thin wash near 0.3. `water`: the weight
+  is a depth, 0 the beach and 1 the open sea, in the list's three colours.
+The renderer loads up to two materials at a time. For more than eight
+materials it starts at 1024×1024 to keep the texture array under 171 MiB.
+The world scale stays the same.
+
+- `<material>.png`: 2048x2048, seamless, 512x512 world pixels as the camera
+  sees them; alpha is the height, for the edges between materials.
+- `waves.png`: 1024x1024, seamless. R and G are the slopes of the sea along x
+  and y, B its height (each over 6 deviations, around 0.5), A slow noise that
+  varies the land.
+
+A map loads only the materials its tiles name, on threads of their own, at
+about 22 MB of video memory each; the tiles' pictures draw until they are in.
+`VERA20K_HD_GROUND_TIME=<seconds>` holds the water still there; a capture holds
+it at 0 unless this is `run`. Not in the browser build.
+
+## Object pictures
+
+A pack's `objects/<hash>.png`, named and sized as in `terrain`, goes before
+the picture there. On overlays, trees and other terrain objects, craters and
+high bridges it brings its own outline: its alpha cuts it out, with soft
+edges, where a `terrain` picture is cut out as the 1x one is. A new tree
+need not have the old one's steps, only its rectangle. What stores its depth
+(trees, rocks, signs, bridge spans) is cut at half cover instead, with no
+soft edge: the depth of a faint pixel would keep out what is drawn there
+next, its own shadow, the tree behind or the next span, and leave a line of
+bare ground. With an `objects` folder these pictures and the tiles' also draw
+zoomed out, as far as the ground materials do, from up to four smaller levels
+averaged as light, like the original pages' own.
+
+High bridges have pictures only this way; `VERA20K_HD_DUMP_TERRAIN` writes
+theirs too (`bridge` and `bridge_shadow` in `manifest.tsv`).
 
 ## HD sidebar
 

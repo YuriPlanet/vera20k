@@ -29,7 +29,7 @@ impl ReplayWatermark {
         } else {
             fonts.get(1)
         }
-        .and_then(|font| font.data)
+        .and_then(|font| font.embedded_bytes())
         .context("replay video has no bundled watermark font")?;
         ensure!(!face.is_empty(), "bundled watermark font is empty");
 
@@ -43,7 +43,7 @@ impl ReplayWatermark {
         ));
         fs::create_dir(&folder)
             .with_context(|| format!("create watermark folder {}", folder.display()))?;
-        match Self::write_files(&folder, face, client_version, replay_name, height) {
+        match Self::write_files(&folder, &face, client_version, replay_name, height) {
             Ok(filter) => Ok(Self { folder, filter }),
             Err(error) => {
                 let _ = fs::remove_dir_all(&folder);
@@ -133,5 +133,20 @@ mod tests {
         let first_line = text.lines().next().unwrap();
         assert_eq!(first_line, format!("VERA20K v0.4.9 | {REPOSITORY}"));
         assert_eq!(text.lines().nth(1), Some("replay: match.json"));
+    }
+
+    #[test]
+    fn watermark_writes_the_cjk_face_for_a_chinese_replay_name() {
+        // Installer builds keep optional fonts outside the executable.
+        if option_env!("VERA20K_LANGUAGE_FOLDER").is_some() {
+            return;
+        }
+        let watermark = ReplayWatermark::new("0.5.2", "战役.json", 1080).unwrap();
+        let face = fs::read(watermark.folder.join("watermark.ttf")).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../render/fonts/NotoSansCJKsc-Regular.otf");
+        assert!(face == fs::read(source).unwrap());
+        let text = fs::read_to_string(watermark.folder.join("watermark.txt")).unwrap();
+        assert_eq!(text.lines().nth(1), Some("replay: 战役.json"));
     }
 }

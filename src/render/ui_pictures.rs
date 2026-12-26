@@ -172,6 +172,45 @@ impl Timeline {
     }
 }
 
+/// How a picture sits on its node (appendix 7.10 `ArtFit`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArtFit {
+    /// At its own size from the node's corner, however large the node is.
+    #[default]
+    Own = 0,
+    /// Over the whole node, stretched or shrunk to it.
+    Stretch = 1,
+    /// At its own size, cut where the node ends.
+    Cut = 2,
+}
+
+impl ArtFit {
+    /// What a node `node` pixels large shows of a picture `size` pixels
+    /// large that is `uv` of its texture: the size it draws at and its part
+    /// of the texture. `None` for none of it, on a node of no size.
+    pub fn shown(self, node: [i32; 2], size: [f32; 2], uv: [f32; 2]) -> Option<([f32; 2], [f32; 2])> {
+        if self == Self::Own {
+            return Some((size, uv));
+        }
+        if node.iter().any(|&side| side < 1) {
+            return None;
+        }
+        let node = node.map(|side| side as f32);
+        if self == Self::Stretch {
+            return Some((node, uv));
+        }
+        let cut = [node[0].min(size[0]), node[1].min(size[1])];
+        let part = |at: usize| {
+            if size[at] > 0.0 {
+                uv[at] * cut[at] / size[at]
+            } else {
+                uv[at]
+            }
+        };
+        Some((cut, [part(0), part(1)]))
+    }
+}
+
 /// How a node plays its picture's animation (appendix 7.10 `ArtSpeed`,
 /// `ArtLoop`, `ArtFrame`), on the interface's clock (milliseconds): a
 /// position into the animation at a time, moving on at `speed`. Counted on

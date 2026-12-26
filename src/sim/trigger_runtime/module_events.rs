@@ -268,7 +268,7 @@ pub fn module_stock_event_holds(
             };
             let holds = triggers.evaluate_event(
                 &condition,
-                session.binary_frame(),
+                session.battle_frame(),
                 entities,
                 interner,
                 rules,

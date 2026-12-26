@@ -540,7 +540,7 @@ fn magnetron_temporary_bullet_tails_match_original_rng_lights_and_ids() {
             expected["impact"][1].as_i64().unwrap() as i32,
             expected["impact"][2].as_i64().unwrap() as i32,
         );
-        sim.commit_logic_projectile_detonations(
+        sim.commit_projectile_detonations(
             &rules,
             None,
             &[ProjectileDetonation {

@@ -31,6 +31,7 @@
 //! product that fires) asks for a growth itself. Both are presentation-only;
 //! the simulation never reads the atlas.
 
+use crate::sim::render_view::{AnimLook, AtlasWorld};
 use std::collections::{BTreeSet, HashSet};
 
 use crate::rules::object_type::ObjectType;
@@ -54,14 +55,14 @@ impl AnimDemand {
     /// keeps those a match type deploys into and every one not drawn from
     /// picture art alone ([`building_drawn_from_pictures`]).
     pub fn collect(
-        sim: &crate::sim::world::Simulation,
+        sim: &impl AtlasWorld,
         rules: Option<&RuleSet>,
         deploy_targets: &mut Vec<&str>,
     ) -> Self {
         let interner = sim.interner();
         let live = sim
             .anims()
-            .map(|(_, anim)| interner.resolve(anim.type_id()).to_string())
+            .map(|anim| interner.resolve(anim.type_id()).to_string())
             .collect();
         let Some(rules) = rules else {
             return Self {
@@ -84,15 +85,11 @@ impl AnimDemand {
 /// [`match_object_types`] of `sim`'s match: its houses' countries and the
 /// types of the objects it holds. The overlay and bridge atlases take the
 /// picture rubble of these building types alone ([`keeps_rubble`]).
-pub fn sim_match_object_types(
-    sim: &crate::sim::world::Simulation,
-    rules: &RuleSet,
-) -> HashSet<String> {
+pub fn sim_match_object_types(sim: &impl AtlasWorld, rules: &RuleSet) -> HashSet<String> {
     let interner = sim.interner();
     let countries = sim
-        .houses()
-        .values()
-        .map(|house| interner.resolve(house.house_type_id()));
+        .house_types()
+        .map(|house_type| interner.resolve(house_type));
     let present = sim
         .entities()
         .values()

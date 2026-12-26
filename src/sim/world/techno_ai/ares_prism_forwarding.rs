@@ -7,7 +7,7 @@
 //! modifier and flat damage to that tower's reserves, and the firing tower's
 //! delayed shot takes the sum.
 //!
-//! The network lives on each building ([`AresPrismForwarding`]): the towers
+//! The network lives on each building ([`AresPrismForwarding`](vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresPrismForwarding)): the towers
 //! feeding it (`Senders`, in recruitment order), the tower it feeds
 //! (`SupportTarget`), the frames before it starts charging
 //! (`PrismChargeDelay`) and its reserves. The gamemd fields keep their stock
@@ -88,8 +88,6 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{ObjectSubstrate, Simulation};
-
-pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresPrismForwarding;
 
 /// The Building's type and its `PrismForwarding.*`.
 fn tower_type<'r>(

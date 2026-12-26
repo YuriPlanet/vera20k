@@ -174,11 +174,12 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
         if name == "collapsed" {
             // Same original HighBridgeBody576BA0 priming boundary as native:
             // 9 -> 15, without a preceding AreaDamage admission or effect.
-            let result = crate::sim::world::bridge_orchestrator::BridgeDamageDrivers::new(
-                &mut world,
-                &rules,
-                crate::sim::world::FrameEffects::default(),
-            )
+            let result = crate::sim::world::bridge_orchestrator::BridgeDamageDrivers {
+                sim: &mut world,
+                rules: &rules,
+                collapsed: false,
+                frame_effects: crate::sim::world::FrameEffects::default(),
+            }
             .publication()
             .run_state_machine((10, 20), Family::High);
             let body: Value = serde_json::from_str(crate::test_fixture::text(

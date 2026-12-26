@@ -178,6 +178,38 @@ fn emit_admitted(
     house_colors: Option<&crate::map::houses::HouseColorMap>,
     admission: Option<([f32; 2], [f32; 2])>,
 ) -> Vec<OwnedPlannedObject> {
+    let grid = crate::map::lighting::CellLightGrid::new();
+    emit_admitted_in_view(
+        sim,
+        rules,
+        building,
+        atlas,
+        order,
+        palette,
+        material,
+        house_color,
+        house_colors,
+        admission,
+        None,
+        &grid,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_admitted_in_view(
+    sim: &Simulation,
+    rules: &RuleSet,
+    building: u64,
+    atlas: &SpriteAtlas,
+    order: &NativeDisplayOrder,
+    palette: PaletteLight,
+    material: DrawState,
+    house_color: HouseColorIndex,
+    house_colors: Option<&crate::map::houses::HouseColorMap>,
+    admission: Option<([f32; 2], [f32; 2])>,
+    local_owner: Option<crate::sim::intern::InternedId>,
+    grid: &crate::map::lighting::CellLightGrid,
+) -> Vec<OwnedPlannedObject> {
     let mut out = PlannedObjects::default();
     let frame = crate::app::presentation::frame::PresentationFrame::of_test(sim, rules);
     let building = frame.object(building).unwrap();
@@ -191,7 +223,6 @@ fn emit_admitted(
             crate::app::presentation::instances::LocalTacticalView::from_corner_size(corner, size),
         ),
     };
-    let grid = crate::map::lighting::CellLightGrid::new();
     emit_building_anims(
         &mut out,
         order,
@@ -203,11 +234,11 @@ fn emit_admitted(
         house_colors,
         [1.0; 3],
         palette,
-        &grid,
+        grid,
         (building.position.rx(), building.position.ry()),
         sim,
         &frame,
-        Some(building.owner()),
+        local_owner.or_else(|| Some(building.owner())),
         building,
         &slot_anims,
         &mut super::super::overlays::AnimTypeArts::new(rules, atlas),
@@ -643,19 +674,30 @@ fn slot_preparation_keeps_only_slots_display_can_admit() {
 }
 
 fn phobos_slot_fixture(anim_keys: &str, extra_rules: &str) -> (Simulation, RuleSet, u64, u64) {
+    phobos_slot_fixture_with_normal_light(anim_keys, extra_rules, true)
+}
+
+fn phobos_slot_fixture_with_normal_light(
+    anim_keys: &str,
+    extra_rules: &str,
+    use_normal_light: bool,
+) -> (Simulation, RuleSet, u64, u64) {
+    let normal_light = if use_normal_light { "yes" } else { "no" };
     let rules_ini = IniFile::from_str(&format!(
-        "[General]\nPhobos=yes\n{extra_rules}\
-         [BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=100\nTurret=yes\nTurretAnim=GUN\n\
+        "[General]\nPhobos=yes\n\
+         [BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=100\nTurret=yes\nTurretAnim=GUN\n{extra_rules}\
          [Animations]\n0=GUN\n"
     ));
     let art_ini = IniFile::from_str(&format!(
-        "[PLANT]\nHeight=2\n[GUN]\nLayer=ground\nEnd=20\nUseNormalLight=yes\n{anim_keys}"
+        "[PLANT]\nHeight=2\n[GUN]\nLayer=ground\nEnd=20\nUseNormalLight={normal_light}\n{anim_keys}"
     ));
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
     let mut art = ArtRegistry::from_ini(&art_ini);
     art.bind_anim_frame_count_for_test("GUN", 20);
     rules.install_art_data(art);
     let mut sim = Simulation::with_seed(31);
+    // A first-seen spelling from another section can differ from the atlas key.
+    sim.intern("Gun");
     let building = sim.substrate_mut_for_test().allocate_stable_id();
     let mut entity = GameEntity::test_default_of_category(
         building,
@@ -761,7 +803,8 @@ fn slot9_translucency_keyframes_use_anim_own_frame_not_turret_draw_frame() {
         .unwrap()
         .building_art
         .set_turret_anim_draw_frame_for_test(Some(0));
-    let atlas = slot9_atlas(0, ShpPaletteContext::GlobalAnim, HouseColorIndex(0));
+    // Phobos keeps the building's scheme when `TheaterPalette` is omitted.
+    let atlas = slot9_atlas(0, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
     let order = NativeDisplayOrder::from_world(&sim, None);
     let planned = emit_admitted(
         &sim,
@@ -777,9 +820,6 @@ fn slot9_translucency_keyframes_use_anim_own_frame_not_turret_draw_frame() {
     );
     assert_eq!(planned.len(), 1);
     let piece = &planned[0].pieces[0].instance;
-    // With the Phobos default `TheaterPalette=no`, the non-cell-drawer
-    // `AnimPalette` light has rows, so translucency rides the indexed
-    // DrawState selector instead of `alpha`; both multiply to the opacity.
     let opacity = piece.alpha * piece.draw_state.fx_params[0];
     assert_eq!(
         opacity, 0.25,
@@ -805,7 +845,7 @@ fn building_slot_cloaked_translucency_uses_building_cloak_state_1_2_not_3() {
             .unwrap()
             .runtime_mut_for_test()
             .current_frame = 10;
-        let atlas = slot9_atlas(10, ShpPaletteContext::GlobalAnim, HouseColorIndex(0));
+        let atlas = slot9_atlas(10, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
         let order = NativeDisplayOrder::from_world(&sim, None);
         let planned = emit_admitted(
             &sim,
@@ -882,4 +922,303 @@ fn building_slot_alt_palette_uses_default_scheme_before_and_after_capture() {
     let after = emit(&sim);
     assert_eq!(after.len(), 1, "after capture: same default scheme key");
     assert_eq!(after[0].pieces.len(), 1);
+}
+
+/// Only an explicit `TheaterPalette=yes` under Phobos switches this slot
+/// from the building's scheme and lighting to the draw cell's palette and light.
+#[test]
+fn phobos_building_slot_theater_palette_keeps_scheme_unless_explicitly_yes() {
+    let scheme_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::AnimScheme,
+        type_id: "GUN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(1),
+    };
+    let cell_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::AnimCell,
+        type_id: "GUN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    let global_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::GlobalAnim,
+        type_id: "GUN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    let base = slot9_atlas(0, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
+    let base_entry = *base.get(&scheme_key).expect("base slot-9 entry");
+    let entry = |source_palette: u32| ShpSpriteEntry {
+        source_palette,
+        ..base_entry
+    };
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (scheme_key, entry(7)),
+        (cell_key, entry(8)),
+        (global_key, entry(9)),
+    ]));
+    for (keys, marker, expected_rows) in [
+        ("", 7u32, 0u32),
+        ("TheaterPalette=no\n", 7, 0),
+        ("TheaterPalette=yes\n", 8, 53),
+    ] {
+        let (sim, rules, building, _) = phobos_slot_fixture(keys, "");
+        let order = NativeDisplayOrder::from_world(&sim, None);
+        let planned = emit_admitted(
+            &sim,
+            &rules,
+            building,
+            &atlas,
+            &order,
+            PaletteLight::default(),
+            DrawState::default(),
+            HouseColorIndex(1),
+            None,
+            None,
+        );
+        assert_eq!(planned.len(), 1, "{keys}");
+        let piece = &planned[0].pieces[0].instance;
+        assert_eq!(
+            piece.source_palette, marker,
+            "[{keys}] slot must pick its native palette arm, not ANIM.PAL"
+        );
+        assert_eq!(piece.palette_light.rows(), expected_rows, "{keys}");
+    }
+}
+
+fn slot9_anim_key(
+    palette_context: ShpPaletteContext,
+    house_color: HouseColorIndex,
+) -> ShpSpriteKey {
+    ShpSpriteKey {
+        palette_context,
+        type_id: "GUN".into(),
+        facing: 0,
+        frame: 0,
+        house_color,
+    }
+}
+
+/// `IsVeins` uses the local player's scheme even on another player's building.
+#[test]
+fn is_veins_building_slot_uses_local_player_scheme_ahead_of_theater_and_alt_palette() {
+    let scheme_building = slot9_anim_key(ShpPaletteContext::AnimScheme, HouseColorIndex(2));
+    let scheme_player = slot9_anim_key(ShpPaletteContext::AnimScheme, HouseColorIndex(1));
+    let scheme_default = slot9_anim_key(ShpPaletteContext::AnimScheme, HouseColorIndex(0));
+    let cell_key = slot9_anim_key(ShpPaletteContext::AnimCell, HouseColorIndex(0));
+    let global_key = slot9_anim_key(ShpPaletteContext::GlobalAnim, HouseColorIndex(0));
+    let base = slot9_atlas(0, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
+    let base_entry = *base.get(&scheme_player).expect("base slot-9 entry");
+    let entry = |source_palette: u32| ShpSpriteEntry {
+        source_palette,
+        ..base_entry
+    };
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (scheme_building, entry(11)),
+        (scheme_player, entry(7)),
+        (scheme_default, entry(12)),
+        (cell_key, entry(8)),
+        (global_key, entry(9)),
+    ]));
+    let house_colors = crate::map::houses::HouseColorMap::from([
+        ("A".to_owned(), HouseColorIndex(2)),
+        ("Player".to_owned(), HouseColorIndex(1)),
+    ]);
+    for keys in [
+        "IsVeins=yes\n",
+        "IsVeins=yes\nTheaterPalette=no\n",
+        "IsVeins=yes\nTheaterPalette=yes\n",
+        "IsVeins=yes\nShouldUseCellDrawer=no\nAltPalette=yes\nTheaterPalette=yes\n",
+    ] {
+        let (mut sim, rules, building, _) = phobos_slot_fixture_with_normal_light(keys, "", true);
+        let player = sim.intern("Player");
+        let order = NativeDisplayOrder::from_world(&sim, None);
+        let grid = crate::map::lighting::CellLightGrid::new();
+        let planned = emit_admitted_in_view(
+            &sim,
+            &rules,
+            building,
+            &atlas,
+            &order,
+            PaletteLight::default(),
+            DrawState::default(),
+            HouseColorIndex(2),
+            Some(&house_colors),
+            None,
+            Some(player),
+            &grid,
+        );
+        assert_eq!(planned.len(), 1, "[{keys}]");
+        let piece = &planned[0].pieces[0].instance;
+        assert_eq!(
+            piece.source_palette, 7,
+            "[{keys}] IsVeins must select the local player's AnimScheme, not the building/cell/global arm"
+        );
+        assert_eq!(piece.palette_light.rows(), 53, "[{keys}]");
+        assert_eq!(
+            piece.palette_light.brightness(),
+            1000,
+            "[{keys}] UseNormalLight=yes skips the IsVeins cell shade"
+        );
+    }
+}
+
+/// `IsVeins` uses the common brightness at the draw cell, unless full light is requested.
+#[test]
+fn is_veins_building_slot_dims_with_cell_common_unless_use_normal_light() {
+    let scheme_player = slot9_anim_key(ShpPaletteContext::AnimScheme, HouseColorIndex(1));
+    let cell_key = slot9_anim_key(ShpPaletteContext::AnimCell, HouseColorIndex(0));
+    let base = slot9_atlas(0, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
+    let base_entry = *base.get(&scheme_player).expect("base slot-9 entry");
+    let entry = |source_palette: u32| ShpSpriteEntry {
+        source_palette,
+        ..base_entry
+    };
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (scheme_player, entry(7)),
+        (cell_key, entry(8)),
+    ]));
+    let house_colors = crate::map::houses::HouseColorMap::from([
+        ("A".to_owned(), HouseColorIndex(2)),
+        ("Player".to_owned(), HouseColorIndex(1)),
+    ]);
+    // This profile lights the fixture cell at (64, 60) to top 1000 / common 799.
+    let profile = crate::map::lighting::parse_lighting_profiles(&IniFile::from_str(
+        "[Lighting]\nAmbient=1\nGround=0\nLevel=0\nRed=.24\nGreen=.48\nBlue=.80\n",
+    ))
+    .normal;
+    let grid = crate::map::lighting::build_cell_light_grid_from_heights_and_units(
+        [((64, 60), 0)],
+        profile,
+    );
+    let light = grid.cell_light_at((64, 60)).expect("fixture cell light");
+    assert_eq!((light.top_scalar, light.common_scalar), (1000, 799));
+    for (keys, use_normal_light, expected_brightness) in [
+        ("IsVeins=yes\nTheaterPalette=yes\n", false, 799),
+        ("IsVeins=yes\nTheaterPalette=no\n", false, 799),
+        ("IsVeins=yes\nTheaterPalette=yes\n", true, 1000),
+    ] {
+        let (mut sim, rules, building, _) =
+            phobos_slot_fixture_with_normal_light(keys, "", use_normal_light);
+        let player = sim.intern("Player");
+        let order = NativeDisplayOrder::from_world(&sim, None);
+        let planned = emit_admitted_in_view(
+            &sim,
+            &rules,
+            building,
+            &atlas,
+            &order,
+            PaletteLight::default(),
+            DrawState::default(),
+            HouseColorIndex(2),
+            Some(&house_colors),
+            None,
+            Some(player),
+            &grid,
+        );
+        assert_eq!(planned.len(), 1, "[{keys}]");
+        let piece = &planned[0].pieces[0].instance;
+        assert_eq!(piece.source_palette, 7, "[{keys}] IsVeins scheme");
+        assert_eq!(
+            piece.palette_light.brightness(),
+            expected_brightness,
+            "[{keys}]"
+        );
+        assert_eq!(piece.palette_light.rows(), 53, "[{keys}]");
+    }
+}
+
+/// Tiled slots draw with `ANIM.PAL` and retain the brightness selected
+/// by `TheaterPalette` or `IsVeins` at the animation's position.
+#[test]
+fn tiled_building_slot_uses_anim_palette_and_keeps_palette_arm_brightness() {
+    let tiled_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::AnimPalette,
+        type_id: "GUN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    let cell_key = slot9_anim_key(ShpPaletteContext::AnimCell, HouseColorIndex(0));
+    let scheme_player = slot9_anim_key(ShpPaletteContext::AnimScheme, HouseColorIndex(1));
+    let scheme_building = slot9_anim_key(ShpPaletteContext::AnimScheme, HouseColorIndex(2));
+    let base = slot9_atlas(0, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
+    let base_entry = *base.get(&scheme_player).expect("base slot-9 entry");
+    let entry = |source_palette: u32| ShpSpriteEntry {
+        source_palette,
+        ..base_entry
+    };
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (
+            tiled_key,
+            ShpSpriteEntry {
+                pixel_size: [8.0, 10000.0],
+                ..entry(10)
+            },
+        ),
+        (cell_key, entry(8)),
+        (scheme_player, entry(7)),
+        (scheme_building, entry(11)),
+    ]));
+    let house_colors = crate::map::houses::HouseColorMap::from([
+        ("A".to_owned(), HouseColorIndex(2)),
+        ("Player".to_owned(), HouseColorIndex(1)),
+    ]);
+    let profile = crate::map::lighting::parse_lighting_profiles(&IniFile::from_str(
+        "[Lighting]\nAmbient=1\nGround=0\nLevel=0\nRed=.24\nGreen=.48\nBlue=.80\n",
+    ))
+    .normal;
+    // Offset the turret by one tile and light only its draw cell. The building stays at (64, 60).
+    let offsets = "TurretAnimX=30\nTurretAnimY=15\n";
+    let grid = crate::map::lighting::build_cell_light_grid_from_heights_and_units(
+        [((65, 60), 0)],
+        profile,
+    );
+    for (keys, use_normal_light, expected_brightness) in [
+        ("Tiled=yes\nTheaterPalette=yes\n", false, 799),
+        ("Tiled=yes\nIsVeins=yes\nTheaterPalette=yes\n", false, 799),
+        (
+            "Tiled=yes\nIsVeins=yes\nShouldUseCellDrawer=no\n",
+            true,
+            1000,
+        ),
+    ] {
+        let (mut sim, rules, building, anim) =
+            phobos_slot_fixture_with_normal_light(keys, offsets, use_normal_light);
+        let (rx, ry, ..) = sim.anim_absolute_coord(anim).unwrap().to_cell_sub_z();
+        assert_eq!((rx, ry), (65, 60));
+        let player = sim.intern("Player");
+        let order = NativeDisplayOrder::from_world(&sim, None);
+        let planned = emit_admitted_in_view(
+            &sim,
+            &rules,
+            building,
+            &atlas,
+            &order,
+            PaletteLight::default(),
+            DrawState::default(),
+            HouseColorIndex(2),
+            Some(&house_colors),
+            None,
+            Some(player),
+            &grid,
+        );
+        assert_eq!(planned.len(), 1, "[{keys}]");
+        let piece = &planned[0].pieces[0].instance;
+        assert_eq!(
+            piece.source_palette, 10,
+            "[{keys}] Tiled must draw from the AnimPalette (ANIM.PAL) key"
+        );
+        assert_eq!(piece.palette_light.rows(), 53, "[{keys}]");
+        assert_eq!(
+            piece.palette_light.brightness(),
+            expected_brightness,
+            "[{keys}] the palette arm's intensity still reaches the Tiled draw"
+        );
+        assert_eq!(piece.tint, [1.0; 3], "[{keys}]");
+        assert_eq!(piece.alpha, 1.0, "[{keys}]");
+    }
 }

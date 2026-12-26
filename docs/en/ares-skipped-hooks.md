@@ -296,9 +296,12 @@ VERA20K renders through its own GPU path.
 | `0x78997B` | `1006C000` | sub_789960_RemoveWOLResolutionCheck | `Misc/Surfaces.cpp` |
 | `0x7C89D4` | `1006BBE0` | DirectDrawCreate | `Misc/Surfaces.cpp` |
 
-## Dropship loadout (not applicable)
+## Dropship loadout (equivalent)
 
-Tiberian Sun's dropship loadout screen; no YR scenario opens it.
+Ares fixes Tiberian Sun's loadout screen: it shows the cursor, prints the
+unit text with the right charset and armor name, and frees the screen's art.
+VERA20K draws its own screen ([Dropship loadout](dropship-loadout.md)) with
+the cursor shown, proper text and owned art, so nothing needs hooking.
 
 | Hook | Ares.dll | Name | Source |
 |---|---|---|---|

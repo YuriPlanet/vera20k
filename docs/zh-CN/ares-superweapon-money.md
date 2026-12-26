@@ -36,6 +36,7 @@ Money.Amount=-500
 - 正金额走 Add_Credits 及其现有的回绕 i32 语义。奖励不增加支出或得分。
 - 就绪、配置受支持、所需建筑与目标/载荷准入都在结算之前。AI 在搜索目标之前检查可负担性，最终命令在任何输入延迟之后重新核对当前钱包。
 - GenericWarhead、UnitDelivery 与 HunterSeeker 在 Activate 成功后结算一次，跟随 Ares 的 `SWTypeExt::Launch`（`0x10032EEF..0x10032FF6`）。效果被拒绝不收费；普通的就绪消耗仍按 ClickFire 执行。UnitDelivery 以入队表示接受：之后提供者丢失、着陆受阻或存读档都不会重复结算。
+- 已获得且在线的临时供电或建筑强化技能（`Type=Battery`）在充放电状态为 1 时可以启动。重置后若仍处于状态 1，点击会把已充能的时间换算成效果持续时间。启动前检查余额，成功后只结算一次 `Money.Amount`。玩家、脚本或自动指令提前关闭效果时都无需额外资金，也不会再次获得奖励（Ares 会拒绝所属方无力再次支付的点击）。玩家操作仍受仅限自动释放和 `SW.UseAITargeting` 的条件限制。`SW.Unstoppable=yes` 禁止提前关闭。`Money.DrainAmount` 仍按周期单独结算。
 - 原版的重定向超级武器保留现有的 Launch 之前结算路径；它们的激活成功边界仍需单独移植。
 - 所有者本地拒绝提示音默认取固定 EVA 目录的 `EVA_InsufficientFunds`，可替换为已注册提示音，也可静音。后续名称未知时保留先前解析出的提示音。已处理的 INI 历史在恢复后给出相同结果。
 
@@ -51,7 +52,7 @@ Money.Amount=-500
 
 ## 两阶段超级武器与其他限制
 
-带金额的两阶段配置要求源为 `PreClick=yes`、目标为 `PostClick=yes`，并带有效的 `PreDependent`。这保留现有的原生映射：`PreDependent` 的类型/种类索引在 `[SuperWeaponTypes]` 中选中一个条目。若多个目标匹配，注册顺序选择第一个在任一定义上带金额的配对。畸形的半对与充能流失配置仍被拒绝；清除超时空传送仪/空间扭曲的阶段标志，也不会把其非零金额设置变成受支持的单阶段。源点击与目标点击都必须落在地图上。
+带金额的两阶段配置要求源为 `PreClick=yes`、目标为 `PostClick=yes`，并带有效的 `PreDependent`。这保留现有的原生映射：`PreDependent` 的类型/种类索引在 `[SuperWeaponTypes]` 中选中一个条目。若多个目标匹配，注册顺序选择第一个在任一定义上带金额的配对。配对不完整或采用充能消耗的两阶段配置仍被拒绝；清除超时空传送仪/空间扭曲的阶段标志，也不会把其非零金额设置变成受支持的单阶段。源点击与目标点击都必须落在地图上。
 
 Ares 的 [Chronosphere 标志](https://github.com/Ares-Developers/Ares/blob/4f1d929920aca31924c6cd4d3dfa849daa65252a/src/Misc/SWTypes/ChronoSphere.cpp#L14)在源选择阶段排除金额，而其[发射所有者](https://github.com/Ares-Developers/Ares/blob/4f1d929920aca31924c6cd4d3dfa849daa65252a/src/Ext/SWType/Body.cpp#L469)在最终激活时使用记住的源设置。因此：
 
@@ -65,6 +66,6 @@ Ares 的 [Chronosphere 标志](https://github.com/Ares-Developers/Ares/blob/4f1d
 
 原版零成本配对保持其原有的就绪、选择、命令形态与哈希流。新增的非默认状态只在付费流程下参与哈希。这在下面的证据边界内关闭了 [#2107](https://github.com/YuriPlanet/vera20k/issues/2107) 描述的机制。
 
-同样排除：带 `Money.Amount` 的充能流失式激活、所报告来源仓库遗留的 SW.Money 别名/测试范围旁路，以及国家限制。`Money.DrainAmount`/`Money.DrainDelay`、公共消息与 `SW.AlwaysGranted` 见[公共键](ares-superweapon-common.md)。
+其他充能消耗型超级武器仍不支持用 `Money.Amount` 激活。来源仓库遗留的 SW.Money 别名、测试范围旁路和国家限制也未支持。`Money.DrainAmount`/`Money.DrainDelay`、公共消息与 `SW.AlwaysGranted` 见[公共键](ares-superweapon-common.md)。
 
 证据级别：公开 Ares 源码确立标签/控制流引用；定向 Rust 回归驱动 VERA 的生产读取器、钱包、命令、AI、客户端适配器与持久化。没有 Ares 可执行文件比对，不主张全引擎一致，也不主张实机音频设备验收。
