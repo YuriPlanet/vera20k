@@ -96,17 +96,26 @@ pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBu
         .map(str::to_owned);
     let path = write_replay_log(&mut active.match_diagnostics, session_tick)?;
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    if let Some(map_name) = replay_map {
-        return Some(
-            crate::app::recent_replays::archive(&path, &map_name, active.map_meta.source())
-                .unwrap_or_else(|error| {
-                    log::warn!("Could not archive recent replay: {error:#}");
-                    path
-                }),
-        );
+    {
+        if let Some(map_name) = replay_map {
+            let reference =
+                crate::app::recent_replays::archive(&path, &map_name, active.map_meta.source())
+                    .unwrap_or_else(|error| {
+                        log::warn!("Could not archive recent replay: {error:#}");
+                        path
+                    });
+            crate::util::crash::record_replay_reference(&reference);
+            return Some(reference);
+        }
+        crate::util::crash::record_replay_reference(&path);
+        let _ = path;
+        return None;
     }
-    let _ = path;
-    None
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 /// A panicked frame may have written only a prefix. Keep the recorded

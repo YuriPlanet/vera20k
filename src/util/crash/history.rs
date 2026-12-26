@@ -178,6 +178,7 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
     }
 
     let mut hang_count = 0usize;
+    let mut hang_events: Vec<(u64, PathBuf)> = Vec::new();
     let mut dump_file = None;
     let mut dump_bytes = 0u64;
     if let Ok(entries) = fs::read_dir(dir) {
@@ -185,6 +186,13 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with("hang-") && name.ends_with(".txt") {
                 hang_count += 1;
+                if let Some(sequence) = name
+                    .strip_prefix("hang-")
+                    .and_then(|rest| rest.strip_suffix(".txt"))
+                    .and_then(|rest| rest.parse::<u64>().ok())
+                {
+                    hang_events.push((sequence, entry.path()));
+                }
             }
             if name.ends_with(".dmp") {
                 let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
@@ -201,6 +209,18 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
             }
         }
     }
+    let latest_hang_event = hang_events
+        .into_iter()
+        .max_by_key(|(sequence, _)| *sequence)
+        .and_then(|(_, path)| {
+            read_preview(&path).lines().find_map(|line| {
+                line.trim()
+                    .strip_prefix("event=")
+                    .map(str::trim)
+                    .filter(|event| !event.is_empty())
+                    .map(str::to_owned)
+            })
+        });
 
     let kind = if matches!(
         event.as_str(),
@@ -219,6 +239,20 @@ fn parse_entry(dir: &Path) -> Option<HistoryEntry> {
         "unclean"
     } else {
         return None;
+    };
+    // A hang happens while the game keeps running, so report.txt still says
+    // `running` (or later `clean-exit` if it recovered). Show the event from
+    // the newest hang report instead of the session's initial state.
+    let event = if kind == "hang" {
+        latest_hang_event.unwrap_or_else(|| {
+            if event.is_empty() || matches!(event.as_str(), "running" | "clean-exit") {
+                "main-loop-stall".to_owned()
+            } else {
+                event
+            }
+        })
+    } else {
+        event
     };
     if started_at.is_empty() {
         started_at = run_id.clone();
@@ -443,6 +477,7 @@ mod tests {
         assert_eq!(entries[0].kind, "unclean");
         assert_eq!(entries[1].run_id, "ra2-20261225T010000Z-2");
         assert_eq!(entries[1].kind, "hang");
+        assert_eq!(entries[1].event, "main-loop-stall");
         assert_eq!(entries[1].hang_count, 1);
         assert_eq!(entries[1].dump_file.as_deref(), Some("hang-1.dmp"));
         assert_eq!(entries[2].kind, "crash");
@@ -492,6 +527,7 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].run_id, "ra2-20261225T060000Z-7");
         assert_eq!(entries[0].kind, "hang");
+        assert_eq!(entries[0].event, "main-loop-stall");
         assert_eq!(entries[0].hang_count, 1);
         assert_eq!(entries[0].dump_file.as_deref(), Some("hang-1.dmp"));
         let _ = fs::remove_dir_all(&root);
@@ -505,14 +541,21 @@ mod tests {
             &run.join("report.txt"),
             "started_at=2026-12-25T05:00:00Z\nstatus=unclean\nevent=running\n",
         );
-        write(&run.join("hang-2.txt"), "status=hang\n");
-        write(&run.join("hang-10.txt"), "status=hang\n");
+        write(
+            &run.join("hang-2.txt"),
+            "status=hang\nevent=old-hang-event\n",
+        );
+        write(
+            &run.join("hang-10.txt"),
+            "status=hang\nevent=main-loop-stall\n",
+        );
         fs::write(run.join("hang-2.dmp"), vec![0u8; 222]).unwrap();
         fs::write(run.join("hang-10.dmp"), vec![0u8; 333]).unwrap();
 
         let entries = collect(&root).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].kind, "hang");
+        assert_eq!(entries[0].event, "main-loop-stall");
         assert_eq!(entries[0].hang_count, 2);
         assert_eq!(entries[0].dump_file.as_deref(), Some("hang-10.dmp"));
         assert_eq!(entries[0].dump_bytes, 333);

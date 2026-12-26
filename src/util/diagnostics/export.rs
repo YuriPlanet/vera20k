@@ -2,10 +2,10 @@
 //! from what the game already wrote under `logs/`. Nothing is uploaded and the
 //! command prints exactly one JSON line to stdout on success.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::io::{BufReader, Read};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use flate2::read::GzDecoder;
@@ -523,8 +523,7 @@ fn collect_logs(
                 // A raw .gz payload cannot be path/token redacted. Do not copy
                 // it into a package that promises sanitized logs.
                 let note = format!(
-                    "{name} could not be decoded as text within {} MiB; omitted so unredacted log bytes are not exported.\n",
-                    MAX_TEXT_FILE_BYTES / (1024 * 1024)
+                    "{name} could not be decoded as a gzip text log; omitted so unredacted log bytes are not exported.\n"
                 );
                 writer.write_text(&format!("logs/{output_name}.unavailable.txt"), &note)?;
             }
@@ -534,15 +533,55 @@ fn collect_logs(
 }
 
 fn read_gzip_text(path: &Path) -> Option<String> {
+    read_gzip_text_tail(path, MAX_TEXT_FILE_BYTES as usize)
+}
+
+/// Decode a gzip log archive while retaining only its newest `limit` bytes.
+/// A valid rolling archive is normally larger than the text-file cap because
+/// it is cut after the live log crosses the rollover threshold; dropping the
+/// whole archive would discard the most useful recent lines.
+fn read_gzip_text_tail(path: &Path, limit: usize) -> Option<String> {
     let file = std::fs::File::open(path).ok()?;
-    let decoder = GzDecoder::new(file);
-    let mut bytes = Vec::new();
-    decoder
-        .take(MAX_TEXT_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
-        return None;
+    let mut decoder = GzDecoder::new(BufReader::new(file));
+    let mut chunks: VecDeque<Vec<u8>> = VecDeque::new();
+    let mut total = 0usize;
+    let mut dropped_last = None;
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = decoder.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        chunks.push_back(buffer[..read].to_vec());
+        total += read;
+        while total > limit {
+            let excess = total - limit;
+            let front_len = chunks.front()?.len();
+            if front_len <= excess {
+                let chunk = chunks.pop_front()?;
+                dropped_last = chunk.last().copied();
+                total -= front_len;
+            } else {
+                let chunk = chunks.front_mut()?;
+                dropped_last = Some(chunk[excess - 1]);
+                chunk.drain(..excess);
+                total -= excess;
+            }
+        }
+    }
+    let mut bytes = Vec::with_capacity(total);
+    for chunk in chunks {
+        bytes.extend_from_slice(&chunk);
+    }
+    if dropped_last.is_some_and(|byte| byte != b'\n') {
+        // The cut landed inside a line, so drop its partial first line. When
+        // the cut falls exactly after a newline the tail already starts at a
+        // real log line and nothing is lost.
+        if let Some(newline) = bytes.iter().position(|byte| *byte == b'\n')
+            && newline + 1 < bytes.len()
+        {
+            bytes.drain(..=newline);
+        }
     }
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
@@ -638,8 +677,9 @@ fn collect_crashes(
         }
     }
     if options.include_replay {
+        let game_root = log_dir.parent().unwrap_or(log_dir);
         for (run, _) in &runs {
-            copy_replay_reference(run, writer)?;
+            copy_replay_reference(game_root, &run.join("replay.txt"), writer)?;
         }
     }
     Ok(())
@@ -691,12 +731,71 @@ fn collect_crash_tree(
 }
 
 fn collect_replays(log_dir: &Path, writer: &mut PackageWriter) -> Result<(), String> {
-    copy_replay_reference(log_dir, writer)
+    let game_root = log_dir.parent().unwrap_or(log_dir);
+    copy_replay_reference(game_root, &log_dir.join("replay.txt"), writer)
 }
 
-fn copy_replay_reference(dir: &Path, writer: &mut PackageWriter) -> Result<(), String> {
-    let reference = dir.join("replay.txt");
-    let Ok(text) = std::fs::read_to_string(&reference) else {
+/// Resolve a saved replay reference inside the game's own `replays/` tree.
+/// Absolute paths, `..`, symlinks and non-replay extensions are refused so an
+/// injected reference cannot copy arbitrary user files into the package.
+fn confined_replay_path(game_root: &Path, reference: &str) -> Option<(PathBuf, String)> {
+    let raw = Path::new(reference.trim());
+    if reference.trim().is_empty() || raw.is_absolute() {
+        return None;
+    }
+    let mut components = raw.components().peekable();
+    let Some(Component::Normal(first)) = components.next() else {
+        return None;
+    };
+    if first.to_str()? != "replays" {
+        return None;
+    }
+    let mut path = game_root.join("replays");
+    let root_meta = std::fs::symlink_metadata(&path).ok()?;
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return None;
+    }
+    let mut relative = String::from("replays");
+    while let Some(component) = components.next() {
+        let Component::Normal(part) = component else {
+            return None;
+        };
+        let text = part.to_str()?;
+        if text.is_empty() || text.contains(['/', '\\']) {
+            return None;
+        }
+        path.push(part);
+        relative.push('/');
+        relative.push_str(text);
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+        if components.peek().is_some() {
+            if !meta.is_dir() {
+                return None;
+            }
+        } else if !meta.is_file() || !crate::util::crash::is_replay_file_name(text) {
+            return None;
+        }
+    }
+    if relative == "replays" {
+        return None;
+    }
+    let canonical_root = std::fs::canonicalize(game_root.join("replays")).ok()?;
+    let canonical = std::fs::canonicalize(&path).ok()?;
+    if !canonical.starts_with(&canonical_root) {
+        return None;
+    }
+    Some((path, relative))
+}
+
+fn copy_replay_reference(
+    game_root: &Path,
+    reference: &Path,
+    writer: &mut PackageWriter,
+) -> Result<(), String> {
+    let Ok(text) = std::fs::read_to_string(reference) else {
         return Ok(());
     };
     let Some(path_line) = text.lines().find_map(|line| {
@@ -707,19 +806,9 @@ fn copy_replay_reference(dir: &Path, writer: &mut PackageWriter) -> Result<(), S
     }) else {
         return Ok(());
     };
-    let replay_path = PathBuf::from(path_line.trim());
-    let replay_path = if replay_path.is_absolute() {
-        replay_path
-    } else {
-        dir.join(&replay_path)
-    };
-    if !replay_path.is_file() {
-        return Ok(());
-    }
-    let Some(name) = replay_path.file_name().and_then(|name| name.to_str()) else {
+    let Some((replay_path, relative)) = confined_replay_path(game_root, path_line) else {
         return Ok(());
     };
-    let relative = format!("replays/{name}");
     let size = std::fs::metadata(&replay_path)
         .map_err(|error| format!("could not read replay {}: {error}", replay_path.display()))?
         .len();
@@ -858,9 +947,9 @@ fn package_readme(
     cap_mib: u64,
 ) -> String {
     let replay_note = if include_replay {
-        "Replay files were included unless the package size cap left no room."
+        "Replay files recorded under the game's replays/ directory were included unless the package size cap left no room."
     } else {
-        "Replay data is not included; a crash report records only its path."
+        "Replay data is not included; only the relative replay reference under the game's replays/ directory is kept."
     };
     let dump_note = if include_dumps {
         "Minidumps (minidump.dmp and hang-*.dmp) are binary and are copied as-is; review the package before sharing it."
@@ -877,12 +966,14 @@ fn package_readme(
          system.txt files, environment.txt and settings-summary.txt.\n\
          {replay_note}\n\
          The package payload is capped at {cap_mib} MiB; files that would exceed it are omitted.\n\
-         \n\
+         Gzip log archives larger than {} MiB are included as their newest {} MiB of text.\n\
          Privacy: home-directory prefixes are replaced with ~; Authorization/Bearer values,\n\
          launch tickets, relay grants and token/password fields are replaced with <redacted>.\n\
          VERA.INI is not copied whole: only selected graphics/audio/network fields are kept.\n\
          {dump_note}\n\
-         Nothing is uploaded automatically.\n"
+         Nothing is uploaded automatically.\n",
+        MAX_TEXT_FILE_BYTES / (1024 * 1024),
+        MAX_TEXT_FILE_BYTES / (1024 * 1024),
     );
     if omitted_count > 0 {
         readme.push_str(&format!(
@@ -1157,15 +1248,21 @@ fn is_path_boundary(byte: Option<&u8>) -> bool {
     })
 }
 
-fn path_user_length(bytes: &[u8], start: usize, stop_at_slash: bool) -> Option<usize> {
+/// A user-name segment may contain spaces (Windows allows them), so only
+/// path separators, control characters and structural delimiters end it.
+fn is_user_segment_delimiter(byte: u8) -> bool {
+    byte < b' '
+        || matches!(
+            byte,
+            b'"' | b'\'' | b',' | b';' | b')' | b']' | b'}' | b'<' | b'>'
+        )
+}
+
+fn path_user_length(bytes: &[u8], start: usize) -> Option<usize> {
     let mut end = start;
     while end < bytes.len() {
         let byte = bytes[end];
-        if byte == b'\\'
-            || byte == b'/'
-            || (!stop_at_slash && is_value_delimiter(byte))
-            || (stop_at_slash && byte <= b' ')
-        {
+        if byte == b'\\' || byte == b'/' || is_user_segment_delimiter(byte) {
             break;
         }
         end += 1;
@@ -1198,7 +1295,7 @@ fn match_path_root(bytes: &[u8], index: usize) -> Option<usize> {
             while user_start < tail.len() && tail[user_start] == b'\\' {
                 user_start += 1;
             }
-            let user_end = path_user_length(bytes, index + user_start, false)?;
+            let user_end = path_user_length(bytes, index + user_start)?;
             return Some(user_end - index);
         }
     }
@@ -1241,7 +1338,7 @@ fn match_path_root(bytes: &[u8], index: usize) -> Option<usize> {
                 while user_start < tail.len() && matches!(tail[user_start], b'\\' | b'/') {
                     user_start += 1;
                 }
-                let user_end = path_user_length(bytes, index + user_start, false)?;
+                let user_end = path_user_length(bytes, index + user_start)?;
                 return Some(user_end - index);
             }
         }
@@ -1250,7 +1347,7 @@ fn match_path_root(bytes: &[u8], index: usize) -> Option<usize> {
     for prefix in [b"/home/".as_slice(), b"/Users/".as_slice()] {
         if tail.len() > prefix.len() && tail[..prefix.len()].eq_ignore_ascii_case(prefix) {
             let user_start = prefix.len();
-            let user_end = path_user_length(bytes, index + user_start, true)?;
+            let user_end = path_user_length(bytes, index + user_start)?;
             return Some(user_end - index);
         }
     }
@@ -1320,6 +1417,9 @@ mod tests {
     use super::*;
 
     const HOME: &str = concat!("C:", "\\", "Users", "\\", "Alice");
+    const HOME_SPACE: &str = concat!("C:", "\\", "Users", "\\", "John Doe");
+    const HOME_SPACE_JSON: &str = concat!("C:", "\\", "\\", "Users", "\\", "\\", "John Doe");
+    const HOME_SPACE_UNIX: &str = concat!("/", "home", "/", "John Doe");
     const HOME_JSON_BOB: &str = concat!("C:", "\\", "\\", "Users", "\\", "\\", "Bob");
     const HOME_EXTENDED_BOB: &str = concat!("\\\\?\\C:", "\\", "Users", "\\", "Bob");
     const HOME_UNIX: &str = concat!("/", "home", "/", "alice");
@@ -1448,6 +1548,9 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
 {{\"password\":\"hunter2\",\"access_token\":\"tok-999\"}}\n\
 {{\"path\":\"{HOME_JSON_BOB}\\game\\ra2.log\"}}\n\
 {HOME_EXTENDED_BOB}\\game\\ra2.log\n\
+{HOME_SPACE}\\AppData\\Local\\VERA\\logs\\ra2.log\n\
+{{\"path\":\"{HOME_SPACE_JSON}\\\\AppData\\\\Local\\\\VERA\\\\logs\\\\ra2.log\"}}\n\
+{HOME_SPACE_UNIX}/game/error.txt\n\
 {UNC_HOME}\\profile\n\
 {UNC_EXTENDED_HOME}\\profile\n\
 {UNC_EXTENDED_HOME_JSON}\\\\profile\n\
@@ -1456,6 +1559,11 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         let output = sanitize_text(&input, Some(Path::new(HOME)));
         assert!(!output.contains("Alice"));
         assert!(!output.contains("alice"));
+        assert!(!output.contains("John"));
+        assert!(!output.contains("Doe"));
+        assert!(output.contains("~\\AppData\\Local\\VERA\\logs\\ra2.log"));
+        assert!(output.contains("~\\\\AppData\\\\Local\\\\VERA\\\\logs\\\\ra2.log"));
+        assert!(output.contains("~/game/error.txt"));
         assert!(!output.contains("Bob"));
         assert!(!output.contains("Carol"));
         assert!(!output.contains("fileserver"));
@@ -1636,6 +1744,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             "status=clean\nevent=clean-exit\n",
         )
         .unwrap();
+        std::fs::write(hang_dir.join("signal.txt"), "").unwrap();
         std::fs::write(hang_dir.join("hang-1.txt"), "status=hang\n").unwrap();
         let auxiliary_crashes = [
             "capture-20261224T100000Z-4",
@@ -1655,6 +1764,8 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         for name in &clean_main {
             let dir = make_dir(name);
             std::fs::write(dir.join("report.txt"), "status=clean\nevent=clean-exit\n").unwrap();
+            // Normal launcher startup truncates signal.txt to an empty file.
+            std::fs::write(dir.join("signal.txt"), "").unwrap();
         }
         let clean_aux: Vec<String> = (0..4)
             .map(|index| format!("map-picture-20261224T11000{index}Z-{index}"))
@@ -1662,6 +1773,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         for name in &clean_aux {
             let dir = make_dir(name);
             std::fs::write(dir.join("report.txt"), "status=clean\nevent=clean-exit\n").unwrap();
+            std::fs::write(dir.join("signal.txt"), "").unwrap();
         }
         std::fs::write(
             log_dir.join("session.json"),
@@ -2033,13 +2145,10 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             .write_all(format!("archived {HOME}\\x\n").as_bytes())
             .unwrap();
         encoder.finish().unwrap();
-        let replay = temp.path().join("match.rep");
+        let replay = temp.path().join("replays/match.rep");
+        std::fs::create_dir_all(replay.parent().unwrap()).unwrap();
         std::fs::write(&replay, b"REPLAYDATA").unwrap();
-        std::fs::write(
-            log_dir.join("replay.txt"),
-            format!("replay={}\n", replay.display()),
-        )
-        .unwrap();
+        std::fs::write(log_dir.join("replay.txt"), "replay=replays/match.rep\n").unwrap();
 
         let out1 = temp.path().join("out1");
         let report1 =
@@ -2073,6 +2182,171 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
             archive_bytes(&report2.exported_to, "replays/match.rep"),
             b"REPLAYDATA"
         );
+    }
+
+    #[test]
+    fn gzip_tail_drops_only_a_partial_first_line() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let write_gzip = |name: &str, text: &str| {
+            let path = temp.path().join(name);
+            let mut encoder = flate2::write::GzEncoder::new(
+                std::fs::File::create(&path).unwrap(),
+                flate2::Compression::fast(),
+            );
+            encoder.write_all(text.as_bytes()).unwrap();
+            encoder.finish().unwrap();
+            path
+        };
+
+        let boundary = write_gzip("boundary.log.gz", "line-0\nline-1\nline-2\nline-3\n");
+        assert_eq!(
+            read_gzip_text_tail(&boundary, 14).as_deref(),
+            Some("line-2\nline-3\n"),
+            "a cut right after a newline keeps the whole first line"
+        );
+
+        let midline = write_gzip("midline.log.gz", "line-0\nline-1\nline-2\n");
+        assert_eq!(
+            read_gzip_text_tail(&midline, 10).as_deref(),
+            Some("line-2\n"),
+            "a cut inside a line drops only that partial line"
+        );
+    }
+
+    #[test]
+    fn large_gzip_archive_is_exported_as_a_redacted_tail() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let archive = log_dir.join("ra2-2026-12-25_10-00-00.log.gz");
+        let mut encoder = flate2::write::GzEncoder::new(
+            std::fs::File::create(&archive).unwrap(),
+            flate2::Compression::fast(),
+        );
+        use std::io::Write;
+        encoder
+            .write_all(format!("early Authorization: Bearer leak-early {HOME}\\x\n").as_bytes())
+            .unwrap();
+        let chunk = vec![b'a'; 60 * 1024];
+        let total = MAX_TEXT_FILE_BYTES as usize + 128 * 1024;
+        let mut written = 0usize;
+        while written < total {
+            encoder.write_all(&chunk).unwrap();
+            encoder.write_all(b"\n").unwrap();
+            written += chunk.len() + 1;
+        }
+        encoder
+            .write_all(format!("tail-marker {HOME}\\latest.log\n").as_bytes())
+            .unwrap();
+        encoder.finish().unwrap();
+
+        let out = temp.path().join("out");
+        let report =
+            export_diagnostics(&log_dir, Some(&out), ExportOptions::default()).expect("export");
+        let exported = "logs/ra2-2026-12-25_10-00-00.log";
+        assert!(
+            report.files.contains(&exported.to_owned()),
+            "{:?}",
+            report.files
+        );
+        assert!(
+            !report
+                .files
+                .iter()
+                .any(|file| file.ends_with(".log.unavailable.txt"))
+        );
+        let text = archive_text(&report.exported_to, exported);
+        assert!(
+            text.contains("tail-marker ~\\latest.log"),
+            "{}",
+            &text[text.len().saturating_sub(200)..]
+        );
+        assert!(!text.contains("leak-early"));
+        assert!(!text.contains("Alice"));
+        assert!(!text.contains("Authorization: Bearer"));
+    }
+
+    #[test]
+    fn replay_reference_outside_game_replays_is_refused() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let replays = temp.path().join("replays");
+        std::fs::create_dir_all(&replays).unwrap();
+        let outside = temp.path().join("secret.rep");
+        std::fs::write(&outside, b"SECRET-OUTSIDE").unwrap();
+        std::fs::write(replays.join("notes.txt"), b"NOT-REPLAY").unwrap();
+        std::fs::write(replays.join("good.rep"), b"GOOD-REPLAY").unwrap();
+
+        for reference in [
+            outside.display().to_string(),
+            format!(
+                "replays/../{}",
+                outside.file_name().unwrap().to_string_lossy()
+            ),
+            "replays/notes.txt".to_owned(),
+        ] {
+            std::fs::write(log_dir.join("replay.txt"), format!("replay={reference}\n")).unwrap();
+            let out = temp.path().join(format!(
+                "out-{}",
+                reference.replace([':', '\\', '/', '.'], "_")
+            ));
+            let report = export_diagnostics(
+                &log_dir,
+                Some(&out),
+                ExportOptions {
+                    include_replay: true,
+                    ..ExportOptions::default()
+                },
+            )
+            .expect("export");
+            assert!(
+                !report.files.iter().any(|file| file.starts_with("replays/")),
+                "reference {reference:?} must not be exported: {:?}",
+                report.files
+            );
+        }
+
+        std::fs::write(log_dir.join("replay.txt"), "replay=replays/good.rep\n").unwrap();
+        let out = temp.path().join("out-good");
+        let report = export_diagnostics(
+            &log_dir,
+            Some(&out),
+            ExportOptions {
+                include_replay: true,
+                ..ExportOptions::default()
+            },
+        )
+        .expect("export");
+        assert!(report.files.contains(&"replays/good.rep".to_owned()));
+        assert_eq!(
+            archive_bytes(&report.exported_to, "replays/good.rep"),
+            b"GOOD-REPLAY"
+        );
+
+        #[cfg(unix)]
+        {
+            let link = replays.join("link.rep");
+            std::os::unix::fs::symlink(replays.join("good.rep"), &link).unwrap();
+            std::fs::write(log_dir.join("replay.txt"), "replay=replays/link.rep\n").unwrap();
+            let out = temp.path().join("out-symlink");
+            let report = export_diagnostics(
+                &log_dir,
+                Some(&out),
+                ExportOptions {
+                    include_replay: true,
+                    ..ExportOptions::default()
+                },
+            )
+            .expect("export");
+            assert!(
+                !report.files.iter().any(|file| file.starts_with("replays/")),
+                "symlinked replay references must be refused: {:?}",
+                report.files
+            );
+            let _ = &link;
+        }
     }
 
     #[test]

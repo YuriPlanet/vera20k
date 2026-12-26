@@ -161,8 +161,16 @@ fn update_report(crash_dir: &Path, status: &str, summary: &str) {
 fn append_report_lines(crash_dir: &Path, status: &str, summary: &str) {
     let status = collapse_whitespace(status);
     let summary = collapse_whitespace(summary);
-    let mut text = String::with_capacity(status.len() + summary.len() + 32);
-    text.push_str(&status);
+    // The live report already owns `status=` and `system_events=pending`.
+    // Append system-event completion under a distinct key so a native crash
+    // that appends `status=crash` concurrently never competes with a second
+    // status line or duplicate `system_events=` field.
+    let collection = status
+        .strip_prefix("system_events=")
+        .unwrap_or(status.as_str());
+    let mut text = String::with_capacity(collection.len() + summary.len() + 40);
+    text.push_str("system_collection=");
+    text.push_str(collection);
     text.push('\n');
     text.push_str("system_summary=");
     text.push_str(&summary);
@@ -185,7 +193,7 @@ fn update_report_locked(crash_dir: &Path, status: &str, summary: &str) {
     let mut replaced = false;
     let mut had_summary = false;
     for line in existing.lines() {
-        if line.starts_with("system_events=") {
+        if line.starts_with("system_events=") || line.starts_with("system_collection=") {
             if !replaced {
                 output.push_str(&status);
                 output.push('\n');
@@ -1259,12 +1267,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         std::fs::write(
             dir.path().join("report.txt"),
-            "run_id=run-1\nstatus=finished\nsystem_events=pending\n",
+            "run_id=run-1\nstatus=finished\nsystem_events=pending\nsystem_collection=stale\n",
         )
         .unwrap();
         update_report(dir.path(), &status, &summary);
         let report = std::fs::read_to_string(dir.path().join("report.txt")).unwrap();
         assert!(report.lines().any(|line| line == status));
+        assert!(!report.contains("system_collection=stale"));
         assert!(
             !report.lines().any(|line| line == "status=injected"),
             "newlines in stderr must not inject report fields"
@@ -1313,7 +1322,12 @@ mod tests {
         let summary = "no matching events";
         let dir = tempfile::tempdir().expect("temp dir");
         let report_path = dir.path().join("report.txt");
-        std::fs::write(&report_path, "run_id=run-1\nstatus=running\n").unwrap();
+        let pending = "system_events=pending (collected on next startup)\n";
+        std::fs::write(
+            &report_path,
+            format!("run_id=run-1\nstatus=running\n{pending}"),
+        )
+        .unwrap();
 
         append_report_lines(dir.path(), status, summary);
         std::fs::OpenOptions::new()
@@ -1327,7 +1341,22 @@ mod tests {
         assert!(report.contains("status=running\n"));
         assert!(report.contains("status=crash\nevent=native-crash code=0xc0000005"));
         assert!(report.contains("dump_status=ok (helper, flags=0, size=64)\n"));
-        assert!(report.contains(status));
+        assert!(report.contains(pending));
+        assert_eq!(
+            report
+                .matches("system_collection=written source=test events=0 see system.txt")
+                .count(),
+            2
+        );
+        assert!(!report.contains("system_collection=ok"));
+        assert_eq!(
+            report
+                .lines()
+                .filter(|line| line.starts_with("status="))
+                .count(),
+            2,
+            "live system-event completion must not append a competing status line: {report}"
+        );
         assert!(report.contains(&format!("system_summary={summary}")));
     }
 

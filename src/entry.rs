@@ -300,6 +300,51 @@ fn should_mark_session_clean(armed: bool, panicking: bool) -> bool {
     armed && !panicking
 }
 
+/// Marks the current crash-logging session clean on every ordinary return,
+/// including early errors after logging opened (for example a malformed
+/// content-decoder handoff). A panic leaves the session unclean so the next
+/// launch reports it.
+pub struct CleanSessionGuard {
+    armed: bool,
+}
+
+impl CleanSessionGuard {
+    pub fn arm() -> Self {
+        Self { armed: true }
+    }
+
+    pub fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CleanSessionGuard {
+    fn drop(&mut self) {
+        if should_mark_session_clean(self.armed, std::thread::panicking()) {
+            crate::util::crash::mark_run_clean();
+        }
+    }
+}
+
+/// Install the launcher's content-decoder handoff from standard input before
+/// any map or mod is read. Kept separate so a failure path is testable without
+/// touching the process stdin.
+pub fn install_content_decoder_from_stdin() -> Result<()> {
+    let handoff = crate::util::content_crypt::Handoff::read_from_stdin(
+        crate::util::content_crypt::STDIN_READ_TIMEOUT,
+    )
+    .map_err(|error| anyhow::anyhow!("cannot read the content decoder on standard input: {error}"));
+    finish_decoder_handoff(handoff, crate::app::content_decoder::install_once)
+}
+
+fn finish_decoder_handoff<T>(
+    handoff: Result<T>,
+    install: impl FnOnce(T) -> std::result::Result<(), String>,
+) -> Result<()> {
+    let handoff = handoff?;
+    install(handoff).map_err(anyhow::Error::msg)
+}
+
 fn run_with(
     launch_mode: AppLaunchMode,
     app_bundle: bool,
@@ -314,25 +359,10 @@ fn run_with(
     }
     let _watchdog_stop = StopWatchdogOnDrop;
     crate::util::crash::breadcrumb("lifecycle/run_start", 0);
-    struct CleanSessionOnDrop {
-        armed: bool,
-    }
-    impl CleanSessionOnDrop {
-        fn disarm(&mut self) {
-            self.armed = false;
-        }
-    }
-    impl Drop for CleanSessionOnDrop {
-        fn drop(&mut self) {
-            if should_mark_session_clean(self.armed, std::thread::panicking()) {
-                crate::util::crash::mark_run_clean();
-            }
-        }
-    }
     // Every ordinary return (including an early validation error or the
     // already-running bailout) ends the session cleanly; a panic anywhere in
     // this function leaves it unclean so the next start reports the crash.
-    let mut clean_session = CleanSessionOnDrop { armed: true };
+    let mut clean_session = CleanSessionGuard::arm();
     crate::app::startup_timing::mark("event loop ready");
     crate::util::crash::breadcrumb("lifecycle/event_loop_ready", 0);
     // Android reaches here without `main`; on the desktop `main` started it.
@@ -484,7 +514,9 @@ pub fn finish(result: Result<RunEnd>) -> Result<i32> {
 
 #[cfg(all(test, tests_root))]
 mod tests {
-    use super::{is_interactive_invocation, run_with_args, should_mark_session_clean};
+    use super::{
+        finish_decoder_handoff, is_interactive_invocation, run_with_args, should_mark_session_clean,
+    };
     use std::ffi::OsString;
     use std::sync::{Arc, Mutex};
 
@@ -518,6 +550,13 @@ mod tests {
         }));
         assert!(result.is_err());
         assert_eq!(*observed.lock().unwrap(), Some(false));
+    }
+
+    #[test]
+    fn content_decoder_handoff_failure_is_an_ordinary_error() {
+        let result = finish_decoder_handoff(Ok(()), |_| Err("decoder rejected".to_owned()));
+        let error = result.expect_err("decoder install failure must surface");
+        assert!(error.to_string().contains("decoder rejected"), "{error:#}");
     }
 
     #[test]

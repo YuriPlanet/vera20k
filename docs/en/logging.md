@@ -39,8 +39,13 @@ VERA20k folder (the working directory, or the app's data folder on Android):
   by a later main-game or capture launch.
 - `logs/session.json` and `logs/crashes/<run>/` — the current session marker
   and crash reports (`report.txt`, `meta.json`, `ra2-tail.log`, `minidump.dmp`
-  where available, plus `hang-<n>.txt` and a Windows `hang-<n>.dmp` after a
+  where available, `minidump-fallback.dmp` when a helper-timeout crash used the
+  in-process fallback, plus `hang-<n>.txt` and a Windows `hang-<n>.dmp` after a
   hang). A session that did not exit cleanly is reported on the next start.
+  Only directories with real crash evidence (non-empty `signal.txt`, dump,
+  `hang-*` or `panic-*` report) count toward crash retention; normal clean-run
+  directories are removed on a later main launch, so routine launches cannot
+  evict real crash history.
 
 ## Native crash capture
 
@@ -55,7 +60,10 @@ and it accepts only fatal exception codes. The handler reserves main-thread
 stack space for the stack-overflow report path, while Rust panics go through
 the panic hook. Both entry points share one capture state, so only one path
 writes the report. The pre-started `--crash-helper` process writes
-`logs/crashes/<run>/minidump.dmp` and updates `signal.txt`/`report.txt`. For an
+`logs/crashes/<run>/minidump.dmp` and updates `signal.txt`/`report.txt`. If the
+helper does not finish within 10 seconds, the crashing process writes a separate
+`logs/crashes/<run>/minidump-fallback.dmp` with `dump_file=minidump-fallback.dmp`
+in the report, so a late helper rename cannot overwrite it. For an
 interactive player launch the helper then shows a native crash window listing
 the error type, crash address, thread id, crash dump and crash folder, with
 Close, Open crash folder and Export diagnostics actions; export builds the
@@ -266,14 +274,20 @@ streams when present (`ra2.log` and legacy `map-picture.log`), up to four recent
 `logs/` (so a standalone `--export-diagnostics` run also includes recent helper
 and capture logs), their emergency logs when present, up to five recent
 `.log.gz` archives in total
-(unpacked as redacted text), `session.json`/`*-session.json`, up to three
+(unpacked as redacted text; archives larger than 8 MiB keep their newest 8 MiB
+tail starting at a log-line boundary), `session.json`/`*-session.json`, up to three
 recent main crash directories (the current run first) and up to two
 helper/capture crash directories (including minidumps), environment information,
 selected graphics/audio/network fields from `VERA.INI`, and a `README.txt`
 describing each item. The payload is capped at 256 MiB; files that would
 exceed the cap are omitted and listed in `README.txt` (text evidence is kept
-ahead of minidumps). Replay files are copied only with `--include-replay`
-and within the same cap; otherwise only a recorded path is kept. `--no-dumps`
+ahead of minidumps). When the game saves a replay it records its path relative
+to the game root in `logs/replay.txt` and the current crash directory's
+`replay.txt` (for example `replays/recent/.../match.json.gz` or
+`replays/replay_...json`). Replay files are copied only with `--include-replay`
+and within the same cap; otherwise only that reference is kept. Export resolves
+references only inside the game's own `replays/` directory and refuses absolute
+paths, `..`, symlinks and non-replay extensions. `--no-dumps`
 omits binary minidumps and hang dumps while keeping text reports, the crash
 directory file list and a README note that each omitted dump was skipped by
 request. Clicking **Export diagnostics** in the native crash or hang window
@@ -320,7 +334,9 @@ in `logs/crashes/` (or the directory given with `--dir`). It shows the newest
 10 by default; `--limit` accepts 1–100. Each record prints one summary line
 (time, kind, `event`/`code`/`addr`/`tid`, hang count, dump file and size, run
 ID) plus its crash directory path; `--json` prints the same fields in a
-machine-readable form. Clean sessions without hang records are omitted.
+machine-readable form. A hang record takes `event` from its newest
+`hang-<n>.txt` instead of the session's initial `event=running` or later
+`clean-exit`. Clean sessions without hang records are omitted.
 
 ## Release symbols
 

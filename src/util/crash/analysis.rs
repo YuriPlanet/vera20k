@@ -129,6 +129,7 @@ fn summarize_directory(dir: &Path) -> Result<String, String> {
                     key,
                     "status"
                         | "event"
+                        | "system_collection"
                         | "time"
                         | "run_id"
                         | "log_name"

@@ -30,8 +30,11 @@ VERA20k 每次运行写一份当前日志。桌面版与 Android 位于 VERA20k 
   主游戏或捕获启动中清理。
 - `logs/session.json` 与 `logs/crashes/<run>/` —— 本次会话标记和崩溃报告
   （`report.txt`、`meta.json`、`ra2-tail.log`，可用时还有 `minidump.dmp`；
+  辅助进程超时的崩溃回退另写 `minidump-fallback.dmp`；
   卡死时另有 `hang-<n>.txt` 与 Windows 转储 `hang-<n>.dmp`）。
-  上次未正常退出的会话会在下次启动时报告。
+  上次未正常退出的会话会在下次启动时报告。只有包含真实崩溃证据的目录（非空
+  `signal.txt`、转储、`hang-*` 或 `panic-*` 报告）才占用崩溃保留名额；正常
+  干净退出的目录会在后续主游戏启动时清理，普通启动不会挤掉真实崩溃历史。
 
 ## 原生崩溃捕获
 
@@ -42,7 +45,10 @@ MSVC UCRT 的顶层异常过滤函数 `_seh_filter_exe` 接住：只有内部 SE
 异常的靠前处理器之后，只处理致命异常代码，并且只对工作线程生效。处理器安装时为
 主线程预留栈空间以支持栈溢出的报告路径，Rust panic 走 panic hook。两个入口共享
 同一次捕获状态，同一次异常仍只有一条路径写报告。预启动的 `--crash-helper` 进程
-生成 `logs/crashes/<run>/minidump.dmp` 并更新 `signal.txt`/`report.txt`。
+生成 `logs/crashes/<run>/minidump.dmp` 并更新 `signal.txt`/`report.txt`。若辅助
+进程 10 秒内未完成，崩溃进程改写独立的
+`logs/crashes/<run>/minidump-fallback.dmp`，并在报告中记录
+`dump_file=minidump-fallback.dmp`，避免辅助进程稍后重命名覆盖该文件。
 交互式启动时，辅助进程写完转储后会显示原生崩溃窗口，列出错误类型、崩溃地址、
 线程 ID、转储文件和崩溃目录，并提供关闭、打开崩溃目录与导出诊断包三个操作；
 导出在后台线程生成 `.zip` 压缩包，期间窗口显示“正在导出诊断包”并保持响应，
@@ -207,14 +213,19 @@ stderr；`--quiet` 只抑制该摘要。失败时返回非零退出码、错误�
 （`ra2.log`、旧版 `map-picture.log`）、`logs/` 中最多 4 条最近写入的
 `map-picture-*` 与最多 4 条 `capture-*` 日志流（因此独立运行
 `--export-diagnostics` 也会带上最近的辅助与捕获日志）、存在时各自的应急日志、
-最近最多 5 份 `.log.gz` 归档（合计，解压并脱敏为文本）、
+最近最多 5 份 `.log.gz` 归档（合计，解压并脱敏为文本；超过 8 MiB 的归档只保留
+最新 8 MiB，并从完整日志行边界开始）、
 `session.json`/`*-session.json`、
 最近最多 3 个主游戏崩溃目录（当前会话优先）和最多 2 个辅助/捕获崩溃目录（含
 minidump）、环境信息、`VERA.INI` 中选定的图形/音频/
 网络字段，以及说明各文件用途的 `README.txt`。包内正文总量上限为 256 MiB；超出
 上限的文件会被省略并列出在 `README.txt` 中（优先保留文本证据，minidump 排在
-后面）。只有指定 `--include-replay` 才复制 replay 文件，并且同样受该上限约束；
-否则只保留记录路径。`--no-dumps` 会省略二进制 minidump 与卡死转储，但仍保留文本
+后面）。游戏每次保存 replay 时会把相对游戏根目录的路径（例如
+`replays/recent/.../match.json.gz` 或 `replays/replay_...json`）写入
+`logs/replay.txt` 和当前崩溃目录的 `replay.txt`。只有指定 `--include-replay`
+才复制 replay 文件，并且同样受该上限约束；否则只保留该引用。导出只接受位于游戏
+自身 `replays/` 目录内的引用，拒绝绝对路径、`..`、符号链接和非 replay 后缀。
+`--no-dumps` 会省略二进制 minidump 与卡死转储，但仍保留文本
 报告、崩溃目录文件清单，并在 `README.txt` 中注明转储按请求省略。原生崩溃或卡死
 窗口中点击“导出诊断包”使用弹窗预设：在同样上限内同时包含 replay 文件与二进制
 转储。家目录前缀替换为 `~`；`Authorization`/`Bearer` 值、launch
@@ -250,8 +261,9 @@ vera20k --crash-history [--limit N] [--dir <logs/crashes>] [--json]
 `--crash-history` 只读地列出 `logs/crashes/`（或用 `--dir` 指定的目录）中最近的
 崩溃、卡死、panic 与未正常退出会话，默认显示最新 10 条，`--limit` 可取 1–100。
 每条记录给出一行摘要（时间、类型、`event`/`code`/`addr`/`tid`、挂起次数、转储文件
-与大小、运行 ID）以及崩溃目录路径；`--json` 输出同样字段的机器可读结果。正常退出
-且没有卡死记录的会话不会列出。
+与大小、运行 ID）以及崩溃目录路径；`--json` 输出同样字段的机器可读结果。卡死记录
+的 `event` 取自最新的 `hang-<n>.txt`，而不是会话初始的 `event=running` 或之后的
+`clean-exit`。正常退出且没有卡死记录的会话不会列出。
 
 ## 发布符号
 

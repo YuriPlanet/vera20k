@@ -47,6 +47,8 @@ pub fn write_replay_log(
 ) -> Option<std::path::PathBuf> {
     match match_diagnostics.flush_to(session_tick, Path::new(REPLAYS_DIR), replay_flush_time()) {
         Ok(Some(flush)) => {
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            crate::util::crash::record_replay_reference(&flush.path);
             log::info!(
                 "Deterministic diagnostic log flushed: {} ticks -> {}",
                 flush.tick_count,
@@ -118,17 +120,25 @@ pub fn close_home_replay_segment_for_new_timeline(
     match_diagnostics: &mut MatchDiagnosticsState,
     frame_stopped: bool,
 ) {
-    let session_tick = seal_replay_log(sim_runtime, match_diagnostics.replay_log_mut(), frame_stopped);
+    let session_tick = seal_replay_log(
+        sim_runtime,
+        match_diagnostics.replay_log_mut(),
+        frame_stopped,
+    );
     match match_diagnostics.close_segment_for_new_timeline(
         session_tick,
         Path::new(REPLAYS_DIR),
         replay_flush_time(),
     ) {
-        Ok(Some(flush)) => log::info!(
-            "Deterministic diagnostic log flushed: {} ticks -> {}",
-            flush.tick_count,
-            flush.path.display()
-        ),
+        Ok(Some(flush)) => {
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            crate::util::crash::record_replay_reference(&flush.path);
+            log::info!(
+                "Deterministic diagnostic log flushed: {} ticks -> {}",
+                flush.tick_count,
+                flush.path.display()
+            )
+        }
         Ok(None) => {}
         Err(e) => {
             log::error!("Diagnostic-log close failed at timeline boundary; segment discarded: {e}")
@@ -389,9 +399,7 @@ pub enum ExactStepError {
     FrameDelta { actual: u32 },
 }
 
-pub fn validate_exact_step_receipt(
-    receipt: ExactStepReceipt,
-) -> Result<(), ExactStepError> {
+pub fn validate_exact_step_receipt(receipt: ExactStepReceipt) -> Result<(), ExactStepError> {
     let tick_delta = receipt.tick_after.saturating_sub(receipt.tick_before);
     if tick_delta != 1 {
         return Err(ExactStepError::TickDelta { actual: tick_delta });
@@ -621,15 +629,10 @@ pub fn local_pacing_inputs(
     live_network: Option<&LiveCommandSession>,
     fallback_game_speed: i32,
 ) -> (u8, Option<u16>) {
-    let game_speed = sim_runtime
-        .runtime()
-        .map(|rt| &rt.simulation)
-        .map_or_else(
-            || crate::sim::game_options::clamp_game_speed(fallback_game_speed),
-            |sim| {
-                crate::sim::game_options::clamp_game_speed(sim.session().game_options().game_speed)
-            },
-        );
+    let game_speed = sim_runtime.runtime().map(|rt| &rt.simulation).map_or_else(
+        || crate::sim::game_options::clamp_game_speed(fallback_game_speed),
+        |sim| crate::sim::game_options::clamp_game_speed(sim.session().game_options().game_speed),
+    );
     (
         game_speed,
         super::network_match::frame_budget(live_network, sim_runtime),
@@ -762,11 +765,7 @@ pub fn house_laser_rgb(
 /// box's Stop returns to the shell, which saves the replay. A checksum
 /// mismatch never arrives here (it suspends the frame instead), so neither
 /// the log nor the box (`network_failure::vera_body`) calls this a desync.
-pub fn stop_failed_frame(
-    frame_stopped: &mut bool,
-    network: bool,
-    error: &dyn std::fmt::Display,
-) {
+pub fn stop_failed_frame(frame_stopped: &mut bool, network: bool, error: &dyn std::fmt::Display) {
     if network {
         log::error!("Network match stopped by an error, not a desync: {error}");
     } else {

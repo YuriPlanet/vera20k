@@ -84,6 +84,8 @@ fn run() -> Result<i32> {
     }
     let cli_only = is_cli_only_invocation(&args);
     let mut app_bundle = false;
+    // Dropped at the end of `run`, after every early return and `entry::finish`.
+    let mut _clean_session: Option<vera20k::entry::CleanSessionGuard> = None;
     // A normal launch opens its crash session, panic hook, native handlers and
     // watchdog before the worker pool, replay checks, config or app startup,
     // so a crash during early startup still gets a report and dialog.
@@ -91,6 +93,10 @@ fn run() -> Result<i32> {
         vera20k::util::diagnostics::configure_from_env_or_cli(diagnostic_requested);
         app_bundle = vera20k::app::app_bundle::enter_data_folder();
         let log_path = vera20k::entry::init_logging_with_args(&args);
+        // Cover every early return after logging opened (including decoder
+        // handoff errors) with the same clean-session guard used by the app
+        // event loop. `finish` marks the session clean again at normal exit.
+        _clean_session = Some(vera20k::entry::CleanSessionGuard::arm());
         if vera20k::entry::startup_refused() {
             // Another main game copy owns logs/ra2.lock; the existing window was
             // raised on Windows and stderr says why where a console exists.
@@ -101,13 +107,7 @@ fn run() -> Result<i32> {
     // The launcher's content decoder, before anything reads a mod or a map:
     // the probes below read them too.
     if decoder_on_stdin {
-        let handoff = vera20k::util::content_crypt::Handoff::read_from_stdin(
-            vera20k::util::content_crypt::STDIN_READ_TIMEOUT,
-        )
-        .map_err(|error| {
-            anyhow::anyhow!("cannot read the content decoder on standard input: {error}")
-        })?;
-        vera20k::app::content_decoder::install_once(handoff).map_err(anyhow::Error::msg)?;
+        vera20k::entry::install_content_decoder_from_stdin()?;
     }
     // The Windows installer delegates byte-preserving profile updates to the
     // same code the desktop folder picker uses, before the game opens a window.

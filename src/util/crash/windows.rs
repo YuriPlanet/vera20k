@@ -83,7 +83,13 @@ static HANG_REQUEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// that dump. Later hang requests use the in-process fallback instead of
 /// reusing the shared events and seq fields.
 static HANG_HELPER_DISABLED: AtomicBool = AtomicBool::new(false);
+/// Helper-owned crash dump target. The in-process fallback after a helper
+/// timeout writes a separate file so a late helper rename can never overwrite
+/// a dump the crashing process has already published.
+const MINIDUMP_HELPER_NAME: &str = "minidump.dmp";
+const MINIDUMP_FALLBACK_NAME: &str = "minidump-fallback.dmp";
 static MINIDUMP_PATH: OnceLock<Vec<u16>> = OnceLock::new();
+static FALLBACK_MINIDUMP_PATH: OnceLock<Vec<u16>> = OnceLock::new();
 /// Thread that installed the handlers. On MSVC its unhandled faults reach the
 /// UCRT `_seh_filter_exe` override instead of the vectored handler.
 static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
@@ -473,6 +479,32 @@ unsafe fn write_minidump() -> (i32, u32, u32, u64) {
     }
 }
 
+/// Drive a helper timeout or normal fallback to distinct on-disk dump names.
+fn fallback_dump_filename(helper_timeout: bool) -> &'static str {
+    if helper_timeout {
+        MINIDUMP_FALLBACK_NAME
+    } else {
+        MINIDUMP_HELPER_NAME
+    }
+}
+
+unsafe fn write_minidump_fallback(helper_timeout: bool) -> (i32, u32, u32, u64) {
+    if !helper_timeout {
+        return unsafe { write_minidump() };
+    }
+    let Some(wide_path) = FALLBACK_MINIDUMP_PATH.get() else {
+        return (-1, 0, 0, 0);
+    };
+    unsafe {
+        write_minidump_to(
+            wide_path,
+            GetCurrentProcess(),
+            GetCurrentProcessId(),
+            std::ptr::null_mut(),
+        )
+    }
+}
+
 fn shared_names(pid: u32) -> (Vec<u16>, Vec<u16>, Vec<u16>, Vec<u16>, Vec<u16>) {
     (
         wide(&format!("Local\\VERA20K-crash-shm-{pid}")),
@@ -836,7 +868,7 @@ unsafe fn capture_fault(code: u32, address: *mut c_void) {
     } else if helper_size_skipped {
         (3, helper_flags, 0u32, helper_size)
     } else {
-        unsafe { write_minidump() }
+        unsafe { write_minidump_fallback(helper_timeout) }
     };
     let mut report = [0u8; 512];
     let mut report_len = 0usize;
@@ -884,6 +916,14 @@ unsafe fn capture_fault(code: u32, address: *mut c_void) {
             }
             push_bytes(&mut report, &mut report_len, b", flags=");
             push_hex(&mut report, &mut report_len, flags as u64);
+            if helper_timeout {
+                push_bytes(&mut report, &mut report_len, b", dump_file=");
+                push_bytes(
+                    &mut report,
+                    &mut report_len,
+                    fallback_dump_filename(true).as_bytes(),
+                );
+            }
             push_bytes(&mut report, &mut report_len, b")\n");
         }
         3 => {
@@ -1068,7 +1108,8 @@ fn request_hang_dump_locked(
 pub fn install(crash_dir: &Path, show_dialog: bool) {
     let signal_path = crash_dir.join("signal.txt");
     let report_path = crash_dir.join("report.txt");
-    let _ = MINIDUMP_PATH.set(wide_path(&crash_dir.join("minidump.dmp")));
+    let _ = MINIDUMP_PATH.set(wide_path(&crash_dir.join(fallback_dump_filename(false))));
+    let _ = FALLBACK_MINIDUMP_PATH.set(wide_path(&crash_dir.join(fallback_dump_filename(true))));
     if let Some(handle) = open_append(&signal_path, true) {
         SIGNAL_HANDLE.store(handle as isize, Ordering::Release);
     }
@@ -1177,7 +1218,7 @@ pub fn run_helper(
     show_hang_dialog: &mut dyn FnMut(&super::HangDialogInfo),
 ) -> i32 {
     let temp_path = wide_path(&crash_dir.join("minidump-helper.tmp"));
-    let final_path = wide_path(&crash_dir.join("minidump.dmp"));
+    let final_path = wide_path(&crash_dir.join(MINIDUMP_HELPER_NAME));
     let (shm_name, signal_name, done_name, hang_name, hang_done_name) = shared_names(parent_pid);
     let mapping = unsafe { OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, shm_name.as_ptr()) };
     let signal_event = unsafe { OpenEventW(EVENT_ALL_ACCESS, 0, signal_name.as_ptr()) };
@@ -1808,6 +1849,17 @@ mod tests {
         assert!(size <= super::super::MAX_MINIDUMP_BYTES);
         assert_eq!(size, std::fs::metadata(&path).unwrap().len());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn crash_helper_timeout_fallback_uses_a_separate_dump_file() {
+        assert_eq!(fallback_dump_filename(false), "minidump.dmp");
+        assert_eq!(fallback_dump_filename(true), "minidump-fallback.dmp");
+        assert_ne!(
+            fallback_dump_filename(true),
+            fallback_dump_filename(false),
+            "a late helper rename must not overwrite the in-process timeout dump"
+        );
     }
 
     #[test]

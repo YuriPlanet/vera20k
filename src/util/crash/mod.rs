@@ -68,6 +68,8 @@ pub fn breadcrumb_async(buffer: &mut [u8]) -> usize {
 use crate::util::time::{SystemTime, UNIX_EPOCH};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+use std::path::Component;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -120,10 +122,24 @@ pub(crate) fn has_crash_evidence(crash_dir: &Path) -> bool {
         let Ok(name) = entry.file_name().into_string() else {
             return false;
         };
-        name == "signal.txt"
-            || name.ends_with(".dmp")
-            || (name.ends_with(".txt")
-                && (name.starts_with("hang-") || name.starts_with("panic-")))
+        let path = entry.path();
+        let Ok(meta) = fs::metadata(&path) else {
+            return false;
+        };
+        if !meta.is_file() {
+            return false;
+        }
+        if name == "signal.txt" {
+            // Every normal launch creates and truncates signal.txt before any
+            // handler runs; only a handler actually writing a crash line makes
+            // it evidence.
+            return fs::read_to_string(&path)
+                .is_ok_and(|text| text.chars().any(|ch| !ch.is_whitespace()));
+        }
+        if name.ends_with(".dmp") {
+            return meta.len() > 0;
+        }
+        name.ends_with(".txt") && (name.starts_with("hang-") || name.starts_with("panic-"))
     })
 }
 
@@ -470,28 +486,60 @@ fn prune_crash_dirs(
     let Ok(entries) = fs::read_dir(dir) else {
         return warnings;
     };
-    let mut dirs: Vec<(PathBuf, u64, std::time::SystemTime)> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            let name = path.file_name().and_then(|name| name.to_str())?;
-            if is_auxiliary_crash_run(name) {
-                return None;
-            }
-            let meta = entry.metadata().ok()?;
-            if !meta.is_dir() {
-                return None;
-            }
-            let size = directory_size(&path);
-            Some((path, size, meta.modified().unwrap_or(std::time::UNIX_EPOCH)))
-        })
-        .collect();
-    dirs.sort_by_key(|(path, _, modified)| (*modified, path.file_name().map(|n| n.to_owned())));
-    let mut total: u64 = dirs.iter().map(|(_, size, _)| *size).sum();
     let protected = |path: &Path| {
         protected_run_id
             .is_some_and(|run_id| path.file_name().and_then(|name| name.to_str()) == Some(run_id))
     };
+    // Clean-session directories are not crash records. Remove them on sight
+    // and keep them out of the crash retention budget so normal launches can
+    // never push real crash evidence out of history or diagnostics export.
+    let mut dirs: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if is_auxiliary_crash_run(name) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        if !has_crash_evidence(&path) {
+            let report = fs::read_to_string(path.join("report.txt")).unwrap_or_default();
+            let status = report
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("status="))
+                .map(str::trim)
+                .next_back()
+                .unwrap_or("running");
+            if status == "clean" {
+                if protected(&path) {
+                    continue;
+                }
+                if let Err(error) = fs::remove_dir_all(&path) {
+                    warnings.push(format!(
+                        "could not remove clean crash directory {}: {error}",
+                        path.display()
+                    ));
+                }
+                continue;
+            }
+            // A directory still marked running may belong to a live helper;
+            // leave it alone and outside the budget. Unclean or report-only
+            // crash records are real history and stay under the retention cap.
+            if status == "running" {
+                continue;
+            }
+        }
+        let size = directory_size(&path);
+        dirs.push((path, size, meta.modified().unwrap_or(std::time::UNIX_EPOCH)));
+    }
+    dirs.sort_by_key(|(path, _, modified)| (*modified, path.file_name().map(|n| n.to_owned())));
+    let mut total: u64 = dirs.iter().map(|(_, size, _)| *size).sum();
     while dirs.len() > keep_count || total > max_bytes {
         let Some(index) = dirs.iter().position(|(path, _, _)| !protected(path)) else {
             break;
@@ -549,8 +597,13 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         "panic" => "panic",
         _ => "crash",
     };
+    let replay = if runtime.crash_dir.join("replay.txt").is_file() {
+        "recorded (see replay.txt)"
+    } else {
+        "none recorded yet"
+    };
     report.push_str(&format!(
-        "run_id={}\nlog_name={}\nstarted_at={}\nversion={}\nbuild_hash={}\nos={}\narch={}\npid={}\nstatus={}\nevent={}\ndump_status={}\ndiagnostic={}\ntail_note=tail mirror is appended by the log writer and may miss the last buffered batch\nsystem_events={}\nsystem_evidence={}\nreplay=none (only a replay path is recorded by default)\n",
+        "run_id={}\nlog_name={}\nstarted_at={}\nversion={}\nbuild_hash={}\nos={}\narch={}\npid={}\nstatus={}\nevent={}\ndump_status={}\ndiagnostic={}\ntail_note=tail mirror is appended by the log writer and may miss the last buffered batch\nsystem_events={}\nsystem_evidence={}\nreplay={}\n",
         runtime.run_id,
         runtime.log_name,
         runtime.started_at,
@@ -565,6 +618,7 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         crate::util::diagnostics::is_active(),
         system_events,
         system_evidence_hint(),
+        replay,
     ));
     let integrity = crate::util::logging::log_integrity();
     report.push_str(&format!(
@@ -1127,6 +1181,80 @@ pub fn crash_directory() -> Option<PathBuf> {
     RUNTIME.get().map(|runtime| runtime.crash_dir.clone())
 }
 
+/// Whether a file name is a saved VERA replay that diagnostics may include.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn is_replay_file_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".json") || lower.ends_with(".json.gz") || lower.ends_with(".rep")
+}
+
+/// Resolve `path` inside the game's `replays/` directory and return a portable
+/// reference relative to the game root (`replays/...`). Missing files, empty
+/// files, paths outside `replays/` and non-replay names are refused.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn replay_relative_reference(path: &Path, game_root: &Path) -> Option<String> {
+    let root = fs::canonicalize(game_root.join("replays")).ok()?;
+    let candidate = fs::canonicalize(path).ok()?;
+    let relative = candidate.strip_prefix(&root).ok()?;
+    let meta = fs::metadata(&candidate).ok()?;
+    if !meta.is_file() || meta.len() == 0 {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return None;
+        };
+        let part = part.to_str()?;
+        if part.is_empty() || part.contains(['/', '\\']) {
+            return None;
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() || !parts.last().is_some_and(|name| is_replay_file_name(name)) {
+        return None;
+    }
+    let mut reference = String::from("replays");
+    for part in parts {
+        reference.push('/');
+        reference.push_str(part);
+    }
+    Some(reference)
+}
+
+/// Record the latest saved replay for diagnostics export. The reference is
+/// relative to the game root so it leaks no user names and export can confine
+/// inclusion to the game's own `replays/` directory.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn record_replay_reference(replay_path: &Path) {
+    let Some(log_path) = crate::util::logging::log_file() else {
+        return;
+    };
+    let Some(log_dir) = log_path.parent() else {
+        return;
+    };
+    let Some(game_root) = log_dir.parent() else {
+        return;
+    };
+    let Some(relative) = replay_relative_reference(replay_path, game_root) else {
+        log::warn!(
+            "Could not record replay reference for {} (must be a non-empty file under replays/)",
+            replay_path.display()
+        );
+        return;
+    };
+    let text = format!("replay={relative}\n");
+    if let Err(error) = atomic_write(&log_dir.join("replay.txt"), text.as_bytes()) {
+        log::warn!("Could not write logs/replay.txt: {error}");
+    }
+    if let Some(runtime) = RUNTIME.get()
+        && runtime.crash_dir.exists()
+        && let Err(error) = atomic_write(&runtime.crash_dir.join("replay.txt"), text.as_bytes())
+    {
+        log::warn!("Could not write crash replay.txt: {error}");
+    }
+}
+
 static HANG_SEQ: AtomicU32 = AtomicU32::new(1);
 
 /// Per-run cap on live hang dumps. A game stuck in a stall/recover loop can
@@ -1601,7 +1729,11 @@ mod tests {
         let crashes = dir.join("crashes");
         let main_dir = crashes.join("ra2-20260101T000000Z-99");
         fs::create_dir_all(&main_dir).unwrap();
-        fs::write(main_dir.join("report.txt"), b"main crash evidence").unwrap();
+        fs::write(
+            main_dir.join("report.txt"),
+            "status=crash\nevent=native-crash\n",
+        )
+        .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         for index in 0..=KEPT_CRASH_DIRS {
             let helper = crashes.join(format!("map-picture-20260102T0000{index:02}Z-{index}"));
@@ -1803,7 +1935,8 @@ mod tests {
         for index in 0..3 {
             let run = crashes.join(format!("ra2-0{index}"));
             fs::create_dir_all(&run).unwrap();
-            fs::write(run.join("report.txt"), vec![b'x'; 64]).unwrap();
+            fs::write(run.join("minidump.dmp"), vec![b'x'; 64]).unwrap();
+            fs::write(run.join("report.txt"), "status=crash\nevent=native-crash\n").unwrap();
         }
         assert!(prune_crash_dirs(&crashes, 2, 1_000_000, None).is_empty());
         assert_eq!(fs::read_dir(&crashes).unwrap().count(), 2);
@@ -1812,6 +1945,114 @@ mod tests {
         let warnings = prune_crash_dirs(&crashes, 10, 100, None);
         assert!(warnings.is_empty());
         assert!(directory_size(&crashes) <= 100);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn empty_signal_and_clean_reports_are_not_crash_evidence() {
+        let dir = temp_log_dir("evidence");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("report.txt"), "status=clean\nevent=clean-exit\n").unwrap();
+        fs::write(dir.join("signal.txt"), "").unwrap();
+        assert!(!has_crash_evidence(&dir));
+        fs::write(dir.join("signal.txt"), " \r\n\t").unwrap();
+        assert!(!has_crash_evidence(&dir));
+        fs::write(dir.join("minidump.dmp"), []).unwrap();
+        assert!(!has_crash_evidence(&dir));
+
+        fs::write(
+            dir.join("signal.txt"),
+            "event=native-crash code=0xc0000005 addr=0x1 tid=1\n",
+        )
+        .unwrap();
+        assert!(has_crash_evidence(&dir));
+        fs::write(dir.join("signal.txt"), "").unwrap();
+        fs::write(dir.join("minidump.dmp"), [1u8]).unwrap();
+        assert!(has_crash_evidence(&dir));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clean_run_directories_do_not_evict_crash_evidence() {
+        let dir = temp_log_dir("prune-clean");
+        let crashes = dir.join("crashes");
+        let crash = crashes.join("ra2-20260101T000000Z-1");
+        fs::create_dir_all(&crash).unwrap();
+        fs::write(
+            crash.join("report.txt"),
+            "status=crash\nevent=native-crash\n",
+        )
+        .unwrap();
+        fs::write(
+            crash.join("signal.txt"),
+            "event=native-crash code=0xc0000005\n",
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        for index in 0..=KEPT_CRASH_DIRS {
+            let clean = crashes.join(format!("ra2-20260201T0000{index:02}Z-{index}"));
+            fs::create_dir_all(&clean).unwrap();
+            fs::write(clean.join("report.txt"), "status=clean\nevent=clean-exit\n").unwrap();
+            fs::write(clean.join("signal.txt"), "").unwrap();
+        }
+
+        let warnings = prune_crash_dirs(&crashes, KEPT_CRASH_DIRS, MAX_CRASH_BYTES, None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(
+            crash.exists(),
+            "normal clean runs must not evict old crash evidence"
+        );
+        assert_eq!(
+            fs::read_dir(&crashes).unwrap().count(),
+            1,
+            "clean directories are removed instead of occupying crash history"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unclean_report_only_directories_stay_under_the_retention_cap() {
+        let dir = temp_log_dir("prune-unclean");
+        let crashes = dir.join("crashes");
+        let mut names = Vec::new();
+        for index in 0..3 {
+            let run = crashes.join(format!("ra2-20260101T00000{index}Z-{index}"));
+            fs::create_dir_all(&run).unwrap();
+            fs::write(run.join("report.txt"), "status=unclean\n").unwrap();
+            names.push(run);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let warnings = prune_crash_dirs(&crashes, 2, MAX_CRASH_BYTES, None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(
+            !names[0].exists(),
+            "the oldest unclean record must be pruned"
+        );
+        assert!(names[1].exists() && names[2].exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn replay_reference_is_confined_to_the_replays_directory() {
+        let dir = temp_log_dir("replay-reference");
+        let game = dir.join("game");
+        let replay = game.join("replays/recent/run/match.json.gz");
+        fs::create_dir_all(replay.parent().unwrap()).unwrap();
+        fs::write(&replay, b"replay").unwrap();
+        assert_eq!(
+            replay_relative_reference(&replay, &game).as_deref(),
+            Some("replays/recent/run/match.json.gz")
+        );
+        let outside = dir.join("outside.rep");
+        fs::write(&outside, b"outside").unwrap();
+        assert!(replay_relative_reference(&outside, &game).is_none());
+        let wrong_ext = game.join("replays/notes.txt");
+        fs::write(&wrong_ext, b"notes").unwrap();
+        assert!(replay_relative_reference(&wrong_ext, &game).is_none());
+        let empty = game.join("replays/empty.json");
+        fs::write(&empty, []).unwrap();
+        assert!(replay_relative_reference(&empty, &game).is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 
