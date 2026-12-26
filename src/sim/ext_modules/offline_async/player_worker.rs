@@ -1,7 +1,7 @@
-//! Owner-side player Worker (offline and explicit certified LAN experiment). Reuses the detached Bot Wasm host, not
+//! The player's Copilot, offline or in a LAN room that agreed to it. Reuses the detached Bot Wasm host, not
 //! its bot claims, slot, saved state or native module-order receiver.
 use super::*;
-use crate::sim::command::{Command, CommandRecord};
+use crate::sim::command::{Command, CommandEnvelope, CommandRecord};
 use crate::sim::ext_modules::player_proxy::{Admission, Copilot, ForceScope, Grant, Permissions, PlayerAuthority, Policy, ObservationFailure};
 use std::collections::BTreeSet;
 use crate::sim::ext_modules::bridge_policy::BridgeProfile;
@@ -19,6 +19,21 @@ struct PendingNative {
     command: Command,
     matches: u32,
     applied: bool,
+}
+impl PendingNative {
+    fn sent(&self, record: &CommandRecord) -> bool {
+        record.house_id() == self.record.house_id() && record.opcode() == self.record.opcode()
+            && record.payload() == self.record.payload()
+    }
+
+    /// The queue shows an order as its record where it has no other form, or
+    /// once the unit died.
+    fn is(&self, entry: &CommandEnvelope) -> bool {
+        match &entry.payload {
+            Command::SynchronizedRecord { record } => self.sent(record),
+            command => *command == self.command,
+        }
+    }
 }
 
 /// A stopped, possibly non-returning guest cannot be replaced indefinitely.
@@ -71,9 +86,8 @@ impl PlayerWorker {
         Self::start_bound(sim,bytes,allowed,config,Policy::OfflineOnly,None)
     }
 
-    /// Headless/explicit room-owner experiment. The production lobby has
-    /// not been connected. Claim from the exact certified live session,
-    /// never accept a caller-manufactured policy bool or raw source.
+    /// Starts the module every player of the room accepted. The lease comes
+    /// from the match's own certified session, once per match.
     pub fn start_network(sim:&Simulation,live:&mut LiveCommandSession,bytes:&[u8],config:Config)->Result<Self,String> {
         if !sim.session().is_lan_match() || sim.replay_presentation_enabled()
             || sim.session().outcome_request().is_some() {
@@ -179,8 +193,7 @@ impl PlayerWorker {
         Ok(format!("Beacon {}: ({},{}), priority {}", mark.id, cell.0, cell.1, priority))
     }
     /// Explicit player action. Scope can only narrow the original ceiling.
-    /// LAN still filters every native proposal to Move; no local mutation
-    /// of the synchronized transport epoch, ticket or accepted native queue.
+    /// An order already queued stays queued. On a LAN only Moves pass.
     pub fn delegate(&mut self,sim:&Simulation,scope:ForceScope,allowed:Permissions)->Result<(),String> {
         self.editable(sim)?;
         if !self.allowed_ceiling.contains(allowed) {
@@ -271,7 +284,7 @@ impl PlayerWorker {
         let mut pending = sim.pending_command_snapshot();
         pending.retain(|entry| self.pilot.own_order(entry));
         if let Some(own) = &self.pending {
-            match pending.iter().position(|entry| own.command == entry.payload) {
+            match pending.iter().position(|entry| own.is(entry)) {
                 Some(index) => { pending.remove(index); }
                 // It left the queue and nothing executed it.
                 None => self.settle(MailOutcome::Indeterminate),
@@ -377,8 +390,7 @@ impl PlayerWorker {
     /// This machine's own receiver ran `record`. Only the exact order counts.
     pub fn observe_native(&mut self, _sim: &Simulation, record: &CommandRecord, applied: bool) {
         if let Some(pending) = self.pending.as_mut()
-            && record.house_id() == pending.record.house_id()
-            && record.opcode() == pending.record.opcode() && record.payload() == pending.record.payload() {
+            && pending.sent(record) {
             pending.matches = pending.matches.saturating_add(1);
             pending.applied = applied;
         }

@@ -68,6 +68,50 @@ fn player_proxy_manual_orders_hold_only_what_they_command() {
     }
 }
 
+/// The queue shows the sidebar's orders, planning mode's and those of a dead
+/// unit as records.
+#[test]
+fn player_proxy_manual_records_hold_only_what_they_command() {
+    use crate::sim::command::{CommandRecord, PlaceRecord, ProductionEvent, ProductionRecord, SpecialPlaceRecord};
+    let scene = local_scene(false);
+    let actor = scene.hidden_enemy;
+    let owner = scene.sim.houses().order()[1];
+    let stop = |id| scene.sim.encode_stop_record(owner, id).unwrap();
+    let header = stop(actor);
+    let (house_id, frame) = (header.house_id(), header.frame_stamp());
+    let kind = scene.sim.interner().get("MTNK").unwrap();
+    // Whether the queue's entry is the player's, then what the Copilot may
+    // still order: the unit, production, placement, special weapons.
+    let left = |record: CommandRecord| {
+        let mut pilot = enabled(&scene, Permissions::ALL, ForceScope::AllOwned);
+        let entry = CommandEnvelope::synchronized(record, 0);
+        pilot.hold_manual_order(&scene.sim, &entry).unwrap();
+        let grant = pilot.generation();
+        let own = pilot.own_order(&entry);
+        let mut may = |command| pilot.stage(grant, 0, command).is_ok();
+        (own, [may(movement(actor)), may(Command::QueueProduction { type_id: kind }),
+            may(Command::PlaceReadyBuilding { type_id: kind, rx: 12, ry: 10 }),
+            may(Command::LaunchSuperWeapon { sw_type_id: kind, target_rx: 12, target_ry: 10 })])
+    };
+    let place = |type_index, x, y| {
+        let mut record = header.clone();
+        PlaceRecord { house_id, frame, rtti: 1, type_index, naval: 0, x, y }.write_into(&mut record);
+        record
+    };
+    let mut cameo = header.clone();
+    ProductionRecord { house_id, frame, event: ProductionEvent::Produce, rtti: 1, type_index: 0, naval: 0 }
+        .write_into(&mut cameo);
+    let special = SpecialPlaceRecord { house_id, frame, type_index: 0, cell: (12, 10) }.encode().unwrap();
+    let planning = CommandRecord::encode(0x2B, i32::from(house_id), frame, header.payload()).unwrap();
+    assert_eq!(left(cameo), (true, [true, false, true, true]));
+    assert_eq!(left(place(0, 12, 10)), (true, [true, true, false, true]));
+    assert_eq!(left(place(-1, 0, 0)), (false, [true; 4]), "a finished unit leaves by itself");
+    assert_eq!(left(special), (true, [true, true, true, false]));
+    assert_eq!(left(planning), (true, [false, true, true, true]));
+    assert_eq!(left(stop(actor)), (true, [false, true, true, true]));
+    assert_eq!(left(stop(scene.visible_enemy)), (true, [true; 4]));
+}
+
 #[test]
 fn player_proxy_authority_refuses_unapproved_network_and_foreign_actor() {
     let mut scene = local_scene(true);

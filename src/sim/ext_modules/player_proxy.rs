@@ -1,4 +1,4 @@
-//! A5 trusted local player-input preview.
+//! What the local player lends a Copilot, and what they take back.
 //!
 //! Never installed as a simulation module or called by a guest directly.
 //! The app/room owner must construct and discard this controller with the
@@ -15,8 +15,7 @@ pub enum Policy {
     #[default]
     Disabled,
     OfflineOnly,
-    /// Only a trusted room owner may supply this after explicit agreement.
-    /// No lobby integration is enabled by this preview.
+    /// Every player of the LAN room accepted this very module.
     RoomApprovedPlayer,
 }
 
@@ -72,12 +71,44 @@ fn subject(command: &Command) -> Result<Subject, Refusal> {
 }
 
 /// What an order of the player's own takes back from the Copilot.
-enum ManualHold<'a> { Nothing, Actors(&'a [u64]), Domain(Domain), Everything }
+enum ManualHold<'a> { Nothing, Actor(u64), Actors(&'a [u64]), Domain(Domain), Everything }
+
+/// The completed infantry or vehicle leaving its factory, which the engine
+/// orders by itself for the local house. A building's place names its type.
+fn completed_unit_leaves(entry: &CommandEnvelope) -> bool {
+    matches!(&entry.payload, Command::SynchronizedRecord { record }
+        if crate::sim::command::PlaceRecord::decode(record).is_some_and(|place| place.type_index == -1))
+}
+
+/// [`manual_hold`] of an order the queue shows as its record: production,
+/// placement, special weapons, planning mode, and an order whose unit died
+/// while it waited.
+fn record_hold(record: &CommandRecord) -> ManualHold<'static> {
+    use crate::sim::command as c;
+    let actor = |id: i32| u64::try_from(id).map_or(ManualHold::Nothing, ManualHold::Actor);
+    if let Some((order, _)) = c::MegaMissionRecord::decode_planned(record) { return actor(order.source_id); }
+    if let Some(order) = c::StopRecord::decode(record) { return actor(order.entity_id); }
+    if let Some(order) = c::ScatterRecord::decode(record) { return actor(order.entity_id); }
+    if let Some(order) = c::DeployRecord::decode(record) { return actor(order.entity_id); }
+    if let Some(order) = c::DetonateRecord::decode(record) { return actor(order.entity_id); }
+    if let Some(order) = c::ArchiveRecord::decode(record) { return actor(order.entity_id); }
+    if let Some(order) = c::MoveTogetherRecord::decode(record) { return ManualHold::Actor(order.actor.into()); }
+    if c::ProductionRecord::decode(record).is_some() { return ManualHold::Domain(Domain::Production); }
+    if c::PlaceRecord::decode(record).is_some() { return ManualHold::Domain(Domain::Placement); }
+    if c::SpecialPlaceRecord::decode(record).is_some() || c::SuperBuildingPlaceRecord::decode(record).is_some()
+        || c::PaidSuperRecord::decode(record).is_some() { return ManualHold::Domain(Domain::Abilities); }
+    if let Some(order) = c::AresTrenchRedirectRecord::decode(record)
+        && let c::MegaMissionTarget::Object { id } = order.source { return actor(id); }
+    // Planning mode's own events: connect (one or a batch), commit and delete.
+    if matches!(record.opcode(), 0x2A..=0x2C | c::planning_batch::OPCODE) { return ManualHold::Domain(Domain::Forces); }
+    ManualHold::Everything
+}
 
 fn manual_hold(command: &Command) -> ManualHold<'_> {
     use Command as C;
     fn one(id: &u64) -> ManualHold<'_> { ManualHold::Actors(std::slice::from_ref(id)) }
     match command {
+        C::SynchronizedRecord { record } | C::PlanningRecord { record } => record_hold(record),
         // Selection, menus, chat-like and session events command nothing.
         C::Select { .. } | C::SelectGesture { .. } | C::AssignControlGroup { .. } | C::MoveFlash { .. }
         | C::SetGameSpeed { .. } | C::LiveGameSpeed { .. } | C::SetLatencyFudge { .. } | C::OpenOptions
@@ -297,8 +328,8 @@ struct Staged {
 
 /// This is a per-match local host object, deliberately absent from world
 /// serialization and peer checksum. The owner schedules `flush` after
-/// manual input, before native OutList sealing. Workers may only propose via
-/// a separate, trusted broker (not connected in this preview).
+/// manual input, before native OutList sealing. A worker only proposes;
+/// `PlayerWorker` hands its proposals over on the game thread.
 pub struct Copilot {
     authority: PlayerAuthority,
     generation: u64,
@@ -416,7 +447,7 @@ impl Copilot {
 
     /// An order of this player's house, whoever queued it.
     pub(super) fn own_order(&self, entry: &CommandEnvelope) -> bool {
-        if network_bookkeeping(entry) { return false; }
+        if network_bookkeeping(entry) || completed_unit_leaves(entry) { return false; }
         match &entry.payload {
             Command::SynchronizedRecord { record } | Command::PlanningRecord { record } =>
                 record.house_id() == self.authority.source,
@@ -430,15 +461,21 @@ impl Copilot {
     /// is a separate temporary exclusion, not a permanent actor hold.
     pub(super) fn hold_manual_order(&mut self, sim: &Simulation, entry: &CommandEnvelope) -> Result<(), Refusal> {
         if !self.own_order(entry) { return Ok(()); }
-        match manual_hold(&entry.payload) {
-            ManualHold::Nothing => {}
-            ManualHold::Actors(actors) => for &actor in actors {
-                if self.manual_actors.len() >= MAX_SCOPE {
-                    let authority = self.authority;
-                    self.manual_actors.retain(|&id| authority.owns_actor(sim, id));
-                }
-                self.hold_actor(actor)?;
-            },
+        let hold = manual_hold(&entry.payload);
+        let actors = match &hold {
+            ManualHold::Actor(actor) => std::slice::from_ref(actor),
+            ManualHold::Actors(actors) => *actors,
+            _ => &[],
+        };
+        for &actor in actors {
+            if self.manual_actors.len() >= MAX_SCOPE {
+                let authority = self.authority;
+                self.manual_actors.retain(|&id| authority.owns_actor(sim, id));
+            }
+            self.hold_actor(actor)?;
+        }
+        match hold {
+            ManualHold::Nothing | ManualHold::Actor(_) | ManualHold::Actors(_) => {}
             ManualHold::Domain(domain) => self.hold_domain(domain),
             ManualHold::Everything =>
                 for domain in [Domain::Forces, Domain::Production, Domain::Placement, Domain::Abilities] {

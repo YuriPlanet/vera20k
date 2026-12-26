@@ -170,7 +170,7 @@ RFC 0001 第 6i 节的读取面（声明和命令是单独的工作）：
 - `rules.wasm`、`ui.wasm`、地图模块和普通机器人看不到这个接口：它们的模块若导入它就无法加载，它们的导入表也没有变化。
 - 操作预算与其他模块相同。异步工作线程的一次调用最多使用 100 份机器人帧预算（`offline_async::CALL_BUDGET`），超过即停止。
 - 离线时，玩家的 Copilot 和外部桥接需要玩家 `VERA.INI` 里的 `[VERA] AutomationAllowed=yes`。局域网改为由房间里每个玩家按 SHA-256 同意房主的模块，房间的“允许自动操作”以及其他所有模块都不受影响。第一次点开始后如果又改了房间选项，再点开始会重新发布审阅。
-- 局域网对局中有其他玩家离开时，Copilot 在本局剩余时间内停用。已排队的一条移动命令仍会带标记发出，对局继续。
+- 局域网对局中有其他玩家离开时，Copilot 在本局剩余时间内停用。已排队的一条移动命令仍会像普通玩家命令一样执行。
 - 测试：`sandbox_tests.rs`（`only_a_copilot_guest_may_import_the_copilot_interface`）、`standard_reads_tests.rs`、`startup_handshake_tests.rs`、`lan_service/automation.rs`。
 
 ## 临时编号（开放问题 5）

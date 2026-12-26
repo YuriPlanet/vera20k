@@ -563,7 +563,7 @@ impl<'a> StandardSeatView<'a> {
         let mut query = query.clone();
         // An own object may stand as the viewpoint; anything else reads for
         // the seat's house.
-        let own_object = matches!(decode_ref(query.viewpoint)?, Some(Ref::Object(id))
+        let own_object = matches!(decode_ref(query.viewpoint), Ok(Some(Ref::Object(id)))
             if self.sim.entities().get_with_status(id).is_some_and(|(entity, status)|
                 entity.owner() == self.house() && status.is_active()));
         if !own_object {

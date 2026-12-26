@@ -747,7 +747,9 @@ impl SimHost {
         make: impl FnOnce() -> Box<dyn CopilotDriver>) -> Result<String, String> {
         if self.copilot.active() {
             self.copilot.stop();
-            return Ok("Copilot OFF — manual control".into());
+            // A room's agreement starts one Copilot per match.
+            return Ok(if live.is_some() { "Copilot OFF for the rest of this match" }
+                else { "Copilot OFF — manual control" }.into());
         }
         if live.as_ref().is_some_and(|live| live.automation_policy().is_none()
             || live.startup_pending() || live.restoring_match()) {

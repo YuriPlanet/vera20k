@@ -1060,7 +1060,7 @@ each other while people watch.
   Automation, and so every other module, as it was. An option changed after the first
   Start needs a new review: the next Start publishes one.
 - When another player leaves a LAN match, the Copilot stops for the rest of it. A Move it
-  already queued is still sent, tagged, so the match goes on.
+  already queued still runs, as any player order does.
 - Tests: `sandbox_tests.rs` (`only_a_copilot_guest_may_import_the_copilot_interface`),
   `standard_reads_tests.rs`, `startup_handshake_tests.rs`, `lan_service/automation.rs`.
 

@@ -227,6 +227,24 @@ fn network_guest_chain_receipt_claims_only_what_it_can_prove() {
     }
 }
 
+#[test]
+fn network_guest_chain_unit_dies_before_its_move_runs() {
+    let (mut scenes,boundaries,mut worker,first)=queued_move(7);
+    let actor=scenes[1].hidden_enemy;
+    for side in &mut scenes { side.sim.despawn_entity_for_test(actor); }
+    for f in first..first+40 {
+        pair_frame(&mut scenes,&boundaries,f,Some(&mut worker));
+        let side=&mut scenes[1];
+        worker.before_frame(&mut side.sim,&side.rules,Default::default(),false).unwrap();
+        if worker.diagnostics().acknowledged==1 { break; }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let d=worker.diagnostics();
+    assert_eq!((d.applied,d.refused,d.indeterminate,d.acknowledged),(0,0,1,1),"nothing executed it");
+    assert_eq!(d.manual_barriers,0,"the Copilot's own order is not manual input");
+    worker.stop();
+}
+
 fn drive_guest_chain(count:u32,with_intents:bool) {
     let mut scenes=[scene(0),scene(1)];
     let actor=scenes[1].hidden_enemy;
