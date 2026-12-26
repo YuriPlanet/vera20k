@@ -1013,6 +1013,11 @@ fn can_promote_queued_building(
         {
             continue;
         }
+        if rules.building_type_at(node.type_or_control).is_some_and(|ty| {
+            defer_robot_center(substrate, interner, house, rules, owner, ty)
+        }) {
+            continue;
+        }
         return !node.filled
             && node.type_or_control >= 0
             && !is_unplaced_wall_tower(rules, node)
