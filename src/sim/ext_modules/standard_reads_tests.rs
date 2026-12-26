@@ -1965,3 +1965,81 @@ fn standard_build_cost_quotes_native_own_price_in_get_and_find() {
     sim.resolve_type_handles(&rules);
     check(&mut sim, 750);
 }
+
+#[test]
+fn standard_detached_snapshot_is_stable_and_seat_filtered() {
+    use super::super::snapshot_view::capture_standard_snapshot;
+    use vera20k_wasm_ext_abi::snapshot_v1 as wire;
+    let mut scene = two_standard_arena();
+    let capture = |sim: &Simulation, seat| {
+        capture_standard_snapshot(sim, &scene.rules, seat).expect("capture call").expect("standard snapshot")
+    };
+    let before = capture(&scene.sim, 0);
+    let bytes = before.encode();
+    assert!(before.object(scene.own as i64).is_some());
+    assert!(before.object(scene.visible_enemy as i64).is_some());
+    assert!(before.object(scene.hidden_enemy as i64).is_none());
+    let foreign = capture(&scene.sim, 1);
+    assert_ne!(foreign.seat(), before.seat());
+    assert!(foreign.object(scene.hidden_enemy as i64).is_some());
+    assert_eq!(before.page(0, 1).unwrap().len(), 1);
+    assert!(before.page(before.objects().len() + 1, 1).is_none());
+    let visible = before.object(scene.visible_enemy as i64).unwrap();
+    let private = wire::OBJECT_FIELDS.iter().position(|&name| name == "Storage").unwrap();
+    assert_eq!(visible.fields[private].status, Status::Refused);
+    assert_eq!(visible.fields[private].value, 0);
+    let gate = StandardSeatView::new(&scene.sim, &scene.rules, 0).unwrap();
+    for row in before.objects() {
+        for (index, name) in wire::OBJECT_FIELDS.iter().enumerate() {
+            let (value, status) = gate.get(row.reference, property_id(name).unwrap()).unwrap();
+            assert_eq!(row.fields[index].status, status);
+            assert_eq!(row.fields[index].value, if status == Status::Ok { value } else { 0 });
+        }
+    }
+    // The detached Arc can be held as the sim advances and visibility changes.
+    scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+    let owner = scene.sim.houses().order()[0];
+    let mut fog = FogState::new(32, 32);
+    fog.mark_visible_for_owner(owner, 10, 10);
+    *scene.sim.fog_mut_for_test() = fog;
+    let after = capture(&scene.sim, 0);
+    assert_ne!(before.frame(), after.frame());
+    assert!(after.object(scene.hidden_enemy as i64).is_some());
+    assert_eq!(before.encode(), bytes);
+    assert!(before.object(scene.hidden_enemy as i64).is_none());
+    assert_eq!(bytes.len(), before.wire_bytes());
+
+    let mut compat = arena(BotSeatPolicy::Compatibility);
+    assert_eq!(compat.sim.with_module_host(&compat.rules, ModuleSource::Bot(0), |host| host.snapshot_capture().unwrap()),
+        (Vec::new(), Status::Unsupported));
+}
+
+#[test]
+fn standard_snapshot_guest_short_buffer_and_atomic_copy() {
+    use vera20k_wasm_ext_abi::snapshot_v1 as wire;
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let actor = scene.own;
+    let wat = wat::parse_str(r#"(module
+      (import "vera:sim@1.0" "snapshot_capture" (func $snapshot (param i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "on_frame")
+        (i32.store (i32.const 128) (i32.const 999))
+        (i32.store (i32.const 0) (call $snapshot (i32.const 128) (i32.const 4) (i32.const 8)))
+        (i32.store (i32.const 4) (call $snapshot (i32.const 256) (i32.const 8192) (i32.const 12)))))"#).unwrap();
+    scene.sim.install_ext_module(&scene.rules, ModuleSource::Bot(0), &wat).unwrap();
+    scene.sim.run_ext_module_phase_impl(&scene.rules, None, &mut crate::sim::world::FrameEffects::default());
+    let memory = scene.sim.ext_modules().slot_memory_for_test(0);
+    let i32_at = |p| i32::from_le_bytes(memory[p..p+4].try_into().unwrap());
+    assert_eq!(i32_at(0), Status::Refused as i32);
+    assert_eq!(i32_at(4), Status::Ok as i32);
+    assert_eq!(i32_at(128), 999);
+    assert_eq!(i32_at(8), i32_at(12));
+    assert_eq!(i32_at(256), wire::VERSION as i32);
+    assert_eq!(i32_at(272), 2);
+    let size = i32_at(12) as usize;
+    assert_eq!(size, wire::HEADER_BYTES + 2 * wire::ROW_BYTES);
+    let refs: Vec<_> = memory[256+wire::HEADER_BYTES..256+size].chunks_exact(wire::ROW_BYTES)
+        .map(|row| i64::from_le_bytes(row[..8].try_into().unwrap())).collect();
+    assert!(refs.contains(&(actor as i64)));
+    assert!(!refs.contains(&(scene.hidden_enemy as i64)));
+}

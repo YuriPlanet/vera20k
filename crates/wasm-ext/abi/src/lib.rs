@@ -44,6 +44,7 @@ pub const IMPORTS: &[(&str, &str)] = &[
     ("query_entry", "(actor: i64, target: i64, out: ptr) -> status"),
     ("submit_entry", "(actor: i64, target: i64) -> status"),
     ("query_factory", "(holder: i64, scope: i32, category: i32, field: i32, out: ptr) -> status"),
+    ("snapshot_capture", "(out: ptr, cap: i32, len_out: ptr) -> status"),
     (
         "get_many",
         "(refs: ptr, n: i32, props: ptr, m: i32, out: ptr, count_out: ptr) -> status",
@@ -362,6 +363,28 @@ pub mod routine_kind {
 pub const FACTORY_KINDS: [&str; 6] = [
     "Building", "Defense", "Infantry", "Vehicle", "Naval", "Aircraft",
 ];
+
+/// Detached observation wire v1. Header: version:u32, frame:u32,
+/// seat:i64, object_count:u32, reserved:u32, then five house values.
+/// Each value is i64 plus i32 status (little endian, non-Ok value zero).
+/// Object rows are reference:i64 then eleven values, in increasing ref order.
+/// Not a world/save dump. Only listed objects and gate-approved scalars.
+pub mod snapshot_v1 {
+    pub const VERSION: u32 = 1;
+    pub const HOUSE_FIELDS: [&str; 5] =
+        ["Money", "PowerOutput", "PowerDrain", "LowPower", "IsDefeated"];
+    pub const OBJECT_FIELDS: [&str; 11] = [
+        "Owner", "Type", "Cell", "OnMap", "Visible", "Relation", "HealthPercent",
+        "Mission", "Storage", "Kills", "VisibleBombAttachment",
+    ];
+    pub const VALUE_BYTES: usize = 12;
+    pub const HEADER_BYTES: usize = 24 + HOUSE_FIELDS.len() * VALUE_BYTES;
+    pub const ROW_BYTES: usize = 8 + OBJECT_FIELDS.len() * VALUE_BYTES;
+    /// Image allocation/wire bound, not a scan/APM quota. Oversize is
+    /// explicit Refused (no partial image or leaked hidden count).
+    pub const MAX_VISIBLE_ROWS: usize = 32_768;
+    pub const MAX_BYTES: usize = HEADER_BYTES + ROW_BYTES * MAX_VISIBLE_ROWS;
+}
 
 /// Provisional scalar query_factory holder scopes and fields. Category
 /// uses FACTORY_KINDS, not the Rust enum discriminant.
@@ -832,6 +855,11 @@ pub trait SimHost {
     fn query_factory(&mut self, _holder: i64, _scope: i32, _category: i32, _field: i32)
         -> Result<(i64, Status), Invalid> {
         Ok((0, Status::Unsupported))
+    }
+    /// A detached standard observation v1, encoded in snapshot_v1 format.
+    /// The sandbox copies this only if the guest buffer fits the entire image.
+    fn snapshot_capture(&mut self) -> Result<(Vec<u8>, Status), Invalid> {
+        Ok((Vec::new(), Status::Unsupported))
     }
     /// Writes a property through its owner; `prop` is a [`PROPERTIES`] ID.
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid>;

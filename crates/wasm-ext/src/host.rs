@@ -118,6 +118,7 @@ macro_rules! for_each_import {
         $wrap!("query_entry", query_entry(actor: i64, target: i64, out: i32) -> i32);
         $wrap!("submit_entry", submit_entry(actor: i64, target: i64) -> i32);
         $wrap!("query_factory", query_factory(holder: i64, scope: i32, category: i32, field: i32, out: i32) -> i32);
+        $wrap!("snapshot_capture", snapshot_capture(out: i32, cap: i32, len_out: i32) -> i32);
         $wrap!("get_many", get_many(refs: i32, n: i32, props: i32, m: i32, out: i32, count_out: i32) -> i32);
         $wrap!("set", set(reference: i64, prop: i32, value: i64) -> i32);
         $wrap!("modify", modify(reference: i64, prop: i32, op: i32, value: i64, frames: i32, source: i64, group: i32, out: i32) -> i32);
@@ -534,6 +535,34 @@ pub(crate) fn query_factory(g: &mut dyn Guest, holder: i64, scope: i32, category
     let value = if status == Status::Ok { value } else { 0 };
     write(g, out, &value.to_le_bytes())?;
     Ok(status as i32)
+}
+
+/// All-or-nothing copy. A short buffer receives needed length and no
+/// snapshot bytes. The caller can retry in the same synchronous callback.
+pub(crate) fn snapshot_capture(g: &mut dyn Guest, out: i32, cap: i32, len_out: i32) -> R<i32> {
+    let cap = count_arg(cap, "snapshot capacity").map_err(|e| fail(g, e))?;
+    let output = check_buffer(g, out, cap, 1).map_err(|e| fail(g, e))?;
+    let length = check_buffer(g, len_out, 1, 4).map_err(|e| fail(g, e))?;
+    if output.start < length.end && length.start < output.end {
+        return Err(fail(g, Invalid("snapshot output and length overlap".into())));
+    }
+    let result = enter(g, 0)?.snapshot_capture();
+    let (bytes, status) = result.map_err(|e| fail(g, e))?;
+    if status != Status::Ok {
+        write(g, len_out, &0i32.to_le_bytes())?;
+        return Ok(status as i32);
+    }
+    if bytes.len() > vera20k_wasm_ext_abi::snapshot_v1::MAX_BYTES {
+        write(g, len_out, &0i32.to_le_bytes())?;
+        return Ok(Status::Refused as i32);
+    }
+    charge(g, bytes.len() as u64)?;
+    write(g, len_out, &(bytes.len() as i32).to_le_bytes())?;
+    if bytes.len() > cap {
+        return Ok(Status::Refused as i32);
+    }
+    write(g, out, &bytes)?;
+    Ok(Status::Ok as i32)
 }
 
 /// `get_many` (appendix "Other layouts"): `n x m` scalar reads, row-major,

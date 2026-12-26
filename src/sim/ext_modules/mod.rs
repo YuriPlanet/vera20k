@@ -104,6 +104,7 @@ pub mod claims;
 pub mod client_outbox;
 pub mod client_reads;
 mod standard_reads;
+pub mod snapshot_view;
 pub mod decide;
 mod events;
 pub mod held;
@@ -1117,6 +1118,19 @@ impl SimHost for Host<'_, '_> {
             kind,
             id,
         )
+    }
+
+    fn snapshot_capture(&mut self) -> Result<(Vec<u8>, Status), Invalid> {
+        if !self.is_standard_player() {
+            return Ok((Vec::new(), Status::Unsupported));
+        }
+        let ModuleSource::Bot(seat) = self.source else {
+            return Ok((Vec::new(), Status::Unsupported));
+        };
+        match snapshot_view::capture_standard_snapshot(self.sim, self.rules, seat)? {
+            Ok(snapshot) => Ok((snapshot.encode(), Status::Ok)),
+            Err(status) => Ok((Vec::new(), status)),
+        }
     }
 
     fn query_entry(&mut self, actor: i64, target: i64) -> Result<(i64, Status), Invalid> {
