@@ -174,6 +174,21 @@ impl super::LanService {
     pub fn automation_offered(&self)->bool { self.automation_consent.offer.is_some() }
     pub fn automation_prepared(&self)->bool { self.automation_consent.prepared.is_some() }
 
+    /// The room changed after the first Start: that review can no longer be
+    /// accepted by everyone. Drop it, keeping the offer, so this Start
+    /// publishes a new one.
+    pub fn drop_stale_automation_review(&mut self,session:&MatchSession) {
+        let scope=self.setup_scope();
+        let current=fingerprint(session).ok();
+        let consent=&mut self.automation_consent;
+        let Some(prepared)=consent.prepared else {return;};
+        if current==Some(prepared.launch) && consent.review.is_none_or(|review|scope==Some(review.scope)) {return;}
+        consent.prepared=None;
+        consent.review=None;
+        consent.accepted=None;
+        consent.votes.clear();
+    }
+
     /// Called after the host has resolved ordinary assignments, before the
     /// final Options/roster publication. First Start does not send GO.
     pub fn prepare_automation_review(&mut self,session:&MatchSession)->anyhow::Result<()> {
@@ -471,6 +486,22 @@ mod tests {
         assert_eq!(policy.guest_sha256,[0xab;32]);
         assert!(host.take_automation_policy(&session,&[(row,0)]).unwrap().is_none());
         eprintln!("I4 lobby: explicit final-revision acceptance consumed once through frozen launch");
+    }
+    #[test]
+    fn lobby_automation_option_changed_after_start_needs_a_new_review() {
+        use std::net::{Ipv4Addr,SocketAddrV4};
+        let mut host=super::super::tests::service();
+        let mut session=super::super::tests::session(true,SocketAddrV4::new(Ipv4Addr::LOCALHOST,30123));
+        let row=session.network_setup().unwrap().local_player().raw_slot_index.unwrap();
+        host.automation_consent.offer(Offer {row,digest:[1;32]});
+        host.prepare_automation_review(&session).unwrap();
+        host.drop_stale_automation_review(&session);
+        assert!(host.automation_prepared());
+        let mut options=session.network_setup().unwrap().options.clone();
+        options.crates=!options.crates;
+        session.set_network_options(options).unwrap();
+        host.drop_stale_automation_review(&session);
+        assert!(!host.automation_prepared() && host.automation_offered());
     }
     #[test]
     fn lobby_automation_consent_is_explicit_revision_bound_and_one_shot() {

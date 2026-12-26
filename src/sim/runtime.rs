@@ -80,11 +80,11 @@ const _: () = {
 };
 
 impl SimRuntime {
-    /// The host releases the presentation copy's resource reference before
-    /// returning the live runtime for a Rules write.
+    /// Rules writes require exclusive ownership. Release presentation
+    /// copies, bound checkpoints and other runs sharing these inputs first.
     pub fn resources_mut(&mut self) -> &mut SimResources {
         std::sync::Arc::get_mut(&mut self.resources)
-            .expect("resources are shared only with a presentation copy the host drops first")
+            .expect("a Rules write requires exclusive ownership of the match resources")
     }
 
     /// Test adapter for an existing simulation with empty resource inputs.
@@ -1651,6 +1651,9 @@ pub fn finalize_constructed_scenario_for(
         sim.session
             .read_map_tiberium_death_to_visceroid(map_data.basic.tiberium_death_to_visceroid);
     }
+    // Read_INI_Basic's dropship keys (0x0068A2AD..0x0068A6C8), resolved
+    // against the match's rules for the loadout screen and delivery.
+    sim.read_map_dropship_loadouts(&map_data.basic, rules);
     // Attach the TIBTRE ore-spawner animation index to the terrain objects
     // constructed ahead of the map entities. Its authoritative raw SHP count
     // is rules-owned; presentation atlases retain only body-frame ranges.

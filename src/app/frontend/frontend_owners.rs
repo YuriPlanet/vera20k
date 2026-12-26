@@ -34,6 +34,8 @@ pub struct MainMenuOwner {
     options_dialog: Option<OptionsDialogState>,
     options_reopen_at: Option<Category>,
     keyboard_dialog: Option<KeyboardState>,
+    #[cfg(target_os = "horizon")]
+    controller_dialog: Option<crate::app::input::controller::ControllerPage>,
 }
 
 impl MainMenuOwner {
@@ -176,6 +178,40 @@ impl MainMenuOwner {
 
     pub fn take_keyboard_dialog(&mut self) -> Option<KeyboardState> {
         self.keyboard_dialog.take()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn controller_dialog(&self) -> Option<&crate::app::input::controller::ControllerPage> {
+        self.controller_dialog.as_ref()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn controller_dialog_mut(
+        &mut self,
+    ) -> Option<&mut crate::app::input::controller::ControllerPage> {
+        self.controller_dialog.as_mut()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn controller_dialog_slot_mut(
+        &mut self,
+    ) -> &mut Option<crate::app::input::controller::ControllerPage> {
+        &mut self.controller_dialog
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn take_controller_dialog(&mut self) -> Option<crate::app::input::controller::ControllerPage> {
+        self.controller_dialog.take()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn keyboard_and_controller_slots_mut(
+        &mut self,
+    ) -> (
+        &mut Option<KeyboardState>,
+        &mut Option<crate::app::input::controller::ControllerPage>,
+    ) {
+        (&mut self.keyboard_dialog, &mut self.controller_dialog)
     }
 
     /// Whether any main-menu modal dialog (message box, options, keyboard) is open.

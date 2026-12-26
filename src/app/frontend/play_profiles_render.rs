@@ -535,9 +535,9 @@ pub fn render_play_profiles_page(
             let edit_face_of = |id: i32| {
                 (id == i32::from(play_profiles_shell::EDIT_ID)).then_some(EditFace::SearchLine)
             };
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "horizon")))]
             let ime_target = Some(crate::app::types::ImeTarget::PlayProfiles);
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "horizon"))]
             let ime_target = Some(crate::app::types::ImeTarget::Gui);
             let overlay_style = GuiStyle {
                 slice_face: true,

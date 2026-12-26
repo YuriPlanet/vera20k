@@ -244,6 +244,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     if (running || stale || row.disabled) return false;
     if (row.page !== 'Experimental' || row.id === 'ExperimentalMaster') return true;
     if (!value('ExperimentalMaster')) return false;
+    if (row.id === 'ChatBoxTopLeft') return Boolean(value('ChatBox'));
     return !['LeftSupportPowerNumbers','LeftSupportPowerLayout','LeftSupportPowerScale'].includes(row.id)
       || Boolean(value('LeftSupportPowerBar'));
   }
@@ -290,7 +291,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
       if (next === row.value) edits.delete(row.id);
       else edits.set(row.id, next);
       line.toggleAttribute('data-edited', edits.has(row.id));
-      if (['ExperimentalMaster','LeftSupportPowerBar','Zoom','FullScreen','Display','OriginalShape'].includes(row.id)) {
+      if (['ExperimentalMaster','LeftSupportPowerBar','ChatBox','Zoom','FullScreen','Display','OriginalShape'].includes(row.id)) {
         const pos = contents.scrollTop;
         render(pos);
         document.getElementById('go-' + row.id)?.focus({ preventScroll: true });

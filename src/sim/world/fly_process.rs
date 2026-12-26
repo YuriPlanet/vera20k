@@ -73,6 +73,7 @@ use crate::sim::world::fly_landing::fly_building_at;
 use crate::sim::world::fly_orders::begin_fly_landing;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::LifecycleOutput;
+use crate::sim::world::fuel::FlightStep;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::planning::PlanningState;
 use crate::sim::world::shroud_refresh::deselect_over_player_shroud;
@@ -327,6 +328,25 @@ impl Simulation {
             self.session.binary_frame(),
             id,
         );
+        let flight = if self.ext_modules.is_empty() {
+            FlightStep::default()
+        } else {
+            super::fuel::flight_controls(
+                &mut self.substrate.entities,
+                &self.interner,
+                &mut self.ext_modules,
+                &mut self.trigger_runtime,
+                &self.session,
+                &self.houses,
+                &*self.team_script_vm,
+                self.map.resolved_terrain.as_ref(),
+                &self.terrain_objects,
+                id,
+                rules,
+                flight_level,
+            )
+            .unwrap_or_default()
+        };
         if fly_update_flight_motion(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -348,6 +368,7 @@ impl Simulation {
             rules,
             registry,
             frame_effects,
+            flight,
         ) {
             stats.impact = true;
             return stats;
@@ -404,6 +425,7 @@ impl Simulation {
                 destination,
                 true,
                 rules,
+                flight.course,
             );
             // A Hunter Seeker's detonation lands before its Health is read.
             self.apply_call_follow_ups(rules, frame_effects);
@@ -484,6 +506,7 @@ fn fly_update_flight_motion(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
+    flight: FlightStep,
 ) -> bool {
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return false;
@@ -571,6 +594,7 @@ fn fly_update_flight_motion(
         id,
         rules,
         registry,
+        flight,
     );
     // A landing's idle entry and the rest of the step wait for `fly_process`.
     false
@@ -617,6 +641,7 @@ fn fly_flight_step(
     id: u64,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
+    flight: FlightStep,
 ) {
     let frame = session.binary_frame();
     foot_mark_remove(
@@ -699,6 +724,7 @@ fn fly_flight_step(
         entity_health,
         terrain,
         Some((rules, interner)),
+        flight.climb,
     );
     if height.descended() {
         crate::sim::world::Simulation::fly_landing_drift(
@@ -727,6 +753,8 @@ fn fly_flight_step(
         .as_mut()
         .and_then(|locomotor| locomotor.fly_runtime_mut())
     {
+        // Bank and pitch affect the course and altitude only. The normal
+        // flight rules own cruise speed, acceleration and landing.
         state.write_target_speed(&facts);
     }
     if let Some(object) = object.filter(|_| dropship)
@@ -1073,6 +1101,7 @@ fn fly_horizontal_step(
     coord: DriveCoord,
     may_slow: bool,
     rules: &RuleSet,
+    course: Option<(u16, u16)>,
 ) -> i32 {
     let frame = scenario_session.binary_frame();
     let Some(entity) = entities.get(id) else {
@@ -1373,13 +1402,22 @@ fn fly_horizontal_step(
         && state.current_speed_below_landing_threshold();
 
     let (entity, body_facing) = entities.get_mut_with_body_facing(id).unwrap();
-    if let Some(primary) = primary {
-        body_facing.set(primary, frame);
-    }
-    if let Some(secondary) = secondary {
+    if let Some((heading, nose)) = course {
+        // The fuselage leads the ground track through a banked turn.
+        body_facing.hold(heading, frame);
         entity.ensure_fly_secondary_facing(*body_facing);
         if let Some(facing) = entity.barrel_facing.as_mut() {
-            facing.set(secondary, frame);
+            facing.hold(nose, frame);
+        }
+    } else {
+        if let Some(primary) = primary {
+            body_facing.set(primary, frame);
+        }
+        if let Some(secondary) = secondary {
+            entity.ensure_fly_secondary_facing(*body_facing);
+            if let Some(facing) = entity.barrel_facing.as_mut() {
+                facing.set(secondary, frame);
+            }
         }
     }
     let state = entity

@@ -751,9 +751,9 @@ pub fn choose_map_paint(
     // Native owner-draw lists keep the composed backing; only the
     // asset-missing fallback fills the search line.
     let backed = super::modals::choose_map_background_entry(atlas, layout).is_some();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     let ime_target = Some(crate::app::types::ImeTarget::ChooseMapSearch);
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
     let ime_target = Some(crate::app::types::ImeTarget::Gui);
     let style = GuiStyle {
         // The right column shows while no slide runs.
@@ -1086,10 +1086,10 @@ fn choose_map_search_visual(
 /// The committed query plus the currently composed IME text, for display
 /// only; filtering still uses the committed query.
 pub fn map_search_display(ime: &ImeState, search: &str) -> String {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     let composition = ime.composition(crate::app::types::ImeTarget::ChooseMapSearch);
-    // Android: the search line is the focused GUI edit (`ImeTarget::Gui`).
-    #[cfg(target_os = "android")]
+    // Android/Horizon: the search line is the focused GUI edit (`ImeTarget::Gui`).
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
     let composition = ime.open_composition();
     let composition = composition
         .map(|(text, _)| String::from_utf16_lossy(text))

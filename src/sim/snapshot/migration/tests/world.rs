@@ -468,24 +468,34 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         let original_len = bytes.len();
         migrate(&mut bytes).unwrap();
         assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
-        // Three empty lengths for attached routines, warhead animations
-        // and additional planning charges, plus the radar color's four
+        // Four empty lengths for attached routines, warhead animations,
+        // additional planning charges and the start of the match's replay,
+        // plus the radar color's four
         // Option fields over this fixture's saved terrain types and cells, plus
         // the twelve absent Option fields of a saved processed type's DropPod
         // overrides, the four-byte parasite default read state and the
         // nine-byte jumpjet override default read state on that type, the
         // two zeroed parasite rules scalars, and the one-byte `None` tags for
-        // that type's detached anim report and selection priority.
+        // that type's detached anim report and selection priority, the
+        // empty dropship loadouts with the map's three absent dropship keys,
+        // and that type's MultiWeapon default flag, absent SelectCount, and
+        // three empty vectors (IsSecondary, base/elite Burst.FLH).
+        let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
             original_len
-                + 3 * EMPTY_MAP.len()
+                + 4 * EMPTY_MAP.len()
                 + 9
                 + 12
                 + PARASITE_DEFAULT_READ.len()
                 + JUMPJET_DEFAULT_READ.len()
                 + 2
                 + 2 * NONE_OPTION.len()
+                + save_codec::serialize(&loadouts).unwrap().len()
+                + 3 * NONE_OPTION.len()
+                + 1
+                + NONE_OPTION.len()
+                + 3 * EMPTY_MAP.len()
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });

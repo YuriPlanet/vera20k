@@ -81,6 +81,9 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::LeftSupportPowerScaleSelected(scale) => {
             settings.choose_left_support_power_scale(scale);
         }
+        E::ChatBoxTopLeftSelected(choice) => {
+            settings.choose_chat_box_top_left(choice);
+        }
         // Applied at once, like Full Screen: the window moves to the picked
         // screen (or back to the system's choice) before the page is accepted.
         E::DisplaySelected(display) => {

@@ -184,7 +184,11 @@ impl CaptureTarget {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: config.format,
+                format: if cfg!(target_os = "horizon") {
+                    config.format.add_srgb_suffix()
+                } else {
+                    config.format
+                },
                 // Frames are read back and copied like a window frame's; an
                 // OpenGL surface's own usage is a render target only.
                 usage: config.usage | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
@@ -598,6 +602,11 @@ impl GpuContext {
         // Pick the best texture format for the surface.
         // This is usually Bgra8UnormSrgb on Windows, Bgra8Unorm on some other platforms.
         let surface_caps: wgpu::SurfaceCapabilities = surface.get_capabilities(&adapter);
+        let (surface_format, needs_srgb_frame) =
+            window_format(&surface_caps.formats, cfg!(target_os = "horizon"))?;
+        // On a linear-only Horizon window every pass needs the same sRGB
+        // frame, including zoom and overlays that create their own views.
+        // The existing presenter copies the encoded bytes to the window.
         // The browser canvas and an OpenGL surface are drawn to only
         // (`web_present`); frames are composed in a texture of their own.
         // Metal's window frames can be copied, so a Metal device asked for as
@@ -606,7 +615,7 @@ impl GpuContext {
             feature = "wasm",
             target_arch = "wasm32",
             target_os = "unknown"
-        )) || gl_fallback;
+        )) || gl_fallback || needs_srgb_frame;
         let required_surface_usages = if present_offscreen {
             wgpu::TextureUsages::RENDER_ATTACHMENT
         } else {
@@ -660,12 +669,6 @@ impl GpuContext {
                 downlevel.flags
             );
         }
-        let surface_format: wgpu::TextureFormat = surface_caps
-            .formats
-            .iter()
-            .find(|f| f.has_srgb_suffix())
-            .copied()
-            .unwrap_or(surface_caps.formats[0]);
         // Desktop OpenGL has no reinterpreting views, so `web_present` can
         // only copy the sRGB frame to an sRGB window surface.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -1978,6 +1981,26 @@ async fn log_adapters(instance: &wgpu::Instance, backends: wgpu::Backends) {
     log::info!("Graphics adapters offered: {}", offered.join("; "));
 }
 
+/// The second result requests an sRGB composition texture when Horizon
+/// exposes only a linear swapchain. Other targets keep their own fallback.
+fn window_format(
+    formats: &[wgpu::TextureFormat],
+    horizon: bool,
+) -> Result<(wgpu::TextureFormat, bool)> {
+    if let Some(&format) = formats.iter().find(|format| format.has_srgb_suffix()) {
+        return Ok((format, false));
+    }
+    if horizon {
+        use wgpu::TextureFormat::{Bgra8Unorm, Rgba8Unorm};
+        let &format = formats
+            .iter()
+            .find(|&&f| matches!(f, Bgra8Unorm | Rgba8Unorm))
+            .context("Horizon needs an 8-bit RGBA or BGRA window surface")?;
+        return Ok((format, true));
+    }
+    Ok((*formats.first().context("No window surface format")?, false))
+}
+
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use std::sync::Arc;
@@ -1990,6 +2013,19 @@ mod tests {
         CaptureTarget, SurfaceRecovery, acquire_with_recovery, block_on, present_settings,
         requested_texture_dim,
     };
+
+    #[test]
+    fn horizon_composes_in_srgb_only_when_the_window_needs_it() {
+        use wgpu::TextureFormat::*;
+        for linear in [Rgba8Unorm, Bgra8Unorm] {
+            let native = linear.add_srgb_suffix();
+            assert_eq!(super::window_format(&[linear, native], true).unwrap(), (native, false));
+            assert_eq!(super::window_format(&[Rgba16Float, linear], true).unwrap(), (linear, true));
+            assert_eq!(super::window_format(&[linear], false).unwrap(), (linear, false));
+        }
+        assert!(super::window_format(&[Rgba16Float], true).is_err());
+        assert!(super::window_format(&[], true).is_err());
+    }
 
     /// With VSync a picture over one refresh must not wait a whole refresh
     /// more: two pictures stay queued. Without it, one keeps input delay low.

@@ -124,14 +124,10 @@ pub(super) fn garrison_entry_orders(
 ///   asks it.
 ///
 /// A player's deployed `Deployer=` infantryman (Doing 27..30) answers NoMove
-/// (2) for a Move before the rows (`0x0051EB81..0x0051EBD7`).
-///
-/// RESIDUAL: Ctrl+Alt skips the rows also where its guard rung refuses (an
-/// Aircraft, `0x007001B4..0x007001BA`) and Alt's Move answers, or where the
-/// campaign shroud rung rewrites it; natively the rows that take Alt's Move
-/// take those. Cursor and click skip them alike. Trigger: Ctrl+Alt by an
-/// Aircraft over a friendly object it may enter, or over a shrouded carrier
-/// in a campaign; rare.
+/// (2) for a Move before the rows (`0x0051EB81..0x0051EBD7`). When Ctrl+Alt's
+/// guard rung refuses (an Aircraft, `0x007001B4..0x007001BA`) or the campaign
+/// shroud rung rewrites its answer (`object_key_action_with` returns `Move` or
+/// `NoMove`), the passenger rows that take Alt's Move still run.
 ///
 /// [`Simulation::entry_click_action`]: crate::sim::world::Simulation::entry_click_action
 #[cfg(test)]
@@ -225,9 +221,16 @@ fn entry_action_with(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<crate::sim::world::EntryClickAction> {
     use crate::sim::world::EntryBaseAction;
-    if modifier == OrderModifier::GuardArea {
-        return None;
-    }
+    let ra2_unit_guard_area = modifier == OrderModifier::GuardArea
+        && rules.ra2()
+        && sim
+            .entities()
+            .get(actor_id)
+            .is_some_and(|actor| actor.category() == EntityCategory::Unit)
+        && sim
+            .entities()
+            .get(target_id)
+            .is_some_and(|target| target.category() == EntityCategory::Structure);
     let key = object_key_action_with(
         sim,
         control,
@@ -238,9 +241,19 @@ fn entry_action_with(
         modifier,
         force_move_key,
     );
-    let force_fire = modifier == OrderModifier::ForceFire;
+    let force_fire = matches!(
+        modifier,
+        OrderModifier::ForceFire | OrderModifier::GuardArea
+    );
     let (base, moves) = match key {
-        Some(ObjectKeyAction::ToggleSelect | ObjectKeyAction::GuardArea) => return None,
+        Some(ObjectKeyAction::ToggleSelect) => return None,
+        Some(ObjectKeyAction::GuardArea) => {
+            if ra2_unit_guard_area {
+                (EntryBaseAction::Attack, false)
+            } else {
+                return None;
+            }
+        }
         Some(ObjectKeyAction::Move) => (EntryBaseAction::Other, true),
         Some(ObjectKeyAction::NoMove) => (EntryBaseAction::Other, false),
         None => match attack_action_with(
@@ -327,26 +340,64 @@ pub(super) fn entry_orders(
         || (modifier == OrderModifier::AttackMove && force_move_key);
     if !force_move {
         let owner = cursor_owner(sim, rules, current_objects, hover.stable_id)?;
-        if action(owner).is_none()
-            && left_release(
-                sim,
-                rules,
-                attack_action_with(
+        let owner_dispatches = action(owner).is_some()
+            || if modifier == OrderModifier::GuardArea {
+                match object_key_action_with(
                     sim,
                     &control,
                     rules,
                     owner,
-                    &TargetKind::Entity(hover.stable_id),
-                    modifier == OrderModifier::ForceFire,
-                    overlay_registry,
-                )
-                .into(),
-                Some(hover.stable_id),
-            ) != LeftRelease::Dispatch
-        {
+                    hover.stable_id,
+                    Some(hover.stable_id),
+                    modifier,
+                    force_move_key,
+                ) {
+                    Some(
+                        ObjectKeyAction::GuardArea
+                        | ObjectKeyAction::Move
+                        | ObjectKeyAction::NoMove,
+                    ) => true,
+                    Some(ObjectKeyAction::ToggleSelect) => false,
+                    None => {
+                        left_release(
+                            sim,
+                            rules,
+                            attack_action_with(
+                                sim,
+                                &control,
+                                rules,
+                                owner,
+                                &TargetKind::Entity(hover.stable_id),
+                                true,
+                                overlay_registry,
+                            )
+                            .into(),
+                            Some(hover.stable_id),
+                        ) == LeftRelease::Dispatch
+                    }
+                }
+            } else {
+                left_release(
+                    sim,
+                    rules,
+                    attack_action_with(
+                        sim,
+                        &control,
+                        rules,
+                        owner,
+                        &TargetKind::Entity(hover.stable_id),
+                        modifier == OrderModifier::ForceFire,
+                        overlay_registry,
+                    )
+                    .into(),
+                    Some(hover.stable_id),
+                ) == LeftRelease::Dispatch
+            };
+        if !owner_dispatches {
             return None;
         }
     }
+    let mut assigned_stops = Vec::new();
     let mut consumed = false;
     let mut orders = Vec::new();
     selected.retain(|&id| {
@@ -355,6 +406,25 @@ pub(super) fn entry_orders(
         };
         consumed = true;
         let mission = match action {
+            crate::sim::world::EntryClickAction::FuelDock {
+                preferred,
+                alternate,
+            } => {
+                // Don't send two selected trucks to the same patch of ground.
+                if sim.local_techno_controllable_with(&control, id, rules)
+                    && let Some((target_rx, target_ry)) = std::iter::once(preferred)
+                        .chain(alternate)
+                        .find(|cell| !assigned_stops.contains(cell))
+                {
+                    assigned_stops.push((target_rx, target_ry));
+                    orders.push(Command::Move {
+                        entity_id: id,
+                        target_rx,
+                        target_ry,
+                    });
+                }
+                return false;
+            }
             crate::sim::world::EntryClickAction::Enter => crate::sim::mission::MissionType::Enter,
             crate::sim::world::EntryClickAction::Grind => crate::sim::mission::MissionType::Eaten,
             crate::sim::world::EntryClickAction::NoEnter

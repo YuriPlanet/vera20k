@@ -33,7 +33,7 @@ const STRIKE_NEAR: i32 = 10;
 /// Eagles were measured to fly home at), and to stay over its target.
 const JET_TILE_FRAMES: i64 = 18;
 const DWELL_FRAMES: i64 = 90;
-/// The most targets one plan finds ways to, the best by their gain alone.
+/// The most targets one plan finds ways to, ranked first by likely kills, then by gain.
 const PLAN_TARGETS: usize = 10;
 
 /// A strike [`plan`] chose: its target and the way out.
@@ -42,10 +42,11 @@ pub(super) struct StrikePlan<'a> {
     pub way: Way,
     pub gain: i64,
     pub loss: i64,
+    pub lethal: bool,
 }
 
 /// The target of the strike `ready` makes from where they stand that pays
-/// best: what it breaks, counting only the aircraft that live to fire, less
+/// best within its priority group: what it breaks, counting only the aircraft that live to fire, less
 /// the worth of the aircraft the anti-aircraft fire it knows of takes on the
 /// way there, over the target and home. None when nothing pays.
 #[allow(
@@ -54,7 +55,7 @@ pub(super) struct StrikePlan<'a> {
 )]
 pub(super) fn plan<'a>(
     sim: &Simulation,
-    _rules: &RuleSet,
+    rules: &RuleSet,
     view: &'a View,
     memory: &Memory,
     profiles: &Profiles,
@@ -64,6 +65,7 @@ pub(super) fn plan<'a>(
     ready: &[&Own],
     intruders: &[&Seen],
     marks: &[(u16, u16)],
+    claimed: &std::collections::BTreeSet<u64>,
 ) -> Option<StrikePlan<'a>> {
     let lead = profiles.get(ready.first()?.type_id)?;
     let air = force_of(ready, profiles);
@@ -79,8 +81,11 @@ pub(super) fn plan<'a>(
         .unwrap_or(0)
         + strikes::SPLASH_MARGIN;
     // Every target, by what a strike that gets there whole would win.
-    let mut options: Vec<(i64, &Seen, i64, i64)> = Vec::new();
+    let mut options = Vec::new();
     for object in &view.seen {
+        if claimed.contains(&object.id) {
+            continue;
+        }
         let Some(profile) = profiles.get(object.type_id) else {
             continue;
         };
@@ -99,7 +104,6 @@ pub(super) fn plan<'a>(
         }
         let raider = intruders.iter().any(|enemy| enemy.id == object.id);
         let mut worth = match profile.kind {
-            Kind::Harvester => i64::from(profile.cost) * 3,
             Kind::Defense | Kind::Building => building_worth(profiles, object.type_id) / 2,
             _ => i64::from(profile.cost),
         } * if raider { 4 } else { 1 };
@@ -113,7 +117,14 @@ pub(super) fn plan<'a>(
         let hp = i64::from(object.hp.max(1));
         let whole = broken(worth, sortie, hp);
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
-        options.push((whole * 100 / (60 + distance), object, worth, sortie));
+        let rank = strikes::priority(
+            profile,
+            sim.interner().object_type(object.type_id, rules),
+            sortie,
+            hp,
+            whole * 100 / (60 + distance),
+        );
+        options.push((rank, object, worth, sortie, profile));
     }
     options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
     // Pre-collect remembered anti-aircraft objects once instead of scanning
@@ -128,8 +139,8 @@ pub(super) fn plan<'a>(
                 .then_some((other.cell, other.type_id, profile, other.hp))
         })
         .collect();
-    let mut best: Option<(i64, StrikePlan<'a>)> = None;
-    for &(_, object, worth, sortie) in options.iter().take(PLAN_TARGETS) {
+    let mut best: Option<((u8, i64), StrikePlan<'a>)> = None;
+    for &(_, object, worth, sortie, profile) in options.iter().take(PLAN_TARGETS) {
         // A unit moves: the strike is sent at it straight, as the engine
         // follows it. A building is flown to by the way around the fire.
         let way = if object.kind.building() {
@@ -164,13 +175,21 @@ pub(super) fn plan<'a>(
             object.cell,
             tuning.air_lessons,
         );
-        let (gain, loss) = weigh(worth, sortie, i64::from(object.hp), air.value, way.lost, over);
+        let hp = i64::from(object.hp.max(1));
+        let (gain, loss, damage) = weigh(worth, sortie, hp, air.value, way.lost, over);
         let required = loss.saturating_mul(1 + marks.len() as i64);
         if gain <= required {
             continue;
         }
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
         let net = (gain - loss) * 100 / (60 + distance);
+        let net = strikes::priority(
+            profile,
+            sim.interner().object_type(object.type_id, rules),
+            damage,
+            hp,
+            net,
+        );
         if best
             .as_ref()
             .is_none_or(|(top, plan)| net > *top || net == *top && object.id < plan.target.id)
@@ -182,6 +201,7 @@ pub(super) fn plan<'a>(
                     way,
                     gain,
                     loss,
+                    lethal: damage >= hp,
                 },
             ));
         }
@@ -189,16 +209,17 @@ pub(super) fn plan<'a>(
     best.map(|(_, plan)| plan)
 }
 
-/// A strike's gain and loss: `there`, the per mille of its health the fire
+/// A strike's gain, loss and damage on arrival: `there`, the per mille of its health the fire
 /// on the way out takes, and `over`, what the fire over the target takes;
 /// the way home is counted as the way out. The gain counts only the share
 /// of the strike that gets there; the loss is the aircraft's `value` lost.
-fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) -> (i64, i64) {
+fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) -> (i64, i64, i64) {
     let lost = (there * 2 + over).min(1000);
     let arrive = 1000 - there.min(1000);
-    let gain = broken(worth, sortie * arrive / 1000, hp.max(1));
+    let damage = sortie * arrive / 1000;
+    let gain = broken(worth, damage, hp.max(1));
     let loss = value * lost / 1000;
-    (gain, loss)
+    (gain, loss, damage)
 }
 
 /// What a strike that deals `sortie` breaks of a target worth `worth` with
@@ -318,11 +339,14 @@ pub(super) fn fly(
     orders: &mut Orders<'_>,
     strike: &[&Own],
 ) {
-    // Clear stale `STRIKE_MOVE` once a jet has returned to the ground so a
+    // Clear stale strike orders once a jet has returned to the ground so a
     // later airfield death is not counted as an in-flight strike loss.
     for &unit in strike.iter().filter(|unit| !unit.airborne) {
         if state.orders.get(&unit.id).is_some_and(|last| {
-            last.kind == STRIKE_MOVE && view.frame.saturating_sub(last.frame) >= 60
+            matches!(last.kind, STRIKE_MOVE | STRIKE_ATTACK)
+                && (!unit.ammo_full
+                    || (view.frame.saturating_sub(last.frame) >= 60
+                        && !matches!(unit.mission, Some(MissionType::Attack | MissionType::Move))))
         }) {
             state.orders.remove(&unit.id);
         }
@@ -332,8 +356,15 @@ pub(super) fn fly(
         // Where the target is now: in sight, else where it was last seen
         // while it is not known to have moved off. It is attacked only in
         // sight or, a building, where it stands.
-        let target = state.strike_target;
-        let seen = target.and_then(|id| view.contact(id)).map(|enemy| enemy.cell);
+        let personal = state
+            .orders
+            .get(&unit.id)
+            .filter(|order| tuning.next_gen && matches!(order.kind, ATTACK | STRIKE_ATTACK))
+            .map(|order| order.target);
+        let target = personal.or(state.strike_target);
+        let seen = target
+            .and_then(|id| view.contact(id))
+            .map(|enemy| enemy.cell);
         let remembered = target
             .and_then(|id| memory.objects.get(&id))
             .filter(|object| object.building || !object.lost);
@@ -369,7 +400,7 @@ pub(super) fn fly(
         match now {
             FlightLeg::Attacking | FlightLeg::Out => {}
             FlightLeg::Home | FlightLeg::CalledOff => {
-                if now == FlightLeg::CalledOff {
+                if now == FlightLeg::CalledOff && personal.is_none() {
                     state.strike_target = None;
                 }
                 let home = airfield(sim, view, unit);
@@ -377,7 +408,13 @@ pub(super) fn fly(
                 // The last turn is home: from there the engine lands it.
                 if turn != home {
                     let strike_move = tuning.air_lessons && state.strike_target.is_some();
+                    // A return turn is temporary. Preserve a direct flight's
+                    // assignment for cancellation and loss attribution.
+                    let assignment = personal.and_then(|_| state.orders.get(&unit.id).copied());
                     send_on(state, orders, unit, turn, strike_move);
+                    if let Some(order) = assignment {
+                        state.orders.insert(unit.id, order);
+                    }
                 }
             }
         }

@@ -241,6 +241,17 @@ impl Simulation {
         }
         found
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn trigger_change_all_house_objects_for_test(
+        &mut self,
+        owner: crate::sim::intern::InternedId,
+        target: crate::sim::intern::InternedId,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        let mut effects = FrameEffects::default();
+        self.trigger_change_all_house_objects(owner, target, rules, None, &mut effects)
+    }
 }
 
 ///Tag6E5380: identity membership of a live Trigger in the Tag's chain.
@@ -523,6 +534,14 @@ impl Simulation {
             | ACTION_CLEAR_GLOBAL
             | ACTION_SET_LOCAL
             | ACTION_CLEAR_LOCAL => self.execute_trigger_team_action(input, effects, frame_effects),
+            // Phobos PR 2270's action, only while Phobos plays, or with VERA
+            // `DropshipDelivery=Trigger`.
+            901 if rules.phobos()
+                || rules.general.dropship_delivery
+                    == crate::rules::ruleset::general::DropshipDeliveryMode::Trigger =>
+            {
+                self.execute_trigger_team_action(input, effects, frame_effects)
+            }
             52 | 60 | 61 | 62 | 111 => {
                 self.execute_building_tag_action(input, effects, frame_effects)
             }
@@ -1108,7 +1127,7 @@ impl Simulation {
                     })
                     .unwrap_or_default();
                 for id in ids {
-                    let matches = self.substrate.entities.get(id).is_some_and(|entity| {
+                    let matches = self.substrate.entities.get_if_object_alive(id).is_some_and(|entity| {
                         self.resolve(entity.type_ref()) == action.inline_type_name()
                     });
                     if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {
@@ -1377,6 +1396,27 @@ impl Simulation {
                         matches!(action.kind, ACTION_SET_GLOBAL | ACTION_SET_LOCAL),
                     );
                 }
+            }
+            // Phobos PR 2270 action 901, Create Dropship Loadout Transport:
+            // `901,1,TeamType,DropshipIndex,OverwriteOwner,OwnerIndex,PersistentCargo,A`
+            // (`TActionExt::CreateDropshipLoadoutTransport`).
+            901 => {
+                let Some(DefinitionReference::Team(team)) = reference else {
+                    return Some(true);
+                };
+                let team_id = self
+                    .interner
+                    .intern(&self.trigger_runtime.tables().team_types[team]);
+                let param = |index: usize| action.params.get(index).map_or(0, |v| crt_atoi(v));
+                return Some(self.dropship_transport(
+                    team_id,
+                    param(2),
+                    param(5) == 1,
+                    (param(3) == 1).then(|| param(4)),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                ));
             }
             _ => return Some(false), // routed only execute_trigger_team_action
         }

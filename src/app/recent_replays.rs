@@ -7,7 +7,8 @@ use crate::sim::replay::ReplayLog;
 use crate::sim::scenario_session::ScenarioGameMode;
 
 pub const AVAILABLE: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
-const LIMIT: usize = 10;
+/// How many of the matches the game recorded itself are kept and listed.
+pub const KEPT_MATCHES: usize = 20;
 const HISTORY: &str = "recent";
 const RECORDING: &str = "match.json.gz";
 type SortKey = (u64, u64, u64);
@@ -78,23 +79,43 @@ pub fn records_mode(mode: ScenarioGameMode) -> bool {
     )
 }
 
+/// Whether `path` names a `.vrep` file, which holds a whole match.
+pub fn is_packed(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("vrep"))
+}
+
 pub fn list(root: &Path) -> Vec<RecentReplay> {
     if !AVAILABLE {
         return Vec::new();
     }
-    // Older builds stored both plain and compressed diagnostic segments.
-    // A published history copy takes precedence over that same segment.
+    // A match writes one `.vrep` file. Older builds stored plain and
+    // compressed segments, and a history copy that takes precedence over them.
+    // A converted recording has any name, so its file time orders it.
+    let mut imported: Vec<(SortKey, PathBuf)> = Vec::new();
     let mut candidates: BTreeMap<_, _> = std::fs::read_dir(root)
         .into_iter()
         .flatten()
         .filter_map(|entry| {
             let entry = entry.ok()?;
-            let key = segment_age(entry.file_name().to_str()?)?;
-            entry
-                .file_type()
-                .ok()?
-                .is_file()
-                .then(|| (key, entry.path()))
+            if let Some(key) = segment_age(entry.file_name().to_str()?) {
+                let file = entry.file_type().ok()?.is_file();
+                return file.then(|| (key, entry.path()));
+            }
+            if is_packed(&entry.path()) {
+                if entry.file_type().ok()?.is_file() {
+                    let modified = entry
+                        .metadata()
+                        .ok()?
+                        .modified()
+                        .ok()?
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()?
+                        .as_secs();
+                    imported.push(((modified, 0, 0), entry.path()));
+                }
+            }
+            None
         })
         .collect();
     candidates.extend(
@@ -102,20 +123,36 @@ pub fn list(root: &Path) -> Vec<RecentReplay> {
             .into_iter()
             .map(|(key, directory)| (key, directory.join(RECORDING))),
     );
-    candidates
-        .into_iter()
-        .rev()
-        .filter_map(|((seconds, _, _), path)| {
-            let (map, mode) = ReplayLog::inspect(&path).ok()?;
-            records_mode(mode).then_some(RecentReplay {
+    let row = |((seconds, tick, n), path): (SortKey, PathBuf)| {
+        let (map, mode) = ReplayLog::inspect(&path).ok()?;
+        records_mode(mode).then_some((
+            (seconds, tick, n),
+            RecentReplay {
                 path,
                 map,
                 mode,
                 seconds,
-            })
-        })
-        .take(LIMIT)
-        .collect()
+            },
+        ))
+    };
+    imported.sort();
+    newest_first(
+        candidates.into_iter().rev().filter_map(row),
+        imported.into_iter().filter_map(row).collect(),
+    )
+}
+
+/// The limit belongs to the automatic history, which comes newest first. A
+/// packed recording is the player's own file and stays listed however many
+/// matches follow it.
+fn newest_first<T>(
+    automatic: impl Iterator<Item = (SortKey, T)>,
+    packed: Vec<(SortKey, T)>,
+) -> Vec<T> {
+    let mut rows = packed;
+    rows.extend(automatic.take(KEPT_MATCHES));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.0));
+    rows.into_iter().map(|(_, row)| row).collect()
 }
 
 fn archives(history: &Path) -> BTreeMap<SortKey, PathBuf> {
@@ -133,8 +170,8 @@ fn archives(history: &Path) -> BTreeMap<SortKey, PathBuf> {
         .collect()
 }
 
-/// The history directory that shares a diagnostic segment's name, even
-/// after compression or pruning removes the original JSON.
+/// The history directory an older version of the game kept for a diagnostic
+/// segment. It still owns the segment's name.
 pub fn archive_directory(diagnostic: &Path) -> Option<PathBuf> {
     Some(
         diagnostic
@@ -144,143 +181,45 @@ pub fn archive_directory(diagnostic: &Path) -> Option<PathBuf> {
     )
 }
 
-/// Publish the replay and its loose map together. Diagnostic pruning can
-/// gzip or remove the original independently once the history copy exists.
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub fn archive(
-    diagnostic: &Path,
-    map_name: &str,
-    map: Option<&crate::map::source::LoadedMapSource>,
-) -> anyhow::Result<PathBuf> {
-    use anyhow::Context;
-    use std::fs::{create_dir_all, rename};
-
-    let target = archive_directory(diagnostic).context("replay file name")?;
-    let history = target.parent().context("replay directory")?;
-    create_dir_all(history)?;
-    let stage = tempfile::Builder::new()
-        .prefix(".recording-")
-        .tempdir_in(history)?;
-    crate::util::gzip::gzip_copy(diagnostic, &stage.path().join(RECORDING))?;
-    if let Some(crate::map::source::LoadedMapSource::Loose {
-        path,
-        payload_len,
-        source_sha256,
-        ..
-    }) = map
-        && !map_name.contains(['/', '\\'])
-        && let Err(error) = preserve_map(
-            path,
-            *payload_len,
-            source_sha256,
-            &stage.path().join(map_name),
-        )
-    {
-        log::warn!("Could not keep the replay's map: {error:#}");
-    }
-    rename(stage.path(), &target)?;
-    prune(history, &target);
-    Ok(target.join(RECORDING))
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn preserve_map(path: &Path, len: usize, digest: &str, target: &Path) -> anyhow::Result<()> {
-    use std::io::Read;
-
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take((len as u64).saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    anyhow::ensure!(
-        bytes.len() == len && crate::util::sha256::sha256_hex(&bytes) == digest,
-        "map bytes changed during the match"
-    );
-    crate::util::file_system::write_new(target, &bytes)?;
-    Ok(())
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn prune(history: &Path, current: &Path) {
-    // A restored timeline can sort before every older recording.
-    // Keep the copy that archive() is about to return.
-    for path in archives(history)
-        .into_values()
-        .rev()
-        .filter(|path| path != current)
-        .skip(LIMIT - 1)
-    {
-        if let Err(error) = std::fs::remove_dir_all(&path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            log::warn!("Could not remove old replay {}: {error}", path.display());
-        }
-    }
-}
-
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
-    use crate::sim::replay::{REPLAY_VERSION, ReplayHeader};
-    use std::fs;
 
     #[test]
-    fn archive_keeps_ten_recordings_and_keeps_their_exact_map() {
-        let root = tempfile::tempdir().unwrap();
-        let map_file = root.path().join("custom.map");
-        let map_bytes = b"map bytes";
-        fs::write(&map_file, map_bytes).unwrap();
-        let map = crate::map::source::LoadedMapSource::Loose {
-            path: map_file,
-            payload_len: map_bytes.len(),
-            source_sha256: crate::util::sha256::sha256_hex(map_bytes),
-            cache_lease: Default::default(),
-        };
-        let mut published = Vec::new();
-        for seconds in 1..=11 {
-            let diagnostic = root.path().join(format!("replay_tick100_{seconds}.json"));
-            let log = ReplayLog::new(ReplayHeader {
-                pixel_conversion_bounds: Default::default(),
-                version: REPLAY_VERSION,
-                tick_hz: 15,
-                seed: seconds,
-                map_name: "custom.map".to_owned(),
-                rules_hash: 0,
-            });
-            log.write_json(&mut fs::File::create(&diagnostic).unwrap())
-                .unwrap();
-            let recording = archive(&diagnostic, "custom.map", Some(&map)).unwrap();
-            assert!(diagnostic.is_file());
-            published.push((recording, seconds));
-        }
-        assert_eq!(archives(&root.path().join(HISTORY)).len(), LIMIT);
-        assert!(!published[0].0.exists());
-        for (recording, seed) in published.into_iter().skip(1) {
-            assert_eq!(ReplayLog::load(&recording).unwrap().header.seed, seed);
-            assert_eq!(
-                fs::read(recording.with_file_name("custom.map")).unwrap(),
-                map_bytes
-            );
-        }
-        // A lower tick in the earliest retained second sorts first.
-        let earlier = root.path().join("replay_tick1_2.json");
-        fs::copy(root.path().join("replay_tick100_11.json"), &earlier).unwrap();
-        let current = archive(&earlier, "custom.map", None).unwrap();
-        assert_eq!(ReplayLog::load(&current).unwrap().header.seed, 11);
-        assert_eq!(archives(&root.path().join(HISTORY)).len(), LIMIT);
-        assert!(
-            list(root.path()).is_empty(),
-            "diagnostics without startup stay out of history"
+    fn a_match_file_is_ordered_by_its_name() {
+        assert_eq!(segment_age("replay_tick9_70.vrep"), Some((70, 9, 0)));
+        assert_eq!(segment_age("replay_tick9_70_2.vrep"), Some((70, 9, 2)));
+        assert_eq!(segment_age("replay_tick9_70.json.gz"), Some((70, 9, 0)));
+        assert_eq!(segment_age("my match.vrep"), None);
+        assert_eq!(segment_age("replay_tick9_70.map"), None);
+    }
+
+    #[test]
+    fn packed_recordings_are_listed_beside_the_automatic_ones() {
+        let automatic = |seconds| ((seconds, 0, 0), format!("match{seconds}"));
+        let packed = |seconds| ((seconds, 0, 0), format!("packed{seconds}"));
+        let newest = KEPT_MATCHES as u64 + 1;
+        let listed = newest_first(
+            (1..=newest).rev().map(automatic),
+            vec![packed(0), packed(newest - 5)],
         );
+        assert_eq!(listed.len(), KEPT_MATCHES + 2);
+        assert_eq!(listed[0], format!("match{newest}"));
+        assert_eq!(listed[5], format!("packed{}", newest - 5));
+        assert_eq!(listed[6], format!("match{}", newest - 5));
+        assert!(!listed.contains(&"match1".to_owned()));
+        assert_eq!(listed.last().unwrap(), "packed0");
     }
 }
 
 /// The `(unix_secs, tick, n)` order key of a
-/// `replay_tick{tick}_{secs}[_{n}].json[.gz]` name; None for any other file.
+/// `replay_tick{tick}_{secs}[_{n}]` name, a `.vrep`, `.json` or `.json.gz`
+/// file; None for any other file.
 pub fn segment_age(name: &str) -> Option<(u64, u64, u64)> {
     let stem = name.strip_prefix("replay_tick")?;
-    let stem = stem
-        .strip_suffix(".json.gz")
-        .or_else(|| stem.strip_suffix(".json"))?;
+    let stem = [".vrep", ".json.gz", ".json"]
+        .iter()
+        .find_map(|extension| stem.strip_suffix(extension))?;
     let mut parts = stem.split('_').map(|part| part.parse::<u64>().ok());
     let tick = parts.next()??;
     let secs = parts.next()??;

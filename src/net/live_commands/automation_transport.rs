@@ -6,7 +6,6 @@
 //! The native packet and its source ordinal travel together on the reliable
 //! private connection. No second, independently timed metadata channel.
 use std::collections::VecDeque;
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use crate::net::event_packet::{EventPacketCodec, decode_frame_info};
 use crate::sim::command::{CommandRecord, MegaMissionOrder, MegaMissionRecord};
 use super::automation::{AuthorityLease, AutomationPolicy, AutomationError, CommittedLedger, Execution, Provenance, Ticket};
@@ -40,7 +39,6 @@ fn single_move(packet: &[u8]) -> Result<CommandRecord, Error> {
 #[derive(Debug)]
 struct Armed {
     record: CommandRecord,
-    guard: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -95,7 +93,7 @@ impl TaggedStream {
         if record.house_id() != self.sender || native_move(record).is_none() {
             return Err(Error::InvalidRecord);
         }
-        self.armed = Some(Armed { record: record.clone(), guard: lease.live_guard() });
+        self.armed = Some(Armed { record: record.clone() });
         Ok(Ticket { epoch:1, sequence:self.next })
     }
 
@@ -109,9 +107,13 @@ impl TaggedStream {
         Ok(())
     }
 
+    /// The armed record was admitted under a live lease and already waits in
+    /// the local queue, so it still goes out, tagged, when that lease retires
+    /// first: another player leaving retires it, and must not end the match
+    /// for the player who runs the Copilot. No later record can be armed.
     pub(crate) fn validate_head(&self, record: Option<&CommandRecord>) -> Result<(), Error> {
         let armed = self.armed.as_ref().ok_or(Error::UnknownTicket)?;
-        if self.revoked || !armed.guard.load(Ordering::Acquire) { return Err(Error::Revoked); }
+        if self.revoked { return Err(Error::Revoked); }
         if record != Some(&armed.record) { return Err(Error::InvalidRecord); }
         Ok(())
     }

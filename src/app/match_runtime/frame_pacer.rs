@@ -671,6 +671,8 @@ pub struct ScenarioElapsedClock {
     // A relay hold preserves the native clock's running intent. It is local
     // presentation state, never saved with Scenario+614/+61C.
     multiplayer_resume: Option<bool>,
+    /// VERA: the players choose their dropship loadouts.
+    choosing: bool,
 }
 
 /// Temporary source-clock continuation across the synchronous save write.
@@ -697,6 +699,7 @@ impl ScenarioElapsedClock {
             start_bucket: ELAPSED_CLOCK_STOPPED,
             accumulated_buckets: 0,
             multiplayer_resume: None,
+            choosing: false,
         }
     }
 
@@ -727,6 +730,7 @@ impl ScenarioElapsedClock {
             start_bucket: frame_bucket(now_ms),
             accumulated_buckets,
             multiplayer_resume: None,
+            choosing: false,
         }
     }
 
@@ -738,7 +742,21 @@ impl ScenarioElapsedClock {
     pub fn start(&mut self, now_ms: u64) {
         self.accumulated_buckets = 0;
         self.multiplayer_resume = None;
+        self.choosing = false;
         self.start_bucket = frame_bucket(now_ms);
+    }
+
+    /// VERA: the score's time starts with the battle. The first call after
+    /// the players chose their dropship loadouts counts from zero, running or
+    /// stopped as the clock is.
+    pub fn count_from_battle(&mut self, choosing: bool, now_ms: u64) {
+        if self.choosing && !choosing {
+            self.accumulated_buckets = 0;
+            if self.start_bucket != ELAPSED_CLOCK_STOPPED {
+                self.start_bucket = frame_bucket(now_ms);
+            }
+        }
+        self.choosing = choosing;
     }
 
     /// Accumulate the current armed span and install retail's `-1` sentinel.
@@ -2721,6 +2739,18 @@ mod tests {
         // timeGetTime wraps before the >>4. Native's uncorrected unsigned
         // subtraction becomes negative only when the score path casts to i32.
         assert_eq!(clock.elapsed_seconds(u64::from(u32::MAX) + 1), -4_473_924);
+    }
+
+    #[test]
+    fn the_scores_time_starts_with_the_battle() {
+        let mut clock = ScenarioElapsedClock::new();
+        clock.start(0);
+        clock.count_from_battle(true, 0);
+        clock.count_from_battle(true, 60_000);
+        clock.count_from_battle(false, 60_000);
+        assert_eq!(clock.elapsed_buckets(60_000), 0);
+        clock.count_from_battle(false, 61_600);
+        assert_eq!(clock.elapsed_buckets(61_600), 100);
     }
 
     #[test]

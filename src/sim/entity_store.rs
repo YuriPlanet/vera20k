@@ -638,10 +638,44 @@ impl EntityStore {
     }
 
     /// Look up an entity by stable_id (immutable).
+    ///
+    /// This is the raw store resolver: it intentionally keeps returning a
+    /// logically dead row from `begin_uninit` until the frame-tail
+    /// pending-delete drain physically removes it.
+    ///
+    /// Retained-coordinate readers and the native array/destructor walks may
+    /// use this resolver. System passes that update, target, damage, trigger
+    /// events or schedule work must use [`Self::get_if_object_alive`] /
+    /// [`Self::get_mut_if_object_alive`] instead of hand-gating a raw row.
     #[inline]
     pub fn get(&self, stable_id: u64) -> Option<&GameEntity> {
         let slot = self.slot(stable_id)?;
         self.cols.entities[slot].as_ref()
+    }
+
+    /// Look up an entity only while its object-alive status still holds.
+    ///
+    /// Use this for update, targeting, damage, trigger-event and other live
+    /// system paths that must not treat a logically dead row awaiting
+    /// pending delete as an ordinary object. Native-array scans and
+    /// destructor/coordinate readers intentionally keep using [`Self::get`]
+    /// for pending-delete rows.
+    #[inline]
+    pub fn get_if_object_alive(&self, stable_id: u64) -> Option<&GameEntity> {
+        if !self.is_object_alive(stable_id) {
+            return None;
+        }
+        self.get(stable_id)
+    }
+
+    /// Mutable live-object lookup: returns `None` once `begin_uninit` cleared
+    /// the hot alive byte, before pending delete removes the row.
+    #[inline]
+    pub fn get_mut_if_object_alive(&mut self, stable_id: u64) -> Option<&mut GameEntity> {
+        if !self.is_object_alive(stable_id) {
+            return None;
+        }
+        self.get_mut(stable_id)
     }
 
     /// Read one hot SoA column at `slot` without touching the other columns.
@@ -744,6 +778,11 @@ impl EntityStore {
 
     /// Mutate ordinary entity payload. Indexed identity is read through accessors;
     /// live ownership changes use the world lifecycle and `change_owner` below.
+    /// Like [`Self::get`], this raw resolver keeps a logically dead row mutable
+    /// for destructor callbacks until pending delete removes it; live-system
+    /// mutation must use [`Self::get_mut_if_object_alive`] (or gate on
+    /// `is_object_alive`).
+    ///
     /// Replacing a stored entity wholesale is unsupported: remove/insert through
     /// the owning lifecycle instead so its indexes and registrations are updated.
     pub fn get_mut(&mut self, stable_id: u64) -> Option<&mut GameEntity> {

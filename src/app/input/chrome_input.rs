@@ -1296,6 +1296,7 @@ pub fn refresh_pointer(
 /// modal takes the pointer. No delayed release may fire the pre-lock button;
 /// toggle/mode state stays with its sidebar owner.
 pub fn cancel(presentation: &mut MatchPresentationState) {
+    presentation.cancel_unit_panel_gesture();
     let (dialog_ui, sidebar) = presentation.chrome_and_dialog_ui_mut();
     sidebar.in_game_chrome_mut().hover_point = None;
     if let Some(layer) = sidebar

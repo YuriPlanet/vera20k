@@ -1143,7 +1143,7 @@ mod tagged_lan {
     }
 
     #[test]
-    fn tagged_lan_revoked_armed_head_never_falls_back_to_ordinary() {
+    fn tagged_lan_armed_head_still_goes_out_tagged_after_its_lease_retires() {
         let mut owner=LeaseOwner::default();
         let lease=owner.issue(ID,policy(),0,GUEST).unwrap();
         let mut stream=TaggedStream::new(ID,policy(),0);
@@ -1157,8 +1157,22 @@ mod tagged_lan {
         assert_eq!(stream.revoke_wire(&lease),Err(AutomationError::Capacity));
         assert!(lease.valid(),"a deferred revoke must retain armed authority until send");
         owner.revoke();
-        assert_eq!(stream.validate_head(Some(&record)),Err(AutomationError::Revoked));
-        assert!(stream.armed(),"revoked head remains tagged until terminal failure");
+        // Another player left. The event queued before that is sent with its
+        // tag, never as an ordinary one, and settles on every machine.
+        assert!(!lease.valid());
+        stream.validate_head(Some(&record)).unwrap();
+        assert!(stream.armed());
+        let mut peer=TaggedStream::new(ID,policy(),1);
+        let encoded=packet(&record,20);
+        let (wire,p)=stream.prepare(0,&encoded.bytes,&encoded.mirrors[0]).unwrap();
+        let (_,remote)=peer.decode(0,0,&wire).unwrap();
+        stream.commit(p.clone()).unwrap();peer.commit(remote).unwrap();
+        for side in [&mut stream,&mut peer] { side.observe(20,&p.record,true); }
+        let local=stream.finish(20).unwrap().unwrap();
+        assert_eq!(local.result,Execution::Applied);
+        assert_eq!(peer.finish(20).unwrap(),Some(local));
+        assert_eq!(stream.take_receipt(),Some(local));
+        assert_eq!(stream.arm(&lease,&record),Err(AutomationError::Revoked));
     }
 
     #[test]

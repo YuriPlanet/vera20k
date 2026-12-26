@@ -764,6 +764,8 @@ fn radar_release(
             },
             detailed_eva_text: false,
             campaign_faction_colors: false,
+            chat_box: None,
+            chat_box_top_left: Default::default(),
         },
     };
     let click = try_queue_context_order(

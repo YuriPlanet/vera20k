@@ -181,6 +181,7 @@ fn shared_house_partner(
 pub struct PreparedCoopResult {
     pub model: CoopScoreModel,
     pub saved_carry_over: Option<crate::sim::campaign_carry_over::CampaignCarryOver>,
+    locals: crate::sim::trigger_runtime::RetainedLocalVariables,
     pub next_scenario: usize,
     pub next_map: Option<String>,
     pub can_continue: bool,
@@ -213,13 +214,11 @@ pub fn prepare_result(
         can_continue,
         elapsed,
     )?;
-    let saved_carry_over = victory
-        .then(|| {
-            sim_runtime
-                .runtime()
-                .map(|runtime| runtime.simulation.save_campaign_carry_over())
-        })
-        .flatten();
+    let simulation = &sim_runtime.runtime()?.simulation;
+    let saved_carry_over = victory.then(|| simulation.save_campaign_carry_over());
+    // A retry inherits the just-finished mission's locals even when the
+    // campaign record still belongs to an earlier victory.
+    let locals = simulation.retain_local_variables_for_fresh_load();
     let next_scenario = multiplayer_shell_runtime.scenario_index();
     let next_map = maps
         .catalog()
@@ -242,6 +241,7 @@ pub fn prepare_result(
     Some(PreparedCoopResult {
         model,
         saved_carry_over,
+        locals,
         next_scenario,
         next_map,
         can_continue,
@@ -268,6 +268,7 @@ pub fn finish_open_result(
         prepared.can_continue,
         prepared.next_scenario,
         prepared.saved_carry_over,
+        prepared.locals,
     )?;
     if let Err(error) = session
         .admit_cooperative_round_countries(|slot| multiplayer_shell_runtime.cooperative_admit_country(slot))
@@ -763,7 +764,11 @@ fn send_chat(session: &mut MatchSession, text: &[u16]) -> CooperativeRoundStep {
         .copied()
         .filter(|index| *index != local)
         .collect();
-    session.request_chat(recipients, text.to_owned());
+    session.request_chat(
+        recipients,
+        text.to_owned(),
+        crate::net::lan_messages::ingame::ChatScope::All,
+    );
     CooperativeRoundStep::Chat {
         source: local,
         text: text.to_owned(),

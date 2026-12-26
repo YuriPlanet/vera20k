@@ -188,6 +188,14 @@ fn voxel_normal_fly_rotation(step: u8, pitch: f32, roll: f32, aircraft_pitch: f3
     .expect("finite normal Fly matrix")
 }
 
+/// The banked model uses continuous yaw. East is the unrotated body,
+/// and increasing facing turns clockwise. Keep the ordinary pitch/roll order.
+pub fn flight_body_tilt(facing: u16, [pitch, roll, attitude]: [f32; 3]) -> BodyTilt {
+    let yaw = (16384.0 - f32::from(facing)) * (std::f32::consts::TAU / 65536.0);
+    let body = Mat4::from_rotation_z(yaw) * normal_fly_locomotor_matrix(8, pitch, roll, attitude);
+    BodyTilt::Matrix(voxel_camera_view() * body)
+}
+
 /// `RocketLocomotionClass::Draw_Matrix @ 0x00663470`: the facing matrix of
 /// `LocomotionClass::Draw_Matrix @ 0x0055A730`, then, while CurrentPitch
 /// (`+0x54`) is not zero, `Matrix_rotate_y_axis @ 0x005AF080` by its
@@ -258,6 +266,37 @@ pub fn ground_unit_pose_matrices(
     turret_facing: u8,
     barrel_pitch: i8,
 ) -> [Mat4; 3] {
+    let relative = i32::from(voxel_facing_step(turret_facing))
+        - i32::from(voxel_facing_step(pose.body_facing));
+    let (sin, cos) = crate::util::native_trig::native_sin_cos_by_step(relative)
+        .expect("relative five-bit facing fits table");
+    ground_part_matrices(slope_type, pose, half_sizes, (sin, cos), barrel_pitch)
+}
+
+/// A mesh radar follows the same world axis as its beam. Resolve it relative
+/// to the rendered hull before adding the slope, rocking and camera transforms.
+pub fn ground_array_pose_matrices(
+    slope_type: u8,
+    pose: GroundPose,
+    half_sizes: [f32; 2],
+    axis: [f32; 2],
+    barrel_pitch: i8,
+) -> [Mat4; 3] {
+    let forward = voxel_body_facing(voxel_facing_step(pose.body_facing)).x_axis;
+    // Map Y points south, while the model's lateral axis points north.
+    let target = glam::Vec2::new(axis[0], -axis[1]).normalize_or(glam::Vec2::X);
+    let hull = glam::Vec2::new(forward.x, forward.y).normalize();
+    let yaw = (hull.perp_dot(target), hull.dot(target));
+    ground_part_matrices(slope_type, pose, half_sizes, yaw, barrel_pitch)
+}
+
+fn ground_part_matrices(
+    slope_type: u8,
+    pose: GroundPose,
+    half_sizes: [f32; 2],
+    (sin, cos): (f32, f32),
+    barrel_pitch: i8,
+) -> [Mat4; 3] {
     let body = match pose.tunnel_tilt {
         Some(angle) => crate::util::voxel_pose::tunnel_locomotor_matrix(
             voxel_facing_step(pose.body_facing),
@@ -279,10 +318,6 @@ pub fn ground_unit_pose_matrices(
             turret_offset_units(pose.turret_offset[2]),
         ],
     );
-    let relative = i32::from(voxel_facing_step(turret_facing))
-        - i32::from(voxel_facing_step(pose.body_facing));
-    let (sin, cos) = crate::util::native_trig::native_sin_cos_by_step(relative)
-        .expect("relative five-bit facing fits table");
     let turret = affine::rotate_z(translated, sin, cos);
     let pivot = turret.w_axis.truncate();
     let barrel = affine::translate(turret, (-pivot).to_array());

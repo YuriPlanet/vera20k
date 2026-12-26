@@ -4,6 +4,14 @@ use super::*;
 use crate::sim::commander_state::{TeamPosture, TeamRole};
 use crate::sim::vera_commander::team::{TeamBrief, team_scaled_odds};
 
+pub(super) fn has_siege_pair(group: &[&Own], profiles: &Profiles, tuning: &BrainTuning) -> bool {
+    group
+        .iter()
+        .filter(|unit| profiles.get(unit.type_id).is_some_and(|p| p.siege_breaker(tuning)))
+        .nth(1)
+        .is_some()
+}
+
 /// Coarse front proposal computed from one commander's own sightings alone,
 /// published into [`crate::sim::commander_state::TeamReport`] without leaking
 /// any enemy entity IDs or fog data.
@@ -466,16 +474,7 @@ pub(super) fn gather_with_team(
         let siege_units = tuning.next_gen
             && gathered >= gather_frames
             && force.value >= 2 * minimum
-            && group
-                .iter()
-                .filter(|unit| {
-                    profiles.get(unit.type_id).is_some_and(|p| {
-                        (p.siege_range >= 8 || p.drains_buildings) && p.rate_vs_buildings() > 0
-                    })
-                })
-                .take(2)
-                .count()
-                == 2;
+            && has_siege_pair(&group, profiles, tuning);
         let could_solo = if tuning.next_gen {
             could_opening || siege_units || (could_ready && prepared())
         } else {
@@ -607,8 +606,15 @@ pub(super) fn gather_with_team(
                 && force.value >= minimum * 3 / 4
                 && mobile >= 3;
             let siege = siege_units && raw_odds >= 45;
+            // A concentrated amphibious or flying wave may outfight the
+            // defenses on its route even when the whole enemy army would win.
+            let crossing = tuning.next_gen && tuning.group_forces && gathered >= gather_frames
+                && force.value >= minimum && raw_odds >= 45 && mobile >= 10
+                && crossing_wave(&group, profiles, center)
+                && force.value >= defense.value
+                && prepared();
             let solo = if tuning.next_gen {
-                opening || siege || (ready && prepared())
+                opening || siege || crossing || (ready && prepared())
             } else {
                 ready
             };

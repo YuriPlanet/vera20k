@@ -61,7 +61,7 @@ use crate::util::save_codec;
 /// (`VERA20K_SNAPSHOT_LAYOUT`, which tools/wasm/build.py sets from
 /// `src/bin/snapshot-layout.rs`), so the tracing code stays out of the
 /// package every player downloads.
-fn snapshot_layout() -> u32 {
+pub(crate) fn snapshot_layout() -> u32 {
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
         env!("VERA20K_SNAPSHOT_LAYOUT")

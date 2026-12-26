@@ -104,6 +104,7 @@ pub struct PreparedNetworkStartup {
     /// A co-op continuation's carry-over record (`0x004C6210` after
     /// Start_Scenario); a first start restores none.
     carry_over: Option<CampaignCarryOver>,
+    continuation_locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
 }
 
 /// The verified map and admitted rules for a network campaign. The source
@@ -148,12 +149,27 @@ impl PreparedNetworkStartup {
             native_id_prefix,
             wol_start,
             carry_over: None,
+            continuation_locals: None,
         }
     }
 
-    pub fn with_carry_over(mut self, record: CampaignCarryOver) -> Self {
+    pub fn with_carry_over(
+        mut self,
+        record: CampaignCarryOver,
+        locals: crate::sim::trigger_runtime::RetainedLocalVariables,
+    ) -> Self {
         self.carry_over = Some(record);
+        // WOL returns to a room whose next roster need not share this history.
+        if self.mode == crate::app::match_runtime::session::SessionMode::Lan {
+            self.continuation_locals = Some(locals);
+        }
         self
+    }
+
+    pub fn continuation_locals(
+        &self,
+    ) -> Option<&crate::sim::trigger_runtime::RetainedLocalVariables> {
+        self.continuation_locals.as_ref()
     }
 
     pub fn with_campaign(mut self, start: PreparedCampaignStart) -> Self {
@@ -593,6 +609,11 @@ pub enum LoadingStartup {
         game_mode: ScenarioGameMode,
         native_id_prefix: u32,
         smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
+        /// The file with the map's bytes: the recorded name, or a copy that
+        /// came with the replay.
+        local_map: String,
+        /// How often the recorded match had been loaded from a save.
+        saved_loads: u32,
     },
     AuthoredCampaignReplay {
         start: Box<crate::sim::scenario_bootstrap::AuthoredCampaignStart>,
@@ -635,6 +656,14 @@ impl MatchSpec {
 }
 
 impl LoadingStartup {
+    /// How often a replay's match had been loaded from a save.
+    pub fn saved_loads(&self) -> u32 {
+        match self {
+            Self::Replay { saved_loads, .. } => *saved_loads,
+            _ => 0,
+        }
+    }
+
     pub fn smudge_placement(&self) -> crate::sim::smudge_grid::MapSmudgePlacement {
         match self {
             Self::Replay {
@@ -760,7 +789,9 @@ impl LoadingStartup {
     }
 
     pub fn physical_map_file(&self) -> &str {
-        if let Self::AuthoredCampaignReplay { local_map, .. } = self {
+        if let Self::Replay { local_map, .. } | Self::AuthoredCampaignReplay { local_map, .. } =
+            self
+        {
             return local_map;
         }
         if let Self::Network(startup) = self
@@ -1270,8 +1301,10 @@ mod tests {
                 seed_authority_certifying: false,
             },
             game_mode,
+            local_map: "test.map".into(),
             native_id_prefix: 0,
             smudge_placement: Default::default(),
+            saved_loads: 0,
         };
         let wol_replay = replay(SessionMode::Wol);
         assert_eq!(
@@ -1726,8 +1759,10 @@ mod tests {
                 ),
                 seed,
                 game_mode: mode,
+                local_map: "test.map".into(),
                 native_id_prefix: 0,
                 smudge_placement: Default::default(),
+                saved_loads: 0,
             };
             assert!(!replay.allows_player_copilot(), "replay {mode:?}");
         }

@@ -97,7 +97,8 @@
 //!   receiver in the command step (`ext_modules::orders`). The local
 //!   provisional `OrderSucceeded` (1056, global) is the one success receipt
 //!   for a command with no actor subjects (house-wide queue, place, take and
-//!   the like); actor commands never raise it.
+//!   the like); actor commands never raise it, and only a StandardPlayer
+//!   seat can listen to it: `raises` answers no.
 //!
 //! Polling events (appendix 4.4): `PropertyPoll`, `HousePowerPoll` (the
 //! trigger's house's `PowerOutput` minus `PowerDrain`), `ModifierCountPoll`
@@ -180,7 +181,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 
 /// New delivered events this engine raises (appendix 4.3, and the INI
 /// module event of RFC 0001 section 6h).
-const DELIVERED: [i32; 31] = [
+const DELIVERED: [i32; 30] = [
     EVENT_PROJECTILE_INCOMING,
     EVENT_TAKE_DAMAGE,
     EVENT_HIT_BY_WARHEAD,
@@ -211,7 +212,6 @@ const DELIVERED: [i32; 31] = [
     EVENT_MODULE,
     EVENT_COMMANDED,
     EVENT_ORDER_REFUSED,
-    EVENT_ORDER_SUCCEEDED,
 ];
 
 /// The polling events (appendix 4.4), every one of which this engine checks.
@@ -365,8 +365,8 @@ impl Host<'_, '_> {
             EVENT_TIMER
             | EVENT_SUPER_WEAPON_LAUNCHED
             | EVENT_HOUSE_POWER_POLL
-            | EVENT_ORDER_REFUSED
-            | EVENT_ORDER_SUCCEEDED => TriggerScope::Global,
+            | EVENT_ORDER_REFUSED => TriggerScope::Global,
+            EVENT_ORDER_SUCCEEDED if self.is_standard_player() => TriggerScope::Global,
             // A registered module event: object or global as registered.
             EVENT_MODULE => match self.sim.ext_modules().ini().event_is_global(def.id) {
                 Some(true) => TriggerScope::Global,

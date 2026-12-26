@@ -114,7 +114,7 @@ use super::ext_slots_mut;
 use super::triggers::SimExtTriggers;
 use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED, EVENT_ORDER_SUCCEEDED};
 use vera20k_wasm_ext::{
-    Invalid, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, Order, Status, command_issuer,
+    Invalid, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, Order, SimHost, Status, command_issuer,
 };
 
 use super::{Host, ModuleEvent, ModuleSource, Reader, Ref, decode_ref};
@@ -365,7 +365,8 @@ impl Host<'_, '_> {
         }
         // Real admission (including target sight and native planning checks)
         // and the same saved queue used by the legacy synchronous reference.
-        let status = self.queue_order(super::house_ref(index), order)?;
+        // `order` also hands it to a recording of the match.
+        let status = SimHost::order(self, super::house_ref(index), order)?;
         Ok((if status == Status::Ok { codes::QUEUED } else { 0 }, status))
     }
 
@@ -718,8 +719,9 @@ fn order_command(kind: i32, target: Target, value: Option<u32>) -> Option<OrderC
 
 /// Takes the orders due in this command step, each as the player commands
 /// its house's player would send. Units that are gone or no longer belong
-/// to the house drop out (RFC 6g "Validation"). A disabled slot or a house
-/// that fails the same authority check as at submission cannot send orders.
+/// to the house drop out (RFC 6g "Validation"); a disabled slot's and a
+/// defeated house's orders are dropped. A StandardPlayer's house must also
+/// pass the same authority check as at submission.
 /// A live authenticated StandardPlayer also receives a pre-dispatch refusal
 /// for ordinary commands or actors removed at this boundary. Legacy modes
 /// keep their previous no-receipt behaviour here.
@@ -781,6 +783,16 @@ pub fn take_due_orders(
             *ordinal = ordinal.saturating_add(1);
         }
     }
+    // A recorded bot's orders come back through the seat that issued them.
+    let mut recorded_ordinals = std::collections::BTreeMap::<(usize, u32), u32>::new();
+    for order in ext_modules.recorded_bots_mut().take_due(now) {
+        let Some(seat) = ext_modules.claims().bot_seat(order.house) else {
+            continue;
+        };
+        let ordinal = recorded_ordinals.entry((order.house, order.frame)).or_default();
+        due.push((ModuleSource::Bot(seat), *ordinal, order, false));
+        *ordinal = ordinal.saturating_add(1);
+    }
     for receipt in cancelled {
         super::ext_runtime_mut(ext_modules).receipt_journal.push(receipt);
     }
@@ -800,16 +812,24 @@ pub fn take_due_orders(
             // The source must still own the right to address this house. If its
             // assignment changed, do not deliver an old command's details to a
             // different controller. Explicit grant generations are future work.
-            if !order_source_allowed(ext_modules.claims(), source, order.house) {
+            if source.is_bot()
+                && !order_source_allowed(ext_modules.claims(), source, order.house)
+            {
                 break 'dispatch;
             }
             let Some(&owner) = houses.order().get(order.house) else {
                 break 'dispatch;
             };
-            let allowed = order_house_allowed(houses, ext_modules.claims(), source, order.house);
             let standard = matches!(source, ModuleSource::Bot(seat)
                 if ext_modules.claims().bot_policy_of_seat(seat)
                     .is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player));
+            // Every other module keeps its rule: an accepted order runs
+            // unless its house was defeated since (RFC 6g).
+            let allowed = if standard {
+                order_house_allowed(houses, ext_modules.claims(), source, order.house)
+            } else {
+                houses.get(&owner).is_some_and(|house| !house.is_defeated())
+            };
             // A preview worker never acquires compatibility-policy authority
             // from a change of launch grant between queue and dispatch.
             if async_slot && !standard { break 'dispatch; }
@@ -838,7 +858,7 @@ pub fn take_due_orders(
                     groups.push(DueModuleOrder::Refused(envelopes(commands), CommandRefusal::Other));
                 }
             }
-            if !allowed || (!order.units.is_empty() && units.is_empty()) {
+            if !allowed || (standard && !order.units.is_empty() && units.is_empty()) {
                 break 'dispatch;
             }
             if standard

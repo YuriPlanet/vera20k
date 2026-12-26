@@ -306,7 +306,7 @@ pub fn view(
         local_inactive: sim.local_player_defeated(),
         listeners: &listeners,
     };
-    let resolved = resolve_rows(
+    let mut resolved = resolve_rows(
         sim,
         rules,
         switches,
@@ -325,6 +325,21 @@ pub fn view(
             )
         },
     );
+    if messages.chat_box_on() {
+        view.chat_mutes = true;
+        let player = sim
+            .session()
+            .current_house()
+            .and_then(|local| sim.houses().index_of(local));
+        for (index, row) in resolved.rows.iter_mut().enumerate() {
+            if let (Some(player), Some(chat)) =
+                (player, row.as_mut().and_then(|row| row.chat.as_mut()))
+            {
+                let house = house_for_row(index, player);
+                chat.checked &= !super::chat::house_muted(messages, session, sim_runtime, house);
+            }
+        }
+    }
     let paging = menus.diplomacy_page();
     let range = paging.range(resolved.rows.len(), DIPLOMACY_ROWS);
     view.first_row = range.start;
@@ -531,7 +546,7 @@ pub fn pointer(
             }
             Some(DiplomacyControl::Chat(row)) => {
                 let mut sounds = UiSounds::default();
-                toggle_chat_box(sim_runtime, messages, &mut sounds, &view, row);
+                toggle_chat_box(session, sim_runtime, messages, &mut sounds, &view, row);
                 let rules = active_rules(rules_source, shell_rules, sim_runtime.rules());
                 play_ui_sounds(
                     rules,
@@ -665,6 +680,7 @@ pub fn toggle_alliance_hotkey(
 }
 
 fn toggle_chat_box(
+    session: &MatchSession,
     sim_runtime: &SimHost,
     messages: &mut MatchMessagesState,
     sounds: &mut UiSounds,
@@ -682,7 +698,7 @@ fn toggle_chat_box(
     }) else {
         return;
     };
-    messages.chat_mut().set_listens(index, !chat.checked);
+    super::chat::set_house_chat(messages, session, sim_runtime, index, !chat.checked);
     sounds.push(UiSound::GuiCheckbox);
 }
 

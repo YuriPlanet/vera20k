@@ -221,6 +221,12 @@ pub fn restore_replay_startup(
 }
 
 impl Simulation {
+    /// Take the seed a loaded match went on with, before its saved world
+    /// replaces this one, which was rebuilt from the match's first seed.
+    pub fn resume_loaded_seed(&mut self, seed: u64) {
+        self.session.record_random_seed(seed);
+    }
+
     /// Init_Random_Number_System52FC20. The caller supplies the resolved
     /// clock/override seed. Both Scenario and this simulation's Main are
     /// reseeded; MapGen is untouched.
@@ -959,7 +965,11 @@ impl Simulation {
     /// Harness exemption of `house` from the defeat scan
     /// ([`HouseState::make_multiplay_passive`]); false when it is unknown.
     pub fn make_house_multiplay_passive(&mut self, house: InternedId) -> bool {
-        make_house_multiplay_passive(&mut self.houses, house)
+        let changed = make_house_multiplay_passive(&mut self.houses, house);
+        if changed {
+            self.interner.bind_house_passivity(house, true);
+        }
+        changed
     }
 }
 
@@ -1113,7 +1123,7 @@ pub fn bomb_defuse_for_test(
     bombs: &mut crate::sim::bomb::BombList,
     carrier: u64,
 ) {
-    crate::sim::world::Simulation::bomb_defuse(&mut *bombs, &mut *sounds, carrier);
+    bombs.defuse(sounds, carrier);
 }
 
 impl Simulation {

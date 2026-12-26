@@ -82,6 +82,9 @@ pub struct NormalizedSkirmishSlot {
     /// A bot module plays this computer seat (RFC 0001 6j,
     /// `SkirmishLaunchSession::bot_seats`).
     pub bot_seat: bool,
+    /// What the House starts with: its seat's own credits when the host gave
+    /// it some (`SkirmishLaunchOptions::seat_credits`), else the room's.
+    pub starting_credits: i32,
 }
 
 /// One human controlling a launch House.
@@ -134,6 +137,7 @@ pub struct MatchLaunchDescriptor {
     control_grants: Vec<crate::sim::control_authority::ControlGrant>,
     personal_rules: Option<crate::rules::personal_rules::PersonalRules>,
     network_start: Option<MatchNetworkStart>,
+    continuation_locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
     /// Older recordings assigned every base its ID before creating support units.
     legacy_base_order: bool,
     /// WOL Quick Co-op (`[0xA8B244] == 2`) at scenario load: the start
@@ -215,9 +219,24 @@ impl MatchLaunchDescriptor {
             control_grants: Vec::new(),
             personal_rules: None,
             network_start: None,
+            continuation_locals: None,
             legacy_base_order: false,
             quick_coop_starts: false,
         })
+    }
+
+    /// The previous LAN mission's local flags, before the incoming map applies
+    /// explicit assignments. Live starts and independent playback use one path.
+    pub fn with_continuation_locals(
+        mut self,
+        locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
+    ) -> Self {
+        self.continuation_locals = locals;
+        self
+    }
+
+    pub fn continuation_locals(&self) -> Option<crate::sim::trigger_runtime::RetainedLocalVariables> {
+        self.continuation_locals.clone()
     }
 
     /// Use admitted custom rules while constructing and running the world.
@@ -289,8 +308,8 @@ impl MatchLaunchDescriptor {
         if profile.opening_credits()!=0 && !slot.is_human {
             return Err("B1 opening credits currently require the human seat");
         }
-        if self.session.options.starting_credits<0
-            || self.session.options.starting_credits.checked_add(profile.opening_credits()).is_none(){
+        if slot.starting_credits<0
+            || slot.starting_credits.checked_add(profile.opening_credits()).is_none(){
             return Err("invalid initial credits with match profile");
         }
         Ok(())
@@ -441,6 +460,13 @@ pub fn initialize_skirmish_launch_houses(
         .into_iter()
         .map(|(seat, house)| (seat.raw_slot_index, house, seat.policy))
         .collect();
+    if session.uses_replay_bot_inputs() {
+        let seats: Vec<_> = bot_houses
+            .iter()
+            .map(|(seat, house, _)| (*seat, house.clone()))
+            .collect();
+        sim.ext_modules.recorded_bots_mut().reserve(&seats);
+    }
     let notices = seat_bot_houses(
         &sim.interner,
         &mut sim.houses,
@@ -1050,6 +1076,9 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
         (1..=session.opponents.len())
             .map(|index| normalize_house_name(&format!("Computer{index}"))),
     );
+    // VERA: the seats' own starting credits; a cooperative mission plays
+    // its campaign's money.
+    let seat_credits = !session.mode.class.uses_cooperative_setup();
     let mut humans: Vec<_> = session.humans_with_house_leaders().collect();
     humans.sort_by_key(|(index, human, _)| {
         (human.slot.color_index, human.house_source_order(*index))
@@ -1099,6 +1128,12 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             previous_vera: false,
             bot_seat: false,
+            starting_credits: session.options.seat_starting_credits(
+                human
+                    .raw_slot_index
+                    .filter(|_| seat_credits && !human.is_observer()),
+                Some(&human.name),
+            ),
         });
     }
     for (leader, controller) in members {
@@ -1131,6 +1166,10 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
                 .bot_seats()
                 .iter()
                 .any(|seat| seat.raw_slot_index == opponent.raw_slot_index),
+            starting_credits: session.options.seat_starting_credits(
+                Some(opponent.raw_slot_index).filter(|_| seat_credits),
+                None,
+            ),
         });
     }
     slots
@@ -1197,6 +1236,7 @@ pub fn populate_special_houses(sim: &mut Simulation, house_roster: &HouseRoster,
         // defeat evaluation and out of the game-over alive scan. A map's own
         // `[Neutral]` rules can turn that off to make Neutral its enemy.
         house.resolve_multiplay_passive(rules, Some(country_name));
+        sim.interner.bind_house_passivity(house.name(), house.multiplay_passive());
         house.project_country_mults(rules, &sim.interner);
         sim.houses.register(house);
     }
@@ -1231,7 +1271,7 @@ fn populate_launch_houses_inner(sim:&mut Simulation,slots:&[NormalizedSkirmishSl
             rules.match_cheat().filter(|p|p.seat()==slot_index && p.owner()==slot.owner_name.as_str())
                 .map_or(0,|p|p.opening_credits())
         }else{0};
-        let starting_credits=sim.session.game_options().starting_credits.checked_add(opening)
+        let starting_credits=slot.starting_credits.checked_add(opening)
             .expect("admitted opening credits");
         if opening!=0 {log::info!(target:"match_cheat","R26-B1 opening seat={slot_index} owner={} bonus={opening}",slot.owner_name);}
         let mut house = HouseState::new(
@@ -1360,6 +1400,7 @@ fn populate_launch_houses_inner(sim:&mut Simulation,slots:&[NormalizedSkirmishSl
             }
         }
         house.resolve_multiplay_passive(rules, Some(country_name));
+        sim.interner.bind_house_passivity(house.name(), house.multiplay_passive());
         house.project_country_mults(rules, &sim.interner);
         // Product extension: a computer house may carry a commander
         // personality, but only when something asked for one. The launch slot's

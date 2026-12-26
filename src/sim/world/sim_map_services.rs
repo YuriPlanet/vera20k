@@ -1117,6 +1117,7 @@ impl Simulation {
         };
         self.fog.bump_view_generation();
         if self.session.uses_match_fog() && self.effective_fog_of_war(Some(viewer)) {
+            let satellite = self.spy_sat_pass(viewer, rules);
             // Resolve ownership once per view. A captured civilian building
             // follows its new owner on the very next refresh.
             let civilian = rules.side_index("Civilian");
@@ -1138,6 +1139,7 @@ impl Simulation {
                 &self.substrate.entities,
                 self.map.resolved_terrain.as_ref(),
                 rules,
+                satellite,
             );
         }
     }

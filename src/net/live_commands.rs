@@ -385,8 +385,9 @@ impl LiveCommandSession {
     /// Arm a checked, freshly encoded Move before native OutList admission.
     /// Only the trusted simulation owner may call; immediately enqueue the
     /// same record, or cancel_unqueued_automation after a failed admission.
-    /// A changed head or revoked armed lease fails the exchange, never leaks
-    /// the event through the ordinary packet encoder.
+    /// A changed head fails the exchange, never leaks the event through the
+    /// ordinary packet encoder. A lease that retires after this still sends
+    /// the armed event, tagged.
     pub fn arm_automation_move(&mut self, lease: &automation::AuthorityLease,
         queues: &impl NetworkQueues, record:&crate::sim::command::CommandRecord)
         -> Result<automation::Ticket, automation::AutomationError> {

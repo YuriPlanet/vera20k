@@ -559,7 +559,7 @@ pub(crate) fn build_bridge_shadow_instances(
     let (sw, sh) = (width as f32 / zoom, height as f32 / zoom);
     let window = bridge_shadow_window(terrain, atlas.shadow_extent(), cam_x, cam_y, sw, sh);
     // The shadow sweep needs the same visibility check as the body sweep.
-    let concealment = (config.translucent_fog_enabled(sim.session())
+    let concealment = (config.fog_conceals_objects(sim.session())
         && !match_state.sandbox_full_visibility())
         .then(|| {
             let viewer =

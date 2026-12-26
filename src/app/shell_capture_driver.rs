@@ -213,6 +213,10 @@ pub(crate) fn shell_movie_player_view(
 pub(crate) struct EntryShellCaptureHost<'a>(pub(crate) &'a mut AppState);
 
 impl ShellCaptureHost for EntryShellCaptureHost<'_> {
+    fn dropship_screen_open(&self) -> bool {
+        self.0.match_state.dropship_screen.is_some()
+    }
+
     fn owners(&self) -> ShellCaptureOwners<'_> {
         let state = &*self.0;
         ShellCaptureOwners {
@@ -594,6 +598,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                     &name,
                     color,
                     &text,
+                    crate::net::lan_messages::ingame::ChatScope::Unknown,
                 );
                 let rules = active_rules(
                     rules_source,

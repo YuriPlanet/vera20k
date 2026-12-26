@@ -1698,8 +1698,7 @@ fn an_install_stop_quotes_the_last_line_vera_init_logged() {
     for _ in 0..super::LOG_KEPT {
         sim.ext_modules_mut().keep_log("earlier".to_owned());
     }
-    let trap = "vera_init trapped: wasmtime error: wasm trap: \
-                wasm `unreachable` instruction executed";
+    let trap = "vera_init trapped: wasm `unreachable` instruction executed";
     let stop = sim
         .install_ext_module(
             &rules,
@@ -1707,19 +1706,12 @@ fn an_install_stop_quotes_the_last_line_vera_init_logged() {
             &module(&format!("{log_abort} unreachable")),
         )
         .expect_err("vera_init traps");
-    assert!(stop.starts_with(trap), "{stop}");
-    assert!(stop.contains("; wasm backtrace:"), "{stop}");
-    assert!(
-        stop.ends_with(&format!("; its last log line: {ABORT:?}")),
-        "{stop}"
-    );
+    assert_eq!(stop, format!("{trap}; its last log line: {ABORT:?}"));
     // The next module's stop does not borrow that line.
     let stop = sim
         .install_ext_module(&rules, ModuleSource::Mod, &module("unreachable"))
         .expect_err("vera_init traps");
-    assert!(stop.starts_with(trap), "{stop}");
-    assert!(stop.contains("; wasm backtrace:"), "{stop}");
-    assert!(!stop.contains("its last log line"), "{stop}");
+    assert_eq!(stop, trap);
     // A module that logs and runs to the end installs.
     sim.install_ext_module(&rules, ModuleSource::Mod, &module(&log_abort))
         .expect("vera_init returns");

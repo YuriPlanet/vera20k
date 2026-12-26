@@ -6,7 +6,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -48,7 +48,7 @@ use crate::map::waypoints;
 use crate::render::batch::BatchRenderer;
 use crate::render::bridge_atlas::BridgeAtlas;
 use crate::render::gpu::GpuContext;
-use crate::render::overlay_atlas::OverlayAtlas;
+use crate::render::overlay_atlas::{OverlayAtlas, OverlayRadarColors};
 use crate::render::sidebar_cameo_atlas::SidebarCameoAtlas;
 use crate::render::sidebar_chrome::SidebarChromeSet;
 use crate::render::sprite_atlas::SpriteAtlas;
@@ -1046,8 +1046,8 @@ pub struct PresentationLoadAssets {
     pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     /// Overlay ID → type name mapping (from rules.ini [OverlayTypes]).
     pub overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
-    /// Exact SHP frame-header radar RGB for each native-selected overlay frame.
-    pub overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    /// Resolved radar RGB table for each native-selected overlay type/frame.
+    pub overlay_radar_colors: OverlayRadarColors,
     /// Owner name → house color index mapping (from map [Houses] sections).
     pub house_color_map: HouseColorMap,
     /// Per-cell RGB tint from map [Lighting] section.
@@ -1165,6 +1165,12 @@ pub(super) fn prepare_scenario_rules(
         log::info!("Network match AI file: the original game's; it seats no computer");
     }
     let mut ext_modules = load_scenario_ext_modules(owner, assets, map_ini, mod_ai_seats)?;
+    // VERA: a dropship loadout brings the engine's own dropship along.
+    let with_dropship = crate::map::default_dropship::added_to(
+        map_ini,
+        std::iter::once(owner.selected_rules_root()).chain(prefix.named_rules()),
+    );
+    let map_ini = with_dropship.as_ref().unwrap_or(map_ini);
     let (native, team_ai_registry, rules_at_ai_read) = if let Some(tmcj4f) = tmcj4f {
         let after_map = |rules_at_read| {
             (
@@ -1227,14 +1233,9 @@ impl MapLoadInitial {
     /// and unassigned locals (ReadLocal 0x00689B20) from their resident world.
     /// Fresh LAN/WOL campaigns use the map and the shared scenario defaults.
     /// Each peer may have played a different match before entering the room.
+    /// Continuing LAN peers and their replays receive the prior mission's
+    /// locals from the launch, independently of any resident world.
     /// Replays supply the ore flags recorded at frame zero.
-    ///
-    /// RESIDUAL (VERA network adaptation): a LAN/WOL co-op campaign's next
-    /// mission and a retried mission are such starts too, so they drop the
-    /// previous mission's unassigned locals, which gamemd's ReadLocal689B20
-    /// keeps. Trigger: a co-op stage whose triggers test a local its map does
-    /// not assign; effect: that local reads cleared instead of carried.
-    /// Frequency over the retail co-op maps is not counted.
     pub(super) fn retain_process_state(
         &mut self,
         retention: &mut crate::app::shell_random_map::RandomMapGenerationRetention,
@@ -3181,7 +3182,11 @@ fn load_map_first_step(
                             staged_simulation
                                 .bind_shared_cell_dummy(services.shared_cell_dummy.clone());
                             staged_simulation.install_waypoints(&map_data.waypoints);
-                            if let Some(prior) = retained_local_variables {
+                            let locals = match_launch_descriptor
+                                .as_ref()
+                                .and_then(|launch| launch.continuation_locals())
+                                .or(retained_local_variables);
+                            if let Some(prior) = locals {
                                 staged_simulation.inherit_local_variables_for_fresh_load(prior);
                             }
                             staged_simulation.initialize_trigger_definitions(
@@ -3746,6 +3751,19 @@ fn load_map_first_step(
                                                             Some(output)
                                                         } else {
                                                             None
+                                                        };
+                                                        // A replay that continues a saved game plays and draws with the rules
+                                                        // that its loads left.
+                                                        let rules = if startup.saved_loads() == 0 {
+                                                            rules
+                                                        } else {
+                                                            crate::sim::snapshot::player_restore::rules_after_loads(
+                                                                services.native_rules_owner,
+                                                                &rules,
+                                                                startup.saved_loads(),
+                                                                services.asset_manager,
+                                                                &map_data.header.theater,
+                                                            )?
                                                         };
                                                         // Playable maps prepare their initial atlases before the post-map
                                                         // steps and can grow them as new objects appear.

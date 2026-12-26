@@ -1501,7 +1501,7 @@ fn ares_warp_weapon<'r>(
 ) -> Option<&'r crate::rules::weapon_type::WeaponType> {
     let entity = entities.get(owner)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let count = if object.turret_count > 0 {
+    let count = if object.turret_count > 0 || object.uses_multi_weapon(rules.phobos()) {
         object.weapon_count.max(0) as usize
     } else {
         2

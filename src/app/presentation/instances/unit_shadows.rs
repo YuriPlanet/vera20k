@@ -100,6 +100,47 @@ pub(super) fn unit_shadow_admitted(
         && techno_shadow_admitted(entity, no_shadow)
 }
 
+/// Project the cargo from its carrier's smoothed location. The body hangs
+/// below the carrier. Only the final draw point gets the drop and bridge
+/// corrections, so the silhouette mask keeps the full height offset.
+pub(super) fn carried_shadow_pose(
+    entity: &ObjectRecord,
+    terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
+    xyz: [i32; 3],
+    body: [f32; 2],
+) -> Option<crate::render::unit_shadow::UnitShadowPose> {
+    use crate::map::bridge_facts::{BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL};
+    use crate::render::unit_shadow::{UnitShadowContext, pose};
+    use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
+
+    let coord = [(xyz[0] / 256) as i16, (xyz[1] / 256) as i16];
+    let cell = foot_depth::depth_cell(terrain, None, None, coord);
+    let mut shadow = pose(
+        UnitShadowContext {
+            xyz,
+            on_bridge: entity.on_bridge(),
+            marked: entity.lifecycle.cell_marked(),
+            primary_facing: entity.primary_facing,
+        },
+        |_| cell,
+    )?;
+    let projection = crate::util::native_x87::adjust_for_z_standard(shadow.height) as f32;
+    shadow.anchor = [body[0], body[1] - super::CARRIED_DROP_PIXELS + projection];
+    if !entity.on_bridge()
+        && shadow.height >= BRIDGE_DECK_HEIGHT_LEPTONS
+        && cell.flags & BRIDGE_FLAG_STRUCTURAL != 0
+    {
+        let mut neighbor = cell.coord;
+        let axis = usize::from(cell.flags & BRIDGE_FLAG_DIRECTION_ZERO != 0);
+        neighbor[axis] = neighbor[axis].wrapping_sub(1);
+        if foot_depth::depth_cell(terrain, None, None, neighbor).flags & BRIDGE_FLAG_STRUCTURAL != 0 {
+            // The span raises the landing point by four projected levels.
+            shadow.anchor[1] -= 60.0;
+        }
+    }
+    Some(shadow)
+}
+
 /// Whether a Unit draws its shadow through [`emit_lifted_unit_shadow`], the
 /// port of `UnitClass::DrawVoxelBody`'s shadow suffix (`0x0073C1D2..
 /// 0x0073C5C4`). Native runs that suffix for every Unit: it adds the
@@ -112,11 +153,12 @@ pub(super) fn unit_shadow_admitted(
 /// ILocomotion tables, Drive's at `0x007E7EAC`), so a Unit on them that is
 /// falling (ObjectClass `+0x8D`, a paradropped vehicle) draws its shadow on
 /// the ground too, and Drive's and Ship's Shadow_Matrix end in the same base
-/// once their slope is stable. Every other Unit stays on the ground (height 0,
-/// offset 0) and keeps the flat-ground path.
+/// once their slope is stable. Carried units also project from flight height,
+/// using the carrier's draw point and the terrain under it.
 pub(super) fn has_lifted_unit_shadow(entity: &ObjectRecord) -> bool {
     entity.category() == EntityCategory::Unit
-        && (entity.is_falling_down()
+        && (entity.on_carryall
+            || entity.is_falling_down()
             || matches!(
                 entity.locomotor,
                 Some(LocomotorKind::Jumpjet | LocomotorKind::Hover)
@@ -689,6 +731,7 @@ pub(super) fn model_shadow_draw(
     no_shadow: bool,
     band: EntityDrawBand,
     aircraft_shadow: Option<&crate::render::aircraft_shadow::AircraftShadowPose>,
+    cargo_shadow: Option<crate::render::unit_shadow::UnitShadowPose>,
     geometry: &VehicleGeometry,
     body_z_adjust: i32,
     body_facing: u8,
@@ -722,9 +765,11 @@ pub(super) fn model_shadow_draw(
     }
     let z_adjust = body_z_adjust as f32;
     if has_lifted_unit_shadow(entity) {
-        let runtime = scene.runtime;
-        let view = runtime.view();
-        let pose = lifted_unit_shadow_pose(entity, view.resolved_terrain()?, geometry)?;
+        let pose = if entity.on_carryall {
+            cargo_shadow?
+        } else {
+            lifted_unit_shadow_pose(entity, scene.runtime.view().resolved_terrain()?, geometry)?
+        };
         return Some(ModelShadowDraw {
             anchor: pose.anchor,
             facing: pose.facing,

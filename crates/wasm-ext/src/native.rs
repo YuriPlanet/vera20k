@@ -13,16 +13,20 @@ mod backend;
 use backend::*;
 
 use crate::client_host::{self, for_each_client_import};
+use crate::copilot_host::{self, for_each_copilot_import};
 use crate::decoder_host::{self, for_each_decoder_import};
 use crate::host::{self, Ctx, Guest, for_each_import};
 use crate::instrument::METER;
 use crate::module::{Arg, Runtime, TrapKind, World};
+use crate::COPILOT_IMPORT_MODULE;
 
 pub struct Embedded {
     store: Store<Ctx>,
     instance: Instance,
     memory: Option<Memory>,
     deadline: Option<std::time::Duration>,
+    /// A Copilot guest's traps keep the runtime's own error detail.
+    trap_details: bool,
 }
 
 /// An import's view of the calling module.
@@ -74,10 +78,12 @@ impl Guest for Cx<'_, '_> {
 }
 
 impl Embedded {
-    /// Keeps Wasmtime's error detail for the module call's stop reason, then
-    /// classifies it as before.
+    /// Classifies a trap, and keeps the runtime's error detail for a Copilot
+    /// guest's stop reason.
     fn record_trap(&mut self, error: &Error) -> TrapKind {
-        self.store.data_mut().trap_detail = trap_detail(error);
+        if self.trap_details {
+            self.store.data_mut().trap_detail = trap_detail(error);
+        }
         trap_kind(error)
     }
 }
@@ -85,7 +91,7 @@ impl Embedded {
 /// A linker holding `world`'s imports.
 fn linker(engine: &Engine, world: World) -> Linker<Ctx> {
     let mut linker = Linker::new(engine);
-    let import_module = world.import_module();
+    let mut import_module = world.import_module();
     // The simulation list names [`host`] functions, the client list its
     // module.
     macro_rules! wrap {
@@ -108,6 +114,11 @@ fn linker(engine: &Engine, world: World) -> Linker<Ctx> {
     match world {
         World::Sim => {
             for_each_import!(wrap);
+        }
+        World::Copilot => {
+            for_each_import!(wrap);
+            import_module = COPILOT_IMPORT_MODULE;
+            for_each_copilot_import!(wrap);
         }
         World::Client => {
             for_each_client_import!(wrap);
@@ -153,6 +164,7 @@ impl Runtime for Embedded {
             instance,
             memory,
             deadline: None,
+            trap_details: world == World::Copilot,
         })
     }
 

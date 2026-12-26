@@ -194,7 +194,6 @@ fn placement_preview_for_owner_with_overlays_inner(
                         &sim.substrate.occupancy,
                         &sim.substrate.entities,
                         &sim.interner,
-                        &sim.terrain_objects,
                         rules,
                         owner,
                         obj,
@@ -1160,7 +1159,6 @@ fn evaluate_resolved_building_placement(
             occupancy,
             entities,
             interner,
-            terrain_objects,
             rules,
             owner,
             obj,
@@ -1294,7 +1292,6 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
-            &self.terrain_objects,
             rules,
             owner,
             obj,
@@ -1317,7 +1314,6 @@ impl Simulation {
             &self.debug_tools,
             &self.house_alliances,
             &self.houses,
-            &self.terrain_objects,
             rules,
             owner,
             obj,
@@ -1487,8 +1483,6 @@ pub(crate) fn player_build_area_admits(
     debug_tools: &DebugTools,
     alliances: &HouseAlliances,
     houses: &Houses,
-    terrain_objects: &TerrainObjectStore,
-
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
@@ -1501,7 +1495,6 @@ pub(crate) fn player_build_area_admits(
         occupancy,
         entities,
         interner,
-        terrain_objects,
         rules,
         owner,
         obj,
@@ -1526,14 +1519,13 @@ fn accepts_upgrade_at(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
     cell: (u16, u16),
 ) -> bool {
     obj.building_upgrade().host().is_some()
-        && building_upgrade_host_at(occupancy, entities, terrain_objects, cell, true).is_some_and(
+        && building_upgrade_host_at(occupancy, entities, cell, true).is_some_and(
             |host| can_install_building_upgrade(entities, interner, host, obj, owner, rules),
         )
 }

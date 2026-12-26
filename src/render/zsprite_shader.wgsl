@@ -289,6 +289,16 @@ fn zsprite_split_emissive(input: VertexOutput) -> bool {
     return (light.y >> 31u) != 0u && (is_smooth_light(light) || !palette_has_colour_word(light));
 }
 
+// A body that stores its Z has no soft edge: a faint pixel's Z would keep out
+// the piece that joins on to it there (a bridge's next span).
+fn whole_cover(src: FilteredSource) -> FilteredSource {
+    var whole = src;
+    if source_cover() {
+        whole.color.a = select(0.0, 1.0, src.color.a >= 0.5);
+    }
+    return whole;
+}
+
 // What an admitted source pixel stores. Both discards stay at the depth they
 // have here: one more call level around them makes optimizing FXC stop with an
 // internal error (terrain_depth.wgsl).
@@ -297,7 +307,8 @@ fn zsprite_store(input: VertexOutput, src: FilteredSource, index: u32, z: i32) -
     let frag_depth: f32 = stored_native_depth(z);
 
     let out_alpha = src.color.a * input.alpha;
-    let light = opaque_palette(input.palette_light, out_alpha, input.fx_flags);
+    // A soft edge is lit as the body it is the edge of.
+    let light = opaque_palette(input.palette_light, select(out_alpha, input.alpha, source_cover()), input.fx_flags);
     var output: FragOutput;
     output.color = apply_fx(
         vec4f(
@@ -332,7 +343,7 @@ fn zsprite_store(input: VertexOutput, src: FilteredSource, index: u32, z: i32) -
 // reach one through the signed manual compare (`shp_needs_manual_depth`).
 @fragment
 fn fs_main(input: VertexOutput) -> FragOutput {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
+    let index: u32 = lit_index(input.uv);
     let src = sampled_source_lit_rect(
         input.uv,
         input.source_rect,
@@ -352,14 +363,14 @@ fn fs_main(input: VertexOutput) -> FragOutput {
 
 @fragment
 fn fs_write(input: VertexOutput) -> FragOutput {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let src = sampled_source_lit_rect(
+    let index: u32 = lit_index(input.uv);
+    let src = whole_cover(sampled_source_lit_rect(
         input.uv,
         input.source_rect,
         index,
         input.source_palette,
         zsprite_split_emissive(input),
-    );
+    ));
     if (src.color.a < 0.01) {
         discard;
     }
@@ -381,14 +392,14 @@ struct CountedFragOutput {
 
 @fragment
 fn fs_counted(input: VertexOutput) -> CountedFragOutput {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let src = sampled_source_lit_rect(
+    let index: u32 = lit_index(input.uv);
+    let src = whole_cover(sampled_source_lit_rect(
         input.uv,
         input.source_rect,
         index,
         input.source_palette,
         zsprite_split_emissive(input),
-    );
+    ));
     if (src.color.a < 0.01) {
         discard;
     }
@@ -405,14 +416,14 @@ fn fs_counted(input: VertexOutput) -> CountedFragOutput {
 
 @fragment
 fn fs_counted_write(input: VertexOutput) -> CountedFragOutput {
-    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let src = sampled_source_lit_rect(
+    let index: u32 = lit_index(input.uv);
+    let src = whole_cover(sampled_source_lit_rect(
         input.uv,
         input.source_rect,
         index,
         input.source_palette,
         zsprite_split_emissive(input),
-    );
+    ));
     if (src.color.a < 0.01) {
         discard;
     }

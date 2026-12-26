@@ -89,15 +89,17 @@ const DEFENSE_NEAR: i32 = 8;
 // `RAID_MOST`).
 const AWAY_POINTS: i64 = 10;
 const AWAY_MOST: i32 = 10;
-const SHORE_POINTS: i64 = 25;
+const SHORE_POINTS: i64 = 60;
 const GAP_POINTS: i64 = 60;
 const DEFENSE_POINTS: i64 = 20;
 const DEFENSES_MOST: usize = 3;
 const ROOM_POINTS: i64 = 40;
 const SPREAD_POINTS: i64 = 5;
 const SPREAD_FREE: i32 = 8;
-const RAID_POINTS: i64 = 4;
-const RAID_MOST: i64 = 100;
+// A single close raid must outweigh wall room and three nearby towers.
+/// Each cell inside the recent raid radius costs this many points.
+const RAID_POINTS: i64 = 20;
+const RAID_MOST: i64 = 400;
 
 /// Whether `ty` is a tech building: a building that neither makes units
 /// (`Factory=`, a construction yard) nor defends (a weapon,
@@ -255,6 +257,7 @@ pub(crate) struct Scene {
     pub keep: Vec<Keep>,
     /// The middles of its defenses.
     pub defenses: Vec<(i32, i32)>,
+    ground_defenses: Vec<(i32, i32)>,
     /// Where enemy ships can come, the water and their reach.
     pub shore: Option<Shore>,
 }
@@ -374,6 +377,62 @@ pub(crate) fn wall_cell_protects_own_building(
                             .is_some_and(|ty| is_tech_building(ty) && !ty.cloning)
                 })
         })
+}
+
+fn provides_paradrop(rules: &RuleSet, building: &ObjectType) -> bool {
+    building.needs_engineer
+        && building.base_normal
+        && crate::sim::superweapon::type_super_weapons(building)
+            .any(|name| crate::sim::commander_bridge::commander_takes_paradrop(rules, name))
+}
+
+/// Cover a captured forward airport once the base has a tower of its own.
+fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
+    let ty = test.ty;
+    if !ty.is_base_defense || ty.wall || ty.gate || ty.naval
+        || ty.refinery || ty.construction_yard
+        || crate::sim::superweapon::type_super_weapons(ty).next().is_some()
+        || (ty.anti_armor_value <= 0 && ty.anti_infantry_value <= 0)
+        || !tuning(test.houses, test.rules, test.owner)?.next_gen {
+        return None;
+    }
+    let scene = read_scene(test)?;
+    if !scene.ground_defenses.iter().any(|&cell| distance(cell, scene.center) <= 12)
+        || !scene.raids.is_empty() {
+        return None;
+    }
+    let (w, h) = foundation_size(ty);
+    let mut candidates = Vec::new();
+    for (id, entity) in test.substrate.entities.iter_sorted() {
+        if entity.owner() != test.owner || entity.category() != EntityCategory::Structure
+            || !test.substrate.entities.status(id).is_some_and(|s| !s.in_limbo() && !s.is_dying()) {
+            continue;
+        }
+        let Some(airport) = test.interner.object_type(entity.type_ref(), test.rules) else { continue };
+        if !provides_paradrop(test.rules, airport) {
+            continue;
+        }
+        let (aw, ah) = foundation_size(airport);
+        let at = (i32::from(entity.position.rx()) + aw / 2, i32::from(entity.position.ry()) + ah / 2);
+        if distance(at, scene.center) <= 14 || scene.ground_defenses.iter().any(|&d| distance(at, d) <= 7) {
+            continue;
+        }
+        let Some(&front) = scene.threats.iter().min_by_key(|&&t| distance(at, t)) else { continue };
+        if distance(at, front) >= distance(scene.center, front) {
+            continue;
+        }
+        let level = test.level(at.0, at.1);
+        for dy in -5..=5 {
+            for dx in -5..=5 {
+                let cell = (at.0 + dx, at.1 + dy);
+                if distance(cell, at) <= 5 && distance(cell, front) < distance(at, front) {
+                    candidates.push((distance(cell, front), cell.0 - w / 2, cell.1 - h / 2, level));
+                }
+            }
+        }
+    }
+    candidates.sort_unstable();
+    candidates.into_iter().find_map(|(_, x, y, level)| test.admits(x, y, level))
 }
 
 /// The middle of `owner`'s base: its plan centre, else its base origin.
@@ -498,11 +557,16 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
             scene.keep.push(Keep { at, size, gap });
         }
         if other.is_base_defense {
-            scene.defenses.push((at.0 + size.0 / 2, at.1 + size.1 / 2));
+            let middle = (at.0 + size.0 / 2, at.1 + size.1 / 2);
+            scene.defenses.push(middle);
+            if other.anti_armor_value > 0 || other.anti_infantry_value > 0 {
+                scene.ground_defenses.push(middle);
+            }
         }
     }
     let state = house.vera_commander();
-    let frame = test.session.binary_frame();
+    // The commander's own clock.
+    let frame = test.session.battle_frame();
     let mut bases: BTreeMap<InternedId, (i64, i64, i64)> = BTreeMap::new();
     let mut ships = false;
     let mut reach = SHIP_RANGE;
@@ -739,7 +803,7 @@ pub(crate) fn tech_site(
     };
     let test = &test;
     if !is_tech_building(ty) {
-        return None;
+        return airport_cover(test);
     }
     let tuning = tuning(test.houses, test.rules, test.owner)?;
     if !tuning.tech_siting {

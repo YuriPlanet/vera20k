@@ -468,6 +468,15 @@ pub(crate) fn dispatch_retail_hotkey(
     command: HotkeyCommand,
 ) {
     let mut sounds = UiSounds::default();
+    if matches!(
+        command,
+        HotkeyCommand::Ferry
+            | HotkeyCommand::GuardZone
+            | HotkeyCommand::PlanningMode
+            | HotkeyCommand::PlaceBeacon
+    ) {
+        match_state.input.cancel_unit_target();
+    }
     match command {
         // Held camera commands are sampled by queue_keyboard_scroll.
         HotkeyCommand::CameraUp
@@ -1642,6 +1651,7 @@ pub(crate) fn dispatch_command_bar(
         // TabClass::Action6D0742 calls Enter_Beacon_Placement_Mode731A30
         // directly, without the key's GameMode gate.
         7 => {
+            match_state.input.cancel_unit_target();
             let mut sounds = UiSounds::default();
             let (mut ctx, gadgets, session, mode) = match_state.beacon_place_ctx(
                 platform,
@@ -1674,6 +1684,7 @@ pub(crate) fn dispatch_command_bar(
         }
         8 => HotkeyCommand::StopObject,
         9 => {
+            match_state.input.cancel_unit_target();
             let (input, mut bus, match_audio, _) = match_state.planning_ctx(
                 platform,
                 renderer,
@@ -2018,8 +2029,11 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {
             use std::io::Read;
-            use crate::sim::ext_modules::player_proxy::{Permissions, PlayerAuthority, Policy};
-            PlayerAuthority::bind(sim, Policy::OfflineOnly).map_err(|e| format!("Copilot unavailable: {e:?}"))?;
+            use crate::sim::ext_modules::player_proxy::{Permissions, PlayerAuthority, Policy, Refusal};
+            PlayerAuthority::bind(sim, Policy::OfflineOnly).map_err(|e| match e {
+                Refusal::AutomationNotAllowed => "Set AutomationAllowed=yes under [VERA] in VERA.INI first".to_owned(),
+                e => format!("Copilot unavailable: {e:?}"),
+            })?;
             if sim.replay_presentation_enabled() || sim.session().replay_observer() { return Err("Copilot is disabled during replay".into()); }
             // Environment configuration alone never starts a controller.
             // This path is reached only by the explicit local Copilot toggle.

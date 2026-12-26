@@ -17,6 +17,15 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// A storage building has capacity but no production or field pump.
+    pub fn is_fuel_reserve(&self) -> bool {
+        self.category == ObjectCategory::Building
+            && self.fuel_cargo > 0
+            && self.fuel_production == 0
+            && self.fuel_radius == 0
+            && !self.fuel_well
+    }
+
     /// Phobos per-type targeting cadence for `kind` and the owner's side, or
     /// `None` when the type leaves the key unset and inherits `[General]`.
     #[inline]
@@ -345,6 +354,51 @@ impl ObjectType {
     /// Phobos UnitType `BurstPerTurret=`.
     pub fn burst_per_turret(&self) -> i32 {
         self.weapon_offsets.burst_per_turret()
+    }
+
+    /// Phobos `MultiWeapon=`: active when `phobos` is on, `MultiWeapon=yes`,
+    /// `WeaponCount > 0`, and the type is neither `IsGattling` nor `Gunner`.
+    #[inline]
+    pub fn uses_multi_weapon(&self, phobos: bool) -> bool {
+        phobos && self.multi_weapon && self.weapon_count > 0 && !self.is_gattling && !self.gunner
+    }
+
+    /// Number of leading weapon slots evaluated by Phobos `MultiWeapon`
+    /// selection and guard range (`MultiWeapon.SelectCount=`, default 2,
+    /// bounded by `WeaponCount` and `weapon_record_count()`).
+    #[inline]
+    pub fn multi_weapon_select_count(&self) -> usize {
+        let count_limit = usize::try_from(self.weapon_count.max(0))
+            .unwrap_or(0)
+            .min(self.weapon_record_count());
+        usize::try_from(self.multi_weapon_select_count.max(0))
+            .unwrap_or(0)
+            .min(count_limit)
+    }
+
+    /// The secondary list uses zero-based indices even though weapon keys start at one.
+    #[inline]
+    pub fn multi_weapon_is_secondary(&self, weapon_index: i32) -> bool {
+        weapon_index >= 0 && self.multi_weapon_is_secondary.contains(&weapon_index)
+    }
+
+    /// Phobos `ParseBurstFLHs`: authored per-burst FLH override for
+    /// `(weapon_index, use_elite, burst_index)`.
+    #[inline]
+    pub fn burst_flh(
+        &self,
+        weapon_index: i32,
+        use_elite: bool,
+        burst_index: i32,
+    ) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets
+            .burst_flh(weapon_index, use_elite, burst_index)
+    }
+
+    /// Authored base and elite `Burst.FLH` tables, for the simulation config digest.
+    #[inline]
+    pub fn burst_flh_entries(&self) -> (&[(usize, usize, [i32; 3])], &[(usize, usize, [i32; 3])]) {
+        self.weapon_offsets.burst_flh_entries()
     }
 
     /// Phobos ART `AlternateFLH.OnTurret=` (`Ext/TechnoType/Body.cpp:1365`);
@@ -2598,6 +2652,17 @@ impl ObjectType {
             return considered_vehicle;
         }
         self.undeploys_into.is_some() && self.foundation.dimensions() == (1, 1)
+    }
+
+    /// Mobile search arrays steer their own unarmed turret. Only vehicles
+    /// that opt into a directional sector use the separate selection group.
+    pub fn is_directional_radar(&self) -> bool {
+        self.category == ObjectCategory::Vehicle
+            && self.radar
+            && self.radar_arc < 360
+            && self.has_turret
+            && !self.turret_spins
+            && self.weapon_list.iter().all(Option::is_none)
     }
 
     /// BuildingType::ReadINI at 0x0046108A negates a negative `Power=`

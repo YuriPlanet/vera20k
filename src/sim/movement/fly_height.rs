@@ -656,6 +656,15 @@ impl FlyRuntime {
     }
 
     pub fn step_height(&self, input: HeightInput) -> HeightOutput {
+        self.step_height_with_climb(None, input)
+    }
+
+    /// Apply a signed vertical velocity during a controlled pass.
+    pub fn step_height_with_climb(
+        &self,
+        climb: Option<i32>,
+        input: HeightInput,
+    ) -> HeightOutput {
         let HeightInput {
             world_z,
             ground_z,
@@ -667,6 +676,21 @@ impl FlyRuntime {
             flight_level,
             hunter_seeker,
         } = input;
+        if let Some(rate) = climb
+            && health > 0
+            && !self.has_phase_callback()
+        {
+            // A controlled dive never enters the landing drift or attaches
+            // to a bridge. Check clearance at the new XY, including cliffs.
+            let surface = bridge_deck_z.unwrap_or(ground_z).max(ground_z);
+            let z = world_z.saturating_add(rate).max(surface.saturating_add(256));
+            return HeightOutput {
+                world_z: z,
+                height: z.saturating_sub(ground_z),
+                on_bridge: false,
+                descended: false,
+            };
+        }
         // Object GetHeight5F5F40 subtracts the current surface. The Fly
         // height step (4CDD0D..4CDFB6) also uses an unattached structural deck
         // once the aircraft's Location reaches it.

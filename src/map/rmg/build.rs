@@ -545,6 +545,7 @@ fn generate_once(
         seed: options.seed_u16(),
         ore_variant: options.extras.get(super::extras::Extra::OreVariant),
         town_variant: options.extras.get(super::extras::Extra::TownVariant),
+        town_style: options.extras.get(super::extras::Extra::TownStyle),
         embellish: {
             use super::extras::Extra;
             let value = |extra| options.extras.get(extra);

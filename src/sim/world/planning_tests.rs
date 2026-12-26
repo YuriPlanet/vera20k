@@ -21,6 +21,7 @@ use crate::sim::world::planning::encode_plan_node_delete_record;
 use crate::sim::world::planning::encode_plan_node_delete_record_for_node;
 use crate::sim::world::planning::encode_planning_order_record;
 use crate::sim::world::planning::planning_acknowledge;
+use crate::sim::world::planning::planning_change_owner;
 use crate::sim::world::planning::planning_connect_actors;
 use crate::sim::world::planning::planning_detach_actor;
 use crate::sim::world::planning::planning_draw_graph;
@@ -2767,6 +2768,119 @@ fn draw_graph_current_destination_uses_attack_target_and_mega_resume_latch() {
     assert!(graph.actors[0].current_leg.is_none());
     assert!(graph.actors[0].connection.is_some());
 }
+
+/// A single-waypoint route leaves its queue empty. The token keeps the
+/// staged order and the executing leg is all that is left to draw.
+#[test]
+fn draw_graph_keeps_the_executing_leg_of_a_consumed_single_waypoint_route() {
+    use crate::sim::components::{DriveCoord, NavTargetRef};
+    use crate::sim::mission::{MissionId, MissionType};
+    let (mut sim, rules, owner) = fixture();
+    append(&mut sim, &rules, owner, 1, (20, 15));
+    sim.substrate
+        .entities
+        .mission_mut_for_test(1)
+        .unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+    let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
+    apply(&mut sim, &rules, commit);
+    let path = &sim.planning.paths[&1];
+    assert!(path.nodes.is_empty());
+    assert!(path.current.is_some());
+    // The commit commences Deliberate; settle the actor on Guard with no
+    // queued mission so only the consumed route (not the deliberate pending
+    // leg branch) is what draws.
+    sim.substrate
+        .entities
+        .mission_mut_for_test(1)
+        .unwrap()
+        .assign_transition(MissionId::from_known(MissionType::Guard), 0);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(NavTargetRef::cell(20, 15)));
+    sim.substrate.entities.set_selected_for_test(1, false);
+    assert!(super::planning_draw_candidates(&sim.substrate.entities, &sim.planning).contains(&1));
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert_eq!(graph.actors.len(), 1);
+    let actor = &graph.actors[0];
+    assert_eq!(actor.actor_id, 1);
+    assert!(actor.connection.is_none());
+    assert!(actor.badge.is_none());
+    assert_eq!(
+        actor.current_leg.as_ref().unwrap().target,
+        DriveCoord::cell(20, 15, 0)
+    );
+    // The in-flight latch clears when the staged order is dispatched; the
+    // move it started still draws.
+    planning_acknowledge(&mut sim.planning, 1);
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert_eq!(graph.actors.len(), 1);
+    assert_eq!(
+        graph.actors[0].current_leg.as_ref().unwrap().target,
+        DriveCoord::cell(20, 15, 0)
+    );
+    // At arrival the token remembers the order, but no marker should linger.
+    let mut arrived = sim.clone();
+    let actor = arrived.substrate.entities.get_mut(1).unwrap();
+    actor.position.set_rx_for_test(20);
+    actor.position.set_ry_for_test(15);
+    actor.position.set_sub_x_for_test(crate::util::lepton::CELL_CENTER_LEPTON);
+    actor.position.set_sub_y_for_test(crate::util::lepton::CELL_CENTER_LEPTON);
+    actor.position.set_exact_z_leptons_for_test(Some(0));
+    actor.navigation.set_nav_com_for_test(None);
+    actor.navigation.set_nav_com_aux_for_test(None);
+    assert!(arrived.planning_draw_graph(owner, None, None).actors.is_empty());
+
+    // An ownership change leaves a token with neither a node nor a staged
+    // order: that actor draws nothing.
+    append(&mut sim, &rules, owner, 2, (16, 15));
+    planning_change_owner(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.planning,
+        2,
+    );
+    sim.substrate
+        .entities
+        .get_mut(2)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(NavTargetRef::cell(16, 15)));
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert_eq!(
+        graph
+            .actors
+            .iter()
+            .map(|actor| actor.actor_id)
+            .collect::<Vec<_>>(),
+        vec![1]
+    );
+    // An ordinary order that replaced the plan leaves the token behind with
+    // no node. Its leg is not the staged one, so the actor draws nothing.
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(NavTargetRef::cell(24, 15)));
+    planning_detach_actor(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.planning,
+        1,
+    );
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert!(
+        graph.actors.is_empty(),
+        "the replaced plan must not draw its old leg"
+    );
+}
+
 
 #[test]
 fn delete_handoff_uses_first_member_successor_and_invalidates_retained_node() {

@@ -38,6 +38,7 @@ use crate::skirmish_launch::SkirmishLaunchSession;
 
 pub use crate::sim::headless_scenario::{
     CampaignStageCheck, HeadlessScenario, SIM_TICK_MS, battle_session, record_authored_match,
+    record_checkpoint, record_frames, record_match,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::sim::headless_scenario::{RetailHarrierDockScene, bridge_test_evidence};
@@ -229,6 +230,17 @@ pub fn verify_replay(
     map_beside: Option<&str>,
 ) -> anyhow::Result<crate::sim::replay::ReplayVerification> {
     loader::verify_replay(&HeadlessPlugins, retail_dir, replay, map_beside)
+}
+
+/// [`loader::pack_replay`]: check a recording and write it as one file.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn pack_replay(
+    retail_dir: &Path,
+    replay: crate::sim::replay::ReplayLog,
+    map_beside: Option<&str>,
+    output: &Path,
+) -> anyhow::Result<crate::sim::replay::ReplayVerification> {
+    loader::pack_replay(&HeadlessPlugins, retail_dir, replay, map_beside, output)
 }
 
 /// [`loader::retail_harrier_dock_scene`] on `Death.mmx`.

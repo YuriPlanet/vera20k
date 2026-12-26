@@ -375,6 +375,8 @@ pub enum Response {
         official_rulesets: bool,
         /// The lobby offers `auto_ready_option`.
         auto_ready_option: bool,
+        /// The lobby offers `chat_box`.
+        chat_box: bool,
         /// The lobby offers `start_prompt`.
         start_prompt: bool,
     },
@@ -508,8 +510,8 @@ enum RequestFailure {
     /// 409 `match_active`: the lobby refuses a command this player's own
     /// running match blocks (docs/en/lobby-protocol.md "Watching").
     MatchActive,
-    /// 400 `invalid_options` ([`CommandFailure::InvalidOptions`]).
-    InvalidOptions,
+    /// 400 `invalid_options` can also mean the selected mode is unavailable.
+    InvalidOptions(Option<&'static str>),
     /// 409 `stale_revision` ([`CommandFailure::StaleRevision`]).
     StaleRevision,
     /// 426 `upgrade_required` (docs/en/lobby-protocol.md), with the lobby's
@@ -616,6 +618,8 @@ pub enum CommandFailure {
     /// 400 `invalid_options`: the lobby cannot take the room's options, as
     /// one from before a field they carry (`launch.options.teams`) does.
     InvalidOptions,
+    /// A mode or matchmaking rule, independent of support for optional fields.
+    RoomRestriction(&'static str),
     /// 409 `stale_revision`: the room has moved on from the settings a
     /// `ready`, `map_status` or `start` was for (they changed, or a player
     /// came or went), or has none yet.
@@ -676,7 +680,24 @@ impl RequestFailure {
                 status,
                 code: crate::app::services_protocol::WATCH_BANNED,
             },
-            Some("invalid_options") if status == 400 => Self::InvalidOptions,
+            Some("invalid_options") if status == 400 => {
+                // The lobby uses one code for schema and policy refusals. Only
+                // the generic response calls for older-lobby compatibility.
+                const RESTRICTIONS: [&str; 4] = [
+                    "This game mode has no published online rules.",
+                    "The selected game mode does not match the official rules.",
+                    "Quick Match plays the original game.",
+                    "The matchmaker selects the game mode.",
+                ];
+                match value.as_ref().and_then(|v| v["error"]["message"].as_str()) {
+                    None | Some("Invalid game settings.") => Self::InvalidOptions(None),
+                    Some(message) => match RESTRICTIONS.into_iter().find(|&text| text == message) {
+                        Some(reason) => Self::InvalidOptions(Some(reason)),
+                        // Keep the settings, but never echo arbitrary server text.
+                        None => Self::Status(status),
+                    },
+                }
+            }
             Some("stale_revision") if status == 409 => Self::StaleRevision,
             Some("maintenance") if status == 503 => {
                 Self::Maintenance(plain_message(value.as_ref()))
@@ -770,7 +791,8 @@ impl RequestFailure {
                 CommandFailure::Rejected(crate::app::services_protocol::WATCH_MATCH_ACTIVE)
             }
             Self::ChannelRejected { code, .. } => CommandFailure::Rejected(*code),
-            Self::InvalidOptions => CommandFailure::InvalidOptions,
+            Self::InvalidOptions(Some(reason)) => CommandFailure::RoomRestriction(reason),
+            Self::InvalidOptions(None) => CommandFailure::InvalidOptions,
             Self::StaleRevision => CommandFailure::StaleRevision,
             _ if operation == "watch_chat" && self.status() == 429 => CommandFailure::RateLimited,
             _ if matches!(self.status(), 0 | 429 | 500..=599) => CommandFailure::Retryable,
@@ -787,7 +809,7 @@ impl RequestFailure {
             | Self::AlreadyFinished
             | Self::MatchActive
             | Self::StaleRevision => 409,
-            Self::InvalidOptions => 400,
+            Self::InvalidOptions(_) => 400,
             Self::UpgradeRequired(_) => 426,
             Self::Maintenance(_) | Self::Full(_) => 503,
             Self::Account { status, .. } => *status,
@@ -1476,6 +1498,7 @@ macro_rules! serial_driver {
                                 auto_ready_option: session.features.iter().any(|feature| feature == "auto_ready_option"),
                                 start_prompt: session.features.iter().any(|feature| feature == "start_prompt"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
+                                chat_box: session.features.iter().any(|feature| feature == "chat_box"),
                                 sign_in_token: session
                                     .sign_in_token
                                     .filter(|_| matches!(credential, Credential::Password { remember: true, .. })),
@@ -1811,6 +1834,31 @@ mod tests {
             "token": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([0; 32]),
             "expires_at": u64::MAX,
         })
+    }
+
+    #[test]
+    fn room_restrictions_do_not_suggest_dropping_optional_settings() {
+        let refusal = |message: &str| {
+            let body = json!({"error":{"code":"invalid_options","message":message}});
+            RequestFailure::answer("/v1/commands", 400, &serde_json::to_vec(&body).unwrap())
+                .command_failure("options")
+        };
+        for reason in [
+            "This game mode has no published online rules.",
+            "The selected game mode does not match the official rules.",
+            "Quick Match plays the original game.",
+            "The matchmaker selects the game mode.",
+        ] {
+            assert_eq!(refusal(reason), CommandFailure::RoomRestriction(reason));
+        }
+        assert_eq!(
+            refusal("Invalid game settings."),
+            CommandFailure::InvalidOptions
+        );
+        assert!(matches!(
+            refusal("untrusted text"),
+            CommandFailure::Rejected(_)
+        ));
     }
 
     #[test]

@@ -1782,6 +1782,18 @@ impl MatchLighting {
         }
     }
 
+    /// Light `sim`, another frame of the installed match, from its own state.
+    pub fn follow_replaced_world(
+        &mut self,
+        terrain: &ResolvedTerrainGrid,
+        sim: &Simulation,
+        detail_level: u32,
+    ) {
+        let config = self.config.clone();
+        let live = Some((terrain, sim));
+        self.install(CellLightGrid::new(), config, detail_level, live, None);
+    }
+
     /// Replay native source/global ordering before a draw. Source changes can
     /// coalesce only between global operations or retained Anim reads; their dirty-area union
     /// survives even if the source registry returns to identical final values.

@@ -6,15 +6,16 @@
 
 use std::fmt::Display;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use winit::dpi::PhysicalSize;
 
 use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::diagnostics::tactical_capture::host::{
-    TacticalCaptureCommand, TacticalCaptureHost, TacticalCaptureOwners, TacticalCaptureOwnersMut,
-    TacticalCaptureReply, TacticalFrontendView, TacticalMatchMut, TacticalMatchView,
+    DropshipLoadoutCapture, DropshipPointerStep, TacticalCaptureCommand, TacticalCaptureHost,
+    TacticalCaptureOwners, TacticalCaptureOwnersMut, TacticalCaptureReply, TacticalFrontendView,
+    TacticalMatchMut, TacticalMatchView,
 };
 use crate::app::diagnostics::tactical_capture::session::TacticalCaptureSession;
 use crate::app::frontend::shell_art::ShellArt;
@@ -583,4 +584,192 @@ impl TacticalCaptureHost for EntryTacticalCaptureHost<'_> {
             }
         }
     }
+
+    /// One map observation's dropship loadout capture: the open screen's pixels,
+    /// the profile's picks and pointer messages applied to the draft, the pixels
+    /// after them, the committed loadout and the modal closed again. This lives in
+    /// the Entry shell because the loadout screen's renderer and modal transition
+    /// are owned here.
+    fn capture_dropship_loadout(
+        &mut self,
+        picks: &[String],
+        pointer: &[DropshipPointerStep],
+        width: u32,
+        height: u32,
+    ) -> Result<DropshipLoadoutCapture> {
+        let state = &mut *self.0;
+        use crate::ui::pause_menu::InGameMenuState;
+        anyhow::ensure!(
+            state.match_state.menus.in_game_menu() == InGameMenuState::DropshipLoadout
+                && state.match_state.dropship_screen.is_some(),
+            "dropship_loadout requires the open dropship modal"
+        );
+        let open = read_dropship_screen(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &state.strings,
+            &mut state.match_state,
+            [width, height],
+        )?;
+        let (candidates, visible_candidates, money_before, money_after, accepted, attempts) = {
+            let runtime = state
+                .match_state
+                .sim_runtime
+                .runtime()
+                .context("dropship loadout simulation absent")?;
+            let keys = runtime.simulation.session().dropship_loadouts();
+            let rules = &runtime.resources.rules;
+            let screen = state
+                .match_state
+                .dropship_screen
+                .as_mut()
+                .context("dropship screen disappeared")?;
+            let candidates = screen
+                .candidate_ids()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let visible_candidates = screen
+                .candidate_ids()
+                .skip(screen.first_visible())
+                .take(8)
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let money_before = screen.money();
+            let mut accepted = Vec::new();
+            let mut attempts = Vec::new();
+            for id in picks {
+                let did_add = screen.buy(id, keys, rules);
+                if did_add {
+                    accepted.push(id.clone());
+                }
+                attempts.push(serde_json::json!({"type_id": id, "accepted": did_add}));
+            }
+            let size = [width as i32, height as i32];
+            for step in pointer {
+                match step.button.as_str() {
+                    "right" => screen.right_click(step.at, size, keys, rules),
+                    button => {
+                        let down = match button {
+                            "down" => Some(true),
+                            "up" => Some(false),
+                            _ => None,
+                        };
+                        screen.pointer(step.at, size, down, keys, rules);
+                    }
+                }
+            }
+            (
+                candidates,
+                visible_candidates,
+                money_before,
+                screen.money(),
+                accepted,
+                attempts,
+            )
+        };
+        let picked = read_dropship_screen(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &state.strings,
+            &mut state.match_state,
+            [width, height],
+        )?;
+        crate::app::dropship_driver::commit(&mut state.match_state);
+        // The capture skips the start countdown.
+        state.match_state.dropship_screen = None;
+        let source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        crate::app::App::enter_in_game_menu_state(
+            &mut state.platform,
+            &state.config,
+            &state.renderer,
+            &mut state.shell_art,
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &mut state.match_state,
+            source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio,
+            &state.persistence,
+            &mut state.settings,
+            InGameMenuState::Closed,
+        );
+        anyhow::ensure!(
+            state.match_state.menus.in_game_menu() == InGameMenuState::Closed,
+            "dropship modal did not close"
+        );
+        Ok(DropshipLoadoutCapture {
+            open,
+            picked,
+            receipt: serde_json::json!({
+                "candidates": candidates,
+                "visible_candidates": visible_candidates,
+                "money_before": money_before,
+                "money_after": money_after,
+                "picks_accepted": accepted,
+                "attempts": attempts,
+            }),
+        })
+    }
+}
+
+/// Renders the open dropship loadout screen into an offscreen texture and
+/// reads its pixels back for a map observation.
+fn read_dropship_screen(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    page: &crate::app::GameScreen,
+    strings: &crate::app::strings::Strings,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    [width, height]: [u32; 2],
+) -> Result<Vec<u8>> {
+    let texture = renderer
+        .gpu
+        .device()
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("Map observation dropship screen"),
+            texture_binding_view_dimension: None,
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.gpu.surface_format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+    let mut encoder = renderer
+        .gpu
+        .device()
+        .create_command_encoder(&Default::default());
+    crate::app::dropship_driver::render(
+        platform,
+        renderer,
+        page,
+        strings,
+        match_state,
+        &mut encoder,
+        &texture,
+    );
+    let gpu = &renderer.gpu;
+    let read = crate::render::frame_readback::PendingTextureReadback::encode(
+        gpu.device(),
+        &mut encoder,
+        &texture,
+        gpu.config().format,
+        width,
+        height,
+    )?;
+    let submission = gpu.queue().submit([encoder.finish()]);
+    Ok(read.finish(gpu.device(), submission, std::time::Duration::from_secs(20))?)
 }

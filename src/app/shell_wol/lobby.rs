@@ -76,9 +76,9 @@ pub(super) use events::{
 };
 pub(super) use help::locale_name;
 pub use help::{badge_help, player_badge, status_help};
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 pub use input::ime_edit_rect;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 pub use input::ime_gui;
 pub use input::{create_layout, key_press, popup_scale, sync};
 pub(super) use input::{cursor_moved, mouse};
@@ -1084,6 +1084,15 @@ fn request_listed(
             ListedRequest::Squad(squad) => request_squad(wol.as_deref_mut(), squad),
             ListedRequest::Ladder(names) => request_ladders(wol.as_deref_mut(), names),
         }
+    }
+    // 0x007A73C8: queue listed users' locales for the lobby's locale table
+    // (`0xB765F8`) so `user_help` (`0x00780A90`) can display other users'
+    // `WOL:Locale%02d` entries.
+    if let Some(visit) = wol {
+        for member in listed {
+            visit.queue_locale(&member.name);
+        }
+        visit.flush_locale_queue();
     }
 }
 

@@ -35,6 +35,23 @@ fn source_hd() -> bool {
     return textureDimensions(source_ramps).x > 1u;
 }
 
+// Whether the page bound is an RGBA atlas's HD art twin with pictures that
+// bring their own outline (`hd_terrain::RgbaTwin::own_cover`): they cut
+// themselves out by their own coverage, with soft edges, and the 1x indices
+// only say how the pixels under them are lit. Only such a page binds a house
+// layer of two texels (`BatchRenderer::create_twin_binding`).
+fn source_cover() -> bool {
+    return source_hd() && textureDimensions(source_house).x == 2u;
+}
+
+// A twin's texel under `uv` at the level of the camera's zoom, for blitters
+// that take no derivatives: two texels a world pixel. Shadows have the first
+// two levels only (`hd_terrain::RgbaTwin::put_chain`).
+fn cover_texel(uv: vec2f, shadow: bool) -> vec4f {
+    let level = max(1.0 - log2(max(camera.zoom, 1e-6)), 0.0);
+    return textureSampleLevel(t_sprite, s_sprite, uv, select(level, min(level, 1.0), shadow));
+}
+
 // Whether the page bound is an indexed SHP page with VERA's HD art twin at
 // binding 4: an indexed draw (`source_palette` nonzero and not a picture house)
 // with the 1x1 ramps placeholder beside a twin bigger than 1x1.
@@ -160,6 +177,12 @@ fn twin_lod(size: vec2u, uv_dx: vec2f, uv_dy: vec2f) -> f32 {
 // from the house ramps, comes in by their coverage at the step their
 // filtered layer gives.
 fn hd_source_color(premultiplied: vec4f, house: vec4f, index: u32, source_palette: u32) -> vec4f {
+    if source_cover() {
+        if premultiplied.a < 0.03 {
+            return vec4f(0.0);
+        }
+        return vec4f(min(premultiplied.rgb / premultiplied.a, vec3f(1.0)), premultiplied.a);
+    }
     if premultiplied.a < 0.5 || index == 0u {
         return vec4f(0.0);
     }
@@ -183,6 +206,14 @@ fn source_texel(uv: vec2f) -> vec2i {
 fn indexed_color(index: u32, source_palette: u32) -> vec4f {
     let color = textureLoad(t_sprite, vec2i(i32(index), i32(source_palette) - 1), 0);
     return vec4f(color.rgb, select(color.a, 0.0, index == 0u));
+}
+
+// The index the pixel under `uv` is lit by. A twin's own picture also covers
+// places the 1x one leaves clear: they are lit as any body pixel, where the
+// clear index 0 would leave them black.
+fn lit_index(uv: vec2f) -> u32 {
+    let index = textureLoad(source_indices, source_texel(uv), 0).r;
+    return select(index, max(index, 1u), source_cover());
 }
 
 // The encoded colour of the source texel at `texel` (of the index plane),
@@ -238,6 +269,9 @@ fn source_lit_rect(
     }
     if source_rgba_mip(source_palette) {
         return plain_filtered_source(rgba_mip_sample(uv, source_rect, 1.0 / max(camera.zoom, 1e-6)));
+    }
+    if source_cover() {
+        return plain_filtered_source(hd_source_color(cover_texel(uv, false), vec4f(0.0), index, source_palette));
     }
     return plain_filtered_source(source_color_at(uv, index, source_palette));
 }

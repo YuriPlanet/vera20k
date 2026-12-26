@@ -19,6 +19,25 @@ pub(super) struct MapAudioProfile {
     pub(super) coordinate_request_scope: Option<MapCoordinateRequestScope>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MapDropshipLoadoutProfile {
+    pub(super) picks: Vec<String>,
+    /// Optional pointer messages, in capture pixels, sent to the screen
+    /// after the picks and before the "picked" frame: a hover, a drag or a
+    /// right click to show the screen's frames and tooltip.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) pointer: Vec<MapDropshipPointer>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MapDropshipPointer {
+    pub(super) at: [i32; 2],
+    /// `move`, `down`, `up` or `right`.
+    pub(super) button: String,
+}
+
 /// The battle's Options presentation choices for one capture, as their
 /// `[VERA]` values. Absent, a capture keeps zoom 100%, the Normal sidebar,
 /// the native radar, the sidebar's own pixels and the stock view distance.
@@ -675,6 +694,12 @@ pub(crate) struct MapCaptureProfile {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) presentation: Option<MapPresentationProfile>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) dropship_loadout: Option<MapDropshipLoadoutProfile>,
 }
 
 impl MapCaptureProfile {
@@ -728,7 +753,8 @@ impl MapCaptureProfile {
                     && self.observe_super_weapons.is_none()
                     && self.observe_diplomacy.is_none()
                     && self.observe_sidebar_steps.is_none()
-                    && self.presentation.is_none(),
+                    && self.presentation.is_none()
+                    && self.dropship_loadout.is_none(),
                 "map observation profile v1 cannot declare v2 extension fields"
             );
         }
@@ -737,6 +763,27 @@ impl MapCaptureProfile {
             ensure!(
                 self.gestures.is_none() && self.cursor_position.is_none(),
                 "presentation cannot combine with gestures or cursor_position"
+            );
+        }
+        if let Some(loadout) = &self.dropship_loadout {
+            ensure!(
+                loadout.picks.len() <= 45,
+                "dropship loadout has too many picks"
+            );
+            ensure!(
+                loadout
+                    .picks
+                    .iter()
+                    .all(|id| !id.is_empty() && id.len() <= 128),
+                "dropship picks require nonempty type IDs of at most 128 bytes"
+            );
+            ensure!(
+                loadout.pointer.len() <= 32
+                    && loadout.pointer.iter().all(|step| matches!(
+                        step.button.as_str(),
+                        "move" | "down" | "up" | "right"
+                    )),
+                "dropship pointer takes at most 32 move/down/up/right steps"
             );
         }
         ensure!(

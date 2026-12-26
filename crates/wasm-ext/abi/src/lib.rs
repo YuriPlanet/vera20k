@@ -28,6 +28,23 @@ pub use triggers::{EventRecord, TriggerDef};
 /// The import module name for API 1.0 (`vera:sim@<major>.<minor>`).
 pub const SIM_IMPORT_MODULE: &str = "vera:sim@1.0";
 
+/// The import module name of the Copilot API. Only a module the host loads as
+/// a Copilot guest (`SimModule::load_copilot`) may import from it, beside
+/// [`SIM_IMPORT_MODULE`]; `rules.wasm`, map modules and ordinary bots may not.
+pub const COPILOT_IMPORT_MODULE: &str = "vera:copilot@1.0";
+
+/// The provisional imports of [`COPILOT_IMPORT_MODULE`].
+pub const COPILOT_IMPORTS: &[(&str, &str)] = &[
+    ("query_entry", "(actor: i64, target: i64, out: ptr) -> status"),
+    ("submit_entry", "(actor: i64, target: i64) -> status"),
+    ("query_factory", "(holder: i64, scope: i32, category: i32, field: i32, out: ptr) -> status"),
+    ("snapshot_capture", "(out: ptr, cap: i32, len_out: ptr) -> status"),
+    ("copilot_intents", "(out: ptr, cap: i32, len_out: ptr) -> status"),
+    ("async_submit", "(ptr: ptr, len: i32, out: ptr) -> status"),
+    ("async_receipt", "(ticket: i64, ack: i32, out: ptr) -> status"),
+    ("order_at", "(frame: i32, ordinal: i32, ptr, len: i32, out: ptr) -> status"),
+];
+
 /// The simulation imports this engine provides, with their core Wasm
 /// signatures as text (`params -> results`).
 pub const IMPORTS: &[(&str, &str)] = &[
@@ -41,14 +58,6 @@ pub const IMPORTS: &[(&str, &str)] = &[
         "(kind: i32, id: i32, out: ptr, cap: i32, len_out: ptr) -> status",
     ),
     ("get", "(ref: i64, prop: i32, out: ptr) -> status"),
-    ("query_entry", "(actor: i64, target: i64, out: ptr) -> status"),
-    ("submit_entry", "(actor: i64, target: i64) -> status"),
-    ("query_factory", "(holder: i64, scope: i32, category: i32, field: i32, out: ptr) -> status"),
-    ("snapshot_capture", "(out: ptr, cap: i32, len_out: ptr) -> status"),
-    ("copilot_intents", "(out: ptr, cap: i32, len_out: ptr) -> status"),
-    ("async_submit", "(ptr: ptr, len: i32, out: ptr) -> status"),
-    ("async_receipt", "(ticket: i64, ack: i32, out: ptr) -> status"),
-    ("order_at", "(frame: i32, ordinal: i32, ptr, len: i32, out: ptr) -> status"),
     (
         "get_many",
         "(refs: ptr, n: i32, props: ptr, m: i32, out: ptr, count_out: ptr) -> status",
@@ -907,8 +916,8 @@ pub trait SimHost {
     }
     /// A detached standard observation v1, encoded in snapshot_v1 format.
     /// The sandbox copies this only if the guest buffer fits the entire image.
-    fn snapshot_capture(&mut self) -> Result<(Vec<u8>, Status), Invalid> {
-        Ok((Vec::new(), Status::Unsupported))
+    fn snapshot_capture(&mut self) -> Result<(std::sync::Arc<[u8]>, Status), Invalid> {
+        Ok((std::sync::Arc::from([]), Status::Unsupported))
     }
     /// Optional Copilot intent image from the same immutable callback
     /// observation. Ordinary Bot/client/live-world hosts do not expose it.

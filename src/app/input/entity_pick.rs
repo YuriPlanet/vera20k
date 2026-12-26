@@ -10,7 +10,7 @@
 
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::tactical_queries;
-use crate::app::types::{HoverTargetKind, PaintedAnchors, ScreenSpan};
+use crate::app::types::{HoverTargetKind, PaintedAnchors, RadarContact, ScreenSpan};
 use crate::map::entities::EntityCategory;
 use crate::render::locomotor_visual::HighTerrainLift;
 use crate::rules::ruleset::RuleSet;
@@ -285,7 +285,7 @@ impl ScreenPickSource for PresentedWorld<'_> {
     fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
         if let Some(&[x, y]) = self
             .painted_anchors
-            .and_then(|drawn| drawn.get(&entity.stable_id()))
+            .and_then(|drawn| drawn.units.get(&entity.stable_id()))
         {
             return (x, y);
         }
@@ -416,7 +416,7 @@ pub fn pick_object_with_spans<'a>(
             let nearby: Vec<u64> = source
                 .painted_anchors()
                 .into_iter()
-                .flatten()
+                .flat_map(|drawn| drawn.units.iter())
                 .filter_map(|(&id, &[x, y])| {
                     (pick_distance_sq(x - world_x, y - world_y) < PICK_DISTANCE_THRESHOLD)
                         .then_some(id)
@@ -468,6 +468,15 @@ pub fn tactical_hover_object_at_point<'a>(
         return None;
     }
     let sim = source.simulation();
+    // A radar contact stands over the shroud and the fog.
+    if let Some(painted) = source.painted_anchors()
+        && let Some(contact) =
+            painted.nearest_contact([world_x, world_y], painted.radar_contact_reach, |contact| {
+                contact.world
+            })
+    {
+        return Some(HoverObject::Contact(contact));
+    }
     match pick_object_with_spans(
         source,
         pick_spans,
@@ -525,6 +534,9 @@ pub fn hover_target_at_point(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoverObject {
     Techno(HoverTargetKindWithId),
+    /// VERA's radar contact of an enemy out of sight: a target for orders,
+    /// never selected and with nothing of the enemy itself shown.
+    Contact(RadarContact),
     /// A Terrain object, reached only through the clicked cell's list.
     Terrain(u64),
 }
@@ -533,7 +545,7 @@ impl HoverObject {
     pub fn techno(self) -> Option<HoverTargetKindWithId> {
         match self {
             Self::Techno(target) => Some(target),
-            Self::Terrain(_) => None,
+            Self::Contact(_) | Self::Terrain(_) => None,
         }
     }
 
@@ -541,6 +553,7 @@ impl HoverObject {
     pub fn id(self) -> u64 {
         match self {
             Self::Techno(target) => target.stable_id,
+            Self::Contact(contact) => contact.stable_id,
             Self::Terrain(id) => id,
         }
     }
@@ -1493,11 +1506,9 @@ pub fn compute_type_select_box_mutation(
     }
 
     let control = source.selection_control();
-    let mut select = Vec::new();
-    let mut starts = Vec::new();
-    let skip_selected = additive && !source.selection_may_change();
+    let mut groups = Vec::with_capacity(represented_types.len());
     for type_ref in represented_types {
-        let mut group = matching_type_group(
+        let group = matching_type_group(
             source,
             control.as_ref(),
             scope_order,
@@ -1508,6 +1519,15 @@ pub fn compute_type_select_box_mutation(
             ifv_type_select,
             true,
         );
+        groups.push(group);
+    }
+    // Choose the group before suppressing already-selected members. A shift
+    // drag spanning the same army should not add the radars it just skipped.
+    troops_before_radars(&mut groups, entities, rules, interner);
+    let mut select = Vec::new();
+    let mut starts = Vec::new();
+    let skip_selected = additive && !source.selection_may_change();
+    for mut group in groups {
         if skip_selected {
             group.retain(|id| !current_selection.contains(id));
         }
@@ -1600,7 +1620,48 @@ fn entities_in_rect(
             Some(entity.stable_id())
         })
         .collect();
-    units_over_buildings(covered, entities, rules)
+    let mut covered = units_over_buildings(covered, entities, rules);
+    troops_before_radars(std::slice::from_mut(&mut covered), entities, rules, interner);
+    covered
+}
+
+/// Room to drag an army past a scout without taking it off watch. Only
+/// admitted mobile candidates count. Preserve encounter order and type
+/// boundaries, and allow a box containing just arrays to pick all of them.
+fn troops_before_radars(
+    groups: &mut [Vec<u64>],
+    entities: &EntityStore,
+    rules: Option<&RuleSet>,
+    interner: Option<&crate::sim::intern::StringInterner>,
+) {
+    let Some((rules, interner)) = rules.zip(interner) else {
+        return;
+    };
+    let radar = |id: &u64| {
+        let actor = entities.get(*id)?;
+        if actor.category() == EntityCategory::Structure {
+            return None;
+        }
+        Some(actor.category() == EntityCategory::Unit
+            && interner.object_type(actor.type_ref(), rules)
+                .is_some_and(|kind| kind.is_directional_radar()))
+    };
+    let mut found = (false, false);
+    for id in groups.iter().flatten() {
+        match radar(id) {
+            Some(true) => found.0 = true,
+            Some(false) => found.1 = true,
+            None => continue,
+        }
+        if found == (true, true) {
+            break;
+        }
+    }
+    if found == (true, true) {
+        for group in groups {
+            group.retain(|id| radar(id) != Some(true));
+        }
+    }
 }
 
 /// VERA `PerFactoryQueues=yes` (docs/en/multi-factory-production.md):
@@ -2256,7 +2317,7 @@ mod tests {
             .insert_with_hot_for_test(unit, hot);
         sim.resubmit_entity_display_for_test(1);
         let mut drawn = PaintedAnchors::default();
-        drawn.insert(1, [x + 48.0, y]);
+        drawn.units.insert(1, [x + 48.0, y]);
         let world = PresentedWorld {
             sim: &sim,
             rules: None,

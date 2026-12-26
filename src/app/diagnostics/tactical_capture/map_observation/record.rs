@@ -892,6 +892,24 @@ impl TacticalCaptureSession {
             "evidence_limitations": ["Production loading, exact stepping and GPU readback only; no native pixel or gameplay equivalence is established.",
                 "Radar and timed HUD presentation consume the recorded diagnostic exact-step clock; ordinary gameplay clocks are unchanged. Audio, menus, animated input and scenario exit are outside this comparison."],
         });
+        if let Some(dropship) = &map.dropship_loadout {
+            let mut receipt = dropship.receipt.clone();
+            for (field, file_name, pixels) in [
+                ("open", "dropship-open.bgra", dropship.open.as_slice()),
+                ("picked", "dropship-picked.bgra", dropship.picked.as_slice()),
+            ] {
+                let artifact = FrameArtifact::from_bgra(
+                    profile.value.width,
+                    profile.value.height,
+                    format!("{format:?}"),
+                    pixels,
+                )?;
+                let mut artifact = serde_json::to_value(artifact)?;
+                artifact["file_name"] = json!(file_name);
+                receipt[field] = artifact;
+            }
+            manifest["dropship_loadout"] = receipt;
+        }
         if profile.value.observe_audio.is_some() {
             manifest["observations"]["audio"]["tail_draw_count"] = json!(map.audio_tail_draws);
             manifest["evidence_limitations"].as_array_mut().expect("limits array").push(json!(
@@ -901,12 +919,25 @@ impl TacticalCaptureSession {
             encode_manifest(&manifest)?.len() < MAX_RECEIPT_BYTES,
             "map observation manifest exceeds the 128 MiB receipt budget"
         );
-        publish_transaction(
-            self.request.output_dir(),
-            &manifest,
-            Some(pixels),
-            PublishFault::None,
-        )
+        if let Some(dropship) = &map.dropship_loadout {
+            publish_transaction_with_artifacts(
+                self.request.output_dir(),
+                &manifest,
+                Some(pixels),
+                &[
+                    ("dropship-open.bgra", &dropship.open),
+                    ("dropship-picked.bgra", &dropship.picked),
+                ],
+                PublishFault::None,
+            )
+        } else {
+            publish_transaction(
+                self.request.output_dir(),
+                &manifest,
+                Some(pixels),
+                PublishFault::None,
+            )
+        }
     }
 
     pub(in crate::app::diagnostics::tactical_capture::session) fn publish_map_failure(

@@ -214,6 +214,8 @@ pub(super) fn berserk_selection_click(
 pub enum ContextOrderTarget {
     ScreenPoint(f32, f32),
     Radar(crate::render::radar::NativeRadarInputTarget),
+    /// A minimap blip supplies a location only.
+    ContactCell((u16, u16)),
 }
 
 /// What a click that reached the context order leaves to the selection.
@@ -298,12 +300,13 @@ fn queue_context_order(
             crate::app::input::camera::screen_point_to_world_cell(input, bus.sim_runtime, x, y)
         }
         ContextOrderTarget::Radar(target) => target.cell,
+        ContextOrderTarget::ContactCell(cell) => cell,
     };
     let world_point = match target {
         ContextOrderTarget::ScreenPoint(x, y) => {
             Some(crate::app::input::camera::screen_point_to_world(input, x, y))
         }
-        ContextOrderTarget::Radar(_) => None,
+        ContextOrderTarget::Radar(_) | ContextOrderTarget::ContactCell(_) => None,
     };
     // Retail modifier map: Ctrl = force fire, Alt = force move,
     // Ctrl+Shift = attack move, Ctrl+Alt = guard area. Shift alone only makes a
@@ -384,6 +387,20 @@ fn queue_context_order(
             ContextOrderTarget::Radar(target) => target
                 .tracker_hit
                 .and_then(|id| crate::app::input::entity_pick::hover_object_by_id(sim, id, &owner)),
+            ContextOrderTarget::ContactCell(_) => None,
+        };
+        // Resolve a blip as ground before any object action or order can
+        // inspect the unseen enemy. Both views use the same displayed point.
+        let (hover_object, (target_rx, target_ry)) = match (target, hover_object) {
+            (_, Some(HoverObject::Contact(contact))) => {
+                modifier = modifier.at_contact(order_mode);
+                (None, contact.cell)
+            }
+            (ContextOrderTarget::ContactCell(cell), _) => {
+                modifier = modifier.at_contact(order_mode);
+                (None, cell)
+            }
+            _ => (hover_object, (target_rx, target_ry)),
         };
         let hover = hover_object.and_then(HoverObject::techno);
         let current_objects = projected_order_selection(
@@ -976,13 +993,15 @@ fn queue_context_order(
         let enemy_object = hover.as_ref().is_some_and(|target| match target.kind {
             HoverTargetKind::EnemyUnit => true,
             // A campaign can give control without an outgoing alliance. Let
-            // the selected building answer its own click before its garrison
-            // can consume the click as an attack on itself.
+            // the lone selected player-controlled building answer its own
+            // click before an armed building or garrison consumes the click
+            // through the enemy-object attack branch.
             HoverTargetKind::EnemyStructure => {
                 current_objects.as_ref() != [target.stable_id]
-                    || !sim.entities().get(target.stable_id).is_some_and(|entity| {
-                        super::super::transport_orders::controlled_garrison(&control, entity)
-                    })
+                    || !sim
+                        .entities()
+                        .get(target.stable_id)
+                        .is_some_and(|entity| control.can_order(entity.owner()))
             }
             _ => false,
         });
@@ -993,18 +1012,34 @@ fn queue_context_order(
         {
             // Foot's shroud wrapper takes a Foot's forced shot at a shrouded
             // Cell back.
-            // At depth a transport can still answer Enter or NoEnter. Let
-            // the same passenger rules as hover handle those receivers below
-            // before a rejected Ctrl attack can turn into click-selection.
+            // At depth a transport can still answer Enter or NoEnter. In RA2
+            // mode a Unit's building-entry arm also
+            // runs over Ctrl's Attack base action. Let the entry rules handle
+            // those receivers below before force-fire attacks the target.
             let submerged = hover.as_ref().filter(|target| {
                 force_fire && super::action::below_attack_depth(sim, target.stable_id)
+            });
+            let ra2_structure_target = hover.as_ref().filter(|target| {
+                force_fire
+                    && resources.rules.ra2()
+                    && sim
+                        .entities()
+                        .get(target.stable_id)
+                        .is_some_and(|e| e.category() == EntityCategory::Structure)
             });
             let receivers: Vec<u64> = selected_ids
                 .iter()
                 .copied()
                 .filter(|&id| !(cell_shot && foot_shrouded(id)))
                 .filter(|&id| {
-                    !submerged.is_some_and(|target| {
+                    let target = submerged.or_else(|| {
+                        ra2_structure_target.filter(|_| {
+                            sim.entities()
+                                .get(id)
+                                .is_some_and(|e| e.category() == EntityCategory::Unit)
+                        })
+                    });
+                    !target.is_some_and(|target| {
                         super::hovered_entry_action(
                             sim,
                             &control,
@@ -1271,12 +1306,13 @@ fn queue_context_order(
                 }
             }
 
-            // The passenger rows take Alt's Move too, and Ctrl's tail for an
-            // unarmed receiver; the objects they leave take the force-move or
-            // the forced click below.
+            // The passenger rows take Alt's Move too, Ctrl's tail for an
+            // unarmed receiver, and Ctrl+Alt where its guard rung refuses or
+            // the campaign shroud rung rewrites it (plus RA2's Unit building
+            // arm); the objects they leave take the force-move, guard-area, or
+            // forced click below.
             let mut consumed_entry_action = false;
-            if (context_actions_enabled || force_move || force_fire)
-                && let Some(target) = hover.as_ref()
+            if let Some(target) = hover.as_ref()
                 && let Some(orders) = entry_orders(
                     sim,
                     &resources.rules,

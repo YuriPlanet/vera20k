@@ -120,6 +120,12 @@ struct Transform {
     slope: Option<SlopeRenderPhase>,
 }
 
+/// The short way around a full turn, including a crossing of north.
+pub(super) fn facing_between(from: u16, to: u16, fraction: f32) -> u16 {
+    let delta = to.wrapping_sub(from) as i16;
+    (i32::from(from) + (f32::from(delta) * fraction).round() as i32) as u16
+}
+
 impl Transform {
     fn of(pose: RenderPose) -> Self {
         Self {
@@ -138,10 +144,7 @@ impl Transform {
         if fraction >= 1.0 || self == to {
             return to;
         }
-        let facing = |from: u16, to: u16| {
-            let delta = to.wrapping_sub(from) as i16;
-            (i32::from(from) + (f32::from(delta) * fraction).round() as i32) as u16
-        };
+        let facing = |from, to| facing_between(from, to, fraction);
         Self {
             // At native zoom the voxel shader places geometry on whole pixels.
             // Round the common anchor once so all its pieces share the depth
@@ -292,7 +295,8 @@ pub struct IntermediateKinds {
 impl UnitMotion {
     pub(crate) fn clear(&mut self) {
         self.presented.begin(0, None, 1.0);
-        self.painted_anchors.clear();
+        self.painted_anchors.units.clear();
+        self.painted_anchors.radar_contacts.clear();
         self.drawing.get_mut().begin(0, None, 1.0);
     }
 
@@ -300,20 +304,26 @@ impl UnitMotion {
         self.drawing.get_mut().begin(frame, fraction, zoom);
     }
 
+    pub(super) fn draw_fraction(&self) -> Option<f32> {
+        self.drawing.borrow().fraction
+    }
+
     pub(super) fn sampling(&self) -> bool {
-        self.drawing.borrow().fraction.is_some()
+        self.draw_fraction().is_some()
     }
 
     pub fn commit_presented(&mut self) {
         std::mem::swap(&mut self.presented, self.drawing.get_mut());
-        self.painted_anchors.clear();
-        self.painted_anchors.reserve(self.presented.units.len());
+        self.painted_anchors.units.clear();
+        self.painted_anchors
+            .units
+            .reserve(self.presented.units.len());
         for (&id, &row) in &self.presented.units {
             let mut anchor = self.presented.transform(row).anchor;
             if row.locomotor == LocomotorKind::Fly {
                 anchor[1] = self.presented.fly_body_y(row);
             }
-            self.painted_anchors.insert(id, anchor);
+            self.painted_anchors.units.insert(id, anchor);
         }
     }
 
@@ -586,11 +596,24 @@ impl UnitMotion {
     }
 
     pub(crate) fn painted_anchor(&self, id: u64) -> Option<[f32; 2]> {
-        self.painted_anchors.get(&id).copied()
+        self.painted_anchors.units.get(&id).copied()
     }
 
     pub fn painted_anchors(&self) -> &crate::app::types::PaintedAnchors {
         &self.painted_anchors
+    }
+
+    /// Where this picture's radar contacts show, for the same pickers, and how
+    /// far from one the pointer still picks it.
+    pub(crate) fn set_radar_contacts(
+        &mut self,
+        contacts: impl Iterator<Item = (u64, [f32; 2], [f32; 2])>,
+        reach: f32,
+    ) {
+        self.painted_anchors.radar_contacts = contacts
+            .map(|(id, world, map)| (id, crate::app::types::PaintedContact { world, map }))
+            .collect();
+        self.painted_anchors.radar_contact_reach = reach;
     }
 }
 

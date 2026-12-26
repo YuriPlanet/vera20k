@@ -1275,12 +1275,14 @@ fn queued_module_orders_recheck_house_authority_at_drain() {
                 DueModuleOrder::Refused(commands, reason) => Some((commands, reason)),
                 _ => None,
             }).collect();
-            let expected = if loss == 0 { 2 } else { 1 };
+            // An ordinary bot's accepted order runs unless its house fell.
+            let kept = loss == 0 || (policy == BotSeatPolicy::Compatibility && matches!(loss, 1 | 2));
+            let expected = if kept { 2 } else { 1 };
             assert_eq!(ready.len(), expected, "policy={policy:?} loss={loss}");
             assert!(ready.iter().all(|group| group.len() == 1));
             assert_eq!(
                 ready.iter().flat_map(|group| group.iter()).filter(|c| c.owner == owner).count(),
-                if loss == 0 { 1 } else { 0 },
+                usize::from(kept),
             );
             assert_eq!(ready.last().expect("healthy seat order")[0].owner, houses.order()[1]);
             let expected_refusals = policy == BotSeatPolicy::StandardPlayer && matches!(loss, 1..=3);
@@ -1738,7 +1740,7 @@ fn standard_native_entry_query_uses_own_seat_and_hides_foreign_handles() {
     // Independent import invocation: verify sandbox status and little-endian
     // output, not just the Rust host method. Non-Ok clears the output.
     let wat = wat::parse_str(format!(r#"(module
-      (import "vera:sim@1.0" "query_entry" (func $query (param i64 i64 i32) (result i32)))
+      (import "vera:copilot@1.0" "query_entry" (func $query (param i64 i64 i32) (result i32)))
       (memory (export "memory") 1)
       (func (export "on_frame")
         (i32.store (i32.const 0) (call $query (i64.const {actor}) (i64.const {carrier}) (i32.const 16)))
@@ -1770,8 +1772,8 @@ fn standard_context_entry_guest_rechecks_at_dispatch_and_boards_only_when_valid(
         // The guest queries and submits exactly once. No raw action, set or
         // test-only native enqueue is used.
         let guest = wat::parse_str(format!(r#"(module
-          (import "vera:sim@1.0" "query_entry" (func $query (param i64 i64 i32) (result i32)))
-          (import "vera:sim@1.0" "submit_entry" (func $submit (param i64 i64) (result i32)))
+          (import "vera:copilot@1.0" "query_entry" (func $query (param i64 i64 i32) (result i32)))
+          (import "vera:copilot@1.0" "submit_entry" (func $submit (param i64 i64) (result i32)))
           (memory (export "memory") 1)
           (func (export "on_frame")
             (if (i32.eqz (i32.load (i32.const 0)))
@@ -1903,7 +1905,7 @@ fn standard_factory_query_distinguishes_exact_holders_and_effective_routing() {
             (type_ref(NAME_TECHNO_TYPE, rules.type_handle("PROBEUNIT").unwrap().0), Status::Ok));
     });
     let guest = wat::parse_str(format!(r#"(module
-      (import "vera:sim@1.0" "query_factory" (func $query (param i64 i32 i32 i32 i32) (result i32)))
+      (import "vera:copilot@1.0" "query_factory" (func $query (param i64 i32 i32 i32 i32) (result i32)))
       (memory (export "memory") 1)
       (func (export "on_frame")
         (i32.store (i32.const 0) (call $query (i64.const {a}) (i32.const 2) (i32.const 3) (i32.const 6) (i32.const 16)))
@@ -1952,7 +1954,7 @@ fn standard_attachment_uses_carrier_sight_and_exact_seat_sample() {
         assert_eq!(status, Status::Ok);
         assert_eq!(page.found.iter().map(|&(_, id)| id).collect::<Vec<_>>(), vec![visible as i64]);
     });
-    scene.sim.defuse_bomb_for_test(visible);
+    scene.sim.bomb_defuse_for_test(visible);
     assert!(!scene.sim.bomb_carriers().contains(&visible), "native owner removed the record");
     assert_eq!(scene.sim.with_module_host(&scene.rules, source, |host| {
         host.get(visible as i64, prop).unwrap()
@@ -2049,7 +2051,7 @@ fn standard_detached_snapshot_is_stable_and_seat_filtered() {
 
     let mut compat = arena(BotSeatPolicy::Compatibility);
     assert_eq!(compat.sim.with_module_host(&compat.rules, ModuleSource::Bot(0), |host| host.snapshot_capture().unwrap()),
-        (Vec::new(), Status::Unsupported));
+        (std::sync::Arc::from([]), Status::Unsupported));
 }
 
 #[test]
@@ -2058,7 +2060,7 @@ fn standard_snapshot_guest_short_buffer_and_atomic_copy() {
     let mut scene = arena(BotSeatPolicy::StandardPlayer);
     let actor = scene.own;
     let wat = wat::parse_str(r#"(module
-      (import "vera:sim@1.0" "snapshot_capture" (func $snapshot (param i32 i32 i32) (result i32)))
+      (import "vera:copilot@1.0" "snapshot_capture" (func $snapshot (param i32 i32 i32) (result i32)))
       (memory (export "memory") 1)
       (func (export "on_frame")
         (i32.store (i32.const 128) (i32.const 999))
@@ -2080,6 +2082,23 @@ fn standard_snapshot_guest_short_buffer_and_atomic_copy() {
         .map(|row| i64::from_le_bytes(row[..8].try_into().unwrap())).collect();
     assert!(refs.contains(&(actor as i64)));
     assert!(!refs.contains(&(scene.hidden_enemy as i64)));
+}
+
+#[test]
+fn standard_snapshot_is_taken_once_per_frame() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let take = |scene: &mut Arena| {
+        let (bytes, status) = scene.sim
+            .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| host.snapshot_capture())
+            .unwrap();
+        assert_eq!(status, Status::Ok);
+        bytes
+    };
+    let first = take(&mut scene);
+    assert!(std::sync::Arc::ptr_eq(&first, &take(&mut scene)));
+    let frame = scene.sim.session().binary_frame();
+    scene.sim.session_mut_for_test().set_binary_frame_for_test(frame + 1);
+    assert!(!std::sync::Arc::ptr_eq(&first, &take(&mut scene)));
 }
 
 #[test]
@@ -2126,7 +2145,7 @@ fn standard_order_at_guest_uses_existing_pending_queue() {
     let source = ModuleSource::Bot(0);
     let guest = wat::parse_str(format!(r#"(module
       (import "vera:sim@1.0" "frame" (func $frame (result i32)))
-      (import "vera:sim@1.0" "order_at" (func $order (param i32 i32 i32 i32 i32) (result i32)))
+      (import "vera:copilot@1.0" "order_at" (func $order (param i32 i32 i32 i32 i32) (result i32)))
       (memory (export "memory") 1)
       (func (export "on_frame")
         (i32.store (i32.const 256) (i32.const 0))
@@ -2249,9 +2268,9 @@ mod offline_async_tests {
         let expected_seat = house_ref(seat);
         wat::parse_str(format!(r#"(module
           (import "vera:sim@1.0" "frame" (func $frame (result i32)))
-          (import "vera:sim@1.0" "snapshot_capture" (func $snap (param i32 i32 i32) (result i32)))
-          (import "vera:sim@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
-          (import "vera:sim@1.0" "async_receipt" (func $receipt (param i64 i32 i32) (result i32)))
+          (import "vera:copilot@1.0" "snapshot_capture" (func $snap (param i32 i32 i32) (result i32)))
+          (import "vera:copilot@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
+          (import "vera:copilot@1.0" "async_receipt" (func $receipt (param i64 i32 i32) (result i32)))
           (memory (export "memory") 1)
           (global $ticket (mut i64) (i64.const 0))
           (global $done (mut i32) (i32.const 0))
@@ -2348,7 +2367,7 @@ mod offline_async_tests {
         let actor = scene.own;
         let target = cell_ref(5, 5);
         let guest = wat::parse_str(format!(r#"(module
-            (import "vera:sim@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
+            (import "vera:copilot@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
             (memory (export "memory") 1)
             (global $sent (mut i32) (i32.const 0))
             (func (export "on_frame") (local $i i32) (local $acc i32)
@@ -2464,8 +2483,8 @@ mod offline_async_tests {
         let target2 = cell_ref(7, 7);
         wat::parse_str(format!(r#"(module
           (import "vera:sim@1.0" "frame" (func $frame (result i32)))
-          (import "vera:sim@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
-          (import "vera:sim@1.0" "async_receipt" (func $receipt (param i64 i32 i32) (result i32)))
+          (import "vera:copilot@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
+          (import "vera:copilot@1.0" "async_receipt" (func $receipt (param i64 i32 i32) (result i32)))
           (memory (export "memory") 1)
           (global $phase (mut i32) (i32.const 0))
           (global $ticket (mut i64) (i64.const 0))
@@ -2572,7 +2591,7 @@ mod offline_async_tests {
         let trap_frame = scene.sim.session().binary_frame().saturating_add(80);
         let guest = wat::parse_str(format!(r#"(module
             (import "vera:sim@1.0" "frame" (func $frame (result i32)))
-            (import "vera:sim@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
+            (import "vera:copilot@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
             (memory (export "memory") 1)
             (global $sent (mut i32) (i32.const 0))
             (func (export "on_frame")
@@ -2780,11 +2799,57 @@ mod player_proxy_tests {
             session.install_network_timing(10);
             session.install_network_command_timing(1, std::num::NonZeroU8::new(1).unwrap(), [1]);
         }
+        scene.sim.ext_modules_mut().set_automation_allowed_for_test(true);
         scene
     }
 
     fn movement(actor: u64) -> Command {
         Command::Move { entity_id: actor, target_rx: 12, target_ry: 10 }
+    }
+
+    /// "Allow automation" gates the Copilot as it gates `client_send_order`:
+    /// off, no controller binds, and one that was bound can no longer order.
+    #[test]
+    fn player_proxy_needs_the_allow_automation_switch() {
+        let mut scene = local_scene(false);
+        let policy = Policy::OfflineOnly;
+        let authority = PlayerAuthority::bind(&scene.sim, policy).unwrap();
+        scene.sim.ext_modules_mut().set_automation_allowed_for_test(false);
+        assert_eq!(PlayerAuthority::bind(&scene.sim, policy), Err(Refusal::AutomationNotAllowed));
+        assert!(Copilot::new(&scene.sim, policy).is_err());
+        let command = movement(scene.hidden_enemy);
+        assert!(matches!(authority.issue(&mut scene.sim, &scene.rules, &command),
+            Err(Refusal::AutomationNotAllowed)));
+        assert_eq!(scene.sim.pending_local_command_count(), 0);
+        // On a LAN every player accepted the module itself; that room's
+        // switch stays off for every other module.
+        let mut scene = local_scene(true);
+        scene.sim.ext_modules_mut().set_automation_allowed_for_test(false);
+        PlayerAuthority::bind(&scene.sim, Policy::RoomApprovedPlayer).unwrap();
+    }
+
+    #[test]
+    fn player_proxy_manual_orders_hold_only_what_they_command() {
+        let scene = local_scene(false);
+        let actor = scene.hidden_enemy;
+        let owner = scene.sim.houses().order()[1];
+        let left = |payload: Command| {
+            let mut pilot = enabled(&scene, Permissions::ALL, ForceScope::AllOwned);
+            pilot.hold_manual_order(&scene.sim, &CommandEnvelope::new(owner, 0, payload)).unwrap();
+            let kind = scene.sim.interner().get("MTNK").unwrap();
+            let grant = pilot.generation();
+            (pilot.stage(grant, 0, movement(actor)).is_ok(),
+             pilot.stage(grant, 0, Command::QueueProduction { type_id: kind }).is_ok())
+        };
+        assert_eq!(left(Command::OpenOptions), (true, true), "the menu commands nothing");
+        assert_eq!(left(Command::DeployMcv { entity_id: actor }), (false, true));
+        assert_eq!(left(Command::DeployMcv { entity_id: scene.visible_enemy }), (true, true));
+        assert_eq!(left(Command::ExitMatch), (false, false));
+        let mut pilot = enabled(&scene, Permissions::ALL, ForceScope::AllOwned);
+        for gone in 1_000_000..1_010_000 {
+            let entry = CommandEnvelope::new(owner, 0, Command::Stop { entity_id: gone });
+            pilot.hold_manual_order(&scene.sim, &entry).expect("dead units leave room");
+        }
     }
 
     #[test]
@@ -3227,9 +3292,9 @@ mod player_proxy_tests {
         let refused_first=u32::from(refused_first);
         wat::parse_str(format!(r#"(module
           (import "vera:sim@1.0" "frame" (func $frame (result i32)))
-          (import "vera:sim@1.0" "copilot_intents" (func $intent (param i32 i32 i32) (result i32)))
-          (import "vera:sim@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
-          (import "vera:sim@1.0" "async_receipt" (func $receipt (param i64 i32 i32) (result i32)))
+          (import "vera:copilot@1.0" "copilot_intents" (func $intent (param i32 i32 i32) (result i32)))
+          (import "vera:copilot@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
+          (import "vera:copilot@1.0" "async_receipt" (func $receipt (param i64 i32 i32) (result i32)))
           (memory (export "memory") 1)
           (global $ticket (mut i64) (i64.const 0))
           (global $done (mut i32) (i32.const 0))
@@ -3879,6 +3944,7 @@ mod player_proxy_tests {
             session.game_options_mut_for_test().short_game=false;
             session.install_network_timing(10);
             session.install_network_command_timing(0,NonZeroU8::new(5).unwrap(),[0,1]);
+            sim.ext_modules_mut().set_automation_allowed_for_test(true);
             Arena {sim,rules,own,hidden_enemy,visible_enemy}
         }
 
@@ -4019,6 +4085,11 @@ mod player_proxy_tests {
             let mut last_frame=0;
             let mut admitted_at=None;
             for f in 1..=200 {
+                let other=&mut scenes[0];
+                let house=other.sim.houses().order()[0];
+                let stop=other.sim.encode_stop_record(house,other.own).unwrap();
+                let tick=other.sim.session().tick();
+                assert!(other.sim.issue_local_command(CommandEnvelope::synchronized(stop,tick)));
                 let scene=&mut scenes[1];
                 worker.before_network_frame(&mut scene.sim,&scene.rules,Default::default(),false,&mut boundaries[1].live.borrow_mut()).unwrap();
                 if worker.diagnostics().admitted==1 && admitted_at.is_none() {
@@ -4050,6 +4121,7 @@ mod player_proxy_tests {
             let d=worker.diagnostics();
             let expected=u64::from(count);
             assert_eq!((d.submitted,d.admitted,d.applied,d.acknowledged,d.indeterminate),(expected,expected,expected,expected,0));
+            assert_eq!(d.manual_barriers,0,"neither the other player's orders nor its own Move is manual input");
             let receipts0=boundaries[0].receipts.borrow();
             let receipts1=boundaries[1].receipts.borrow();
             assert_eq!(&*receipts0,&*receipts1,"both replicas have same tagged receipt");

@@ -264,9 +264,9 @@ const SHORTCUT_COMMANDS: [CommandMetadata; 27] = [
     command!(
         HotkeyCommand::Copilot,
         "Copilot",
-        "VERA:Copilot",
+        "VERA:CopilotToggle",
         "VERA:HotkeyCategory",
-        "VERA:CopilotDesc",
+        "VERA:CopilotToggleDesc",
         None
     ),
     command!(

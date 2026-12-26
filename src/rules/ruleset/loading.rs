@@ -294,6 +294,9 @@ impl RuleSet {
                 object.turret_count = slots.turret_count();
                 object.select_at_front = select_at_front;
                 object.weapon_count = slots.weapon_count();
+                object.multi_weapon = slots.multi_weapon();
+                object.multi_weapon_select_count = slots.multi_weapon_select_count();
+                object.multi_weapon_is_secondary = slots.multi_weapon_is_secondary().to_vec();
                 object.weapon_list = slots.base();
                 object.elite_weapon_list = slots.elite();
                 object.bind_weapon_offsets(slots.offsets());
@@ -2430,6 +2433,9 @@ impl RuleSet {
             phobos_super_weapon_metadata: BTreeMap::new(),
             parallel_ai_queues:
                 crate::rules::phobos_parallel_ai_queues::ParallelAiQueueRules::from_ini(ini),
+            dropship_loadout: crate::rules::phobos_dropship_loadout::DropshipLoadoutRules::from_ini(
+                ini,
+            ),
             ares_prerequisite_alternates: HashSet::new(),
             terrain_rules,
             tiberium_types,
@@ -2501,6 +2507,7 @@ impl RuleSet {
             match_cheat: None,
         };
         rules.rebuild_animation_sequences();
+        rules.bind_dropship_sides();
         Ok(rules)
     }
 }
@@ -2719,6 +2726,21 @@ impl RuleSet {
         self.side_indices = projection.side_indices;
         self.country_sides = projection.country_sides;
         self.project_house_masks();
+        self.bind_dropship_sides();
+    }
+
+    /// The loadout's side sections follow [`Self::country_side_index`], as
+    /// the sidebar does.
+    fn bind_dropship_sides(&mut self) {
+        let sides: Vec<(String, String)> = self
+            .country_ids
+            .iter()
+            .filter_map(|country| {
+                let side = self.country_side_index(country)?;
+                Some((country.clone(), self.side_name(side)?.to_owned()))
+            })
+            .collect();
+        self.dropship_loadout.bind_country_sides(sides);
     }
 }
 

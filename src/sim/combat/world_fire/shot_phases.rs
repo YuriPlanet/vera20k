@@ -30,7 +30,7 @@ pub(super) fn attached_system_retained(
     weapon: &WeaponType,
     firer_id: u64,
 ) -> bool {
-    entities.get(firer_id).is_some_and(|firer| {
+    entities.get_if_object_alive(firer_id).is_some_and(|firer| {
         (weapon.use_fire_particles && firer.seldom.fire_particle_system.system().is_some())
             || (weapon.is_railgun && firer.seldom.railgun_particle_system.system().is_some())
             || (weapon.use_spark_particles && firer.seldom.spark_particle_system.system().is_some())
@@ -195,14 +195,14 @@ pub(super) fn shot_head(
         weapon,
     );
     let prism_support_count = entities
-        .get(snap.stable_id)
+        .get_if_object_alive(snap.stable_id)
         .map_or(0, |entity| entity.building.prism_support_count.count());
     let bunker = (snap.category != EntityCategory::Structure)
         .then(|| {
             entities
-                .get(snap.stable_id)
+                .get_if_object_alive(snap.stable_id)
                 .and_then(|firer| firer.bunker.link().installed_in())
-                .and_then(|id| entities.get(id))
+                .and_then(|id| entities.get_if_object_alive(id))
                 .and_then(|building| interner.object_type(building.type_ref(), rules))
         })
         .flatten();
@@ -223,7 +223,7 @@ pub(super) fn shot_head(
         && snap.category == EntityCategory::Unit
         && weapon.burst == 1
         && entities
-            .get(snap.stable_id)
+            .get_if_object_alive(snap.stable_id)
             .and_then(|firer| {
                 combat_weapon::get_weapon_record(
                     firer,
@@ -255,7 +255,7 @@ pub(super) fn rof_weapon<'r>(
     obj: &'r ObjectType,
     weapon_index: i32,
 ) -> (Option<&'r WeaponType>, Option<i32>) {
-    let record = entities.get(firer_id).and_then(|firer| {
+    let record = entities.get_if_object_alive(firer_id).and_then(|firer| {
         combat_weapon::get_weapon_record(firer, obj, weapon_index, entities, rules, interner)
     });
     (
@@ -442,7 +442,7 @@ pub(super) fn shot_launch(
             let range =
                 substrate
                     .entities
-                    .get(snap.stable_id)
+                    .get_if_object_alive(snap.stable_id)
                     .map_or(weapon.range_leptons, |firer| {
                         combat_weapon::weapon_range(
                             firer,
@@ -528,7 +528,7 @@ pub(super) fn shot_launch(
     let directed_heading = projectile_type
         .filter(|projectile| projectile.dropping || projectile.rot != 0)
         .map(|_| {
-            let source = substrate.entities.get(snap.stable_id);
+            let source = substrate.entities.get_if_object_alive(snap.stable_id);
             match snap.category {
                 EntityCategory::Unit if obj.has_turret => source
                     .and_then(|source| source.barrel_facing.as_ref())
@@ -553,7 +553,7 @@ pub(super) fn shot_launch(
         .then_some(current_target)
         .flatten()
         .and_then(|target| match target {
-            TargetKind::Entity(id) => substrate.entities.get(id),
+            TargetKind::Entity(id) => substrate.entities.get_if_object_alive(id),
             TargetKind::Cell(_, _) => None,
         })
         .filter(|target| target.category() == EntityCategory::Structure)
@@ -572,7 +572,7 @@ pub(super) fn shot_launch(
     });
     let radial_index = substrate
         .entities
-        .get_mut(snap.stable_id)
+        .get_mut_if_object_alive(snap.stable_id)
         .map_or(0, |source| {
             source
                 .seldom
@@ -699,7 +699,7 @@ pub(super) fn shot_cues(
         let report_sound_id = if prep.has_report_sound {
             prep.report_sound_interned.or_else(|| {
                 let sequence = entities
-                    .get(snap.stable_id)
+                    .get_if_object_alive(snap.stable_id)
                     .map_or(0, |firer| firer.techno_ctor_random_word());
                 per_shot_report(weapon, obj.is_gattling, sequence)
                     .map(|report| interner.intern(report))
@@ -725,12 +725,12 @@ pub(super) fn shot_cues(
         (report_sound_id, muzzle_anim)
     } else {
         let sequence = entities
-            .get(snap.stable_id)
+            .get_if_object_alive(snap.stable_id)
             .map_or(0, |firer| firer.techno_ctor_random_word());
         let report_sound_id = per_shot_report(weapon, obj.is_gattling, sequence)
             .map(|report| interner.intern(report));
         let in_open_transport = entities
-            .get(snap.stable_id)
+            .get_if_object_alive(snap.stable_id)
             .is_some_and(|firer| firer.passenger_role().in_open_transport());
         let muzzle_anim = super::super::fire_coord::muzzle_anim_name(
             weapon,
@@ -756,7 +756,7 @@ pub(super) fn arm_recoil(
     obj: &ObjectType,
     weapon: &WeaponType,
 ) {
-    if let Some(entity) = entities.get_mut(firer_id) {
+    if let Some(entity) = entities.get_mut_if_object_alive(firer_id) {
         let has_turret = if entity.category() == EntityCategory::Structure {
             entity.building_upgrades().has_turret(obj, rules, interner)
         } else {
@@ -815,7 +815,7 @@ pub(super) fn start_shot_particles(
     let due = used
         && substrate
             .entities
-            .get(snap.stable_id)
+            .get_if_object_alive(snap.stable_id)
             .is_some_and(|firer| match arm {
                 ShotParticles::Fire => firer.seldom.fire_particle_system.system().is_none(),
                 ShotParticles::Spark => firer.seldom.spark_particle_system.system().is_none(),
@@ -842,7 +842,7 @@ pub(super) fn start_shot_particles(
     {
         substrate.particle_systems.link_to_owner_fire_slot(system);
     }
-    if let Some(firer) = substrate.entities.get_mut(snap.stable_id) {
+    if let Some(firer) = substrate.entities.get_mut_if_object_alive(snap.stable_id) {
         let note = firer.note_names();
         match arm {
             ShotParticles::Fire => firer.bind_fire_particle_system(system, note),
@@ -902,7 +902,7 @@ pub(super) fn settle_class_fire(
         // UnitFireAt7413D3..741401: only a nonnull base Bullet return
         // restarts a finite, non-full automatic magazine. Re-read the live
         // type after the common tail, before the firing counter/scalable.
-        if let Some(entity) = entities.get_mut(snap.stable_id)
+        if let Some(entity) = entities.get_mut_if_object_alive(snap.stable_id)
             && let Some(live_type) = interner.object_type(entity.type_ref(), rules)
             && if rules.ares() {
                 // Ares UnitClass_Fire_Ammo10047B30 replaces7413D3:
@@ -1017,7 +1017,7 @@ pub(super) fn remember_distributed_target(
                     || hot.mission().current().known()
                         != Some(crate::sim::mission::MissionType::Attack))
         });
-    if distributed && let Some(firer) = entities.get_mut(snap.stable_id) {
+    if distributed && let Some(firer) = entities.get_mut_if_object_alive(snap.stable_id) {
         firer.remember_distributed_fire_target(snap.target);
     }
     distributed

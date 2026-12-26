@@ -178,7 +178,8 @@ def decoded_frames(webp: bytes):
 def convert(src: str, dst: str, threshold: float) -> dict:
     frames = read_frames(src)
     height, width = frames[0].shape[:2]
-    mask = src.lower().endswith(".mask.png")
+    # Ground plans store weights and shade, including RGB under zero alpha.
+    mask = src.lower().endswith(".mask.png") or os.path.basename(src).lower().startswith("plans_")
     report = {"src": src, "png": os.path.getsize(src), "frames": len(frames), "q": {}}
     scores = []
     with tempfile.TemporaryDirectory() as tmp:

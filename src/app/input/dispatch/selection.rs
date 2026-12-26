@@ -83,8 +83,7 @@ pub fn is_shift_held(input: &MatchInputState) -> bool {
 }
 
 pub fn is_ctrl_held(input: &MatchInputState) -> bool {
-    // The browser touch HUD's force-fire button holds it for one order.
-    input.hotkey_modifiers().control_key() || input.touch_force_fire()
+    input.hotkey_modifiers().control_key() || input.force_fire_armed()
 }
 
 /// Return `true` if either Alt key is currently held.

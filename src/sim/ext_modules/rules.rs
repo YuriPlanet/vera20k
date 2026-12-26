@@ -36,6 +36,7 @@ use vera20k_wasm_ext::{
     SimHost, SimModule, Status, property_name,
 };
 
+use crate::skirmish_launch::BotSeatPolicy;
 use super::vars::VarStore;
 use super::{
     BOT_FRAME_BUDGET, FRAME_BUDGET, MAP_FRAME_BUDGET, MIN_BUDGET, ModuleSource, ONCE_BUDGET,
@@ -311,9 +312,17 @@ impl PreparedExtModules {
         &mut self,
         launch: &crate::skirmish_launch::SkirmishLaunchSession,
     ) -> Result<(), String> {
+        if launch.uses_replay_bot_inputs() {
+            if !self.modules.is_empty() || launch.bot_houses().is_empty() {
+                return Err(
+                    "bot input replay requires bot seats and no map or mod controller".into(),
+                );
+            }
+            return Ok(());
+        }
         for (seat, _) in launch.bot_houses() {
             let bytes = crate::bot_files::read_verified(seat)?;
-            self.add_bot(seat.raw_slot_index, &seat.file, &bytes)?;
+            self.add_bot_with_policy(seat.raw_slot_index, &seat.file, &bytes, seat.policy)?;
         }
         Ok(())
     }
@@ -324,13 +333,23 @@ impl PreparedExtModules {
     /// exports `on_rules` or has `vera.vars` entries cannot be seated. An
     /// error is what the player is told; the match must not start.
     pub fn add_bot(&mut self, seat: u8, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.add_bot_with_policy(seat, name, bytes, BotSeatPolicy::Compatibility)
+    }
+
+    fn add_bot_with_policy(
+        &mut self,
+        seat: u8,
+        name: &str,
+        bytes: &[u8],
+        policy: BotSeatPolicy,
+    ) -> Result<(), String> {
         let source = ModuleSource::Bot(seat);
         let label = super::module_label(source, Some(name));
         if self.modules.iter().any(|m| m.source == source) {
             return Err(format!("{label}: the seat already has a bot"));
         }
-        let module =
-            SimModule::load(bytes, source.limits()).map_err(|e| format!("{label}: {e}"))?;
+        let module = super::load_bot(policy, bytes, source.limits())
+            .map_err(|e| format!("{label}: {e}"))?;
         if module.has_export(Export::Rules) {
             return Err(format!(
                 "{label} exports on_rules; a bot does not run at the rules stage"
@@ -777,52 +796,38 @@ mod tests {
     #[test]
     fn a_rules_stop_quotes_the_last_line_the_module_logged_in_that_call() {
         let in_rules = "Mod module stopped in on_rules; its rules writes are incomplete: \
-                        trapped: wasmtime error: wasm trap: wasm `unreachable` instruction executed";
-        let in_init = "Mod module stopped in vera_init: trapped: wasmtime error: \
-                       wasm trap: wasm `unreachable` instruction executed";
-        let check = |reason: &str, prefix: &str, last: Option<&str>| {
-            assert!(reason.starts_with(prefix), "{reason}");
-            assert!(reason.contains("; wasm backtrace:"), "{reason}");
-            match last {
-                Some(line) => assert!(
-                    reason.ends_with(&format!("; its last log line: {line:?}")),
-                    "{reason}"
-                ),
-                None => assert!(!reason.contains("its last log line"), "{reason}"),
-            }
-        };
-        check(
-            &rules_stop("(log 0)", "(log 0) (log 1) unreachable"),
-            in_rules,
-            Some(ABORT),
+                        trapped: wasm `unreachable` instruction executed";
+        assert_eq!(
+            rules_stop("(log 0)", "(log 0) (log 1) unreachable"),
+            format!("{in_rules}; its last log line: {ABORT:?}")
         );
         // A line `vera_init` logged is not why `on_rules` stopped.
-        check(&rules_stop("(log 0)", "unreachable"), in_rules, None);
-        check(
-            &rules_stop("(log 1) unreachable", ""),
-            in_init,
-            Some(ABORT),
+        assert_eq!(rules_stop("(log 0)", "unreachable"), in_rules);
+        assert_eq!(
+            rules_stop("(log 1) unreachable", ""),
+            format!(
+                "Mod module stopped in vera_init: trapped: wasm `unreachable` instruction \
+                 executed; its last log line: {ABORT:?}"
+            )
         );
         // Line breaks and quotes are escaped; other characters stay.
-        check(
-            &rules_stop("", "(log 3) unreachable"),
-            in_rules,
-            Some(ESCAPED),
+        assert_eq!(
+            rules_stop("", "(log 3) unreachable"),
+            format!("{in_rules}; its last log line: {ESCAPED:?}")
         );
         // At most SHOWN_LOG_CHARS characters once escaped: 160 `x`, or 32
         // U+0001, each escaped as the 5 characters `\u{1}`.
         let limit = super::super::SHOWN_LOG_CHARS;
-        let capped = "x".repeat(limit);
-        check(
-            &rules_stop("", "(log 2) unreachable"),
-            in_rules,
-            Some(&capped),
+        assert_eq!(
+            rules_stop("", "(log 2) unreachable"),
+            format!("{in_rules}; its last log line: {:?}", "x".repeat(limit))
         );
-        let escaped = "\u{1}".repeat(limit / 5);
-        check(
-            &rules_stop("", "(log 4) unreachable"),
-            in_rules,
-            Some(&escaped),
+        assert_eq!(
+            rules_stop("", "(log 4) unreachable"),
+            format!(
+                "{in_rules}; its last log line: {:?}",
+                "\u{1}".repeat(limit / 5)
+            )
         );
     }
 }

@@ -563,6 +563,16 @@ struct TriggerIndexes {
     ),
 }
 
+impl TriggerRuntime {
+    /// Every live trigger's timer counts `frames` later (the dropship loadout
+    /// phase), so an elapsed-time event measures the battle only.
+    pub(crate) fn delay_timers(&mut self, frames: i32) {
+        for trigger in self.triggers.iter_mut().flatten() {
+            trigger.timer.delay(frames);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct TriggerRuntime {
     globals_set: BTreeSet<u32>,
@@ -642,9 +652,32 @@ pub struct TriggerRuntime {
 /// Draw-free transfer of the outgoing Scenario's local values into a fresh
 /// Scenario. TriggerRuntime remains authoritative; saved restoration does not
 /// use this transfer. ClearScene6851F0 clears globals, but retains these slots.
-#[derive(Debug)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "Vec<u32>", into = "Vec<u32>")]
 pub struct RetainedLocalVariables {
     set: BTreeSet<u32>,
+}
+
+impl TryFrom<Vec<u32>> for RetainedLocalVariables {
+    type Error = &'static str;
+
+    fn try_from(indices: Vec<u32>) -> Result<Self, Self::Error> {
+        if indices.len() > 100
+            || indices.iter().any(|&index| index >= 100)
+            || indices.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err("invalid co-op local variable indices");
+        }
+        Ok(Self {
+            set: indices.into_iter().collect(),
+        })
+    }
+}
+
+impl From<RetainedLocalVariables> for Vec<u32> {
+    fn from(locals: RetainedLocalVariables) -> Self {
+        locals.set.into_iter().collect()
+    }
 }
 
 impl PartialEq for TriggerRuntime {
@@ -931,6 +964,17 @@ impl TriggerRuntime {
 
     /// The live Tags and triggers, their orders, attachments and cursors.
     pub(crate) fn hash_live(&self, hasher: &mut impl Hasher) {
+        self.hash_live_world(hasher);
+        // Stock play has no module triggers and folds nothing new.
+        if !self.module.is_empty() {
+            b"module-triggers-v1".hash(hasher);
+            self.module.hash(hasher);
+        }
+    }
+
+    /// Bot-only subscriptions cannot decide or write directly. Their
+    /// resulting host operations, if any, are recorded on the bot input lane.
+    pub(crate) fn hash_live_world(&self, hasher: &mut impl Hasher) {
         self.tags.hash(hasher);
         self.triggers.hash(hasher);
         hash_indices(&self.tag_order, hasher);
@@ -949,11 +993,6 @@ impl TriggerRuntime {
         self.map_cursor.hash(hasher);
         self.definitions_prepared.hash(hasher);
         self.classified.hash(hasher);
-        // Stock play has no module triggers and folds nothing new.
-        if !self.module.is_empty() {
-            b"module-triggers-v1".hash(hasher);
-            self.module.hash(hasher);
-        }
     }
 
     /// The module trigger registry (`module_triggers`).

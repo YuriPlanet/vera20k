@@ -453,7 +453,10 @@ use crate::app::presentation::health_templates::{self, HealthBand, HealthClass, 
 /// a load native shows the bar of the object hovered at save time until the
 /// next hover update; VERA keeps hover out of the save and starts with none.
 pub fn health_hover_target(hover: Option<HoverObject>) -> Option<u64> {
-    let hover = hover?.techno()?;
+    // Nor does a radar contact show a bar of the enemy it stands for.
+    let HoverObject::Techno(hover) = hover? else {
+        return None;
+    };
     match hover.kind {
         HoverTargetKind::FriendlyStructure
         | HoverTargetKind::EnemyStructure

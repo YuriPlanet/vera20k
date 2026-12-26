@@ -24,6 +24,8 @@ pub enum Policy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     Policy,
+    /// The match's "Allow automation" switch is off (`AutomationAllowed`).
+    AutomationNotAllowed,
     Authority,
     Unsupported,
     GoneOrForeign,
@@ -70,6 +72,40 @@ fn subject(command: &Command) -> Result<Subject, Refusal> {
     Ok(Subject { domain, actor })
 }
 
+/// What an order of the player's own takes back from the Copilot.
+enum ManualHold<'a> { Nothing, Actors(&'a [u64]), Domain(Domain), Everything }
+
+fn manual_hold(command: &Command) -> ManualHold<'_> {
+    use Command as C;
+    fn one(id: &u64) -> ManualHold<'_> { ManualHold::Actors(std::slice::from_ref(id)) }
+    match command {
+        // Selection, menus, chat-like and session events command nothing.
+        C::Select { .. } | C::SelectGesture { .. } | C::AssignControlGroup { .. } | C::MoveFlash { .. }
+        | C::SetGameSpeed { .. } | C::LiveGameSpeed { .. } | C::SetLatencyFudge { .. } | C::OpenOptions
+        | C::Cheer | C::ModuleMessage { .. } | C::Ally { .. } | C::RemovePlayer { .. } => ManualHold::Nothing,
+        C::Move { entity_id, .. } | C::MoveToObject { entity_id, .. } | C::Stop { entity_id }
+        | C::AttackMove { entity_id, .. } | C::Guard { entity_id, .. } | C::DeployMcv { entity_id }
+        | C::UndeployBuilding { entity_id } | C::SellBuilding { entity_id } | C::ToggleRepair { entity_id }
+        | C::ToggleInfantryDeploy { entity_id } | C::Scatter { entity_id }
+        | C::TogglePrimaryFactory { entity_id } | C::MegaMission { entity_id, .. }
+        | C::SetBuildingOnLine { entity_id, .. } | C::ArchiveObject { entity_id, .. } => one(entity_id),
+        C::Attack { attacker_id, .. } | C::ForceAttackCell { attacker_id, .. }
+        | C::PlantC4 { attacker_id, .. } => one(attacker_id),
+        C::CaptureBuilding { engineer_id, .. } => one(engineer_id),
+        C::EjectBunker { bunker_id } => one(bunker_id),
+        C::UnloadPassengers { transport_id } => one(transport_id),
+        C::SetRally { producer_ids, .. } => ManualHold::Actors(producer_ids),
+        C::QueueProduction { .. } | C::CancelProductionByType { .. } | C::SuspendProduction { .. }
+        | C::CycleProducerFocus { .. } | C::PlaceProducedMobile { .. } | C::QueueProductionAtFactory { .. }
+        | C::CancelProductionAtFactory { .. } | C::SuspendProductionAtFactory { .. }
+        | C::CameoAtFactory { .. } => ManualHold::Domain(Domain::Production),
+        C::PlaceReadyBuilding { .. } | C::SellWallAtCell { .. } => ManualHold::Domain(Domain::Placement),
+        C::LaunchSuperWeapon { .. } | C::BeginPaidSuperWeapon { .. } | C::CompletePaidSuperWeapon { .. }
+        | C::CancelPaidSuperWeapon { .. } => ManualHold::Domain(Domain::Abilities),
+        _ => ManualHold::Everything,
+    }
+}
+
 /// A local, match-scoped authority binding. The caller cannot supply the
 /// wire sender or the House for individual proposals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +126,12 @@ impl PlayerAuthority {
             || (!network && session.game_mode() != ScenarioGameMode::Skirmish)
         {
             return Err(Refusal::Policy);
+        }
+        // Offline, the player's own switch, which also gates
+        // `client_send_order` (RFC 0001 6i). A LAN Copilot needs more than
+        // that switch: every player accepted this very module.
+        if policy == Policy::OfflineOnly && !sim.ext_modules().automation_allowed() {
+            return Err(Refusal::AutomationNotAllowed);
         }
         // Shared-house and delegated cross-house grants require a separate
         // reviewed proxy policy. Do not broaden native player authority here.
@@ -373,32 +415,36 @@ impl Copilot {
 
     pub fn release_domain(&mut self, domain: Domain) { self.manual_domains.remove(&domain); }
 
+    /// An order of this player's house, whoever queued it.
+    pub(super) fn own_order(&self, entry: &CommandEnvelope) -> bool {
+        if network_bookkeeping(entry) { return false; }
+        match &entry.payload {
+            Command::SynchronizedRecord { record } | Command::PlanningRecord { record } =>
+                record.house_id() == self.authority.source,
+            _ => entry.owner == self.authority.owner,
+        }
+    }
+
     /// Explicit manual native orders hold their actor or domain until the
     /// player deliberately restarts/regrants the local controller. Unknown
     /// local command kinds conservatively hold all domains. Selection itself
     /// is a separate temporary exclusion, not a permanent actor hold.
-    pub(super) fn hold_manual_order(&mut self, entry: &CommandEnvelope) -> Result<(), Refusal> {
-        if network_bookkeeping(entry) { return Ok(()); }
-        let own = match &entry.payload {
-            Command::SynchronizedRecord { record } | Command::PlanningRecord { record } =>
-                record.house_id() == self.authority.source,
-            _ => entry.owner == self.authority.owner,
-        };
-        if !own { return Ok(()); }
-        match &entry.payload {
-            Command::Select { .. } | Command::SelectGesture { .. } | Command::AssignControlGroup { .. }
-            | Command::MoveFlash { .. } | Command::SetGameSpeed { .. } => return Ok(()),
-            Command::QueueProductionAtFactory { .. } | Command::CancelProductionAtFactory { .. }
-            | Command::SuspendProductionAtFactory { .. } | Command::SuspendProduction { .. }
-            | Command::CameoAtFactory { .. } => { self.hold_domain(Domain::Production); return Ok(()); }
-            _ => {}
-        }
-        match subject(&entry.payload) {
-            Ok(Subject { actor: Some(actor), .. }) => self.hold_actor(actor)?,
-            Ok(Subject { domain, actor: None }) => self.hold_domain(domain),
-            Err(_) => for domain in [Domain::Forces, Domain::Production, Domain::Placement, Domain::Abilities] {
-                self.hold_domain(domain);
+    pub(super) fn hold_manual_order(&mut self, sim: &Simulation, entry: &CommandEnvelope) -> Result<(), Refusal> {
+        if !self.own_order(entry) { return Ok(()); }
+        match manual_hold(&entry.payload) {
+            ManualHold::Nothing => {}
+            ManualHold::Actors(actors) => for &actor in actors {
+                if self.manual_actors.len() >= MAX_SCOPE {
+                    let authority = self.authority;
+                    self.manual_actors.retain(|&id| authority.owns_actor(sim, id));
+                }
+                self.hold_actor(actor)?;
             },
+            ManualHold::Domain(domain) => self.hold_domain(domain),
+            ManualHold::Everything =>
+                for domain in [Domain::Forces, Domain::Production, Domain::Placement, Domain::Abilities] {
+                    self.hold_domain(domain);
+                },
         }
         Ok(())
     }

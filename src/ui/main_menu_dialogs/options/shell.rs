@@ -1423,6 +1423,14 @@ impl OptionsDialogState {
         id: LauncherButton,
         layout: &LauncherOptionsLayout,
     ) -> Cow<'_, str> {
+        #[cfg(target_os = "horizon")]
+        if matches!(
+            id,
+            LauncherButton::Exit(LauncherParentResult::Keyboard) | LauncherButton::InGameKeyboard
+        ) && !crate::util::input_device::keyboard_present()
+        {
+            return Cow::Owned(crate::i18n::tr("VERA:Controller"));
+        }
         self.text(match id {
             LauncherButton::Exit(LauncherParentResult::Keyboard)
             | LauncherButton::InGameKeyboard => "GUI:Keyboard",
@@ -1652,6 +1660,12 @@ impl OptionsDialogState {
                 &v.left_support_power_scale,
                 |scale| scale.label(),
                 E::LeftSupportPowerScaleSelected,
+            ),
+            LauncherComboId::ChatBoxTopLeft => LauncherList::new(
+                super::ChatBoxTopLeft::CHOICES.to_vec(),
+                &v.chat_box_top_left,
+                |choice| choice.label(),
+                E::ChatBoxTopLeftSelected,
             ),
             LauncherComboId::Copilot => {
                 let choices = self.copilot_choices();
@@ -3472,6 +3486,81 @@ mod tests {
                 &LauncherOptionsEvent::LeftSupportPowerScaleSelected(
                     LeftSupportPowerScale::Full100
                 )
+            ));
+        }
+    }
+
+    #[test]
+    fn chat_box_controls_fit_and_grey_until_enabled() {
+        use super::super::ChatBoxTopLeft;
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+            in_game((1920, 1080), Category::Experimental, false),
+        ] {
+            let chat_box = layout.checkbox_rect(LauncherCheckboxId::ChatBox).unwrap();
+            let top_left = layout.combo_rect(LauncherComboId::ChatBoxTopLeft).unwrap();
+            for other in [
+                layout.checkbox_rect(LauncherCheckboxId::BuildPerimeter),
+                layout.checkbox_rect(LauncherCheckboxId::LeftSupportPowerNumbers),
+                layout.combo_rect(LauncherComboId::LeftSupportPowerLayout),
+                layout.combo_rect(LauncherComboId::LeftSupportPowerScale),
+            ]
+            .into_iter()
+            .map(Option::unwrap)
+            {
+                assert!(disjoint(chat_box, other), "{chat_box:?} overlaps {other:?}");
+                assert!(disjoint(top_left, other), "{top_left:?} overlaps {other:?}");
+            }
+            assert!(disjoint(chat_box, top_left));
+            assert!(top_left.y + top_left.h <= layout.status_help.y);
+
+            // Off by default and greyed until the master switch is ticked; the
+            // list needs the chat box too.
+            let mut dialog = state();
+            dialog.select_category(Category::Experimental);
+            assert!(!dialog.shell_checkbox_checked(LauncherCheckboxId::ChatBox));
+            assert!(!dialog.checkbox_enabled(LauncherCheckboxId::ChatBox));
+            let wanted = dialog.shell_wanted(&layout);
+            let (_, node) = wanted
+                .iter()
+                .find(|(control, _)| {
+                    *control == Control::Setting(Setting::List(LauncherComboId::ChatBoxTopLeft))
+                })
+                .unwrap();
+            assert!(node.props.contains(&(Prop::Enabled, Value::Bool(false))));
+            dialog.shell_mouse_down(top_left.x + 5, top_left.y + top_left.h / 2, &layout);
+            assert!(dialog.shell_popup(&layout).is_none());
+
+            dialog.set_checkbox(LauncherCheckboxId::ExperimentalMaster, true);
+            dialog.shell_mouse_down(chat_box.x + 5, chat_box.y + chat_box.h / 2, &layout);
+            dialog.shell_mouse_up(chat_box.x + 5, chat_box.y + chat_box.h / 2, &layout);
+            assert!(dialog.shell_checkbox_checked(LauncherCheckboxId::ChatBox));
+            assert!(
+                dialog
+                    .drain_output()
+                    .events
+                    .contains(&LauncherOptionsEvent::Toggled(
+                        LauncherCheckboxId::ChatBox,
+                        true
+                    ))
+            );
+            dialog.shell_mouse_down(top_left.x + 5, top_left.y + top_left.h / 2, &layout);
+            let popup = dialog.shell_popup(&layout).unwrap();
+            assert_eq!(popup.combo, LauncherComboId::ChatBoxTopLeft);
+            assert!(
+                popup.rect.y + popup.rect.h <= layout.status_help.y,
+                "{:?} {:?} {:?}",
+                popup.rect,
+                top_left,
+                layout.status_help
+            );
+            let hidden = popup.row_rect(2);
+            dialog.shell_mouse_down(hidden.x + 4, hidden.y + hidden.h / 2, &layout);
+            assert_eq!(dialog.values.chat_box_top_left, ChatBoxTopLeft::Hidden);
+            assert!(dialog.drain_output().events.contains(
+                &LauncherOptionsEvent::ChatBoxTopLeftSelected(ChatBoxTopLeft::Hidden)
             ));
         }
     }

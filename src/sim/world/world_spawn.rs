@@ -854,17 +854,21 @@ fn resolve_map_placement<'a>(
 pub(crate) fn building_upgrade_host_at(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
-    terrain_objects: &TerrainObjectStore,
     cell: (u16, u16),
     game_active: bool,
 ) -> Option<u64> {
     use crate::sim::movement::locomotor::MovementLayer;
+    // Only entity occupants can be aircraft or the installation host.
     if game_active
-        && cell_objects(occupancy, terrain_objects, cell, MovementLayer::Ground).any(|member| {
-            matches!(member, crate::sim::occupancy::CellObjectMember::Entity(id)
-                if entities.get(id)
-                    .is_some_and(|entity| entity.category() == EntityCategory::Aircraft))
-        })
+        && occupancy
+            .first_category_on_layer(
+                cell.0,
+                cell.1,
+                MovementLayer::Ground,
+                EntityCategory::Aircraft,
+                entities,
+            )
+            .is_some()
     {
         return None;
     }
@@ -947,7 +951,7 @@ fn constructed_upgrade_host(
     }
     Some(
         Simulation::map_coord_cell(&map.resolved_terrain, x, y).and_then(|cell| {
-            building_upgrade_host_at(occupancy, entities, terrain_objects, cell, game_active)
+            building_upgrade_host_at(occupancy, entities, cell, game_active)
         }),
     )
 }

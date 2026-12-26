@@ -305,7 +305,7 @@ fn auto_death_verdict(
                     .map_or(InternedId::default(), |entity| entity.owner()),
             )
             .is_some_and(crate::sim::power_system::PowerState::is_low_power);
-        let first_frame = session.binary_frame() == 0;
+        let first_frame = session.battle_frame() == 0;
         let dies = (power_state == AutoDeathPowerStatus::Full && !low_power)
             || (power_state == AutoDeathPowerStatus::Low && low_power && !first_frame);
         if dies {

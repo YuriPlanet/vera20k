@@ -502,6 +502,7 @@ fn answer(
             campaign_rooms: false,
             official_rulesets: false,
             auto_ready_option: false,
+            chat_box: false,
             start_prompt: false,
         })),
         WolServiceRequest::ListChannels { kind, .. } => WolServiceEvent::Channels {

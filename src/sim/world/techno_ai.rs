@@ -242,7 +242,7 @@ pub(crate) fn wave_update_context(
     };
     let target_is_unit = match wave.target_ref() {
         Some(TargetKind::Entity(id)) => entities
-            .get(id)
+            .get_if_object_alive(id)
             .is_some_and(|entity| entity.category() == EntityCategory::Unit),
         _ => false,
     };
@@ -250,7 +250,7 @@ pub(crate) fn wave_update_context(
         use crate::rules::ares_weapon::WaveReverseTarget;
         let target_class = match wave.target_ref() {
             Some(TargetKind::Entity(id)) => {
-                entities.get(id).map(|entity| match entity.category() {
+                entities.get_if_object_alive(id).map(|entity| match entity.category() {
                     EntityCategory::Unit => WaveReverseTarget::Vehicle,
                     EntityCategory::Aircraft => WaveReverseTarget::Aircraft,
                     EntityCategory::Structure => WaveReverseTarget::Building,
@@ -658,7 +658,7 @@ impl Simulation {
         let source_is_jumpjet = self
             .substrate
             .entities
-            .get(projectile.source_id())
+            .get_if_object_alive(projectile.source_id())
             .is_some_and(|source| {
                 self.object_type(source.type_ref(), rules)
                     .is_some_and(|kind| kind.jumpjet)
@@ -668,7 +668,7 @@ impl Simulation {
         // Logic slot has to hand the flight loop the current frame.
         let target_is_aircraft = match projectile.target() {
             crate::sim::projectile::ProjectileTarget::Entity(target) => {
-                self.substrate.entities.get(target).is_some_and(|entity| {
+                self.substrate.entities.get_if_object_alive(target).is_some_and(|entity| {
                     entity.category() == crate::map::entities::EntityCategory::Aircraft
                 })
             }
@@ -1395,7 +1395,7 @@ impl crate::sim::world::ObjectSubstrate {
             self.entities.category_at(slot) == EntityCategory::Aircraft
                 && self.entities.mission_at(slot).current().raw() != 1
         });
-        if due && let Some(ammo) = self.entities.get_mut(id).and_then(GameEntity::ammo_mut) {
+        if due && let Some(ammo) = self.entities.get_mut_if_object_alive(id).and_then(GameEntity::ammo_mut) {
             ammo.consume_release(false);
         }
     }
@@ -1719,7 +1719,7 @@ fn techno_ai_early_update(
         sim.apply_call_follow_ups(rules, &mut ctx.effects);
         // A deletion's kill raises the module FatalDamage event, whose
         // trigger can convert this transport to or from an AutoDeath type.
-        auto_dies = sim.substrate.entities.get(id).is_some_and(|entity| {
+        auto_dies = sim.substrate.entities.get_if_object_alive(id).is_some_and(|entity| {
             sim.interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.phobos_auto_death().behavior.is_some())
@@ -2124,7 +2124,7 @@ fn structure_ai_tail(
     // 0x440378) ahead of the range drop: a `Firestorm.Wall` section's
     // flicker and victims (`UpdateFirewall(false)`).
     if rules.ares()
-        && sim.substrate.entities.get(id).is_some_and(|entity| {
+        && sim.substrate.entities.get_if_object_alive(id).is_some_and(|entity| {
             sim.object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.building_type_ext().firestorm_wall)
         })
@@ -2187,7 +2187,7 @@ fn structure_ai_retire_zero_health(
     // writes no timer. Anim retirement, Limbo/detach, survivor draws/smudges
     // and rubble stay with their existing owners.
     sim.clear_building_damage_fire_slots(id, rules);
-    let ready = sim.substrate.entities.get(id).is_some_and(|entity| {
+    let ready = sim.substrate.entities.get_if_object_alive(id).is_some_and(|entity| {
         entity
             .building
             .pending_c4_detonation
@@ -2283,6 +2283,10 @@ fn aircraft_ai_body(
     // airborne drop to the cloaked-target test: an aircraft keeps an
     // airborne Target.
     let dropped = !rules.ares()
+        && sim.substrate.entities.attack_target_of(id).is_some()
+        && !sim
+            .flight_panel(id, rules)
+            .is_some_and(|p| p.loaded == super::FlightLoad::Air)
         && drop_airborne_target_step(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
@@ -2345,6 +2349,7 @@ fn aircraft_ai_body(
     if !mission_counter_step(sim, id, rules, ctx, outcome) {
         return;
     }
+    let flight = !sim.ext_modules.is_empty() && sim.service_flight(id, rules, &mut ctx.effects);
     // MissionClass::AI, inside this slot and before Fly Process
     // (FootClass::AI4DA530). A Mission_Attack strike fires here.
     if let Some(receipt) = crate::sim::aircraft::dispatch_mission(sim, id, rules, ctx) {
@@ -2356,7 +2361,7 @@ fn aircraft_ai_body(
         return;
     }
     techno_common_post(sim, id, rules, &mut ctx.effects);
-    if rules.phobos() {
+    if !flight && rules.phobos() {
         aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
     }
 }

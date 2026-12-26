@@ -595,6 +595,48 @@ pub struct DynamicTerrainCellState {
     pub has_damaged_data: bool,
 }
 
+/// The cell state of a running match that a world rebuilt from its saved
+/// state and the map does not have again. Loading a save resets the land and
+/// zone of every cell ([`ResolvedTerrainGrid::restore_user_loaded_land`]), so
+/// a loaded match runs on other values than one that began on the map.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ReplayCells {
+    cells: Vec<ReplayCell>,
+    zone_types_cleared_by_user_load: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ReplayCell {
+    tileset_index: Option<u16>,
+    filled_clear: bool,
+    land_type: u8,
+    zone_type: u8,
+    ground_walk_blocked: bool,
+    speed_costs: SpeedCostProfile,
+}
+
+impl ReplayCell {
+    fn capture(cell: &ResolvedTerrainCell) -> Self {
+        Self {
+            tileset_index: cell.tileset_index,
+            filled_clear: cell.filled_clear,
+            land_type: cell.land_type,
+            zone_type: cell.zone_type,
+            ground_walk_blocked: cell.ground_walk_blocked,
+            speed_costs: cell.speed_costs,
+        }
+    }
+
+    fn apply(&self, cell: &mut ResolvedTerrainCell) {
+        cell.tileset_index = self.tileset_index;
+        cell.filled_clear = self.filled_clear;
+        cell.land_type = self.land_type;
+        cell.zone_type = self.zone_type;
+        cell.ground_walk_blocked = self.ground_walk_blocked;
+        cell.speed_costs = self.speed_costs;
+    }
+}
+
 impl DynamicTerrainCellState {
     pub fn capture(cell: &ResolvedTerrainCell) -> Self {
         Self {
@@ -1847,6 +1889,28 @@ impl ResolvedTerrainGrid {
         {
             *slot = valid;
         }
+    }
+
+    /// What a replay keeps of the cells beside the saved world.
+    pub fn replay_cells(&self) -> ReplayCells {
+        ReplayCells {
+            cells: self.cells().iter().map(ReplayCell::capture).collect(),
+            zone_types_cleared_by_user_load: self.zone_types_cleared_by_user_load,
+        }
+    }
+
+    /// Give a world rebuilt on the same map the cells of the recorded one.
+    /// False when they are another map's.
+    pub fn resume_replay_cells(&mut self, saved: &ReplayCells) -> bool {
+        if self.cells.len() != saved.cells.len() {
+            return false;
+        }
+        for (cell, saved) in self.cells.iter_mut().zip(&saved.cells) {
+            saved.apply(cell);
+        }
+        self.cells.refresh_hot();
+        self.zone_types_cleared_by_user_load = saved.zone_types_cleared_by_user_load;
+        true
     }
 
     /// Immutable cells in the grid's established storage order.

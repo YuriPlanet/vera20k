@@ -49,6 +49,8 @@ use planes::PlaneWrite;
 pub use planes::Planes;
 mod reveal_viewers;
 pub use reveal_viewers::RevealViewers;
+mod satellite;
+pub use satellite::SatellitePass;
 mod shroud_knowledge;
 pub mod shroud_knowledge_state;
 mod sight_sources;

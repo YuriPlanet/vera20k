@@ -131,6 +131,20 @@ impl Clone for ProfilesCache {
     }
 }
 
+/// The route planner remembers idle times, lost miners and destinations.
+/// Tables, path memos and spatial indexes can be rebuilt from the world.
+fn copy_replay_routes(
+    source: &crate::sim::commander_bridge::CommanderProfilesSlot,
+) -> crate::sim::commander_bridge::ReplayTrips {
+    let mut result = BTreeMap::new();
+    if let Some(previous) = source.downcast_ref::<ProfilesCache>() {
+        for (&house, scratch) in &previous.houses {
+            result.insert(house, scratch.routes.replay_trips());
+        }
+    }
+    result
+}
+
 /// A profile table and what it was built from.
 struct KeptProfiles {
     table: model::Profiles,
@@ -218,7 +232,7 @@ pub fn run_vera_commanders(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let frame = sim.session().binary_frame();
+    let frame = sim.session().battle_frame();
     let due: Vec<_> = sim
         .houses()
         .order()
@@ -260,6 +274,10 @@ pub fn run_vera_commanders(
         sim.commander_profiles_mut()
             .get_or_insert_with(ProfilesCache::default),
     );
+    for (house, trips) in sim.commander_profiles_mut().take_replay_trips() {
+        cache.houses.entry(house).or_default().routes.resume(trips);
+    }
+    sim.commander_profiles_mut().set_replay_copy(copy_replay_routes);
     let profiles = cache.take(sim.interner(), rules);
     // Phase 1 (serial): apply naval reopen mutations in house order so every
     // house observes the same immutable world state during analysis.
@@ -344,7 +362,7 @@ pub fn run_vera_commanders(
             .table
             .with_settings(tuning.focus_fire, own_fire, enemy_fire);
         // One draw of the match's RNG for the think's choices.
-        let dice = Dice::new(sim.draw_commander_dice_seed());
+        let dice = Dice::new(sim.commander_turn_seed(owner));
         let scratch = std::mem::take(cache.houses.entry(owner).or_default());
         let team_brief = team_briefs.get(&owner).copied();
         let own_count = cache.world_index.owner_entity_count(owner);
@@ -409,7 +427,11 @@ pub fn run_vera_commanders(
             job.state.site_retry_frame = frame.saturating_add(SITE_RETRY_FRAMES);
         }
         if let Some(saved) = sim.vera_commander_mut(job.owner) {
+            use crate::sim::commander_state::Approach;
+            let was = saved.army.strategy.approach == Approach::LastStand;
+            let active = job.state.army.strategy.approach == Approach::LastStand;
             *saved = job.state;
+            sim.record_commander_stance(job.owner, was, active);
         }
         report(sim, job.owner, frame, job.log);
         if job.production && forgive {
@@ -779,7 +801,7 @@ fn think_with(
         None,
     );
     *memo = scratch.memo;
-    report(sim, owner, sim.session().binary_frame(), log);
+    report(sim, owner, sim.session().battle_frame(), log);
     groups
 }
 
@@ -820,7 +842,7 @@ fn think_and_route(
         None,
     );
     *routes = scratch.routes;
-    report(sim, owner, sim.session().binary_frame(), log);
+    report(sim, owner, sim.session().battle_frame(), log);
     groups
 }
 
@@ -1091,6 +1113,9 @@ fn think_with_cache(
                 if let Some(p) = profile
                     && !p.flies
                 {
+                    if tuning.early_expansion_enabled() && army::island_ore::aboard(sim, profiles, object) {
+                        has_mcv = true;
+                    }
                     transports += 1;
                     capacity += p.passengers;
                 }
@@ -1267,7 +1292,7 @@ fn think_with_cache(
         }
     }
     let committed_mcv = has_mcv || mcv_coming;
-    let early_mcv = expand_early
+    let expansion_ready = expand_early
         && army::expand::early_expansion(
             frame,
             refineries,
@@ -1279,7 +1304,8 @@ fn think_with_cache(
                 state.army.strategy.approach,
                 Approach::Defend | Approach::LastStand
             ),
-        )
+        );
+    let early_mcv = expansion_ready
         && army::expand::wants_early_expansion_mcv(
             sim,
             &view,
@@ -1291,7 +1317,24 @@ fn think_with_cache(
             committed_mcv,
             slave_miner_economy,
         );
-    let wants_mcv = early_mcv
+    let island_site = (expansion_ready && !early_mcv && !committed_mcv && yard_count == 1
+        && !tuning.turtle && !slave_miner_economy && money >= 3000)
+        .then(|| army::island_ore::site(sim, rules, &view, &state.memory, &state.army)).flatten();
+    let island_mcv = island_site.and_then(|_| house_mcv(sim, rules, owner));
+    let island = island_mcv.is_some();
+    let have_lift = island_site.is_some_and(|goal| view.own.iter().any(|ship| {
+        ship.kind == model::Kind::Transport && ship.passengers == 0 && !ship.in_team
+            && !state.army.trips.iter().any(|trip| trip.transport == ship.id)
+            && profiles.get(ship.type_id).zip(sim.interner().object_type(ship.type_id, rules))
+                .zip(island_mcv)
+                .is_some_and(|((p, craft), mcv)| army::island_ore::carries(rules, p, craft, mcv))
+            && army::reach_of(sim, profiles, ship).is_some_and(|r| {
+                army::reaches(sim, r, goal, 0) && army::reaches(sim, r, view.base_center, 4)
+            })
+    }));
+    let need_lift = island && !have_lift && factories.naval_yards > 0
+        && transports < tuning.ferry_transports.max(1);
+    let wants_mcv = early_mcv || have_lift
         || (!has_yard && !committed_mcv)
         || (tuning.expand_bases
             && army::expand::wants_expansion_mcv(
@@ -1379,7 +1422,8 @@ fn think_with_cache(
             owner,
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         );
-    let situation = production::Situation {
+    let mut situation = production::Situation {
+        building_reserve: 0,
         approach: state.army.strategy.approach,
         enemy: planned.whole,
         enemy_units: planned.units,
@@ -1389,7 +1433,8 @@ fn think_with_cache(
         land_reach,
         naval_reach: state.army.naval_reach.unwrap_or(false),
         wants_engineer,
-        ferry,
+        ferry: ferry || need_lift,
+        island_load: i32::from(need_lift),
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.
             let load = if transports > 0 {
@@ -1402,7 +1447,7 @@ fn think_with_cache(
         } else {
             0
         }
-        .max(0),
+        .max(i32::from(need_lift)),
         ferry_full: ferry && waiting > capacity.max(12) * 2,
         wants_mcv,
         gunner_seats: seats.gunners,
@@ -1413,6 +1458,7 @@ fn think_with_cache(
         lift_wanted: state.army.lift_wanted,
         lift_seats: army::lift_seats_needed(&view, &state.memory, profiles, tuning, &state.army),
         balance: tuning.balance_fronts,
+        incoming_siege: tuning.next_gen && groups::siege_inbound(&view, profiles, &state.army.groups),
         siege_pressure,
         wants_spy,
         detector: watch
@@ -1639,7 +1685,7 @@ fn think_with_cache(
                 &view,
                 profiles,
                 Some(&roster),
-                !land_reach,
+                !land_reach || island,
                 wants_lab,
                 tuning.smart_macro,
                 wants_tactical_buildings,
@@ -1730,7 +1776,32 @@ fn think_with_cache(
     // Low power first (AA defenses go dark without it), then the first war
     // factory, a lost barracks and anti-aircraft defense, then spare power, a
     // field's refinery, and the building its MCV lacks ahead of tech.
+    // Establish the core before spare power, defenses and tech. Only
+    // promote legal orders, so alternative tech trees can still progress.
+    let opening = || {
+        if frame >= crate::sim::commander_bridge::OPENING_FRAMES
+            || !tuning.next_gen || !tuning.smart_macro || !has_yard
+            || factories.war_factories > 0 || war_factory_in_production
+        {
+            return None;
+        }
+        let powered = view.own.iter().any(|unit| {
+            profiles.get(unit.type_id).is_some_and(|p| p.is_power_plant)
+        });
+        let pick = |list: &[String]| {
+            wanted_from_roster(sim, rules, &view, Some(&roster), list)
+                .filter(|&idx| !site_failed(&sim.houses()[&owner], idx))
+        };
+        if !powered && let Some(idx) = pick(&rules.build_power_types) {
+            return Some(idx);
+        }
+        if factories.barracks == 0 && let Some(idx) = pick(&rules.build_barracks_types) {
+            return Some(idx);
+        }
+        if refineries == 0 { refinery() } else { first_war_factory() }
+    };
     state.wanted_building = power_plant(true)
+        .or_else(opening)
         .or_else(first_war_factory)
         .or_else(lost_barracks)
         .or_else(air_defense)
@@ -1769,22 +1840,11 @@ fn think_with_cache(
             ));
         }
     }
-    let (mut plan, notes) = production::plan_with_roster(
-        sim,
-        rules,
-        &view,
-        profiles,
-        &factories,
-        &situation,
-        tuning,
-        &own_army,
-        Some(&roster),
-    );
     // The factories leave the credits the base's next building needs, unless
     // it is a defense or a wall. Under `SmartMacro=yes`, never freeze combat
     // production for superweapons, and once the core economy is online, only
     // reserve for power while the standing army is depleted.
-    plan.reserve = sim.houses().get(&owner).map_or(0, |house| {
+    situation.building_reserve = sim.houses().get(&owner).map_or(0, |house| {
         let choice = house.ai_production().building_choice();
         let Some(ty) = rules
             .building_type_at(choice)
@@ -1811,6 +1871,18 @@ fn think_with_cache(
         }
         ty.cost.max(0)
     });
+    let (mut plan, notes) = production::plan_with_roster(
+        sim,
+        rules,
+        &view,
+        profiles,
+        &factories,
+        &situation,
+        tuning,
+        &own_army,
+        Some(&roster),
+    );
+    plan.reserve = situation.building_reserve;
     let tops = |plan: &Plan| {
         (
             plan.unit.first().copied(),

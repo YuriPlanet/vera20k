@@ -7,12 +7,12 @@
 //! - Part of render/ — depends on map/terrain, map/houses, rules/house_colors, sim/vision.
 
 use crate::map::houses::HouseColorMap;
+use crate::render::overlay_atlas::OverlayRadarColors;
 use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps, NO_REMAP};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::bridge_state::{ordinary, ramp_repair::Family};
 use crate::sim::intern::InternedId;
 use crate::sim::vision::FogState;
-use std::collections::HashMap;
 
 use super::geometry::{RADAR_APERTURE_HEIGHT, RADAR_APERTURE_WIDTH};
 use super::minimap::{MinimapCellRadarSource, MinimapOverlayDatum};
@@ -243,17 +243,15 @@ pub(super) fn radar_colors_for_tmp_metadata(
     (color, color)
 }
 
-pub(super) fn structural_bridge_radar_color(
-    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
-) -> [u8; 3] {
-    colors.get(&(24, 0)).copied().unwrap_or([0, 0, 0])
+pub(super) fn structural_bridge_radar_color(colors: &OverlayRadarColors) -> [u8; 3] {
+    colors.color_or_black(24, 0)
 }
 
 /// Resolve the overlay branches below structural bridge priority in
 /// `CellClass::GetRadarColor @ 0x0047C060`.
 pub(super) fn overlay_radar_color(
     datum: MinimapOverlayDatum,
-    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    colors: &OverlayRadarColors,
 ) -> Option<[u8; 3]> {
     let MinimapCellRadarSource::Overlay {
         overlay_id,
@@ -286,21 +284,12 @@ pub(super) fn overlay_radar_color(
         // RULESMD has no active `CellAnim=` entry (including TIB*/GEM*), so
         // stock ore/gems take this khaki branch despite their own SHP files.
         return if has_cell_anim {
-            Some(
-                colors
-                    .get(&(overlay_id, frame))
-                    .copied()
-                    .unwrap_or([0, 0, 0]),
-            )
+            Some(colors.color_or_black(overlay_id, frame))
         } else {
             has_tiberium_type.then_some([170, 170, 130])
         };
     }
-    let [r, g, b] = colors
-        .get(&(overlay_id, frame))
-        .copied()
-        .unwrap_or([0, 0, 0]);
-    Some([r, g, b])
+    Some(colors.color_or_black(overlay_id, frame))
 }
 
 pub(super) fn current_cell_radar_source(
@@ -309,7 +298,7 @@ pub(super) fn current_cell_radar_source(
     structural_bridge_present: bool,
     overlay: Option<MinimapOverlayDatum>,
     structural_bridge_color: [u8; 3],
-    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    colors: &OverlayRadarColors,
 ) -> Option<([u8; 3], OverlayClassification)> {
     if terrain_object_present {
         Some((terrain_object_color, OverlayClassification::TerrainObject))
@@ -504,6 +493,7 @@ mod terrain_pixel_tests {
 mod radar_color_tests {
     use super::*;
     use crate::map::terrain::TerrainCell;
+    use std::collections::HashMap;
 
     fn cell(left: [u8; 3], right: [u8; 3]) -> TerrainCell {
         TerrainCell {
@@ -577,11 +567,11 @@ mod radar_color_tests {
 
     #[test]
     fn native_overlay_color_tree_pins_skip_forced_swap_and_fallbacks() {
-        let colors = HashMap::from([
+        let colors = OverlayRadarColors::from(HashMap::from([
             ((74, 1), [1, 2, 3]),
             ((127, 4), [10, 30, 20]),
             ((147, 4), [40, 50, 60]),
-        ]);
+        ]));
         assert_eq!(
             overlay_radar_color(overlay(239, 9, false, false, false), &colors),
             None
@@ -629,7 +619,7 @@ mod radar_color_tests {
             Some([0, 0, 0]),
             "missing CellAnim frame is black, never khaki",
         );
-        let own_shp = HashMap::from([((102, 11), [9, 8, 7])]);
+        let own_shp = OverlayRadarColors::from(HashMap::from([((102, 11), [9, 8, 7])]));
         assert_eq!(
             overlay_radar_color(overlay(102, 11, true, false, true), &own_shp),
             Some([170, 170, 130]),
@@ -688,7 +678,10 @@ mod radar_color_tests {
         // Authored header colors distinguish current-frame admission from the
         // standing bridge ranges' forced frame 1. Original47C060 controls also
         // return the shipped terminal images' black for every valid frame.
-        let colors = HashMap::from([((100, 1), [11, 22, 33]), ((100, 4), [0, 0, 0])]);
+        let colors = OverlayRadarColors::from(HashMap::from([
+            ((100, 1), [11, 22, 33]),
+            ((100, 4), [0, 0, 0]),
+        ]));
         assert_eq!(
             overlay_radar_color(overlay(100, 1, false, false, false), &colors),
             Some([11, 22, 33]),

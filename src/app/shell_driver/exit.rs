@@ -119,6 +119,10 @@ impl ShellExitThen {
     pub(crate) fn run(self, state: &mut AppState) {
         match self {
             Self::CloseKeyboard(exit) => {
+                #[cfg(target_os = "horizon")]
+                if state.frontend.main_menu.take_controller_dialog().is_some() {
+                    state.platform.window.horizon_set_pad_diagnostic(false);
+                }
                 let Some(parent) = crate::app::input::keyboard::commit_close(
                     &state.platform.window,
                     &state.config,

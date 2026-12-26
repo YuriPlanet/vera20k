@@ -27,6 +27,8 @@ pub(crate) use vera20k_app_presentation::app::input::{
 };
 
 // Menus-layer input modules (re-exported from `vera20k-app-menus`)
+#[cfg(target_os = "horizon")]
+pub(crate) use vera20k_app_menus::app::input::controller;
 pub(crate) use vera20k_app_menus::app::input::{
     abort, connection, diplomacy, in_game_options, in_game_shell_layout, keyboard, menus_state,
     pause_menu, restate, sound, surrender,

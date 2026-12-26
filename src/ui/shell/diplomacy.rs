@@ -59,6 +59,9 @@ pub const RETURN_LABEL: (&str, &str) = ("GUI:Return", "Return");
 /// 0x730's caption, drawn by the checkbox proc beside its box.
 pub const TAUNTS_LABEL: (&str, &str) = ("GUI:TauntsOn", "Taunts On");
 
+/// VERA: a Chat box's help while the chat box is on.
+const CHAT_MUTES_HELP: &str = "VERA:DiplomacyChatHelp";
+
 /// A child the pointer can rest on, for the status-line help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiplomacyControl {
@@ -263,6 +266,8 @@ pub struct DiplomacyView {
     pub allies_header: bool,
     /// 0x425, hidden when no row is human-controlled.
     pub chat_header: bool,
+    /// VERA: the chat box is on, where an unticked Chat box mutes too.
+    pub chat_mutes: bool,
     /// 0x426 MPGameMode title, set only in LAN/WOL; otherwise `GUI:Blank`.
     pub mode_name: Option<String>,
     /// 0x730 TauntsOn: shown, never disabled, with the mode's check in
@@ -377,7 +382,14 @@ impl DiplomacyView {
                 set(gui, root, control.id(), Prop::Selected, partner);
             }
             if let Some(chat) = row.chat {
-                boxed(gui, DiplomacyControl::Chat(index), chat.checked, chat.enabled);
+                let control = DiplomacyControl::Chat(index);
+                boxed(gui, control, chat.checked, chat.enabled);
+                let help = if self.chat_mutes {
+                    CHAT_MUTES_HELP
+                } else {
+                    control.help_key().unwrap_or_default()
+                };
+                set_text(gui, root, control.id(), Prop::Tooltip, help);
             }
         }
         if let Some(on) = self.taunts {
@@ -557,6 +569,40 @@ mod tests {
         assert_eq!(get(&gui, root, allies, Prop::Enabled), Some(&Value::Bool(false)));
         assert_eq!(text(&gui, DiplomacyControl::ModeName), "");
         assert_eq!(text(&gui, DiplomacyControl::MapName), "Dustbowl");
+    }
+
+    /// VERA: the Chat boxes' help says what a tick does with the chat box on.
+    #[test]
+    fn a_chat_box_says_when_it_mutes_too() {
+        use crate::ui::shell::page::get;
+        let layout = diplomacy_layout(800, 600, shell(800, 600), [125, 25]);
+        let mut view = DiplomacyView::default();
+        view.rows[1] = Some(DiplomacyRow {
+            insignia: None,
+            name: "Peer".into(),
+            rgb: [0; 3],
+            kills: None,
+            allies: None,
+            chat: Some(DiplomacyChatBox {
+                checked: true,
+                enabled: true,
+            }),
+        });
+        let mut gui = Gui::new(256);
+        let root = gui.create(NodeKind::Dialog, None).unwrap();
+        crate::ui::shell::page::ensure_built(&mut gui, root, spec);
+        for (mutes, help) in [
+            (false, "STT:DiplomacyCBoxListeners"),
+            (true, CHAT_MUTES_HELP),
+            (false, "STT:DiplomacyCBoxListeners"),
+        ] {
+            view.chat_mutes = mutes;
+            view.sync(&layout, &mut gui, root);
+            assert_eq!(
+                get(&gui, root, DiplomacyControl::Chat(1).id(), Prop::Tooltip),
+                Some(&Value::Text(help.into()))
+            );
+        }
     }
 
     #[test]

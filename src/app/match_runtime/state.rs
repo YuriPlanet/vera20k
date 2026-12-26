@@ -73,6 +73,8 @@ pub(crate) struct MatchState {
     /// frame remains visible but simulation is frozen; its destination is
     /// committed only after the retail fade/voice-wait sequence completes.
     pub(crate) scenario_exit: Option<crate::app::match_runtime::scenario_exit::ScenarioExitCascade>,
+    /// Draft and art for TS `Dropship_Screen` (0x004B6C30); absent after Continue.
+    pub(crate) dropship_screen: Option<crate::app::dropship_screen::DropshipScreen>,
     /// Match elapsed wall time for the retail score screen. App-local and never
     /// serialized, hashed, or read by deterministic simulation.
     pub(crate) scenario_elapsed_clock: crate::app::match_runtime::frame_pacer::ScenarioElapsedClock,
@@ -261,6 +263,7 @@ impl MatchState {
     /// or a client module's node that holds the pointer.
     pub(crate) fn panel_dragged(&self) -> bool {
         self.cheat_panel.is_dragging()
+            || self.match_presentation.unit_panel().control_grabbed()
             || crate::app::ui_modules::holds_pointer(&self.ui_modules)
     }
 
@@ -442,9 +445,45 @@ impl MatchState {
         self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
 
+    /// The `paused` and `menu_open` the frame decision reads. Offline, the
+    /// loadout screen over its phase lets frames run, as online: the phase
+    /// holds the world itself and counts the countdowns. Presentation, the
+    /// Sidebar clocks and every other reader still see the menu's pause.
+    pub(crate) fn frame_pause_inputs(&self) -> (bool, bool) {
+        if !self.session_mode().is_network() && self.dropship_phase_under_screen() {
+            let paused = self.control.debug_pause()
+                || self.local_pause_with_menu(false)
+                || self.multiplayer_paused();
+            (paused, false)
+        } else {
+            (self.paused(), self.menus.is_open())
+        }
+    }
+
+    /// Whether the loadout screen is on top over a running loadout phase:
+    /// offline, the in-game menu over it pauses the countdown too.
+    fn dropship_phase_under_screen(&self) -> bool {
+        self.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::DropshipLoadout
+            && self.choosing_dropship_loadout()
+    }
+
+    /// Whether the player's loadout screen is open, also under the in-game
+    /// menu, over a running loadout phase.
+    pub(crate) fn choosing_dropship_loadout(&self) -> bool {
+        self.dropship_screen.is_some()
+            && self
+                .sim_runtime
+                .runtime()
+                .is_some_and(|runtime| runtime.simulation.dropship_phase_pending_or_active())
+    }
+
     fn local_paused_excluding_debug_pause(&self) -> bool {
+        self.local_pause_with_menu(self.menus.is_open())
+    }
+
+    fn local_pause_with_menu(&self, menu_open: bool) -> bool {
         local_pause_excluding_debug_pause(
-            self.menus.is_open(),
+            menu_open,
             self.match_presentation.effects().narrative_sync().pending(),
             self.control.spectate_hold(),
             self.control.spectate_pause(),
@@ -594,6 +633,7 @@ impl MatchState {
         was_locked: bool,
     ) {
         if locked {
+            self.match_presentation.cancel_unit_panel_gesture();
             self.cheat_panel.cancel_gesture();
         }
         let frontend_view = frontend.presentation_view(self.session_mode());
@@ -1151,7 +1191,8 @@ impl MatchState {
 
     /// Ask, with the world home, every kept question a draw answers beside a
     /// lent tick (`sim_host::home_answer`): cursor targets/feedback, ferry and
-    /// guard-zone clicks, planning hover, and tactical tooltip.
+    /// guard-zone clicks, and tactical tooltip. Reuse the
+    /// cursor's selection order for the unit panel in this same frame.
     #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
     pub(crate) fn answer_kept_questions(
         &self,
@@ -1163,7 +1204,7 @@ impl MatchState {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         strings: &crate::app::strings::Strings,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    ) {
+    ) -> Vec<u64> {
         let targets = self.cursor_targets(config, rules);
         self.current_cursor_feedback_kind(
             platform,
@@ -1177,16 +1218,6 @@ impl MatchState {
         );
         crate::app::input::ferry::armed_click_accepted(&self.input, &self.sim_runtime);
         crate::app::input::guard_zone::armed_click_accepted(&self.input, &self.sim_runtime);
-        crate::app::input::planning_mode::hover_node(
-            platform,
-            renderer,
-            frontend.chrome.screen(),
-            &self.input,
-            &self.sim_runtime,
-            self.match_presentation.sidebar_layout_spec(),
-            rules,
-            settings,
-        );
         crate::app::input::tooltips::answer_kept_tactical_tip(
             platform,
             config,
@@ -1197,6 +1228,7 @@ impl MatchState {
             strings,
             settings,
         );
+        targets.selected
     }
 
     /// Whether the current cursor sits over the minimap or any live sidebar view.

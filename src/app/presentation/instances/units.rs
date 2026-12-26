@@ -1046,7 +1046,19 @@ pub(crate) fn unit_visitor<'a>(
                     },
                 );
                 let aircraft_shadow = aircraft_draw_shadow(entity, object_type, terrain, &geometry);
-                let render_pose = geometry.pose;
+                let mut render_pose = geometry.pose;
+                // The array and its field share one bearing, independent of the hull.
+                let array = object_type
+                    .filter(|object| object.radar_arc < 360)
+                    .and_then(|_| {
+                        scene
+                            .presentation
+                            .radar_coverage()
+                            .array_pose(entity.stable_id())
+                    });
+                if let Some((bearing, _)) = array {
+                    render_pose.turret = bearing;
+                }
                 // A carried cargo is drawn at its Carryall's point, not culled by
                 // its own.
                 let anchor = unit_draw_anchor(
@@ -1078,17 +1090,21 @@ pub(crate) fn unit_visitor<'a>(
                 };
                 // The actual object still owns locomotor pose and shadow admission.
                 if let Some(tilt) = geometry.tilt {
-                    body = BodyDraw::Pose(tilt);
+                    body = BodyDraw::Pose(match tilt {
+                        PoseTilt::FlyNormal {
+                            pitch,
+                            roll,
+                            aircraft_pitch,
+                        } if render_pose.flight_tilt.is_some() => PoseTilt::Flight {
+                            facing: render_pose.body,
+                            angles: [pitch, roll, aircraft_pitch],
+                        },
+                        _ => tilt,
+                    });
                 } else if matches!(body, BodyDraw::Pose(_)) {
                     body = BodyDraw::Composite;
                 }
-                // RESIDUAL: a carried cargo draws no shadow. Natively its
-                // DrawVoxelBody draws one 14 pixels above its body point
-                // (`0x0073C36C`), lower again over a bridge cell it is not on
-                // (`0x0073C3B9..0x0073C41B`). Trigger: any tote. Effect: no dark
-                // shape behind the carried vehicle, which mostly covers it.
-                let no_shadow =
-                    carried.is_some() || object_type.is_some_and(|object| object.no_shadow);
+                let no_shadow = object_type.is_some_and(|object| object.no_shadow);
                 let type_str = type_name.as_ref();
                 // The type whose `NoSpawnAlt=` picked this draw, for the
                 // `%sWO` picture and declared-model lookups below.
@@ -1271,8 +1287,24 @@ pub(crate) fn unit_visitor<'a>(
                         },
                     }
                 });
-                let (anim_frame, turret_frame) =
+                let (anim_frame, mut turret_frame) =
                     animation_frames_with(entity, model.body_frames, || model.turret_frames);
+                // Only an articulated radar opts into indexed elevation poses.
+                // Other turret animations keep their own frame counter.
+                if let Some((_, angle)) = array
+                    && let Some(count) = model.turret_frames.filter(|&n| n > 1)
+                    && let Some(hva) = rules
+                        .and_then(|r| r.loaded_voxel_model(type_str))
+                        .and_then(|m| m.auxiliary())
+                        .and_then(|part| part.hva())
+                    && hva.frame_count == count
+                    && hva
+                        .section_names
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case("ELEVATION"))
+                {
+                    turret_frame = super::super::radar_coverage::elevation_frame(angle, count);
+                }
 
                 // Chrono teleport doesn't tint the unit — the visual effect is the
                 // WarpOut animation overlay; the unit itself stays fully opaque.
@@ -1461,7 +1493,15 @@ pub(crate) fn unit_visitor<'a>(
                 }
                 let body_pieces_start = pieces.len();
 
-                let lifted = if declared_model.is_none() {
+                let mut lifted = if entity.on_carryall {
+                    carried.and_then(|_| {
+                        if !shadows::unit_shadow_admitted(entity, no_shadow, band) {
+                            return None;
+                        }
+                        let xyz = light_at.map_or(geometry.xyz, |c| [c.x, c.y, c.z]);
+                        shadows::carried_shadow_pose(entity, terrain?, xyz, [center_x, center_y])
+                    })
+                } else if declared_model.is_none() {
                     let flat_level = depth_pages
                         .as_ref()
                         .and_then(|pages| pages.flat_level(unit_depth.terrain_bits));
@@ -1503,6 +1543,7 @@ pub(crate) fn unit_visitor<'a>(
                 // including the retained stencil. Only a subsequent draw
                 // with the same identity can bypass the part lookups.
                 let to_learn = if groups.is_some()
+                    && carried.is_none()
                     && declared_model.is_none()
                     && same_rules
                     && model.fixed_gun
@@ -1556,6 +1597,7 @@ pub(crate) fn unit_visitor<'a>(
                         no_shadow,
                         band,
                         aircraft_shadow.as_ref(),
+                        lifted.take(),
                         &geometry,
                         unit_depth.z_adjust,
                         body_facing,
@@ -1576,6 +1618,7 @@ pub(crate) fn unit_visitor<'a>(
                             slope_blend: slope_blend_for_render_state(slope_state),
                             body_facing,
                             turret_facing: (turret_facing >> 8) as u8,
+                            radar: array,
                             barrel_pitch: crate::render::vxl_raster::voxel_facing_step_u16(
                                 barrel_elevation,
                             ) as i8
@@ -2377,6 +2420,13 @@ fn normal_fly_pose(
     let Motion::Fly { speed, .. } = entity.details().motion? else {
         return None;
     };
+    if let Some([pitch, roll]) = entity.pose.flight_tilt {
+        return Some(PoseTilt::FlyNormal {
+            pitch,
+            roll,
+            aircraft_pitch: entity.pose.aircraft_pitch,
+        });
+    }
     let speed = f64::from_bits(speed.bits());
     let pitching = speed > object.fly_pitch_speed();
     let pitch = if pitching {
@@ -2486,9 +2536,14 @@ fn ground_pose_with_angles(
     } else {
         (angles, None)
     };
-    (tunnel_tilt.is_some()
-        || matches!(slope, UnitRenderSlopeState::Transition { .. })
-        || crate::map::voxel_pose::voxel_tilt_applies(angles))
+    // The native three-frame ramp blend (`Drive::Process 0x004B0500` starting
+    // a `CDTimerClass` of 3, read by `0x004AF9B0` for
+    // `Drive::Draw_Matrix 0x004AFF60`) still runs in `unit_render_slope_state`
+    // and picks the settled atlas body through `stable_slope_for_key`. Only VERA
+    // used this transition to swap the whole hull onto a live VXL pose page,
+    // and that swap made a Drive hull jump entering/leaving a ramp in play.
+    // Leave Tunnel's dig tilt and rocking's tilt on the live pose path.
+    (tunnel_tilt.is_some() || crate::map::voxel_pose::voxel_tilt_applies(angles))
     .then_some(crate::render::vxl_raster::GroundPose {
         angles,
         tunnel_tilt,

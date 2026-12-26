@@ -274,7 +274,7 @@ its map or rules differ), the game finishes that specific pending match. Its
 player sees the local reason, and the lobby tells the others the start was
 cancelled. An older game that refuses locally still leaves everyone waiting for
 the admission timeout. No packets or lobby changes are needed.
-A start whose 30-second relay admission runs out tells a player whose `relay_ready` the
+A start whose 60-second relay admission runs out tells a player whose `relay_ready` the
 lobby took that another player's game could not reach the game server, a player whose
 relay answered but whose `relay_ready` the lobby never took that the lobby is busy or not
 responding, and a player whose relay never answered that their own game could not reach
@@ -433,26 +433,25 @@ facing this one included. Its box (`VERA:MatchStartMismatch`) names the version 
 files and, for a launcher's match, Terrain Deformation and the Superweapon Limit.
 Players of one build agree as before, also after a rollback, and nothing new is
 exchanged.
-The same identity carries what each game's simulation took from the contents of its
-picture and model files (`RuleSet::file_inputs_hash`), reported as the `asset_files`
-start part. No room compares those files: the rules digest covers INI text, and SHP
-and VXL files only inside a mod's folder. Yet the simulation reads them. A Buildup
-SHP's frame count times a building's unfolding and its sale, the frame count of an
-animation that affects play its end, that of a deployment's, the Psychic Dominator's
-or the Lightning Storm's what waits for it, a resource spawner's its growth, a main voxel model's load and
-first limb's size a shot's origin, a LeaveRubble image's length its rubble, a
-scorching or cratering animation's large or small frame its smudge, the first weather bolt's
-height the storm's clouds, and in an Ares game a particle's loaded AlphaImage its
-simulation. Two games whose files differed in one of these used to start and leave
-step in mid-match; now they are refused at the start, by LAN's startup handshake and
-by the relay alike, with the start-mismatch box. The number folds nothing that only
-draws: other pixels, another palette, a model's other parts, which file supplied an
-image, the frames of an effect animation that changes nothing but its picture, or a
-smudging animation's frame size on the same side of the size test the smudge pick
-makes. A graphics pack that keeps the folded values plays with games without it. Of
-the picture-only animations something in the simulation waits on, only a unit's
-`DeployingAnim=`, the Psychic Dominator's two and the Lightning Storm's clouds are
-folded yet. A refused game is not told which part differed, so its box names what its
+The `asset_files` part of the start identity compares values the simulation reads
+from graphics files (`RuleSet::file_inputs_hash`). LAN and relay matches reject
+a mismatch at startup. Players on builds that calculate different digests must
+use matching builds. The packet layout and the 32-byte identity stay the same.
+
+Animation lengths can change construction and sale times, deployment, firing
+delays, resource growth and the lifetime of rubble. The check includes a unit's
+`DeployingAnim=` and `DeployingAnims=`, the regular `ActiveAnim` and `SpecialAnim`
+slots and their variants on buildings with `IsAnimDelayedFire=yes`, both Psychic
+Dominator animations, Lightning Storm clouds, and the Ares `Lightning.Clouds=`,
+`Lightning.Bolts=` and `Lightning.Debris=` lists. The first bolt's image height
+sets the cloud elevation unless a nonnegative `Lightning.CloudHeight` overrides it.
+
+Other inputs include whether the main voxel loads, its first limb's dimensions
+for shot origins, the frame-size class used for smudges and the presence of an
+Ares particle's AlphaImage. Cosmetic packs remain compatible when they preserve
+these values, even if pixels, palettes or file locations differ.
+
+A refused game is not told which part differed, so its box names what its
 own folder changes: before the changed game files, every game-folder file whose
 picture or model gives the number another value than the copy a retail install reads,
 or one a retail install lacks (`RuleSet::file_input_folder_files`; each binder holds
@@ -764,13 +763,26 @@ match from the lobby has no player seat to recover.
 
 ### Diagnostic replays
 
-Authored matches record reconstructible JSON replays in `replays/`,
-offline skirmishes against computer players included.
-A replay is written when its match ends or the game closes, and also when an
-internal error (a panic) closes the game; the folder keeps the newest 20.
-`vera20k --replay <replay.json> --ra2-dir <retail-directory>` opens read-only
+A battle on an authored map, offline or over the network, leaves one `.vrep`
+file in `replays/` when it ends, when the player quits it or closes the game, and
+when another match or save is loaded in its place. The file holds the whole
+match and its map; there is no other file beside it. The folder keeps the newest
+20 that the game named (`replay_tick…`). Rename a file to keep it, or change the
+number with `[VERA] ReplayKeepSegments=` in `VERA.INI`; `CompressReplays=no`
+keeps every file. The game's Replays page lists the newest 20 of them; the launcher
+lists them all.
+An offline skirmish loaded from a save does the same, and its replay begins
+where the save was loaded. A replay that begins at a save opens only in a
+version of the game with the same save layout. A save from before this has no
+replay, nor has a loaded match with mod or map modules.
+What cannot be played back leaves a JSON log of its commands and hashes for a bug
+report: campaign missions, generated maps, a network match from the point where
+the player rejoined it, and a match that an internal error cut off. So does a
+match whose `.vrep` could not be written. The folder keeps as many of those, counted
+apart.
+`vera20k --replay <replay> --ra2-dir <retail-directory>` opens read-only
 playback with camera controls and Escape to close.
-`vera20k --replay-verify <replay.json> --ra2-dir <retail-directory>` reconstructs the
+`vera20k --replay-verify <replay> --ra2-dir <retail-directory>` reconstructs the
 accepted launch and replays the production frame transaction without connecting
 to the lobby. Startup version, rules, map bytes, seed and initial state must
 match. Playback checks the recorded state hashes.
@@ -782,10 +794,31 @@ its ordinary cadence, including pictures between logic ticks. Keep a Multiplayer
 Campaign map at its recorded logical path under `campaigns/<series>/`. When names
 collide, the loader chooses an installed copy by the recorded digest. For
 recordings with a bare map filename, the launcher can use an exact SHA-256
-match from the replay directory or its parent. Generated maps, solo campaigns and
-restored mid-match segments lack standalone diagnostic startup.
+match from the replay directory or its parent. Generated maps and solo campaigns
+lack standalone diagnostic startup.
 `--replay-verify` uses the recorded room rules when present. Older recordings
 use the installation’s rules and still check the recorded simulation hash.
+
+An offline skirmish records what its bots and computer players do next to the
+player's commands, so its replay runs neither: a bot may change, or be gone.
+It also keeps one restorable world a minute, so playback can jump.
+Team missions the original AI sends out are still simulated, not recorded, and
+so are the rules; a change there shows as a state hash mismatch. LAN and online
+matches, and recordings from before this, name their bots and run every
+computer player again.
+
+`vera20k --replay-convert <recording> <new.vrep> --ra2-dir <retail-directory>`
+turns such a recording into one file that no longer needs them. It plays the
+recording with its original bots, plays the result again without them, and
+checks every recorded state hash and the final score both times. If this version
+of the game does not reproduce the recording, it names the first tick that
+differs and writes nothing. It never changes the recording and never replaces an
+existing file. The new file can jump like that of an offline skirmish.
+Convert while the bots are still installed. The command looks for them in the
+`Bots` folder of your settings, or of the folder that `--settings-dir` names.
+Solo campaigns, matches with mod or map modules and recordings in an older
+replay format cannot be converted. `--replay` and `--replay-verify` open `.vrep`
+and JSON files, and the replay list shows those in `replays/`.
 
 Diagnostic JSON checks the log and startup versions before decoding the body.
 Save a new recording after upgrading from an incompatible version. The
@@ -1273,6 +1306,26 @@ the Building Production Queue, says so and sends its options again
 (`lobby_refused_newest_option`). A rollback of the game plays every room without it; a
 rollback of the lobby refuses it again, which the host's game handles the same way.
 
+A room's host can give players their own starting credits with the `/hc` chat
+command, for a handicap or a bid for a side or a start: `/hc 9050/10950` gives the
+players one amount each in seat order, `/hc -950` or `/hc +950` moves that much from
+the first of two players to the second or back, from the room's Credits, and `/hc off`
+gives everyone the room's Credits again. A player is a House: spectators are passed
+over, and players who share a start count once. The line is never sent as chat; the
+host's chat log answers it. Amounts range from 0 to 1,000,000. An amount equal to
+the room's Credits follows later changes to that setting. Other amounts stay fixed
+while the same person (or an AI) occupies the seat. A new player starts with the
+room's Credits. Each such player's
+roster row shows its credits after its name, and its House starts with them in place of
+the room's Credits (`NormalizedSkirmishSlot::starting_credits`); an AI's difficulty
+bonus still comes on top, as it does on the room's Credits. A cooperative mission
+ignores them. They travel online as `launch.options.seat_credits` and on LAN as
+`body.room.options.seat_credits`, a list of `{row, player, credits}` (`row` the
+`raw_slot_index`, `player` the person's name, left out for an AI), left out while
+empty; replays record them. A change retires the guests' acceptance. A lobby from before them refuses options that carry them; the host's
+game drops them first, says so and sends its options again
+(`lobby_refused_newest_option`).
+
 The player's [Ares setting](ares.md#the-ares-setting) (`[VERA] Ares=`, or a launch
 file's `[Settings] Ares=`) is not a room rule: like the mod, each game reads it at start
 and plays its own. The rules digest counts it only where it decides which game opens
@@ -1580,8 +1633,17 @@ command stream above is an intentional adaptation.
   `sim::command`: 0x30 paid superweapon, 0x31 bunker eject (still decoded so older
   recordings play; no input sends it), 0x32 producer cycle, and 0x33 explicit
   target-House economic order. Record 0x34 carries a client module message with
-  a source byte, a length byte and a 96-byte data field. The 0x33 body is a native House slot byte, an
-  inner economic opcode byte, and 21 bytes of inner payload with zero padding.
+  a source byte, a length byte and a 96-byte data field. Record 0x35 carries a
+  per-building superweapon launch. Record 0x36 is Move Together and 0x37 the
+  planning batch. Record 0x38 carries one player's dropship loadout in a
+  32-byte body: the picks, then the picks they were changed from, each a count
+  and up to fifteen candidate indices. A list is positional:
+  entry `k` is slot `k` (dropship `k / 5`), 255 an empty slot, 254 the map's
+  fixed unit kept in that slot, 200 + n the House's initial unit n, counted
+  from 0 across its dropships in order, and any value below 200 a candidate
+  index. Record 0x39 has the same body and carries a player's picks while they
+  still choose. The 0x33 body is a native House slot byte, an inner economic
+  opcode byte, and 21 bytes of inner payload with zero padding.
   The event header still authenticates the issuing source. The simulation
   requires FullControl over the target. Ordinary production, placement and
   superweapon records continue to use the source's primary House. The build
@@ -1642,6 +1704,61 @@ command stream above is an intentional adaptation.
   observations, and at most 4 games and 8 observations from one IPv4 address.
   While a list (or an address's share) is full, a new sender is ignored until a
   listed one stops sending and expires; listed rows keep refreshing.
+
+### Dropship loadout phase
+
+A match with a dropship loadout opens with a loadout phase, online, on LAN and
+offline alike. Frames, the sync checksum and the network exchange run as
+always, but the frame runs only its command steps and Queue_AI: no trigger
+poll, no Logic, no House update. The phase reads `[General] DropshipWait`,
+`DropshipCountdown` and `DropshipStartCountdown` from the agreed rules. Its
+clock adds each frame's length, in whole milliseconds, at the match's agreed
+rate, so every peer reads the same time from the same frames. A match that runs
+below that rate, as when a relay slows for a late computer, makes the countdown
+longer in real time, never shorter.
+
+While a player chooses, their client sends a 0x39 draft record on the next
+frame after each change. A 0x38 record accepts the picks and spends the money.
+The players are ready when every human House still in the match, and not lost
+to a broken connection, has sent its 0x38 record, or when the countdown has
+run: the match then accepts the last draft of each of the others on that
+frame, so no client has to send anything in time. The last draft of a House
+whose player left or lost the connection is accepted on the next phase frame.
+`DropshipWait=All` lifts the time limit only while one player chooses alone.
+The phase closes `DropshipStartCountdown` seconds later, and every peer enters
+the battle on the same frame. On closing, the trigger timers, the
+Houses' start timers, the crate timers, superweapon charges and buildings' cash
+timers are delayed by the phase's length, and the elapsed-time trigger event and VERA AI count from the battle's first
+frame, so the battle times them as if the phase had not been. VERA AI and
+modules start with the battle. Residual: ore and ice growth, fog regrowth and
+client-module timers count the phase. The phase itself refuses no other
+command: the loadout screen keeps the player from giving any, and one that a
+changed client sends runs alike for every peer.
+
+Both records carry two pick lists of 16 bytes: the player's picks, and the
+picks they were changed from. Players who share a House send records for the
+same loadout, so a record applies only what differs between its two lists to
+the House's picks at that frame: a teammate's changes that the sender had not
+seen yet stay, a unit whose slot a teammate took goes to a free one, and new
+purchases are paid for after the units already there. The first 0x38 locks the
+loadout, whoever sent it. The match counts the records it has heard from each
+sender, so a client knows when its own have arrived and shows the House's
+picks again. A House that another player still controls stays, still choosing,
+when one of its players leaves or is lost.
+
+The phase and the drafts are in the saved game and the sync hash; a replay
+plays them from its records. A record outside the phase, a draft from a player
+who has continued, and any record of an observer House are refused. Observer
+Houses and live watchers never choose a loadout, are not counted as loadout
+players and do not hold the phase open; they, and a replay, show every
+player's picks in an overlay over the match.
+
+### Dropship loadout compatibility
+
+The build check refuses a mixed room before play, so an older peer never
+receives these records and never meets the phase. Rolling back the feature
+removes the loadout screen and the phase again; a map's dropship team then
+arrives as an ordinary one, empty.
 
 ## Reproducible validation tools
 

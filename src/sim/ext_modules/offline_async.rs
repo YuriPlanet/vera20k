@@ -138,9 +138,9 @@ pub(super) struct Controller {
 
 impl Drop for Controller {
     fn drop(&mut self) {
-        // Never join from the simulation. Compatibility interpreters have
-        // no instruction quota; a currently running guest may not return.
-        // It cannot read any new world state or mutate it after owner drop.
+        // Never join from the simulation: a running guest may still use the
+        // rest of `CALL_BUDGET`. It cannot read any new world state or mutate
+        // it after owner drop.
         self.shared.stop.store(true, Ordering::Release);
         // No wait/retry during drop. The owner is going away regardless;
         // even if rotation is busy no producer has a route to the world.
@@ -639,13 +639,18 @@ impl Controller {
 pub mod player_worker;
 mod external_bridge;
 
+/// Operations of one worker callback: 100 frames of a bot in the game thread.
+/// A worker thinks beside the match, so it gets more than a bot does, but a
+/// guest that never returns still stops.
+const CALL_BUDGET: u64 = 100 * super::BOT_FRAME_BUDGET;
+
 fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: IngressProducer,
     checkpoint: Option<Arc<WorkerCheckpoint>>,
 ) -> Result<(), String> {
     let limits = ModuleSource::Bot(seat).limits();
     let mut module = match checkpoint.as_ref() {
-        Some(cp) => SimModule::restore(bytes, limits, &cp.state),
-        None => SimModule::load(bytes, limits),
+        Some(cp) => SimModule::restore_copilot(bytes, limits, &cp.state),
+        None => SimModule::load_copilot(bytes, limits),
     }.map_err(|e| e.to_string())?;
     if !module.has_export(Export::Frame) || [Export::Rules, Export::Events, Export::Decide, Export::Message].iter()
         .any(|&export| module.has_export(export)) {
@@ -692,11 +697,11 @@ fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: Ing
             next_sequence: &mut next_sequence };
         if !started {
             for export in [Export::Init, Export::ScenarioStart] {
-                module.call(export, u64::MAX, &mut host).map_err(|e| e.to_string())?;
+                module.call(export, CALL_BUDGET, &mut host).map_err(|e| e.to_string())?;
             }
             started = true;
         }
-        let ops = module.call(Export::Frame, u64::MAX, &mut host).map_err(|e| e.to_string())?;
+        let ops = module.call(Export::Frame, CALL_BUDGET, &mut host).map_err(|e| e.to_string())?;
         shared.callbacks.fetch_add(1, Ordering::Relaxed);
         shared.host_ops.store(ops, Ordering::Relaxed);
         shared.worker_micros.store(micros(start), Ordering::Relaxed);
@@ -730,7 +735,7 @@ impl SimHost for WorkerHost<'_> {
         } else { return Ok((0, Status::Gone)); };
         Ok(value.map_or((0, Status::Unsupported), |v| (v.value, v.status)))
     }
-    fn snapshot_capture(&mut self) -> Result<(Vec<u8>, Status), Invalid> { Ok((self.image.encode(), Status::Ok)) }
+    fn snapshot_capture(&mut self) -> Result<(Arc<[u8]>, Status), Invalid> { Ok((self.image.encode().into(), Status::Ok)) }
     fn copilot_intents(&mut self)->Result<(Vec<u8>,Status),Invalid> {
         Ok(self.image.intent_bytes().map_or((Vec::new(),Status::Unsupported),|bytes|(bytes.to_vec(),Status::Ok)))
     }

@@ -91,7 +91,6 @@ impl AuthorityLease {
     pub fn valid(&self) -> bool { self.active.load(Ordering::Acquire) }
     pub fn identity(&self) -> [u8; 32] { self.identity }
     pub fn sender(&self) -> i8 { self.sender }
-    pub(crate) fn live_guard(&self) -> Arc<AtomicBool> { Arc::clone(&self.active) }
 }
 impl Drop for AuthorityLease {
     fn drop(&mut self) { self.active.store(false, Ordering::Release); }

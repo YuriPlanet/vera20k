@@ -211,7 +211,8 @@ module (merge timers into one function).
   the `RefuseReason`. A command applied with no actor subjects also raises the local
   provisional `OrderSucceeded` (1056, global, not an RFC-frozen number) once: subject
   0, `house` the issuer, `value` the command, `other`/`cell` the target, `value2` the
-  same serial as `Commanded`, and `id` the issuer (`Player` 0 or `SimModule` 2).
+  same serial as `Commanded`, and `id` the issuer (`Player` 0 or `SimModule` 2). Only a
+  `StandardPlayer` seat can listen to it; other modules get `Unsupported`.
   Actor commands keep per-actor `Commanded` and never raise it, and a refusal raises
   only `OrderRefused`. All three are module-trigger events, not new client-forwarded
   `SimEvent` kinds, raised for player commands and module orders after the receiver
@@ -1031,6 +1032,30 @@ each other while people watch.
   `src/app/frontend/desktop_options/tests.rs`, `src/ui/skirmish_shell/page.rs`,
   `src/ui/multiplayer_setup/tests.rs`, `src/app/spawn_probe.rs`, and
   `src/app/ui_modules/mod.rs`.
+
+## Done (Copilot interface `vera:copilot@1.0`)
+
+- A Copilot guest is a module the host chose to run as a standard player: the local
+  player's own Copilot (`src/sim/ext_modules/player_proxy.rs`,
+  `offline_async/player_worker.rs`) or a bot seat with `BotSeatPolicy::StandardPlayer`.
+  It loads through `SimModule::load_copilot` (`World::Copilot`), which links all of
+  `vera:sim@1.0` plus the provisional imports of `vera:copilot@1.0`: `query_entry`,
+  `submit_entry`, `query_factory`, `snapshot_capture`, `copilot_intents`,
+  `async_submit`, `async_receipt` and `order_at` (`abi::COPILOT_IMPORTS`,
+  `crates/wasm-ext/src/copilot_host.rs`).
+- `rules.wasm`, `ui.wasm`, map modules and ordinary bots never see that interface: a
+  module of theirs that imports it does not load, and their import tables are unchanged.
+- The operation budgets are the same as everywhere else. One call of an asynchronous
+  worker may use 100 bot frame budgets (`offline_async::CALL_BUDGET`), then it stops.
+- Offline, the player's Copilot and the external bridge need `[VERA]
+  AutomationAllowed=yes` in the player's `VERA.INI`. On a LAN every player of the room
+  accepts the host's module by its SHA-256 instead, which leaves the room's Allow
+  Automation, and so every other module, as it was. An option changed after the first
+  Start needs a new review: the next Start publishes one.
+- When another player leaves a LAN match, the Copilot stops for the rest of it. A Move it
+  already queued is still sent, tagged, so the match goes on.
+- Tests: `sandbox_tests.rs` (`only_a_copilot_guest_may_import_the_copilot_interface`),
+  `standard_reads_tests.rs`, `startup_handshake_tests.rs`, `lan_service/automation.rs`.
 
 ## Done (Phobos parts of a type conversion, RFC 0.6.11)
 

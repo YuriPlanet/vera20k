@@ -16,6 +16,20 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(target_os = "horizon")]
+static HORIZON_STARTUP_ARCHIVES: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(target_os = "horizon")]
+pub fn reset_horizon_archive_progress() {
+    HORIZON_STARTUP_ARCHIVES.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(target_os = "horizon")]
+pub fn horizon_archive_progress() -> u32 {
+    HORIZON_STARTUP_ARCHIVES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 use crate::assets::audio_bag::AudioIndex;
 use crate::assets::client_install::ClientInstall;
 use crate::assets::error::AssetError;
@@ -2460,6 +2474,8 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             named.archive.entry_count()
         );
         self.archives.push(named);
+        #[cfg(target_os = "horizon")]
+        HORIZON_STARTUP_ARCHIVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[cfg(test)]

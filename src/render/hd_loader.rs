@@ -71,15 +71,20 @@ const MAX_HD_PICTURE_BYTES: u64 = 64 * 1024 * 1024;
 pub fn read_picture(path: &Path, size: [u32; 2]) -> Option<Vec<u8>> {
     let bytes =
         crate::util::content_crypt::read_bounded(&resolve(path)?, MAX_HD_PICTURE_BYTES).ok()?;
+    let header = crate::assets::picture_file::PictureHeader::read(&bytes).ok()?;
+    if [header.width, header.height] != size {
+        return None;
+    }
+    decode_picture(&bytes, size)
+}
+
+/// The caller checks the header dimensions before allocating the frame.
+pub(super) fn decode_picture(bytes: &[u8], size: [u32; 2]) -> Option<Vec<u8>> {
     if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        let header = crate::assets::picture_file::PictureHeader::read(&bytes).ok()?;
-        if [header.width, header.height] != size {
-            return None;
-        }
-        let mut stream = crate::assets::picture_file::FrameStream::new(&bytes).ok()?;
+        let mut stream = crate::assets::picture_file::FrameStream::new(bytes).ok()?;
         return stream.next_frame()?.ok().map(<[u8]>::to_vec);
     }
-    let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .ok()?
         .into_rgba8();
     (image.width() == size[0] && image.height() == size[1]).then(|| image.into_raw())

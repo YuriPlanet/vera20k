@@ -651,6 +651,10 @@ pub struct HouseState {
     /// An older save has no commander and continues with its original teams.
     #[serde(default)]
     vera_commander: Option<Box<crate::sim::commander_state::CommanderState>>,
+    // In action playback retain the controller's seat rules and its public
+    // last-stand order, with no private model, strategy or route history.
+    #[serde(skip)]
+    recorded_commander: Option<bool>,
     /// VERA improvement, test only: what sim-bench takes from a computer
     /// house in VERA AI's head-to-head runs ([`BenchHandicap`]). Default,
     /// so it changes nothing, in every game a player starts.
@@ -1825,10 +1829,46 @@ impl HouseState {
     /// house's factories build and leads its army, and the house draws none
     /// of the match's global AI triggers.
     pub fn plays_commander(&self) -> bool {
-        !self.is_human && self.vera_commander.is_some()
+        !self.is_human && (self.vera_commander.is_some() || self.recorded_commander.is_some())
+    }
+
+    /// The recorded last stand of a house whose commander's actions play back.
+    pub(crate) fn recorded_commander(&self) -> Option<bool> {
+        self.recorded_commander
+    }
+
+    /// Plays this house's commander from a recording.
+    pub(crate) fn use_recorded_commander(&mut self, last_stand: bool) {
+        self.vera_commander = None;
+        self.recorded_commander = Some(last_stand);
+    }
+
+    /// Hands over the live commander and leaves its recorded stand-in.
+    pub(crate) fn lend_commander(
+        &mut self,
+    ) -> Option<Box<crate::sim::commander_state::CommanderState>> {
+        if !self.plays_commander() {
+            return None;
+        }
+        let last_stand = self.commander_last_stand();
+        let live = self.vera_commander.take()?;
+        self.recorded_commander = Some(last_stand);
+        Some(live)
+    }
+
+    /// Takes back what [`Self::lend_commander`] handed over.
+    pub(crate) fn return_commander(
+        &mut self,
+        live: Box<crate::sim::commander_state::CommanderState>,
+    ) {
+        self.vera_commander = Some(live);
+        self.recorded_commander = None;
     }
 
     pub(crate) fn commander_last_stand(&self) -> bool {
+        if let Some(active) = self.recorded_commander {
+            return !self.is_human && active;
+        }
         self.plays_commander()
             && self.vera_commander().is_some_and(|commander| {
                 commander.army.strategy.approach == crate::sim::commander_state::Approach::LastStand
@@ -2225,6 +2265,31 @@ impl HouseState {
 
     pub(crate) fn set_ui_name(&mut self, name: HouseUiName) {
         self.ui_name = name;
+    }
+
+    /// The House's own start timers count `frames` later (the dropship
+    /// loadout phase): strategy, enemy search, team creation, EVA funds,
+    /// repair latch, fire sale, result and attack timers.
+    pub(crate) fn delay_timers(&mut self, frames: i32) {
+        if let Some(construction) = self.native_construction.as_mut() {
+            construction.attack_timer.delay(frames);
+        }
+        if let Some(timer) = self.strategy_emergency.ai_fire_sale_delay_timer.as_mut() {
+            timer.delay(frames);
+        }
+        // A House whose player left in that time dies as the battle starts.
+        if !self.to_die {
+            self.allow_win_timer.delay(frames);
+        }
+        for timer in [
+            &mut self.strategy_timer,
+            &mut self.enemy_search_timer,
+            &mut self.eva_funds_timer,
+            &mut self.repair_latch_timer,
+        ] {
+            timer.delay(frames);
+        }
+        self.team_creation.delay_timer(frames);
     }
 
     pub fn left_game(&self) -> bool {
@@ -3601,6 +3666,7 @@ impl HouseState {
             personality: None,
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             vera_commander: Default::default(),
+            recorded_commander: None,
             bench_handicap: BenchHandicap::default(),
             bot_seat: false,
             multiplay_passive: false,

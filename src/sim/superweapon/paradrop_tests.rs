@@ -1097,6 +1097,69 @@ fn a_negative_end_delay_flies_the_empty_plane_off_the_map() {
     assert!(!sim.remove_aircraft_off_map_for_test(plane, &rules));
 }
 
+/// VERA `DropshipDelivery=Paradrop`: on the battle's first frame each
+/// player's loadout flies in on a paradrop plane to the player's start, once.
+#[test]
+fn a_dropship_loadout_paradrops_at_the_start_on_the_battles_first_frame() {
+    use crate::rules::object_type::ObjectCategory;
+    use crate::sim::dropship_loadout::LoadoutType;
+
+    let text = rules_text(
+        "DropshipDelivery=paradrop\nDropshipStartCountdown=0\n",
+        true,
+        1024,
+    )
+    .replace(
+        "[E1]\n",
+        "[Countries]\n0=Americans\n[E1]\nOwner=Americans\n",
+    )
+    .replace("[E2]\n", "[E2]\nOwner=Americans\n");
+    let (rules, mut sim, americans) =
+        paradrop_world(RuleSet::from_ini(&IniFile::from_str(&text)).unwrap());
+    let basic = crate::map::basic::parse_basic_section(&IniFile::from_str(
+        "[Basic]\nStartingDropships=2\nAllowableUnits=E1,E2\n",
+    ));
+    sim.read_map_dropship_loadouts(&basic, &rules);
+    sim.houses
+        .get_mut(&americans)
+        .unwrap()
+        .set_base_center_for_test(Some(TARGET));
+    sim.session.set_tick_for_test(0);
+    sim.begin_dropship_phase();
+    assert!(sim.dropship_phase_active());
+    let deliver = |sim: &mut Simulation| {
+        sim.deliver_dropship_loadouts(&rules, None, &mut Default::default());
+        planes(sim).len()
+    };
+    assert_eq!(deliver(&mut sim), 0, "the players still choose");
+    let unit = |id: &str| LoadoutType {
+        category: ObjectCategory::Infantry,
+        id: id.to_owned(),
+    };
+    let picks = [unit("E1"), unit("E2"), unit("E1")];
+    assert_eq!(sim.commit_dropship_loadout(americans, &picks, &rules), 3);
+    sim.step_dropship_phase(&rules);
+    assert!(!sim.dropship_phase_active());
+    assert_eq!(deliver(&mut sim), 0, "the phase's last frame is not over");
+    sim.session.set_tick_for_test(1);
+    assert_eq!(
+        deliver(&mut sim),
+        1,
+        "one plane for the one filled dropship"
+    );
+    let plane = planes(&sim)[0];
+    assert_eq!(cargo(&sim, plane).len(), 3);
+    let owner = sim.substrate.entities.get(plane).unwrap().owner();
+    assert_eq!(owner, americans);
+    assert!(
+        sim.session
+            .dropship_loadouts()
+            .loadout(americans, 0)
+            .is_empty()
+    );
+    assert_eq!(deliver(&mut sim), 1, "a loadout arrives once");
+}
+
 /// One Overfly visit past `ParadropRadius=` of [`TARGET`] by a plane with
 /// `passes` left and two passengers, every cell `taken` answers for holding an
 /// infantryman, in a world `prepare` changed: the plane's Target afterwards. The plane always turns back.

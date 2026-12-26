@@ -26,7 +26,7 @@ use crate::render::beacon_art::BeaconArt;
 use crate::render::bridge_atlas::BridgeAtlas;
 use crate::render::building_zshape::BuildingZShape;
 use crate::render::entity_atlas_growth::{EntityAtlasCheck, EntityAtlasGrowth, GrowthSource};
-use crate::render::overlay_atlas::OverlayAtlas;
+use crate::render::overlay_atlas::{OverlayAtlas, OverlayRadarColors};
 use crate::render::palette_textures::PaletteSet;
 use crate::render::pixel_fx_sparkles::PixelFxCells;
 use crate::render::radar::anim::RadarAnimState;
@@ -168,6 +168,21 @@ impl MatchAtlases {
         self.bridge_atlas = None;
     }
 
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn drop_secondary_match_gpu(&mut self) {
+        self.atlas_check = Default::default();
+        self.building_zshape = None;
+        self.palette_set = None;
+        self.sidebar_cameo_atlas = None;
+        self.sidebar_chrome = None;
+        self.outcome_banner_side_art = None;
+        self.end_game_banner = None;
+        self.selection_overlay = None;
+        self.beacon_art = None;
+        self.shroud_buffer = None;
+        self.sw_sidebar_art = None;
+    }
+
     pub fn atlas_growth_published(&self) -> u64 {
         self.atlas_growth.published()
     }
@@ -209,6 +224,7 @@ impl MatchAtlases {
             self.sprite_atlas.as_mut(),
             self.tile_atlas.as_mut(),
             self.overlay_atlas.as_mut(),
+            self.bridge_atlas.as_mut(),
             zoom,
             hd_art_on,
         );
@@ -347,7 +363,7 @@ impl MatchAtlases {
         self.bridge_atlas.as_ref()
     }
 
-    pub(crate) fn sidebar_cameo_atlas(&self) -> Option<&SidebarCameoAtlas> {
+    pub fn sidebar_cameo_atlas(&self) -> Option<&SidebarCameoAtlas> {
         self.sidebar_cameo_atlas.as_ref()
     }
 
@@ -405,7 +421,7 @@ pub struct MapTerrainPresentation {
     overlays: crate::app::presentation::overlay_index::OverlayRenderIndex,
     terrain_objects: Vec<TerrainObject>,
     overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
-    overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    overlay_radar_colors: OverlayRadarColors,
     theater_name: String,
     theater_ext: String,
 }
@@ -417,7 +433,7 @@ impl Default for MapTerrainPresentation {
             overlays: Default::default(),
             terrain_objects: Vec::new(),
             overlay_names: BTreeMap::new(),
-            overlay_radar_colors: HashMap::new(),
+            overlay_radar_colors: OverlayRadarColors::default(),
             theater_name: "TEMPERATE".to_string(),
             theater_ext: "tem".to_string(),
         }
@@ -432,7 +448,7 @@ impl MapTerrainPresentation {
         overlays: Vec<OverlayEntry>,
         terrain_objects: Vec<TerrainObject>,
         overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
-        overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+        overlay_radar_colors: OverlayRadarColors,
         theater_name: String,
         theater_ext: String,
     ) {
@@ -484,9 +500,7 @@ impl MapTerrainPresentation {
         &self.overlay_names
     }
 
-    pub fn overlay_radar_colors(
-        &self,
-    ) -> &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]> {
+    pub fn overlay_radar_colors(&self) -> &OverlayRadarColors {
         &self.overlay_radar_colors
     }
 

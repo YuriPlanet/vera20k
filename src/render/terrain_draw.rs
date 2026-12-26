@@ -112,7 +112,8 @@ impl EditRecord {
 /// world camera (`docs/en/zoom-one-pass.md`) never replays: an overlapping edit
 /// then draws in a wave of its own, each fragment reading and writing only its
 /// own target pixel's snapshot word and Z, which is correct at any zoom (only
-/// more passes). Both share
+/// more passes). Nor does a page of HD art whose pictures bring their own
+/// outline ([`BatchTexture::own_cover`]): the replay reads the 1x one. Both share
 /// one atlas page, the one bound for `later`. A shadow replays only native
 /// palette bodies, whose stored word it can recompute exactly.
 fn replays<'a>(
@@ -140,7 +141,7 @@ fn replays<'a>(
         && camera.camera_pos.into_iter().all(whole)
         && instance.position.into_iter().all(whole)
         && instance.size.into_iter().all(|v| whole(v) && v >= 1.0)
-        && atlas(earlier.atlas_slot).is_some_and(texel_per_pixel)
+        && atlas(earlier.atlas_slot).is_some_and(|page| !page.own_cover && texel_per_pixel(page))
 }
 
 /// Reusable screen-tile grid backing `ObjectStages` and status batching across

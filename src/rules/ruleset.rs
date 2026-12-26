@@ -54,13 +54,13 @@ pub mod sections;
 pub mod sound_names;
 
 pub use general::DEFAULT_MISSING_CAMEO;
-pub use general::GeneralRules;
 pub(crate) use general::default_missing_cameo;
 pub use general::{
     DEFAULT_AMBIENT_CHANGE_RATE, DEFAULT_AMBIENT_CHANGE_STEP, DEFAULT_MAXIMUM_CHEER_RATE,
     DEFAULT_SURVIVOR_DIVISORS, ambient_change_terms, default_fog_rate, default_shroud_rate,
     read_cliff_back_impassability,
 };
+pub use general::{DropshipRemasteredTheme, GeneralRules};
 pub use sections::{
     BridgeRules, DetailRules, DifficultyRules, ElevationModel, GarrisonRules, GeneralBuildingTypes,
     ParadropList, PrismSupportRules, ProductionRules, RadiationRules,
@@ -1129,6 +1129,8 @@ pub struct RuleSet {
     /// Phobos `[GlobalControls] AllowParallelAIQueues=` and the
     /// `ForbidParallelAIQueues.*` category switches.
     parallel_ai_queues: crate::rules::phobos_parallel_ai_queues::ParallelAiQueueRules,
+    /// Phobos PR 2270 `[Basic] DropshipLoadout.*` scenario keys.
+    dropship_loadout: crate::rules::phobos_dropship_loadout::DropshipLoadoutRules,
     /// Rules-driven terrain land-type semantics keyed by TMP land byte.
     pub terrain_rules: TerrainRules,
     /// Native `[Tiberiums]` definitions in GameMD type order.

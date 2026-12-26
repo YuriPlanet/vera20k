@@ -1361,7 +1361,7 @@ fn ares_serial_ai_queues_hold_a_second_war_factory_until_the_exit() {
         .and_then(|factory| factory.object())
         .and_then(|object| object.entity_id)
         .unwrap();
-    exit_produced_object(
+    super::super::production_queue::exit_produced_object(
         &mut f.sim,
         &f.rules,
         weap_1,

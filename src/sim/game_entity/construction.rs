@@ -79,6 +79,7 @@ impl GameEntity {
             // a zero-length clock has no time left, whatever its anchor.
             attachments: None,
             seldom: Box::new(Seldom {
+                fuel_starved: false,
                 tracking_facts: Default::default(),
                 house_tracking_latches: Default::default(),
                 phobos_placement: Default::default(),

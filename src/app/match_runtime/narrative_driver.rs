@@ -92,7 +92,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
         }
         state.match_state.scenario_elapsed_clock.pause(wall_ms);
         super::sim_tick::prepare_replay_recording(
-            &state.match_state.sim_runtime,
+            &mut state.match_state.sim_runtime,
             &state.match_state.session,
             &state.match_state.startup,
             &mut state.match_state.match_diagnostics,

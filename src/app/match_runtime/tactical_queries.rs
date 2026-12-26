@@ -113,7 +113,7 @@ pub fn translucent_fog_viewer_for(
     local_owner: Option<&str>,
     sim: &Simulation,
 ) -> Option<InternedId> {
-    if !config.translucent_fog_enabled(sim.session()) || sandbox_full_visibility {
+    if !config.fog_conceals_objects(sim.session()) || sandbox_full_visibility {
         return None;
     }
     sim.interner().get(local_owner?)

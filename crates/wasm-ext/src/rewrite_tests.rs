@@ -87,6 +87,16 @@ fn run(wat: &str, budgets: &[u64]) -> Outcome {
     }
 }
 
+/// The stop reason of a Copilot guest whose `on_frame` traps.
+fn copilot_trap(wat: &str) -> String {
+    let bytes = wat::parse_str(wat).expect("test WAT parses");
+    let mut module = SimModule::load_copilot(&bytes, Limits::MAP).expect("module loads");
+    match module.call(Export::Frame, 1_000, &mut Calls::default()) {
+        Err(Fault::Trap(why)) => why,
+        other => panic!("expected a trap, got {other:?}"),
+    }
+}
+
 /// Float work whose NaNs a CPU may give any bits, integer work, a loop and a
 /// table call; each call adds one row of results to memory.
 const COMPUTE: &str = r#"
@@ -186,14 +196,16 @@ fn recursion_stops_at_the_weighted_depth_limit() {
 }
 
 #[test]
-fn a_trap_keeps_wasmtimes_raw_error_and_wasm_backtrace() {
+fn only_a_copilot_trap_keeps_wasmtimes_raw_error_and_wasm_backtrace() {
     let wat = r#"(module (memory (export "memory") 1)
       (func $outer (export "on_frame") (call $inner))
       (func $inner unreachable))"#;
-    let outcome = run(wat, &[0]);
-    let Err(Fault::Trap(why)) = &outcome.results[0] else {
-        panic!("expected a trap, got {:?}", outcome.results);
-    };
+    // Every machine must agree on an ordinary module's stop reason.
+    assert_eq!(
+        run(wat, &[1_000]).results,
+        vec![Err(Fault::Trap("wasm `unreachable` instruction executed".into()))]
+    );
+    let why = copilot_trap(wat);
     assert!(
         why.starts_with(
             "wasmtime error: wasm trap: wasm `unreachable` instruction executed; \
@@ -215,10 +227,7 @@ fn a_trap_detail_is_capped_after_the_raw_error() {
         r#"(module (memory (export "memory") 1)
           (func ${name} (export "on_frame") unreachable))"#
     );
-    let outcome = run(&wat, &[0]);
-    let Err(Fault::Trap(why)) = &outcome.results[0] else {
-        panic!("expected a trap, got {:?}", outcome.results);
-    };
+    let why = copilot_trap(&wat);
     assert!(
         why.starts_with(
             "wasmtime error: wasm trap: wasm `unreachable` instruction executed; \

@@ -1,17 +1,19 @@
 //! Owner-side player Worker (offline and explicit certified LAN experiment). Reuses the detached Bot Wasm host, not
 //! its bot claims, slot, saved state or native module-order receiver.
 use super::*;
-use crate::sim::command::CommandRecord;
+use crate::sim::command::{Command, CommandRecord};
 use crate::sim::ext_modules::player_proxy::{Admission, Copilot, ForceScope, Grant, Permissions, PlayerAuthority, Policy, ObservationFailure};
 use std::collections::BTreeSet;
 use crate::sim::ext_modules::bridge_policy::BridgeProfile;
 use vera20k_net::net::live_commands::{LiveCommandSession, automation::{AuthorityLease,Ticket,Execution}};
-use crate::sim::ext_modules::player_proxy::{Refusal,network_bookkeeping,Beacon,BeaconView};
+use crate::sim::ext_modules::player_proxy::{Refusal,Beacon,BeaconView};
 
 struct PendingNative {
     ticket: MailTicket,
     frame: u32,
     record: CommandRecord,
+    /// The same order as the native queue shows it.
+    command: Command,
     matches: u32,
     applied: bool,
     network_ticket: Option<Ticket>,
@@ -314,14 +316,18 @@ impl PlayerWorker {
             self.last_beacon_views=current_views;
             self.changed();
         }
+        // What the player has queued: neither another house's orders nor the
+        // Copilot's own one, which waits out the network delay in this queue.
         let mut pending = sim.pending_command_snapshot();
-        if live.is_some() { pending.retain(|entry| !network_bookkeeping(entry)); }
+        pending.retain(|entry| self.pilot.own_order(entry));
+        if let Some(own) = &self.pending
+            && let Some(index) = pending.iter().position(|entry| own.command == entry.payload) {
+            pending.remove(index);
+        }
         let blocked = manual_busy || sim.session().input_locked() || selected != self.selected
-            || sim.pending_local_command_count() != 0 || !pending.is_empty();
-        if self.pending.is_none() || manual_busy {
-            for entry in &pending {
-                self.pilot.hold_manual_order(entry).map_err(|e| format!("Copilot manual hold: {e:?}"))?;
-            }
+            || !pending.is_empty();
+        for entry in &pending {
+            self.pilot.hold_manual_order(sim, entry).map_err(|e| format!("Copilot manual hold: {e:?}"))?;
         }
         if blocked {
             self.observation_floor = frame.saturating_add(1);
@@ -373,6 +379,7 @@ impl PlayerWorker {
                     matches!(command,crate::sim::command::Command::Move { .. })
                     || (profile.stop() && matches!(command,crate::sim::command::Command::Stop { .. }))));
                 let mut network_ticket=None;
+                let issued = command.clone();
                 let admission = match command {
                     Some(command) => match self.pilot.stage(proposal.grant_generation, proposal.observed_frame, command) {
                         Ok(_) => {
@@ -399,7 +406,8 @@ impl PlayerWorker {
                 match admission {
                     Some(Admission::Queued(record)) => {
                         c.native_queued += 1;
-                        self.pending = Some(PendingNative { ticket, frame, record, matches: 0, applied: false, network_ticket });
+                        self.pending = Some(PendingNative { ticket, frame, record,
+                            command: issued.expect("an admitted order"), matches: 0, applied: false, network_ticket });
                         break;
                     }
                     Some(Admission::Refused(reason)) => log::debug!(target: "copilot", "refused ticket={} frame={frame} reason={reason:?}", ticket.sequence()),

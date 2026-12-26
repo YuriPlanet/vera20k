@@ -54,6 +54,7 @@ pub mod gpu_timer;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub mod graphics_loss;
 pub mod hd_art;
+pub mod hd_ground;
 pub mod hd_loader;
 pub mod hd_switch;
 pub mod hd_terrain;
@@ -81,6 +82,7 @@ pub mod picture_stream;
 pub mod picture_zoom;
 pub mod pixel_fx_sparkles;
 pub mod radar;
+pub mod radar_coverage;
 pub mod radial_indicator;
 pub mod radiation_beam;
 pub mod retained_hud;

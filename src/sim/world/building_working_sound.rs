@@ -28,7 +28,7 @@
 //! authors through the production rules owner. The sim side draws no RNG and
 //! writes no timer.
 
-use super::{FrameEffects, SimSoundEvent, Simulation};
+use super::{FrameEffects, SimSoundEvent};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -177,32 +177,28 @@ pub(super) fn working_sound_owner_coord(
         .map(crate::sim::world::Simulation::movement_sound_world)
 }
 
-impl Simulation {
-    /// The destructor's Release (`0x0043BD1A`), for a building whose type
-    /// can have given the handle a sound.
-    pub(super) fn release_building_working_sound(
-        interner: &StringInterner,
-        substrate: &ObjectSubstrate,
-        sound_events: &mut FrameChannel<SimSoundEvent>,
-        id: u64,
-        rules: &RuleSet,
-    ) {
-        let Some(entity) = substrate.entities.get(id) else {
-            return;
-        };
-        if entity.category() != EntityCategory::Structure {
-            return;
-        }
-        let authored = interner
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| {
-                object.working_sound.is_some() || object.not_working_sound.is_some()
-            });
-        if authored {
-            sound_events.emit(SimSoundEvent::ObjectSoundReleased {
-                owner: working_sound_owner(id),
-            });
-        }
+/// The destructor's Release (`0x0043BD1A`), for a building whose type
+/// can have given the handle a sound.
+pub(super) fn release_building_working_sound(
+    interner: &StringInterner,
+    substrate: &ObjectSubstrate,
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if entity.category() != EntityCategory::Structure {
+        return;
+    }
+    let authored = interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| object.working_sound.is_some() || object.not_working_sound.is_some());
+    if authored {
+        sound_events.emit(SimSoundEvent::ObjectSoundReleased {
+            owner: working_sound_owner(id),
+        });
     }
 }
 

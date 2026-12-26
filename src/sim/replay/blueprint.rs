@@ -24,6 +24,8 @@ use crate::skirmish_modes::MpModeClass;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchStartBlueprint {
     admitted: ScenarioSession,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) continuation_locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
     #[serde(flatten)]
     launch: ReplayLaunch,
 }
@@ -73,6 +75,10 @@ pub struct AuthoredMatchStart {
     constructor_roster: PreFillHouseRoster,
     options: GameOptions,
     teams: Option<u8>,
+    /// The seats' own starting credits (`SkirmishLaunchOptions::seat_credits`).
+    /// Left out while empty, so a replay without them reads as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    seat_credits: Vec<crate::skirmish_launch::SeatCredits>,
     quick_coop_starts: bool,
     personal_rules: PersonalRules,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -106,11 +112,13 @@ impl MatchStartBlueprint {
                 anyhow::ensure!(
                     !options.quick_coop_starts
                         && options.campaign_carry_over.is_none()
+                        && options.continuation_locals.is_none()
                         && !options.personal_rules.in_effect(),
                     "MapHouses playback does not use stock slot launch options"
                 );
                 let blueprint = Self {
                     admitted: admitted.clone().with_replay_view(None),
+                    continuation_locals: None,
                     launch: ReplayLaunch::Campaign(CampaignReplayStart::MapHouses(
                         MapHouseReplayStart {
                             map_houses: start.clone(),
@@ -144,6 +152,7 @@ impl MatchStartBlueprint {
             constructor_roster: launch.pre_fill_house_roster().into_owned(),
             options: launch.options.to_game_options(launch.ai_player_count),
             teams: launch.options.teams,
+            seat_credits: launch.options.seat_credits.clone(),
             quick_coop_starts: options.quick_coop_starts,
             personal_rules: options.personal_rules,
             campaign_carry_over: options.campaign_carry_over,
@@ -158,6 +167,7 @@ impl MatchStartBlueprint {
         };
         let blueprint = Self {
             admitted: admitted.clone(),
+            continuation_locals: options.continuation_locals,
             launch,
         };
         blueprint.validate()?;
@@ -197,6 +207,12 @@ impl MatchStartBlueprint {
     }
 
     pub fn validate(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.continuation_locals.is_none()
+                || (self.campaign_carry_over().is_some()
+                    && matches!(self.launch(), ReplayLaunch::Cooperative(_))),
+            "local variables require a continuing co-op match"
+        );
         if let Some(start) = self.map_houses() {
             start.validate()?;
             anyhow::ensure!(
@@ -265,6 +281,68 @@ impl MatchStartBlueprint {
         map_file: &str,
         vera_commander_slots: &[u8],
     ) -> Result<MatchLaunchDescriptor> {
+        self.launch_for_playback(map_file, vera_commander_slots, false)
+    }
+
+    pub(super) fn recorded_seats(&self) -> &[BotSeat] {
+        self.slot_facts().map_or(&[], |s| s.bot_seats.as_slice())
+    }
+
+    /// House names use the opponent's ordinal. Controller bindings use
+    /// raw lobby slots, which can include observers and empty slots.
+    pub(super) fn controller_names(&self, commanders: &[u8]) -> Vec<(String, String)> {
+        let Some(facts) = self.slot_facts() else {
+            return Vec::new();
+        };
+        facts
+            .opponents
+            .iter()
+            .enumerate()
+            .map(|(i, ai)| {
+                let slot = ai.raw_slot_index;
+                let label = if let Some(bot) = facts
+                    .bot_seats
+                    .iter()
+                    .find(|bot| bot.raw_slot_index == slot)
+                {
+                    let stem = bot
+                        .file
+                        .rsplit_once('.')
+                        .map_or(bot.file.as_str(), |(stem, _)| stem);
+                    let stem = stem
+                        .rsplit_once('-')
+                        .filter(|(name, suffix)| {
+                            !name.is_empty() && suffix.len() >= 8 && bot.sha256.starts_with(suffix)
+                        })
+                        .map_or(stem, |(name, _)| name);
+                    let short: String = stem
+                        .chars()
+                        .filter(|&c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
+                        .take(18)
+                        .collect();
+                    if short.trim().is_empty() {
+                        "Bot".into()
+                    } else {
+                        short
+                    }
+                } else if commanders.contains(&slot) {
+                    "VERA AI".into()
+                } else if facts.original_ai_slots.contains(&slot) {
+                    "Original AI".into()
+                } else {
+                    "Computer".into()
+                };
+                (crate::skirmish_launch::computer_house_name(i), label)
+            })
+            .collect()
+    }
+
+    pub(super) fn launch_for_playback(
+        &self,
+        map_file: &str,
+        vera_commander_slots: &[u8],
+        recorded: bool,
+    ) -> Result<MatchLaunchDescriptor> {
         self.validate()?;
         let facts = self
             .slot_facts()
@@ -282,6 +360,9 @@ impl MatchStartBlueprint {
         };
         let mut options = SkirmishLaunchOptions::from_game_options(&facts.options);
         options.teams = facts.teams;
+        options
+            .set_seat_credits(facts.seat_credits.clone())
+            .map_err(|error| anyhow::anyhow!(error))?;
         let mut session = SkirmishLaunchSession::from_rows(
             mode,
             Some(map_file.to_owned()),
@@ -308,9 +389,17 @@ impl MatchStartBlueprint {
             .set_bot_seats(facts.bot_seats.clone())
             .map_err(anyhow::Error::msg)
             .context("invalid replay bot seats")?;
+        if recorded {
+            anyhow::ensure!(
+                !session.bot_seats().is_empty(),
+                "no bot seats in input replay"
+            );
+            session.retain_replay_bot_inputs();
+        }
         let mut launch = MatchLaunchDescriptor::from_resolved(session)
             .map_err(anyhow::Error::msg)
             .context("invalid replay launch")?
+            .with_continuation_locals(self.continuation_locals.clone())
             .with_rule_policy(self.admitted.rule_policy())
             .with_control_grants(self.admitted.control_grants().to_vec());
         if facts.quick_coop_starts {

@@ -139,6 +139,127 @@ fn reveal_inserted_sight(sim: &mut Simulation, stable_id: u64) {
 }
 
 #[test]
+fn spy_sat_passes_require_both_match_fog_and_an_opted_in_ruleset() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let (mut sim, stock, _) = fixture();
+    let extended = RuleSet::from_ini(&IniFile::from_str("[General]\nSpySatPasses=yes\n")).unwrap();
+    assert!(extended.general.spy_sat_passes && !stock.general.spy_sat_passes);
+    for mode in [
+        ScenarioGameMode::Skirmish,
+        ScenarioGameMode::Lan,
+        ScenarioGameMode::Wol,
+        ScenarioGameMode::Campaign,
+    ] {
+        sim.session.set_game_mode(mode);
+        sim.session.game_options_mut_for_test().fog_of_war = false;
+        assert!(!sim.session.uses_spy_sat_passes(&extended));
+        sim.session.game_options_mut_for_test().fog_of_war = true;
+        assert!(!sim.session.uses_spy_sat_passes(&stock));
+        assert_eq!(
+            sim.session.uses_spy_sat_passes(&extended),
+            mode != ScenarioGameMode::Campaign
+        );
+    }
+}
+
+#[test]
+fn spy_sat_passes_share_one_orbit_and_drop_with_the_last_working_uplink() {
+    use crate::map::playfield::PlayfieldBounds;
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let (mut sim, mut rules, owner) = fixture();
+    rules.general.spy_sat_passes = true;
+    sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+    sim.session.game_options_mut_for_test().fog_of_war = true;
+    sim.session.set_current_house_for_test(Some(owner));
+    sim.session.set_total_sim_ms_for_test(13_000);
+    sim.set_playfield_bounds_for_test(Some(PlayfieldBounds {
+        base: 12,
+        off_fc: 0,
+        off_100: 0,
+        off_104: 12,
+        off_108: 10,
+    }));
+    let other = sim.interner.intern("Other");
+    for viewer in [owner, other] {
+        sim.fog.set_ground_bits_for_test(viewer, 12, 12, 0x08);
+    }
+    let refresh = |sim: &mut Simulation| {
+        sim.prepare_match_fog_view("Americans", &rules);
+        sim.fog.satellite_pass(owner)
+    };
+    assert_eq!(refresh(&mut sim), None);
+    insert_structure(&mut sim, 1, owner, "GASPYSAT", 4);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
+    assert!(!sim.houses[&owner].spy_sat_active());
+    assert!(!sim.fog.whole_map_revealed_for_owner(owner));
+    let hash = sim.state_hash();
+    let scan = refresh(&mut sim).expect("a powered uplink");
+    assert!(sim.fog.is_cell_visible(owner, 12, 12));
+    assert!(!sim.fog.is_cell_visible(other, 12, 12));
+    assert!(!sim.fog.is_cell_revealed(owner, 11, 12));
+    assert_eq!(sim.state_hash(), hash);
+    let copy = sim.fog.presentation_copy(Some(owner), Default::default());
+    assert_eq!(copy.satellite_pass(owner), Some(scan));
+    let switched = sim.fog.presentation_copy(Some(other), copy);
+    assert_eq!(switched.satellite_pass(other), None);
+    assert!(!switched.is_cell_visible(other, 12, 12));
+    assert_eq!(refresh(&mut sim), Some(scan));
+    sim.session.set_total_sim_ms_for_test(17_000);
+    refresh(&mut sim);
+    assert!(!sim.fog.is_cell_visible(owner, 12, 12));
+    assert!(sim.fog.is_cell_revealed(owner, 12, 12));
+    sim.session.set_total_sim_ms_for_test(13_000);
+    insert_structure(&mut sim, 2, owner, "GASPYSAT", 6);
+    assert_eq!(refresh(&mut sim), Some(scan));
+    sim.power_states
+        .house_mut(owner)
+        .set_total_drain_for_test(100);
+    assert_eq!(refresh(&mut sim), None);
+    assert!(!sim.fog.is_cell_visible(owner, 12, 12));
+    sim.power_states
+        .house_mut(owner)
+        .set_total_output_for_test(100);
+    assert_eq!(refresh(&mut sim), Some(scan));
+    vision::apply_gap_generators(
+        &mut sim.fog,
+        &sim.house_alliances,
+        &[(other, 12, 12, 3)],
+        &sim.interner,
+    );
+    assert_eq!(sim.fog.unit_fog_light(owner, 12, 12), 0);
+    for id in [1, 2] {
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(true);
+        assert_eq!(refresh(&mut sim), (id == 1).then_some(scan));
+    }
+}
+
+#[test]
 fn gsi_04_18_spy_sat_latch_and_persisted_fog_are_hash_authority() {
     let (mut sim, _rules, owner) = fixture();
     let baseline = sim.state_hash();

@@ -53,6 +53,9 @@ pub(super) fn request_start(
     if super::super::start_phase(protocol.as_ref()).in_progress() {
         return Ok(());
     }
+    if let Some(service)=lan_service.as_mut().filter(|_|!is_wol) {
+        service.drop_stale_automation_review(session);
+    }
     if !is_wol && lan_service.as_ref().is_some_and(|service|service.automation_prepared()) {
         anyhow::ensure!(crate::app::shell_wol::host_start_rules_ready(wol.as_ref(),session,process_assets),
             "Room rules are no longer ready");

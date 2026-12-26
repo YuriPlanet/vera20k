@@ -182,6 +182,13 @@ impl PlatformWindow {
     }
 
     #[cfg(target_os = "horizon")]
+    pub fn horizon_set_pad_diagnostic(&self, diagnostic: bool) {
+        if let Some(window) = self.winit() {
+            window.horizon_set_pad_diagnostic(diagnostic);
+        }
+    }
+
+    #[cfg(target_os = "horizon")]
     pub fn set_ime_initial_text(&self, text: &str) {
         if let Some(window) = self.winit() {
             window.set_ime_initial_text(text);
@@ -192,6 +199,14 @@ impl PlatformWindow {
     pub fn set_ime_purpose(&self, purpose: winit::window::ImePurpose) {
         if let Some(window) = self.winit() {
             window.set_ime_purpose(purpose);
+        }
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn horizon_take_pad_sample(&self) -> (winit::platform::horizon::PadSample, u64, u64) {
+        match self.winit() {
+            Some(window) => window.horizon_take_pad_sample(),
+            None => (Default::default(), 0, 0),
         }
     }
 

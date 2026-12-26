@@ -610,6 +610,30 @@ fn outcome_recorder(kind: i32, key: i32) -> TriggerDef {
     }
 }
 
+/// `OrderSucceeded` goes to a StandardPlayer seat only.
+const OUTCOME_SEAT: ModuleSource = ModuleSource::Bot(0);
+
+fn outcome_arena(rules: &RuleSet) -> (Simulation, [u64; 3]) {
+    let (mut sim, units) = arena(rules);
+    let policy = crate::skirmish_launch::BotSeatPolicy::StandardPlayer;
+    let claims = sim.ext_modules_mut().claims_mut_for_test();
+    assert!(claims.seat_bot_with_policy_for_test(0, 0, policy));
+    (sim, units)
+}
+
+#[test]
+fn order_succeeded_is_unknown_to_ordinary_modules() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let table = vera20k_wasm_ext::triggers::TABLE_EVENT;
+    let (known, status) = sim.with_module_host(&rules, ModuleSource::Map, |host| {
+        let def = outcome_recorder(EVENT_ORDER_SUCCEEDED, 0x100);
+        let (_, status) = host.create_trigger(&def).expect("a valid trigger");
+        (host.has_kind(table, EVENT_ORDER_SUCCEEDED), status)
+    });
+    assert_eq!((known, status), (false, Status::Unsupported));
+}
+
 /// Adds an outcome recorder for `kind`; `bind` is the actor for a `Commanded`
 /// subscription (its event scope is object).
 fn add_outcome_recorder(
@@ -619,7 +643,7 @@ fn add_outcome_recorder(
     key: i32,
     bind: Option<u64>,
 ) -> i64 {
-    let source = ModuleSource::Map;
+    let source = OUTCOME_SEAT;
     let (handle, status) = sim.with_module_host(rules, source, |host| {
         let (handle, status) = host
             .create_trigger(&outcome_recorder(kind, key))
@@ -642,7 +666,7 @@ fn add_outcome_recorder(
 
 /// The records the map module received since the last drain.
 fn outcome_records(sim: &mut Simulation) -> Vec<EventRecord> {
-    let source = ModuleSource::Map;
+    let source = OUTCOME_SEAT;
     let count = sim.module_triggers_mut().prepare_delivery(source);
     sim.module_triggers_mut().take(source, count)
 }
@@ -663,7 +687,7 @@ fn field(record: &EventRecord) -> (i32, i64, i64, i64, i64, i64, i64, i32) {
 #[test]
 fn house_wide_successes_emit_order_succeeded_once_with_command_fields() {
     let rules = rules();
-    let (mut sim, _) = arena(&rules);
+    let (mut sim, _) = outcome_arena(&rules);
     let owner = sim.houses().order()[0];
     let mtnk = sim.interner().get("MTNK").expect("MTNK interned");
     // Only the new event is listened to: the outer outcome early-return must
@@ -767,7 +791,7 @@ fn house_wide_successes_emit_order_succeeded_once_with_command_fields() {
 #[test]
 fn actor_successes_keep_commanded_only() {
     let rules = rules();
-    let (mut sim, [tank, ..]) = arena(&rules);
+    let (mut sim, [tank, ..]) = outcome_arena(&rules);
     let owner = sim.houses().order()[0];
     let _succeeded = add_outcome_recorder(&mut sim, &rules, EVENT_ORDER_SUCCEEDED, 0x120, None);
     let _commanded = add_outcome_recorder(&mut sim, &rules, EVENT_COMMANDED, 0x121, Some(tank));
@@ -820,7 +844,7 @@ fn actor_successes_keep_commanded_only() {
 #[test]
 fn refused_house_wide_command_emits_only_order_refused() {
     let rules = rules();
-    let (mut sim, _) = arena(&rules);
+    let (mut sim, _) = outcome_arena(&rules);
     let owner = sim.houses().order()[0];
     let mtnk = sim.interner().get("MTNK").expect("MTNK interned");
     let _succeeded = add_outcome_recorder(&mut sim, &rules, EVENT_ORDER_SUCCEEDED, 0x130, None);
@@ -859,4 +883,62 @@ fn refused_house_wide_command_emits_only_order_refused() {
         )
     );
     assert_eq!(got[0].trigger, refused as i64);
+}
+
+
+/// Bots can act out of seat order in one frame, as their triggers fire in the
+/// order they were raised. Their orders still go out seat by seat.
+#[test]
+fn recorded_bots_play_back_in_any_seat_order() {
+    use crate::sim::ext_state::recorded::{BotOperation, RecordedBotInput};
+    let rules = rules();
+    let (mut sim, [tank, other, _]) = arena(&rules);
+    // Russians and Americans, each played by a bot.
+    let americans = sim.interner().get("Americans").unwrap();
+    let americans = sim.houses_mut_for_test().get_mut(&americans).unwrap();
+    americans.set_is_human_for_test(false);
+    americans.set_player_control_for_test(false);
+    let claims = sim.ext_modules_mut().claims_mut_for_test();
+    assert!(claims.seat_bot_for_test(0, 1) && claims.seat_bot_for_test(1, 2));
+    let input = |seat: u8, unit: u64| RecordedBotInput {
+        seat,
+        operation: BotOperation::Order {
+            house: crate::sim::ext_modules::house_ref(usize::from(seat) - 1),
+            // Stop.
+            kind: 2,
+            target: 0,
+            value: 0,
+            units: vec![unit as i64],
+        },
+    };
+    let stop = |seat| RecordedBotInput {
+        seat,
+        operation: BotOperation::Stop {
+            reason: "backlog".into(),
+        },
+    };
+    let roster = [
+        (1, "a".to_owned()),
+        (2, "b".to_owned()),
+        (3, "c".to_owned()),
+    ];
+    let bots = sim.ext_modules_mut().recorded_bots_mut();
+    bots.reserve_for_test(&roster);
+    bots.queue(&[stop(3), input(2, other), input(1, tank)])
+        .unwrap();
+    crate::sim::ext_modules::recorded::deliver(
+        &mut sim,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    let bots = sim.ext_modules_mut().recorded_bots_mut();
+    bots.check().unwrap();
+    assert_eq!(bots.stopped(), [3]);
+    let units: Vec<_> = bots
+        .waiting_orders()
+        .iter()
+        .map(|o| o.units.clone())
+        .collect();
+    assert_eq!(units, [vec![tank], vec![other]]);
 }

@@ -43,13 +43,13 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::AppState;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 use crate::app::frontend::movies_page::MoviesPage;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 use crate::app::frontend::shell_art::ShellArt;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 use crate::app::maps::Maps;
 use crate::app::shell_saved_games::SavedGameInput;
 use crate::ui::shell::geom::RectPx;
@@ -58,83 +58,20 @@ use winit::event::Ime;
 
 use crate::app::types::ImeTarget;
 
-/// Current character count of a WOL login edit, including password fields,
-/// so replacing a pre-filled or mistyped password clears the full field even
-/// though the password text itself is never seeded into the system keyboard.
-#[cfg(target_os = "horizon")]
-fn wol_edit_char_len(
-    dialogs: &crate::ui::shell::controller::DialogController,
-    dialog: crate::ui::shell::descriptor::DialogResourceId,
-    control: u16,
-) -> usize {
-    use vera20k_gui::{Prop, Value};
-    dialogs
-        .control(dialog, control)
-        .and_then(|node| dialogs.gui().get(node, Prop::Text).ok().flatten())
-        .and_then(|value| match value {
-            Value::Text(text) => Some(text.chars().count()),
-            _ => None,
-        })
-        .unwrap_or(0)
-}
-
-/// What the focused edit already holds: the system keyboard opens on it.
-#[cfg(target_os = "horizon")]
-fn seed_text(
-    frontend: &crate::app::frontend::state::FrontendState,
-    saved_games: &crate::app::saved_games_page::SavedGamesPage,
-    in_game_browser: Option<&crate::ui::skirmish_shell::SavedSeedBrowserState<std::path::PathBuf>>,
-    dialogs: &crate::ui::shell::controller::DialogController,
-    target: Option<ImeTarget>,
-) -> String {
-    let browser_edit = |browser: Option<
-        &crate::ui::skirmish_shell::SavedSeedBrowserState<std::path::PathBuf>,
-    >| browser.map(|browser| String::from_utf16_lossy(&browser.edit().units));
-    match target {
-        Some(ImeTarget::SkirmishPlayerName) => frontend.skirmish_shell_state.player_name().to_owned(),
-        Some(ImeTarget::MainMenuConversionName) => {
-            browser_edit(saved_games.browser()).unwrap_or_default()
-        }
-        Some(ImeTarget::InGameConversionName) => browser_edit(in_game_browser).unwrap_or_default(),
-        Some(ImeTarget::ChooseMapSearch) => frontend
-            .skirmish_shell_state
-            .choose_map_modal()
-            .map(|modal| modal.search.clone())
-            .unwrap_or_default(),
-        // A password never goes back into the system keyboard's buffer.
-        Some(ImeTarget::WolLoginEdit {
-            dialog,
-            control,
-            secret: false,
-        }) => {
-            use vera20k_gui::{Prop, Value};
-            dialogs
-                .control(dialog, control)
-                .and_then(|node| dialogs.gui().get(node, Prop::Text).ok().flatten())
-                .and_then(|value| match value {
-                    Value::Text(text) => Some(text.clone()),
-                    _ => None,
-                })
-                .unwrap_or_default()
-        }
-        _ => String::new(),
-    }
-}
-
 /// The edit that takes keys now, with its rectangle in window pixels.
 /// The dialogs the key dispatch serves first leave none.
 fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
     if state.frontend.main_menu_dialog_open()
-        || crate::app::input::coop_score::active(&state.frontend.chrome, &state.frontend.scores)
+        || (cfg!(not(target_os = "horizon"))
+            && crate::app::input::coop_score::active(
+                &state.frontend.chrome,
+                &state.frontend.scores,
+            ))
         || crate::app::frontend::preview_zoom::is_open(state.frontend.skirmish_aux.preview_zoom())
     {
         return None;
     }
-    #[cfg(target_os = "horizon")]
-    if let Some(target) = wol_login_edit(&state.platform, &state.frontend, &state.dialogs) {
-        return Some(target);
-    }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -163,14 +100,14 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
             &state.exit,
         )
     }
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
     {
         edit_target(state)
     }
 }
 
 /// The desktop's and the browser's edits that take an input method.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
 fn edit_target<R>(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
@@ -258,37 +195,6 @@ fn edit_target<R>(
             None => rect,
         };
         return Some((target, rect));
-    }
-    #[cfg(target_os = "horizon")]
-    if platform.focus.window_active()
-        && matches!(
-            crate::app::input::precedence::input_layer(
-                platform,
-                renderer,
-                shell_art,
-                frontend,
-                movie_player,
-                movies,
-                match_state,
-                rules,
-                settings,
-                saved_games,
-                exit,
-            ),
-            InputLayer::Screen(ScreenPage::Skirmish)
-        )
-        && crate::ui::skirmish_shell::page::player_name_focused(dialogs)
-    {
-        // Horizon uses a system keyboard that ignores the candidate position.
-        return Some((
-            ImeTarget::SkirmishPlayerName,
-            RectPx {
-                x: 0,
-                y: 0,
-                w: 1,
-                h: 1,
-            },
-        ));
     }
     [
         (
@@ -417,11 +323,12 @@ fn edit_target<R>(
     .find_map(|(target, rect)| rect.map(|rect| (target, rect)))
 }
 
-/// Android: the in-game line, else the focused `Edit` of a GUI page. The
-/// keyboard shows for a tapped edit only: the pages focus their edits when
-/// they open, and a tap arms the dialog the player means
-/// (`ui::shell::controller`, `util::android_ime`).
-#[cfg(target_os = "android")]
+/// Android and Horizon: the in-game line, cheat panel, or focused `Edit` of
+/// any GUI page. On Android the keyboard shows for a tapped edit only
+/// (`ui::shell::controller`, `util::android_ime`). On Horizon enabling IME
+/// never pops the modal software keyboard by itself — `pointer_button_opens_keyboard`
+/// explicitly triggers `request_ime_open()` on a completed tap/click.
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 fn edit_target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
     if let Some(rect) = crate::app::cheat_panel_runtime::ime_edit_rect(
         state.frontend.chrome.screen(),
@@ -432,166 +339,123 @@ fn edit_target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
     ) {
         return Some((ImeTarget::CheatPanel, rect));
     }
-    if let Some(rect) = crate::app::input::messages::ime_edit_rect(
+    if !(cfg!(target_os = "horizon") && state.match_state.menus.is_open())
+        && let Some(rect) = crate::app::input::messages::ime_edit_rect(
         &state.renderer,
         state.frontend.chrome.screen(),
         &state.match_state.messages,
     ) {
         return Some((ImeTarget::InGameChat, rect));
     }
-    if let Some((screen, edit)) = gui_edit(state)
-        && (!screen.needs_tap() || gui_armed(state))
-    {
+    if let Some((screen, edit)) = gui_edit(state) {
+        #[cfg(target_os = "android")]
+        if screen.needs_tap() && !gui_armed(state) {
+            return None;
+        }
+        #[cfg(target_os = "horizon")]
+        let _ = screen;
         return Some((ImeTarget::Gui, edit.rect));
     }
     None
 }
 
-/// The Online login page and its account dialog use the shell's focused edit.
 #[cfg(target_os = "horizon")]
-fn wol_login_edit(
-    platform: &crate::app::PlatformState,
-    frontend: &crate::app::frontend::state::FrontendState,
-    dialogs: &crate::ui::shell::controller::DialogController,
-) -> Option<(ImeTarget, RectPx)> {
-    use crate::ui::{wol_account, wol_login};
-    use vera20k_gui::{NodeKind, Prop, Value};
-
-    let visit = frontend.wol.as_ref()?;
-    // Only the login page (and its account dialog) takes this edit.
-    visit.login()?;
-    if !platform.focus.window_active()
-        || frontend.chrome.shell_route() != crate::app::shell_route::ShellRoute::Wol
-    {
-        return None;
-    }
-    let dialog = dialogs.top_id()?;
-    if dialog != wol_login::DIALOG && dialog != wol_account::POPUP {
-        return None;
-    }
-    let control = dialogs.focused_control(dialog)?;
-    let node = dialogs.control(dialog, control)?;
-    let gui = dialogs.gui();
-    if gui.tree().kind(node).ok()? != NodeKind::Edit {
-        return None;
-    }
-    let rect = gui.tree().screen_rect(node).ok()?;
-    let secret = control == wol_login::PASSWORD
-        || matches!(
-            gui.get(node, Prop::Password).ok().flatten(),
-            Some(Value::Bool(true))
-        );
-    Some((
-        ImeTarget::WolLoginEdit {
-            dialog,
-            control,
-            secret,
-        },
-        RectPx::new(rect.x, rect.y, rect.w, rect.h),
-    ))
-}
-
-#[cfg(target_os = "horizon")]
-fn edit_under_pointer(
-    found: Option<(ImeTarget, RectPx)>,
+fn horizon_window_cursor_px(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
-    dialogs: &crate::ui::shell::controller::DialogController,
     input: &crate::app::input::state::MatchInputState,
-) -> Option<ImeTarget> {
-    let (target, rect) = found?;
-    let (x, y) = input.cursor_px();
-    if target == ImeTarget::SkirmishPlayerName {
-        return crate::ui::skirmish_shell::page::over_name(dialogs, x, y).then_some(target);
-    }
-    let rect = if target == ImeTarget::ChooseMapSearch {
-        crate::app::frontend::shell_layout::choose_map_layout(
-            renderer,
-            frontend.chrome.screen(),
-            frontend.chrome.shell_route(),
-            &frontend.skirmish_shell_state,
-        )
-        .map_search
-    } else {
-        rect
-    };
-    let (x, y) = if *frontend.chrome.screen() == crate::app::GameScreen::MainMenu {
-        (x, y)
+) -> (i32, i32) {
+    if *frontend.chrome.screen() == crate::app::GameScreen::MainMenu {
+        input.cursor_px()
     } else {
         let (x, y) = input.window_cursor_position(renderer.tactical_zoom(frontend.chrome.screen()));
         (x.floor() as i32, y.floor() as i32)
-    };
-    rect.contains(x, y).then_some(target)
+    }
 }
 
-/// A complete click on the same edit opens the keyboard, even if it was
-/// already focused. A programmatic focus change alone only enables IME.
 #[cfg(target_os = "horizon")]
-pub(crate) fn pointer_button_opens_keyboard<R>(
-    platform: &mut crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    shell_art: &ShellArt,
-    frontend: &crate::app::frontend::state::FrontendState,
-    dialogs: &crate::ui::shell::controller::DialogController,
-    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
-    maps: &Maps,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
-    match_state: &crate::app::match_runtime::state::MatchState,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    saved_games: &crate::app::saved_games_page::SavedGamesPage,
-    strings: &crate::app::strings::Strings,
-    exit: &crate::app::process_exit::ProcessExit,
-    pressed: bool,
-) -> bool {
-    let found = if frontend.main_menu_dialog_open()
-        || crate::app::input::coop_score::active(&frontend.chrome, &frontend.scores)
-        || crate::app::frontend::preview_zoom::is_open(frontend.skirmish_aux.preview_zoom())
-    {
-        None
-    } else if let Some(found) = wol_login_edit(platform, frontend, dialogs) {
-        Some(found)
-    } else {
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                frontend.chrome.shell_route(),
-                frontend.chrome.screen(),
-            ),
-            shell_rules,
-            match_state.sim_runtime.rules(),
-        );
-        edit_target(
-            platform,
-            renderer,
-            shell_art,
-            frontend,
-            dialogs,
-            shell_layout,
-            maps,
-            movie_player,
-            movies,
-            match_state,
-            rules,
-            process_assets,
-            strings,
-            settings,
-            saved_games,
-            exit,
-        )
-    };
-    let edit = edit_under_pointer(found, renderer, frontend, dialogs, &match_state.input);
+fn horizon_edit((screen, gui): (GuiScreen, &vera20k_gui::Gui)) -> Option<(u8, vera20k_gui::NodeId, bool)> {
+    let node = gui.focus()?;
+    let secret = matches!(
+        gui.get(node, vera20k_gui::Prop::Password).ok().flatten(),
+        Some(vera20k_gui::Value::Bool(true))
+    );
+    Some((screen as u8, node, secret))
+}
+
+/// A complete click/tap on any editable text field opens the Switch system
+/// keyboard, even if that field was already focused. A programmatic focus
+/// change alone only enables IME.
+#[cfg(target_os = "horizon")]
+pub(crate) fn pointer_button_opens_keyboard(state: &mut AppState, pressed: bool) -> bool {
+    let pos = horizon_window_cursor_px(
+        &state.renderer,
+        &state.frontend,
+        &state.match_state.input,
+    );
     if pressed {
-        platform.ime.set_horizon_pointer_edit(edit);
+        // DialogController::note_edit_press / WOL page & lobby handlers set
+        // `request_show()` whenever the press landed on a `NodeKind::Edit`,
+        // regardless of display scaling or modal coordinate spaces.
+        let gui_tapped = crate::util::android_ime::take_show_request();
+        let down = if state.frontend.main_menu_dialog_open()
+            || crate::app::frontend::preview_zoom::is_open(
+                state.frontend.skirmish_aux.preview_zoom(),
+            )
+        {
+            None
+        } else if gui_tapped && gui_edit(state).is_some() {
+            Some((ImeTarget::Gui, pos))
+        } else if let Some(rect) = crate::app::cheat_panel_runtime::ime_edit_rect(
+            state.frontend.chrome.screen(),
+            state.match_state.cheat_panel(),
+            state.match_state.menus.is_open(),
+            state.match_state.paused(),
+            state.match_state.is_input_locked(),
+        ) && rect.contains(pos.0, pos.1)
+        {
+            Some((ImeTarget::CheatPanel, pos))
+        } else if !state.match_state.menus.is_open()
+            && if state.match_state.messages.box_owns_edit() {
+                let input = &state.match_state.input;
+                state.match_state.messages.chat_box().hit(
+                    input.cursor_x() as i32,
+                    input.cursor_y() as i32,
+                ) == Some(crate::ui::chat_box::ChatBoxHit::Input)
+            } else {
+                crate::app::input::messages::ime_edit_rect(
+                    &state.renderer,
+                    state.frontend.chrome.screen(),
+                    &state.match_state.messages,
+                )
+                .is_some_and(|rect| rect.contains(pos.0, pos.1))
+            }
+        {
+            Some((ImeTarget::InGameChat, pos))
+        } else {
+            None
+        };
+        let edit = if matches!(down, Some((ImeTarget::Gui, _))) {
+            gui_screen(state).and_then(horizon_edit)
+        } else {
+            None
+        };
+        state.platform.ime.set_horizon_edit(edit);
+        state.platform.ime.set_horizon_pointer_edit(down);
         return false;
     }
-    if platform
-        .ime
-        .take_horizon_pointer_edit()
-        .is_some_and(|down| Some(down) == edit)
+    let Some((down_target, (dx, dy))) = state.platform.ime.take_horizon_pointer_edit() else {
+        return false;
+    };
+    if (pos.0 - dx).abs() > 24 || (pos.1 - dy).abs() > 24 {
+        return false;
+    }
+    if target(state).map(|(t, _)| t) == Some(down_target)
+        && (down_target != ImeTarget::Gui
+            || gui_screen(state).and_then(horizon_edit) == state.platform.ime.horizon_edit())
     {
-        log::info!("Switch keyboard requested for {edit:?}");
+        state.platform.ime.open_horizon_keyboard(down_target);
+        log::info!("Switch keyboard requested for {down_target:?}");
         return true;
     }
     false
@@ -618,17 +482,29 @@ pub(crate) fn sync(state: &mut AppState) {
     // Refresh while an edit remains targeted so re-opening the keyboard on the
     // same edit starts from its updated text (passwords stay empty).
     #[cfg(target_os = "horizon")]
-    let seed = target
-        .map(|_| {
-            seed_text(
-                &state.frontend,
-                &state.saved_games,
-                state.match_state.menus.saved_game_browser(),
-                &state.dialogs,
-                target,
-            )
-        })
-        .unwrap_or_default();
+    let (seed, secret) = match target {
+        Some(ImeTarget::Gui) => match gui_edit(state) {
+            Some((_, edit)) if edit.secret => (String::new(), true),
+            Some((_, edit)) => (edit.text, false),
+            None => (String::new(), false),
+        },
+        Some(ImeTarget::CheatPanel) => (
+            state
+                .match_state
+                .cheat_panel()
+                .focused_field_ime_state()
+                .map(|(text, _, _)| text.to_owned())
+                .unwrap_or_default(),
+            false,
+        ),
+        Some(ImeTarget::InGameChat) => (
+            crate::app::input::messages::ime_edit_state(&state.match_state.messages)
+                .map(|(text, _)| text)
+                .unwrap_or_default(),
+            false,
+        ),
+        None => (String::new(), false),
+    };
     let platform = &mut state.platform;
     let ime = &mut platform.ime;
     if focus_changed {
@@ -645,23 +521,31 @@ pub(crate) fn sync(state: &mut AppState) {
         {
             platform.window.set_ime_initial_text(&seed);
             ime.set_horizon_seed(seed.clone());
-        }
-        #[cfg(target_os = "horizon")]
-        platform.window.set_ime_purpose(
-            if matches!(target, Some(ImeTarget::WolLoginEdit { secret: true, .. })) {
+            ime.set_horizon_secret(secret);
+            platform.window.set_ime_purpose(if secret {
                 winit::window::ImePurpose::Password
             } else {
                 winit::window::ImePurpose::Normal
-            },
-        );
+            });
+        }
         platform.window.set_ime_allowed(ime.allowed());
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         crate::web::ime::set_allowed(ime.allowed());
     }
     #[cfg(target_os = "horizon")]
-    if target.is_some() && ime.horizon_seed() != seed {
-        platform.window.set_ime_initial_text(&seed);
-        ime.set_horizon_seed(seed);
+    if target.is_some() {
+        if ime.horizon_seed() != seed {
+            platform.window.set_ime_initial_text(&seed);
+            ime.set_horizon_seed(seed);
+        }
+        if ime.horizon_secret() != secret {
+            ime.set_horizon_secret(secret);
+            platform.window.set_ime_purpose(if secret {
+                winit::window::ImePurpose::Password
+            } else {
+                winit::window::ImePurpose::Normal
+            });
+        }
     }
     if let Some((_, rect)) = found
         && ime.area() != Some(rect)
@@ -689,23 +573,25 @@ pub(crate) fn keyboard_active(state: &AppState) -> bool {
     state.platform.ime.allowed()
 }
 
-/// Android: a GUI page's focused `Edit`, as the platform's buffer needs it.
-#[cfg(target_os = "android")]
+/// Android/Horizon: a GUI page's focused `Edit`, as the platform's buffer needs it.
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 struct GuiEdit {
     text: String,
     /// The caret, in characters, as `Prop::Caret` holds it.
+    #[cfg_attr(target_os = "horizon", allow(dead_code))]
     caret: usize,
     /// The edit's rectangle in window pixels.
     rect: RectPx,
     /// The edit hides its text (a password box).
     secret: bool,
     /// The edit admits single-byte ASCII only (never CJK composition).
+    #[cfg_attr(target_os = "horizon", allow(dead_code))]
     byte_only: bool,
 }
 
-/// Android: the GUI page whose focused edit takes text now, and how its text
+/// Android/Horizon: the GUI page whose focused edit takes text now, and how its text
 /// reaches that page.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GuiScreen {
     LanLobby,
@@ -726,9 +612,13 @@ enum GuiScreen {
     InGameSavedGame,
     /// The Mods page's name dialog (New Mod, Rename Mod), which focuses its
     /// edit when it opens.
+    #[cfg(target_os = "android")]
     ModName,
     /// The Play Profiles page's inline search / rename edit bar.
     PlayProfiles,
+    /// Horizon: the Co-op Mission Result scoreboard chat edit.
+    #[cfg(target_os = "horizon")]
+    CoopScore,
 }
 
 #[cfg(target_os = "android")]
@@ -751,12 +641,16 @@ impl GuiScreen {
     }
 }
 
-/// Android: the page whose GUI owns the focused edit, with that page's tree.
-#[cfg(target_os = "android")]
+/// Android/Horizon: the page whose GUI owns the focused edit, with that page's tree.
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
     use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
     use crate::ui::pause_menu::InGameMenuState;
     let shell = &state.dialogs;
+    #[cfg(target_os = "horizon")]
+    if crate::app::input::coop_score::active(&state.frontend.chrome, &state.frontend.scores) {
+        return Some((GuiScreen::CoopScore, shell.gui()));
+    }
     // A Choose Map modal takes the keys over the page that opened it.
     let chooser = state
         .frontend
@@ -813,11 +707,12 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
             Some((GuiScreen::Setups, browser.ime_ui().gui()))
         }
         InputLayer::Screen(ScreenPage::Skirmish) => Some((GuiScreen::Skirmish, shell.gui())),
-        InputLayer::Screen(ScreenPage::Wol) if lobby_shows(state) => Some((
+        InputLayer::Screen(ScreenPage::Wol) if lobby_shows(&state.frontend, &state.exit) => Some((
             GuiScreen::WolLobby,
             crate::app::shell_wol::lobby::ime_gui(state.frontend.wol.as_ref())?,
         )),
         InputLayer::Screen(ScreenPage::Wol) => Some((GuiScreen::WolPages, shell.gui())),
+        #[cfg(target_os = "android")]
         InputLayer::Screen(ScreenPage::Mods) if state.frontend.mods.name_dialog().is_some() => {
             Some((GuiScreen::ModName, shell.gui()))
         }
@@ -841,9 +736,9 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
     }
 }
 
-/// Android: a GUI tree's focused edit, or none when it holds the focus
+/// Android/Horizon: a GUI tree's focused edit, or none when it holds the focus
 /// somewhere else or nowhere.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 fn focused_edit(gui: &vera20k_gui::Gui) -> Option<GuiEdit> {
     use vera20k_gui::{NodeKind, Prop, Value};
     let node = gui.focus()?;
@@ -876,8 +771,8 @@ fn focused_edit(gui: &vera20k_gui::Gui) -> Option<GuiEdit> {
     })
 }
 
-/// Android: the focused edit of the page that takes text now.
-#[cfg(target_os = "android")]
+/// Android/Horizon: the focused edit of the page that takes text now.
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 fn gui_edit(state: &AppState) -> Option<(GuiScreen, GuiEdit)> {
     let (screen, gui) = gui_screen(state)?;
     Some((screen, focused_edit(gui)?))
@@ -917,22 +812,25 @@ fn gui_armed(state: &AppState) -> bool {
         .unwrap_or_else(|| state.dialogs.top_id().is_some_and(|dialog| armed(dialog.0)))
 }
 
-/// Android: the WOL lobby's own dialog (`0x113`) takes the keys, with no page
+/// Android/Horizon: the WOL lobby's own dialog (`0x113`) takes the keys, with no page
 /// dialog over it: its edits live in the lobby's own GUI tree, beside the
 /// shell's stack.
-#[cfg(target_os = "android")]
-fn lobby_shows(state: &AppState) -> bool {
-    crate::app::shell_wol::wol_page_is_lobby(state.frontend.wol.as_ref())
-        && !crate::app::shell_wol::page::open(state.frontend.wol.as_ref())
+#[cfg(any(target_os = "android", target_os = "horizon"))]
+fn lobby_shows(
+    frontend: &crate::app::frontend::state::FrontendState,
+    exit: &crate::app::process_exit::ProcessExit,
+) -> bool {
+    crate::app::shell_wol::wol_page_is_lobby(frontend.wol.as_ref())
+        && !crate::app::shell_wol::page::open(frontend.wol.as_ref())
         && !crate::app::frontend::shell_transition::blocks_shell_input(
-            &state.frontend.slide_context(),
-            &state.exit,
+            &frontend.slide_context(),
+            exit,
         )
 }
 
-/// Android: one typed character, or Backspace, into the focused GUI page's
-/// edit, through that page's own key path.
-#[cfg(target_os = "android")]
+/// Android/Horizon: one typed character, or Backspace/End, into the focused
+/// GUI page's edit, through that page's own key path.
+#[cfg(any(target_os = "android", target_os = "horizon"))]
 fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: Option<&str>) {
     let Some((screen, _)) = gui_screen(state) else {
         return;
@@ -1038,6 +936,46 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
             }
         }
         GuiScreen::ChooseMap => match code {
+            #[cfg(target_os = "horizon")]
+            Some(winit::keyboard::KeyCode::End) => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let on_choose_map_screen = matches!(
+                    crate::app::input::precedence::input_layer(
+                        &state.platform,
+                        &state.renderer,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.movie_player,
+                        &state.movies,
+                        &state.match_state,
+                        rules,
+                        &state.settings,
+                        &state.saved_games,
+                        &state.exit,
+                    ),
+                    crate::app::input::precedence::InputLayer::Screen(
+                        crate::app::input::precedence::ScreenPage::NetworkSetup
+                            | crate::app::input::precedence::ScreenPage::Skirmish
+                    )
+                );
+                crate::app::shell_skirmish::choose_map_search_input(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.dialogs,
+                    &state.maps,
+                    on_choose_map_screen,
+                    vera20k_gui::InputEvent::Key(vera20k_gui::Key::End),
+                );
+            }
             Some(winit::keyboard::KeyCode::Backspace) => {
                 crate::app::App::choose_map(
                     state,
@@ -1091,6 +1029,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         GuiScreen::LoadSavedGame | GuiScreen::InGameSavedGame => {
             crate::app::App::saved_game_input(state, SavedGameInput::Key { code, text })
         }
+        #[cfg(target_os = "android")]
         GuiScreen::ModName => {
             let on_mods_page = crate::app::input::precedence::route_page(
                 &state.frontend,
@@ -1148,6 +1087,15 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                     action,
                 );
             }
+        }
+        #[cfg(target_os = "horizon")]
+        GuiScreen::CoopScore => {
+            let _ = crate::ui::lan_shell::chat_key(
+                &mut state.dialogs,
+                crate::ui::coop_score_shell::COOP_SCORE_DIALOG,
+                code,
+                text,
+            );
         }
     }
 }
@@ -1324,33 +1272,77 @@ pub(crate) fn event(state: &mut AppState, event: Ime) {
 
 /// WM_IME_CHAR's consumers: each screen's own text path.
 fn commit(state: &mut AppState, text: &str) {
-    match target(state).map(|(target, _)| target) {
+    let current = target(state).map(|(target, _)| target);
+    #[cfg(target_os = "horizon")]
+    if let Some((opened, field)) = state.platform.ime.take_horizon_keyboard()
+        && (current != Some(opened)
+            || (opened == ImeTarget::Gui
+                && gui_screen(state).and_then(horizon_edit) != field))
+    {
+        return;
+    }
+    match current {
         Some(ImeTarget::CheatPanel) => {
-            state.match_state.cheat_panel_mut().insert_text(text);
+            #[cfg(target_os = "horizon")]
+            {
+                let seed = state.platform.ime.horizon_seed();
+                if text == seed {
+                    return;
+                }
+                let clear_len = state
+                    .match_state
+                    .cheat_panel()
+                    .focused_field_ime_state()
+                    .map_or(0, |(current, _, _)| current.chars().count());
+                for _ in 0..clear_len {
+                    state.match_state.cheat_panel_mut().backspace_focused();
+                }
+            }
+            if !text.is_empty() {
+                state.match_state.cheat_panel_mut().insert_text(text);
+            }
         }
-        Some(ImeTarget::InGameChat) => crate::app::input_driver::chat_commit_text(state, text),
-        #[cfg(not(target_os = "android"))]
+        Some(ImeTarget::InGameChat) => {
+            #[cfg(target_os = "horizon")]
+            {
+                let seed = state.platform.ime.horizon_seed();
+                if text == seed {
+                    return;
+                }
+                let clear_len =
+                    crate::app::input::messages::ime_edit_state(&state.match_state.messages)
+                        .map_or(0, |(current, _)| current.encode_utf16().count());
+                for _ in 0..clear_len {
+                    crate::app::input_driver::chat_backspace(state);
+                }
+                if text.is_empty() {
+                    return;
+                }
+            }
+            crate::app::input_driver::chat_commit_text(state, text);
+        }
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
         Some(ImeTarget::LanLobbyChat) => {
             crate::app::online_driver::lan::route(
                 state,
                 crate::app::shell_lan::LanInput::Press(None, Some(text)),
             );
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
         Some(ImeTarget::SetupChat) => {
             crate::app::online_driver::setup::route(
                 state,
                 crate::app::input::multiplayer_setup::SetupInput::Press(None, Some(text)),
             );
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
         Some(ImeTarget::WolLobbyEdit) => {
             crate::app::online_driver::wol::route(
                 state,
                 crate::app::online_driver::wol::WolCall::LobbyKey(None, Some(text)),
             );
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
         Some(ImeTarget::ChooseMapSearch) => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
@@ -1379,34 +1371,6 @@ fn commit(state: &mut AppState, text: &str) {
                         | crate::app::input::precedence::ScreenPage::Skirmish
                 )
             );
-            #[cfg(target_os = "horizon")]
-            {
-                let seed = state.platform.ime.take_horizon_seed();
-                if text == seed {
-                    return;
-                }
-                crate::app::shell_skirmish::choose_map_search_input(
-                    &state.platform,
-                    &state.renderer,
-                    &state.frontend.chrome,
-                    &mut state.frontend.skirmish_shell_state,
-                    &mut state.dialogs,
-                    &state.maps,
-                    on_choose_map_screen,
-                    vera20k_gui::InputEvent::Key(vera20k_gui::Key::End),
-                );
-                let clear_len = state
-                    .frontend
-                    .skirmish_shell_state
-                    .choose_map_modal()
-                    .map_or(0, |modal| modal.search.chars().count());
-                for _ in 0..clear_len {
-                    crate::app::App::choose_map(
-                        state,
-                        crate::app::shell_driver::ChooseMapInput::Backspace,
-                    );
-                }
-            }
             crate::app::shell_skirmish::choose_map_search_text(
                 &state.platform,
                 &state.renderer,
@@ -1418,84 +1382,8 @@ fn commit(state: &mut AppState, text: &str) {
                 text,
             );
         }
-        #[cfg(target_os = "horizon")]
-        Some(ImeTarget::WolLoginEdit {
-            dialog,
-            control,
-            secret,
-        }) => {
-            let seed = state.platform.ime.take_horizon_seed();
-            if !secret && text == seed {
-                return;
-            }
-            // Move the caret to the end before clearing by the edit's current
-            // text length so a USB-moved caret never leaves trailing text, and
-            // password fields (whose `seed` stays empty) clear completely.
-            let clear_len = wol_edit_char_len(&state.dialogs, dialog, control);
-            let key = |code, text| crate::app::online_driver::wol::WolCall::Key {
-                code,
-                pressed: true,
-                text,
-            };
-            crate::app::online_driver::wol::route(
-                state,
-                key(Some(winit::keyboard::KeyCode::End), None),
-            );
-            for _ in 0..clear_len {
-                crate::app::online_driver::wol::route(
-                    state,
-                    key(Some(winit::keyboard::KeyCode::Backspace), None),
-                );
-            }
-            crate::app::online_driver::wol::route(state, key(None, Some(text)));
-        }
-        #[cfg(target_os = "horizon")]
-        Some(ImeTarget::SkirmishPlayerName) => {
-            let frontend = &mut state.frontend;
-            crate::ui::skirmish_shell::page::replace_player_name(
-                &mut state.dialogs,
-                &mut frontend.skirmish_shell_state,
-                text,
-                |text| state.renderer.bit_font.text_width(text),
-            );
-            state
-                .platform
-                .window
-                .set_ime_initial_text(frontend.skirmish_shell_state.player_name());
-        }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
         Some(target @ (ImeTarget::MainMenuConversionName | ImeTarget::InGameConversionName)) => {
-            #[cfg(target_os = "horizon")]
-            {
-                let seed = state.platform.ime.take_horizon_seed();
-                if text == seed {
-                    return;
-                }
-                let clear_len = match target {
-                    ImeTarget::MainMenuConversionName => state
-                        .saved_games
-                        .browser()
-                        .map_or(0, |browser| browser.edit().units.len()),
-                    ImeTarget::InGameConversionName => state
-                        .match_state
-                        .menus
-                        .saved_game_browser()
-                        .map_or(0, |browser| browser.edit().units.len()),
-                    _ => 0,
-                };
-                let key = |code: winit::keyboard::KeyCode| SavedGameInput::Key {
-                    code: Some(code),
-                    text: None,
-                };
-                crate::app::App::saved_game_input(state, key(winit::keyboard::KeyCode::End));
-                for _ in 0..clear_len {
-                    crate::app::App::saved_game_input(
-                        state,
-                        key(winit::keyboard::KeyCode::Backspace),
-                    );
-                }
-            }
-            #[cfg(not(target_os = "horizon"))]
             let _ = target;
             crate::app::App::saved_game_input(
                 state,
@@ -1505,7 +1393,7 @@ fn commit(state: &mut AppState, text: &str) {
                 },
             );
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "horizon")))]
         Some(ImeTarget::PlayProfiles) => {
             let _ = crate::app::shell_play_profiles::handle_play_profiles_key(
                 &mut state.platform,
@@ -1527,6 +1415,40 @@ fn commit(state: &mut AppState, text: &str) {
         }
         #[cfg(target_os = "android")]
         Some(ImeTarget::Gui) => gui_key(state, None, Some(text)),
+        #[cfg(target_os = "horizon")]
+        Some(ImeTarget::Gui) => {
+            let seed = state.platform.ime.horizon_seed();
+            let Some((screen, edit)) = gui_edit(state) else {
+                return;
+            };
+            if !edit.secret && text == seed {
+                return;
+            }
+            if screen == GuiScreen::Skirmish {
+                let frontend = &mut state.frontend;
+                crate::ui::skirmish_shell::page::replace_player_name(
+                    &mut state.dialogs,
+                    &mut frontend.skirmish_shell_state,
+                    text,
+                    |text| state.renderer.bit_font.text_width(text),
+                );
+                let updated = frontend.skirmish_shell_state.player_name().to_owned();
+                state.platform.window.set_ime_initial_text(&updated);
+                state.platform.ime.set_horizon_seed(updated);
+                return;
+            }
+            // Move the caret to the end before clearing by the edit's current
+            // character length so a USB-moved caret never leaves trailing text,
+            // and password fields (whose `seed` stays empty) clear completely.
+            let clear_len = edit.text.chars().count();
+            gui_key(state, Some(winit::keyboard::KeyCode::End), None);
+            for _ in 0..clear_len {
+                gui_key(state, Some(winit::keyboard::KeyCode::Backspace), None);
+            }
+            if !text.is_empty() {
+                gui_key(state, None, Some(text));
+            }
+        }
         None => {}
     }
 }

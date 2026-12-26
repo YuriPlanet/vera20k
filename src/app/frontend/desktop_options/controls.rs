@@ -185,6 +185,12 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
             ui::LeftSupportPowerScale::label,
             choose_left_support_power_scale
         ),
+        List::ChatBoxTopLeft => field!(
+            p.chat_box_top_left(),
+            ui::ChatBoxTopLeft::CHOICES,
+            ui::ChatBoxTopLeft::label,
+            choose_chat_box_top_left
+        ),
         List::Ares => field!(p.ares(), ui::ares_choices(), ui::ares_label, choose_ares),
         List::Kratos => field!(
             p.kratos(),

@@ -84,6 +84,16 @@ pub fn resolve_vera_urban(
         "flag",
         "bench",
     ];
+    // `Name=` words of the props a planned town lines its pavements with.
+    const KERB_FURNITURE: [&str; 7] = [
+        "hydrant",
+        "mail box",
+        "phone booth",
+        "telephone booth",
+        "bus stop",
+        "street light",
+        "lamp",
+    ];
     const INFANTRY: [&str; 6] = ["CIV1", "CIV2", "CIV3", "CIVA", "CIVB", "CIVC"];
     const VEHICLES: [&str; 8] = [
         "TRUCKA", "TRUCKB", "COP", "EUROC", "SUVW", "SUVB", "FTRK", "AMBU",
@@ -93,6 +103,7 @@ pub fn resolve_vera_urban(
     let surveyed_props = surveyed_urban_names(&format!("{theater_name}.PROPS")).unwrap_or_default();
     let excluded = excluded_urban_names(theater_name);
     let mut props = Vec::new();
+    let (mut kerb, mut traffic_lights, mut benches) = (Vec::new(), Vec::new(), Vec::new());
     let registry = rules.art();
     let mut families: Vec<(String, Vec<UrbanStructure>)> = Vec::new();
     for id in &rules.building_ids {
@@ -122,10 +133,24 @@ pub fn resolve_vera_urban(
                     &has_file,
                 )
             {
-                props.push(UrbanStructure {
+                let entry = UrbanStructure {
                     name: id.clone(),
                     footprint: Some(footprint),
-                });
+                };
+                // The street furniture a planned town sets out by kind.
+                let name = object
+                    .name
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if name.contains("traffic light") {
+                    traffic_lights.push(entry.clone());
+                } else if name.contains("bench") {
+                    benches.push(entry.clone());
+                } else if KERB_FURNITURE.iter().any(|word| name.contains(word)) {
+                    kerb.push(entry.clone());
+                }
+                props.push(entry);
                 continue;
             }
         }
@@ -268,6 +293,9 @@ pub fn resolve_vera_urban(
         infantry: feet(&INFANTRY),
         vehicles: feet(&VEHICLES),
         props,
+        kerb,
+        traffic_lights,
+        benches,
         trees: street_trees(theater_name),
         farms: named(&extras.farms),
         landmarks: named(&extras.landmarks),

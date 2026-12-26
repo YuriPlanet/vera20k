@@ -285,7 +285,51 @@ pub struct ScreenSpan {
 
 /// Last presented world-pixel anchors of interpolated mobile units, by entity
 /// stable id (`presentation::unit_motion::UnitMotion::painted_anchors`).
-pub type PaintedAnchors = crate::util::lookup_hash::LookupMap<u64, [f32; 2]>;
+#[derive(Clone, Debug, Default)]
+pub struct PaintedAnchors {
+    pub units: crate::util::lookup_hash::LookupMap<u64, [f32; 2]>,
+    /// Where VERA's radar contacts show (`presentation::radar_coverage`), each
+    /// by the id of the unseen object it stands for.
+    pub radar_contacts: std::collections::BTreeMap<u64, PaintedContact>,
+    /// How far from one the pointer still picks it.
+    pub radar_contact_reach: f32,
+}
+
+/// The displayed estimate in the two coordinate systems used for picking.
+#[derive(Clone, Copy, Debug)]
+pub struct PaintedContact {
+    pub world: [f32; 2],
+    pub map: [f32; 2],
+}
+
+/// Only the hover animation needs an identity. Orders use the estimated cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RadarContact {
+    pub stable_id: u64,
+    pub cell: (u16, u16),
+}
+
+impl PaintedAnchors {
+    pub fn nearest_contact(
+        &self,
+        pointer: [f32; 2],
+        reach: f32,
+        project: impl Fn(&PaintedContact) -> [f32; 2],
+    ) -> Option<RadarContact> {
+        self.radar_contacts
+            .iter()
+            .filter_map(|(&stable_id, contact)| {
+                let [x, y] = project(contact);
+                let distance = (x - pointer[0]).powi(2) + (y - pointer[1]).powi(2);
+                (distance < reach * reach).then_some((distance, stable_id, contact.map))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, stable_id, [x, y])| RadarContact {
+                stable_id,
+                cell: (x as u16, y as u16),
+            })
+    }
+}
 
 // Cursor identity and software-cursor DTOs are render-owned (F06);
 // re-exported so app consumers keep their paths.

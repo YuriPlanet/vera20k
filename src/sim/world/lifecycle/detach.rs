@@ -308,26 +308,26 @@ impl Simulation {
         let mut death_effects = crate::sim::combat::DeathEffects::default();
         let mut under_attack_events = Vec::new();
         // `0x00442532`/`0x00442543`: both ends are GetCoords (vt+0x48).
-        let Some((centre, helipad)) =
-            self.substrate
-                .entities
-                .get_with_status(building_id)
-                .and_then(|(b, b_status)| {
-                    let object = self.object_type(b.type_ref(), rules)?;
-                    let centre = crate::sim::movement::ground_pose::object_get_coords(
-                        b,
-                        b_status.on_bridge(),
-                        self.map.resolved_terrain.as_ref(),
-                    );
-                    Some((
-                        [
-                            i64::from(centre.x),
-                            i64::from(centre.y),
-                            i64::from(centre.z),
-                        ],
-                        object.helipad,
-                    ))
-                })
+        let Some((centre, helipad)) = self
+            .substrate
+            .entities
+            .get_with_status(building_id)
+            .and_then(|(b, b_status)| {
+                let object = self.object_type(b.type_ref(), rules)?;
+                let centre = crate::sim::movement::ground_pose::object_get_coords(
+                    b,
+                    b_status.on_bridge(),
+                    self.map.resolved_terrain.as_ref(),
+                );
+                Some((
+                    [
+                        i64::from(centre.x),
+                        i64::from(centre.y),
+                        i64::from(centre.z),
+                    ],
+                    object.helipad,
+                ))
+            })
         else {
             return (death_effects, under_attack_events);
         };
@@ -353,7 +353,23 @@ impl Simulation {
             ];
             // `0x00442586`: the truncated length against 0x100.
             let far = d.iter().map(|v| v * v).sum::<i64>() >= 0x100 * 0x100;
-            if far && !helipad {
+            // A returning Extended jet reserves a slot while still flying.
+            // Losing that reservation must not inflict the damage of a
+            // parked plane. Keep the ordinary treatment of ground contacts.
+            let inbound = helipad
+                && self.flight_panel(contact, rules).is_some()
+                && self
+                    .substrate
+                    .entities
+                    .get_with_status(contact)
+                    .is_some_and(|(plane, status)| {
+                        crate::sim::movement::air_movement::current_fly_height(
+                            plane,
+                            status.on_bridge(),
+                            self.map.resolved_terrain.as_ref(),
+                        ) > 0
+                    });
+            if (far && !helipad) || inbound {
                 #[cfg(any(test, feature = "test-support"))]
                 trace_lifecycle_for_test(
                     &mut self.lifecycle_test_events,
@@ -583,11 +599,9 @@ impl Simulation {
                 &mut FrameEffects::default(),
             );
         } else {
-            let (target_changed, mission) = self
-                .substrate
-                .entities
-                .slot_of(stable_id)
-                .map_or((false, crate::sim::mission::MissionCom::default()), |slot| {
+            let (target_changed, mission) = self.substrate.entities.slot_of(stable_id).map_or(
+                (false, crate::sim::mission::MissionCom::default()),
+                |slot| {
                     (
                         self.substrate
                             .entities
@@ -596,7 +610,8 @@ impl Simulation {
                             .is_some(),
                         self.substrate.entities.mission_at(slot),
                     )
-                });
+                },
+            );
             if let Some((entity, attack_target, passive_scan)) = self
                 .substrate
                 .entities
@@ -666,23 +681,26 @@ impl Simulation {
     }
 }
 
-pub(super) fn run_represented_uninit_pre_hook(
-    substrate: &mut ObjectSubstrate,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    stable_id: u64,
-) {
-    #[cfg(not(any(test, feature = "test-support")))]
-    let _ = lifecycle_test_events;
-    // Object UnInit5F6616 expires damage-fire owners before Building's
-    // destructor43BDE0 destroys the remaining slot Anims. Do not run the
-    // recovery path here: it converts coordinates and stops sounds early.
-    // Ordinary21slots have no Anim owner+CC and survive this broadcast;
-    // Building43BDC5 clears them only at deferred scalar destruction.
-    Simulation::close_kill_record(&mut *substrate, stable_id);
-    crate::sim::docking::bunker_link::break_links_on_despawn(&mut *substrate, stable_id);
-    #[cfg(any(test, feature = "test-support"))]
-    trace_lifecycle_for_test(
-        lifecycle_test_events,
-        LifecycleTestEvent::UninitClassPre { stable_id },
-    );
+impl ObjectSubstrate {
+    /// `ObjectClass::UnInit` represented pre-hook (`5F6616`): expire
+    /// damage-fire owners before Building's destructor43BDE0 destroys the
+    /// remaining slot Anims, without the recovery path that converts
+    /// coordinates and stops sounds early. Ordinary21slots have no Anim
+    /// owner+CC and survive this broadcast; Building43BDC5 clears them only at
+    /// deferred scalar destruction.
+    pub(crate) fn run_represented_uninit_pre_hook(
+        &mut self,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        stable_id: u64,
+    ) {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let _ = lifecycle_test_events;
+        Simulation::close_kill_record(self, stable_id);
+        crate::sim::docking::bunker_link::break_links_on_despawn(self, stable_id);
+        #[cfg(any(test, feature = "test-support"))]
+        trace_lifecycle_for_test(
+            lifecycle_test_events,
+            LifecycleTestEvent::UninitClassPre { stable_id },
+        );
+    }
 }

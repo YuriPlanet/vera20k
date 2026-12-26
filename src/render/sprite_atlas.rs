@@ -1206,7 +1206,7 @@ impl SpriteAtlas {
         let (count, mut on_pages) = (frames.len(), 0);
         // A phone's staging copies of the page uploads, retired a page's
         // worth at a time (`retire_page_upload`).
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "horizon"))]
         let mut staged = 0u64;
         for (id, mut frame) in frames {
             // As the budget draws a frame again (`redraw_page_sprites`): a
@@ -1222,7 +1222,7 @@ impl SpriteAtlas {
                     .add_frame(&gpu, &mut atlas, &id, frame.canvas, &frame.sprite);
             drop(frame);
             if let Some((place, uploaded)) = placed {
-                #[cfg(target_os = "android")]
+                #[cfg(any(target_os = "android", target_os = "horizon"))]
                 if uploaded > 0 {
                     staged += uploaded;
                     if staged >= 32 << 20 {
@@ -1230,7 +1230,7 @@ impl SpriteAtlas {
                         staged = 0;
                     }
                 }
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(any(target_os = "android", target_os = "horizon")))]
                 let _ = uploaded;
                 if Some(place.page) != self.picture_budget.blank() {
                     on_pages += 1;
@@ -1238,7 +1238,7 @@ impl SpriteAtlas {
                 atlas.frames.insert(id, Some(place));
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "horizon"))]
         if staged > 0 {
             crate::render::picture_zoom::retire_page_upload(device, queue);
         }

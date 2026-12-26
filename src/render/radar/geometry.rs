@@ -153,6 +153,23 @@ impl NativeRadarSurfaceGeometry {
         (pixel_x, pixel_y)
     }
 
+    /// Where the map shows on this surface drawn over a rect of any size: the
+    /// point of cell (0, 0)'s corner, and how far a step of x - y goes right
+    /// and one of x + y down. Unlike [`Self::cell_to_surface_pixel`] it rounds
+    /// nothing.
+    pub fn projection_over(self, [x, y, width, height]: [f32; 4]) -> ([f32; 2], [f32; 2]) {
+        let step = [
+            self.zoom * width / self.generated_width as f32,
+            self.zoom * height / self.generated_height as f32,
+        ];
+        // A cell is two raw pixels wide around its middle and one high.
+        let origin = [
+            x + (self.raw_offset_x + 1) as f32 * step[0],
+            y - (self.raw_offset_y as f32 + 0.5) * step[1],
+        ];
+        (origin, step)
+    }
+
     /// Raw `FillTerrainColors @ 0x00654EA0` footprint origin before the
     /// function clips its native two-by-one cell rectangle.
     pub const fn cell_to_raw_pixel(self, cell: (u16, u16)) -> (i32, i32) {

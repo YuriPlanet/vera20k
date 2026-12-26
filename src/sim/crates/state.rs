@@ -59,6 +59,16 @@ impl Default for CrateAuthority {
 }
 
 impl CrateAuthority {
+    /// Every live slot timer counts `frames` later (the dropship loadout
+    /// phase).
+    pub fn delay_timers(&mut self, frames: i32) {
+        for slot in &mut self.slots {
+            if slot.start_frame != crate::sim::timer::PAUSED_START_FRAME {
+                slot.start_frame = slot.start_frame.wrapping_add(frames);
+            }
+        }
+    }
+
     pub fn first_empty_index(&self) -> Option<usize> {
         self.slots.iter().position(|slot| slot.is_empty())
     }

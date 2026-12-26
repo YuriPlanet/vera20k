@@ -144,12 +144,13 @@ pub(super) fn route(state: &mut AppState, service: &mut LiveService, step: Step)
                     &state.shell_rules,
                     &state.settings,
                 );
-                crate::app::input::messages::post_chat_line(
+                crate::app::input::messages::post_chat_line_kind(
                     &mut ctx,
                     &mut sounds,
                     &in_match.name,
                     &in_match.text,
                     rgb,
+                    crate::app::input::chat::translated_kind(in_match.scope),
                 );
             }
             play_ui_sounds(
@@ -267,6 +268,7 @@ fn sign_in(
             campaign_rooms,
             official_rulesets,
             auto_ready_option,
+            chat_box,
             start_prompt,
         } if attempt == service.auth_attempt()
             && frontend
@@ -300,6 +302,7 @@ fn sign_in(
                 campaign_rooms,
                 official_rulesets,
                 auto_ready_option,
+                chat_box,
                 start_prompt,
             })))]
         }
@@ -410,6 +413,13 @@ fn offline(
     vec![Effect::Wol(WolServiceEvent::NetStatus(NET_STATUS_LOST))]
 }
 
+fn refused_locale(response: &http::Response) -> Option<u64> {
+    match response {
+        http::Response::CommandFailed { operation: "locales", id, .. } => Some(*id),
+        _ => None,
+    }
+}
+
 /// The room's, the lobby's and the start's answers.
 fn room(
     frontend: &mut FrontendState,
@@ -422,6 +432,12 @@ fn room(
     service: &mut LiveService,
     response: http::Response,
 ) -> Vec<Effect> {
+    if let Some(id) = refused_locale(&response) {
+        if let Some(visit) = frontend.wol.as_mut() {
+            visit.refuse_locale_request(id);
+        }
+        return Vec::new();
+    }
     match response {
         http::Response::StartRejected { id, retryable } => {
             if !service
@@ -596,45 +612,53 @@ fn room(
                 service.logout_failed(id, Instant::now());
                 Vec::new()
             }
-            "options"
+            // VERA: asked from the match's chat box. A guest cannot be added.
+            "add_buddy" if frontend.wol_buddies.adding() => {
+                let refused = frontend.wol_buddies.take_refused();
+                // The match it was asked in is over: say it as any refusal.
+                if *frontend.chrome.screen() != crate::ui::game_screen::GameScreen::InGame {
+                    return vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))];
+                }
+                let line = |name: String| {
+                    let text = tr("VERA:ChatBoxFriendRefused").replace("{name}", &name);
+                    Effect::Events(super::events::Step::WatcherLine {
+                        from: None,
+                        text: Some(text),
+                    })
+                };
+                refused.map(line).into_iter().collect()
+            }
+            "options" => {
                 if service
                     .start_preparation()
-                    .is_some_and(|start| start.publication_request == Some(id)) =>
-            {
-                service.set_start_preparation(None);
-                vec![Effect::FailStart(tr("VERA:SettingsNotPublished"))]
-            }
-            "options" if service.note_room_options_failure(id, failure, Instant::now()) => {
-                Vec::new()
-            }
-            "options"
+                    .is_some_and(|start| start.publication_request == Some(id))
+                {
+                    service.set_start_preparation(None);
+                    return vec![Effect::FailStart(match failure {
+                        http::CommandFailure::RoomRestriction(reason) => reason.to_owned(),
+                        _ => tr("VERA:SettingsNotPublished"),
+                    })];
+                }
+                if service.note_room_options_failure(id, failure, Instant::now()) {
+                    return Vec::new();
+                }
                 if failure == http::CommandFailure::InvalidOptions
                     && service.is_room_publication(id)
-                    && match_state.session.campaign_room().is_some() =>
-            {
-                if let Some(visit) = frontend.wol.as_mut() {
-                    visit.set_lobby_campaign_rooms(false);
-                }
-                vec![Effect::Notice(tr("VERA:CampaignRoomOnlineUnsupported"))]
-            }
-            "options" if failure == http::CommandFailure::InvalidOptions => {
-                if service.is_room_publication(id)
-                    && let Some(key) = crate::app::shell_network_setup::lobby_refused_newest_option(
-                        &mut frontend.network_setup_protocol,
-                        &mut match_state.session,
-                    )
+                    && match_state.session.campaign_room().is_some()
                 {
-                    // The newest room options first: a lobby from before them
-                    // lists matches, so the capability check below cannot tell.
-                    vec![Effect::Notice(tr(key))]
-                } else if service.is_room_publication(id) {
-                    vec![
-                        Effect::Notice(tr("VERA:OnlineRequestRefused")),
-                        Effect::Responses(Step::RefusedOptionsProbe(id)),
-                    ]
-                } else {
-                    Vec::new()
+                    if let Some(visit) = frontend.wol.as_mut() {
+                        visit.set_lobby_campaign_rooms(false);
+                    }
+                    return vec![Effect::Notice(tr("VERA:CampaignRoomOnlineUnsupported"))];
                 }
+                refused_publication(
+                    service,
+                    id,
+                    failure,
+                    crate::app::shell_wol::lobby_auto_ready_option(frontend.wol.as_ref()),
+                    &mut frontend.network_setup_protocol,
+                    &mut match_state.session,
+                )
             }
             "choices"
                 if service
@@ -751,6 +775,52 @@ fn room(
     }
 }
 
+/// A policy refusal cannot be fixed by discarding the host's rules. A
+/// lobby advertising Auto-ready already accepts all six older host switches.
+/// Per-seat credits came later and still need their compatibility retry.
+fn refused_publication(
+    service: &mut LiveService,
+    id: u64,
+    failure: http::CommandFailure,
+    supports_auto_ready: bool,
+    protocol: &mut Option<crate::app::shell_network_setup::NetworkSetupProtocol>,
+    session: &mut crate::app::match_runtime::session::MatchSession,
+) -> Vec<Effect> {
+    let Some(sent) = service
+        .room_mut()
+        .published_options
+        .take_if(|sent| sent.request_id == id)
+    else {
+        return Vec::new();
+    };
+    if let http::CommandFailure::RoomRestriction(reason) = failure {
+        return vec![Effect::Notice(reason.to_owned())];
+    }
+    let mut notice = vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))];
+    if failure != http::CommandFailure::InvalidOptions {
+        return notice;
+    }
+    let Some(setup) = session.network_setup() else {
+        return notice;
+    };
+    if supports_auto_ready && setup.options.seat_credits.is_empty() {
+        return notice;
+    }
+    // An edit can reach the session before the next publication is queued.
+    if json!(setup.options) != sent.payload["options"]["launch"]["options"] {
+        return Vec::new();
+    }
+    if let Some(key) =
+        crate::app::shell_network_setup::lobby_refused_newest_option(protocol, session)
+    {
+        return vec![Effect::Notice(tr(key))];
+    }
+    // The watch-list probe needs the original snapshot to check its reply.
+    service.room_mut().published_options = Some(sent);
+    notice.push(Effect::Responses(Step::RefusedOptionsProbe(id)));
+    notice
+}
+
 /// A `chat` event's payload.
 #[derive(Deserialize)]
 pub(super) struct Chat {
@@ -857,6 +927,7 @@ fn watch_chat_failure_notice(failure: http::CommandFailure) -> Option<&'static s
         }),
         http::CommandFailure::AlreadyFinished
         | http::CommandFailure::InvalidOptions
+        | http::CommandFailure::RoomRestriction(_)
         | http::CommandFailure::StaleRevision => Some("VERA:OnlineRequestRefused"),
     }
 }
@@ -864,6 +935,70 @@ fn watch_chat_failure_notice(failure: http::CommandFailure) -> Option<&'static s
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locale_refusals_preserve_the_failed_command_id() {
+        let failure = |operation| http::Response::CommandFailed {
+            operation,
+            id: 42,
+            failure: http::CommandFailure::Retryable,
+        };
+        assert_eq!(refused_locale(&failure("locales")), Some(42));
+        assert_eq!(refused_locale(&failure("set_locale")), None);
+    }
+
+    #[test]
+    fn room_publication_refusals_keep_supported_rules_and_ignore_outdated_replies() {
+        use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
+        use http::CommandFailure::{InvalidOptions, RoomRestriction};
+
+        let (mut service, input, _output) = LiveService::test_detached();
+        let cases = crate::test_fixture::json("tests/fixtures/lobby/options.json");
+        let mut options: wire::Options =
+            serde_json::from_value(cases["rooms"]["generated_map_for_thirty"].clone()).unwrap();
+        options.launch.options.host_rules.automation_allowed = true;
+        options.launch.options.host_rules.unit_rebalance = true;
+        let mut session = MatchSession::default();
+        session.enter_network(NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(options.launch.clone(), true, None, true)
+            .unwrap();
+        let publish = |service: &mut LiveService| {
+            service.publish_room_options(options.clone());
+            let http::Request::Command { id, .. } = input.try_recv().unwrap() else {
+                panic!("missing publication");
+            };
+            id
+        };
+        let refuse =
+            |service: &mut LiveService, id, failure, modern, session: &mut MatchSession| {
+                refused_publication(service, id, failure, modern, &mut None, session)
+            };
+        let old = publish(&mut service);
+        let latest = publish(&mut service);
+        let reason = "This game mode has no published online rules.";
+        let refusal = RoomRestriction(reason);
+        assert!(refuse(&mut service, old, refusal, false, &mut session).is_empty());
+        assert!(service.is_room_publication(latest));
+        let result = refuse(&mut service, latest, refusal, false, &mut session);
+        assert!(matches!(result.as_slice(), [Effect::Notice(text)] if text == reason));
+        assert!(!service.is_room_publication(latest));
+        let current = publish(&mut service);
+        let result = refuse(&mut service, current, InvalidOptions, true, &mut session);
+        assert!(matches!(result.as_slice(), [Effect::Notice(_)]));
+        assert_eq!(
+            session.network_setup().unwrap().options,
+            options.launch.options
+        );
+        assert!(input.try_recv().is_err());
+
+        // A lobby without Auto-ready may still predate these switches.
+        let legacy = publish(&mut service);
+        refuse(&mut service, legacy, InvalidOptions, false, &mut session);
+        let rules = &session.network_setup().unwrap().options.host_rules;
+        assert!(!rules.automation_allowed);
+        assert!(rules.unit_rebalance);
+    }
 
     #[test]
     fn watch_chat_failure_notice_surfaces_non_transient_errors_only() {

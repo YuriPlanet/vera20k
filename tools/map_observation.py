@@ -109,7 +109,7 @@ EXTENSION_FIELDS = frozenset(('commands', 'gestures', 'observe_owners', 'observe
                               'observe_tooltips',
                               'camera_cell', 'cursor_position', 'terrain_cells',
                               'observe_super_weapons', 'observe_diplomacy', 'observe_sidebar_steps',
-                              'presentation'))
+                              'presentation', 'dropship_loadout'))
 ASCII_UPPER = str.maketrans('abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ')
 COPIES = {'profile': 'profile.json', 'config': 'VERA.INI', 'contract': 'contract.json'}
 # Process Main RNG reads (native global 0x886B88): `rng.main` and every
@@ -127,6 +127,7 @@ class _Capture:
     frame: FileSnapshot
     frame_format: str
     clock: dict[str, Any]
+    extra_frames: tuple[FileSnapshot, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -549,6 +550,29 @@ def _profile_extensions(profile: Mapping[str, Any], *, production_commands: bool
             _bounded_int(audio[key], f'profile.observe_audio.{key}', 1, maximum)
     if 'allow_load_segments' in profile and type(profile['allow_load_segments']) is not bool:
         raise ValidationError('profile.allow_load_segments must be a boolean')
+    if 'dropship_loadout' in profile:
+        loadout = require_object(profile['dropship_loadout'], 'profile.dropship_loadout')
+        if 'pointer' in loadout:
+            require_exact_keys(loadout, ('picks', 'pointer'), 'profile.dropship_loadout')
+            steps = require_array(loadout['pointer'], 'profile.dropship_loadout.pointer')
+            if len(steps) > 32:
+                raise ValidationError('profile.dropship_loadout.pointer takes at most 32 steps')
+            for step in steps:
+                step = require_object(step, 'profile.dropship_loadout.pointer step')
+                require_exact_keys(step, ('at', 'button'), 'profile.dropship_loadout.pointer step')
+                at = require_array(step['at'], 'profile.dropship_loadout.pointer.at')
+                if len(at) != 2:
+                    raise ValidationError('profile.dropship_loadout.pointer.at is [x, y]')
+                for value in at:
+                    _bounded_int(value, 'profile.dropship_loadout.pointer.at', 0, 4096)
+                if step['button'] not in ('move', 'down', 'up', 'right'):
+                    raise ValidationError('profile.dropship_loadout.pointer.button is move, down, up or right')
+        else:
+            require_exact_keys(loadout, ('picks',), 'profile.dropship_loadout')
+        picks = require_array(loadout['picks'], 'profile.dropship_loadout.picks')
+        if len(picks) > 45 or any(type(pick) is not str or not 1 <= len(pick.encode('utf-8')) <= 128
+                                    for pick in picks):
+            raise ValidationError('profile.dropship_loadout.picks requires at most 45 nonempty type IDs')
     if 'presentation' in profile:
         # The `[VERA]` Zoom/Sidebar/HdRadar/SmoothSidebar values and the wheel's
         # view distance; Rust owns their effect on the frame.
@@ -3209,8 +3233,9 @@ def validate_capture(directory: Path, profile: Mapping[str, Any],
                   expected_schema, 'schema_version')
     if manifest.get('status') != 'COMPLETE':
         raise ValidationError(f'child did not complete: {manifest.get("failure", manifest.get("status"))}')
-    if {path.name for path in directory.iterdir()} != {'capture.json', 'frame.bgra'}:
-        raise ValidationError('child output must contain exactly capture.json and frame.bgra')
+    extra_names = {'dropship-open.bgra', 'dropship-picked.bgra'} if 'dropship_loadout' in profile else set()
+    if {path.name for path in directory.iterdir()} != {'capture.json', 'frame.bgra'} | extra_names:
+        raise ValidationError('child output files differ from the requested capture artifacts')
     for key in ('native_comparator', 'parity_certification'):
         require_value(manifest.get(key), 'NONE', key)
     child_profile = require_object(manifest.get('profile'), 'profile')
@@ -3363,8 +3388,49 @@ def validate_capture(directory: Path, profile: Mapping[str, Any],
         require_value(frame.get(key), expected, f'frame.{key}')
     if frame.get('surface_format') not in ('Bgra8Unorm', 'Bgra8UnormSrgb'):
         raise ValidationError('unsupported frame.surface_format')
+    extra_frames = []
+    if 'dropship_loadout' in profile:
+        loadout = require_object(manifest.get('dropship_loadout'), 'dropship_loadout')
+        require_exact_keys(loadout, ('open', 'picked', 'candidates', 'visible_candidates', 'money_before',
+                                     'money_after', 'picks_accepted', 'attempts'), 'dropship_loadout')
+        candidates = require_array(loadout['candidates'], 'dropship_loadout.candidates')
+        if any(type(candidate) is not str or not candidate for candidate in candidates):
+            raise ValidationError('dropship_loadout.candidates must contain type IDs')
+        visible = require_array(loadout['visible_candidates'], 'dropship_loadout.visible_candidates')
+        _require_equal(visible, candidates[:8], 'dropship_loadout.visible_candidates')
+        for key in ('money_before', 'money_after'):
+            _bounded_int(loadout[key], f'dropship_loadout.{key}', -(1 << 31), (1 << 31) - 1)
+        attempts = require_array(loadout['attempts'], 'dropship_loadout.attempts')
+        accepted = require_array(loadout['picks_accepted'], 'dropship_loadout.picks_accepted')
+        if len(attempts) != len(profile['dropship_loadout']['picks']):
+            raise ValidationError('dropship_loadout.attempts must cover every requested pick')
+        observed_accepted = []
+        for requested, attempt in zip(profile['dropship_loadout']['picks'], attempts):
+            attempt = require_object(attempt, 'dropship_loadout.attempt')
+            require_exact_keys(attempt, ('type_id', 'accepted'), 'dropship_loadout.attempt')
+            require_value(attempt['type_id'], requested, 'dropship_loadout.attempt.type_id')
+            if type(attempt['accepted']) is not bool:
+                raise ValidationError('dropship_loadout.attempt.accepted must be boolean')
+            if attempt['accepted']:
+                if requested not in candidates:
+                    raise ValidationError('accepted dropship pick is absent from candidates')
+                observed_accepted.append(requested)
+        _require_equal(accepted, observed_accepted, 'dropship_loadout.picks_accepted')
+        for field, name in (('open', 'dropship-open.bgra'), ('picked', 'dropship-picked.bgra')):
+            artifact = require_object(loadout[field], f'dropship_loadout.{field}')
+            snapshot = require_regular_file(directory / name, name, exact_length=width * height * 4)
+            for key, expected in (('file_name', name), ('width', width), ('height', height),
+                                  ('row_stride', width * 4), ('byte_length', snapshot.byte_length),
+                                  ('sha256', snapshot.sha256), ('pixel_layout', 'BGRA8'),
+                                  ('surface_format', frame['surface_format'])):
+                require_value(artifact.get(key), expected, f'dropship_loadout.{field}.{key}')
+            extra_frames.append(snapshot)
+    elif 'dropship_loadout' in manifest:
+        raise ValidationError('unrequested dropship_loadout receipt')
     assert_snapshot_unchanged(manifest_snapshot, 'capture manifest')
     assert_snapshot_unchanged(frame_snapshot, 'frame')
+    for snapshot in extra_frames:
+        assert_snapshot_unchanged(snapshot, str(snapshot.path))
     evidence = {'manifest': manifest_snapshot.public_identity(),
                 'frame': frame_snapshot.public_identity(), 'map_source': dict(source),
                 'initial': dict(initial), 'final': dict(final), 'exact_step_count': ticks,
@@ -3378,7 +3444,10 @@ def validate_capture(directory: Path, profile: Mapping[str, Any],
     if observations is not None:
         evidence['observations'] = observations
         evidence['camera'] = dict(camera)
-    return _Capture(evidence, manifest_snapshot, frame_snapshot, frame['surface_format'], clock)
+    if extra_frames:
+        evidence['dropship_loadout'] = dict(loadout)
+    return _Capture(evidence, manifest_snapshot, frame_snapshot, frame['surface_format'], clock,
+                    tuple(extra_frames))
 
 
 def vera20k_executable(executable: Path | None = None, build_label: str | None = None,
@@ -3558,7 +3627,7 @@ def _load_run(directory: Path, allow_legacy_inputs: bool,
     _require_equal(report.get('capture'), checked.evidence, 'run.capture')
     logs = require_object(report.get('logs'), 'run.logs')
     snapshots = [run_snapshot, *inputs.values(), contract.snapshot, profile_snapshot,
-                 checked.manifest, checked.frame]
+                 checked.manifest, checked.frame, *checked.extra_frames]
     for name in ('stdout.log', 'stderr.log'):
         snapshot = require_regular_file(directory / name, name)
         expected = {'byte_length': snapshot.byte_length, 'sha256': snapshot.sha256}
@@ -3764,10 +3833,11 @@ def export_audio(directory: Path, output: Path) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
-    operation = arguments.pop(0) if arguments and arguments[0] in ('validate', 'compare', 'export-audio', 'inspect') else 'capture'
+    operation = arguments.pop(0) if arguments and arguments[0] in ('validate', 'compare', 'export-audio', 'export-dropship', 'inspect') else 'capture'
     parser = argparse.ArgumentParser(description=__doc__,
                                      epilog='Offline commands: validate --run DIR; '
-                                            'compare --before DIR --after DIR; inspect --run DIR '
+                                            'compare --before DIR --after DIR; export-dropship --run DIR '
+                                            '(writes two PNGs); inspect --run DIR '
                                             '[--owner HOUSE --type TYPE --expect JSON] (need --output JSON).')
     parser.add_argument('--output', type=Path, required=True)
     if operation == 'capture':
@@ -3784,7 +3854,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument('--allow-legacy-inputs', action='store_true')
         parser.add_argument('--allow-legacy-clock', action='store_true',
                             help='Allow offline wall-clock v2 children; not comparable with diagnostic-clock children')
-        if operation in ('validate', 'export-audio', 'inspect'):
+        if operation in ('validate', 'export-audio', 'export-dropship', 'inspect'):
             parser.add_argument('--run', type=Path, required=True)
         else:
             parser.add_argument('--before', type=Path, required=True)
@@ -3806,8 +3876,25 @@ def main(argv: list[str] | None = None) -> int:
             result_path = args.output / 'run.json'
             status = 0 if report['status'] == 'VALID' else 1
         else:
-            directories = [args.run] if operation in ('validate', 'export-audio', 'inspect') else [args.before, args.after]
+            directories = [args.run] if operation in ('validate', 'export-audio', 'export-dropship', 'inspect') else [args.before, args.after]
             _check_output_outside_runs(args.output, directories)
+            if operation == 'export-dropship':
+                checked = _load_run(args.run, args.allow_legacy_inputs, args.allow_legacy_clock)
+                if len(checked.capture.extra_frames) != 2:
+                    raise ValidationError('run has no dropship loadout frames')
+                from tools.shell_capture_diff import write_png_rgb
+                width = checked.capture.evidence['dropship_loadout']['open']['width']
+                height = checked.capture.evidence['dropship_loadout']['open']['height']
+                checked.check_unchanged()
+                create_directory_exclusive(args.output, 'dropship PNG export')
+                for snapshot in checked.capture.extra_frames:
+                    rgb = bytearray(width * height * 3)
+                    rgb[0::3] = snapshot.raw[2::4]
+                    rgb[1::3] = snapshot.raw[1::4]
+                    rgb[2::3] = snapshot.raw[0::4]
+                    write_png_rgb(args.output / (snapshot.path.stem + '.png'), width, height, rgb)
+                print(f'EXPORTED: {args.output}')
+                return 0
             if operation == 'export-audio':
                 report = export_audio(args.run, args.output)
                 print(f'EXPORTED: {args.output}')

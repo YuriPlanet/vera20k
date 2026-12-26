@@ -365,6 +365,19 @@ pub enum NativeScenarioRulesPrefix<'a> {
     },
 }
 
+impl<'a> NativeScenarioRulesPrefix<'a> {
+    /// The mode's or campaign's own INI, below the map.
+    pub fn named_rules(&self) -> Option<&'a IniFile> {
+        match self {
+            Self::NonCampaign(named) | Self::Campaign(named) | Self::RandomMap(named) => *named,
+            Self::PreparedNonCampaign {
+                mode_rules_override,
+                ..
+            } => *mode_rules_override,
+        }
+    }
+}
+
 impl NativeScenarioRulesLoad {
     /// Immutable Process result for dependencies reached before map generation.
     /// The constructor receipt stays in this move-only load until admission.

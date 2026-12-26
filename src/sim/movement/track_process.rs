@@ -17,6 +17,12 @@ use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53};
 
 const POINT_COST: i32 = 7;
 
+/// Budget for one straight cardinal cell at cruising speed. After the
+/// curve's full points, the last three leptons cost two more budget units
+/// once the terminal adjustment has returned the unused part of the step.
+pub const STRAIGHT_CELL_BUDGET: i32 =
+    drive_track::RAW_TRACKS[1].points_count as i32 * POINT_COST + 2;
+
 pub use vera20k_sim_world::sim::movement::track_state::{
     TrackFamily, TrackInvocation, TrackProgress, invocation_budget,
 };

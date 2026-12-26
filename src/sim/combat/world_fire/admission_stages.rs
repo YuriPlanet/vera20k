@@ -46,7 +46,7 @@ pub(super) fn resolve_target<'r>(
     if snap.category == EntityCategory::Unit
         && has_active_wave
         && entities
-            .get(snap.stable_id)
+            .get_if_object_alive(snap.stable_id)
             .and_then(|entity| combat_weapon::own_primary(entity, obj, rules))
             .is_some_and(|weapon| weapon.is_sonic)
     {
@@ -268,7 +268,7 @@ pub(super) fn check_infantry_fire_frame(
 ) -> Option<bool> {
     let firing_at_entry = snap.category == EntityCategory::Infantry
         && entities
-            .get(snap.stable_id)
+            .get_if_object_alive(snap.stable_id)
             .is_some_and(|entity| entity.mission_leaf.foot_firing_sequence_latch() != 0);
     if firing_at_entry {
         let (slot, entity) = entities.get_in_hot_slot(snap.stable_id)?;
@@ -386,7 +386,7 @@ impl<'a> FireErrorOwners<'a> {
         weapon_index: i32,
         target: Option<TargetKind>,
     ) -> Option<fire_error::FireError> {
-        let firer = self.entities.get(snap.stable_id)?;
+        let firer = self.entities.get_if_object_alive(snap.stable_id)?;
         Some(
             self.subject(rules, fog_enabled, obj, firer, target, weapon_index)
                 .fire_error(true),
@@ -414,7 +414,7 @@ impl<'a> FireErrorOwners<'a> {
         obj: &ObjectType,
         weapon_index: i32,
     ) -> bool {
-        let Some(firer) = self.entities.get(snap.stable_id) else {
+        let Some(firer) = self.entities.get_if_object_alive(snap.stable_id) else {
             return false;
         };
         self.subject(
@@ -516,7 +516,7 @@ pub(super) fn should_drop_webbed_target(
         return false;
     };
     entities
-        .get(target_id)
+        .get_if_object_alive(target_id)
         .is_some_and(|target| target.web_outlasts_quarter(binary_frame as i32, web.duration))
 }
 
@@ -590,7 +590,7 @@ pub(super) fn infantry_action(
     sequences: Option<&SequenceSet>,
     weapon_index: i32,
 ) -> Option<InfantryActionFacts> {
-    let actor = entities.get(snap.stable_id)?;
+    let actor = entities.get_if_object_alive(snap.stable_id)?;
     let was_prone = actor
         .infantry
         .as_ref()

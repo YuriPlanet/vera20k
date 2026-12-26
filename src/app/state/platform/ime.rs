@@ -13,34 +13,29 @@ pub const COMPOSITION_RGB: [u8; 3] = [0x9F, 0x9F, 0x00];
 pub enum ImeTarget {
     CheatPanel,
     InGameChat,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     WolLobbyEdit,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     SetupChat,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     LanLobbyChat,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     ChooseMapSearch,
-    #[cfg(target_os = "horizon")]
-    SkirmishPlayerName,
-    #[cfg(target_os = "horizon")]
-    WolLoginEdit {
-        dialog: crate::ui::shell::descriptor::DialogResourceId,
-        control: u16,
-        secret: bool,
-    },
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     MainMenuConversionName,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     InGameConversionName,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     PlayProfiles,
-    /// Android only: the focused `Edit` of a GUI page, whichever screen owns it
-    /// (`app::input::ime`); the text goes to that screen's own input path. It
-    /// takes the place of the desktop's per-screen targets.
-    #[cfg(target_os = "android")]
+    /// Android and Horizon: the focused `Edit` of a GUI page, whichever screen
+    /// owns it (`app::input::ime`); the text goes to that screen's own input
+    /// path. It takes the place of the desktop's per-screen targets.
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
     Gui,
 }
+
+#[cfg(target_os = "horizon")]
+type HorizonField = (u8, vera20k_gui::NodeId, bool);
 
 /// Process-local input-method state. Presentation-only: never serialized or
 /// read by the deterministic simulation.
@@ -50,11 +45,20 @@ pub struct ImeState {
     allowed: bool,
     target: Option<ImeTarget>,
     #[cfg(target_os = "horizon")]
-    pointer_edit: Option<ImeTarget>,
+    pointer_edit: Option<(ImeTarget, (i32, i32))>,
+    // A modal keyboard reply belongs to the edit that opened it. Different
+    // pages can have the same node id. Never store the password itself.
+    #[cfg(target_os = "horizon")]
+    horizon_edit: Option<HorizonField>,
+    #[cfg(target_os = "horizon")]
+    horizon_keyboard: Option<(ImeTarget, Option<HorizonField>)>,
     /// Horizon: the text the system keyboard was opened with, so its answer
     /// replaces what the edit holds instead of appending to it.
     #[cfg(target_os = "horizon")]
     seed: String,
+    /// Horizon: whether the last IME purpose sent to winit was Password.
+    #[cfg(target_os = "horizon")]
+    horizon_secret: bool,
     /// The composition string `0x00B73318`, in UTF-16 units.
     composition: Vec<u16>,
     /// The composition cursor `0x00B73568`, in UTF-16 units.
@@ -109,18 +113,43 @@ impl ImeState {
     }
 
     #[cfg(target_os = "horizon")]
-    pub fn take_horizon_seed(&mut self) -> String {
-        std::mem::take(&mut self.seed)
+    pub fn set_horizon_edit(&mut self, edit: Option<HorizonField>) {
+        self.horizon_edit = edit;
     }
 
     #[cfg(target_os = "horizon")]
-    pub fn set_horizon_pointer_edit(&mut self, edit: Option<ImeTarget>) {
+    pub fn horizon_edit(&self) -> Option<HorizonField> {
+        self.horizon_edit
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn open_horizon_keyboard(&mut self, target: ImeTarget) {
+        self.horizon_keyboard = Some((target, self.horizon_edit));
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn take_horizon_keyboard(&mut self) -> Option<(ImeTarget, Option<HorizonField>)> {
+        self.horizon_keyboard.take()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn set_horizon_pointer_edit(&mut self, edit: Option<(ImeTarget, (i32, i32))>) {
         self.pointer_edit = edit;
     }
 
     #[cfg(target_os = "horizon")]
-    pub fn take_horizon_pointer_edit(&mut self) -> Option<ImeTarget> {
+    pub fn take_horizon_pointer_edit(&mut self) -> Option<(ImeTarget, (i32, i32))> {
         self.pointer_edit.take()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn horizon_secret(&self) -> bool {
+        self.horizon_secret
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn set_horizon_secret(&mut self, secret: bool) {
+        self.horizon_secret = secret;
     }
 
     pub fn set_allowed(&mut self, allowed: bool) {

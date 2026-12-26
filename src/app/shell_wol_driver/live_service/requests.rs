@@ -139,6 +139,17 @@ pub(super) fn request_service(
                     },
                 ))];
             };
+            let guest = if service.signing_in_launcher() {
+                frontend
+                    .launcher_sign_in
+                    .is_guest(service.lobby(), &nickname)
+            } else {
+                matches!(
+                    credential,
+                    http::Credential::Guest | http::Credential::GeneratedGuest
+                )
+            };
+            frontend.wol_account.set_guest(guest);
             service.set_signing_in_remembered(
                 !service.signing_in_launcher()
                     && matches!(credential, http::Credential::Remembered(_)),
@@ -236,7 +247,10 @@ pub(super) fn request_service(
             json!({"text":String::from_utf16_lossy(&text),"to":to,"action":true}),
         ),
         WolServiceRequest::RequestLocales { names } => {
-            service.command("locales", json!({"names":names}))
+            let id = service.command_with_id("locales", json!({"names":names}));
+            if let Some(visit) = frontend.wol.as_mut() {
+                visit.bind_locale_request(&names, id);
+            }
         }
         WolServiceRequest::SetLocale(locale) => {
             service.command("set_locale", json!({"locale":locale}))

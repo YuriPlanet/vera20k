@@ -304,6 +304,7 @@ struct Why(&'static str, &'static str);
 /// Client files whose cells stay, with their reason.
 #[rustfmt::skip]
 const KEPT_CELLS: &[(&str, usize, Why)] = &[
+    ("app/dropship_screen.rs", 4, BROWSER_PAGE),
     ("app/graphics_recovery.rs", 4, BROWSER_GPU),
     ("app/initialize.rs", 5, BROWSER_GPU),
     ("app/loading/init.rs", 1, FN_CALLBACK),
@@ -331,7 +332,6 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/diagnostics/performance_overlay.rs", 3, SHARED_DRAW),
     ("app/input/ferry.rs", 2, KEPT_ANSWER),
     ("app/input/guard_zone.rs", 2, KEPT_ANSWER),
-    ("app/input/planning_mode.rs", 1, KEPT_ANSWER),
     ("app/input/state.rs", 2, KEPT_ANSWER),
     ("app/input/tooltips.rs", 1, KEPT_ANSWER),
     ("app/match_diagnostics.rs", 1, SHARED_DRAW),
@@ -546,6 +546,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("render/cursor_atlas.rs", "Atomic*", 1, SERIAL),
     ("render/gpu.rs", "Mutex", 1, PANIC_HOOK),
     ("render/gpu.rs", "OnceLock", 1, PANIC_HOOK),
+    ("render/hd_ground.rs", "OnceLock", 1, PROCESS_INPUT),
     ("render/hd_switch.rs", "OnceLock", 2, PROCESS_INPUT),
     ("render/overlay_assets.rs", "OnceLock", 2, PROCESS_INPUT),
     ("render/overlay_atlas.rs", "OnceLock", 1, PROCESS_INPUT),

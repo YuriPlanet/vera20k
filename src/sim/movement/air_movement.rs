@@ -272,6 +272,7 @@ pub(crate) fn update_fly_height(
         &crate::rules::ruleset::RuleSet,
         &crate::sim::intern::StringInterner,
     )>,
+    climb: Option<i32>,
 ) -> super::fly_height::HeightOutput {
     let xy = super::ground_pose::position_world_xy(&entity.position);
     let ground_z = super::ground_pose::ground_surface_z_at(xy, false, terrain, None).unwrap_or(0);
@@ -298,22 +299,25 @@ pub(crate) fn update_fly_height(
     let output = loco
         .fly_runtime()
         .expect("Fly process owns Fly state")
-        .step_height(super::fly_height::HeightInput {
-            world_z,
-            ground_z,
-            on_bridge,
-            bridge_deck_z,
-            health: health.current(),
-            has_passenger,
-            is_dropship: object.is_some_and(|o| o.is_dropship),
-            flight_level,
-            hunter_seeker: rules_context
-                .filter(|(rules, _)| rules.ares_form())
-                .and_then(|(rules, _)| {
-                    let o = object.filter(|o| o.hunter_seeker)?;
-                    Some(o.techno_combat().hunter_seeker_climb(rules.ares_general()))
-                }),
-        });
+        .step_height_with_climb(
+            climb,
+            super::fly_height::HeightInput {
+                world_z,
+                ground_z,
+                on_bridge,
+                bridge_deck_z,
+                health: health.current(),
+                has_passenger,
+                is_dropship: object.is_some_and(|o| o.is_dropship),
+                flight_level,
+                hunter_seeker: rules_context
+                    .filter(|(rules, _)| rules.ares_form())
+                    .and_then(|(rules, _)| {
+                        let o = object.filter(|o| o.hunter_seeker)?;
+                        Some(o.techno_combat().hunter_seeker_climb(rules.ares_general()))
+                    }),
+            },
+        );
     entity.position.put_z(output.world_z);
     status.on_bridge_mut().store(output.on_bridge);
     output

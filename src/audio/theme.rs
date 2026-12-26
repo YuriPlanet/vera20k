@@ -1426,6 +1426,41 @@ mod tests {
     }
 
     #[test]
+    fn loading_music_follows_the_active_edition() {
+        let dir = crate::assets::asset_manager::test_support::TestDirectory::new("theme-loading");
+        std::fs::write(
+            dir.path().join("theme.ini"),
+            "[Themes]\n1=LOADING\n[LOADING]\nSound=Jank\nNormal=no\nRepeat=yes\n",
+        )
+        .expect("write RA2 theme.ini");
+        std::fs::write(
+            dir.path().join("thememd.ini"),
+            "[Themes]\n1=INTRO\n2=LOADING\n[INTRO]\nSound=Drok\nNormal=no\nRepeat=yes\n\
+             [LOADING]\nSound=Bully\nNormal=no\nRepeat=yes\n",
+        )
+        .expect("write YR thememd.ini");
+        // Default roots read Yuri's Revenge first: its LOADING track is Bully,
+        // and RA2's same-named entry is not appended over it.
+        let yr = crate::util::ini_roots::IniRoots::default();
+        assert_eq!(yr.theme(), "thememd.ini");
+        let assets = AssetManager::from_loose_root_for_test(dir.path()).with_selected_ini_roots(yr);
+        let catalog = ThemeCatalog::select(&assets);
+        let index = catalog.from_name("LOADING");
+        assert!(index >= 0);
+        assert_eq!(
+            catalog.entry(index).map(|e| e.sound.as_str()),
+            Some("Bully")
+        );
+        // RA2 Mode reads theme.ini first: LOADING is that edition's Jank.
+        let ra2 = AssetManager::from_loose_root_for_test(dir.path())
+            .with_selected_ini_roots(crate::util::ini_roots::IniRoots::ra2());
+        let catalog = ThemeCatalog::select(&ra2);
+        let index = catalog.from_name("LOADING");
+        assert!(index >= 0);
+        assert_eq!(catalog.entry(index).map(|e| e.sound.as_str()), Some("Jank"));
+    }
+
+    #[test]
     fn unticking_mix_edition_playlists_does_not_repeat_appended_song() {
         let mut theme = edition_and_ra2_runtime();
         theme.set_score_options(true, false);

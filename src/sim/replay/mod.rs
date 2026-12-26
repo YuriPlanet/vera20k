@@ -1,13 +1,20 @@
 //! Replay files and playback. File access and decompression belong to the
 //! snapshot crate. Simulation fixtures use the same in-memory player.
 
+use std::io::Read;
 use std::path::Path;
+
+const MAX_REPLAY_BYTES: u64 = 512 << 20;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
 mod player;
 pub use player::*;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod archive;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use archive::LiveMinutes;
 
 impl ReplayLog {
     pub fn load(path: &Path) -> Result<Self> {
@@ -16,9 +23,18 @@ impl ReplayLog {
 
     /// Decode and bind the exact immutable bytes used by a rendered capture.
     pub fn load_bound(path: &Path) -> Result<(Self, String)> {
-        use std::io::Read;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        if archive::matches(path) {
+            return archive::open(path);
+        }
         let mut bytes = Vec::new();
-        replay_reader(path)?.read_to_end(&mut bytes)?;
+        replay_reader(path)?
+            .take(MAX_REPLAY_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        anyhow::ensure!(
+            bytes.len() as u64 <= MAX_REPLAY_BYTES,
+            "replay exceeds size limit"
+        );
         let replay = Self::decode_json(&bytes)?;
         Ok((replay, crate::util::sha256::sha256_hex(&bytes)))
     }
@@ -27,6 +43,10 @@ impl ReplayLog {
     pub fn inspect(
         path: &Path,
     ) -> Result<(String, crate::sim::scenario_session::ScenarioGameMode)> {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        if archive::matches(path) {
+            return archive::inspect(path);
+        }
         #[derive(Deserialize)]
         struct Inspection {
             header: ReplayHeader,
@@ -34,8 +54,9 @@ impl ReplayLog {
             ending: Option<serde::de::IgnoredAny>,
         }
 
-        let file: Inspection =
-            serde_json::from_reader(std::io::BufReader::new(replay_reader(path)?))?;
+        let file: Inspection = serde_json::from_reader(std::io::BufReader::new(
+            replay_reader(path)?.take(MAX_REPLAY_BYTES),
+        ))?;
         let startup = file
             .startup
             .context("diagnostic log has no standalone startup")?;
@@ -72,6 +93,20 @@ mod tests {
         let old_startup = br#"{"header":{"version":7},"startup":{"version":5},"ticks":[]}"#;
         let error = ReplayLog::decode_json(old_startup).unwrap_err().to_string();
         assert!(error.contains("incompatible replay startup version 5; expected 6"));
+
+        // Version 8 was never released, and 10 is newer than this build.
+        for version in [8, 10] {
+            let log = format!(
+                r#"{{"header":{{"version":7}},"startup":{{"version":{version}}},"ticks":[]}}"#
+            );
+            let error = ReplayLog::decode_json(log.as_bytes()).unwrap_err();
+            assert!(
+                error.to_string().contains(&format!(
+                    "incompatible replay startup version {version}; expected 6"
+                )),
+                "{error}"
+            );
+        }
     }
 
     use crate::sim::command::Command;
@@ -445,6 +480,117 @@ mod tests {
                 &PersonalRules::for_room(retail)
             );
         }
+    }
+
+    #[test]
+    fn continuation_locals_round_trip_before_the_map_assigns_its_own_flags() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::campaign_carry_over::CampaignCarryOver;
+        use crate::sim::scenario_session::ScenarioGameMode;
+        use crate::skirmish_launch::{SkirmishLaunchMode, battle_session};
+
+        use crate::sim::trigger_runtime::RetainedLocalVariables;
+
+        let load = |variables: &str, prior: Option<RetainedLocalVariables>| {
+            let mut map = crate::map::rmg::emit::empty_map_file(&Default::default(), 16, 16);
+            map.local_variables = crate::map::variable_names::parse_local_variables(
+                &IniFile::from_str(&format!("[VariableNames]\n{variables}")),
+            );
+            let mut sim = Simulation::with_seed(5);
+            if let Some(prior) = prior {
+                sim.inherit_local_variables_for_fresh_load(prior);
+            }
+            sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
+            sim
+        };
+
+        let previous = load("7=Previous,1\n8=Previous,1\n99=Last,1\n", None);
+        let locals = previous.retain_local_variables_for_fresh_load();
+        drop(previous);
+        let mut session = battle_session("coop.map", &[]);
+        session.mode = SkirmishLaunchMode::stock(3).unwrap();
+        let class = Some(session.mode.class);
+        let capture = |mode: ScenarioGameMode, record, flags| {
+            let mut admitted = Simulation::with_seed(5).session().clone();
+            admitted.install_admission(mode, class, mode.stock_rule_policy(class));
+            MatchStartBlueprint::capture(
+                ReplayLaunchInput::Slots(&session),
+                &admitted,
+                ReplayStartOptions {
+                    campaign_carry_over: record,
+                    continuation_locals: flags,
+                    ..Default::default()
+                },
+            )
+        };
+        let record = Some(CampaignCarryOver::CLEARED);
+        let lan = ScenarioGameMode::Lan;
+        let start = capture(lan, record, Some(locals.clone())).unwrap();
+        let wire = serde_json::to_vec(&start).unwrap();
+        let recorded: MatchStartBlueprint = serde_json::from_slice(&wire).unwrap();
+        let launch = recorded.launch_descriptor("coop.map", &[]).unwrap();
+        let next = "7=Unassigned\n8=Cleared,0\n9=Set,1\n";
+        let playback = load(next, launch.continuation_locals());
+        assert!(playback.trigger_runtime().local_variable_is_set(7));
+        assert!(!playback.trigger_runtime().local_variable_is_set(8));
+        assert!(playback.trigger_runtime().local_variable_is_set(9));
+        assert!(playback.trigger_runtime().local_variable_is_set(99));
+        assert_eq!(
+            playback.state_hash(),
+            load(next, Some(locals.clone())).state_hash()
+        );
+
+        let mut old = serde_json::to_value(&start).unwrap();
+        old.as_object_mut().unwrap().remove("continuation_locals");
+        let old_start: MatchStartBlueprint = serde_json::from_value(old.clone()).unwrap();
+        let launch = old_start.launch_descriptor("coop.map", &[]).unwrap();
+        assert!(launch.continuation_locals().is_none());
+        for invalid in [vec![100], vec![7, 7], vec![8, 7]] {
+            old["continuation_locals"] = serde_json::json!(invalid);
+            assert!(serde_json::from_value::<MatchStartBlueprint>(old.clone()).is_err());
+        }
+        assert!(capture(lan, None, Some(locals.clone())).is_err());
+        assert!(capture(ScenarioGameMode::Wol, None, Some(locals)).is_err());
+    }
+
+    #[test]
+    fn replay_restores_the_seats_own_starting_credits() {
+        use crate::sim::scenario_session::ScenarioGameMode;
+        use crate::skirmish_launch::{AiDifficulty, LaunchCountry, SeatCredits, battle_session};
+
+        let mut session =
+            battle_session("test.map", &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+        let mut admitted = Simulation::with_seed(5).session().clone();
+        let class = Some(session.mode.class);
+        let mode = ScenarioGameMode::Skirmish;
+        admitted.install_admission(mode, class, mode.stock_rule_policy(class));
+        let capture = |session: &crate::skirmish_launch::SkirmishLaunchSession| {
+            let blueprint = MatchStartBlueprint::capture(
+                ReplayLaunchInput::Slots(session),
+                &admitted,
+                ReplayStartOptions::default(),
+            )
+            .unwrap();
+            serde_json::to_value(&blueprint).unwrap()
+        };
+        // A match without them records what it recorded before them.
+        assert!(capture(&session).get("seat_credits").is_none());
+        let seats = vec![
+            SeatCredits {
+                row: 0,
+                player: Some(session.local_player().name.clone()),
+                credits: 9050,
+            },
+            SeatCredits {
+                row: session.opponents[0].raw_slot_index,
+                player: None,
+                credits: 10950,
+            },
+        ];
+        session.options.set_seat_credits(seats.clone()).unwrap();
+        let recorded: MatchStartBlueprint = serde_json::from_value(capture(&session)).unwrap();
+        let launch = recorded.launch_descriptor("test.map", &[]).unwrap();
+        assert_eq!(launch.session().options.seat_credits, seats);
     }
 
     #[test]

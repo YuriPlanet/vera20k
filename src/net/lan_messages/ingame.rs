@@ -36,6 +36,42 @@ const CHAT_TEXT_OFFSET: usize = 0x30;
 const CHAT_COLOR_OFFSET: usize = 0x110;
 const CHAT_HASH_OFFSET: usize = 0x114;
 const CHAT_TEXT_UNITS: usize = (CHAT_COLOR_OFFSET - CHAT_TEXT_OFFSET) / 2;
+/// VERA's chat scope tag: two UTF-16 units behind the text's terminator, a
+/// marker and the scope, which native receivers never read. A line that
+/// runs into them carries no tag.
+const CHAT_SCOPE_SLOT: usize = CHAT_TEXT_UNITS - 3;
+const CHAT_SCOPE_MAGIC: u16 = 0x5643;
+
+/// Who a chat line was sent to, as VERA's tag says. Native senders, and
+/// VERA's own lines too long for the tag, read as [`ChatScope::Unknown`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChatScope {
+    #[default]
+    Unknown,
+    All,
+    Allied,
+    Private,
+}
+
+impl ChatScope {
+    const fn unit(self) -> u16 {
+        match self {
+            Self::Unknown => 0,
+            Self::All => 1,
+            Self::Allied => 2,
+            Self::Private => 3,
+        }
+    }
+
+    const fn from_unit(unit: u16) -> Self {
+        match unit {
+            1 => Self::All,
+            2 => Self::Allied,
+            3 => Self::Private,
+            _ => Self::Unknown,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InGameMessageError {
@@ -236,6 +272,21 @@ impl InGameChat<'_> {
     pub fn text(&self) -> String {
         String::from_utf16_lossy(&self.text_units().collect::<Vec<_>>())
     }
+
+    /// VERA's scope tag behind the text, if the sender wrote one.
+    pub fn scope(&self) -> ChatScope {
+        let unit = |index: usize| {
+            self.text_bytes
+                .get(index * 2..index * 2 + 2)
+                .and_then(|bytes| bytes.try_into().ok())
+                .map_or(0, u16::from_le_bytes)
+        };
+        if self.text_units().count() >= CHAT_SCOPE_SLOT || unit(CHAT_SCOPE_SLOT) != CHAT_SCOPE_MAGIC
+        {
+            return ChatScope::Unknown;
+        }
+        ChatScope::from_unit(unit(CHAT_SCOPE_SLOT + 1))
+    }
 }
 
 /// Packet `0x22`'s fields. House and slot are the sender's bytes, which the
@@ -296,6 +347,28 @@ impl LanMessage {
         message.put_u32(CHAT_COLOR_OFFSET, color);
         message.put_u32(CHAT_HASH_OFFSET, game_name_hash(game_name));
         Ok(message)
+    }
+
+    /// VERA: writes the chat scope tag behind the text's terminator. A line
+    /// too long to leave room, or a record that is not chat, stays untagged.
+    pub fn tag_chat_scope(&mut self, scope: ChatScope) -> bool {
+        let Some(fields) = self.in_game_chat_fields() else {
+            return false;
+        };
+        if fields.text_units().count() >= CHAT_SCOPE_SLOT {
+            return false;
+        }
+        for (slot, unit) in [
+            (CHAT_SCOPE_SLOT, CHAT_SCOPE_MAGIC),
+            (CHAT_SCOPE_SLOT + 1, scope.unit()),
+        ] {
+            let offset = CHAT_TEXT_OFFSET + slot * 2;
+            let Some(slot) = self.bytes.get_mut(offset..offset + 2) else {
+                return false;
+            };
+            slot.copy_from_slice(&unit.to_le_bytes());
+        }
+        true
     }
 
     /// `0x0048D8DD..0x0048D9B5` reads text/color/hash at30/110/114.

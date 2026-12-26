@@ -173,7 +173,6 @@ impl MatchCheatProfile {
 
 impl std::hash::Hash for MatchCheatProfile {
     fn hash<H:std::hash::Hasher>(&self,state:&mut H) {
-        use std::hash::Hash;
         self.seat.hash(state);
         self.owner.hash(state);
         self.income.hash(state);

@@ -2,6 +2,25 @@ use super::*;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::sim::command::{Command, CommandEnvelope};
 
+#[test]
+fn banked_flight_keeps_small_heading_steps_and_pitches_the_nose_down() {
+    use crate::render::vxl_raster::{BodyTilt, flight_body_tilt, voxel_camera_view};
+
+    let body = |facing, pitch, roll| {
+        let BodyTilt::Matrix(matrix) = flight_body_tilt(facing, [pitch, roll, 0.0]) else {
+            panic!("flight pose must retain the full heading");
+        };
+        voxel_camera_view().inverse() * matrix
+    };
+    let east = body(16384, 0.0, 0.0);
+    let turned = body(16384 + 320, 0.0, 0.0);
+    assert!(east.x_axis.y.abs() < 0.001);
+    assert!((-0.04..-0.02).contains(&turned.x_axis.y));
+    assert!(body(16384, 0.45, 0.0).x_axis.z < -0.4);
+    assert!(body(16384, -0.45, 0.0).x_axis.z > 0.4);
+    assert!(body(16384, 0.0, 0.5).y_axis.z > 0.45);
+}
+
 /// Original Fly4CF830, composed by Aircraft414613 and Foot4DAF6D.
 #[test]
 #[ignore = "slow; CI runs it"]

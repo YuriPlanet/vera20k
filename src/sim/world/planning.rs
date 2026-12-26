@@ -1702,7 +1702,9 @@ fn planning_draw_candidates(entities: &EntityStore, planning: &PlanningState) ->
             planning
                 .paths
                 .iter()
-                .filter_map(|(&actor, path)| (!path.nodes.is_empty()).then_some(actor)),
+                .filter_map(|(&actor, path)| {
+                    (!path.nodes.is_empty() || path.current.is_some()).then_some(actor)
+                }),
         );
         ids.sort_unstable();
         ids.dedup();
@@ -1891,10 +1893,16 @@ fn build_planning_draw_graph(
             .then(|| planning.paths.get(&actor_id))
             .flatten();
         let has_nodes = path.is_some_and(|path| !path.nodes.is_empty());
+        // The last waypoint leaves the queue before the actor reaches it.
+        // Only the staged order still identifies that leg.
+        let staged_target = path
+            .filter(|path| path.nodes.is_empty())
+            .and_then(|path| path.current.as_ref())
+            .and_then(record_coord);
         let is_deliberate = hot.mission().current().known() == Some(MissionType::Deliberate)
             || hot.mission().queued().known() == Some(MissionType::Deliberate);
         let selected = hot.is_selected();
-        if !has_nodes && !selected && !is_deliberate {
+        if !has_nodes && staged_target.is_none() && !selected && !is_deliberate {
             continue;
         }
         if !entity_visible(actor_id, entity) {
@@ -1941,10 +1949,7 @@ fn build_planning_draw_graph(
                     && hot.attack_target().target().is_none()));
         let draw_action =
             mission != Some(MissionType::Guard) && !area_guard_idle && (has_nodes || selected);
-        if !draw_action && !has_nodes {
-            continue;
-        }
-        let current_leg = draw_action
+        let destination = (draw_action || staged_target.is_some())
             .then(|| {
                 crate::sim::movement::ground_pose::current_destination_coords(
                     entity,
@@ -1954,13 +1959,29 @@ fn build_planning_draw_graph(
                     terrain,
                 )
             })
-            .flatten()
-            .map(|target| PlanningDrawSegment {
-                source: actor_coord,
-                target,
-                owner,
-                bright: false,
-            });
+            .flatten();
+        // A replacement order can leave an empty token behind. Only show
+        // the staged leg while the destination still matches.
+        // With no order, the destination query falls back to the actor's
+        // position. At arrival that can equal the last waypoint exactly.
+        let staged_draw = staged_target.is_some()
+            && destination == staged_target
+            && if mission == Some(MissionType::Attack) {
+                hot.attack_target().target().is_some()
+            } else {
+                entity.category() != EntityCategory::Structure
+                    && (entity.navigation.nav_com_aux().is_some()
+                        || entity.navigation.nav_com().is_some())
+            };
+        if !draw_action && !staged_draw && !has_nodes {
+            continue;
+        }
+        let current_leg = destination.map(|target| PlanningDrawSegment {
+            source: actor_coord,
+            target,
+            owner,
+            bright: false,
+        });
         let (has_mega_target, mega_target) = entity.seldom.mega_mission.planning_draw_target();
         let in_limbo = hot.status().in_limbo();
         let marker_only = if in_limbo {
@@ -2117,15 +2138,8 @@ pub(crate) fn planning_node_at_cell(
 }
 
 impl Simulation {
-    /// PlanMgr 0x00638E60's hover AC4CCC: the node under `point`
-    /// ([`Self::planning_node_id_at_screen`]'s half-open 16x16 box), kept only
-    /// when Planning__GetInvalidNodeReason admits it for `selected`. A refused
-    /// node goes to AC4C3C, which nothing reads. Residuals: the press-held
-    /// node AC4C38 gate is not kept (it only holds between an admitted press
-    /// and its release); 638E60 re-runs the gate only when the node under the
-    /// mouse changes, while this re-checks it each frame against the current
-    /// selection; and it hit-tests the first node in AC4C18 before its owner
-    /// test, while this finds the first own node (allied plans only).
+    /// Eligibility on entering a node. The client retains an admitted
+    /// hover across selection changes until the cursor leaves that node.
     pub fn planning_hover_node(
         &self,
         owner: InternedId,
@@ -2148,15 +2162,8 @@ impl Simulation {
     }
 }
 
-/// PlanMgr 0x00638E60's hover AC4CCC: the node under `point`
-/// ([`planning_node_id_at_screen`]'s half-open 16x16 box), kept only
-/// when Planning__GetInvalidNodeReason admits it for `selected`. A refused
-/// node goes to AC4C3C, which nothing reads. Residuals: the press-held
-/// node AC4C38 gate is not kept (it only holds between an admitted press
-/// and its release); 638E60 re-runs the gate only when the node under the
-/// mouse changes, while this re-checks it each frame against the current
-/// selection; and it hit-tests the first node in AC4C18 before its owner
-/// test, while this finds the first own node (allied plans only).
+/// On first hover, the original game tests the
+/// first node before the owner check; here we find the first editable node.
 pub fn planning_hover_node(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -2235,6 +2242,11 @@ fn planning_invalid_node_reason(
 }
 
 impl Simulation {
+    /// Selection gate for a newly hit, editable node.
+    pub fn planning_accepts_hover(&self, selected: &[u64], node: u64) -> bool {
+        planning_invalid_node_reason(&self.planning, selected, node).is_none()
+    }
+
     /// PlanMgr 0x0063A8E0 on the left release: a node under it that 63AC70
     /// refuses consumes the release (0x0063AA65..0x0063AA7E), which then
     /// neither connects nor orders.
@@ -2300,7 +2312,7 @@ impl Simulation {
         point: [i32; 2],
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Option<PlanningPressRefusal> {
-        planning_press_refusal(
+        if let Some(node) = planning_input_refusal_node(
             &self.substrate.entities,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -2311,99 +2323,46 @@ impl Simulation {
             &self.planning,
             selected,
             point,
-            rules,
-        )
+        ) {
+            return planning_invalid_node_reason(&self.planning, selected, node)
+                .map(|_| PlanningPressRefusal::InvalidNode);
+        }
+        self.planning_selection_refusal(selected, rules)
     }
-}
 
-/// PlanMgr 0x0063A5A0, which ScrollClass's left press (0x00693187) runs
-/// ahead of the capture. A node under the press that 63AC70 refuses
-/// answers InvalidNode; an admitted node passes. With no node hit,
-/// 0x00639DA0 walks the selection in order: the first object that is not
-/// a Techno answers NoUnknowns, the first Techno that cannot use waypoints
-/// answers by WhatAmI (Aircraft, Building, else NoUnknowns).
-/// TechnoClass::CanUseWaypoint 0x0070F070 asks the type (vt+0xA0):
-/// AircraftType 0x0041CB50 and BuildingType 0x00465910 answer false, and
-/// Infantry and Unit types jump to the base 0x00711E80, true.
-pub fn planning_press_refusal(
-    entities: &EntityStore,
-    voxel_anims: &VoxelAnimStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    planning: &crate::sim::world::planning::PlanningState,
-    selected: &[u64],
-    point: [i32; 2],
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-) -> Option<PlanningPressRefusal> {
-    if let Some(node) = planning_input_refusal_node(
-        entities,
-        voxel_anims,
-        interner,
-        terrain_objects,
-        session,
-        houses,
-        terrain,
-        planning,
-        selected,
-        point,
-    ) {
-        return planning_invalid_node_reason(planning, selected, node)
-            .map(|_| PlanningPressRefusal::InvalidNode);
-    }
-    planning_selection_refusal(entities, interner, selected, rules)
-}
-
-impl Simulation {
-    /// PlanMgr639DA0's selection-only check, also used directly by radar
-    /// input653CD1 without a tactical node hit test or refusal message.
+    /// Selection check shared by tactical clicks away from nodes and the radar.
     pub fn planning_selection_refusal(
         &self,
         selected: &[u64],
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Option<PlanningPressRefusal> {
-        planning_selection_refusal(&self.substrate.entities, &self.interner, selected, rules)
+        selected.iter().find_map(|&id| {
+            let entity = self.substrate.entities.get(id)?;
+            match entity.category() {
+                EntityCategory::Aircraft => {
+                    let allowed = rules.is_some_and(|rules| {
+                        self.flight_panel(id, rules).is_some()
+                            || self
+                                .interner
+                                .object_type(entity.type_ref(), rules)
+                                .is_some_and(|object| {
+                                    object.can_use_waypoint(
+                                        rules.general.extended_aircraft_missions,
+                                        rules.phobos() && rules.general.building_waypoints,
+                                    )
+                                })
+                    });
+                    (!allowed).then_some(PlanningPressRefusal::NoAircraft)
+                }
+                EntityCategory::Structure => {
+                    let allowed = rules
+                        .is_some_and(|rules| rules.phobos() && rules.general.building_waypoints);
+                    (!allowed).then_some(PlanningPressRefusal::NoBuildings)
+                }
+                EntityCategory::Unit | EntityCategory::Infantry => None,
+            }
+        })
     }
-}
-
-/// PlanMgr639DA0's selection-only check, also used directly by radar
-/// input653CD1 without a tactical node hit test or refusal message.
-pub fn planning_selection_refusal(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    selected: &[u64],
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-) -> Option<PlanningPressRefusal> {
-    selected.iter().find_map(|&id| {
-        let entity = entities.get(id)?;
-        match entity.category() {
-            EntityCategory::Aircraft => {
-                let extended = match rules {
-                    Some(rules) => {
-                        interner
-                            .object_type(entity.type_ref(), rules)
-                            .is_some_and(|object| {
-                                object.can_use_waypoint(
-                                    rules.general.extended_aircraft_missions,
-                                    rules.phobos() && rules.general.building_waypoints,
-                                )
-                            })
-                    }
-                    None => false,
-                };
-                (!extended).then_some(PlanningPressRefusal::NoAircraft)
-            }
-            EntityCategory::Structure => {
-                let allowed = rules.is_some_and(|rules| {
-                    rules.phobos() && rules.general.building_waypoints
-                });
-                (!allowed).then_some(PlanningPressRefusal::NoBuildings)
-            }
-            EntityCategory::Unit | EntityCategory::Infantry => None,
-        }
-    })
 }
 
 fn local_planning_authority(
@@ -3353,7 +3312,11 @@ pub(super) fn apply_planning_record(
                 .and_then(|actor| planning.paths.get(actor))
                 .and_then(|path| {
                     let index = path.nodes.iter().position(|id| *id == node)?;
-                    path.node_at(i32::try_from(index + 1).ok()?)
+                    // A single-node loop wraps to itself. The entire node
+                    // (including repeated occurrences) is about to disappear.
+                    (1..=path.nodes.len())
+                        .filter_map(|offset| path.node_at(i32::try_from(index + offset).ok()?))
+                        .find(|&next| next != node)
                 });
             let members: Vec<_> = planning.nodes[&node]
                 .live_members
@@ -3540,6 +3503,19 @@ fn planning_append(
     // Capture or Eaten is terminal (1, PostTerminatingCommand 0x006382B6);
     // a continual tail 638C40 accepts is 2 (PostContinualCommand
     // 0x0063831B). A tail is terminal even while it is still being edited.
+    // A fitted bomb makes a single pass over a cell. Leave room for the
+    // outbound leg, both when adding the strike and when reading it back.
+    let continual = |mission, kind| {
+        planning_continual(mission, kind)
+            && !(mission == 1
+                && entity.module_weapon(0).is_some_and(|weapon| {
+                    interner
+                        .object_type(entity.type_ref(), rules)
+                        .and_then(|ty| ty.flight_weapons.as_deref())
+                        .and_then(|weapons| rules.weapon_index(&weapons[1]))
+                        == Some(weapon)
+                }))
+    };
     let tail = planning
         .paths
         .get(&actor)
@@ -3557,7 +3533,7 @@ fn planning_append(
                 PlanningAppendMessage::PostTerminatingCommand,
             );
         }
-        if planning_continual(mission, kind) {
+        if continual(mission, kind) {
             return refuse(
                 lifecycle_outputs,
                 PlanningAppendMessage::PostContinualCommand,
@@ -3577,7 +3553,7 @@ fn planning_append(
         record.payload()[MEGAMISSION_ACTION_OFFSET],
         record.payload()[MEGAMISSION_SECONDARY_KIND_OFFSET],
     );
-    let pending = if matches!(mission, 7..=9) || planning_continual(mission, kind) {
+    let pending = if matches!(mission, 7..=9) || continual(mission, kind) {
         Some(PlanningAppendMessage::PostTerminatingCommand)
     } else {
         (count == 15).then_some(PlanningAppendMessage::NodeMaximum)

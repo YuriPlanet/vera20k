@@ -471,6 +471,20 @@ impl SuperWeapons {
             .flat_map(|supers| supers.iter_mut())
     }
 
+    /// Every running charge counts `frames` later (the dropship loadout
+    /// phase). A stopped one keeps its remainder.
+    pub(crate) fn delay_charges(&mut self, frames: i32) {
+        for instance in self
+            .by_house
+            .values_mut()
+            .flat_map(|supers| supers.values_mut())
+        {
+            let mut timer = instance.charge_timer();
+            timer.delay(frames);
+            instance.store_charge_timer(timer);
+        }
+    }
+
     pub(crate) fn iter(
         &self,
     ) -> std::collections::btree_map::Iter<'_, InternedId, HouseSuperWeapons> {

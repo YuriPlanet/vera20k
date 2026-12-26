@@ -172,6 +172,9 @@ pub struct SavedMapMetadata {
     radar_pause_credit: bool,
     /// VocSave751620's static-sound nodes. The live list remains in audio.
     static_sounds: Vec<SavedStaticSound>,
+    /// How the match began (`ReplayStartup::for_save`), so that the loaded
+    /// match records its replay too. Empty where no replay can go on.
+    replay_start: Vec<u8>,
 }
 
 impl SavedMapMetadata {
@@ -208,6 +211,7 @@ impl SavedMapMetadata {
             theme_slots,
             radar_pause_credit,
             static_sounds: Vec::new(),
+            replay_start: Vec::new(),
         }
     }
 
@@ -215,6 +219,16 @@ impl SavedMapMetadata {
     pub fn with_static_sounds(mut self, static_sounds: Vec<SavedStaticSound>) -> Self {
         self.static_sounds = static_sounds;
         self
+    }
+
+    /// The start of the match's recording at the save boundary.
+    pub fn with_replay_start(mut self, start: Option<Vec<u8>>) -> Self {
+        self.replay_start = start.unwrap_or_default();
+        self
+    }
+
+    pub fn replay_start(&self) -> Option<&[u8]> {
+        (!self.replay_start.is_empty()).then_some(&self.replay_start)
     }
 
     pub fn map_hash(&self) -> u64 {
@@ -372,7 +386,8 @@ mod tests {
                 [-1, -1],
                 false,
             )
-            .with_static_sounds(vec![ambient.clone()]),
+            .with_static_sounds(vec![ambient.clone()])
+            .with_replay_start(Some(b"start".to_vec())),
         );
         // Exercise the production borrowed writer against the owning reader.
         // JSON round trips would miss tagged-enum/bincode incompatibilities.
@@ -386,6 +401,7 @@ mod tests {
         );
         assert_eq!(restored.map().map_hash(), 123);
         assert_eq!(restored.map().static_sounds(), [ambient]);
+        assert_eq!(restored.map().replay_start(), Some(&b"start"[..]));
         assert_eq!(restored.terrain().dimensions(), (3, 3));
         let rules = owner
             .project_saved_scenario_rules(restored.processed_rules())

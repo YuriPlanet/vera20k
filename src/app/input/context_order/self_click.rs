@@ -219,11 +219,9 @@ pub(super) fn ares_head_hook_selection_click(
     )
 }
 
-/// The command a click on the one selected object issues when it clicks
-/// itself. `TechnoClass::What_Action_OnObject` returns ACTION_SELF only when
-/// the target is the acting object, exactly one object is selected
-/// (`[0xA8ECC8] == 1`, `0x007000C1`) and its owner is the current player
-/// (`0x007000B9..0x007000DF`). With more selected, a click on one of them
+/// Retail offers the self action for one selected object under player
+/// control. In campaigns this includes additional PlayerControl houses.
+/// With more selected, a click on one of them
 /// takes the tail (`0x0070056C..0x007005E6`), whose 0 over a selected object
 /// (`0x007005BF`) a player's Unit or Infantryman turns into NoMove
 /// (`0x007403EB`, `0x0051F05E`), as the cursor shows. NoMove dispatches

@@ -883,6 +883,170 @@ fn dispatch_foot_attack(
     Ok(Some(evaluation))
 }
 
+fn deployed_infantry_guard_shim_type<'a>(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    id: u64,
+    rules: &'a RuleSet,
+) -> Option<&'a crate::rules::object_type::ObjectType> {
+    entities
+        .get(id)
+        .and_then(|actor| {
+            interner.object_type_in_category(
+                actor.type_ref(),
+                crate::rules::object_type::ObjectCategory::Infantry,
+                rules,
+            )
+        })
+        .filter(|object| {
+            object.undeploy_delay >= 0
+                || (object.deploy_fire && deploy_shim_desolator(object, rules.ares()))
+        })
+}
+
+fn infantry_action_frame_count(rules: &RuleSet, object_id: &str, action: i32) -> i32 {
+    rules
+        .animation_sequence_in_category(
+            crate::rules::object_type::ObjectCategory::Infantry,
+            object_id,
+        )
+        .and_then(|set| set.infantry_action(action))
+        .map_or(0, |record| record.frames_per_facing)
+}
+
+fn try_direct_deployed_radiation_fire(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    object: &crate::rules::object_type::ObjectType,
+    target: crate::sim::combat::TargetKind,
+    bridge_changed: &mut bool,
+) -> bool {
+    //521411 setter precedes521426's fixed-index legality.
+    let _ = sim.assign_target_represented(id, Some(target), rules, &mut ctx.effects);
+    let actor = sim.substrate.entities.get(id).expect("deployed shim actor");
+    let actual_target = sim.substrate.entities.attack_target_of(id);
+    let error = crate::sim::combat::fire_error_world::FireSubject {
+        occupancy: &sim.substrate.occupancy,
+        entities: &sim.substrate.entities,
+        spawn_managers: &sim.substrate.spawn_managers,
+        bombs: &sim.bombs,
+        voxel_anims: &sim.substrate.voxel_anims,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        alliances: &sim.house_alliances,
+        active_wave_links: &sim.active_wave_links,
+        houses: &sim.houses,
+        terrain: sim.map.resolved_terrain.as_ref(),
+        overlays: sim.map.overlay_grid.as_ref(),
+        power_states: &sim.power_states,
+        rules,
+        fog: None,
+        firer: actor,
+        obj: object,
+        target: actual_target,
+        weapon_index: 1,
+    }
+    .fire_error(true);
+    let mut fired = false;
+    if error == crate::sim::combat::fire_error::FireError::Ok
+        && let Some(target) = actual_target
+    {
+        //52143D calls51DF60 directly: no Stage equality
+        // or Fire_At_Target action admission runs here.
+        *bridge_changed |= sim
+            .commit_fire_visit(
+                crate::sim::combat::world_fire::FireVisit::Direct {
+                    id,
+                    target,
+                    weapon_index: 1,
+                },
+                rules,
+                ctx.overlay_registry,
+                &mut ctx.effects,
+            )
+            .bridge_state_changed;
+        fired = true;
+    }
+    //521449/52147E: only the attempted-fire arms clear TarCom.
+    let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
+    fired
+}
+
+fn dispatch_deployed_infantry_guard_shim(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    mission: MissionType,
+    object: &crate::rules::object_type::ObjectType,
+    bridge_changed: &mut bool,
+) -> FootMissionResult {
+    if object.undeploy_delay >= 0 {
+        //521355..52137D: unforced Undeploy31, then raw Count31.
+        let _ = sim.infantry_do_action(id, 31, false, rules);
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        return Ok(Some(MissionHandlerEvaluation::cadence(
+            infantry_action_frame_count(rules, &object.id, 31),
+        )));
+    }
+
+    //52139A..5213EE: native GetCell/MapCell, Cell's site and
+    // fixed GetWeapon1. This lookup never substitutes the deck.
+    let Some(at) = own_map_cell(
+        &sim.substrate.entities,
+        sim.map.resolved_terrain.as_ref(),
+        id,
+    ) else {
+        return Ok(None);
+    };
+    let target = crate::sim::combat::TargetKind::Cell(at.0, at.1);
+    let actor = sim.substrate.entities.get(id).expect("deployed shim actor");
+    let Some(weapon) = crate::sim::combat::combat_weapon::resolve_weapon_index(
+        rules,
+        actor,
+        object,
+        1,
+        &sim.substrate.entities,
+        &sim.interner,
+    ) else {
+        return Ok(None);
+    };
+    let spread = weapon
+        .weapon
+        .warhead
+        .as_deref()
+        .and_then(|id| rules.warhead(id))
+        .map_or(0, |warhead| {
+            crate::sim::combat::cell_spread::whole_cells(warhead.cell_spread_f64)
+        });
+    let level = sim.radiation.deployment_site_level(
+        at,
+        spread,
+        weapon.weapon.rad_type.as_deref(),
+        rules,
+    );
+    let fired = if level < weapon.weapon.rad_level / 3 {
+        try_direct_deployed_radiation_fire(sim, id, rules, ctx, object, target, bridge_changed)
+    } else {
+        false
+    };
+    let evaluation = if fired {
+        let _ = sim.infantry_do_action(id, 29, false, rules);
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        MissionHandlerEvaluation::cadence(infantry_action_frame_count(rules, &object.id, 29))
+    } else {
+        //521484..5214B8: Rate*900 and one Scenario draw10..20.
+        let rate = mission_cadence(rules, mission);
+        MissionHandlerEvaluation::cadence(
+            rate.wrapping_add(sim.scenario_rng.next_range_u32_inclusive(10, 20) as i32),
+        )
+    };
+    Ok(Some(evaluation))
+}
+
 fn dispatch_infantry_guard_family(
     sim: &mut Simulation,
     id: u64,
@@ -892,6 +1056,27 @@ fn dispatch_infantry_guard_family(
     bridge_changed: &mut bool,
     infantry_guard_handled: &mut bool,
 ) -> FootMissionResult {
+    // Guard/Sticky51F620 and AreaGuard51F640 first call521320.
+    // Its deployed special arms return signed sequence COUNT, without
+    // depending on whether the following DoAction request was admitted.
+    if input.category == EntityCategory::Infantry
+        && input.infantry_deployed_do_type
+        && let Some(mission @ (MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard)) =
+            input.mission
+        && let Some(object) =
+            deployed_infantry_guard_shim_type(&sim.substrate.entities, &sim.interner, id, rules)
+    {
+        *infantry_guard_handled = true;
+        return dispatch_deployed_infantry_guard_shim(
+            sim,
+            id,
+            rules,
+            ctx,
+            mission,
+            object,
+            bridge_changed,
+        );
+    }
     let evaluation = match (input.category, input.mission) {
         // Undeployed Guard/Sticky51F620 and AreaGuard51F640 share the
         // automatic-deploy branch5214F7 before either Foot continuation.
@@ -926,165 +1111,6 @@ fn dispatch_infantry_guard_family(
             );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             MissionHandlerEvaluation::cadence(delay)
-        }
-        // Guard/Sticky51F620 and AreaGuard51F640 first call521320.
-        // Its deployed special arms return signed sequence COUNT, without
-        // depending on whether the following DoAction request was admitted.
-        (
-            EntityCategory::Infantry,
-            Some(MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard),
-        ) if input.infantry_deployed_do_type
-            && sim
-                .substrate
-                .entities
-                .get(id)
-                .and_then(|actor| {
-                    sim.interner.object_type_in_category(
-                        actor.type_ref(),
-                        crate::rules::object_type::ObjectCategory::Infantry,
-                        rules,
-                    )
-                })
-                .is_some_and(|object| {
-                    object.undeploy_delay >= 0
-                        || (object.deploy_fire && deploy_shim_desolator(object, rules.ares()))
-                }) =>
-        {
-            *infantry_guard_handled = true;
-            let object = sim
-                .substrate
-                .entities
-                .get(id)
-                .and_then(|actor| {
-                    sim.interner.object_type_in_category(
-                        actor.type_ref(),
-                        crate::rules::object_type::ObjectCategory::Infantry,
-                        rules,
-                    )
-                })
-                .expect("deployed shim type resolved");
-            if object.undeploy_delay >= 0 {
-                //521355..52137D: unforced Undeploy31, then raw Count31.
-                let _ = sim.infantry_do_action(id, 31, false, rules);
-                sim.apply_call_follow_ups(rules, &mut ctx.effects);
-                let count = rules
-                    .animation_sequence_in_category(
-                        crate::rules::object_type::ObjectCategory::Infantry,
-                        &object.id,
-                    )
-                    .and_then(|set| set.infantry_action(31))
-                    .map_or(0, |record| record.frames_per_facing);
-                MissionHandlerEvaluation::cadence(count)
-            } else {
-                //52139A..5213EE: native GetCell/MapCell, Cell's site and
-                // fixed GetWeapon1. This lookup never substitutes the deck.
-                let Some(at) = own_map_cell(
-                    &sim.substrate.entities,
-                    sim.map.resolved_terrain.as_ref(),
-                    id,
-                ) else {
-                    return Ok(None);
-                };
-                let target = crate::sim::combat::TargetKind::Cell(at.0, at.1);
-                let actor = sim.substrate.entities.get(id).expect("deployed shim actor");
-                let Some(weapon) = crate::sim::combat::combat_weapon::resolve_weapon_index(
-                    rules,
-                    actor,
-                    object,
-                    1,
-                    &sim.substrate.entities,
-                    &sim.interner,
-                ) else {
-                    return Ok(None);
-                };
-                let below = {
-                    let spread = weapon
-                        .weapon
-                        .warhead
-                        .as_deref()
-                        .and_then(|id| rules.warhead(id))
-                        .map_or(0, |warhead| {
-                            crate::sim::combat::cell_spread::whole_cells(warhead.cell_spread_f64)
-                        });
-                    let level = sim.radiation.deployment_site_level(
-                        at,
-                        spread,
-                        weapon.weapon.rad_type.as_deref(),
-                        rules,
-                    );
-                    level < weapon.weapon.rad_level / 3
-                };
-                let mut fired = false;
-                if below {
-                    //521411 setter precedes521426's fixed-index legality.
-                    let _ =
-                        sim.assign_target_represented(id, Some(target), rules, &mut ctx.effects);
-                    let actor = sim.substrate.entities.get(id).expect("deployed shim actor");
-                    let actual_target = sim.substrate.entities.attack_target_of(id);
-                    let error = crate::sim::combat::fire_error_world::FireSubject {
-                        occupancy: &sim.substrate.occupancy,
-                        entities: &sim.substrate.entities,
-                        spawn_managers: &sim.substrate.spawn_managers,
-                        bombs: &sim.bombs,
-                        voxel_anims: &sim.substrate.voxel_anims,
-                        interner: &sim.interner,
-                        terrain_objects: &sim.terrain_objects,
-                        session: &sim.session,
-                        alliances: &sim.house_alliances,
-                        active_wave_links: &sim.active_wave_links,
-                        houses: &sim.houses,
-                        terrain: sim.map.resolved_terrain.as_ref(),
-                        overlays: sim.map.overlay_grid.as_ref(),
-                        power_states: &sim.power_states,
-                        rules,
-                        fog: None,
-                        firer: actor,
-                        obj: object,
-                        target: actual_target,
-                        weapon_index: 1,
-                    }
-                    .fire_error(true);
-                    if error == crate::sim::combat::fire_error::FireError::Ok
-                        && let Some(target) = actual_target
-                    {
-                        //52143D calls51DF60 directly: no Stage equality
-                        // or Fire_At_Target action admission runs here.
-                        *bridge_changed |= sim
-                            .commit_fire_visit(
-                                crate::sim::combat::world_fire::FireVisit::Direct {
-                                    id,
-                                    target,
-                                    weapon_index: 1,
-                                },
-                                rules,
-                                ctx.overlay_registry,
-                                &mut ctx.effects,
-                            )
-                            .bridge_state_changed;
-                        fired = true;
-                    }
-                    //521449/52147E: only the attempted-fire arms clear TarCom.
-                    let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
-                }
-                if fired {
-                    let _ = sim.infantry_do_action(id, 29, false, rules);
-                    sim.apply_call_follow_ups(rules, &mut ctx.effects);
-                    let count = rules
-                        .animation_sequence_in_category(
-                            crate::rules::object_type::ObjectCategory::Infantry,
-                            &object.id,
-                        )
-                        .and_then(|set| set.infantry_action(29))
-                        .map_or(0, |record| record.frames_per_facing);
-                    MissionHandlerEvaluation::cadence(count)
-                } else {
-                    //521484..5214B8: Rate*900 and one Scenario draw10..20.
-                    let rate = mission_cadence(rules, input.mission.unwrap_or(MissionType::Guard));
-                    MissionHandlerEvaluation::cadence(
-                        rate.wrapping_add(sim.scenario_rng.next_range_u32_inclusive(10, 20) as i32),
-                    )
-                }
-            }
         }
         //5214B9: deployed non-radiation DeployFire reacquires in place and
         // uses the common Rate plus0..2 epilogue.

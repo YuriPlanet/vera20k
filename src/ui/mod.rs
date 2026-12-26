@@ -11,6 +11,7 @@ pub mod campaign_score_shell;
 pub mod asset_import;
 pub mod coop_score_shell;
 pub mod campaign_shell;
+pub mod chat_box;
 pub mod chat_translation;
 pub mod game_screen;
 pub mod lan_shell;

@@ -347,7 +347,12 @@ pub(super) fn controls(
                 302
             };
             check_with_width(&mut row, Check::PerFactoryQueues, x, below, 420);
-            let next_y = below + 26;
+            // The chat box and its top-left list share a row: a three-row
+            // list opening any lower would run past the status line at 800x600.
+            let chat_y = below + 26;
+            check_with_width(&mut row, Check::ChatBox, x, chat_y, 200);
+            combo(&mut row, Combo::ChatBoxTopLeft, right, chat_y);
+            let next_y = chat_y + 62;
             check_with_width(&mut row, Check::LeftSupportPowerBar, x, next_y, 420);
             combo(&mut row, Combo::LeftSupportPowerLayout, x, next_y + 28);
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);

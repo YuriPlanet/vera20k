@@ -193,12 +193,16 @@ pub(super) fn user_locales(
         Ok(users) => users,
         Err(code) => {
             log::debug!("WOL user locales failed: {code:#x}");
+            if let Some(visit) = wol.as_deref_mut() {
+                visit.finish_locale_batch();
+            }
             return false;
         }
     };
     let nickname = wol_account.nickname().to_owned();
     let mut local = None;
     if let Some(visit) = wol.as_deref_mut() {
+        visit.finish_locale_batch();
         for (name, locale) in users {
             if name.eq_ignore_ascii_case(&nickname) {
                 local = Some(locale);

@@ -115,21 +115,13 @@ macro_rules! for_each_import {
         $wrap!("lookup", lookup(kind: i32, ptr: i32, len: i32, out: i32) -> i32);
         $wrap!("name_of", name_of(kind: i32, id: i32, out: i32, cap: i32, len_out: i32) -> i32);
         $wrap!("get", get(reference: i64, prop: i32, out: i32) -> i32);
-        $wrap!("query_entry", query_entry(actor: i64, target: i64, out: i32) -> i32);
-        $wrap!("submit_entry", submit_entry(actor: i64, target: i64) -> i32);
-        $wrap!("query_factory", query_factory(holder: i64, scope: i32, category: i32, field: i32, out: i32) -> i32);
-        $wrap!("snapshot_capture", snapshot_capture(out: i32, cap: i32, len_out: i32) -> i32);
-    $wrap!("copilot_intents", copilot_intents(out: i32, cap: i32, len_out: i32) -> i32);
-        $wrap!("async_submit", async_submit(ptr: i32, len: i32, out: i32) -> i32);
-        $wrap!("async_receipt", async_receipt(ticket: i64, ack: i32, out: i32) -> i32);
-        $wrap!("order_at", order_at(frame: i32, ordinal: i32, ptr: i32, len: i32, out: i32) -> i32);
         $wrap!("get_many", get_many(refs: i32, n: i32, props: i32, m: i32, out: i32, count_out: i32) -> i32);
         $wrap!("set", set(reference: i64, prop: i32, value: i64) -> i32);
         $wrap!("modify", modify(reference: i64, prop: i32, op: i32, value: i64, frames: i32, source: i64, group: i32, out: i32) -> i32);
         $wrap!("unmodify", unmodify(modifier: i64) -> i32);
-        $wrap!("find", find(query: i32, len: i32, out: i32, cap: i32, res: i32) -> i32);
         $wrap!("var_get", var_get(scope: i64, var: i32, out: i32) -> i32);
         $wrap!("var_set", var_set(scope: i64, var: i32, value: i64) -> i32);
+        $wrap!("find", find(query: i32, len: i32, out: i32, cap: i32, res: i32) -> i32);
         $wrap!("action", action(kind: i32, target: i64, ptr: i32, len: i32, out: i32) -> i32);
         $wrap!("trigger_create", trigger_create(ptr: i32, len: i32, out: i32) -> i32);
         $wrap!("trigger_remove", trigger_remove(trigger: i64) -> i32);
@@ -145,16 +137,79 @@ macro_rules! for_each_import {
 }
 pub(crate) use for_each_import;
 
+/// Compile-time cross-check that a world's ABI `IMPORTS` table and its host
+/// macro declare the exact same import names in the same order without
+/// duplicates.
+pub(crate) const fn assert_import_names_match(abi: &[(&str, &str)], host: &[&str]) {
+    assert!(
+        abi.len() == host.len(),
+        "ABI import table and host macro have different lengths"
+    );
+    let mut i = 0;
+    while i < abi.len() {
+        let a = abi[i].0.as_bytes();
+        let b = host[i].as_bytes();
+        assert!(
+            a.len() == b.len(),
+            "ABI import table and host macro disagree on an import name"
+        );
+        let mut j = 0;
+        while j < a.len() {
+            assert!(
+                a[j] == b[j],
+                "ABI import table and host macro disagree on an import name"
+            );
+            j += 1;
+        }
+        let mut k = i + 1;
+        while k < abi.len() {
+            let c = abi[k].0.as_bytes();
+            let mut same = a.len() == c.len();
+            let mut m = 0;
+            while same && m < a.len() {
+                if a[m] != c[m] {
+                    same = false;
+                }
+                m += 1;
+            }
+            assert!(!same, "duplicate import name in ABI table");
+            k += 1;
+        }
+        i += 1;
+    }
+}
+
+const _: () = {
+    let mut names = [""; vera20k_wasm_ext_abi::IMPORTS.len()];
+    let mut idx = 0usize;
+    macro_rules! record {
+        ($name:literal, $f:ident ( $($arg:ident : $ty:ty),* ) -> $ret:ty) => {
+            assert!(
+                idx < names.len(),
+                "for_each_import! has more entries than abi::IMPORTS"
+            );
+            names[idx] = $name;
+            idx += 1;
+        };
+    }
+    for_each_import!(record);
+    assert!(
+        idx == names.len(),
+        "for_each_import! has fewer entries than abi::IMPORTS"
+    );
+    assert_import_names_match(vera20k_wasm_ext_abi::IMPORTS, &names);
+};
+
 pub(crate) type R<T> = Result<T, Stop>;
 
 /// Charges one host call and hands back the host. A host call that runs past
 /// the budget stops the module as a budget fault.
-fn enter<'a>(g: &'a mut dyn Guest, extra: u64) -> R<&'a mut dyn SimHost> {
+pub(crate) fn enter<'a>(g: &'a mut dyn Guest, extra: u64) -> R<&'a mut dyn SimHost> {
     charge(g, HOST_CALL_COST.saturating_add(extra))?;
     host(g)
 }
 
-fn host<'a>(g: &'a mut dyn Guest) -> R<&'a mut dyn SimHost> {
+pub(crate) fn host<'a>(g: &'a mut dyn Guest) -> R<&'a mut dyn SimHost> {
     match g.ctx().host {
         // SAFETY: see `Ctx::host`.
         Some(mut host) => Ok(unsafe { host.as_mut() }),
@@ -361,7 +416,7 @@ fn read_action_texts(g: &mut dyn Guest, def: &mut TriggerDef) -> R<()> {
 
 /// Write imports are unavailable in `on_decide` (appendix 1.1, "decide"):
 /// calling one is an invalid call, which stops the module.
-fn deny_in_decide(g: &mut dyn Guest, import: &str) -> R<()> {
+pub(crate) fn deny_in_decide(g: &mut dyn Guest, import: &str) -> R<()> {
     match g.ctx().export {
         Some(Export::Decide) => Err(fail(
             g,
@@ -520,85 +575,6 @@ pub(crate) fn get(g: &mut dyn Guest, reference: i64, prop: i32, out: i32) -> R<i
     let value = if status == Status::Ok { value } else { 0 };
     write(g, out, &value.to_le_bytes())?;
     Ok(status as i32)
-}
-
-/// Provisional simulation-only context read. No output on a non-Ok status.
-pub(crate) fn query_entry(g: &mut dyn Guest, actor: i64, target: i64, out: i32) -> R<i32> {
-    let result = enter(g, 0)?.query_entry(actor, target);
-    let (value, status) = result.map_err(|error| fail(g, error))?;
-    let value = if status == Status::Ok { value } else { 0 };
-    write(g, out, &value.to_le_bytes())?;
-    Ok(status as i32)
-}
-
-/// Mutating context ingress uses the same queue as order; never admitted
-/// during a read-only decision callback.
-pub(crate) fn submit_entry(g: &mut dyn Guest, actor: i64, target: i64) -> R<i32> {
-    deny_in_decide(g, "submit_entry")?;
-    let result = enter(g, 0)?.submit_entry(actor, target);
-    Ok(result.map_err(|error| fail(g, error))? as i32)
-}
-
-pub(crate) fn query_factory(g: &mut dyn Guest, holder: i64, scope: i32, category: i32, field: i32, out: i32) -> R<i32> {
-    let result = enter(g, 0)?.query_factory(holder, scope, category, field);
-    let (value, status) = result.map_err(|error| fail(g, error))?;
-    let value = if status == Status::Ok { value } else { 0 };
-    write(g, out, &value.to_le_bytes())?;
-    Ok(status as i32)
-}
-
-/// All-or-nothing copy. A short buffer receives needed length and no
-/// snapshot bytes. The caller can retry in the same synchronous callback.
-pub(crate) fn snapshot_capture(g: &mut dyn Guest, out: i32, cap: i32, len_out: i32) -> R<i32> {
-    let cap = count_arg(cap, "snapshot capacity").map_err(|e| fail(g, e))?;
-    let output = check_buffer(g, out, cap, 1).map_err(|e| fail(g, e))?;
-    let length = check_buffer(g, len_out, 1, 4).map_err(|e| fail(g, e))?;
-    if output.start < length.end && length.start < output.end {
-        return Err(fail(g, Invalid("snapshot output and length overlap".into())));
-    }
-    let result = enter(g, 0)?.snapshot_capture();
-    let (bytes, status) = result.map_err(|e| fail(g, e))?;
-    if status != Status::Ok {
-        write(g, len_out, &0i32.to_le_bytes())?;
-        return Ok(status as i32);
-    }
-    if bytes.len() > vera20k_wasm_ext_abi::snapshot_v1::MAX_BYTES {
-        write(g, len_out, &0i32.to_le_bytes())?;
-        return Ok(Status::Refused as i32);
-    }
-    charge(g, bytes.len() as u64)?;
-    write(g, len_out, &(bytes.len() as i32).to_le_bytes())?;
-    if bytes.len() > cap {
-        return Ok(Status::Refused as i32);
-    }
-    write(g, out, &bytes)?;
-    Ok(Status::Ok as i32)
-}
-
-pub(crate) fn copilot_intents(g: &mut dyn Guest, out: i32, cap: i32, len_out: i32) -> R<i32> {
-    let cap = count_arg(cap, "intent capacity").map_err(|e| fail(g, e))?;
-    let output = check_buffer(g, out, cap, 1).map_err(|e| fail(g, e))?;
-    let length = check_buffer(g, len_out, 1, 4).map_err(|e| fail(g, e))?;
-    if output.start < length.end && length.start < output.end {
-        return Err(fail(g, Invalid("intent output and length overlap".into())));
-    }
-    let result = enter(g, 0)?.copilot_intents();
-    let (bytes, status) = result.map_err(|e| fail(g, e))?;
-    if status != Status::Ok {
-        write(g, len_out, &0i32.to_le_bytes())?;
-        return Ok(status as i32);
-    }
-    if bytes.len() > vera20k_wasm_ext_abi::copilot_intents_v1::MAX_BYTES {
-        write(g, len_out, &0i32.to_le_bytes())?;
-        return Ok(Status::Refused as i32);
-    }
-    charge(g, bytes.len() as u64)?;
-    write(g, len_out, &(bytes.len() as i32).to_le_bytes())?;
-    if bytes.len() > cap {
-        return Ok(Status::Refused as i32);
-    }
-    write(g, out, &bytes)?;
-    Ok(Status::Ok as i32)
 }
 
 /// `get_many` (appendix "Other layouts"): `n x m` scalar reads, row-major,
@@ -951,55 +927,6 @@ pub(crate) fn order(g: &mut dyn Guest, house: i64, ptr: i32, len: i32) -> R<i32>
     Ok(result.map_err(|e| fail(g, e))? as i32)
 }
 
-pub(crate) fn async_submit(g: &mut dyn Guest, ptr: i32, len: i32, out: i32) -> R<i32> {
-    deny_in_decide(g, "async_submit")?;
-    check_buffer(g, out, 1, 8).map_err(|e| fail(g, e))?;
-    let range = input_buffer(g, ptr, len)?;
-    if range.len() > Order::HEADER + Order::MAX_UNITS * 8 {
-        write(g, out, &0i64.to_le_bytes())?;
-        return Ok(Status::Refused as i32);
-    }
-    let unit_cost = (range.len().saturating_sub(Order::HEADER) / 8) as u64 * ENTRY_COST;
-    charge(g, HOST_CALL_COST.saturating_add(unit_cost))?;
-    let order = Order::parse(&read(g, range)).map_err(|e| fail(g, e))?;
-    let result = host(g)?.async_submit(&order);
-    let (value, status) = result.map_err(|e| fail(g, e))?;
-    write(g, out, &(if status == Status::Ok { value } else { 0 }).to_le_bytes())?;
-    Ok(status as i32)
-}
-
-pub(crate) fn async_receipt(g: &mut dyn Guest, ticket: i64, ack: i32, out: i32) -> R<i32> {
-    deny_in_decide(g, "async_receipt")?;
-    check_buffer(g, out, 1, 8).map_err(|e| fail(g, e))?;
-    if ticket <= 0 || !matches!(ack, 0 | 1) {
-        write(g, out, &0i64.to_le_bytes())?;
-        return Ok(Status::Refused as i32);
-    }
-    charge(g, HOST_CALL_COST)?;
-    let result = host(g)?.async_receipt(ticket, ack == 1);
-    let (value, status) = result.map_err(|e| fail(g, e))?;
-    write(g, out, &(if status == Status::Ok { value } else { 0 }).to_le_bytes())?;
-    Ok(status as i32)
-}
-
-pub(crate) fn order_at(g: &mut dyn Guest, frame: i32, ordinal: i32, ptr: i32, len: i32, out: i32) -> R<i32> {
-    deny_in_decide(g, "order_at")?;
-    check_buffer(g, out, 1, 8).map_err(|e| fail(g, e))?;
-    let range = input_buffer(g, ptr, len)?;
-    if ordinal < 0 || range.len() > Order::HEADER + Order::MAX_UNITS * 8 {
-        write(g, out, &0i64.to_le_bytes())?;
-        return Ok(Status::Refused as i32);
-    }
-    let unit_cost = ((range.len().saturating_sub(Order::HEADER) / 8) as u64) * ENTRY_COST;
-    charge(g, HOST_CALL_COST.saturating_add(unit_cost))?;
-    let bytes = read(g, range);
-    let order = Order::parse(&bytes).map_err(|e| fail(g, e))?;
-    let result = host(g)?.order_at(frame as u32, ordinal as u32, &order);
-    let (code, status) = result.map_err(|e| fail(g, e))?;
-    write(g, out, &(if status == Status::Ok { code } else { 0 }).to_le_bytes())?;
-    Ok(status as i32)
-}
-
 pub(crate) fn ini_register(
     g: &mut dyn Guest,
     kind: i32,
@@ -1039,4 +966,114 @@ pub(crate) fn ini_register(
     let id = if status == Status::Ok { id } else { 0 };
     write(g, out, &id.to_le_bytes())?;
     Ok(status as i32)
+}
+
+#[cfg(test)]
+mod import_table_crosscheck_tests {
+    fn parse_abi_sig(sig: &str) -> (Vec<&'static str>, &'static str) {
+        let (params_part, ret_part) = match sig.split_once("->") {
+            Some((p, r)) => (p.trim(), Some(r.trim())),
+            None => (sig.trim(), None),
+        };
+        let inner = params_part
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap_or_else(|| panic!("malformed ABI param list: {sig:?}"));
+        let params = if inner.trim().is_empty() {
+            Vec::new()
+        } else {
+            inner
+                .split(',')
+                .map(|raw| {
+                    let token = raw.split(':').next_back().unwrap().trim();
+                    match token {
+                        "i64" => "i64",
+                        "i32" | "ptr" | "len" => "i32",
+                        other => panic!("unexpected ABI param type {other:?} in {sig:?}"),
+                    }
+                })
+                .collect()
+        };
+        let ret = match ret_part {
+            None => "()",
+            Some(r) => match r.split(':').next_back().unwrap().trim() {
+                "i64" => "i64",
+                "i32" | "status" | "ptr" => "i32",
+                other => panic!("unexpected ABI return type {other:?} in {sig:?}"),
+            },
+        };
+        (params, ret)
+    }
+
+    fn assert_world_matches(
+        world: &str,
+        abi: &[(&str, &str)],
+        host: &[(&str, Vec<&'static str>, &'static str)],
+    ) {
+        assert_eq!(abi.len(), host.len(), "{world}: import count mismatch");
+        for ((abi_name, abi_sig), (host_name, host_params, host_ret)) in abi.iter().zip(host.iter())
+        {
+            assert_eq!(abi_name, host_name, "{world}: import name/order mismatch");
+            let (abi_params, abi_ret) = parse_abi_sig(abi_sig);
+            assert_eq!(
+                &abi_params, host_params,
+                "{world}.{abi_name}: param types disagree between ABI {abi_sig:?} and host macro"
+            );
+            assert_eq!(
+                abi_ret, *host_ret,
+                "{world}.{abi_name}: return type disagrees between ABI {abi_sig:?} and host macro"
+            );
+        }
+    }
+
+    #[test]
+    fn all_wasm_import_worlds_match_abi_tables_and_signatures() {
+        let mut sim_host = Vec::new();
+        macro_rules! record_sim {
+            ($name:literal, $f:ident ( $($arg:ident : $ty:ty),* ) -> $ret:ty) => {
+                sim_host.push(($name, vec![$(stringify!($ty)),*], stringify!($ret)));
+            };
+        }
+        crate::host::for_each_import!(record_sim);
+        assert_world_matches("sim", vera20k_wasm_ext_abi::IMPORTS, &sim_host);
+
+        let mut copilot_host = Vec::new();
+        macro_rules! record_copilot {
+            ($mod:ident, $name:literal, $f:ident ( $($arg:ident : $ty:ty),* ) -> $ret:ty) => {
+                copilot_host.push(($name, vec![$(stringify!($ty)),*], stringify!($ret)));
+            };
+        }
+        crate::copilot_host::for_each_copilot_import!(record_copilot);
+        assert_world_matches(
+            "copilot",
+            vera20k_wasm_ext_abi::COPILOT_IMPORTS,
+            &copilot_host,
+        );
+
+        let mut client_host = Vec::new();
+        macro_rules! record_client {
+            ($mod:ident, $name:literal, $f:ident ( $($arg:ident : $ty:ty),* ) -> $ret:ty) => {
+                client_host.push(($name, vec![$(stringify!($ty)),*], stringify!($ret)));
+            };
+        }
+        crate::client_host::for_each_client_import!(record_client);
+        assert_world_matches(
+            "client",
+            vera20k_wasm_ext_abi::client::CLIENT_IMPORTS,
+            &client_host,
+        );
+
+        let mut decoder_host = Vec::new();
+        macro_rules! record_decoder {
+            ($mod:ident, $name:literal, $f:ident ( $($arg:ident : $ty:ty),* ) -> $ret:ty) => {
+                decoder_host.push(($name, vec![$(stringify!($ty)),*], stringify!($ret)));
+            };
+        }
+        crate::decoder_host::for_each_decoder_import!(record_decoder);
+        assert_world_matches(
+            "decoder",
+            vera20k_wasm_ext_abi::decoder::DECODER_IMPORTS,
+            &decoder_host,
+        );
+    }
 }

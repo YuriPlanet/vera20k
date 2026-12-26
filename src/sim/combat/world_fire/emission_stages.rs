@@ -175,7 +175,7 @@ pub(super) fn prepare_emission_target(
 
     let burst = substrate
         .entities
-        .get(snap.stable_id)
+        .get_if_object_alive(snap.stable_id)
         .map(|entity| entity.seldom.weapon_burst)
         .unwrap_or_default();
     let burst_index = burst.index();
@@ -489,7 +489,7 @@ pub(super) fn advance_occupant_recoil_and_particles(
     // occupant's ROF and Burst) and the shot's own kill credit, since its
     // Inviso bullet detonates later in its own AI (possibly this frame's
     // Logic tail, once its impact/fuse admits it).
-    if is_garrison && let Some(building) = substrate.entities.get_mut(snap.stable_id) {
+    if is_garrison && let Some(building) = substrate.entities.get_mut_if_object_alive(snap.stable_id) {
         building
             .passenger_role_mut()
             .occupants_mut()
@@ -555,7 +555,7 @@ pub(super) fn railgun_mode(
     if detached
         || weapon.is_railgun
             && entities
-                .get(snap.stable_id)
+                .get_if_object_alive(snap.stable_id)
                 .is_some_and(|firer| firer.seldom.railgun_particle_system.system().is_none())
     {
         Some(detached)
@@ -609,7 +609,7 @@ pub(super) fn finish_railgun(
                 rules,
             )
         });
-    if !detached && let Some(firer) = substrate.entities.get_mut(snap.stable_id) {
+    if !detached && let Some(firer) = substrate.entities.get_mut_if_object_alive(snap.stable_id) {
         let note = firer.note_names();
         firer.bind_railgun_particle_system(system, note);
     }
@@ -869,7 +869,7 @@ pub(super) fn debit_ammo_and_reveal(
 ) {
     // FireAt6FF65A: shared DecreaseAmmo70D670 (+390) debits only signed>0.
     // Aircraft's override is RET41B900; release/dock retain their own writes.
-    if let Some(entity) = substrate.entities.get_mut(snap.stable_id)
+    if let Some(entity) = substrate.entities.get_mut_if_object_alive(snap.stable_id)
         && entity.category() != EntityCategory::Aircraft
         && let Some(ammo) = entity.ammo_mut()
     {
@@ -936,7 +936,7 @@ pub(super) fn settle_after_shot(
     if snap.category == EntityCategory::Unit
         && obj.disguise_when_still
         && let Some(disguise) = entities
-            .get_mut(snap.stable_id)
+            .get_mut_if_object_alive(snap.stable_id)
             .and_then(|entity| entity.existing_disguise_mut())
     {
         disguise.start_fire_blink(binary_frame, weapon.disguise_fake_blink_time);
