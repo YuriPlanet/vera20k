@@ -61,7 +61,13 @@ pub(super) fn gather(
         .filter_map(|u| saved(u))
         .min_by_key(|o| o.frame);
     // Allow normal combat orders between assembly attempts, even if they replace the saved move.
-    if previous.is_none() && view.frame % 450 >= 150 {
+    if previous.is_none()
+        && (if warp {
+            view.frame % 1200 >= 900
+        } else {
+            view.frame % 450 >= 150
+        })
+    {
         return false;
     }
     let blocked = |cell| {
@@ -105,10 +111,27 @@ pub(super) fn gather(
     }
     let start = previous.map_or(view.frame, |o| o.frame);
     let age = view.frame.saturating_sub(start);
-    if age >= if hot { 45 } else { 180 } {
+    if age
+        >= if hot {
+            45
+        } else if warp {
+            720
+        } else {
+            180
+        }
+    {
         return false;
     }
-    tanks.retain(|u| distance_sq(center, u.cell) <= if hot { 9 } else { 64 });
+    tanks.retain(|u| {
+        distance_sq(center, u.cell)
+            <= if hot {
+                9
+            } else if warp {
+                24 * 24
+            } else {
+                64
+            }
+    });
     let slots = [
         (0, 0),
         (-1, 0),
@@ -154,7 +177,8 @@ pub(super) fn gather(
         };
         moves.push((u, free.remove(i)));
     }
-    if moves.is_empty()
+    if (moves.is_empty()
+        && !(warp && previous.is_some() && present.len() >= 3 && present.len() < 9 && age < 450))
         || present.len() + moves.len() < 3
         || present
             .iter()
@@ -253,7 +277,18 @@ fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
     assert_eq!(cells.len(), 8);
     assert!(cells.iter().all(|&c| inside(c, (23, 23))));
     view.frame += 180;
-    let mut orders = Orders::new(view.owner, 280, 280);
+    let mut orders = Orders::new(view.owner, view.frame.into(), view.frame);
+    assert!(gather(
+        &sim,
+        &view,
+        &profiles,
+        &mut state,
+        &mut orders,
+        &view.army().collect::<Vec<_>>(),
+        true
+    ));
+    view.frame = 950;
+    let mut orders = Orders::new(view.owner, view.frame.into(), view.frame);
     assert!(!gather(
         &sim,
         &view,
