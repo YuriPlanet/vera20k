@@ -766,7 +766,7 @@ fn defer_robot_center(
 ) -> bool {
     let Some(powered) = ty.powers_unit.as_deref() else { return false };
     if !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
-        || !rules.object(powered).is_some_and(|u| u.powered_unit) {return false;}
+        || !rules.object(powered).is_some_and(|u| crate::sim::commander_bridge::powered_raider(rules,u)) {return false;}
     let Some(commander) = house.vera_commander() else { return false };
     let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, powered) else { return false };
     if commander.plan().unit.contains(&index)

@@ -1394,23 +1394,13 @@ pub(crate) fn plan_with_roster(
         && let Some((center, robot, index)) = rules
             .all_objects()
             .filter_map(|center| {
-                use crate::rules::locomotor_type::MovementZone;
                 let robot = rules.object(center.powers_unit.as_deref()?)?;
                 let index = rules.type_array_index(
                     crate::rules::object_type::ObjectCategory::Vehicle,
                     &robot.id,
                 )?;
                 let id = sim.interner().get(&robot.id)?;
-                let p = profiles.get(id)?;
-                (robot.powered_unit
-                    && p.kind == Kind::Vehicle
-                    && p.hits_ground()
-                    && matches!(
-                        p.zone,
-                        MovementZone::Amphibious
-                            | MovementZone::AmphibiousCrusher
-                            | MovementZone::AmphibiousDestroyer
-                    )
+                (crate::sim::commander_bridge::powered_raider(rules, robot)
                     && !view.own.iter().any(|u| u.type_id == id)
                     && (can_build_obj(robot) || can_build_obj(center)))
                 .then_some((center, robot, index))

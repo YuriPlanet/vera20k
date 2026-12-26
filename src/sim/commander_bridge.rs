@@ -33,6 +33,17 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{FrameEffects, Simulation, TypeTechLevels};
 
+/// Only conditionally defer controllers for the vehicles the island
+/// production planner can request before their controller exists.
+pub fn powered_raider(rules: &RuleSet, ty: &ObjectType) -> bool {
+    use crate::rules::locomotor_type::MovementZone;
+    ty.category==crate::rules::object_type::ObjectCategory::Vehicle && ty.powered_unit
+        && !ty.harvester && !ty.weeder && !ty.naval && ty.land_targeting!=1
+        && matches!(ty.movement_zone, MovementZone::Amphibious | MovementZone::AmphibiousCrusher | MovementZone::AmphibiousDestroyer)
+        && ty.weapon_list.iter().flatten().filter_map(|name|rules.weapon(name)).any(|w|
+            w.damage>0 && !w.never_use && w.projectile.as_deref().and_then(|name|rules.projectile(name)).is_none_or(|proj|proj.ag))
+}
+
 /// Faster Adaptive production is limited to the opening battle frames.
 pub const OPENING_FRAMES: u32 = 3600;
 

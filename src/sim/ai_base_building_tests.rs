@@ -2518,10 +2518,13 @@ fn exit_building_promotes_only_on_placed_and_abandon_clears_queue() {
 fn an_unneeded_robot_center_waits_without_blocking_the_next_node() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[Countries]\n0=Americans\n[Americans]\nSide=Allied\n\
-         [VehicleTypes]\n0=REMOTE_TANK\n[REMOTE_TANK]\nPoweredUnit=yes\nStrength=180\n\
+         [VehicleTypes]\n0=REMOTE_TANK\n[REMOTE_TANK]\nMovementZone=AmphibiousDestroyer\nPrimary=Pulse\nPoweredUnit=yes\nStrength=180\n\
          [BuildingTypes]\n0=POWR\n1=REMOTE_CONTROL\n[POWR]\nStrength=600\n\
-         [REMOTE_CONTROL]\nStrength=600\nPowersUnit=REMOTE_TANK",
+         [REMOTE_CONTROL]\nStrength=600\nPowersUnit=REMOTE_TANK\n[Pulse]\nDamage=50\nRange=4\nROF=30\nWarhead=AP\nProjectile=Shot\n[Shot]\nAG=yes",
     )).unwrap();
+    let mut land = rules.object("REMOTE_TANK").unwrap().clone();
+    land.movement_zone = crate::rules::locomotor_type::MovementZone::Normal;
+    assert!(!crate::sim::commander_bridge::powered_raider(&rules, &land));
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let owner = sim.interner.intern("AIHouse");
