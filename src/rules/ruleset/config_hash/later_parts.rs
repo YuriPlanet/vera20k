@@ -77,6 +77,25 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_dropship_loadout,
     },
+    DigestPart {
+        tag: "phobos-delayed-fire-v1",
+        under: 0xCAE6_E757,
+        keys: &[
+            "DelayedFire.Duration",
+            "DelayedFire.OnlyOnInitialBurst",
+            "DelayedFire.SkipInTransport",
+            "DelayedFire.Animation",
+            "DelayedFire.OpenToppedAnimation",
+            "DelayedFire.AnimIsAttached",
+            "DelayedFire.CenterAnimOnFirer",
+            "DelayedFire.RemoveAnimOnNoDelay",
+            "DelayedFire.PauseFiringSequence",
+            "DelayedFire.AnimOffset",
+            "DelayedFire.AnimOnTurret",
+            "DelayedFireRemoveOnNoDelay",
+        ],
+        fold: fold_phobos_delayed_fire,
+    },
 ];
 
 /// How many hits one radiation site may land on a building in one pass: the
@@ -114,6 +133,34 @@ fn fold_dropship_loadout(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     );
     if phase != unset {
         phase.hash(hasher);
+    }
+}
+
+/// Phobos `DelayedFire.*` weapon configs and `DelayedFireRemoveOnNoDelay` anim flags.
+fn fold_phobos_delayed_fire(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let weapons = RuleSet::by_upper_id(rules.weapon_entries().filter_map(|(id, weapon)| {
+        weapon
+            .phobos_delayed_fire
+            .as_deref()
+            .map(|config| (id, config))
+    }));
+    let mut types = rules.anim_type_names.clone();
+    types.extend(rules.art_registry.scheduler_anim_types().iter().cloned());
+    let anims: Vec<String> = types
+        .into_iter()
+        .filter(|name| {
+            rules
+                .art_registry
+                .anim_runtime_config(name)
+                .is_some_and(|cfg| cfg.phobos_delayed_fire_remove_on_no_delay)
+        })
+        .collect();
+    if !weapons.is_empty() || !anims.is_empty() {
+        weapons.hash(hasher);
+        anims.hash(hasher);
     }
 }
 

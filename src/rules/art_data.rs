@@ -834,6 +834,10 @@ pub struct AnimTypeRuntimeConfig {
     /// overrides `[CombatDamage] AnimDamage.ApplyFirepowerMult` for this
     /// animation.
     pub phobos_damage_apply_firepower_mult: Option<bool>,
+    /// Phobos `AnimTypeExt::DelayedFireRemoveOnNoDelay` (`Valueable<bool>`,
+    /// default `false`): remove a delayed-fire animation of this type when its
+    /// firer's delayed-fire countdown resets or cancels.
+    pub phobos_delayed_fire_remove_on_no_delay: bool,
     /// Kratos `[AnimType] Damage.Delay=` (AnimDamageData, default 0): frames
     /// between Kratos anim damage packets.
     pub kratos_damage_delay: i32,
@@ -1061,6 +1065,7 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             phobos_damage_dealt_by_invoker: _,
             phobos_damage_apply_once_per_loop: _,
             phobos_damage_apply_firepower_mult: _,
+            phobos_delayed_fire_remove_on_no_delay: _,
             // Kratos anim damage state is hashed by `RuleSet` only when
             // Kratos's anim damage takeover is active.
             kratos_damage_delay: _,
@@ -1814,6 +1819,8 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
             .read_phobos_bool("Damage.ApplyOncePerLoop", false),
         phobos_damage_apply_firepower_mult: section
             .read_phobos_nullable_bool("Damage.ApplyFirepowerMult", None),
+        phobos_delayed_fire_remove_on_no_delay: section
+            .read_phobos_bool("DelayedFireRemoveOnNoDelay", false),
         kratos_damage_delay,
         kratos_damage_init_delay,
         kratos_damage_kill_by_creater,
@@ -2568,7 +2575,8 @@ impl AnimTypeRuntimeConfig {
                 || self.phobos_damage_delay != 0
                 || self.phobos_damage_dealt_by_invoker.is_some()
                 || self.phobos_damage_apply_once_per_loop
-                || self.phobos_damage_apply_firepower_mult.is_some());
+                || self.phobos_damage_apply_firepower_mult.is_some()
+                || self.phobos_delayed_fire_remove_on_no_delay);
         !self.art_body_read
             || damage
             || self.ares_damage_delay != 0

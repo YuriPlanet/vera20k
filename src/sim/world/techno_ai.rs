@@ -1557,10 +1557,16 @@ fn unit_ai_header(
     }
     // Unit7363C9..7363DE precedes Hunt/Ready/Foot AI, after the existing
     // Tube, death and Temporal entry gates. Limboed Units have no Logic visit.
-    if let Some(counter) = sim
+    let delayed_fire_paused = sim
         .substrate
         .entities
-        .unit_firing_counter_mut_if(id, |counter| counter.counting())
+        .get(id)
+        .is_some_and(crate::sim::combat::delayed_fire::is_firing_sequence_paused);
+    if !delayed_fire_paused
+        && let Some(counter) = sim
+            .substrate
+            .entities
+            .unit_firing_counter_mut_if(id, |counter| counter.counting())
     {
         crate::sim::animation::tick_unit_firing_counter(counter);
     }

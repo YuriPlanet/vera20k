@@ -1251,6 +1251,14 @@ const HISTORY: &[Writer] = &[
         after: &[0x9105_1694],
         adds: &[Fields("SavedMapMetadata", &["replay_start"])],
     },
+    // Phobos DelayedFire per-techno state (countdown timer, active weapon
+    // index, firing-sequence pause latch, and spawned delayed-fire anim id).
+    // Older saves had none.
+    Writer {
+        layout: 0xCAE6_E757,
+        after: &[0x9937_4990],
+        adds: &[Fields("Seldom", &["phobos_delayed_fire"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
