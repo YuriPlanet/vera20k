@@ -34,6 +34,25 @@ fn full_airfields(airfields: i32, docks: i32, eagles: usize) -> bool {
     (1..3).contains(&airfields) && docks > 0 && eagles >= docks as usize
 }
 
+/// Find the least expensive gun that can answer the current raid. Check the
+/// actual grid after choosing between a gun and an extra airfield.
+fn choose_cannon<'a>(
+    rules: &'a RuleSet,
+    buildable: impl Fn(&ObjectType) -> bool,
+    survey: impl FnOnce() -> crate::sim::ai_tower_caps::Towers,
+) -> Option<&'a ObjectType> {
+    let mut guns = rules.all_objects().filter(|ty| {
+        crate::sim::ai_tower_caps::siege_cannon(rules, ty) && buildable(ty)
+    });
+    let first = guns.next()?;
+    let mut caps = survey();
+    caps.spare_power = i64::from(i32::MAX);
+    std::iter::once(first)
+        .chain(guns)
+        .filter(|ty| caps.allows(rules, ty))
+        .min_by_key(|ty| (ty.cost, ty.base_plan_type_index))
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "use the current production survey and legal roster"
@@ -51,11 +70,10 @@ pub(super) fn expansion(
 ) -> Option<i32> {
     let owner = view.owner;
     let h = sim.houses().get(&owner)?;
-    let cannon=rules.all_objects().filter(|ty| crate::sim::ai_tower_caps::siege_cannon(rules,ty)
-        && roster.can_build(sim,rules,ty) && !site_failed(h,ty.base_plan_type_index))
-        .min_by_key(|ty|(ty.cost,ty.base_plan_type_index));
-    let building = if let Some(gun)=cannon {
-        let mut caps = crate::sim::ai_tower_caps::Towers::with_commander(
+    let cannon = choose_cannon(
+        rules,
+        |ty| roster.can_build(sim, rules, ty) && !site_failed(h, ty.base_plan_type_index),
+        || crate::sim::ai_tower_caps::Towers::with_commander(
             sim.entities(),
             sim.interner(),
             sim.houses(),
@@ -63,12 +81,9 @@ pub(super) fn expansion(
             owner,
             sim.session().binary_frame(),
             Some(state),
-        );
-        // Evaluate room and range separately from the actual grid below.
-        caps.spare_power = i64::from(i32::MAX);
-        if !caps.allows(rules, gun) {
-            return None;
-        }
+        ),
+    );
+    let building = if let Some(gun) = cannon {
         gun
     } else if !losses {
         let count=view.own.iter().filter(|u| profiles.get(u.type_id)
@@ -113,8 +128,7 @@ fn national_rosters_and_full_airfields() {
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn retail_specialists_follow_their_weapon_and_build_mask() {
-    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP26S6.MAP")
-    else {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
     let rules = &data.rules;
@@ -137,4 +151,31 @@ fn retail_specialists_follow_their_weapon_and_build_mask() {
         assert!(!skip(rules, &ty, &p));
         assert!(!strike_jet(&ty, &p));
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_cheaper_short_gun_does_not_hide_the_one_that_can_reply() {
+    use crate::sim::ai_tower_caps::{POWERED_MOST, Towers};
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=French\n[BuildingTypes]\n0=SHORT\n1=LONG\n\
+         [SHORT]\nCost=1500\nPower=-100\nRequiredHouses=French\nIsBaseDefense=yes\nPrimary=NearGun\n\
+         [LONG]\nCost=2000\nPower=-100\nRequiredHouses=French\nIsBaseDefense=yes\nPrimary=FarGun\n\
+         [NearGun]\nDamage=100\nRange=10\nProjectile=Cannon\nWarhead=AP\n\
+         [FarGun]\nDamage=100\nRange=15\nProjectile=Cannon\nWarhead=AP\n\
+         [Cannon]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let pick = |range, count| {
+        choose_cannon(&rules, |_| true, || Towers {
+            siege_reserve: true,
+            incoming_range: range,
+            powered: count,
+            ..Towers::default()
+        }).map(|gun| gun.id.as_str())
+    };
+    assert_eq!(pick(0, 0), Some("SHORT"));
+    assert_eq!(pick(12, 0), Some("LONG"));
+    assert_eq!(pick(16, 0), None);
+    assert_eq!(pick(12, POWERED_MOST), None);
 }

@@ -284,6 +284,54 @@ fn previous_snapshot_version_stays_listed_and_refuses_body_load() {
 }
 
 #[test]
+fn classify_save_layout_routes_all_supported_and_rejected_preambles() {
+    assert_eq!(
+        classify_save_layout(SNAPSHOT_ENVELOPE_VERSION, snapshot_layout()),
+        SaveLayoutRoute::Current
+    );
+    for layout in early_columns::LAYOUTS {
+        assert_eq!(
+            classify_save_layout(3, layout),
+            SaveLayoutRoute::EarlyColumns(layout)
+        );
+        assert_eq!(
+            classify_save_layout(SNAPSHOT_ENVELOPE_VERSION, layout),
+            SaveLayoutRoute::LayoutMismatch { found: layout }
+        );
+    }
+    assert_eq!(
+        classify_save_layout(3, snapshot_layout()),
+        SaveLayoutRoute::UnsupportedVersion { found: 3 }
+    );
+    assert_eq!(
+        classify_save_layout(1, 458),
+        SaveLayoutRoute::LegacyMetadataOnly {
+            pre_capability: true
+        }
+    );
+    assert_eq!(
+        classify_save_layout(1, 459),
+        SaveLayoutRoute::LegacyMetadataOnly {
+            pre_capability: false
+        }
+    );
+    assert_eq!(
+        classify_save_layout(1, snapshot_layout()),
+        SaveLayoutRoute::LegacyMetadataOnly {
+            pre_capability: false
+        }
+    );
+    assert_eq!(
+        classify_save_layout(SNAPSHOT_ENVELOPE_VERSION, 0xDEAD_BEEF),
+        SaveLayoutRoute::LayoutMismatch { found: 0xDEAD_BEEF }
+    );
+    assert_eq!(
+        classify_save_layout(99, snapshot_layout()),
+        SaveLayoutRoute::UnsupportedVersion { found: 99 }
+    );
+}
+
+#[test]
 fn stock_offline_modes_and_custom_rules_survive_snapshot() {
     use crate::rules::rule_policy::{AllowWinTagsPolicy, RulePolicy};
     use crate::sim::scenario_session::{ExecutionTopology, ScenarioDescriptor, ScenarioGameMode};
