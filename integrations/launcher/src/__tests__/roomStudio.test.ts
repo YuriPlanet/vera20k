@@ -13,6 +13,7 @@ import {
   isSafeBareLogicalMapName,
   normalizeUpgradeCrateLimit,
   resolveOnlineGameModeForEdition,
+  seatCreditsFor,
 } from '../features/onlineCompat';
 import {
   assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
@@ -3450,7 +3451,88 @@ describe('Online Room Studio & protocol parity', () => {
     expect(css).toMatch(/:is\(\[data-room-status-for\],\[data-room-seat-ready\],\[data-room-guest-status\]\)\[data-readiness\]:not\(\[data-readiness=ready\]\)\s*\{\s*color:#ffaba6;/);
   });
 
-  it('preserves unmodeled host_rules, auto_ready, observer_row, and re-indexed AI/bot seats across handover, start, rematch, and reset', async () => {
+  it('rejects ambiguous or invalid native seat credits', () => {
+    const human = { row: 4, player: 'Player', credits: 100 };
+    expect(seatCreditsFor([human], 4, 'player')).toBeUndefined();
+    expect(seatCreditsFor([human], 4)).toBeUndefined();
+    expect(seatCreditsFor([human, human], 4, 'Player')).toBeUndefined();
+    expect(seatCreditsFor([{ ...human, row: 120 }], 120, 'Player')).toBeUndefined();
+    const name = '界'.repeat(22);
+    expect(seatCreditsFor([{ ...human, player: name }], 4, name)).toBeUndefined();
+    for (const credits of [-1, 1_000_001, 1.5, '12', NaN]) {
+      expect(seatCreditsFor([null, { ...human, credits }], 4, 'Player')).toBeUndefined();
+    }
+  });
+
+  it('only republishes /hc for the same House owners in ordinary rooms', () => {
+    const room = app.state.activeRoom;
+    const human = (name: string, raw_slot_index: number) => ({
+      name, raw_slot_index, role: { Player: { group: 0 } }, slot: { start_position: { Position: 1 } },
+    });
+    const launch = {
+      mode: { id: 1 },
+      humans: [human('First', 3), human('Shared', 4), { ...human('Watcher', 5), role: 'Observer' }],
+      opponents: [{ raw_slot_index: 7 }],
+      options: { seat_credits: [
+        { row: 3, player: 'First', credits: 8000 },
+        { row: 4, player: 'Shared', credits: 7000 },
+        { row: 5, player: 'Watcher', credits: 6000 },
+        { row: 7, player: 'Gone', credits: 5000 },
+      ] },
+    };
+    app.hydrateActiveRoomFromHostOptions(1, { launch });
+    const credits = () => (app.buildHostOptionsPayload().launch as { options: Record<string, unknown> }).options.seat_credits;
+    expect(credits()).toEqual([{ row: 0, player: 'First', credits: 8000 }]);
+    room.options.credits = 25000;
+    expect(credits()).toEqual([{ row: 0, player: 'First', credits: 8000 }]);
+    app.state.online.room.isQuickMatch = true;
+    expect(credits()).toBeUndefined();
+    app.state.online.room.isQuickMatch = false;
+    room.seats[0].name = 'Replacement';
+    expect(credits()).toBeUndefined();
+    app.hydrateActiveRoomFromHostOptions(2, { launch: { ...launch, mode: { id: 3 } } });
+    expect(credits()).toBeUndefined();
+    app.hydrateActiveRoomFromHostOptions(3, { launch });
+    expect(credits()).toBeDefined();
+    app.hydrateActiveRoomFromHostOptions(4, { launch: { ...launch, options: {} } });
+    expect(credits()).toBeUndefined();
+    app.hydrateActiveRoomFromHostOptions(5, { launch });
+    app.hydrateActiveRoomFromHostOptions(6, { launch: { ...launch, humans: [], opponents: [] } });
+    expect(credits()).toBeUndefined();
+  });
+
+  it('keeps the lowest native row as the shared-start owner when host handover compacts rows', () => {
+    const human = (name: string, raw_slot_index: number) => ({
+      name, raw_slot_index, role: { Player: { group: 0 } },
+      slot: { start_position: raw_slot_index === 0 ? 'Auto' : { Position: 1 }, color_index: raw_slot_index },
+    });
+    app.state.online.nickname = 'EarlierGuest';
+    Object.assign(app.state.online.room, { isHost: false, hostName: 'OldHost', inRoom: true });
+    app.hydrateActiveRoomFromHostOptions(1, {
+      launch: {
+        mode: { id: 1 },
+        humans: [human('OldHost', 0), human('EarlierGuest', 4), human('LaterGuest', 1)],
+        opponents: [{ raw_slot_index: 2 }],
+        options: { seat_credits: [{ row: 1, player: 'LaterGuest', credits: 8000 }, { row: 2, credits: 6000 }] },
+      },
+    });
+    app.applyLobbyEvents({
+      cursor: 1, events: [{ kind: 'host_changed', payload: { member: { name: 'EarlierGuest' } } }],
+    });
+    const launch = app.buildHostOptionsPayload().launch as {
+      humans: { name: string; raw_slot_index: number }[];
+      options: { seat_credits: unknown };
+      pre_fill_house_roster: { human_nodes: unknown };
+    };
+    expect(launch.options.seat_credits).toEqual([
+      { row: 0, player: 'LaterGuest', credits: 8000 }, { row: 2, credits: 6000 },
+    ]);
+    expect(launch.humans.map((s) => [s.name, s.raw_slot_index])).toEqual([['EarlierGuest', 1], ['LaterGuest', 0]]);
+    expect(launch.pre_fill_house_roster.human_nodes).toEqual([{ source_order: 0, priority: 1, observer: false }]);
+    expect(roomStartOwners(app.state.activeRoom.seats, STOCK_ROOM_MODES[0])[0].name).toBe('LaterGuest');
+  });
+
+  it('preserves seat credits, host rules and AI/bot seats across handover, start, rematch and reset', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     app.state.online.connected = true;
     app.state.online.features = ['auto_ready_option'];
@@ -3549,6 +3631,12 @@ describe('Online Room Studio & protocol parity', () => {
         mod_ai_slots: [5],
         options: {
           starting_credits: 10000,
+          seat_credits: [
+            { row: 0, player: 'OldHost', credits: 11000 },
+            { row: 1, player: 'LauncherGuest', credits: 9000 },
+            { row: 2, credits: 0 },
+            { row: 5, credits: 1_000_000 },
+          ],
           unit_count: 10,
           tech_level: 10,
           game_speed: 6,
@@ -3625,6 +3713,11 @@ describe('Online Room Studio & protocol parity', () => {
     expect(launch1.mod_ai_slots).toEqual([3]);
     const opts1 = launch1.options as Record<string, unknown>;
     expect(opts1.shroud).toBe(false);
+    expect(opts1.seat_credits).toEqual([
+      { row: 0, player: 'LauncherGuest', credits: 9000 },
+      { row: 1, credits: 0 },
+      { row: 3, credits: 1_000_000 },
+    ]);
     expect(opts1.tiberium_grows).toBe(false);
     expect(opts1.default_ai_difficulty).toBe(0);
     expect(opts1.host_rules).toEqual({
@@ -3668,6 +3761,11 @@ describe('Online Room Studio & protocol parity', () => {
     expect(launch2.previous_vera_slots).toEqual([3]);
     expect(launch2.mod_ai_slots).toEqual([4]);
     expect(published2.auto_ready).toBe(false);
+    expect((launch2.options as Record<string, unknown>).seat_credits).toEqual([
+      { row: 0, player: 'LauncherGuest', credits: 9000 },
+      { row: 2, credits: 0 },
+      { row: 4, credits: 1_000_000 },
+    ]);
 
     // 3b. Once all players are ready, Start with Random picks omits `auto_ready` so guests
     // auto-accept the resolved revision (#6372); server echo keeps `rm.autoReady === false`;
@@ -3767,6 +3865,7 @@ describe('Online Room Studio & protocol parity', () => {
     expect((reopenLaunch.humans as { name: string }[]).map((h) => h.name)).toEqual(['LauncherGuest']);
     expect(reopenLaunch.original_ai_slots).toEqual([2]);
     expect(reopenLaunch.mod_ai_slots).toEqual([3]);
+    expect((reopenLaunch.options as Record<string, unknown>).seat_credits).toEqual(opts1.seat_credits);
     expect((reopenLaunch.options as Record<string, unknown>).host_rules).toMatchObject({
       unit_rebalance: true,
       automation_allowed: true,
@@ -3782,6 +3881,7 @@ describe('Online Room Studio & protocol parity', () => {
     const publishedReset = optionPayloads()[0];
     expect(publishedReset.auto_ready).toBeUndefined();
     expect(publishedReset.observer_row).toBe(29);
+    expect(((publishedReset.launch as Record<string, unknown>).options as Record<string, unknown>).seat_credits).toBeUndefined();
     expect(((publishedReset.launch as Record<string, unknown>).options as Record<string, unknown>).host_rules).toEqual({
       terrain_deformation: true,
     });

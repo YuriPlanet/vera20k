@@ -56,6 +56,7 @@ import {
   pickQuickMatchMapIndex,
   resolveOnlineGameModeForEdition,
   resolveQuickMatchPicks,
+  seatCreditsFor,
 } from '../features/onlineCompat';
 import { badgeFromOs, badgeFromWolPoints } from '../features/rankBadges';
 import { translateTargetCode } from '../features/rmgAndChat';
@@ -63,6 +64,7 @@ import type { SettingsTab } from '../features/settingsModal';
 import {
   aiDifficultyToOs,
   aiDifficultyToWireName,
+  byRoomRow,
   countStartsNeeded,
   pickFreeColorIndex,
   roomStartOwners,
@@ -279,10 +281,14 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const probe = rm.localMapProbe;
     const { mode, modeDef, humanSeats, aiSeats, teams } = hostRoster();
     const modeIsFfa = !modeDef.allies_allowed || r.teamsCount === 0;
+    // launch.humans is in network source order. Compact its independent
+    // raw rows without changing who leads a shared start.
+    const humansByRow = [...humanSeats].sort(byRoomRow);
+    const humanRows = new Map(humansByRow.map((seat, row) => [seat, row]));
     const allHumans = [
-      ...humanSeats.map((s, idx) => ({
+      ...humanSeats.map((s) => ({
         name: s.name,
-        raw_slot_index: idx,
+        raw_slot_index: humanRows.get(s)!,
         role: { Player: { group: 0 } },
         slot: {
           color_index: s.colorIdx,
@@ -332,7 +338,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     // row on an explicit start constructs a House, in the engine's colour
     // order. Random players and observers keep independent entries.
     const claimedStarts = new Set<number>();
-    const humanNodes = allHumans.flatMap((human) => {
+    const byRow = [...allHumans].sort((a, b) => a.raw_slot_index - b.raw_slot_index);
+    const humanNodes = byRow.flatMap((human) => {
       const start = human.slot.start_position;
       if (mode.shared_start_positions && human.role !== 'Observer' && typeof start === 'object') {
         if (claimedStarts.has(start.Position)) return [];
@@ -420,6 +427,18 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       opts.teams = Math.min(15, r.teamsCount);
     }
     if (!rm.isQuickMatch) {
+      if (mode.class !== 'Cooperative') {
+        // Leaving players and gaps disappear when the launcher rebuilds raw rows.
+        // Only House owners can carry an assignment into the new roster.
+        const ownerRows = new Set(humanNodes.filter((node) => !node.observer).map((node) => node.source_order));
+        const credits = [...humansByRow, ...aiSeats].flatMap((seat, row) => {
+          const grant = seat.seatCredits;
+          if (!grant || (!seat.isAi && !ownerRows.has(row))) return [];
+          if (grant.player !== (seat.isAi ? undefined : seat.name)) return [];
+          return [{ row, ...grant }];
+        });
+        if (credits.length) opts.seat_credits = credits;
+      }
       if (r.options.noHarvesterAutoAttack) {
         opts.no_harvester_auto_attack = true;
       }
@@ -1157,6 +1176,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const myNick = (state.online.nickname || state.user.name).toLowerCase();
     const rawQueue = Array.isArray(opts.queue) ? (opts.queue as unknown[]) : [];
 
+    const credits = rm.isQuickMatch || resolvedMode.class === 'Cooperative' ? undefined : opts.seat_credits;
     const newSeats: RoomSeat[] = [];
     const newSpecs: { id: string; name: string; os: number; isMe: boolean }[] = [];
     let maxExplicitTeam = -1;
@@ -1201,6 +1221,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         colorRandom: Boolean(slot.color_random),
         start: startPos,
         ready: Boolean(rm.readyMap[name]),
+        rawSlotIndex: typeof h.raw_slot_index === 'number' && Number.isInteger(h.raw_slot_index) &&
+          h.raw_slot_index >= 0 && h.raw_slot_index < 120 ? h.raw_slot_index : undefined,
+        seatCredits: typeof h.name === 'string' ? seatCreditsFor(credits, h.raw_slot_index, h.name) : undefined,
       });
     }
 
@@ -1244,6 +1267,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ready: true,
         aiDifficulty: aiDiff,
         ...(aiMetadata ? { aiMetadata } : {}),
+        seatCredits: seatCreditsFor(credits, ai.raw_slot_index),
       });
     });
 
@@ -1254,6 +1278,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (newSeats.length > 0 || newSpecs.length > 0) {
       r.seats = newSeats;
       r.spectators = newSpecs;
+    } else {
+      // An empty wire roster gives no existing seat a verified identity.
+      for (const seat of r.seats) delete seat.seatCredits;
     }
     const seatedLower = new Set(r.seats.map((s) => s.name.toLowerCase()));
     const seenHydratedQueue = new Set<string>();
@@ -2019,6 +2046,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               country: prev ? prev.country : 'Random',
               colorIdx,
               colorRandom: prev?.colorRandom,
+              rawSlotIndex: prev?.rawSlotIndex,
+              seatCredits: prev?.name === m.name ? prev.seatCredits : undefined,
               start: prev ? prev.start : 0,
               ready: false,
             };
