@@ -2,10 +2,47 @@ use super::*;
 
 /// Prefer removing a unit or building this trip. Miners and refineries
 /// still compete on value when there is no such target.
-pub(super) fn priority(profile: &Profile, damage: i64, hp: i64, score: i64) -> (bool, i64) {
+pub(super) fn priority(profile: &Profile, damage: i64, hp: i64, score: i64) -> (u8, i64) {
     let economy =
         profile.kind == Kind::Harvester || profile.refinery || profile.deploys_into_refinery;
-    (score > 0 && damage >= hp && !economy, score)
+    let tier = if score <= 0 {
+        0
+    } else if damage >= hp && !economy {
+        3
+    } else if damage >= hp {
+        2
+    } else if !economy && !profile.kind.building() {
+        1
+    } else {
+        0
+    };
+    (tier, score)
+}
+
+// Direct flights can have independent targets. A detour still needs the
+// shared waypoint state. Never divide a flight relying on numbers to cross AA.
+fn flight_size(ready: &[&Own], target: &Seen, profiles: &Profiles, split: bool) -> usize {
+    if split && let Some(profile) = profiles.get(target.type_id) {
+        let mut remaining = i64::from(target.hp.max(1));
+        for (i, jet) in ready.iter().enumerate() {
+            remaining -= profiles
+                .get(jet.type_id)
+                .map_or(0, |p| p.sortie_vs(profile));
+            if remaining <= 0 {
+                return i + 1;
+            }
+        }
+    }
+    ready.len()
+}
+
+fn assigned(state: &ArmyState, strike: &[&Own], id: u64) -> bool {
+    strike.iter().any(|jet| {
+        jet.airborne
+            && state.orders.get(&jet.id).is_some_and(|order| {
+                matches!(order.kind, ATTACK | STRIKE_ATTACK) && order.target == id
+            })
+    })
 }
 
 #[allow(
@@ -56,127 +93,161 @@ pub(super) fn strike_air(
     } else {
         Vec::new()
     };
-    if min_ready || ready.is_empty() || (!marks.is_empty() && ready.len() < strike.len()) {
+    if (min_ready && !tuning.next_gen)
+        || ready.is_empty()
+        || (!marks.is_empty() && ready.len() < strike.len())
+    {
         return;
     }
-    let air = force_of(&ready, profiles);
-    // A new airstrike needs a current contact. Remembered anti-air cover
-    // still informs the risk of flying there: within 10 cells, or with
-    // `AirLessons=` within the reach of its weapons that hit aircraft, if
-    // farther.
-    const COVER_RADIUS: u16 = 10;
-    const COVER_RADIUS_MAX: i32 = 512;
-    let cover_reach = |profile: &Profile| {
-        if tuning.air_lessons {
-            u16::try_from(profile.air_range.saturating_add(1).clamp(0, COVER_RADIUS_MAX))
+    let mut claimed: Vec<u64> = view
+        .seen
+        .iter()
+        .filter(|target| tuning.next_gen && assigned(state, strike, target.id))
+        .map(|target| target.id)
+        .collect();
+    let mut ready = ready.as_slice();
+    while !ready.is_empty() {
+        let air = force_of(ready, profiles);
+        // A new airstrike needs a current contact. Remembered anti-air cover
+        // still informs the risk of flying there: within 10 cells, or with
+        // `AirLessons=` within the reach of its weapons that hit aircraft, if
+        // farther.
+        const COVER_RADIUS: u16 = 10;
+        const COVER_RADIUS_MAX: i32 = 512;
+        let cover_reach = |profile: &Profile| {
+            if tuning.air_lessons {
+                u16::try_from(
+                    profile
+                        .air_range
+                        .saturating_add(1)
+                        .clamp(0, COVER_RADIUS_MAX),
+                )
                 .unwrap_or(COVER_RADIUS_MAX as u16)
                 .max(COVER_RADIUS)
-        } else {
-            COVER_RADIUS
-        }
-    };
-    let mut anti_air_by_cell = BTreeMap::<(u16, u16), Vec<_>>::new();
-    let mut widest = COVER_RADIUS;
-    for other in memory.objects.values() {
-        if let Some(profile) = profiles.get(other.type_id)
-            && profile.hits_air()
-        {
-            widest = widest.max(cover_reach(profile));
-            anti_air_by_cell
-                .entry(other.cell)
-                .or_default()
-                .push((other, profile));
-        }
-    }
-    // How near its own buildings its strikes' splash may fall.
-    let splash = ready
-        .iter()
-        .filter_map(|unit| profiles.get(unit.type_id))
-        .map(|profile| profile.splash)
-        .max()
-        .unwrap_or(0)
-        + SPLASH_MARGIN;
-    let mut best: Option<((bool, i64), &Seen)> = None;
-    for object in &view.seen {
-        let id = object.id;
-        let Some(profile) = profiles.get(object.type_id) else {
-            continue;
+            } else {
+                COVER_RADIUS
+            }
         };
-        if matches!(profile.kind, Kind::Other) || object.invulnerable {
-            continue;
+        let mut anti_air_by_cell = BTreeMap::<(u16, u16), Vec<_>>::new();
+        let mut widest = COVER_RADIUS;
+        for other in memory.objects.values() {
+            if let Some(profile) = profiles.get(other.type_id)
+                && profile.hits_air()
+            {
+                widest = widest.max(cover_reach(profile));
+                anti_air_by_cell
+                    .entry(other.cell)
+                    .or_default()
+                    .push((other, profile));
+            }
         }
-        if tuning.air_lessons && strike_spared(view, object.cell, splash, &marks) {
-            continue;
-        }
-        // Its anti-aircraft cover.
-        let mut cover = Force::default();
-        let (x, y) = object.cell;
-        let (top, bottom) = (y.saturating_sub(widest), y.saturating_add(widest));
-        for column in x.saturating_sub(widest)..=x.saturating_add(widest) {
-            for (&cell, defenders) in anti_air_by_cell.range((column, top)..=(column, bottom)) {
-                for &(other, profile) in defenders {
-                    if distance_sq(cell, object.cell) <= i32::from(cover_reach(profile)).pow(2) {
-                        cover.add(other.type_id, profile, other.hp);
+        // How near its own buildings its strikes' splash may fall.
+        let splash = ready
+            .iter()
+            .filter_map(|unit| profiles.get(unit.type_id))
+            .map(|profile| profile.splash)
+            .max()
+            .unwrap_or(0)
+            + SPLASH_MARGIN;
+        let mut best: Option<((u8, i64), &Seen, bool)> = None;
+        for object in &view.seen {
+            let id = object.id;
+            if claimed.contains(&id) {
+                continue;
+            }
+            let Some(profile) = profiles.get(object.type_id) else {
+                continue;
+            };
+            if matches!(profile.kind, Kind::Other) || object.invulnerable {
+                continue;
+            }
+            if tuning.air_lessons && strike_spared(view, object.cell, splash, &marks) {
+                continue;
+            }
+            // Its anti-aircraft cover.
+            let mut cover = Force::default();
+            let (x, y) = object.cell;
+            let (top, bottom) = (y.saturating_sub(widest), y.saturating_add(widest));
+            for column in x.saturating_sub(widest)..=x.saturating_add(widest) {
+                for (&cell, defenders) in anti_air_by_cell.range((column, top)..=(column, bottom)) {
+                    for &(other, profile) in defenders {
+                        if distance_sq(cell, object.cell) <= i32::from(cover_reach(profile)).pow(2)
+                        {
+                            cover.add(other.type_id, profile, other.hp);
+                        }
                     }
                 }
             }
+            let anti_air = cover.anti_air_vs(&air, profiles);
+            // Strike when the cover's anti-air fire is small next to the strike.
+            let odds = ratio(&air, &cover, profiles);
+            let needed = 10000 * (1 + marks.len() as i64);
+            if anti_air > 0 && odds * i64::from(tuning.air_percent) < needed {
+                continue;
+            }
+            let raider = intruders.iter().any(|enemy| enemy.id == id);
+            let worth = match profile.kind {
+                Kind::Defense | Kind::Building => building_worth(profiles, object.type_id) / 2,
+                _ => i64::from(profile.cost),
+            } * if raider { 4 } else { 1 };
+            // What one load of the strike deals it: the share of its health it
+            // takes, and all of its worth, and half again, when it destroys it.
+            let sortie: i64 = ready
+                .iter()
+                .filter_map(|unit| Some(profiles.get(unit.type_id)?.sortie_vs(profile)))
+                .sum();
+            if sortie <= 0 {
+                continue;
+            }
+            let hp = i64::from(object.hp.max(1));
+            let taken = worth * (sortie * 100 / hp).min(100) / 100;
+            let taken = if sortie >= hp { taken * 3 / 2 } else { taken };
+            // What the anti-air around it would take of the strike.
+            let risk = (anti_air * STRIKE_EXPOSURE_FRAMES / 1000 * 100 / air.hp.max(1)).min(100);
+            let distance = i64::from(isqrt(distance_sq(object.cell, view.base_center)));
+            let mut score = taken * (100 - risk) / 100 * 100 / (60 + distance);
+            if tuning.multi_tactics
+                && state.mode == Mode::Advance
+                && (profile.kind == Kind::Defense || profile.power > 0)
+                && distance_sq(object.cell, state.target_cell) <= 16 * 16
+            {
+                score = score * 3 / 2;
+            }
+            let score = priority(profile, sortie, hp, score);
+            if best.is_none_or(|(s, other, _)| score > s || score == s && id < other.id) {
+                best = Some((score, object, anti_air == 0));
+            }
         }
-        let anti_air = cover.anti_air_vs(&air, profiles);
-        // Strike when the cover's anti-air fire is small next to the strike.
-        let odds = ratio(&air, &cover, profiles);
-        let needed = 10000 * (1 + marks.len() as i64);
-        if anti_air > 0 && odds * i64::from(tuning.air_percent) < needed {
-            continue;
-        }
-        let raider = intruders.iter().any(|enemy| enemy.id == id);
-        let worth = match profile.kind {
-            Kind::Defense | Kind::Building => building_worth(profiles, object.type_id) / 2,
-            _ => i64::from(profile.cost),
-        } * if raider { 4 } else { 1 };
-        // What one load of the strike deals it: the share of its health it
-        // takes, and all of its worth, and half again, when it destroys it.
-        let sortie: i64 = ready
-            .iter()
-            .filter_map(|unit| Some(profiles.get(unit.type_id)?.sortie_vs(profile)))
-            .sum();
-        if sortie <= 0 {
-            continue;
-        }
-        let hp = i64::from(object.hp.max(1));
-        let taken = worth * (sortie * 100 / hp).min(100) / 100;
-        let taken = if sortie >= hp { taken * 3 / 2 } else { taken };
-        // What the anti-air around it would take of the strike.
-        let risk = (anti_air * STRIKE_EXPOSURE_FRAMES / 1000 * 100 / air.hp.max(1)).min(100);
-        let distance = i64::from(isqrt(distance_sq(object.cell, view.base_center)));
-        let mut score = taken * (100 - risk) / 100 * 100 / (60 + distance);
-        if tuning.multi_tactics
-            && state.mode == Mode::Advance
-            && (profile.kind == Kind::Defense || profile.power > 0)
-            && distance_sq(object.cell, state.target_cell) <= 16 * 16
+        let Some(((tier, _), target, safe)) = best else {
+            break;
+        };
+        if tuning.next_gen
+            && tier < 2
+            && (ready.len() < strike.len() && strike.iter().any(|j| !j.airborne && !j.ammo_full))
         {
-            score = score * 3 / 2;
+            break;
         }
-        let score = priority(profile, sortie, hp, score);
-        if best.is_none_or(|(s, other)| score > s || score == s && id < other.id) {
-            best = Some((score, object));
+        let count = flight_size(ready, target, profiles, tuning.next_gen && safe);
+        let (flight, rest) = ready.split_at(count);
+        {
+            let id = target.id;
+            if state.strike_target != Some(id) {
+                log.push(format!(
+                    "air strike: {} aircraft on {} at {:?}",
+                    flight.len(),
+                    sim.interner().resolve(target.type_id),
+                    target.cell
+                ));
+            }
+            state.strike_target = Some(id);
+            if tuning.air_lessons {
+                orders.strike(state, flight, target);
+            } else {
+                orders.attack(state, flight, target);
+            }
         }
-    }
-    if let Some((_, target)) = best {
-        let id = target.id;
-        if state.strike_target != Some(id) {
-            log.push(format!(
-                "air strike: {} aircraft on {} at {:?}",
-                ready.len(),
-                sim.interner().resolve(target.type_id),
-                target.cell
-            ));
-        }
-        state.strike_target = Some(id);
-        if tuning.air_lessons {
-            orders.strike(state, &ready, target);
-        } else {
-            orders.attack(state, &ready, target);
-        }
+        claimed.push(target.id);
+        ready = rest;
     }
 }
 
@@ -237,37 +308,33 @@ pub(super) fn note_strike_losses(
     state
         .drop_fails
         .retain(|&(_, at)| frame.saturating_sub(at) < DROP_FAIL_FRAMES);
-    let Some(target) = state.strike_target else {
-        return;
-    };
-    // A target it destroyed paid for what it cost.
-    let Some(object) = memory.objects.get(&target) else {
-        return;
-    };
     let home = tuning.rally_distance + tuning.base_radius;
-    if distance_sq(object.cell, view.base_center) <= home * home {
-        return;
+    let mut losses = std::collections::BTreeMap::new();
+    for (id, order) in &state.orders {
+        let target = match order.kind {
+            STRIKE_ATTACK if tuning.next_gen => Some(order.target),
+            STRIKE_ATTACK if Some(order.target) == state.strike_target => state.strike_target,
+            STRIKE_MOVE => state.strike_target,
+            _ => None,
+        };
+        if let Some(target) = target
+            && frame.saturating_sub(order.frame) < STRIKE_LOSS_FRAMES
+            && view.unit(*id).is_none()
+        {
+            *losses.entry(target).or_insert(0usize) += 1;
+        }
     }
-    let lost = state
-        .orders
-        .iter()
-        .filter(|&(id, order)| {
-            ((order.kind == STRIKE_ATTACK && order.target == target)
-                || order.kind == STRIKE_MOVE)
-                && frame.saturating_sub(order.frame) < STRIKE_LOSS_FRAMES
-                && view.unit(*id).is_none()
-        })
-        .count();
-    if lost == 0 {
-        return;
+    for (target, lost) in losses {
+        let Some(object) = memory.objects.get(&target) else { continue };
+        if distance_sq(object.cell, view.base_center) <= home * home { continue; }
+        for _ in 0..lost {
+            state.drop_fails.push((object.cell, frame));
+        }
+        log.push(format!(
+            "air strike lost {} aircraft over {:?}; its strikes keep away a while",
+            lost, object.cell
+        ));
     }
-    for _ in 0..lost {
-        state.drop_fails.push((object.cell, frame));
-    }
-    log.push(format!(
-        "air strike lost {} aircraft over {:?}; its strikes keep away a while",
-        lost, object.cell
-    ));
 }
 
 /// [`strike_air`] with `AirRoutes=`: the aircraft in the air go on by their
@@ -294,6 +361,12 @@ fn strike_by_ways(
     sorties::fly(
         sim, dangers, profiles, view, memory, tuning, state, orders, strike,
     );
+    // Only one detour destination fits the saved route state.
+    if tuning.next_gen && strike.iter().any(|jet| jet.airborne && jet.ammo_full
+        && state.orders.get(&jet.id).is_some_and(|order| matches!(order.kind, MOVE | STRIKE_MOVE)))
+    {
+        return;
+    }
     // Ready: armed and on the ground.
     let ready: Vec<&Own> = strike
         .iter()
@@ -312,26 +385,56 @@ fn strike_by_ways(
     } else {
         Vec::new()
     };
-    if min_ready || ready.is_empty() || (!marks.is_empty() && ready.len() < strike.len()) {
+    if (min_ready && !tuning.next_gen)
+        || ready.is_empty()
+        || (!marks.is_empty() && ready.len() < strike.len())
+    {
         return;
     }
-    let Some(plan) = sorties::plan(
-        sim, rules, view, memory, profiles, tuning, state, dangers, &ready, intruders, &marks,
-    ) else {
-        return;
-    };
-    if state.strike_target != Some(plan.target.id) {
-        log.push(format!(
-            "air strike: {} aircraft on {} at {:?} by {} turns (gain {}, loss {})",
-            ready.len(),
-            sim.interner().resolve(plan.target.type_id),
-            plan.target.cell,
-            plan.way.turns.len(),
-            plan.gain,
-            plan.loss
-        ));
+    let mut claimed: Vec<u64> = view
+        .seen
+        .iter()
+        .filter(|target| tuning.next_gen && assigned(state, strike, target.id))
+        .map(|target| target.id)
+        .collect();
+    let mut ready = ready.as_slice();
+    while !ready.is_empty() {
+        let Some(plan) = sorties::plan(
+            sim, rules, view, memory, profiles, tuning, state, dangers, ready, intruders, &marks,
+            &claimed,
+        ) else {
+            return;
+        };
+        let direct = plan
+            .way
+            .turns
+            .first()
+            .is_none_or(|&turn| turn == plan.target.cell);
+        if tuning.next_gen && !plan.lethal && strike.iter().any(|j| !j.airborne && !j.ammo_full) {
+            break;
+        }
+        let count = flight_size(
+            ready,
+            plan.target,
+            profiles,
+            tuning.next_gen && direct && plan.loss == 0,
+        );
+        let (flight, rest) = ready.split_at(count);
+        if state.strike_target != Some(plan.target.id) {
+            log.push(format!(
+                "air strike: {} aircraft on {} at {:?} by {} turns (gain {}, loss {})",
+                flight.len(),
+                sim.interner().resolve(plan.target.type_id),
+                plan.target.cell,
+                plan.way.turns.len(),
+                plan.gain,
+                plan.loss
+            ));
+        }
+        sorties::launch(tuning, state, orders, flight, &plan);
+        claimed.push(plan.target.id);
+        ready = rest;
     }
-    sorties::launch(tuning, state, orders, &ready, &plan);
 }
 
 /// Cells behind the middle of the army that terror drones keep, and how far

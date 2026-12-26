@@ -305,15 +305,10 @@ fn a_strike_flies_out_and_home_around_the_flak_over_the_straight_way() {
             jet.mission = Some(MissionType::Move);
         });
         let sent = arena.strike(&air_routes(), &mut state);
-        if sent.iter().all(|command| {
-            matches!(
-                command,
-                Command::Attack {
-                    target_id: 50,
-                    ..
-                }
-            )
-        }) && sent.len() == 2
+        if sent
+            .iter()
+            .all(|command| matches!(command, Command::Attack { target_id: 50, .. }))
+            && sent.len() == 2
         {
             attacked = true;
             break;
@@ -372,13 +367,10 @@ fn a_strike_flies_out_and_home_around_the_flak_over_the_straight_way() {
     let mut state = ArmyState::default();
     let sent = arena_off.strike(&BrainTuning::default(), &mut state);
     assert_eq!(sent.len(), 2);
-    assert!(sent.iter().all(|command| matches!(
-        command,
-        Command::Attack {
-            target_id: 50,
-            ..
-        }
-    )));
+    assert!(
+        sent.iter()
+            .all(|command| matches!(command, Command::Attack { target_id: 50, .. }))
+    );
 }
 
 #[test]
@@ -386,7 +378,12 @@ fn a_strike_leaves_a_target_whose_flak_costs_more_than_it_breaks() {
     let mut arena = arena(&[(1, (10, 10)), (2, (11, 10))]);
     // A power plant worth more than the tank, ringed by flak.
     arena.sees(50, "POWR", (60, 20));
-    for (id, cell) in [(60, (57, 20)), (61, (63, 20)), (62, (60, 17)), (63, (60, 23))] {
+    for (id, cell) in [
+        (60, (57, 20)),
+        (61, (63, 20)),
+        (62, (60, 17)),
+        (63, (60, 23)),
+    ] {
         arena.flak(id, cell);
     }
     let mut state = ArmyState::default();
@@ -409,13 +406,8 @@ fn a_strike_on_a_unit_goes_straight_and_counts_the_flak_on_the_line() {
     let sent = arena.strike(&air_routes(), &mut state);
     assert_eq!(sent.len(), 2);
     assert!(
-        sent.iter().all(|command| matches!(
-            command,
-            Command::Attack {
-                target_id: 50,
-                ..
-            }
-        )),
+        sent.iter()
+            .all(|command| matches!(command, Command::Attack { target_id: 50, .. })),
         "{sent:?}"
     );
     // Flak along the straight line, none by the tank: it no longer pays.
@@ -471,7 +463,10 @@ fn the_leg_of_a_jet_in_the_air_follows_from_what_the_save_holds() {
         mission: Some(MissionType::Attack),
         ..fired.clone()
     };
-    assert_eq!(leg(&state, &attacking, Some(50), true), FlightLeg::Attacking);
+    assert_eq!(
+        leg(&state, &attacking, Some(50), true),
+        FlightLeg::Attacking
+    );
     // Sent at the target, it is no longer attacking and has not fired.
     state.orders.insert(
         1,
@@ -649,7 +644,13 @@ fn routed_strike_losses_on_waypoint_legs_are_tracked_by_air_lessons() {
     // Jet 2 dies on the outbound routed leg while target 50 still stands.
     arena.view.frame += 30;
     arena.view.own.retain(|u| u.id != 2);
-    strikes::note_strike_losses(&arena.view, &arena.memory, &both, &mut state, &mut Vec::new());
+    strikes::note_strike_losses(
+        &arena.view,
+        &arena.memory,
+        &both,
+        &mut state,
+        &mut Vec::new(),
+    );
     assert_eq!(state.drop_fails.len(), 1);
     assert_eq!(state.drop_fails[0].0, (100, 100));
 
@@ -665,7 +666,13 @@ fn routed_strike_losses_on_waypoint_legs_are_tracked_by_air_lessons() {
     assert_eq!(state.orders.get(&1).map(|o| o.kind), Some(STRIKE_MOVE));
     arena.view.frame += 30;
     arena.view.own.clear();
-    strikes::note_strike_losses(&arena.view, &arena.memory, &both, &mut state, &mut Vec::new());
+    strikes::note_strike_losses(
+        &arena.view,
+        &arena.memory,
+        &both,
+        &mut state,
+        &mut Vec::new(),
+    );
     assert_eq!(state.drop_fails.len(), 2);
 
     // Once a jet lands and 60+ frames pass, stale `STRIKE_MOVE` is cleared so a
@@ -719,5 +726,50 @@ fn strikes_prefer_a_kill_even_when_miners_would_fill_the_route_shortlist() {
             a.strike(&tuning, &mut state);
             assert!(state.strike_target.is_some_and(|id| id != 31));
         }
+    }
+}
+
+#[test]
+fn independent_flights_wait_for_pairs_and_share_kills() {
+    for air_routes in [true, false] {
+        let tuning = BrainTuning {
+            next_gen: true,
+            air_routes,
+            ..Default::default()
+        };
+        let mut a = arena(&[(1, (40, 40)), (2, (40, 41)), (3, (41, 40)), (4, (41, 41))]);
+        for i in 0..4 {
+            a.sees(10 + i, "TANK", (50, 51 + i as u16));
+        }
+        let targets = |a: &Arena| {
+            let mut ids: Vec<_> = a
+                .strike(&tuning, &mut ArmyState::default())
+                .into_iter()
+                .filter_map(|c| {
+                    if let Command::Attack { target_id, .. } = c {
+                        Some(target_id)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(targets(&a), [10, 11, 12, 13]);
+        for jet in &mut a.view.own[1..] {
+            jet.ammo_full = false;
+        }
+        assert_eq!(targets(&a), [10]);
+        for target in &mut a.view.seen {
+            target.hp = 500;
+        }
+        assert!(targets(&a).is_empty());
+        for jet in &mut a.view.own {
+            jet.ammo_full = true;
+        }
+        assert_eq!(targets(&a), [10, 10, 11, 11]);
+        a.view.own.truncate(1);
+        assert_eq!(targets(&a), [10]);
     }
 }

@@ -42,6 +42,7 @@ pub(super) struct StrikePlan<'a> {
     pub way: Way,
     pub gain: i64,
     pub loss: i64,
+    pub lethal: bool,
 }
 
 /// The target of the strike `ready` makes from where they stand that pays
@@ -64,6 +65,7 @@ pub(super) fn plan<'a>(
     ready: &[&Own],
     intruders: &[&Seen],
     marks: &[(u16, u16)],
+    claimed: &[u64],
 ) -> Option<StrikePlan<'a>> {
     let lead = profiles.get(ready.first()?.type_id)?;
     let air = force_of(ready, profiles);
@@ -81,6 +83,9 @@ pub(super) fn plan<'a>(
     // Every target, by what a strike that gets there whole would win.
     let mut options = Vec::new();
     for object in &view.seen {
+        if claimed.contains(&object.id) {
+            continue;
+        }
         let Some(profile) = profiles.get(object.type_id) else {
             continue;
         };
@@ -128,7 +133,7 @@ pub(super) fn plan<'a>(
                 .then_some((other.cell, other.type_id, profile, other.hp))
         })
         .collect();
-    let mut best: Option<((bool, i64), StrikePlan<'a>)> = None;
+    let mut best: Option<((u8, i64), StrikePlan<'a>)> = None;
     for &(_, object, worth, sortie, profile) in options.iter().take(PLAN_TARGETS) {
         // A unit moves: the strike is sent at it straight, as the engine
         // follows it. A building is flown to by the way around the fire.
@@ -184,6 +189,7 @@ pub(super) fn plan<'a>(
                     way,
                     gain,
                     loss,
+                    lethal: damage >= hp,
                 },
             ));
         }
@@ -335,8 +341,13 @@ pub(super) fn fly(
         // Where the target is now: in sight, else where it was last seen
         // while it is not known to have moved off. It is attacked only in
         // sight or, a building, where it stands.
-        let target = state.strike_target;
-        let seen = target.and_then(|id| view.contact(id)).map(|enemy| enemy.cell);
+        let personal = state.orders.get(&unit.id)
+            .filter(|order| tuning.next_gen && matches!(order.kind, ATTACK | STRIKE_ATTACK))
+            .map(|order| order.target);
+        let target = personal.or(state.strike_target);
+        let seen = target
+            .and_then(|id| view.contact(id))
+            .map(|enemy| enemy.cell);
         let remembered = target
             .and_then(|id| memory.objects.get(&id))
             .filter(|object| object.building || !object.lost);
@@ -372,7 +383,7 @@ pub(super) fn fly(
         match now {
             FlightLeg::Attacking | FlightLeg::Out => {}
             FlightLeg::Home | FlightLeg::CalledOff => {
-                if now == FlightLeg::CalledOff {
+                if now == FlightLeg::CalledOff && personal.is_none() {
                     state.strike_target = None;
                 }
                 let home = airfield(sim, view, unit);
