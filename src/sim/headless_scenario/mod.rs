@@ -1011,20 +1011,18 @@ fn load_with_inputs(
         &mut cold_rules_owner
     };
     if let Some(launch) = slot_launch {
-        launch.validate_match_cheat(game_mode)?;
+        launch.validate_match_cheat(game_mode == ScenarioGameMode::Skirmish)?;
         if let Some(rules) = launch.personal_rules() {
             native_rules_owner.use_personal_rules(rules.clone());
         } else if game_mode.execution_topology().is_lockstep() {
             native_rules_owner
                 .use_personal_rules(launch.session().options.host_rules.personal_rules()?);
         } else if native_rules_owner.personal_rules().match_cheat().is_some() {
-            let mut ordinary=native_rules_owner.personal_rules().clone();
-            ordinary.set_match_cheat(None);
+            let ordinary=native_rules_owner.personal_rules().clone().without_match_cheat();
             native_rules_owner.use_personal_rules(ordinary);
         }
     } else if native_rules_owner.personal_rules().match_cheat().is_some() {
-        let mut ordinary=native_rules_owner.personal_rules().clone();
-        ordinary.set_match_cheat(None);
+        let ordinary=native_rules_owner.personal_rules().clone().without_match_cheat();
         native_rules_owner.use_personal_rules(ordinary);
     }
     if game_mode.execution_topology().is_lockstep() {

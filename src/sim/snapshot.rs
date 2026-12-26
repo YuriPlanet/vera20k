@@ -671,12 +671,12 @@ impl GameSnapshot {
         if let Some(profile) = rules.match_cheat() {
             let invalid = || SnapshotRestoreError::InvalidMatchCheat(
                 "profile requires exact Skirmish rules digest and saved seat identity".into());
-            if self.sim.session().game_mode() != crate::sim::scenario_session::ScenarioGameMode::Skirmish
+            if !self.sim.session().is_offline_skirmish()
                 || self.rules_hash != rules.simulation_config_hash() {
                 return Err(invalid());
             }
             let owner = self.sim.houses().order().get(profile.seat()).ok_or_else(invalid)?;
-            if self.sim.interner().resolve(*owner) != profile.owner()
+            if self.sim.interner().try_resolve(*owner) != Some(profile.owner())
                 || self.sim.houses().get(owner).is_none_or(|h| h.multiplay_passive()
                     || profile.any_mobile_clones()
                         && (h.is_human()==profile.computer_mobile_clones() || h.bot_seat())) {

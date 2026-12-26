@@ -741,7 +741,7 @@ pub fn take_due_orders(
 ) -> Vec<DueModuleOrder> {
     let now = binary_frame;
     use crate::sim::ext_state::{DispatchState, OrderReceipt, OrderTicket};
-    let async_session_allowed = session.game_mode() == crate::sim::scenario_session::ScenarioGameMode::Skirmish
+    let async_session_allowed = session.is_offline_skirmish()
         && !session.execution_topology().is_lockstep() && !session.replay_observer();
     // Resolve live preview slots before borrowing the mutable queue list.
     // Other targets cannot run a desktop worker at all.

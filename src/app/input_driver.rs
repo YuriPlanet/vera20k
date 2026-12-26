@@ -1660,14 +1660,8 @@ pub(crate) fn in_game_key_edge(
             edge.location, state.match_state.input.hotkey_modifiers(),
         ) == hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::Copilot)
     {
-        if let Some(live)=state.match_state.live_network.as_mut() {
-            let result=state.match_state.sim_runtime.toggle_network_copilot(live,||
-                unreachable!("emergency route only stops active Copilot"));
-            log::info!(target:"copilot","emergency LAN stop: {result:?}");
-        } else {
-            state.match_state.sim_runtime.stop_copilot();
-            log::info!(target: "copilot", "emergency OFF — manual control");
-        }
+        state.match_state.sim_runtime.stop_copilot();
+        log::info!(target: "copilot", "emergency OFF — manual control");
         return;
     }
     // Native chat owns its edit keys before game-local chords or hotkeys.

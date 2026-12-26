@@ -14,7 +14,7 @@ use crate::sim::ext_state::{DispatchState, OrderReceipt, OrderTicket};
 use super::ingress::{self, IngressOwner, IngressProducer, MailError, MailOutcome, MailStatus, MailTicket, Proposal};
 
 use crate::rules::ruleset::RuleSet;
-use crate::sim::{rng::SimRng, scenario_session::{ScenarioGameMode, ScenarioSession}, world::Simulation};
+use crate::sim::{rng::SimRng, scenario_session::ScenarioSession, world::Simulation};
 use super::{ASYNC_SLOT_MARKER, ModuleSource, SimExtModulesExt, REF_GLOBAL,
     ext_runtime, ext_runtime_mut, ext_slots, orders::order_house_allowed,
     snapshot_view::{SeatSnapshot, capture_standard_snapshot}};
@@ -152,7 +152,7 @@ impl Drop for Controller {
 fn micros(start: Instant) -> u64 { start.elapsed().as_micros().min(u64::MAX as u128) as u64 }
 
 pub(super) fn session_allowed(session: &ScenarioSession) -> bool {
-    session.game_mode() == ScenarioGameMode::Skirmish
+    session.is_offline_skirmish()
         && !session.execution_topology().is_lockstep() && !session.replay_observer()
 }
 

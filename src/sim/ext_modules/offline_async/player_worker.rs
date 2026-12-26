@@ -75,7 +75,7 @@ impl PlayerWorker {
     /// not been connected. Claim from the exact certified live session,
     /// never accept a caller-manufactured policy bool or raw source.
     pub fn start_network(sim:&Simulation,live:&mut LiveCommandSession,bytes:&[u8],config:Config)->Result<Self,String> {
-        if sim.session().game_mode()!=ScenarioGameMode::Lan || sim.replay_presentation_enabled()
+        if !sim.session().is_lan_match() || sim.replay_presentation_enabled()
             || sim.session().outcome_request().is_some() {
             return Err("Network Copilot requires live LAN".into());
         }
@@ -238,7 +238,7 @@ impl PlayerWorker {
         let session = sim.session();
         !sim.replay_presentation_enabled() && session.outcome_request().is_none() && match &self.lease {
             None => session_allowed(session),
-            Some(lease) => session.game_mode() == ScenarioGameMode::Lan && lease.valid(),
+            Some(lease) => session.is_lan_match() && lease.valid(),
         }
     }
 

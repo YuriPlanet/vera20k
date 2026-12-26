@@ -45,9 +45,8 @@ impl ProcessedRulesLayers {
         if count==0{return Ok(None);}
         let invalid=||RulesError::InvalidSavedState("invalid recorded match cheat profile");
         let section=self.ini.section(MATCH_CHEAT_SECTION).ok_or_else(invalid)?;
-        let entries:Vec<_>=section.raw_entries().collect();
-        if count!=1 || entries.len()!=1 || !entries[0].0.eq_ignore_ascii_case("Profile"){return Err(invalid());}
-        MatchCheatProfile::from_audit(entries[0].1).map(Some).map_err(|_|invalid())
+        if count!=1 || section.entry_count()!=1 || !section.is_present("Profile"){return Err(invalid());}
+        MatchCheatProfile::from_audit(&section.read_string("Profile","",256)).map(Some).map_err(|_|invalid())
     }
     /// Resolve the agreed movement rule after the map and mode. Keep the
     /// saved INI and the simulation's pathfinder hash on the same choice.

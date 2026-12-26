@@ -274,22 +274,21 @@ impl MatchLaunchDescriptor {
     /// Explicit trusted caller API. No guest/bridge/environment input.
     pub fn approve_match_cheat(&mut self,profile:crate::rules::personal_rules::MatchCheatProfile)
         ->Result<(),String> {
-        let mut selected=self.personal_rules.clone().unwrap_or_default();
-        selected.set_match_cheat(Some(profile));
-        self.validate_match_cheat_rules(&selected,crate::sim::scenario_session::ScenarioGameMode::Skirmish)?;
+        let selected=self.personal_rules.clone().unwrap_or_default().with_match_cheat(profile);
+        self.validate_match_cheat_rules(&selected,true)?;
         self.personal_rules=Some(selected);
         Ok(())
     }
 
-    pub fn validate_match_cheat(&self,mode:crate::sim::scenario_session::ScenarioGameMode)->Result<(),String> {
-        if let Some(rules)=self.personal_rules() {self.validate_match_cheat_rules(rules,mode)?;}
+    pub fn validate_match_cheat(&self,offline_skirmish:bool)->Result<(),String> {
+        if let Some(rules)=self.personal_rules() {self.validate_match_cheat_rules(rules,offline_skirmish)?;}
         Ok(())
     }
 
     fn validate_match_cheat_rules(&self,rules:&crate::rules::personal_rules::PersonalRules,
-        mode:crate::sim::scenario_session::ScenarioGameMode)->Result<(),&'static str> {
+        offline_skirmish:bool)->Result<(),&'static str> {
         let Some(profile)=rules.match_cheat() else{return Ok(());};
-        if mode!=crate::sim::scenario_session::ScenarioGameMode::Skirmish
+        if !offline_skirmish
             || self.network_start.is_some() || self.session.humans.len()!=1
             || self.session.humans.iter().any(|human|human.is_observer())
             || self.session.mode.class!=crate::skirmish_modes::MpModeClass::Battle {
@@ -349,7 +348,7 @@ impl MatchLaunchDescriptor {
             return Err(PreFillScenarioPrefixPlanError::InvalidMatchCheat("loaded Rules and launch approval disagree"));
         }
         if let Some(personal) = self.personal_rules() {
-            self.validate_match_cheat_rules(personal, crate::sim::scenario_session::ScenarioGameMode::Skirmish)
+            self.validate_match_cheat_rules(personal, true)
                 .map_err(PreFillScenarioPrefixPlanError::InvalidMatchCheat)?;
         }
         for slot in normalized_launch_slots(&self.session) {
@@ -392,7 +391,7 @@ pub fn initialize_skirmish_launch_houses(
     );
     let slots = normalized_launch_slots(session);
     assert_eq!(rules.match_cheat(),descriptor.personal_rules().and_then(|p|p.match_cheat()));
-    descriptor.validate_match_cheat(sim.session.game_mode()).expect("admitted match cheat launch");
+    descriptor.validate_match_cheat(sim.session.is_offline_skirmish()).expect("admitted match cheat launch");
     sim.session
         .install_game_options(session.options.to_game_options(session.ai_player_count));
     populate_launch_houses_inner(sim, &slots, rules, true);

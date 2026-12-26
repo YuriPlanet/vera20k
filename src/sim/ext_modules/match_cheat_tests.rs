@@ -166,7 +166,6 @@ fn match_cheat_b1_saved_rules_and_world_restore() {
 #[test]
 fn match_cheat_b1_launch_and_reserved_rules_reject_invalid() {
     use crate::rules::personal_rules::{PersonalRules, MatchCheatProfile};
-    use crate::sim::scenario_session::ScenarioGameMode;
     use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
     assert!(PersonalRules::default().match_cheat().is_none());
     assert!(MatchCheatProfile::approve(0, "Player".into(), 0, 0, 1).is_err());
@@ -177,10 +176,8 @@ fn match_cheat_b1_launch_and_reserved_rules_reject_invalid() {
     assert!(launch.approve_match_cheat(MatchCheatProfile::approve(
         1, "Computer1".into(), 2, 500, 1).unwrap()).is_err());
     let launch = match_cheat_b1_launch_fixture(true);
-    assert!(launch.validate_match_cheat(ScenarioGameMode::Skirmish).is_ok());
-    assert!(launch.validate_match_cheat(ScenarioGameMode::Lan).is_err());
-    assert!(launch.validate_match_cheat(ScenarioGameMode::Wol).is_err());
-    assert!(launch.validate_match_cheat(ScenarioGameMode::Campaign).is_err());
+    assert!(launch.validate_match_cheat(true).is_ok());
+    assert!(launch.validate_match_cheat(false).is_err());
     let personal = launch.personal_rules().unwrap();
     let replay: PersonalRules = serde_json::from_str(&serde_json::to_string(personal).unwrap()).unwrap();
     assert_eq!(&replay, personal);
@@ -468,7 +465,7 @@ fn match_cheat_b2_profile_independent_and_legacy_identity() {
     assert!(descriptor.approve_match_cheat(MatchCheatProfile::approve_with_land_vehicle_clones(
         1,"Computer1".into(),1,0,1,true).unwrap()).is_err());
     descriptor.approve_match_cheat(profile).unwrap();
-    assert!(descriptor.validate_match_cheat(crate::sim::scenario_session::ScenarioGameMode::Lan).is_err());
+    assert!(descriptor.validate_match_cheat(false).is_err());
     eprintln!("R26-B2a profile: clone-only neutral economy/power; v1 digest retained; computer and LAN denied");
 }
 
@@ -766,7 +763,7 @@ fn match_cheat_b2b_profile_v3_and_old_v2_digest() {
     let mut descriptor=match_cheat_b1_launch_fixture(false);
     assert!(descriptor.approve_match_cheat(P::approve_with_mobile_clones(1,"Computer1".into(),1,0,1,mask).unwrap()).is_err());
     descriptor.approve_match_cheat(profile).unwrap();
-    assert!(descriptor.validate_match_cheat(crate::sim::scenario_session::ScenarioGameMode::Lan).is_err());
+    assert!(descriptor.validate_match_cheat(false).is_err());
     eprintln!("R26-B2b1 profile: v2 digest retained; v3 mask={mask}; land not implied; unknown bits, computer and LAN denied");
 }
 #[test]
@@ -1272,7 +1269,7 @@ fn match_cheat_b2b2_computer_profile_and_saved_mobile_products_body() {
     assert!(invalid.approve_match_cheat(P::approve_with_computer_class_clones(0,"Player".into(),1,1,mask).unwrap()).is_err());
     let mut descriptor=match_cheat_b1_launch_fixture(false);
     descriptor.approve_match_cheat(profile).unwrap();
-    assert!(descriptor.validate_match_cheat(crate::sim::scenario_session::ScenarioGameMode::Lan).is_err());
+    assert!(descriptor.validate_match_cheat(false).is_err());
     for (category,bit) in [(C::Infantry,P::CLONE_INFANTRY),(C::Ship,P::CLONE_NAVAL),(C::Aircraft,P::CLONE_AIRCRAFT)] {
         let (mut owner,rules,mut sim,factories)=match_cheat_b2b2_fixture(category,bit,false,2,true,1,false);
         let house=sim.houses().order()[1];

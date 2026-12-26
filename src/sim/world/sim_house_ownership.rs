@@ -429,7 +429,7 @@ impl Simulation {
         };
         let debug_full_power =
             debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).infinite_power;
-        let generation_multiplier = if self.session.game_mode() == crate::sim::scenario_session::ScenarioGameMode::Skirmish {
+        let generation_multiplier = if self.session.is_offline_skirmish() {
             rules.match_cheat_for_owner(self.interner.resolve(owner)).map_or(1, |p| p.power())
         } else { 1 };
         let state = self.power_states.house_mut(owner);

@@ -275,7 +275,10 @@ pub struct PersonalRules {
 
 impl PersonalRules {
     pub fn match_cheat(&self)->Option<&MatchCheatProfile> {self.match_cheat.as_ref()}
-    pub fn set_match_cheat(&mut self,profile:Option<MatchCheatProfile>){self.match_cheat=profile;}
+    /// This match with the owner's approved profile.
+    pub fn with_match_cheat(mut self,profile:MatchCheatProfile)->Self {self.match_cheat=Some(profile);self}
+    /// The player's own choices, without an earlier match's profile.
+    pub fn without_match_cheat(mut self)->Self {self.match_cheat=None;self}
     pub fn set_wasm_budget(&mut self, budget: u32) {
         self.wasm_budget = budget;
     }

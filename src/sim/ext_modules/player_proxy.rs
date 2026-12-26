@@ -8,7 +8,6 @@
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope, CommandRecord, ProductionEvent};
 use crate::sim::intern::InternedId;
-use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::Simulation;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,7 +112,7 @@ pub struct PlayerAuthority {
     policy: Policy,
     owner: InternedId,
     source: i8,
-    mode: ScenarioGameMode,
+    network: bool,
     seed: u64,
 }
 
@@ -123,7 +122,7 @@ impl PlayerAuthority {
         let network = session.execution_topology().is_lockstep();
         if policy == Policy::Disabled
             || (network && policy != Policy::RoomApprovedPlayer)
-            || (!network && session.game_mode() != ScenarioGameMode::Skirmish)
+            || (!network && !session.is_offline_skirmish())
         {
             return Err(Refusal::Policy);
         }
@@ -151,7 +150,7 @@ impl PlayerAuthority {
         if session.network_source_house(source) != Some(index) {
             return Err(Refusal::Authority);
         }
-        Ok(Self { policy, owner, source, mode: session.game_mode(), seed: session.seed() as u64 })
+        Ok(Self { policy, owner, source, network, seed: session.seed() as u64 })
     }
 
     fn check(&self, sim: &Simulation) -> Result<(), Refusal> {

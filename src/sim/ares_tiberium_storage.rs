@@ -623,7 +623,7 @@ pub(crate) fn give_stock_harvest(
     entities:&EntityStore,interner:&StringInterner,session:&ScenarioSession,houses:&mut Houses,
     owner:InternedId,amount:NativeF32Bits,slot:usize,rules:&RuleSet,
 ) {
-    let multiplier=if session.game_mode()==crate::sim::scenario_session::ScenarioGameMode::Skirmish {
+    let multiplier=if session.is_offline_skirmish() {
         rules.match_cheat_for_owner(interner.resolve(owner)).map_or(1,|p|p.income())
     }else{1};
     if multiplier==1 {

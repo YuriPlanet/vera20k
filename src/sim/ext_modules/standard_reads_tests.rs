@@ -1537,9 +1537,8 @@ fn paid_cancel_with_match_profile(cheat: bool) {
          [PROBEFACTORY]\nOwner=Russians\nFactory=UnitType\nStrength=1000\nFoundation=1x1\n",
     );
     let rules = if cheat {
-        let mut personal = crate::rules::personal_rules::PersonalRules::default();
-        personal.set_match_cheat(Some(crate::rules::personal_rules::MatchCheatProfile::approve(
-            0, "Russians".into(), 2, 0, 1).unwrap()));
+        let personal = crate::rules::personal_rules::PersonalRules::default().with_match_cheat(crate::rules::personal_rules::MatchCheatProfile::approve(
+            0, "Russians".into(), 2, 0, 1).unwrap());
         let (_, rules) = match_cheat::match_cheat_rules(ini, personal);
         assert_eq!(rules.match_cheat().unwrap().income(), 2);
         rules

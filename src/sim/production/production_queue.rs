@@ -239,7 +239,8 @@ pub(super) fn exit_paid_product(
     effects:&mut FrameEffects<'_>,
 )->(crate::sim::ai_base_building::BuildingExit,Option<MatchCloneTicket>) {
     use crate::sim::ai_base_building::BuildingExit;
-    let original=match_clone_original(sim,rules,holder,producer_id,stable_id);
+    let original=match_clone_original(&sim.substrate.entities,&sim.interner,&sim.session,&sim.houses,
+        &sim.production,rules,holder,producer_id,stable_id);
     #[cfg(any(test, feature = "test-support"))]
     if rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) {
         match_clone_trace_airfield(sim,rules,producer_id,"paid-before-exit");
@@ -250,11 +251,13 @@ pub(super) fn exit_paid_product(
         && sim.substrate.entities.get(producer_id).and_then(|b|entity_object_type(&sim.interner,b,rules))
             .is_some_and(|ty|ty.helipad && ty.number_of_docks>1) {
         eprintln!("R26-B2b2-C1 paid ticket: product={stable_id} producer={producer_id} qualified={} exit={result:?} witness={}",
-            original.is_some(),match_clone_delivery_witness(sim,ProductionCategory::Aircraft,producer_id,stable_id));
+            original.is_some(),match_clone_delivery_witness(&sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),ProductionCategory::Aircraft,producer_id,stable_id));
         match_clone_trace_airfield(sim,rules,producer_id,"paid-after-exit");
     }
     let ticket=original.filter(|(_,_,category)|result==BuildingExit::Placed
-        && match_clone_delivery_witness(sim,*category,producer_id,stable_id))
+        && match_clone_delivery_witness(&sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),*category,producer_id,stable_id))
         .map(|(owner,type_id,category)|MatchCloneTicket{owner,type_id,category,producer:producer_id,original:stable_id});
     (result,ticket)
 }
@@ -277,19 +280,20 @@ pub(super) fn finish_match_clone(
     }
 }
 
-fn match_clone_owner_admits(sim:&Simulation,rules:&RuleSet,owner:InternedId)->bool {
+fn match_clone_owner_admits(interner:&StringInterner,session:&ScenarioSession,houses:&Houses,
+    rules:&RuleSet,owner:InternedId)->bool {
     let Some(profile)=rules.match_cheat().filter(|p|p.any_mobile_clones()) else{return false;};
-    sim.session.game_mode()==crate::sim::scenario_session::ScenarioGameMode::Skirmish
+    session.is_offline_skirmish()
         && !rules.ares_form() && !rules.npatch()
-        && sim.houses.order().get(profile.seat()).copied()==Some(owner)
-        && sim.interner.resolve(owner)==profile.owner()
-        && sim.houses.get(&owner).is_some_and(|house|
+        && houses.order().get(profile.seat()).copied()==Some(owner)
+        && interner.resolve(owner)==profile.owner()
+        && houses.get(&owner).is_some_and(|house|
             !house.is_defeated() && !house.multiplay_passive()
                 && if profile.computer_mobile_clones() {
                     !house.is_human() && !house.bot_seat()
-                        && !house.is_controlled_by_human(sim.session.rule_policy())
+                        && !house.is_controlled_by_human(session.rule_policy())
                 } else {
-                    house.is_human() && house.is_controlled_by_human(sim.session.rule_policy())
+                    house.is_human() && house.is_controlled_by_human(session.rule_policy())
                 })
 }
 
@@ -332,38 +336,40 @@ fn match_clone_factory_admits(obj:&crate::rules::object_type::ObjectType,
     }
 }
 
-fn match_clone_delivery_witness(sim:&Simulation,category:ProductionCategory,producer_id:u64,product:u64)->bool {
-    let Some((entity,status))=sim.substrate.entities.get_with_status(product) else{return false;};
+fn match_clone_delivery_witness(entities:&EntityStore,terrain:Option<&ResolvedTerrainGrid>,
+    category:ProductionCategory,producer_id:u64,product:u64)->bool {
+    let Some((entity,status))=entities.get_with_status(product) else{return false;};
     if status.in_limbo() || !status.is_object_alive() {return false;}
     if category==ProductionCategory::Ship {
         // Naval exit has no radio handoff. Its synchronous arm has no
         // alternate receiver; require the actual product to be on water.
         return (entity.position.rx(),entity.position.ry())!=(0,0)
-            && sim.map.resolved_terrain.as_ref().and_then(|t|t.cell(entity.position.rx(),entity.position.ry()))
+            && terrain.and_then(|t|t.cell(entity.position.rx(),entity.position.ry()))
             .is_some_and(|cell|cell.land_type==crate::rules::terrain_rules::LandType::Water.as_index());
     }
     entity.has_live_contact_with(producer_id)
 }
 
-fn match_clone_original(sim:&Simulation,rules:&RuleSet,holder:FactoryHolder,
+fn match_clone_original(entities:&EntityStore,interner:&StringInterner,session:&ScenarioSession,
+    houses:&Houses,production:&ProductionState,rules:&RuleSet,holder:FactoryHolder,
     producer:u64,product:u64)->Option<(InternedId,InternedId,ProductionCategory)> {
     use crate::sim::mission::MissionType;
-    let factory=sim.production.factories().factory(holder)?;
+    let factory=production.factories().factory(holder)?;
     let owner=factory.owner();
-    if !match_clone_owner_admits(sim,rules,owner)
+    if !match_clone_owner_admits(interner,session,houses,rules,owner)
         || rules.match_cheat().is_some_and(|p|p.computer_mobile_clones()) && holder!=FactoryHolder::Building(producer)
         || factory.progress()!=PRODUCTION_STEPS || factory.balance()!=0
         || factory.object()?.entity_id!=Some(product) {return None;}
-    let (entity,status)=sim.substrate.entities.get_with_status(product)?;
+    let (entity,status)=entities.get_with_status(product)?;
     if entity.owner()!=owner || !status.in_limbo() || entity.production_start_price()<=0 {return None;}
-    let obj=entity_object_type(&sim.interner,entity,rules)?;
+    let obj=entity_object_type(interner,entity,rules)?;
     let category=production_category_for_object(obj);
     if factory.category()!=category || !match_clone_class_admits(rules,obj) {return None;}
-    let (building,hot)=sim.substrate.entities.get_with_hot(producer)?;
+    let (building,hot)=entities.get_with_hot(producer)?;
     if building.owner()!=owner || hot.status().in_limbo() || !hot.status().is_object_alive()
         || hot.mission().effective().known()==Some(MissionType::Unload)
         || hot.mission().queued().known()==Some(MissionType::Unload)
-        || !match_clone_factory_admits(obj,entity_object_type(&sim.interner,building,rules)?)
+        || !match_clone_factory_admits(obj,entity_object_type(interner,building,rules)?)
     {return None;}
     Some((owner,entity.type_ref(),category))
 }
@@ -374,7 +380,7 @@ fn match_clone_original(sim:&Simulation,rules:&RuleSet,holder:FactoryHolder,
 /// then HELLO selects the pad and the native receiver moves it there.
 /// Refuse if another live aircraft occupies either of those XY positions.
 /// Do not reserve a slot or synthesize radio links in the clone layer.
-fn match_clone_dock_room(sim:&Simulation,_rules:&RuleSet,building:&crate::sim::game_entity::GameEntity,
+fn match_clone_dock_room(entities:&EntityStore,terrain:Option<&ResolvedTerrainGrid>,building:&crate::sim::game_entity::GameEntity,
     factory:&crate::rules::object_type::ObjectType,category:ProductionCategory)->bool {
     let contacts=&building.seldom.radio_contacts;
     if contacts.is_empty() {return true;}
@@ -389,19 +395,19 @@ fn match_clone_dock_room(sim:&Simulation,_rules:&RuleSet,building:&crate::sim::g
         let (ox,oy,_)=other.lepton_offset;
         if index!=slot && (ox,oy)==(dx,dy) {return false;}
     }
-    if !contacts.iter_live().all(|id|sim.substrate.entities.get_with_status(id)
+    if !contacts.iter_live().all(|id|entities.get_with_status(id)
         .is_some_and(|(e,status)|e.category()==crate::map::entities::EntityCategory::Aircraft
             && e.owner()==building.owner() && status.is_object_alive() && !status.in_limbo()
             && e.has_live_contact_with(building.stable_id()))) {return false;}
     let center=crate::sim::movement::ground_pose::object_get_coords(building,
-        sim.substrate.entities.on_bridge(building.stable_id()),sim.map.resolved_terrain.as_ref());
+        entities.on_bridge(building.stable_id()),terrain);
     let target=(center.x.wrapping_add(dx),center.y.wrapping_add(dy));
     // XY, not merely cell identity: native aircraft pads have subcell offsets.
-    !sim.substrate.entities.values().any(|e| {
+    !entities.values().any(|e| {
         if e.category()!=crate::map::entities::EntityCategory::Aircraft {return false;}
-        sim.substrate.entities.get_with_status(e.stable_id()).is_some_and(|(_,status)| {
+        entities.get_with_status(e.stable_id()).is_some_and(|(_,status)| {
             if status.in_limbo() || !status.is_object_alive() {return false;}
-            let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),sim.map.resolved_terrain.as_ref());
+            let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),terrain);
             (p.x,p.y)==(center.x,center.y) || (p.x,p.y)==target
         })
     })
@@ -422,7 +428,8 @@ fn match_clone_trace_airfield(sim:&Simulation,rules:&RuleSet,id:u64,stage:&str) 
     use crate::sim::mission::MissionType;
     let mission_ok=hot.mission().effective().known()==Some(MissionType::Guard)
         && hot.mission().queued().known()!=Some(MissionType::Unload);
-    let room=match_clone_dock_room(sim,rules,building,ty,ProductionCategory::Aircraft);
+    let room=match_clone_dock_room(&sim.substrate.entities,
+                            sim.map.resolved_terrain.as_ref(),building,ty,ProductionCategory::Aircraft);
     let operational=building_operational_state_with_power(&sim.substrate.entities,&sim.interner,
         &sim.power_states,sim.session.binary_frame(),id,rules,true);
     let building_holder=sim.production.factories().building_factory(id).is_some();
@@ -450,7 +457,7 @@ fn deliver_match_mobile_clones(
 ) {
     use crate::sim::ai_base_building::BuildingExit;
     use crate::sim::mission::MissionType;
-    if !match_clone_owner_admits(sim,rules,owner) {return;}
+    if !match_clone_owner_admits(&sim.interner,&sim.session,&sim.houses,rules,owner) {return;}
     let Some(obj)=sim.interner.object_type_in_category(type_id,category.object_category(),rules) else{return;};
     if !match_clone_class_admits(rules,obj) {return;}
     let eligible=|sim:&Simulation|{
@@ -469,7 +476,7 @@ fn deliver_match_mobile_clones(
         eprintln!("R26-B2b2-C1 clone roster: original={original} producer={producer} candidates={candidates:?}");
     }
     for source in candidates {
-        if !match_clone_owner_admits(sim,rules,owner) {break;}
+        if !match_clone_owner_admits(&sim.interner,&sim.session,&sim.houses,rules,owner) {break;}
         if source==producer {continue;}
         #[cfg(any(test, feature = "test-support"))]
         if category==ProductionCategory::Aircraft {
@@ -498,7 +505,8 @@ fn deliver_match_mobile_clones(
                 && hot.mission().queued().known()!=Some(MissionType::Unload)
                 && entity_object_type(&sim.interner,building,rules).is_some_and(|ty|
                     match_clone_factory_admits(obj,ty)
-                        && match_clone_dock_room(sim,rules,building,ty,category))
+                        && match_clone_dock_room(&sim.substrate.entities,
+                            sim.map.resolved_terrain.as_ref(),building,ty,category))
         }) && sim.production.factories().building_factory(source).is_none()
             && sim.production.factories().factory(FactoryHolder::PlayerBuilding(source,category)).is_none()
             && building_operational_state_with_power(&sim.substrate.entities,&sim.interner,
@@ -522,7 +530,7 @@ fn deliver_match_mobile_clones(
             continue;
         };
         if let Some(entity)=sim.substrate.entities.get_mut(copy) {entity.record_match_free_clone();}
-        if !match_clone_owner_admits(sim,rules,owner) || !free(sim) {
+        if !match_clone_owner_admits(&sim.interner,&sim.session,&sim.houses,rules,owner) || !free(sim) {
             #[cfg(any(test, feature = "test-support"))]
             if category==ProductionCategory::Aircraft {
                 eprintln!("R26-B2b2-C1 clone refused: original={original} factory={source} copy={copy} changed_during_constructor");
