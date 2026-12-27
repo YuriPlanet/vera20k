@@ -1215,6 +1215,7 @@ fn bot_seats(ini: &IniFile, session: &SkirmishLaunchSession) -> Result<Vec<BotSe
                     raw_slot_index: opponent.raw_slot_index,
                     file: text(bots, &key)?,
                     sha256: text(digests, &key)?.to_ascii_lowercase(),
+                    policy: Default::default(),
                 })
             })
         })

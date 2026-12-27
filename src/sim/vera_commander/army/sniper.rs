@@ -2,6 +2,15 @@
 //! the enemy closes. Use the passenger weapon, not the empty hull.
 use super::*;
 
+fn sniper_weapon(gun: &Profile) -> bool {
+    if gun.ground_range < 8 || gun.repairs() || gun.hits_air() || !gun.hits_ground() {
+        return false;
+    }
+    let inf_rate = gun.vs_ground[..3].iter().copied().max().unwrap_or(0);
+    let hard_rate = gun.vs_ground[3..9].iter().copied().max().unwrap_or(0);
+    i64::from(inf_rate) > 2 * i64::from(hard_rate)
+}
+
 pub(super) fn kite(
     sim: &Simulation,
     view: &View,
@@ -9,25 +18,25 @@ pub(super) fn kite(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
 ) {
-    let Some(sniper) = sim.interner().get("SNIPE") else {
-        return;
-    };
     let mut targeted = BTreeSet::new();
     let mut contacts = None;
     for u in view
         .army()
-        .filter(|u| u.kind == Kind::Vehicle && u.cargo.first() == Some(&sniper) && !u.docked)
+        .filter(|u| u.kind == Kind::Vehicle && !u.docked)
     {
+        let Some(&passenger) = u.cargo.first() else {
+            continue;
+        };
         if orders.held(u.id) || !profiles.get(u.type_id).is_some_and(|p| p.gunner) {
             continue;
         }
-        let Some(gun) = profiles.part(Part::Gunner(u.type_id, sniper)) else {
+        let Some(gun) = profiles.part(Part::Gunner(u.type_id, passenger)) else {
             continue;
         };
-        let range = gun.ground_range.clamp(0, 30);
-        if range < 8 {
+        if !sniper_weapon(gun) {
             continue;
         }
+        let range = gun.ground_range.min(30);
         let (index, reach) = contacts.get_or_insert_with(|| {
             let mut longest = 0;
             let index = super::super::view::ContactGrid::new(view.contacts().inspect(|e| {
@@ -192,4 +201,117 @@ fn loaded_sniper_backs_off_then_resumes_fire() {
     kite(&sim, &view, &profiles, &mut state, &mut orders);
     assert_eq!(state.orders[&1].target, 2);
     assert_eq!(state.orders[&1].kind, ATTACK);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn custom_named_long_range_gunner_ifv_kites_without_stock_snipe_id() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::vera_commander::crew_plan::tests::SNIPER_RULES;
+
+    let custom_rules = SNIPER_RULES.replace("SNIPE", "MARKSMAN");
+    let rules = RuleSet::from_ini(&clear_ground_ini(&custom_rules)).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 1, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    assert!(sim.interner().get("SNIPE").is_none());
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let unit = Own {
+        kind: Kind::Vehicle,
+        type_id: id("FV"),
+        cargo: vec![id("MARKSMAN")],
+        ..engineer_at(1, (25, 25))
+    };
+    let mut view = huts_view(0, vec![unit], vec![]);
+    view.enemies.push(id("Americans"));
+    view.add_grouped_contact(Seen {
+        id: 2,
+        owner: id("Americans"),
+        type_id: id("E1"),
+        kind: Kind::Infantry,
+        cell: (29, 25),
+        hp: 125,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, 0);
+    kite(&sim, &view, &profiles, &mut state, &mut orders);
+    assert_eq!(state.orders[&1].kind, MOVE);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn anti_armor_long_range_gunner_ifv_is_not_hijacked_by_sniper_kite() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let ini = "\
+[InfantryTypes]\n0=E1\n1=GGI\n\
+[VehicleTypes]\n0=FV\n\
+[Warheads]\n0=RifleWH\n1=GuardWH\n\
+[RifleWH]\nVerses=100%,100%,100%,25%,25%,25%,25%,25%,25%,0%,0%\n\
+[GuardWH]\nVerses=20%,20%,20%,100%,50%,100%,10%,10%,10%,0%,0%\n\
+[Rifle]\nDamage=15\nROF=20\nRange=4\nWarhead=RifleWH\n\
+[CRMissile]\nDamage=40\nROF=40\nRange=8\nWarhead=GuardWH\nProjectile=AAProj\n\
+[AAProj]\nAA=yes\nAG=yes\n\
+[E1]\nStrength=125\nCost=200\nArmor=none\nPrimary=Rifle\n\
+[GGI]\nStrength=125\nCost=400\nArmor=flak\nIFVMode=1\nPrimary=Rifle\n\
+[FV]\nStrength=200\nCost=600\nSpeed=10\nArmor=light\nGunner=yes\nPassengers=1\nSizeLimit=1\nWeaponCount=2\nWeapon1=Rifle\nWeapon2=CRMissile\n";
+    let rules = RuleSet::from_ini(&clear_ground_ini(ini)).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 1, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let unit = Own {
+        kind: Kind::Vehicle,
+        type_id: id("FV"),
+        cargo: vec![id("GGI")],
+        ..engineer_at(1, (25, 25))
+    };
+    let mut view = huts_view(0, vec![unit], vec![]);
+    view.enemies.push(id("Americans"));
+    view.add_grouped_contact(Seen {
+        id: 2,
+        owner: id("Americans"),
+        type_id: id("E1"),
+        kind: Kind::Infantry,
+        cell: (29, 25),
+        hp: 125,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, 0);
+    kite(&sim, &view, &profiles, &mut state, &mut orders);
+    assert!(!orders.held(1), "GGI IFV must remain free for AT/AA combat");
+    assert!(!state.orders.contains_key(&1));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn sniper_role_excludes_repairs_and_high_damage_anti_armor_guns() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::vera_commander::crew_plan::tests::SNIPER_RULES;
+    let rules = RuleSet::from_ini(&clear_ground_ini(SNIPER_RULES)).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 1, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let mut gun = profiles.part(Part::Gunner(id("FV"), id("SNIPE"))).unwrap().clone();
+    assert!(sniper_weapon(&gun));
+    gun.repairs = true;
+    assert!(!sniper_weapon(&gun));
+    gun.repairs = false;
+    gun.vs_ground[0] = i32::MAX;
+    gun.vs_ground[3] = i32::MAX;
+    assert!(!sniper_weapon(&gun));
+    gun.vs_ground[3] = i32::MAX / 2;
+    assert!(sniper_weapon(&gun));
 }

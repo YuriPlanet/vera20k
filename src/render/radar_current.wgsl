@@ -4,7 +4,7 @@
 
 // Electrical detail in a selected array's ground sweep. The pattern lives in
 // projected map pixels at native zoom, independent of camera and antenna motion.
-const VEINS = 0.05;
+const VEINS = 0.035;
 const FROST = 0.02;
 const ION_DUST = 0.015;
 const CURRENT_GAIN = 1.15;
