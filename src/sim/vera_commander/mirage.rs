@@ -83,7 +83,7 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
         let Some(ty) = sim.interner().object_type(target.type_ref(), rules) else {
             continue;
         };
-        if ty.id.eq_ignore_ascii_case("MGTK")
+        if ty.category == crate::rules::object_type::ObjectCategory::Vehicle
             && ty.disguise_when_still
             && ty.legal_target
             && !ty.invisible

@@ -337,8 +337,20 @@ impl Simulation {
                         .filter_map(to_pad)
                         .min()
                 });
-            let returning =
-                empty || diverting || (recall && !locked) || needs_return(spent, range, distance);
+            // Once a jet has a pad, a new flight order can replace the
+            // approach. A jet still waiting for a pad may instead be flying
+            // its old mission, so keep retrying that diversion.
+            let redirected = flow == FuelFlow::Returning
+                && !entering
+                && !locked
+                && matches!(
+                    mission.current().known(),
+                    Some(MissionType::Move | MissionType::Attack)
+                );
+            let returning = empty
+                || (diverting && !redirected)
+                || (recall && !locked)
+                || needs_return(spent, range, distance);
             // All diversions supersede the remaining route, including a
             // patrol loop. No stale leg should launch after service.
             if returning {
@@ -397,7 +409,9 @@ impl Simulation {
             };
             (spent, signal)
         };
-        if recall && (!airborne || locked) {
+        // Once accepted, the landing mission owns this recall. Leaving the
+        // request set would issue it again over a later player order.
+        if recall && (!airborne || locked || new_flow == FuelFlow::Returning) {
             self.set_module_var(keys.recall, holder, 0);
         }
         if new_used != used {
@@ -1018,6 +1032,112 @@ mod tests {
         fly_frame(&mut sim, &rules);
         assert_returning(&sim, jet, pad);
         assert_rearmed(&mut sim, &rules, jet, pad);
+    }
+
+    fn returning_flight(panel_recall: bool) -> (Simulation, RuleSet, u64, u64) {
+        use crate::sim::combat::TargetKind;
+        let (mut sim, rules, pad, jet) = flight_fixture();
+        let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
+        let holder = Holder::Object(jet);
+        plot(&mut sim, &rules, jet, &[leg(jet, 49, 37)]);
+        start_route(&mut sim, &rules);
+        assert!((0..400).any(|_| {
+            fly_frame(&mut sim, &rules);
+            sim.substrate.entities.get(jet).unwrap().position.rx() >= 25
+        }));
+        if panel_recall {
+            sim.set_module_var(keys.recall, holder, 1);
+        } else {
+            let dock = Command::clicked_mission(jet, MissionType::Enter, TargetKind::Entity(pad));
+            assert!(sim.apply_command("Americans", &dock, Some(&rules)));
+        }
+        for _ in 0..=2 * INTERVAL {
+            fly_frame(&mut sim, &rules);
+        }
+        assert_eq!(
+            FuelFlow::from_var(sim.ext_modules.vars().read(keys.flow, Some(holder)).0),
+            FuelFlow::Returning
+        );
+        (sim, rules, pad, jet)
+    }
+
+    #[test]
+    fn a_new_strike_can_interrupt_a_manual_return_and_still_rearm() {
+        use crate::sim::projectile::ProjectileTarget;
+        for panel_recall in [false, true] {
+            let (mut sim, rules, pad, jet) = returning_flight(panel_recall);
+            let target = sim
+                .spawn_object("GAAIRC", "Russians", 39, 21, 0, &rules)
+                .unwrap();
+            crate::sim::arena_fixture::discover(&mut sim, target);
+            let owner = sim.interner.intern("Americans");
+            sim.fog.mark_visible_for_owner(owner, 39, 21);
+            let strike = Command::Attack {
+                attacker_id: jet,
+                target_id: target,
+            };
+            assert!(sim.apply_command("Americans", &strike, Some(&rules)));
+            // Missile launch precedes the attack mission's ammunition charge.
+            let mut fired = false;
+            assert!(
+                (0..500).any(|_| {
+                    fly_frame(&mut sim, &rules);
+                    fired |= sim.projectiles.iter().any(|(_, missile)| {
+                        missile.source_id() == jet
+                            && missile.target() == ProjectileTarget::Entity(target)
+                    });
+                    sim.substrate
+                        .entities
+                        .get(jet)
+                        .unwrap()
+                        .ammo()
+                        .unwrap()
+                        .is_empty()
+                }),
+                "panel_recall={panel_recall}"
+            );
+            assert!(fired, "panel_recall={panel_recall}");
+            fly_frame(&mut sim, &rules);
+            assert_returning(&sim, jet, pad);
+            assert_rearmed(&mut sim, &rules, jet, pad);
+        }
+    }
+
+    #[test]
+    fn redirecting_a_returning_jet_requires_ammunition_and_fuel() {
+        for (empty, low) in [(false, false), (true, false), (false, true)] {
+            let (mut sim, rules, _, jet) = returning_flight(false);
+            if empty {
+                sim.substrate
+                    .entities
+                    .get_mut(jet)
+                    .unwrap()
+                    .ammo_mut()
+                    .unwrap()
+                    .decrease_by(1);
+            }
+            if low {
+                let keys = FlightKeys::bind(sim.ext_modules.vars()).unwrap();
+                sim.set_module_var(keys.used, Holder::Object(jet), 900_000);
+            }
+            assert!(sim.apply_command("Americans", &leg(jet, 42, 26), Some(&rules)));
+            for _ in 0..=2 * INTERVAL {
+                fly_frame(&mut sim, &rules);
+            }
+            let mission = sim
+                .substrate
+                .entities
+                .mission(jet)
+                .unwrap()
+                .effective()
+                .known();
+            let expected = if empty || low {
+                MissionType::Enter
+            } else {
+                MissionType::Move
+            };
+            assert_eq!(mission, Some(expected), "empty={empty}, low={low}");
+        }
     }
 
     #[test]

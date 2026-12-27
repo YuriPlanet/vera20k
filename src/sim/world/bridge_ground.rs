@@ -13,9 +13,9 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::{FrameEffects, SimSoundEvent};
 
 fn members<'w>(
     occupancy: &'w OccupancyGrid,
@@ -49,7 +49,40 @@ pub(super) fn apply(
         };
         match member {
             CellObjectMember::Entity(stable_id) => {
-                if let Some(health) = sim.substrate.entities.health(stable_id) {
+                // A nested explosion can retire the captured successor. An
+                // infantry revisit still plays the death cues, without a
+                // second hit, score change or destruction callback.
+                if let Some((unit, core)) = sim.substrate.entities.get_with_core(stable_id)
+                    && !core.status().is_object_alive()
+                    && core.health().current() == 0
+                    && unit.category() == crate::map::entities::EntityCategory::Infantry
+                    && let Some(obj) = sim.interner.object_type(unit.type_ref(), rules)
+                {
+                    let location = crate::sim::movement::ground_pose::object_location(
+                        unit,
+                        core.status().on_bridge(),
+                        sim.map.resolved_terrain.as_ref(),
+                    );
+                    let warhead = sim
+                        .interner
+                        .warhead_type(warhead_ref, rules)
+                        .filter(|_| rules.ares());
+                    for cue in crate::sim::combat::DeathEffects::sound_cues(
+                        &sim.session,
+                        &sim.houses,
+                        unit.owner(),
+                        obj,
+                        warhead,
+                    ) {
+                        if let Some(sound) = cue.select(&mut sim.main_rng) {
+                            sim.sound_events.emit(SimSoundEvent::voc_at_world_coord(
+                                rules.sound_name(sound),
+                                location.into(),
+                            ));
+                            frame_effects.flush_sound(|| sim.client_world(), rules);
+                        }
+                    }
+                } else if let Some(health) = sim.substrate.entities.health(stable_id) {
                     // Native passes &Health. For retail C4Warhead=Super, forced
                     // damage reaches the ordinary fatal Object path, which
                     // writes HP0 before callbacks with either input location.

@@ -290,6 +290,13 @@ impl Simulation {
     /// VERA `PerFactoryQueues=yes` plays for the houses people control: a
     /// computer house's order (a Wasm module's, a bot seat's) keeps stock
     /// production.
+    /// The actual command receiver's queue routing, not merely the rules
+    /// flag. WASM diagnostics must not advertise independent queues when
+    /// this house still takes the shared production path.
+    pub fn uses_per_factory_commands(&self, rules: &RuleSet, owner: InternedId) -> bool {
+        self.plays_per_factory(rules, owner)
+    }
+
     fn plays_per_factory<'k>(&self, rules: &RuleSet, owner: impl Into<InternKey<'k>>) -> bool {
         rules.general.per_factory_queues
             && self
