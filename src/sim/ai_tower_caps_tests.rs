@@ -124,19 +124,29 @@ TechLevel=1
 [ZEP]
 Strength=2000
 Cost=2000
-Primary=Short
+Speed=5
+Primary=Drop
+TechLevel=1
+[Drop]
+Damage=250
+ROF=60
+Range=1
+Projectile=Cannon
+Warhead=AP
 TechLevel=1
 [SPY]
 Strength=100
 Cost=500
 TechLevel=1
 [CARRIER]
+Naval=yes
 Strength=800
 Cost=2000
 Spawns=HORNET
 SpawnsNumber=3
 TechLevel=1
 [DRED]
+Naval=yes
 Strength=800
 Cost=2000
 Spawns=DMISL
@@ -322,6 +332,43 @@ fn towers_are_power_hungry_anti_aircraft_or_other() {
     assert_eq!(kind("POWR"), None);
     assert_eq!(air_reach(&base.rules, base.ty("GATL")), 8);
     assert_eq!(air_reach(&base.rules, base.ty("PILL")), 0);
+}
+
+#[test]
+fn naval_launchers_warn_before_the_first_missile() {
+    let mut b = base_with_rules(&RULES.replace("DRED", "SEA_LAUNCHER"));
+    b.remember(1, "SEA_LAUNCHER", (25, 6), 800);
+    assert_eq!(b.threat().value, 0);
+    b.remember(2, "DMISL", (6, 8), 1000);
+    assert!(b.threat().value > 0);
+    let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+    let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
+    assert_eq!(air_threat_of(true, memory, b.sim.interner(), &b.rules, &own).value, 2000);
+}
+
+#[test]
+fn a_missile_from_another_house_adds_to_the_known_launcher() {
+    let mut b = base();
+    b.remember(1, "DRED", (25, 6), 800);
+    let other = b.sim.intern("Other");
+    b.enemy = other;
+    b.remember(2, "DMISL", (6, 8), 50);
+    let missile = b.threat().value;
+    assert!(missile > 0);
+    let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+    let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
+    let threat = air_threat_of(true, memory, b.sim.interner(), &b.rules, &own);
+    assert_eq!(threat.value, 2000 + missile);
+}
+
+#[test]
+fn bomber_warning_leaves_time_to_build_before_weapon_range() {
+    let mut b = base_with_rules(&RULES.replace("ZEP", "BOMBER"));
+    b.remember(1, "BOMBER", (25, 6), 2000);
+    assert_eq!(b.threat().value, 0);
+    let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+    let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
+    assert_eq!(air_threat_of(true, memory, b.sim.interner(), &b.rules, &own).value, 2000);
 }
 
 /// A jet that reloads at an airfield threatens within 20 cells of a
@@ -623,4 +670,29 @@ fn powered_tower_must_reach_incoming_siege_but_aa_is_still_available() {
     // A later survey that no longer sees the column releases the cap.
     b.sim.vera_commander_mut(b.owner).unwrap().memory.objects.clear();
     assert!(b.towers(2).allows(&b.rules, b.ty("PRISM")));
+}
+
+#[test]
+fn france_can_build_a_second_cannon_and_keep_power_in_reserve(){
+    let b=base_with_rules(&RULES.replace("PRISM","GTGCAN").replace("Power=-75","Power=-100\nRequiredHouses=French").replace("Range=6","Range=15"));
+    let mut cap=b.towers(0);
+    cap.siege_reserve=true;
+    cap.powered=1;
+    cap.cannons=1;
+    cap.spare_power=199;
+    assert!(!cap.allows(&b.rules,b.ty("GTGCAN")));
+    cap.spare_power=200;
+    assert!(cap.allows(&b.rules,b.ty("GTGCAN")));
+    cap.cannons=2;
+    assert!(!cap.allows(&b.rules,b.ty("GTGCAN")));
+}
+
+#[test]
+fn an_asw_aircraft_and_its_ship_do_not_threaten_land(){
+    let mut b=base_with_rules(&RULES.replace("[HORNET]","[HORNET]\nLandTargeting=1\nNavalTargeting=2"));
+    b.remember(1,"CARRIER",(10,6),800);
+    b.remember(2,"HORNET",(6,8),100);
+    let memory=&b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+    let own=own_buildings(b.sim.entities(),b.sim.interner(),&b.rules,b.owner);
+    assert_eq!(air_threat_of(true,memory,b.sim.interner(),&b.rules,&own).value,0);
 }

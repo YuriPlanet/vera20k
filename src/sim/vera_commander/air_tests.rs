@@ -406,6 +406,7 @@ fn a_carriers_hornets_raise_the_anti_aircraft_cap() {
         one.owner,
         Some(&state.memory),
         0,
+        false,
     );
     assert_eq!(towers.air.value, 1998);
     assert_eq!(towers.anti_air_cap(), 2);

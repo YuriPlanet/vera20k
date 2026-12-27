@@ -209,6 +209,14 @@ pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     })
 }
 
+/// Only a fixed land refinery can wait for a new construction yard.
+pub fn stationary_refinery(ty: &ObjectType) -> bool {
+    ty.category == crate::rules::object_type::ObjectCategory::Building
+        && ty.refinery
+        && !ty.naval
+        && ty.undeploys_into.is_none()
+}
+
 /// Whether `building` counts as a refinery in VERA AI rules.
 #[inline]
 pub fn is_refinery(rules: &RuleSet, building: &ObjectType) -> bool {
@@ -263,6 +271,7 @@ pub fn refinery_field_site(
     crate::sim::ai_base_building::refinery_ore_site_and_value(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
+        None,
         &sim.substrate,
         &sim.interner,
         &sim.terrain_objects,
@@ -1173,4 +1182,16 @@ mod tests {
         kill(&mut sim, (17, 53), 130, true);
         assert_eq!(destroyed(&sim), [2800, 2100, 1400]);
     }
+}
+
+/// A normal strike cannot hit a vehicle inside its contacted factory.
+/// Ares excludes naval yards from this shield.
+pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+    crate::sim::production::unit_war_factory_contact(
+        sim.occupancy(), sim.entities(), sim.interner(), id, rules,
+    ).is_some_and(|factory| {
+        !rules.ares() || !sim.entities().get(factory)
+            .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
+            .is_some_and(|ty| ty.naval)
+    })
 }

@@ -568,9 +568,10 @@ pub fn place_production_with_overlays<'k>(
         ) {
             return Err(CommandRefusal::CannotPlace);
         }
-        let exit = super::production_queue::exit_produced_object(
+        let (exit, clone_ticket) = super::production_queue::exit_paid_product(
             sim,
             rules,
+            super::FactoryHolder::House(owner_id, category),
             producer,
             entity_id,
             (0, 0),
@@ -620,6 +621,7 @@ pub fn place_production_with_overlays<'k>(
                 cancellation,
                 effects,
             );
+            super::production_queue::finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
         } else if is_building {
             // House4FB5BA returns immediately for a refused building
             // exit (RTTI6). The completed product stays paid and held;

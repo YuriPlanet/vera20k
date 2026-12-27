@@ -4,7 +4,7 @@ use crate::map_preview::{
 };
 use crate::vera_cli::{
     game_directory, launch_settings, now_unix_ms, prune_old_runs,
-    restore_main_window, snapshot_engine_log, start_handoff_watcher, EngineExitEvent,
+    require_game_program, restore_main_window, snapshot_engine_log, start_handoff_watcher, EngineExitEvent,
     EngineRunningState, LaunchResponse, RunningEngine,
 };
 use base64::Engine as _;
@@ -886,9 +886,7 @@ pub fn launch_replay_managed(
     replay_path: &str,
     replay_version: Option<u32>,
 ) -> Result<LaunchResponse, String> {
-    if !Path::new(vera_bin).is_file() {
-        return Err(format!("VERA20k binary not found: {vera_bin}"));
-    }
+    require_game_program(vera_bin)?;
     if !Path::new(ra2_dir).is_dir() {
         return Err(format!("RA2/YR game folder not found: {ra2_dir}"));
     }
@@ -1202,9 +1200,7 @@ pub fn render_map_preview_in_dir(
     work_dir: &Path,
 ) -> Result<HdMapPreview, String> {
     let exe_path = Path::new(vera_bin);
-    if !exe_path.is_file() {
-        return Err(format!("VERA20k binary not found: {vera_bin}"));
-    }
+    require_game_program(vera_bin)?;
     if !Path::new(ra2_dir).is_dir() {
         return Err(format!("RA2/YR game folder not found: {ra2_dir}"));
     }

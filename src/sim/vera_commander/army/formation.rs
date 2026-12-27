@@ -475,8 +475,13 @@ pub(super) fn gather_with_team(
             && gathered >= gather_frames
             && force.value >= 2 * minimum
             && has_siege_pair(&group, profiles, tuning);
+        let cleanup = tuning.next_gen && view.contact(target.id).is_some_and(|site| {
+            !site.invulnerable && profiles.get(site.type_id).is_some_and(|p| {
+                group.iter().any(|u| profiles.get(u.type_id).is_some_and(|g| g.rate_vs(p) > 0))
+            })
+        }) && exposed_remnant(sim, memory, profiles, target.id, frame);
         let could_solo = if tuning.next_gen {
-            could_opening || siege_units || (could_ready && prepared())
+            cleanup || could_opening || siege_units || (could_ready && prepared())
         } else {
             could_ready
         };
@@ -614,7 +619,7 @@ pub(super) fn gather_with_team(
                 && force.value >= defense.value
                 && prepared();
             let solo = if tuning.next_gen {
-                opening || siege || crossing || (ready && prepared())
+                (cleanup && defense.value == 0) || opening || siege || crossing || (ready && prepared())
             } else {
                 ready
             };
@@ -1098,4 +1103,30 @@ pub(super) fn choose_target(
         .map(|(_, target)| target)
         .collect();
     near_best(scored, lean)
+}
+
+// A surviving opponent may have just a shipyard or a few unguarded
+// buildings. Never infer weakness from the opening scout's first sighting.
+pub(super) fn exposed_remnant(sim: &Simulation, memory: &Memory, profiles: &Profiles, id: u64, frame: u32) -> bool {
+    let Some(site) = memory.objects.get(&id) else { return false };
+    if frame < 18_000 || site.lost || !site.building || frame.saturating_sub(site.seen) > 90 {
+        return false;
+    }
+    // Each commander survey replaces the contacts and clears old exploration
+    // timestamps. Only use a current survey and a house that has lost buildings.
+    if memory.destroyed <= memory.destroyed_units
+        || sim.houses().get(&site.owner).is_none_or(|house| house.stats().buildings_lost() == 0)
+    {
+        return false;
+    }
+    let mut remaining = 0;
+    for b in memory.objects.values().filter(|b| b.owner == site.owner && b.building && !b.lost) {
+        let Some(p) = profiles.get(b.type_id) else { return false };
+        if p.is_insignificant || p.is_wall || p.capturable_tech {
+            continue;
+        }
+        remaining += 1;
+        if remaining > 3 { return false; }
+    }
+    remaining > 0
 }
