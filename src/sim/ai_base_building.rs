@@ -2907,9 +2907,15 @@ fn open_site(
 }
 
 /// Compare all permitted construction areas, including captured derricks.
-/// A second yard is useful only when it opens a different sea with targets.
+/// Prefer safe sites that open a new sea before expanding an existing one.
 pub(crate) fn shore_choice(
     sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType,
+) -> Option<((i16, i16), bool)> {
+    yard_site(sim, rules, owner, ty, false)
+}
+
+pub(crate) fn yard_site(
+    sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType, capacity: bool,
 ) -> Option<((i16, i16), bool)> {
     use crate::rules::locomotor_type::MovementZone;
     use std::collections::{BTreeSet, BTreeMap};
@@ -2991,7 +2997,9 @@ pub(crate) fn shore_choice(
                 };
                 let useful = targets.contains(&z) && !covered.contains(&z);
                 let home = (cx-i32::from(origin.0)).abs()+(cy-i32::from(origin.1)).abs();
-                choices.insert((exposed,!useful,distance,home,site), useful);
+                let active = ty.naval && targets.contains(&z) && covered.contains(&z);
+                let rank = if useful { 0 } else if active { 1 } else { 2 };
+                choices.insert((exposed,rank,distance,home,site), useful || capacity && active);
             }
         }
     }

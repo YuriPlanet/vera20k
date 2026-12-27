@@ -1818,7 +1818,24 @@ fn think_with_cache(
         let yard = rules.building_type_at(index)?;
         let failed = site_failed(house, index);
         if factories.naval_yards == 0 && !failed { return None; }
-        match crate::sim::commander_bridge::additional_sea(sim, rules, owner, yard) {
+        // Extra yards share the ship queue. Only invest in faster production
+        // when a warship is in production and another yard really speeds it up.
+        let capacity = (!land_reach || view.contacts().any(|e| e.kind == model::Kind::Naval)) && !situation.save_for_mcv && !situation.wants_mcv
+            && current_ship.and_then(|id| profiles.get(id)).is_some_and(|p|
+                p.kind == model::Kind::Naval && p.hits_ships)
+            && !yard.exclude_from_multiple_factory_bonus()
+            && yard_capacity(factories.naval_yards, money.saturating_sub(situation.building_reserve),
+                yard.cost, rules.production.multiple_factory.bits())
+            && sim.power_states().get(&owner).is_some_and(|power| {
+                let (output, drain) = power.effective_totals();
+                output.saturating_add(yard.power) > drain
+            });
+        let site = if capacity {
+            crate::sim::commander_bridge::productive_sea(sim, rules, owner, yard)
+        } else {
+            crate::sim::commander_bridge::additional_sea(sim, rules, owner, yard)
+        };
+        match site {
             Some(true) if factories.naval_yards > 0 && !failed && house.ai_production().naval_allowed() => Some(index),
             None if failed && factories.naval_yards == 0 => {
                 let plant = wanted_power()?;
@@ -2658,3 +2675,22 @@ fn shared_thinks_hold_the_period_after_one_phase_change() {
 #[cfg(all(test, tests_sim_commander))]
 #[path = "home_rally_tests.rs"]
 mod home_rally_tests;
+
+fn yard_capacity(yards: i32, spare: i32, cost: i32, multiplier: u32) -> bool {
+    // Positive IEEE-754 factors below one reduce the time per ship.
+    (1..=2).contains(&yards) && multiplier > 0 && multiplier < 1.0f32.to_bits()
+        && spare >= cost.max(1500).saturating_mul(4 * yards)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn extra_yards_need_surplus_and_a_real_speed_bonus() {
+    let fast = 0.8f32.to_bits();
+    assert!(yard_capacity(1, 9000, 2000, fast));
+    assert!(!yard_capacity(2, 9000, 2000, fast));
+    assert!(yard_capacity(2, 20000, 2000, fast));
+    assert!(!yard_capacity(3, 90000, 2000, fast));
+    for factor in [0.0f32, 1.0, 1.5, -0.8] {
+        assert!(!yard_capacity(1, 90000, 2000, factor.to_bits()));
+    }
+}

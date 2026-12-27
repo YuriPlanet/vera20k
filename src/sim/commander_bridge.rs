@@ -1201,3 +1201,8 @@ pub fn safe_shore_power(rules: &RuleSet, ty: &ObjectType) -> bool {
             .as_deref()
             .is_none_or(|id| !ty.id.eq_ignore_ascii_case(id))
 }
+
+/// A safe site with reachable targets. Prefer opening another sea.
+pub fn productive_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType) -> Option<bool> {
+    crate::sim::ai_base_building::yard_site(sim, rules, owner, ty, true).map(|(_, useful)| useful)
+}
