@@ -418,7 +418,7 @@ fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
             continue;
         }
         let Some(airport) = test.interner.object_type(entity.type_ref(), test.rules) else { continue };
-        if !provides_paradrop(test.rules, airport) {
+        if !airport.construction_yard && !provides_paradrop(test.rules, airport) {
             continue;
         }
         let (aw, ah) = foundation_size(airport);
@@ -442,6 +442,23 @@ fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
     }
     candidates.sort_unstable();
     candidates.into_iter().find_map(|(_, x, y, level)| test.admits(x, y, level))
+}
+
+fn industrial_center(yards: &[(i32,i32)], industry: &[(i32,i32)], fallback: (i32,i32)) -> (i32,i32) {
+    if yards.len() < 2 { return fallback; }
+    yards.iter().copied().min_by_key(|&yard| {
+        std::cmp::Reverse(industry.iter().filter(|&&p| distance(yard, p) <= 16).count())
+    }).unwrap_or(fallback)
+}
+
+#[cfg(test)]
+#[test]
+fn a_second_yard_does_not_pull_industry_to_the_front() {
+    let home = (44,127);
+    let front = (82,100);
+    let factories = [(40,124), (50,130), (84,101)];
+    assert_eq!(industrial_center(&[home, front], &factories, front), home);
+    assert_eq!(industrial_center(&[front], &factories, front), front);
 }
 
 /// The middle of `owner`'s base: its plan centre, else its base origin.
@@ -523,7 +540,24 @@ fn ship_reach(rules: &RuleSet, ty: &ObjectType) -> i32 {
 /// ([`Scene`]); `None` without a base middle.
 pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
     let (rules, owner, ty) = (test.rules, test.owner, test.ty);
-    let center = base_middle(test.houses, owner)?;
+    let planned = base_middle(test.houses, owner)?;
+    // A second construction yard can move the plan centre. Anchor the
+    // search on a live yard with the most nearby production and economy.
+    let center = if tuning(test.houses, rules, owner).is_some_and(|t| t.next_gen) {
+        let mut yards = Vec::new();
+        let mut industry = Vec::new();
+        for (id, e) in test.substrate.entities.iter_sorted() {
+            if e.owner() != owner || e.category() != EntityCategory::Structure
+                || !test.substrate.entities.status(id).is_some_and(|s| !s.in_limbo() && !s.is_dying()) {
+                continue;
+            }
+            let Some(b) = test.interner.object_type(e.type_ref(), rules) else { continue };
+            let pos = (i32::from(e.position.rx()), i32::from(e.position.ry()));
+            if b.construction_yard { yards.push(pos); }
+            else if b.refinery || b.factory_type().is_some() { industry.push(pos); }
+        }
+        industrial_center(&yards, &industry, planned)
+    } else { planned };
     let house = test.houses.get(&owner)?;
     let own_gap = blast_gap(rules, ty);
     let explosive = explodes(ty);
@@ -849,7 +883,7 @@ pub(crate) fn tech_site(
             let room = walls && room_round(test, at, size);
             let order = (dx.abs().max(dy.abs()), dy, dx);
             let mut points = score(&scene, at, size, room);
-            if tuning.next_gen && crate::sim::superweapon::type_super_weapons(ty).next().is_some() {
+            if tuning.next_gen {
                 points -= exposure_penalty(&scene, (center.0 + dx, center.1 + dy));
             }
             sites.push((points, order, at));

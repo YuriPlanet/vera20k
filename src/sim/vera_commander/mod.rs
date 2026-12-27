@@ -1922,6 +1922,33 @@ fn think_with_cache(
     };
     // Secure the PCV prerequisite before late-game structures consume
     // the remaining build area. A Slave Miner needs no refinery chain.
+    let exposed_yard = || {
+        if !tuning.next_gen || yard_count < 2 || !econ_ready || money < 2000 {
+            return None;
+        }
+        let core = view.own.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.construction_yard))
+            .min_by_key(|u| std::cmp::Reverse(view.own.iter().filter(|v|
+                model::distance_sq(u.cell, v.cell) <= 256
+                    && profiles.get(v.type_id).is_some_and(|p| p.refinery || p.factory.is_some())).count()))?;
+        let threat = view.own.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.construction_yard)
+            && model::distance_sq(core.cell, u.cell) > 196
+            && !view.own.iter().any(|v| v.kind == model::Kind::Defense
+                && model::distance_sq(u.cell, v.cell) <= 100
+                && profiles.get(v.type_id).is_some_and(|p| p.hits_ground)))
+            .find_map(|u| view.contacts().find(|e| e.kind.fights() && !e.kind.building()
+                && model::distance_sq(u.cell, e.cell) <= 24 * 24
+                && model::distance_sq(u.cell, e.cell) < model::distance_sq(core.cell, e.cell)
+                && profiles.get(e.type_id).is_some_and(|p| p.hits_ground && !p.flies && p.ground_range <= 7)))?;
+        let caps = crate::sim::ai_tower_caps::Towers::of(sim.entities(), sim.interner(), rules, owner,
+            Some(&state.memory), 0, tuning.next_gen);
+        rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building).iter()
+            .filter_map(|id| rules.building_type_at(rules.building_type_index(id)?))
+            .filter(|b| b.is_base_defense && !b.wall && !b.gate && !b.naval
+                && if threat.kind == model::Kind::Infantry { b.anti_infantry_value > 0 } else { b.anti_armor_value > 0 })
+            .filter(|b| b.cost <= money / 2 && caps.allows(rules, b) && roster.can_build(sim,rules,b)
+                && !site_failed(&sim.houses()[&owner], b.base_plan_type_index))
+            .min_by_key(|b| b.cost).map(|b| b.base_plan_type_index)
+    };
     let grinder = || {
         if !tuning.next_gen
             || !slave_miner_economy
@@ -1938,6 +1965,7 @@ fn think_with_cache(
         .or_else(first_war_factory)
         .or_else(lost_barracks)
         .or_else(air_defense)
+        .or_else(exposed_yard)
         .or_else(grinder)
         .or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
