@@ -42,6 +42,7 @@ mod strikes;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 pub(crate) mod counterbattery;
+pub(crate) mod sonar;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod claims;

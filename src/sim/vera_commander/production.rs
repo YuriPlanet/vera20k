@@ -1469,6 +1469,48 @@ pub(crate) fn plan_with_roster(
                 break;
             }
         }
+        // Keep emergency intercepts first. Otherwise replace missing support
+        // in the same sea as the ships that need it.
+        if !urgent && !yards.is_empty() && !land_raid(view, profiles) && plan.lead[1] == 0 {
+            for &yard in &yards {
+                let here = |cell| same_sea(sim, yard, cell);
+                let fleet: Vec<_> = view.army().filter(|u| u.kind == Kind::Naval && here(u.cell)).collect();
+                let grabbed = fleet.iter().any(|u| sim.entities().get(u.id)
+                    .is_some_and(|e| e.parasite().eater().is_some()));
+                let grapplers = view.contacts().any(|e| e.kind == Kind::Naval && here(e.cell)
+                    && sim.entities().get(e.id).is_some_and(|s| s.parasite().class().is_some()));
+                let rescue = !fleet.is_empty() && (grabbed || grapplers) && !fleet.iter().any(|u| {
+                    sim.interner().object_type(u.type_id, rules).is_some_and(|ty|
+                        sim.entities().get(u.id).is_some_and(|e| super::army::sonar::wave(ty, rules, e.veterancy.rank()).is_some()))
+                });
+                let capitals = fleet.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p|
+                    p.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE)).count();
+                let guards = fleet.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p|
+                    p.hits_air() && p.air_range > 0)).count();
+                let cover = guards < capitals && situation.enemy_air.value > 0;
+                if !rescue && !cover { continue; }
+                let support = profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
+                    .filter_map(|&(_, id, _)| {
+                        let ty = sim.interner().object_type(id, rules)?;
+                        let p = profiles.get(id)?;
+                        let saves = rescue && super::army::sonar::wave(ty, rules, 0).is_some();
+                        if p.kind != Kind::Naval || p.speed <= 0 || !can_build_obj(ty)
+                            || !(saves || (cover && p.hits_air() && p.air_range > 0)) {return None;}
+                        let cost = cost_of(sim.interner(),sim.houses(),owner,ty,rules);
+                        if money < situation.building_reserve.saturating_add(cost) {return None;}
+                        let index = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle,&ty.id)?;
+                        Some((saves, p.air_range, std::cmp::Reverse(cost), index))
+                    }).max();
+                if let Some((_,_,_,index)) = support {
+                    plan.naval.retain(|&id| id != index);
+                    plan.naval.insert(0,index);
+                    plan.lead[1] = 1;
+                    plan.near[1] = 0;
+                    plan.naval_first = true;
+                    break;
+                }
+            }
+        }
     }
     if tuning.next_gen && !situation.wants_mcv && !situation.income_inactive
         && !needs_cover

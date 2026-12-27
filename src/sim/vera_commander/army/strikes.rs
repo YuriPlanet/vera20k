@@ -819,7 +819,7 @@ pub(super) fn screen_air(
     orders: &mut Orders<'_>,
     naval: &mut Vec<&Own>,
 ) {
-    if naval.is_empty() || view.seen.is_empty() {
+    if naval.is_empty() {
         return;
     }
     let Some(map) = sim.zone_grid().and_then(|g| g.map_for(MovementZone::Water)) else {
@@ -853,6 +853,10 @@ pub(super) fn screen_air(
             guns.push((enemy.cell, p));
         }
     }
+    let mut escorts = std::collections::BTreeSet::new();
+    let protect: Vec<_> = view.own.iter().filter(|u| u.kind == Kind::Naval && !u.docked
+        && profiles.get(u.type_id).is_some_and(|p| p.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE))
+        .collect();
     naval.retain(|&ship| {
         let Some(p) = profiles.get(ship.type_id) else {
             return true;
@@ -867,8 +871,10 @@ pub(super) fn screen_air(
                 (d <= 40 * 40 && p.rate_vs(target) > 0).then_some((d, enemy))
             })
             .collect();
-        // Dual-purpose ships keep their surface orders outside an intercept.
-        if contacts.is_empty() && p.hits_ground() {
+        let ward = protect.iter().copied().filter(|u| u.id != ship.id && !escorts.contains(&u.id)
+            && super::counterbattery::same_sea(sim, ship.cell, u.cell))
+            .min_by_key(|u| (distance_sq(ship.cell, u.cell), u.id));
+        if contacts.is_empty() && p.hits_ground() && ward.is_none() {
             return true;
         }
         let Some(water) = reach_at(sim, MovementZone::Water, ship.cell) else {
@@ -920,6 +926,12 @@ pub(super) fn screen_air(
                 return false;
             }
         }
+        let radius = p.air_range.clamp(2, 64);
+        if let Some(u) = ward {
+            // Stay within supporting distance instead of chasing a decoy.
+            contacts.retain(|&(d, e)| d <= radius*radius
+                || distance_sq(u.cell, e.cell) <= (radius + 3).pow(2));
+        }
         contacts.sort_by_key(|&(d, e)| (d, e.hp, e.id));
         for (d, enemy) in contacts.into_iter().take(6) {
             if d <= p.air_range.min(64).pow(2) {
@@ -934,6 +946,24 @@ pub(super) fn screen_air(
                     continue;
                 }
                 orders.attack_move(state, &[ship], at);
+                return false;
+            }
+        }
+        if let Some(u) = ward {
+            let leash = (radius / 2).max(2);
+            if distance_sq(ship.cell, u.cell) <= leash*leash {
+                escorts.insert(u.id);
+                if ship.mission == Some(MissionType::Move) {
+                    orders.push([Command::Stop { entity_id: ship.id }]);
+                    state.orders.remove(&ship.id);
+                }
+                return false;
+            }
+            if let Some(at) = firing_water(ship.cell, u.cell, leash - 1, |at| {
+                at != u.cell && wet(at) && exposure(at) == 0
+            }) && safe_course(ship.cell, at, &threats, wet) {
+                orders.move_to_exact(state, ship, at);
+                escorts.insert(u.id);
                 return false;
             }
         }

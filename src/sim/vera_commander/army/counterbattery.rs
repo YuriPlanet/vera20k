@@ -88,6 +88,7 @@ pub(super) fn respond(
     if fleet.is_empty() {
         return;
     }
+    sonar::direct(sim, rules, view, profiles, state, orders, fleet);
     let screens: Vec<_> = view.own.iter().filter_map(|unit| {
         if unit.kind != Kind::Naval {
             return None;
@@ -178,6 +179,28 @@ pub(super) fn respond(
         orders.attack(state, &ships, e);
         fleet.retain(|s| !ships.iter().any(|u| u.id == s.id));
     }
+    // Free hunters can take a shot without following a passing ship across the sea.
+    fleet.retain(|&ship| {
+        let Some(gun) = profiles.get(ship.type_id) else { return true };
+        if orders.held(ship.id) || ship.docked || !specialist(gun) { return true; }
+        let current = state.orders.get(&ship.id).filter(|o| o.kind == ATTACK);
+        let target = view.contacts().filter(|e| {
+            e.kind == Kind::Naval && !e.invulnerable && !sheltered.contains(&e.id)
+                && !(grabs(ship) && berths.contains_key(&e.id))
+                && distance_sq(ship.cell, e.cell) <= gun.ground_range.clamp(0, 64).pow(2)
+                && profiles.get(e.type_id).is_some_and(|q| hunter(gun, q))
+                && same_sea(sim, ship.cell, e.cell)
+        }).min_by_key(|e| (
+            !current.is_some_and(|o| o.target == e.id),
+            !profiles.get(e.type_id).is_some_and(|q| q.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE),
+            e.hp, distance_sq(ship.cell, e.cell), e.id,
+        ));
+        if let Some(e) = target {
+            orders.attack(state, &[ship], e);
+            return false;
+        }
+        true
+    });
     // Attack-move can acquire a ship even without an explicit target.
     // Screen the berth from open water until the victim leaves it.
     if !berths.is_empty() {
@@ -326,4 +349,36 @@ fn keep_the_intercept_until_the_ship_is_sheltered() {
     respond(&sim, rules, &view, &profiles, &mut state, &mut orders, &mut vec![&approach]);
     assert!(orders.groups().iter().flatten().any(|cmd|
         matches!(cmd.payload, Command::Stop { entity_id } | Command::Move { entity_id, .. } if entity_id == id)));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_passing_cruiser_is_a_target_and_a_friendly_carrier_gets_cover() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {return};
+    let r = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(r, 7, 96);
+    sim.intern_rule_type_ids(r);
+    sim.resolve_type_handles(r);
+    crate::sim::arena_fixture::flood(&mut sim, r, 96, (32..64).flat_map(|x| (32..64).map(move |y| (x, y))));
+    let ps = Profiles::new(sim.interner(), r);
+    let key = |name| sim.interner().get(name).unwrap();
+    let ship = |id, name, x| Own { type_id: key(name), kind: Kind::Naval, ..engineer_at(id, (x,40)) };
+    let aa = ship(21, "AEGIS", 35);
+    let hull = ship(22, "CARRIER", 55);
+    let mut view = huts_view(1000, vec![aa.clone(), hull], vec![]);
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 0, view.frame);
+    strikes::screen_air(&sim, &view, &ps, &mut state, &mut orders, &mut vec![&aa]);
+    assert_eq!(state.orders[&21].kind, MOVE);
+    view.own.clear();
+    view.seen.push(Seen { id: 100, type_id: key("AEGIS"), kind: Kind::Naval,
+        owner: key("Russians"), hp: 800, cell: (40,40), cargo: vec![], invulnerable: false, on_bridge: false });
+    for name in ["SUB", "DEST", "DLPH"] {
+        let hunter = ship(24, name, 38);
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(view.owner, 0, view.frame);
+        respond(&sim, r, &view, &ps, &mut state, &mut orders, &mut vec![&hunter]);
+        assert!(state.orders.get(&24).is_some_and(|o|o.target == 100), "{name}");
+    }
 }
