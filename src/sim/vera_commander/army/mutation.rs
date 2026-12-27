@@ -170,12 +170,16 @@ fn converter(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Option<(In
 // A scout passing overhead cannot attack the recruits. Only a ground
 // threat near the camp should make the whole group change destination.
 fn threatened(view: &View, profiles: &Profiles, c: Cell) -> bool {
+    danger_near(view, profiles, c, 0)
+}
+
+fn danger_near(view: &View, profiles: &Profiles, c: Cell, margin: i32) -> bool {
     view.contacts().any(|u| {
         let d = distance_sq(c, u.cell);
         profiles.get(u.type_id).is_some_and(|p| {
             !p.flies
                 && ((p.crusher && d <= 10 * 10)
-                    || (p.hits_ground() && d <= (p.ground_range.clamp(0, 120) + 7).pow(2)))
+                    || (p.hits_ground() && d <= (p.ground_range.clamp(0, 120) + 5 + margin).pow(2)))
         }) || (u.kind.building() && !u.cargo.is_empty() && d <= 15 * 15)
     })
 }
@@ -429,7 +433,13 @@ pub(crate) fn manage(
                 })
                 .filter(|&c| valid(c))
                 .take(96)
-                .max_by_key(|&c| (open_cells(area,sim,&avoid,c).count(), std::cmp::Reverse(distance_sq(home,c))))
+                // Prefer breathing room when choosing a new site. An
+                // approaching launcher should not move it one cell per think.
+                .max_by_key(|&c| (
+                    open_cells(area, sim, &avoid, c).count(),
+                    !danger_near(view, profiles, c, 6),
+                    std::cmp::Reverse(distance_sq(home, c)),
+                ))
         });
     if let Some(c) = center {
         if collecting.is_none() {
