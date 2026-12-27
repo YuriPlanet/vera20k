@@ -71,13 +71,16 @@ impl ModuleSource {
         matches!(self, Self::Bot(_))
     }
 
-    /// The source in random-stream seeds: mod 0 and map 1 as before bots
-    /// existed, the bot on seat `n` 2 + `n`, and stacked mod layers `0x100 + k`.
+    /// The source in random-stream seeds and checksum tags: mod 0 and map 1 as
+    /// before bots existed, the bot on seat `n` 2 + `n`, and stacked mod layers
+    /// `0x1080 + k` (non-overlapping both as `u64` past `Bot(255) = 257` and
+    /// when truncated `as u8` into `0x80..0x9F`, disjoint from `0`, `1`, and
+    /// `Bot(0..=120)`).
     #[inline]
     pub const fn tag(self) -> u64 {
         match self {
             Self::Mod => 0,
-            Self::ModLayer(layer) => 0x100 + layer as u64,
+            Self::ModLayer(layer) => 0x1080 + layer as u64,
             Self::Map => 1,
             Self::Bot(seat) => 2 + seat as u64,
         }

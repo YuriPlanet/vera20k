@@ -112,10 +112,10 @@ The composer handles each artifact class explicitly inside the staged folder:
 | **Core INI roots** (`rulesmd.ini`, `artmd.ini`, `aimd.ini`, `soundmd.ini`, `evamd.ini`, `thememd.ini`, `battlemd.ini`, `missionmd.ini`, `mapselmd.ini`, `mpmodesmd.ini`, `missionsmd.pkt`) | If 0 mods supply a root, stock loads. If 1 mod supplies it, that filename stays in `[Files]`. If 2+ mods supply it: stock-named loose roots (e.g. `rulesmd.ini`) are staged under non-shadowing basenames (`mm-00-rules.ini`, `mm-01-rules.ini`), and the composer emits a synthetic root `mm-rules.ini` referenced by `[Files] Rules=mm-rules.ini` that includes stock `rulesmd.ini` first and then each contributing mod's root in exact user order. | Modular VERA20k mods (such as VERA20k Extended's `tc-rules.ini`) declare custom `[Files]` roots that `[$Include]` retail `rulesmd.ini`. Naive overwrite would discard earlier mods or invert order. Placing retail `rulesmd.ini` first lets Phobos `SavedIncludes` read stock once and skip duplicate `1=rulesmd.ini` lines while layering every mod in exact order. Because `rules::ini_directives::process_directives` selects one include dialect per root load, the composer emits `[#include]` for pure-Ares stacks and `[$Include]` otherwise (normalizing top-level `[#include]` headers in both root and nested Ares include files when mixing Ares and Phobos/VERA mods). |
 | **`strings.ini`, `strings.<tag>.ini`** | Merged key-by-key in mod order (case-insensitive key match keeping original spelling, later value wins) per language tag. Requires valid UTF-8 and refuses invalid encodings explicitly instead of corrupting characters. | Lossless text composition across mods with zero changes to `i18n`. |
 | **`veraui.ini`** | Merged section-by-section and key-by-key in mod order (later wins). Requires valid UTF-8. | Lets HUD and `[VeraStatus]` mods stack without touching `ui::match_layout`. |
-| **Colliding MIX archives** (`expandmdNN.mix`, `ecache*.mix`, `elocal*.mix`) | Later mods keep higher `expandmdNN` slots (`99` down) and colliding archives from earlier mods shift into unused lower `NN` slots, preserving both intra-mod and cross-mod priority. Colliding `ecache*` / `elocal*` archives receive inverted order-preserving prefixes so later mods sort alphabetically first (matching `mount_wildcard_archives`'s first-match-wins index). Over 100 total expansion archives returns an explicit error. | Prevents Mod 2's `expandmd99.mix` or `ecache99.mix` from silently erasing or losing to Mod 1's copy, with zero `AssetManager` changes. |
+| **Colliding MIX archives** (`expandmdNN.mix`, `ecache*.mix`, `elocal*.mix`) | Later mods keep higher `expandmdNN` slots (`99` down) and colliding archives from earlier mods shift into unused lower `NN` slots, preserving both intra-mod and cross-mod priority. Whenever 2+ mods contribute to the `ecache*` or `elocal*` family, every archive in that family receives an inverted order-preserving prefix (`{family}_{inv_mod:02}_{rank:03}_{stem}.mix`) so later mods sort alphabetically first (matching `mount_wildcard_archives`'s first-match-wins index) while preserving each mod's internal ascending order. Over 100 total expansion archives returns an explicit error. | Prevents Mod 2's `expandmd99.mix` or `ecache*`/`elocal*` archives from silently erasing or losing to Mod 1's archives, with zero `AssetManager` changes. |
 | **`mod.ini` (`ModDefinition` + `ResourceConfig`)** | Per-mod manifests are resolved individually first, then synthesized into one staged `mod.ini`: `requires_ares`, `requires_kratos`, `requires_phobos`, `unit_command_panel`, and `radar_coverage` are OR-combined; titles are sanitized against `;`/newlines and combine as `"Mod A + Mod B"` (or `"Mod A + Mod B (+N)"`); `ClientInstall` from a single client-folder mod is preserved by omitting `[Files]`/`[Archives]`/`[Extensions]` (and refusing the stack if another mod requires those overrides). | Preserves every mod's extension requirements and HUD defaults while keeping `ModDefinition::read` and `ResourceConfig` unchanged. |
 | **Pure map-addition mods** (`app::mod_additions`) | Detected per source mod *before* merging. If all selected mods are pure map-addition mods, their INIs stage at root with order prefixes for ordinary `MapAdditions::read`. If combined with a full mod, their INIs stage under `vera-multimod/additions/` and are listed in `vera-multimod/map-additions.ini`, which `ProcessAssets::map_additions` loads in order. | Without this, combining an AI map-addition mod with any full mod would cause `MapAdditions::read` to see `rulesmd.ini` / `.mix` files and silently disqualify the additions. |
-| **Wasm modules** (`rules.wasm`, `ui.wasm`) | A lone `rules.wasm` or `ui.wasm` stages at root; 2+ `rules.wasm` (or 2+ `ui.wasm`) stage under `vera-multimod/00-rules.wasm`, `vera-multimod/01-rules.wasm`, ... alongside `vera-multimod/wasm-order.ini`. A lone `ui.wasm` in a 2+ mod stack still records a `[UI]` entry pointing at `ui.wasm` so it keeps its original `storage_key`. | Preserves every mod's Wasm package in exact execution order and keeps per-mod `ui.wasm` storage intact while hashing everything automatically for multiplayer. |
+| **Wasm modules** (`rules.wasm`, `ui.wasm`) | A lone `rules.wasm` or `ui.wasm` stages at root; 2+ `rules.wasm` (or 2+ `ui.wasm`) stage under `vera-multimod/00-rules.wasm`, `vera-multimod/01-rules.wasm`, ... alongside `vera-multimod/wasm-order.ini`. Every `[UI]` entry (including a lone `ui.wasm` in a 2+ mod stack) records its original `storage_key` and optional `RulesLayer` index linking it to the same source mod's `rules.wasm` layer (or omitting `RulesLayer` when that mod ships no `rules.wasm`). | Preserves every mod's Wasm package in exact execution order, keeps per-mod `ui.wasm` storage intact, prevents cross-mod message routing when only a subset of mods ship `rules.wasm`/`ui.wasm`, and hashes everything automatically for multiplayer. |
 
 > **Full-copy INIs vs. delta INIs:** If a later mod ships a complete copy of
 > `rulesmd.ini` (such as one created by **New Mod**) rather than a delta
@@ -148,16 +148,19 @@ untouched:
   `on_message`, `on_events`, `on_decide`, and `on_frame` run every mod's
   `rules.wasm` in exact selected order, all ahead of the map module and bots.
 - **Isolation and budgets:** Each `ModLayer(k)` gets its own deterministic RNG
-  substream (`tag = 0x100 + k`, leaving `Mod = 0`, `Map = 1`, `Bot(s) = 2 + s`
-  unchanged), its own trigger/message queues, its own per-frame notification
-  cap, and independent fault isolation (a fault in one mod disables only that
-  mod's slot, triggers, claims, and orders). Pairwise `check_notify_collision`
-  checks all loaded modules at scenario load.
+  substream and checksum tag (`tag = 0x1080 + k`, non-overlapping both as `u64`
+  past `Bot(255) = 257` and when truncated `as u8` into `0x80..0x9F`, leaving
+  `Mod = 0`, `Map = 1`, `Bot(s) = 2 + s` unchanged), its own trigger/message
+  queues, its own per-frame notification cap, and independent fault isolation
+  (a fault in one mod disables only that mod's slot, triggers, claims, and
+  orders). Pairwise `check_notify_collision` checks all loaded modules at
+  scenario load.
 - **Cross-layer variable visibility:** `VarStore::lookup_opt` checks the
   caller's own `Mod` or `ModLayer(k)` declaration first, then searches all
-  `Mod` / `ModLayer(_)` entries in reverse load order so later mods win on
-  shared lookups and engine callers (such as `sim::world::fuel`'s `FuelUsed`)
-  find variables declared at any position in the load order.
+  `Mod` / `ModLayer(_)` entries in reverse load order. Engine callers passing
+  `ModuleSource::Mod` (such as `sim::world::fuel`'s `FuelUsed`) therefore bind
+  slot 0 if it declares the variable, or fall back to the latest `ModLayer(k)`
+  that declares it.
 - **Controller AI seats:** When `[VeraWasm] Controller=yes`, `mod_ai_seats`
   memory is granted to slot 0 (`ModuleSource::Mod`) only; place controller
   mods first in Multi-Mod order.
@@ -184,8 +187,10 @@ untouched:
     ownership, pointer routing, and fault teardown with zero changes to
     `vera20k-gui`.
   - `LocalState` routes pending events, hotkeys, and rate-limit windows per
-    `SlotOrigin`, and sends `Command::ModuleMessage` with wire source `0` or
-    `128 + k` directly to its paired `rules.wasm` layer.
+    `SlotOrigin`, and sends `Command::ModuleMessage` via each `[UI]` entry's
+    paired `RulesLayer` (`Some(0) → 0`, `Some(k) → 128 + k`, `None → Refused`)
+    so messages always reach the same source mod's `rules.wasm` layer regardless
+    of which other mods ship Wasm modules.
   - Each `ui.wasm` layer opens its persistent key-value store
     (`wasm-storage/<key>/store.bin`) under its **original mod's name/folder**
     (recorded in `vera-multimod/wasm-order.ini`), so a mod keeps its own
@@ -238,11 +243,12 @@ in `Mods/` in one ordered list:
     Android), and **Back** stay available.
 - **No on-disk "Add Mod" combinator:** The traditional **Add Mod** button
   (`mods_shell::ADD`, which offers to append ZIPs/folders permanently onto an
-  existing mod folder on disk via `ModImport::prepare_append`) and combinator
-  drag-and-drop import are disabled in Multi-Mod Mode so players never
-  confuse destructive on-disk part merging with non-destructive multi-mod
-  composition. Turn off Multi-Mod Mode (or drop folders into **Open Mods
-  Folder**) when importing a multi-part archive to disk.
+  existing mod folder on disk via `ModImport::prepare_append`) is omitted in
+  Multi-Mod Mode — and combinator drag-and-drop import stays inactive because
+  the Add Mod dialog cannot be opened — so players never confuse destructive
+  on-disk part merging with non-destructive multi-mod composition. Turn off
+  Multi-Mod Mode (or drop folders into **Open Mods Folder**) when importing a
+  multi-part archive to disk.
 
 ## Where VERA20k owns it
 

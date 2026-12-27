@@ -128,12 +128,18 @@ impl SlotOrigin {
         }
     }
 
-    pub(crate) const fn message_wire_source(self) -> u8 {
+    /// Wire source byte for `Command::ModuleMessage`, or `None` when this slot
+    /// cannot send messages to a simulation module (e.g. a co-pilot, or a
+    /// Multi-Mod `ui.wasm` whose source mod ships no `rules.wasm`).
+    pub(crate) const fn message_wire_source(self, rules_layer: Option<u8>) -> Option<u8> {
         match self {
-            Self::Mod(0) => 0,
-            Self::Mod(k) => crate::sim::command::MODULE_MESSAGE_MOD_LAYER_BASE + k,
-            Self::Map => 1,
-            Self::Player => 2,
+            Self::Mod(_) => match rules_layer {
+                Some(0) => Some(0),
+                Some(k) => Some(crate::sim::command::MODULE_MESSAGE_MOD_LAYER_BASE + k),
+                None => None,
+            },
+            Self::Map => Some(1),
+            Self::Player => None,
         }
     }
 
@@ -153,6 +159,9 @@ pub struct UiModLayer {
     pub bytes: Arc<[u8]>,
     pub label: String,
     pub storage_key: String,
+    /// Paired `rules.wasm` layer index (`0` -> `Mod`, `k >= 1` -> `ModLayer(k)`),
+    /// or `None` when this mod ships no `rules.wasm`.
+    pub rules_layer: Option<u8>,
 }
 
 use crate::app::PlatformState;
@@ -253,6 +262,7 @@ impl UiModuleSources {
                                 bytes,
                                 label: entry.label,
                                 storage_key: entry.storage_key,
+                                rules_layer: entry.rules_layer,
                             }),
                             Ok(None) => sources.problems.push(format!(
                                 "the mod's {}: missing from staged folder",
@@ -383,6 +393,8 @@ fn map_file_name(source: &crate::map::source::LoadedMapSource) -> String {
 struct Slot {
     origin: SlotOrigin,
     source: Source,
+    /// Paired `rules.wasm` layer index for `SlotOrigin::Mod(_)`, or `None`.
+    rules_layer: Option<u8>,
     label: Option<String>,
     module: ClientModule,
     storage: Storage,
@@ -615,6 +627,7 @@ impl UiModules {
                 let mut host = FrameHost {
                     origin: slot.origin,
                     source: slot.source,
+                    rules_layer: slot.rules_layer,
                     map_ui: *map_ui,
                     view: &view,
                     inputs,
@@ -1095,6 +1108,7 @@ pub fn install(
     let storage_root = storage_root(ctx.config);
     let mut ui = UiModules::new(map_ui);
     let mut load = |origin: SlotOrigin,
+                    rules_layer: Option<u8>,
                     label: Option<String>,
                     bytes: &[u8],
                     limits: Limits,
@@ -1105,6 +1119,7 @@ pub fn install(
             Ok(module) => ui.slots.push(Slot {
                 origin,
                 source,
+                rules_layer,
                 label,
                 module,
                 storage: Storage::open(root, key),
@@ -1128,6 +1143,7 @@ pub fn install(
             let label = (!layer.label.is_empty()).then(|| layer.label.clone());
             load(
                 SlotOrigin::Mod(idx as u8),
+                layer.rules_layer,
                 label,
                 &layer.bytes,
                 Limits::MOD,
@@ -1136,13 +1152,22 @@ pub fn install(
             );
         }
     } else if let Some(bytes) = sources.mod_module.as_deref() {
-        load(SlotOrigin::Mod(0), None, bytes, Limits::MOD, &storage_root, mod_key);
+        load(
+            SlotOrigin::Mod(0),
+            Some(0),
+            None,
+            bytes,
+            Limits::MOD,
+            &storage_root,
+            mod_key,
+        );
     }
     let map_allowed = map_ui != MapUi::No;
     if let Some(bytes) = sources.map_module.as_deref() {
         if map_allowed {
             load(
                 SlotOrigin::Map,
+                None,
                 None,
                 bytes,
                 Limits::MAP,
@@ -1160,6 +1185,7 @@ pub fn install(
         let copilot_root = storage_root.join("copilots");
         load(
             SlotOrigin::Player,
+            None,
             None,
             bytes,
             Limits::PLAYER,
@@ -2001,6 +2027,7 @@ mod tests {
         let mut host = FrameHost {
             origin: SlotOrigin::Mod(0),
             source: Source::Mod,
+            rules_layer: Some(0),
             map_ui: MapUi::Overlay,
             view: &view,
             inputs: &inputs,
@@ -2161,6 +2188,7 @@ mod tests {
         let mut host = FrameHost {
             origin: SlotOrigin::Player,
             source: Source::Player,
+            rules_layer: None,
             map_ui: MapUi::Full,
             view: &view,
             inputs: &inputs,
@@ -2669,9 +2697,12 @@ mod tests {
         assert_eq!(m1.abi_source(), Source::Mod);
         assert_eq!(m0.gui_origin(), tree::MOD_MODULE);
         assert_eq!(m1.gui_origin(), vera20k_gui::Origin::External(101));
-        assert_eq!(m0.message_wire_source(), 0);
-        assert_eq!(m1.message_wire_source(), 129);
-        assert_eq!(SlotOrigin::Map.message_wire_source(), 1);
+        assert_eq!(m0.message_wire_source(Some(0)), Some(0));
+        assert_eq!(m0.message_wire_source(Some(1)), Some(129));
+        assert_eq!(m0.message_wire_source(None), None);
+        assert_eq!(m1.message_wire_source(Some(1)), Some(129));
+        assert_eq!(SlotOrigin::Map.message_wire_source(None), Some(1));
+        assert_eq!(SlotOrigin::Player.message_wire_source(None), None);
 
         let (h0, s0) = tree
             .create_for_origin(&mut gui, m0, MapUi::Full, node_kind::BUTTON, 0, &[])
@@ -2704,13 +2735,20 @@ mod tests {
         };
         let mut effects = LocalEffects::default();
         assert_eq!(
-            local.message_for_origin(&mut effects, viewer, 1, m0, b"a"),
+            local.message_for_origin(&mut effects, viewer, 1, m0, Some(0), b"a"),
             Status::Ok
         );
+        // Mod(0) paired with rules_layer=Some(1) routes wire source 129 (decoupled from UI slot index).
         assert_eq!(
-            local.message_for_origin(&mut effects, viewer, 1, m1, b"b"),
+            local.message_for_origin(&mut effects, viewer, 1, m0, Some(1), b"b"),
             Status::Ok
         );
+        // Mod(1) with no paired rules.wasm refuses messages cleanly.
+        assert_eq!(
+            local.message_for_origin(&mut effects, viewer, 1, m1, None, b"c"),
+            Status::Refused
+        );
+        assert_eq!(effects.commands.len(), 2);
         assert!(matches!(
             &effects.commands[0].command,
             crate::sim::command::Command::ModuleMessage { source: 0, data } if data == b"a"

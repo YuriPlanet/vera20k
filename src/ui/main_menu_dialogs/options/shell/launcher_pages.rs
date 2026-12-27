@@ -338,8 +338,7 @@ pub(super) fn controls(
             // The experimental features, under their master switch.
             heading(&mut row, "VERA:ExperimentalFeaturesHeading", 224);
             check_with_width(&mut row, Check::ExperimentalMaster, x, 250, 420);
-            check_with_width(&mut row, Check::SidebarSixTabs, x, 276, 200);
-            check_with_width(&mut row, Check::MultiModMode, right, 276, 200);
+            check_with_width(&mut row, Check::SidebarSixTabs, x, 276, 420);
             #[cfg(target_os = "android")]
             check_with_width(&mut row, Check::TouchHudCompactDrawers, x, 302, 420);
             let below = if cfg!(target_os = "android") {
@@ -358,7 +357,10 @@ pub(super) fn controls(
             combo(&mut row, Combo::LeftSupportPowerLayout, x, next_y + 28);
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);
             check_with_width(&mut row, Check::LeftSupportPowerNumbers, x, next_y + 90, 420);
-            check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 420);
+            // BuildPerimeter is short across locales; share its row with MultiModMode
+            // so longer labels like SidebarSixTabs keep their full 420px width.
+            check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 240);
+            check_with_width(&mut row, Check::MultiModMode, x + 250, next_y + 118, 170);
             check_with_width(&mut row, Check::PlacementPreview, x, next_y + 144, 420);
         }
         Category::Extensions => {

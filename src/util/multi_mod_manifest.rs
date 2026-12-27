@@ -42,6 +42,10 @@ pub struct WasmLayerEntry {
     pub relative_path: String,
     pub label: String,
     pub storage_key: String,
+    /// Optional index into `[Rules]` (`0..MAX_MOD_LAYERS`) for a `[UI]` entry
+    /// paired with the same source mod's `rules.wasm`. `None` when that mod
+    /// ships no `rules.wasm` (or for `[Rules]` entries themselves).
+    pub rules_layer: Option<u8>,
 }
 
 /// Ordered `rules.wasm` and `ui.wasm` layers inside a composite mod folder.
@@ -165,6 +169,9 @@ fn push_layer_section(out: &mut String, name: &str, layers: &[WasmLayerEntry]) {
         let _ = writeln!(out, "{idx}.Path={}", encode_value(&layer.relative_path));
         let _ = writeln!(out, "{idx}.Label={}", encode_value(&layer.label));
         let _ = writeln!(out, "{idx}.Storage={}", encode_value(&layer.storage_key));
+        if let Some(rules_layer) = layer.rules_layer {
+            let _ = writeln!(out, "{idx}.RulesLayer={rules_layer}");
+        }
     }
     out.push('\n');
 }
@@ -174,6 +181,7 @@ struct PartialLayer {
     path: Option<String>,
     label: Option<String>,
     storage: Option<String>,
+    rules_layer: Option<u8>,
 }
 
 fn finalize_layers(
@@ -199,6 +207,7 @@ fn finalize_layers(
             relative_path,
             label,
             storage_key,
+            rules_layer: partial.rules_layer,
         });
     }
     Ok(out)
@@ -259,6 +268,17 @@ impl WasmOrderManifest {
                 entry.label = Some(decoded);
             } else if field.eq_ignore_ascii_case("Storage") {
                 entry.storage = Some(decoded);
+            } else if field.eq_ignore_ascii_case("RulesLayer") {
+                let layer = decoded.parse::<u8>().map_err(|_| {
+                    format!("invalid RulesLayer {decoded:?} in multi-mod manifest")
+                })?;
+                if usize::from(layer) >= MAX_MOD_LAYERS {
+                    return Err(format!(
+                        "RulesLayer {layer} exceeds max layer {}",
+                        MAX_MOD_LAYERS - 1
+                    ));
+                }
+                entry.rules_layer = Some(layer);
             }
         }
 
@@ -349,18 +369,35 @@ mod tests {
                     relative_path: "vera-multimod/00-rules.wasm".into(),
                     label: "Base; Mod".into(),
                     storage_key: "BaseMod".into(),
+                    rules_layer: None,
                 },
                 WasmLayerEntry {
                     relative_path: "vera-multimod/01-rules.wasm".into(),
                     label: "Addon \"One\"".into(),
                     storage_key: "AddonOne".into(),
+                    rules_layer: None,
                 },
             ],
-            ui: vec![WasmLayerEntry {
-                relative_path: "vera-multimod/00-ui.wasm".into(),
-                label: "HUD Pack".into(),
-                storage_key: "HudPack".into(),
-            }],
+            ui: vec![
+                WasmLayerEntry {
+                    relative_path: "vera-multimod/00-ui.wasm".into(),
+                    label: "HUD Pack".into(),
+                    storage_key: "HudPack".into(),
+                    rules_layer: Some(0),
+                },
+                WasmLayerEntry {
+                    relative_path: "vera-multimod/01-ui.wasm".into(),
+                    label: "Addon HUD".into(),
+                    storage_key: "AddonOne".into(),
+                    rules_layer: Some(1),
+                },
+                WasmLayerEntry {
+                    relative_path: "vera-multimod/02-ui.wasm".into(),
+                    label: "UI Only".into(),
+                    storage_key: "UiOnly".into(),
+                    rules_layer: None,
+                },
+            ],
         };
         let encoded = manifest.encode();
         let parsed = WasmOrderManifest::parse(&encoded).unwrap();
@@ -369,6 +406,12 @@ mod tests {
         assert!(WasmOrderManifest::parse("[Rules]\n0.Path=../escape.wasm\n").is_err());
         assert!(WasmOrderManifest::parse("[Rules]\n0.Path=/abs/rules.wasm\n").is_err());
         assert!(WasmOrderManifest::parse("[Rules]\n0.Label=MissingPath\n").is_err());
+        assert!(
+            WasmOrderManifest::parse(&format!(
+                "[UI]\n0.Path=ui.wasm\n0.RulesLayer={MAX_MOD_LAYERS}\n"
+            ))
+            .is_err()
+        );
 
         let mut too_many = String::from("[Rules]\n");
         for i in 0..=MAX_MOD_LAYERS {

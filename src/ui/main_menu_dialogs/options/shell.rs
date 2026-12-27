@@ -3700,10 +3700,13 @@ mod tests {
                 .checkbox_rect(LauncherCheckboxId::PerFactoryQueues)
                 .unwrap();
             let chat = layout.checkbox_rect(LauncherCheckboxId::ChatBox).unwrap();
+            let perimeter = layout
+                .checkbox_rect(LauncherCheckboxId::BuildPerimeter)
+                .unwrap();
             let preview = layout
                 .checkbox_rect(LauncherCheckboxId::PlacementPreview)
                 .unwrap();
-            for other in [master, six_tabs, per_factory, chat, preview] {
+            for other in [master, six_tabs, per_factory, chat, perimeter, preview] {
                 assert!(disjoint(multi, other), "{multi:?} overlaps {other:?}");
             }
             assert!(multi.y + multi.h <= layout.status_help.y);

@@ -110,6 +110,7 @@ pub(crate) fn keep_log_line(log: &mut Vec<String>, line: &str) {
 pub(crate) struct FrameHost<'a, 'v> {
     pub origin: super::SlotOrigin,
     pub source: Source,
+    pub rules_layer: Option<u8>,
     pub map_ui: MapUi,
     pub view: &'a ClientView<'v>,
     pub inputs: &'a LocalInputs,
@@ -291,6 +292,7 @@ impl ClientHost for FrameHost<'_, '_> {
             self.effects,
             self.view,
             self.origin,
+            self.rules_layer,
             self.inputs.message_frame,
             data,
         )

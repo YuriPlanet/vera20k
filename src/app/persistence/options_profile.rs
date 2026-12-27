@@ -576,8 +576,8 @@ pub struct RetailOptionsProfile {
     /// building when placing buildings. Client presentation only; default off.
     placement_preview: bool,
     /// `[VERA] MultiModMode=`: combine multiple installed mods in a chosen load
-    /// order in memory from the Mods screen, while `experimental_master` holds.
-    /// Default off.
+    /// order from the Mods screen without altering mod folders on disk, while
+    /// `experimental_master` holds. Default off.
     multi_mod_mode: bool,
     /// `[VERA] UpgradeSymbols=`: symbols of a unit's upgrade crate levels
     /// under it and a pop-up when it gains one. Client presentation only.

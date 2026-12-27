@@ -494,13 +494,18 @@ fn ares_include_names(bytes: &[u8]) -> Vec<String> {
     out
 }
 
+enum DeferredRootWrite {
+    LinkOrCopy { source: PathBuf, target_name: String },
+    Bytes { target_name: String, bytes: Vec<u8> },
+}
+
 /// Normalize nested `[#include]` files reachable from an Ares mod root so they
 /// continue expanding after the wrapper switches the root load to `[$Include]`.
 fn normalize_nested_ares_includes(
     source_dir: &Path,
-    stage_root: &Path,
     root_bytes: &[u8],
     handled: &mut HashSet<String>,
+    deferred: &mut Vec<DeferredRootWrite>,
 ) -> Result<(), String> {
     let mut seen = HashSet::new();
     let mut queue = std::collections::VecDeque::from(ares_include_names(root_bytes));
@@ -531,8 +536,12 @@ fn normalize_nested_ares_includes(
             let actual = path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or(&name);
-            write_staged_bytes(stage_root, actual, &normalized)?;
+                .unwrap_or(&name)
+                .to_owned();
+            deferred.push(DeferredRootWrite::Bytes {
+                target_name: actual,
+                bytes: normalized,
+            });
             handled.insert(lower);
         }
     }
@@ -766,15 +775,17 @@ fn stage_stack(
 
     // Track per-mod top-level files claimed by specialized handlers.
     let mut handled_root_files: Vec<HashSet<String>> = vec![HashSet::new(); sources.len()];
+    let mut deferred_step1: Vec<DeferredRootWrite> = Vec::new();
     let mut expansion_items: Vec<(usize, u8, PathBuf)> = Vec::new();
-    let mut wildcard_items: HashMap<String, Vec<(usize, String, PathBuf)>> = HashMap::new();
+    let mut wildcard_items: BTreeMap<&'static str, Vec<(usize, String, PathBuf)>> = BTreeMap::new();
     let mut strings_by_tag: BTreeMap<String, (String, Vec<PathBuf>)> = BTreeMap::new();
     let mut veraui_sources: Vec<PathBuf> = Vec::new();
-    let mut rules_wasm_layers: Vec<(WasmLayerEntry, PathBuf)> = Vec::new();
-    let mut ui_wasm_layers: Vec<(WasmLayerEntry, PathBuf)> = Vec::new();
+    let mut rules_wasm_layers: Vec<(usize, WasmLayerEntry, PathBuf)> = Vec::new();
+    let mut ui_wasm_layers: Vec<(usize, WasmLayerEntry, PathBuf)> = Vec::new();
     let mut pure_addition_files: Vec<(usize, String, PathBuf)> = Vec::new();
 
-    // 1. Core INI root slots.
+    // 1. Core INI root slots (staged writes deferred until after Step 3 so
+    // earlier mods' loose files cannot overwrite core roots or normalized includes).
     let mut merged_files = IniRootConfig::default();
     let mut emit_files_section = sources.iter().any(|m| m.definition.declares_loading());
     if is_ra2_stack {
@@ -805,8 +816,10 @@ fn stage_stack(
         match contributors.as_slice() {
             [] => {}
             [(_, only_name, only_path)] => {
-                let dest = stage_root.join(only_name);
-                link_or_copy(only_path, &dest)?;
+                deferred_step1.push(DeferredRootWrite::LinkOrCopy {
+                    source: only_path.clone(),
+                    target_name: only_name.clone(),
+                });
                 if !only_name.eq_ignore_ascii_case(stock_name) {
                     emit_files_section = true;
                 }
@@ -843,15 +856,18 @@ fn stage_stack(
                     let final_bytes = if normalize_ares {
                         normalize_nested_ares_includes(
                             &sources[*mod_idx].dir,
-                            stage_root,
                             &bytes,
                             &mut handled_root_files[*mod_idx],
+                            &mut deferred_step1,
                         )?;
                         normalize_ares_includes_to_phobos(&bytes)
                     } else {
                         bytes
                     };
-                    write_staged_bytes(stage_root, &staged_name, &final_bytes)?;
+                    deferred_step1.push(DeferredRootWrite::Bytes {
+                        target_name: staged_name.clone(),
+                        bytes: final_bytes,
+                    });
                     include_names.push(staged_name);
                 }
                 let wrapper_name = format!("mm-{}.ini", slot.stem);
@@ -865,7 +881,10 @@ fn stage_stack(
                 for (i, name) in include_names.iter().enumerate() {
                     wrapper.push_str(&format!("{}={name}\n", i + 2));
                 }
-                write_staged_bytes(stage_root, &wrapper_name, wrapper.as_bytes())?;
+                deferred_step1.push(DeferredRootWrite::Bytes {
+                    target_name: wrapper_name.clone(),
+                    bytes: wrapper.into_bytes(),
+                });
                 (slot.set)(&mut merged_files, Some(wrapper_name));
             }
         }
@@ -911,10 +930,12 @@ fn stage_stack(
             }
             if lower == "rules.wasm" {
                 rules_wasm_layers.push((
+                    mod_idx,
                     WasmLayerEntry {
                         relative_path: String::new(),
                         label: source.title.clone(),
                         storage_key: storage_key.clone(),
+                        rules_layer: None,
                     },
                     entry,
                 ));
@@ -923,10 +944,12 @@ fn stage_stack(
             }
             if lower == "ui.wasm" {
                 ui_wasm_layers.push((
+                    mod_idx,
                     WasmLayerEntry {
                         relative_path: String::new(),
                         label: source.title.clone(),
                         storage_key: storage_key.clone(),
+                        rules_layer: None,
                     },
                     entry,
                 ));
@@ -943,9 +966,9 @@ fn stage_stack(
                 handled_root_files[mod_idx].insert(lower);
                 continue;
             }
-            if is_wildcard_mix(name).is_some() {
+            if let Some(family) = is_wildcard_mix(name) {
                 wildcard_items
-                    .entry(lower.clone())
+                    .entry(family)
                     .or_default()
                     .push((mod_idx, name.to_owned(), entry));
                 handled_root_files[mod_idx].insert(lower);
@@ -996,6 +1019,32 @@ fn stage_stack(
         }
     }
 
+    // 3b. Apply deferred Step 1 writes (core INI roots, wrappers, normalized
+    // nested Ares includes) after Step 3 so loose files from earlier mods
+    // never overwrite them or leave case-variant duplicates on Linux.
+    for write in deferred_step1 {
+        let target_name = match &write {
+            DeferredRootWrite::LinkOrCopy { target_name, .. }
+            | DeferredRootWrite::Bytes { target_name, .. } => target_name.clone(),
+        };
+        let rel = PathBuf::from(&target_name);
+        let rel_key = PathBuf::from(target_name.to_ascii_lowercase());
+        if let Some(existing) = name_index.get(&rel_key)
+            && *existing != rel
+        {
+            let _ = file_system::remove_file(&stage_root.join(existing));
+        }
+        match write {
+            DeferredRootWrite::LinkOrCopy { source, .. } => {
+                link_or_copy(&source, &stage_root.join(&target_name))?;
+            }
+            DeferredRootWrite::Bytes { bytes, .. } => {
+                write_staged_bytes(stage_root, &target_name, &bytes)?;
+            }
+        }
+        name_index.insert(rel_key, rel);
+    }
+
     // 4. Stage expansion MIX archives.
     if !expansion_items.is_empty() {
         let assigned = assign_expansion_slots(&expansion_items)?;
@@ -1005,25 +1054,38 @@ fn stage_stack(
         }
     }
 
-    // 5. Stage wildcard MIX archives (`ecache*.mix`, `elocal*.mix`).
-    // `mount_wildcard_archives` sorts ascending and indexes first-match-wins,
-    // so later mods MUST receive alphabetically earlier prefixes.
-    for (_, group) in wildcard_items {
-        if group.len() == 1 {
-            let (_, orig_name, source_path) = &group[0];
-            link_or_copy(source_path, &stage_root.join(orig_name))?;
+    // 5. Stage wildcard MIX archives (`ecache*.mix`, `elocal*.mix`) per family.
+    // `mount_wildcard_archives` sorts ascending and indexes first-match-wins.
+    // Because ASCII digits (`0..9`) sort before `'_'`, whenever 2+ distinct mods
+    // contribute to a family we rename every archive in that family so later
+    // mods strictly precede earlier mods while preserving intra-mod order.
+    for (family, mut group) in wildcard_items {
+        let distinct_mods: HashSet<usize> = group.iter().map(|(m, _, _)| *m).collect();
+        if distinct_mods.len() <= 1 {
+            for (_, orig_name, source_path) in group {
+                link_or_copy(&source_path, &stage_root.join(orig_name))?;
+            }
         } else {
+            group.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()))
+            });
             let max_mod = sources.len().saturating_sub(1);
-            let max_rank = group.len().saturating_sub(1);
-            for (rank, (mod_idx, orig_name, source_path)) in group.iter().enumerate() {
-                let prefix = is_wildcard_mix(orig_name).unwrap_or("ecache");
+            let mut prev_mod: Option<usize> = None;
+            let mut rank: usize = 0;
+            for (mod_idx, orig_name, source_path) in group {
+                if prev_mod == Some(mod_idx) {
+                    rank += 1;
+                } else {
+                    prev_mod = Some(mod_idx);
+                    rank = 0;
+                }
                 let stem = orig_name
-                    .get(prefix.len()..orig_name.len().saturating_sub(4))
+                    .get(family.len()..orig_name.len().saturating_sub(4))
                     .unwrap_or("mod");
-                let inv_mod = max_mod.saturating_sub(*mod_idx);
-                let inv_rank = max_rank.saturating_sub(rank);
-                let target_name = format!("{prefix}_{inv_mod:02}_{inv_rank:02}_{stem}.mix");
-                link_or_copy(source_path, &stage_root.join(target_name))?;
+                let inv_mod = max_mod.saturating_sub(mod_idx);
+                let target_name = format!("{family}_{inv_mod:02}_{rank:03}_{stem}.mix");
+                link_or_copy(&source_path, &stage_root.join(target_name))?;
             }
         }
     }
@@ -1068,35 +1130,42 @@ fn stage_stack(
 
     // 9. Stage Wasm modules (`rules.wasm` and `ui.wasm`).
     let mut wasm_manifest = WasmOrderManifest::default();
+    let mut rules_layer_by_mod: HashMap<usize, u8> = HashMap::new();
+    for (idx, (mod_idx, _, _)) in rules_wasm_layers.iter().enumerate() {
+        rules_layer_by_mod.insert(*mod_idx, idx as u8);
+    }
     match rules_wasm_layers.as_slice() {
         [] => {}
-        [(_, path)] => link_or_copy(path, &stage_root.join("rules.wasm"))?,
+        [(_, _, path)] => link_or_copy(path, &stage_root.join("rules.wasm"))?,
         many => {
-            for (idx, (entry, path)) in many.iter().enumerate() {
+            for (idx, (_, entry, path)) in many.iter().enumerate() {
                 let rel = format!("{DIR_NAME}/{idx:02}-rules.wasm");
                 link_or_copy(path, &stage_root.join(&rel))?;
                 let mut e = entry.clone();
                 e.relative_path = rel;
+                e.rules_layer = None;
                 wasm_manifest.rules.push(e);
             }
         }
     }
     match ui_wasm_layers.as_slice() {
         [] => {}
-        [(entry, path)] => {
+        [(mod_idx, entry, path)] => {
             link_or_copy(path, &stage_root.join("ui.wasm"))?;
             // Keep a [UI] manifest entry so the lone ui.wasm retains its
-            // original mod storage_key instead of falling back to `multimod:<hash>`.
+            // original mod storage_key and exact paired rules_layer.
             let mut e = entry.clone();
             e.relative_path = "ui.wasm".to_owned();
+            e.rules_layer = rules_layer_by_mod.get(mod_idx).copied();
             wasm_manifest.ui.push(e);
         }
         many => {
-            for (idx, (entry, path)) in many.iter().enumerate() {
+            for (idx, (mod_idx, entry, path)) in many.iter().enumerate() {
                 let rel = format!("{DIR_NAME}/{idx:02}-ui.wasm");
                 link_or_copy(path, &stage_root.join(&rel))?;
                 let mut e = entry.clone();
                 e.relative_path = rel;
+                e.rules_layer = rules_layer_by_mod.get(mod_idx).copied();
                 wasm_manifest.ui.push(e);
             }
         }
@@ -1460,17 +1529,18 @@ mod tests {
             MediaArchiveMode::STOCK_DIGITAL,
         )
         .unwrap();
-        assert!(active.dir.join("ecache_00_00_99.mix").exists());
-        assert_eq!(std::fs::read(active.dir.join("ecache_00_00_99.mix")).unwrap(), b"b");
-        assert!(active.dir.join("ecache_01_01_99.mix").exists());
-        assert_eq!(std::fs::read(active.dir.join("ecache_01_01_99.mix")).unwrap(), b"a");
-        // Lone ui.wasm in a 2-mod stack keeps its original storage key.
+        assert!(active.dir.join("ecache_00_000_99.mix").exists());
+        assert_eq!(std::fs::read(active.dir.join("ecache_00_000_99.mix")).unwrap(), b"b");
+        assert!(active.dir.join("ecache_01_000_99.mix").exists());
+        assert_eq!(std::fs::read(active.dir.join("ecache_01_000_99.mix")).unwrap(), b"a");
+        // Lone ui.wasm in a 2-mod stack keeps its original storage key and None rules_layer.
         let manifest = WasmOrderManifest::read_from_mod_dir(&active.dir)
             .unwrap()
             .expect("ui manifest");
         assert_eq!(manifest.ui.len(), 1);
         assert_eq!(manifest.ui[0].relative_path, "ui.wasm");
         assert_eq!(manifest.ui[0].storage_key, "B");
+        assert_eq!(manifest.ui[0].rules_layer, None);
         // Semicolon in folder name is sanitized so mod.ini does not truncate Name=.
         let mod_ini = std::fs::read_to_string(active.dir.join("mod.ini")).unwrap();
         assert!(mod_ini.contains("Name=Bad,Title + B"), "{mod_ini}");
@@ -1527,5 +1597,111 @@ mod tests {
             MediaArchiveMode::STOCK_DIGITAL,
         )
         .is_err());
+    }
+
+    #[test]
+    fn wasm_rules_layer_pairing_wildcard_family_order_and_step1_not_clobbered_by_step3() {
+        // 1. Asymmetric rules.wasm / ui.wasm pairing:
+        // Mod A (rules only) + Mod B (rules + ui) -> B's ui pairs with rules_layer=Some(1).
+        let asym = tempfile::tempdir().unwrap();
+        write(asym.path(), "A/rules.wasm", b"rules-a");
+        write(asym.path(), "B/rules.wasm", b"rules-b");
+        write(asym.path(), "B/ui.wasm", b"ui-b");
+        let ab = compose_in(
+            asym.path(),
+            &["A".into(), "B".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let m = WasmOrderManifest::read_from_mod_dir(&ab.dir)
+            .unwrap()
+            .expect("wasm manifest");
+        assert_eq!(m.ui.len(), 1);
+        assert_eq!(m.ui[0].rules_layer, Some(1));
+
+        // Mod A (ui only) + Mod B (rules only) -> A's ui pairs with rules_layer=None.
+        let cross = tempfile::tempdir().unwrap();
+        write(cross.path(), "A/ui.wasm", b"ui-a");
+        write(cross.path(), "B/rules.wasm", b"rules-b");
+        let ab = compose_in(
+            cross.path(),
+            &["A".into(), "B".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let m = WasmOrderManifest::read_from_mod_dir(&ab.dir)
+            .unwrap()
+            .expect("wasm manifest");
+        assert_eq!(m.ui.len(), 1);
+        assert_eq!(m.ui[0].rules_layer, None);
+
+        // 2. Non-colliding + mixed ecache*/elocal* family ordering:
+        // Mod 0: ecache01.mix + ecache99.mix + elocal01.mix
+        // Mod 1: ecache01.mix + elocal99.mix
+        // Mod 1's archives MUST sort alphabetically before all of Mod 0's in each family,
+        // while Mod 0's ecache01 still precedes Mod 0's ecache99.
+        let wc = tempfile::tempdir().unwrap();
+        write(wc.path(), "M0/ecache01.mix", b"m0-01");
+        write(wc.path(), "M0/ecache99.mix", b"m0-99");
+        write(wc.path(), "M0/elocal01.mix", b"m0-el01");
+        write(wc.path(), "M1/ecache01.mix", b"m1-01");
+        write(wc.path(), "M1/elocal99.mix", b"m1-el99");
+        let active = compose_in(
+            wc.path(),
+            &["M0".into(), "M1".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let mut names: Vec<String> = std::fs::read_dir(&*active.dir)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with("ecache") || n.starts_with("elocal"))
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                "ecache_00_000_01.mix",
+                "ecache_01_000_01.mix",
+                "ecache_01_001_99.mix",
+                "elocal_00_000_99.mix",
+                "elocal_01_000_01.mix",
+            ]
+        );
+        assert_eq!(std::fs::read(active.dir.join("ecache_00_000_01.mix")).unwrap(), b"m1-01");
+        assert_eq!(std::fs::read(active.dir.join("ecache_01_000_01.mix")).unwrap(), b"m0-01");
+        assert_eq!(std::fs::read(active.dir.join("ecache_01_001_99.mix")).unwrap(), b"m0-99");
+        assert_eq!(std::fs::read(active.dir.join("elocal_00_000_99.mix")).unwrap(), b"m1-el99");
+        assert_eq!(std::fs::read(active.dir.join("elocal_01_000_01.mix")).unwrap(), b"m0-el01");
+
+        // 3. Deferred Step 1 writes prevent earlier mod's loose SUB.INI from clobbering
+        // Mod 1's normalized Ares nested include `sub.ini` (and leave no duplicate casing).
+        let def = tempfile::tempdir().unwrap();
+        write(
+            def.path(),
+            "PhobosMod/mod.ini",
+            b"[Mod]\nName=P\n[Files]\nRules=p.ini\n",
+        );
+        write(def.path(), "PhobosMod/p.ini", b"[$Include]\n1=rulesmd.ini\n");
+        write(def.path(), "PhobosMod/SUB.INI", b"[#include]\n1=stale.ini\n");
+        write(def.path(), "AresMod/rulesmd.ini", b"[#include]\n1=sub.ini\n");
+        write(def.path(), "AresMod/sub.ini", b"[#include]\n1=leaf.ini\n");
+        write(def.path(), "AresMod/leaf.ini", b"[General]\n");
+        let staged = compose_in(
+            def.path(),
+            &["PhobosMod".into(), "AresMod".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let sub_entries: Vec<String> = std::fs::read_dir(&*staged.dir)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.eq_ignore_ascii_case("sub.ini"))
+            .collect();
+        assert_eq!(sub_entries, vec!["sub.ini"]);
+        let sub_text = std::fs::read_to_string(staged.dir.join("sub.ini")).unwrap();
+        assert!(sub_text.contains("[$Include]"), "{sub_text}");
+        assert!(sub_text.contains("1=leaf.ini"), "{sub_text}");
+        assert!(!sub_text.contains("stale.ini"), "{sub_text}");
     }
 }

@@ -1380,9 +1380,9 @@ pub enum LauncherCheckboxId {
     /// Experimental: draw a translucent preview of the selected building while
     /// placing (`[VERA] PlacementPreview=`), default off.
     PlacementPreview,
-    /// Experimental: combine multiple installed mods in a chosen load order in
-    /// memory from the Mods screen (`[VERA] MultiModMode=`), under
-    /// `ExperimentalMaster`, default off.
+    /// Experimental: combine multiple installed mods in a chosen load order
+    /// from the Mods screen without altering mod folders on disk
+    /// (`[VERA] MultiModMode=`), under `ExperimentalMaster`, default off.
     MultiModMode,
     /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never

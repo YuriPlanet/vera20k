@@ -952,7 +952,15 @@ mod tests {
         assert_eq!(ModuleSource::Mod.tag(), 0);
         assert_eq!(ModuleSource::Map.tag(), 1);
         assert_eq!(ModuleSource::Bot(0).tag(), 2);
-        assert_eq!(ModuleSource::ModLayer(1).tag(), 0x101);
+        assert_eq!(ModuleSource::ModLayer(1).tag(), 0x1081);
+        assert_ne!(
+            ModuleSource::ModLayer(1).tag() as u8,
+            ModuleSource::Map.tag() as u8
+        );
+        assert_ne!(
+            ModuleSource::ModLayer(2).tag() as u8,
+            ModuleSource::Bot(0).tag() as u8
+        );
         assert_ne!(ModuleSource::ModLayer(1).tag(), ModuleSource::ModLayer(2).tag());
 
         // VarStore::lookup(ModuleSource::Mod, ...) resolves variables declared in ModLayer(1).

@@ -939,10 +939,13 @@ impl LocalState {
         message_frame: u32,
         data: &[u8],
     ) -> Result<Status, Invalid> {
+        let origin = super::SlotOrigin::of_source(source);
+        let rules_layer = matches!(origin, super::SlotOrigin::Mod(_)).then_some(0);
         self.send_message_for_origin(
             effects,
             view,
-            super::SlotOrigin::of_source(source),
+            origin,
+            rules_layer,
             message_frame,
             data,
         )
@@ -953,13 +956,14 @@ impl LocalState {
         effects: &mut LocalEffects,
         view: &ClientView<'_>,
         origin: super::SlotOrigin,
+        rules_layer: Option<u8>,
         message_frame: u32,
         data: &[u8],
     ) -> Result<Status, Invalid> {
         if self.playback {
             return Ok(Status::Refused);
         }
-        Ok(self.message_for_origin(effects, view.viewer, message_frame, origin, data))
+        Ok(self.message_for_origin(effects, view.viewer, message_frame, origin, rules_layer, data))
     }
 
     #[cfg(test)]
@@ -971,7 +975,9 @@ impl LocalState {
         source: Source,
         data: &[u8],
     ) -> Status {
-        self.message_for_origin(effects, viewer, now, super::SlotOrigin::of_source(source), data)
+        let origin = super::SlotOrigin::of_source(source);
+        let rules_layer = matches!(origin, super::SlotOrigin::Mod(_)).then_some(0);
+        self.message_for_origin(effects, viewer, now, origin, rules_layer, data)
     }
 
     /// [`Self::send_message_for_origin`] at frame `now`.
@@ -981,13 +987,13 @@ impl LocalState {
         viewer: Viewer,
         now: u32,
         origin: super::SlotOrigin,
+        rules_layer: Option<u8>,
         data: &[u8],
     ) -> Status {
-        if origin.is_player()
-            || viewer.spectator
-            || viewer.house == 0
-            || data.len() > MAX_MESSAGE_BYTES
-        {
+        let Some(wire_source) = origin.message_wire_source(rules_layer) else {
+            return Status::Refused;
+        };
+        if viewer.spectator || viewer.house == 0 || data.len() > MAX_MESSAGE_BYTES {
             return Status::Refused;
         }
         if !self.try_message_slot_for_origin(origin, now, || true) {
@@ -995,7 +1001,7 @@ impl LocalState {
         }
         effects.commands.push(QueuedClientCommand {
             command: Command::ModuleMessage {
-                source: origin.message_wire_source(),
+                source: wire_source,
                 data: data.to_vec(),
             },
             order: None,
