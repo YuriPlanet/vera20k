@@ -384,6 +384,8 @@ fn saved_form_is_the_ordered_map_form() {
                     store.hot_of(id).unwrap(),
                     // This store never lit a damage fire.
                     &crate::util::sparse::Sparse::EMPTY,
+                    // This store never installed voxel recoil.
+                    None,
                 ),
             )
         })
@@ -1614,4 +1616,209 @@ fn damage_fires_writes_leave_other_components_untouched() {
     store.store_damage_fire_transition(1, true);
     assert_eq!(store.hot_of(1), Some(hot_before));
     assert_eq!(store.get(1).unwrap().position.rx(), position_before);
+}
+
+fn recoil_for_test() -> Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>> {
+    use crate::rules::recoil::RecoilControl;
+    use crate::sim::game_entity::voxel_recoil_state::{Recoil, VoxelRecoil};
+    Some(Box::new(VoxelRecoil::new([
+        Recoil::new(RecoilControl::default()),
+        Recoil::new(RecoilControl::default()),
+    ])))
+}
+
+fn insert_with_recoil(store: &mut EntityStore, id: u64, recoil: Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>>) {
+    store.insert_with_hot_and_voxel_recoil(make_entity(id), HotRow::constructed(0, 100), recoil);
+}
+
+#[test]
+fn voxel_recoil_interleaved_some_and_none_and_middle_insert() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test());
+    insert_with_recoil(&mut store, 5, None);
+    assert!(store.voxel_recoil_is_present(1));
+    assert!(!store.voxel_recoil_is_present(5));
+    assert!(!store.voxel_recoil_is_present(42));
+    assert_eq!(store.voxel_recoil(42), ([0.0; 2], false));
+    assert!(!store.voxel_recoil_moves(42));
+
+    // Middle-row insert shifts the `None` row right, keeping alignment.
+    insert_with_recoil(&mut store, 3, recoil_for_test());
+    assert!(store.voxel_recoil_is_present(1));
+    assert!(store.voxel_recoil_is_present(3));
+    assert!(!store.voxel_recoil_is_present(5));
+    assert_eq!(store.voxel_recoil(1), ([0.0; 2], false));
+    assert_eq!(store.voxel_recoil(3), ([0.0; 2], false));
+    assert_eq!(store.voxel_recoil(5), ([0.0; 2], false));
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.voxel_recoil_at(slot), ([0.0; 2], false));
+    assert!(!store.voxel_recoil_moves_at(slot));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+}
+
+#[test]
+fn voxel_recoil_replace_and_disabled_insert_stay_none() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 2, recoil_for_test());
+    store.fire_voxel_recoil(2, true);
+    assert!(store.voxel_recoil_moves(2));
+
+    // Replacement overwrites the column wholesale.
+    insert_with_recoil(&mut store, 2, None);
+    assert!(!store.voxel_recoil_is_present(2));
+    assert!(!store.voxel_recoil_moves(2));
+    insert_with_recoil(&mut store, 2, recoil_for_test());
+    assert!(store.voxel_recoil_is_present(2));
+    assert!(!store.voxel_recoil_moves(2));
+
+    // `insert_with_hot` (no staged recoil) always passes `None`.
+    store.insert(make_entity(2));
+    assert!(!store.voxel_recoil_is_present(2));
+    store.insert(make_entity(4));
+    assert!(!store.voxel_recoil_is_present(4));
+    assert_eq!(store.voxel_recoil(4), ([0.0; 2], false));
+}
+
+#[test]
+fn voxel_recoil_remove_deferred_compaction_and_reinsert() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        insert_with_recoil(&mut store, id, if id % 2 == 0 { recoil_for_test() } else { None });
+    }
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(!store.voxel_recoil_is_present(2));
+    assert_eq!(store.voxel_recoil(2), ([0.0; 2], false));
+    // Neighbours keep their rows in the hole.
+    assert!(store.voxel_recoil_is_present(4));
+    assert!(!store.voxel_recoil_is_present(3));
+    assert!(store.slot_ids().contains(&2), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert!(!store.voxel_recoil_is_present(2));
+    assert!(store.voxel_recoil_is_present(4));
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
+
+    // Re-inserting a removed id starts from the staged value, not the hole.
+    insert_with_recoil(&mut store, 2, None);
+    assert!(!store.voxel_recoil_is_present(2));
+    insert_with_recoil(&mut store, 2, recoil_for_test());
+    assert!(store.voxel_recoil_is_present(2));
+}
+
+#[test]
+fn voxel_recoil_clone_is_independent() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test());
+    insert_with_recoil(&mut store, 2, None);
+    let mut clone = store.clone();
+    clone.fire_voxel_recoil(1, true);
+    assert!(clone.voxel_recoil_moves(1));
+    assert!(!store.voxel_recoil_moves(1));
+    assert_eq!(store.voxel_recoil(1), ([0.0; 2], false));
+    assert!(!store.voxel_recoil_is_present(2));
+}
+
+#[test]
+fn voxel_recoil_round_trip_some_zeroed_some_active_and_none_without_attachments() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test()); // Some(zeroed)
+    insert_with_recoil(&mut store, 2, recoil_for_test()); // Some(active)
+    insert_with_recoil(&mut store, 3, None);
+    store.fire_voxel_recoil(2, true);
+    assert!(store.update_voxel_recoil_if_moving(2));
+    assert_eq!(store.voxel_recoil(2), ([2.0; 2], true));
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.voxel_recoil(1), ([0.0; 2], false));
+    assert!(restored.voxel_recoil_is_present(1));
+    assert_eq!(restored.voxel_recoil(2), ([2.0; 2], true));
+    assert!(restored.voxel_recoil_is_present(2));
+    assert_eq!(restored.voxel_recoil(3), ([0.0; 2], false));
+    assert!(!restored.voxel_recoil_is_present(3));
+    // A recoil-only load materialises no Attachments box.
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn voxel_recoil_update_no_wake_at_rest_and_wake_when_moving() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test());
+    insert_with_recoil(&mut store, 2, None);
+
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(!store.update_voxel_recoil_if_moving(1), "at rest");
+    assert!(!store.update_voxel_recoil_if_moving(2), "None row");
+    assert!(!store.update_voxel_recoil_if_moving(42), "absent");
+    assert_eq!(store.hand_outs(), hand_outs, "refused updates hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "at-rest update does not wake");
+
+    store.fire_voxel_recoil(1, true);
+    assert!(store.voxel_recoil_moves(1));
+    store.sleep_until(1, 50, 0);
+    assert!(store.update_voxel_recoil_if_moving(1));
+    assert!(store.sleeps_until(1).is_none(), "moving update wakes");
+    assert_eq!(store.voxel_recoil(1), ([2.0; 2], true));
+}
+
+#[test]
+fn voxel_recoil_fire_wakes_once_and_respects_has_turret() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test());
+    insert_with_recoil(&mut store, 2, None);
+
+    // `!has_turret` wakes (the old hand-out did) but does not arm.
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    store.fire_voxel_recoil(1, false);
+    assert_eq!(store.hand_outs(), hand_outs + 1, "fire wakes exactly once");
+    assert!(store.sleeps_until(1).is_none());
+    assert!(!store.voxel_recoil_moves(1));
+
+    // A `None` row also wakes and stays `None`.
+    store.sleep_until(2, 50, 0);
+    store.fire_voxel_recoil(2, true);
+    assert!(store.sleeps_until(2).is_none());
+    assert!(!store.voxel_recoil_is_present(2));
+
+    // Absent id: no wake, no allocation, no panic.
+    store.fire_voxel_recoil(42, true);
+    assert!(!store.contains(42));
+
+    store.fire_voxel_recoil(1, true);
+    assert!(store.voxel_recoil_moves(1));
+}
+
+#[test]
+fn voxel_recoil_phobos_zeroes_then_arms_and_stock_refire_preserves_travel() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test());
+    insert_with_recoil(&mut store, 2, recoil_for_test());
+
+    // Stock: fire, advance into recovery (travel 2), refire preserves it.
+    store.fire_voxel_recoil(1, true);
+    assert!(store.update_voxel_recoil_if_moving(1));
+    assert_eq!(store.voxel_recoil(1), ([2.0; 2], true));
+    store.fire_voxel_recoil(1, true);
+    assert_eq!(store.voxel_recoil(1), ([2.0; 2], true), "stock refire preserves travel");
+
+    // Phobos: zero travel, then arm.
+    store.fire_voxel_recoil(2, true);
+    assert!(store.update_voxel_recoil_if_moving(2));
+    assert_eq!(store.voxel_recoil(2), ([2.0; 2], true));
+    store.record_phobos_voxel_recoil(2, true);
+    assert_eq!(store.voxel_recoil(2), ([0.0; 2], true), "Phobos zeroes before arming");
+    assert!(store.update_voxel_recoil_if_moving(2));
+    assert_eq!(store.voxel_recoil(2), ([2.0; 2], true));
+
+    // `!has_turret` Phobos wakes but neither zeroes nor arms.
+    store.record_phobos_voxel_recoil(2, false);
+    assert_eq!(store.voxel_recoil(2), ([2.0; 2], true));
 }

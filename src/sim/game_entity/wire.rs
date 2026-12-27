@@ -21,8 +21,9 @@ use crate::util::sparse::Sparse;
 
 use super::{
     BuildingPart, GameEntity, NamesUnread, RareEntityLinks, legacy_bomb_wire, legacy_manager_cache,
-    legacy_miner_wire, legacy_slave_wire, legacy_spawn_wire, save_order, voxel_recoil,
+    legacy_miner_wire, legacy_slave_wire, legacy_spawn_wire, save_order,
 };
+use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 
 /// Borrowed wire view of a stored entity + its SoA [`HotRow`], preserving the
 /// `"GameEntity"` save layout without cloning the entity.
@@ -64,7 +65,7 @@ pub struct GameEntityWireRef<'a> {
     last_fire_frame: crate::sim::combat::state::LastFireFrame,
     turret_rotate_latch: crate::sim::world::turret_rotate_state::TurretRotateLatch,
     gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
-    voxel_recoil: Option<&'a voxel_recoil::VoxelRecoil>,
+    voxel_recoil: Option<&'a VoxelRecoil>,
     building: &'a Sparse<BuildingPart>,
     building_art: &'a Sparse<crate::sim::building_art_state::BuildingArt>,
     unit_delivery_no_base: bool,
@@ -139,6 +140,7 @@ impl<'a> GameEntityWireRef<'a> {
         entity: &'a GameEntity,
         hot: HotRow,
         damage_fires: &'a Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
+        voxel_recoil: Option<&'a VoxelRecoil>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -179,7 +181,7 @@ impl<'a> GameEntityWireRef<'a> {
             last_fire_frame: hot.last_fire_frame(),
             turret_rotate_latch: hot.turret_rotate_latch(),
             gattling: &attachments.gattling,
-            voxel_recoil: attachments.voxel_recoil.as_deref(),
+            voxel_recoil,
             building: &entity.building,
             building_art: &entity.building_art,
             unit_delivery_no_base: entity.unit_delivery_no_base,
@@ -288,7 +290,7 @@ pub struct GameEntityWire {
     turret_rotate_latch: crate::sim::world::turret_rotate_state::TurretRotateLatch,
     #[serde(default)]
     gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
-    voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
+    voxel_recoil: Option<Box<VoxelRecoil>>,
     #[serde(default)]
     building: Sparse<BuildingPart>,
     #[serde(default)]
@@ -410,6 +412,7 @@ impl GameEntityWire {
         GameEntity,
         HotRow,
         Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
+        Option<Box<VoxelRecoil>>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -470,9 +473,10 @@ impl GameEntityWire {
         .then(|| Box::new(self.foot_air));
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
+        // Voxel recoil is a store column, not an attachment: a recoil-only
+        // load must not materialise an otherwise-empty `Attachments`.
         let linked = self.emp.is_stored()
             || foot_air.is_some()
-            || self.voxel_recoil.is_some()
             || rare_links.is_stored()
             || self.passenger_role.is_stored()
             || self.pending_entry.get().is_some()
@@ -494,7 +498,6 @@ impl GameEntityWire {
             Box::new(super::Attachments {
                 emp: self.emp,
                 foot_air,
-                voxel_recoil: self.voxel_recoil,
                 rare_links,
                 passenger_role: self.passenger_role,
                 pending_entry: self.pending_entry,
@@ -543,7 +546,7 @@ _kratos_aircraft_attitude: Default::default(),
             door: self.door,
             module_modifiers: None,
         };
-        (entity, hot, self.damage_fires)
+        (entity, hot, self.damage_fires, self.voxel_recoil)
     }
 }
 
@@ -557,12 +560,18 @@ mod tests {
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let hot = HotRow::constructed(0, 100);
         let encode = |e: &GameEntity| {
-            save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, &Sparse::EMPTY)).unwrap()
+            save_codec::serialize(&GameEntityWireRef::from_parts(
+                e,
+                hot,
+                &Sparse::EMPTY,
+                None,
+            ))
+            .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _) = restored.into_parts();
+            let (loaded, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -572,7 +581,6 @@ mod tests {
         entity.install_cloak(None);
         entity.set_emp_remaining_for_test(0);
         entity.clear_pending_entry();
-        entity.update_voxel_recoil();
         assert!(entity.behind_anim().is_none());
         assert!(entity.attachments.is_none());
         assert!(round_trip(&entity).attachments.is_none());
@@ -603,11 +611,17 @@ mod tests {
     fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
         let hot = HotRow::constructed(0, 100);
         let encode = |e: &GameEntity| {
-            save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, &Sparse::EMPTY)).unwrap()
+            save_codec::serialize(&GameEntityWireRef::from_parts(
+                e,
+                hot,
+                &Sparse::EMPTY,
+                None,
+            ))
+            .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _) = restored.into_parts();
+        let (loaded, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

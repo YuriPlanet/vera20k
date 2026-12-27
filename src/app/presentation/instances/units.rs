@@ -3458,6 +3458,9 @@ mod tests {
                         0,
                         crate::render::locomotor_visual::HighTerrainLift::Native,
                         false,
+                        // No store behind this bare test entity; the test
+                        // reads only `.body`.
+                        ([0.0; 2], false),
                     )
                     .body
                 ) * 8,

@@ -783,10 +783,18 @@ mod tests {
             // GameSnapshot serializes this entity through EntityStore's
             // GameEntityWireRef/GameEntityWire adapter. This focused wire
             // check deliberately excludes load's process RNG reset/caches.
-            let wire =
-                crate::sim::game_entity::GameEntityWireRef::from_parts(entity, hot, &damage_fires);
+            // No recoil column value is reachable here: the store's
+            // `voxel_recoil_slot_at` is `pub(super)`, so this wire check
+            // serializes `None` and covers mission/door only (a gate
+            // carries no recoil row).
+            let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(
+                entity,
+                hot,
+                &damage_fires,
+                None,
+            );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot, _) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()

@@ -505,8 +505,16 @@ pub(super) fn finish_sleep_check(
                  damage_fires: &crate::util::sparse::Sparse<
         vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     >| {
+        // Recoil lives in the store column, unreachable here: the
+        // store's `voxel_recoil_slot_at` is `pub(super)`. Serialize
+        // `None` on both sides, so a recoil-only change is not caught
+        // by this check (the state hash excludes recoil too); see
+        // E-CONSUMER-LIFECYCLE.md.
         serde_json::to_vec(&crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity, hot, damage_fires,
+            entity,
+            hot,
+            damage_fires,
+            None,
         ))
         .expect("an entity serializes")
     };
@@ -518,7 +526,10 @@ pub(super) fn finish_sleep_check(
         vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     >| {
         serde_json::to_value(crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity, hot, damage_fires,
+            entity,
+            hot,
+            damage_fires,
+            None,
         ))
         .expect("an entity serializes")
     };

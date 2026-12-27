@@ -845,14 +845,18 @@ impl ObjectRecord {
     ) -> Self {
         let status = hot.status();
         let primary_facing = hot.body_facing().current(at.binary_frame);
+        // Freeze the recoil fact here, from the live store column, so the
+        // record never reads it again: `par_map` runs this capture in
+        // parallel, and `voxel_recoil` is a read-only column read.
         let mut pose = RenderPose::read(
             entity,
             primary_facing,
             status.on_bridge(),
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
-at.options.high_terrain_lift,
+            at.options.high_terrain_lift,
             at.rules.kratos(),
+            at.sim.entities().voxel_recoil(entity.stable_id()),
         );
         let answers = Answers::of(
             entity,

@@ -29,6 +29,10 @@ pub use vera20k_sim_world::sim::game_entity_state::{
 pub(crate) use vera20k_sim_world::sim::game_entity_state::{
     take_legacy_bombs, take_legacy_miners, take_legacy_slave_managers, take_legacy_spawn_managers,
 };
+// The recoil state type, owned by the `EntityStore` column in
+// `sim-world`: re-exported so `world_spawn`'s construction staging and
+// the store's closed API share one path in this crate too.
+pub use vera20k_sim_world::sim::game_entity::voxel_recoil_state;
 
 mod attach_effect;
 mod emp;
@@ -37,6 +41,9 @@ mod pip_fill;
 mod type_conversion;
 #[cfg(all(test, tests_sim_c_g))]
 mod wire_world_tests;
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "game_entity/voxel_recoil_tests.rs"]
+mod voxel_recoil_tests;
 
 pub use pip_fill::rounded_pip_quantity;
 
@@ -521,14 +528,15 @@ mod mission_shadow_tests {
                 ai_counter: 99,
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
-        let wire = GameEntityWireRef::from_parts(&e, hot, &crate::util::sparse::Sparse::EMPTY);
+        let wire =
+            GameEntityWireRef::from_parts(&e, hot, &crate::util::sparse::Sparse::EMPTY, None);
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
             json.contains("mission"),
             "mission must round-trip — present in serialized form"
         );
         let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
-        let (_, restored_hot, _) = restored.into_parts();
+        let (_, restored_hot, _, _) = restored.into_parts();
         assert_eq!(
             restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)

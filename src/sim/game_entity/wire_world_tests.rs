@@ -9,11 +9,12 @@ use crate::util::save_codec;
 fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
     let hot = HotRow::constructed(0, 100);
     let encode = |e: &GameEntity| {
-        save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, &Sparse::EMPTY)).unwrap()
+        save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, &Sparse::EMPTY, None))
+            .unwrap()
     };
     let bytes = encode(entity);
     let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-    let (loaded, _, _) = restored.into_parts();
+    let (loaded, _, _, _) = restored.into_parts();
     assert_eq!(encode(&loaded), bytes);
     (bytes, loaded)
 }

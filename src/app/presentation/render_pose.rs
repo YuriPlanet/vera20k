@@ -30,7 +30,11 @@ pub struct RenderPose {
 
 impl RenderPose {
     /// `entity`'s pose at binary `frame`, its buildings on high terrain
-    /// placed as `high_terrain` says.
+    /// placed as `high_terrain` says. `recoil` is the frozen
+    /// turret/barrel fact (`([f32; 2], bool)` travel and moving) for
+    /// `entity`'s stable id, read from the live `EntityStore` column by
+    /// the caller at capture; recoil lives in the store, not on the
+    /// `GameEntity`.
     pub fn read(
         entity: &GameEntity,
         primary: u16,
@@ -39,6 +43,7 @@ impl RenderPose {
         frame: u32,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift,
         kratos_enabled: bool,
+        recoil: ([f32; 2], bool),
     ) -> Self {
         let (x, y) = crate::render::locomotor_visual::screen_position(entity, high_terrain);
         let secondary = entity.barrel_facing.as_ref();
@@ -69,7 +74,7 @@ impl RenderPose {
                 0.0
             },
             visual_lift: f32::from(ion_blast_lift),
-            recoil: entity.voxel_recoil(),
+            recoil,
             slope: crate::sim::movement::slope_transition::phase_for_entity(
                 entity, on_bridge, frame,
             ),

@@ -1252,13 +1252,10 @@ pub(super) fn techno_common_steps(
     );
     sim.apply_call_follow_ups(rules, effects);
     // Asked again: the steps since may have written the unit.
-    if !sim.quiet(id)
-        && let Some(entity) = sim
-            .substrate
-            .entities
-            .get_mut_if(id, GameEntity::voxel_recoil_moves)
-    {
-        entity.update_voxel_recoil(); // Techno6FA4D1, before ChargeTurret.
+    // Techno6FA4D1, before ChargeTurret. The store update wakes only a
+    // moving recoil; absent, `None` and at-rest rows are left untouched.
+    if !sim.quiet(id) {
+        let _ = sim.substrate.entities.update_voxel_recoil_if_moving(id);
     }
     let frame = sim.session.binary_frame();
     charge_turret_step(&sim.interner, frame, &mut sim.substrate.entities, id, rules);

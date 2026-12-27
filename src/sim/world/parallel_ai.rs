@@ -25,7 +25,6 @@ use crate::sim::bomb::BombList;
 use crate::sim::combat::world_receiver::{radiation_reaches_building, radiation_reaches_foot};
 use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::ext_modules::ExtModules;
-use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::rate_epilogue;
@@ -794,10 +793,10 @@ impl FootVisit {
                     );
                 }
             }
-            if local_ticks & LOCAL_TICK_VOXEL_RECOIL != 0
-                && let Some(entity) = entities.get_mut_if(stable_id, GameEntity::voxel_recoil_moves)
-            {
-                entity.update_voxel_recoil();
+            if local_ticks & LOCAL_TICK_VOXEL_RECOIL != 0 {
+                // The store update wakes only a moving recoil; absent,
+                // `None` and at-rest rows are left untouched.
+                entities.update_voxel_recoil_if_moving(stable_id);
             }
             if local_ticks & LOCAL_TICK_CHARGE != 0 {
                 super::techno_ai::charge_turret_step(

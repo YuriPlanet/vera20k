@@ -12,6 +12,7 @@ use crate::sim::animation::{Animation, SequenceKind};
 use crate::sim::ares_veterancy::apply_ares_academy;
 use crate::sim::combat::Health;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::voxel_recoil_state::{Recoil, VoxelRecoil};
 use crate::sim::game_entity::{ActorInit, GameEntity};
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
@@ -85,7 +86,11 @@ pub(super) fn construct_runtime_techno<'k>(
     facing: u8,
     z: u8,
     rules: &RuleSet,
-) -> Option<(GameEntity, crate::sim::entity_store::HotRow)> {
+) -> Option<(
+    GameEntity,
+    crate::sim::entity_store::HotRow,
+    Option<Box<VoxelRecoil>>,
+)> {
     let type_id = type_id.into();
     let obj = interner.key_object_type(type_id, rules)?;
     let owner = interner.intern_key(owner.into());
@@ -181,7 +186,7 @@ pub(super) fn construct_resolved_runtime_techno(
     facing: u8,
     z: u8,
     rules: &RuleSet,
-) -> (GameEntity, crate::sim::entity_store::HotRow) {
+) -> (GameEntity, crate::sim::entity_store::HotRow, Option<Box<VoxelRecoil>>) {
     // Native class constructors copy signed type Strength unchanged.
     // Original copy slices: object_health corpus / constructors.
     let health = Health::new(obj.strength);
@@ -207,7 +212,7 @@ pub(super) fn construct_resolved_runtime_techno(
         frame: session.binary_frame(),
     });
 
-    Simulation::install_techno_components(
+    let voxel_recoil = Simulation::install_techno_components(
         &mut *interner,
         session,
         houses,
@@ -243,7 +248,7 @@ pub(super) fn construct_resolved_runtime_techno(
     {
         ge.seldom.ares.ares_initial_payload.mark_created();
     }
-    (ge, hot)
+    (ge, hot, voxel_recoil)
 }
 
 /// Phobos `TechnoClass_Init` (`0x6F42F7`): whether a new techno's first
@@ -367,7 +372,7 @@ impl Simulation {
         obj: &ObjectType,
         rules: &RuleSet,
         origin: ComponentOrigin,
-    ) {
+    ) -> Option<Box<VoxelRecoil>> {
         let category = ge.category();
         let initial = hot.body_facing().destination();
         let uses_voxel = ge.is_voxel();
@@ -477,7 +482,13 @@ impl Simulation {
         if category == EntityCategory::Unit && obj.gunner {
             ge.set_gunner_weapon(0, obj, rules.ares());
         }
-        ge.initialize_voxel_recoil(obj.recoil);
+        // Staged for the store column: `Some` only when the type enables
+        // TurretRecoil, zeroed from the type's controls. The caller
+        // installs it with the row; presence is construction-only.
+        let voxel_recoil = obj
+            .recoil
+            .enabled()
+            .then(|| Box::new(VoxelRecoil::new(obj.recoil.controls().map(Recoil::new))));
         if category == EntityCategory::Structure && obj.gate {
             ge.building.building_gate = Some(
                 crate::sim::game_entity::BuildingGateRuntime::at_frame(session.binary_frame()),
@@ -613,6 +624,7 @@ impl Simulation {
                 crate::sim::world::techno_ai::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES + extra,
             );
         }
+        voxel_recoil
     }
 }
 
