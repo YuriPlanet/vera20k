@@ -558,10 +558,20 @@ fn forgive_failed_sites_with_profiles(
     }
     // Its power plants, which `PowerMargin=` moves ahead.
     if tuning.power_margin {
-        for name in &rules.build_power_types {
-            if let Some(ty) = rules.object(name) {
-                wanted.push(ty.base_plan_type_index);
+        for name in rules
+            .build_power_types
+            .iter()
+            .chain(rules.general.building_types.nod_advanced_power.iter())
+        {
+            if let Some(index) = rules.building_type_index(name) {
+                wanted.push(index);
             }
+        }
+        if rules.ares_form() && let Some(house) = sim.houses().get(&owner) {
+            wanted.extend(rules.ares_power_plants(
+                sim.interner().resolve(house.house_type_id()),
+                house.side_index(),
+            ));
         }
     }
     if tuning.multi_tactics {
@@ -1874,7 +1884,11 @@ fn think_with_cache(
     let wanted_power_cell: std::cell::OnceCell<Option<i32>> = std::cell::OnceCell::new();
     let wanted_power = || {
         *wanted_power_cell.get_or_init(|| {
-            wanted_from_roster(sim, rules, &view, Some(&roster), &rules.build_power_types)
+            if tuning.power_margin {
+                power_margin::available_plant(sim, rules, &view, &roster, true)
+            } else {
+                wanted_from_roster(sim, rules, &view, Some(&roster), &rules.build_power_types)
+            }
         })
     };
     let power_plant = |low: bool| power.filter(|need| need.low == low).and_then(|_| wanted_power());
@@ -1933,15 +1947,20 @@ fn think_with_cache(
         {
             return None;
         }
-        let powered = view.own.iter().any(|unit| {
-            profiles.get(unit.type_id).is_some_and(|p| p.is_power_plant)
-        });
+        let powered = power_margin::owns_plant(sim, rules, &view, profiles, tuning);
         let pick = |list: &[String]| {
             wanted_from_roster(sim, rules, &view, Some(&roster), list)
                 .filter(|&idx| !site_failed(&sim.houses()[&owner], idx))
         };
-        if !powered && let Some(idx) = pick(&rules.build_power_types) {
-            return Some(idx);
+        if !powered {
+            let plant = if tuning.power_margin && rules.ares_form() {
+                wanted_power()
+            } else {
+                pick(&rules.build_power_types)
+            };
+            if plant.is_some() {
+                return plant;
+            }
         }
         if factories.barracks == 0 && let Some(idx) = pick(&rules.build_barracks_types) {
             return Some(idx);
