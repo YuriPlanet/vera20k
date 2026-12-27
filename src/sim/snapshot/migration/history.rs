@@ -1306,6 +1306,12 @@ const HISTORY: &[Writer] = &[
         after: &[0xAD06_FA87, 0xC2A9_75C3],
         adds: &[],
     },
+    // Second flanks and bot permissions share the allied travel estimates.
+    Writer {
+        layout: 0xB57C_11A3,
+        after: &[0x8C18_31BE, 0xDE37_F0BB],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

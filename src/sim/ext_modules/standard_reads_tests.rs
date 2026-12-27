@@ -893,13 +893,15 @@ fn player_load_restores_module_slots_and_resaves_them() {
             let mut saves = vec![bytes];
             let decoded = GameSnapshot::load_with_resources(&saves[0]).unwrap();
             // Writers on the commander branch have no bot policy. The
-            // bot branch and its first merge already store restricted seats.
+            // bot branch and its merges already store restricted seats.
             for (layout, has_policy) in [
                 (0x8FD1_415D, false),
                 (0x8BDD_67F2, false),
                 (0xAD06_FA87, false),
+                (0x8C18_31BE, false),
                 (0xA26B_8549, true),
                 (0xC2A9_75C3, true),
+                (0xDE37_F0BB, true),
             ] {
                 if !has_policy && policy != BotSeatPolicy::Compatibility {
                     continue;

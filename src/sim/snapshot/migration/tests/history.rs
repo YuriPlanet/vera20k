@@ -251,14 +251,27 @@ fn bot_policy_and_coordinated_assault_saves_converge() {
     const BOT_POLICY: u32 = 0xA26B_8549;
     const BOTH: u32 = 0xC2A9_75C3;
     const TRAVEL: u32 = 0xAD06_FA87;
-    const MERGED: u32 = 0xDE37_F0BB;
+    const TRAVEL_WITH_BOTS: u32 = 0xDE37_F0BB;
+    const FLANKS: u32 = 0x8C18_31BE;
+    const MERGED: u32 = 0xB57C_11A3;
     assert_eq!(added_between(ASSAULTS, BOTH), ["HouseClaim.bot_policy"]);
     assert_eq!(
         added_between(BOT_POLICY, BOTH),
         ["ArmyState.front_retry", "ArmyState.fronts"]
     );
-    assert_eq!(added_between(TRAVEL, MERGED), ["HouseClaim.bot_policy"]);
-    assert_eq!(added_between(BOTH, MERGED), ["TeamReport.approach_time"]);
+    assert_eq!(
+        added_between(TRAVEL, TRAVEL_WITH_BOTS),
+        ["HouseClaim.bot_policy"]
+    );
+    assert_eq!(
+        added_between(BOTH, TRAVEL_WITH_BOTS),
+        ["TeamReport.approach_time"]
+    );
+    assert_eq!(added_between(FLANKS, MERGED), ["HouseClaim.bot_policy"]);
+    assert_eq!(
+        added_between(TRAVEL_WITH_BOTS, MERGED),
+        ["ArmyState.far_flank"]
+    );
 
     // These writers froze the same authored world. Convert each through
     // the player-save migrator and compare every byte with the merged save.
@@ -273,7 +286,7 @@ fn bot_policy_and_coordinated_assault_saves_converge() {
             }
         };
         let merged = convert(MERGED);
-        for parent in [ASSAULTS, BOT_POLICY, BOTH, TRAVEL] {
+        for parent in [ASSAULTS, BOT_POLICY, BOTH, TRAVEL, TRAVEL_WITH_BOTS, FLANKS] {
             assert!(convert(parent) == merged, "conversion from {parent:08X}");
         }
     });
