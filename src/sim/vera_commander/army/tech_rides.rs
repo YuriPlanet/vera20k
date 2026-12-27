@@ -215,8 +215,22 @@ pub(super) fn dispatch(
         .map(|t| t.1)
         .filter(|&c| safe(view, c) && view.frame.saturating_sub(ride.since) < 1800);
     if loaded {
-        ride.loaded = true;
+        // Count the sailing budget from pickup, not from the approach.
+        if !ride.loaded {
+            ride.loaded = true;
+            ride.since = view.frame;
+        }
         let dest = goal.and_then(|c| landing(sim, view, profiles, car, c));
+        // A contested door or landing cell can disappear for a few
+        // observations. Keep the passenger aboard at a safe pickup point
+        // instead of immediately unloading and boarding the same pair.
+        if dest.is_none() && view.frame.saturating_sub(ride.since) < 300
+            && safe(view, car.cell)
+        {
+            orders.hold(car.id);
+            state.tech_ride = Some(ride);
+            return;
+        }
         let point = dest
             .or_else(|| landing(sim, view, profiles, car, view.base_center))
             .unwrap_or(view.base_center);
@@ -330,6 +344,17 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
         busy.hold(car);
         dispatch(&sim, &rules, &view, &profiles, &mut state, &mut busy);
         assert!(state.tech_ride.is_some());
+        let sites = std::mem::take(&mut view.tech);
+        let pickup = view.frame;
+        assert!(step(&sim, &view, &mut state).is_empty());
+        assert!(state.tech_ride.is_some_and(|r| r.loaded));
+        view.frame = pickup + 120;
+        assert!(step(&sim, &view, &mut state).is_empty());
+        let mut expired = state.clone();
+        view.frame = pickup + 300;
+        assert!(!step(&sim, &view, &mut expired).is_empty());
+        view.frame = pickup + 150;
+        view.tech = sites;
         let next = step(&sim, &view, &mut state);
         let Command::Move {
             target_rx,
