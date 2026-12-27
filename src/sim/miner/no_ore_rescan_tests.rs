@@ -493,3 +493,190 @@ fn a_parked_harvester_needs_its_own_route_to_the_refinery_field() {
         "the module directs this economy"
     );
 }
+
+#[test]
+fn stranded_miners_cannot_delay_the_first_reachable_retry() {
+    let water: Vec<_> = (0..128)
+        .flat_map(|y| (55..=57).map(move |x| (x, y)))
+        .collect();
+    for (count, first) in [(1, false), (1, true), (12, false), (12, true)] {
+        let Some(mut scene) = rescan_scene(AiProfile::Vera, 128, &water, false) else {
+            return;
+        };
+        let add =
+            |scene: &mut Scene| spawn(&mut scene.sim, &scene.rules, "HARV", "Russians", 25, 95);
+        let reachable = first.then(|| add(&mut scene));
+        let stranded: Vec<_> = (0..count)
+            .map(|i| {
+                spawn(
+                    &mut scene.sim,
+                    &scene.rules,
+                    "HARV",
+                    "Russians",
+                    90,
+                    30 + 3 * i,
+                )
+            })
+            .collect();
+        let reachable = reachable.unwrap_or_else(|| add(&mut scene));
+        scene.frames(500);
+        assert!(scene.latched());
+        scene.ore(&[(24, 12)]);
+        let before = scene.sim.session.binary_frame();
+        let index = scene.sim.houses.index_of(scene.russians).unwrap() as u32;
+        let until_scan = (RESCAN_FRAMES - (before + index) % RESCAN_FRAMES) % RESCAN_FRAMES;
+        let start = (1..=RESCAN_FRAMES).find(|_| {
+            scene.frames(1);
+            scene
+                .sim
+                .entities()
+                .get(reachable)
+                .unwrap()
+                .navigation
+                .nav_com()
+                .is_some()
+        });
+        assert!(
+            start.is_some_and(|n| n <= until_scan + 3),
+            "stranded={count}, first={first}, start={start:?}"
+        );
+        for (i, id) in stranded.into_iter().enumerate() {
+            let unit = scene.sim.entities().get(id).unwrap();
+            assert_eq!(
+                (unit.position.rx(), unit.position.ry()),
+                (90, 30 + 3 * i as u16)
+            );
+            assert!(unit.navigation.nav_com().is_none());
+        }
+    }
+}
+
+#[test]
+fn successful_rescan_leaves_existing_orders_and_module_timers_alone() {
+    use vera20k_wasm_ext_abi::{DOMAIN_PRODUCTION, Status};
+    let Some(mut scene) = rescan_scene(AiProfile::Vera, 40, &[], false) else {
+        return;
+    };
+    let miner = spawn(&mut scene.sim, &scene.rules, "HARV", "Russians", 20, 25);
+    scene.frames(500);
+    assert!(scene.latched());
+    assert!(scene.sim.entities().get(miner).unwrap().is_useless());
+    scene.ore(&NEAR_ORE);
+    let mission = |scene: &Scene| scene.sim.entities().mission(miner).unwrap();
+    let now = scene.sim.session.binary_frame();
+    scene
+        .sim
+        .substrate
+        .entities
+        .mission_mut(miner)
+        .unwrap()
+        .write_dispatch_epilogue(now as i32, 1000);
+    crate::sim::mission::authority::queue_mission(
+        &mut scene.sim.substrate.entities,
+        miner,
+        MissionType::Move,
+    );
+    let ordered = mission(&scene);
+    assert_eq!(ordered.queued().known(), Some(MissionType::Move));
+    scene.rescan_now();
+    assert!(!scene.latched());
+    assert_eq!(mission(&scene), ordered);
+
+    scene
+        .sim
+        .substrate
+        .mission_assign_exact(miner, MissionId::from_known(MissionType::Guard), now)
+        .unwrap();
+    assert_eq!(
+        scene
+            .sim
+            .claim_for_test("Russians", DOMAIN_PRODUCTION as u8, &scene.rules),
+        Status::Ok
+    );
+    scene.latch();
+    scene
+        .sim
+        .substrate
+        .entities
+        .mission_mut(miner)
+        .unwrap()
+        .write_dispatch_epilogue(now as i32, 1000);
+    let claimed = mission(&scene);
+    assert_eq!(claimed.queued(), MissionId::NONE);
+    scene.rescan_now();
+    assert!(!scene.latched());
+    assert_eq!(mission(&scene), claimed);
+}
+
+#[test]
+fn a_mission_step_binding_protects_only_its_own_miners_guard_delay() {
+    use crate::sim::ext_modules::ModuleSource;
+    use crate::sim::trigger_runtime::{ModuleTrigger, TriggerScope};
+    use vera20k_wasm_ext_abi::decide::EVENT_MISSION_STEP;
+    use vera20k_wasm_ext_abi::triggers::{EventDef, Repeat, TriggerDef};
+
+    let Some(mut scene) = rescan_scene(AiProfile::Vera, 40, &[], false) else {
+        return;
+    };
+    let [bound, other] =
+        [20, 22].map(|x| spawn(&mut scene.sim, &scene.rules, "HARV", "Russians", x, 25));
+    scene.frames(500);
+    assert!(scene.latched());
+    scene.ore(&NEAR_ORE);
+    let trigger = ModuleTrigger::new(
+        ModuleSource::Map,
+        &TriggerDef {
+            house: -1,
+            repeat: Repeat::Repeating,
+            difficulty: 0b111,
+            flags: 0,
+            decide_key: 1,
+            events: vec![EventDef {
+                kind: EVENT_MISSION_STEP,
+                op: 0,
+                id: 0,
+                value: 0,
+                interval: 0,
+                clauses: Vec::new(),
+            }],
+            actions: Vec::new(),
+        },
+        None,
+        TriggerScope::Object { weapon: false },
+        Vec::new(),
+        0,
+    );
+    let triggers = scene.sim.module_triggers_mut();
+    triggers.create(1, trigger);
+    triggers.bind_object(1, bound);
+    let delay = |scene: &Scene, id| {
+        scene
+            .sim
+            .entities()
+            .mission(id)
+            .unwrap()
+            .dispatch_timer()
+            .delay()
+    };
+    for by_type in [false, true] {
+        if by_type {
+            let kind = scene.rules.type_handle("HARV").unwrap().0;
+            scene.sim.module_triggers_mut().bind_type(1, kind);
+        }
+        scene.latch();
+        let now = scene.sim.session.binary_frame();
+        for id in [bound, other] {
+            scene
+                .sim
+                .substrate
+                .entities
+                .mission_mut(id)
+                .unwrap()
+                .write_dispatch_epilogue(now as i32, 1000);
+        }
+        scene.rescan_now();
+        assert!(!scene.latched());
+        assert_eq!(delay(&scene, bound), 1000);
+        assert_eq!(delay(&scene, other), if by_type { 1000 } else { 0 });
+    }
+}
