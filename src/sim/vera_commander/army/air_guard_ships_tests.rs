@@ -695,3 +695,27 @@ fn crate_runs_request_an_extra_empty_craft_even_just_offshore() {
     view.own.last_mut().unwrap().passengers = 1;
     assert!(wants(&view));
 }
+
+#[test]
+fn crate_runs_allow_short_detours_from_a_post_or_an_empty_ore_run() {
+    use crate::rules::mission_data::MissionType;
+    let a = arena();
+    let view = a.view();
+    for (kind, mission) in [(Kind::Infantry, MissionType::AreaGuard),
+                            (Kind::Harvester, MissionType::Harvest)] {
+        for (x, expected) in [(22, true), (25, false)] {
+            let mut state = ArmyState::default();
+            if kind == Kind::Infantry {
+                state.pickets.push((92, (20, 30)));
+            }
+            let mut unit = a.own(92, "TANK", kind, (20, 30));
+            unit.mission = Some(mission);
+            let mut orders = Orders::new(view.owner, 100, 100);
+            let sent = crate::sim::vera_commander::army::pickups::dispatch(
+                &a.sim, &view, &a.profiles, &mut state, &mut orders,
+                [&unit].into_iter(), &[(x, 30)], false,
+            );
+            assert_eq!(sent == [92], expected);
+        }
+    }
+}

@@ -129,7 +129,6 @@ pub(super) fn dispatch<'a>(
             || state.raiders.contains_key(&u.id)
             || state.trips.iter().any(|t| t.passengers.contains(&u.id))
             || state.scout == Some(u.id)
-            || state.guard.contains(&u.id)
             || state.hunt.iter().any(|h| h.units.contains(&u.id))
             || state.drops.iter().any(|d| d.passengers.contains(&u.id))
             || state.wave.contains(&u.id)
@@ -137,7 +136,7 @@ pub(super) fn dispatch<'a>(
             || state.trips.iter().any(|trip| trip.transport == u.id)
             || !matches!(
                 u.kind,
-                Kind::Vehicle | Kind::Infantry | Kind::Transport | Kind::Naval
+                Kind::Vehicle | Kind::Infantry | Kind::Transport | Kind::Naval | Kind::Harvester
             )
         {
             continue;
@@ -152,6 +151,13 @@ pub(super) fn dispatch<'a>(
                 .is_some_and(|last| last.kind == MOVE && last.target == cell_key(cell));
             let d = distance_sq(u.cell, cell);
             let nearby = d <= 4 * 4;
+            let post = state.guard.contains(&u.id)
+                || state.pickets.iter().any(|&(id, _)| id == u.id);
+            let miner = u.kind == Kind::Harvester;
+            // Keep sentries close to their post and empty miners on the ore field.
+            if (post || miner) && (d > 9 || (local_only && post)) {
+                continue;
+            }
             if local_only && !nearby {
                 continue;
             }
@@ -168,7 +174,8 @@ pub(super) fn dispatch<'a>(
                         | MissionType::None
                         | MissionType::Stop
                 )
-            ) && !((continuing || (nearby && routine)) && u.mission == Some(MissionType::Move))
+            ) && !(miner && u.mission == Some(MissionType::Harvest))
+                && !((continuing || (!post && !miner && nearby && routine)) && u.mission == Some(MissionType::Move))
             {
                 continue;
             }

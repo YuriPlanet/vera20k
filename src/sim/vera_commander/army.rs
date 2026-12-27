@@ -2203,7 +2203,13 @@ pub(crate) fn think_keeping(
             sim, view, profiles, state, orders,
             walkers.iter().chain(&transports).chain(&naval).copied()
                 .filter(|u| !defenders.iter().any(|d| d.id == u.id))
-                .filter(|u| !air_guard.contains(&u.id)),
+                .filter(|u| !air_guard.contains(&u.id))
+                .chain(view.own.iter().filter(|u| {
+                    pickets.contains(&u.id) || (u.kind == Kind::Harvester
+                        && !resting.contains(&u.id)
+                        && sim.miner(u.id).is_some_and(|m| m.cargo().is_empty())
+                        && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_none()))
+                })),
             &pickups::live(sim, rules),
             !alarms.is_empty(),
         );
