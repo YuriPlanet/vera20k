@@ -1007,6 +1007,8 @@ fn think_with_cache(
         }
         return (orders.into_groups(), log);
     }
+    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
+        .with_commander_control(tuning.commander_control);
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     // Units that see through disguises guard its buildings against enemy
     // spies, apart from the army (`SpyWatch=`); the strategy above still
@@ -1026,17 +1028,19 @@ fn think_with_cache(
     } else {
         army::spy_watch::Watch::default()
     };
-    army::spy_watch::mark(&mut view, &watch);
-    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
-        .with_commander_control(tuning.commander_control);
     let batch = if plans_strategy && tuning.multi_tactics {
         army::mutation::manage(sim, rules, &mut view, profiles, &mut state.army, &mut orders, &roster)
     } else {
         None
     };
-    let mut orders = orders.with_structure_avoidance(army::StructureAvoidance::new(
-        sim, rules, &view, profiles,
-    ));
+    army::spy_watch::mark(&mut view, &watch);
+    let mut orders = orders
+        .with_structure_avoidance(army::StructureAvoidance::new(
+            sim,
+            rules,
+            &view,
+            profiles,
+        ));
     let mut outlook = army::reach::Outlook::default();
     if controls_forces {
         let (army_outlook, team_report) = army::think_keeping(
