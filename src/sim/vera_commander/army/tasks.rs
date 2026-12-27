@@ -201,3 +201,44 @@ fn a_repair_pair_moves_one_endpoint_and_yields_when_the_job_ends() {
     let mut orders = Orders::new(v.owner, 560, 560);
     assert!(recovery::pull_back(&sim, &rules, &v, &profiles, &mut state, &mut orders).is_empty());
 }
+
+/// Preserve a live shot, including a short pursuit of the same moving enemy.
+/// Do not rely on a stale commander order when the engine lost its target.
+pub(super) fn engaged(
+    sim: &Simulation,
+    state: &ArmyState,
+    profiles: &Profiles,
+    u: &Own,
+    e: &Seen,
+    now: u32,
+) -> bool {
+    let (Some(gun), Some(target)) = (fighting_profile(profiles, u), profiles.get(e.type_id)) else {
+        return false;
+    };
+    if !matches!(
+        u.mission,
+        Some(MissionType::Attack | MissionType::AreaGuard | MissionType::Guard | MissionType::Move)
+    ) {
+        return false;
+    }
+    let distance = distance_sq(u.cell, e.cell);
+    if objective::damage_in_reach(sim, u, gun, e, target, distance) > 0 {
+        // Keep the attack's original age. Emergency defense must be able
+        // to recruit an attacker even if its target stays in range.
+        return true;
+    }
+    let reach = gun.ground_range.clamp(0, 32);
+    u.mission == Some(MissionType::Attack)
+        && !e.kind.building()
+        && !target.flies
+        && reach > 0
+        && distance > reach * reach
+        && distance <= (reach + 2).pow(2)
+        && state.orders.get(&u.id).is_some_and(|o| {
+            o.kind == ATTACK && o.target == e.id && now.saturating_sub(o.frame) <= 90
+        })
+        && e.hp > 0
+        && !e.invulnerable
+        && gun.rate_vs(target) > 0
+        && !deck_between(sim, (u.cell, u.on_bridge), (e.cell, e.on_bridge))
+}

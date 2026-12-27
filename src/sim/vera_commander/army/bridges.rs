@@ -26,7 +26,7 @@ pub(super) fn deck_at(sim: &Simulation, cell: (u16, u16)) -> bool {
 }
 
 /// The deck cells joined to the deck cell `cell`: its bridge's deck.
-fn deck_of(sim: &Simulation, cell: (u16, u16)) -> Vec<(u16, u16)> {
+pub(super) fn deck_of(sim: &Simulation, cell: (u16, u16)) -> Vec<(u16, u16)> {
     let mut deck = vec![cell];
     let mut next = 0;
     while next < deck.len() && deck.len() < DECK_MOST {

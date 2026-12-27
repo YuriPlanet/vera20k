@@ -231,6 +231,33 @@ fn deep_diagonal_ranks_stay_out_of_fire_behind_the_column() {
 }
 
 #[test]
+fn a_regrouping_front_waits_instead_of_turning_around() {
+    use crate::rules::mission_data::MissionType;
+    let f = Field::new();
+    let units = (1..=12).map(|id| Own {
+        // Tank 12 leads, off to one side and still driving to the old step.
+        cell: match id { 12 => (22, 24), 1..=6 => (18, 12), _ => (18, 28) },
+        mission: Some(MissionType::Move),
+        ..f.tank(id)
+    }).collect();
+    let mut view = huts_view(1000, units, vec![]);
+    view.seen.push(f.enemy(50, "TOWER", (31, 20), 500));
+    let mut state = ArmyState { step: (29, 20), step_frame: 970, ..Default::default() };
+    state.orders.insert(12, LastOrder { kind: ATTACK_MOVE, target: cell_key((29, 24)), frame: 970 });
+    for frame in [1000, 1030, 1060] {
+        view.frame = frame;
+        let mut orders = Orders::new(view.owner, 1, frame);
+        assert!(staging::regroup(
+            &f.sim, &view, &f.profiles, &mut state, &mut orders,
+            &view.army().collect::<Vec<_>>(), (20, 20),
+        ));
+        assert_eq!(state.orders[&12].target, cell_key((22, 24)), "frame {frame}");
+        assert_eq!(state.orders[&12].frame, 1000);
+    }
+    assert!(state.orders[&1].kind == MOVE && state.orders[&1].target != cell_key((18, 12)));
+}
+
+#[test]
 fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
     let mut f = Field::new();
     f.sim.spawn_object("TANK", "Americans", 12, 16, 0, &f.rules).unwrap();

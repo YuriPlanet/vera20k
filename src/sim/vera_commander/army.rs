@@ -750,9 +750,15 @@ fn man_bunkers(
     home_radius: i32,
     log: &mut Vec<String>,
 ) -> Vec<u64> {
+    if tuning.next_gen && state.mode == Mode::Retreat {
+        return Vec::new();
+    }
     let reach = tuning.base_radius + MANNED_REACH;
     let bunkers = if tuning.claim_each_garrison {
-        let sites = claims::sites(sim, rules, view, profiles, state, reach);
+        // Empty civilian buildings on the approaches are often beyond
+        // the construction radius. Keep the existing infantry budget.
+        let search = if tuning.next_gen { reach.saturating_mul(3) } else { reach };
+        let sites = claims::sites(sim, rules, view, profiles, state, search);
         claims::claim_order(&sites)
             .into_iter()
             .filter_map(|(index, free)| {
@@ -763,9 +769,16 @@ fn man_bunkers(
     } else {
         unclaimed_order(sim, view, profiles, reach)
     };
-    if bunkers.is_empty() {
-        return Vec::new();
-    }
+    // A site may fall off the shortlist as the base center changes or a
+    // patrol approaches. Check the live trip before releasing its passenger.
+    let continuing = |u: &Own, id| tuning.next_gen && tuning.claim_each_garrison
+        && u.kind == Kind::Infantry && u.mission == Some(MissionType::Capture)
+        && state.mode != Mode::Retreat
+        && crate::sim::commander_bridge::occupant_can_enter(sim, rules, id, u.id)
+        && sim.entities().get(id).is_some_and(|b| {
+            let cell = (b.position.rx(), b.position.ry());
+            distance_sq(u.cell, cell) <= 6 * 6 || !claims::under_fire(view, profiles, u, cell)
+        });
     let inside: usize = view
         .own
         .iter()
@@ -792,10 +805,10 @@ fn man_bunkers(
     for unit in walkers {
         if let Some(order) = state.orders.get(&unit.id)
             && order.kind == CAPTURE
-            && frame.saturating_sub(order.frame) < MAN_FRAMES
-            && bunkers
-                .iter()
-                .any(|(bunker, _, _)| bunker.stable_id() == order.target)
+            && (frame.saturating_sub(order.frame) < MAN_FRAMES
+                && bunkers.iter().any(|(bunker, _, _)| bunker.stable_id() == order.target)
+                || frame.saturating_sub(order.frame) < MAN_FRAMES * 3
+                    && continuing(unit, order.target))
         {
             coming.entry(order.target).or_default().push(*unit);
         }
@@ -817,6 +830,10 @@ fn man_bunkers(
             .copied()
             .filter(|unit| {
                 !unit.deployed
+                    && (!tuning.next_gen || (!out_with_attack(state, unit.id)
+                        && unit.mission != Some(MissionType::Attack)
+                        && (distance_sq(cell, view.base_center) <= reach * reach
+                            || !claims::under_fire(view, profiles, unit, cell))))
                     && !sent.contains(&unit.id)
                     && !orders.held(unit.id)
                     && !state.orders.get(&unit.id).is_some_and(|last| {
@@ -868,12 +885,20 @@ fn man_bunkers(
         // A player garrisons a building with the click that captures one.
         for unit in chosen {
             orders.capture(state, unit, bunker_id);
+            if tuning.next_gen { orders.hold(unit.id); }
         }
     }
     // Those already on their way keep going.
     for (&bunker, units) in &coming {
         for unit in units {
+            let started = state.orders[&unit.id].frame;
             orders.capture(state, unit, bunker);
+            if tuning.next_gen {
+                if let Some(order) = state.orders.get_mut(&unit.id) {
+                    order.frame = started;
+                }
+                orders.hold(unit.id);
+            }
         }
     }
     sent
@@ -1446,7 +1471,17 @@ pub(crate) fn think_keeping(
     for unit in view.army() {
         if resting.contains(&unit.id) { continue; }
         match unit.kind {
-            Kind::Infantry | Kind::Vehicle => walkers.push(unit),
+            Kind::Infantry | Kind::Vehicle => {
+                if tuning.next_gen && state.mode != Mode::Retreat
+                    && !unit.deployed && !unit.deploy_transitioning && !orders.held(unit.id)
+                    && let Some(id) = sim.entities().attack_target_of(unit.id).and_then(|t| t.object_id())
+                    && let Some(enemy) = view.contact(id)
+                    && tasks::engaged(sim, state, profiles, unit, enemy, view.frame)
+                {
+                    orders.sustain(unit.id);
+                }
+                walkers.push(unit);
+            }
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
             Kind::Air => fliers.push(unit),
             Kind::Naval => naval.push(unit),
@@ -1693,6 +1728,18 @@ pub(crate) fn think_keeping(
                 "ways into the base from the enemy at {:?}: {:?}",
                 home, gates
             ));
+        }
+        // Follow small changes in the approach without replacing its guard.
+        if tuning.next_gen {
+            for (_,post) in &mut state.pickets {
+                if beside_span(sim,*post) && !gates.contains(post)
+                    && let Some(&near) = gates.iter().filter(|&&g| beside_span(sim,g))
+                        .min_by_key(|&&g| distance_sq(g,*post))
+                    && distance_sq(near,*post) <= 4
+                {
+                    *post = near;
+                }
+            }
         }
         state.gates = gates;
         state.gates_frame = frame.max(1);
@@ -3798,6 +3845,7 @@ fn advance_with_team(
                 // keep chasing after its target leaves range, so explicitly
                 // end it unless this decision renewed the assignment.
                 if !orders.held(unit.id)
+                    && !orders.firing(unit.id)
                     && !unit.docked
                     && !unit.deploy_transitioning
                     && state
@@ -3958,12 +4006,92 @@ fn find_gates(
         gates.push(gate);
         shut.push((gate, GATE_SHUT));
     }
-    if let Some(post) = crossing
-        && gates.iter().all(|&g| distance_sq(g, post) > PICKET_SKIP * PICKET_SKIP)
-    {
-        gates.push(post);
+    if forward && !gates.is_empty() {
+        // The route grid samples one point per four-cell tile. It can
+        // miss the deck entirely, or sample only one of two levels.
+        let posts = crossing_approaches(sim, reach, view.base_center, from);
+        if posts.is_empty() {
+            if let Some(post) = crossing
+                && gates.iter().all(|&g| distance_sq(g, post) > PICKET_SKIP * PICKET_SKIP)
+            {
+                gates.push(post);
+            }
+        } else {
+            for post in posts {
+                if !gates.contains(&post) {
+                    gates.push(post);
+                }
+            }
+        }
     }
     gates
+}
+
+fn beside_span(sim: &Simulation, cell: (u16,u16)) -> bool {
+    (-3..=3).any(|dx| (-3..=3).any(|dy| {
+        bridges::deck_at(sim, (cell.0.saturating_add_signed(dx), cell.1.saturating_add_signed(dy)))
+    }))
+}
+
+/// Look for the nearest contested crossing along the route between bases.
+/// A passable lower level has its own approach perpendicular to the deck.
+/// Use dry land beside each entrance so a posted unit never blocks the deck.
+fn crossing_approaches(
+    sim: &Simulation, reach: Reach, home: (u16,u16), enemy: (u16,u16),
+) -> Vec<(u16,u16)> {
+    let Some(map) = sim.zone_grid().and_then(|g| g.map_for(reach.zone)) else {
+        return Vec::new();
+    };
+    let length = distance_sq(home, enemy);
+    let mut candidates = Vec::new();
+    let mut seen = BTreeSet::new();
+    for x in home.0.min(enemy.0).saturating_sub(6)..=home.0.max(enemy.0).saturating_add(6) {
+        for y in home.1.min(enemy.1).saturating_sub(6)..=home.1.max(enemy.1).saturating_add(6) {
+            let c = (x,y);
+            if !bridges::deck_at(sim, c) || seen.contains(&c)
+                || map.zone_at(x,y,MovementLayer::Bridge) != reach.component { continue; }
+            let span = bridges::deck_of(sim, c);
+            seen.extend(span.iter().copied());
+            let near = distance_sq(c,home);
+            let far = distance_sq(c,enemy);
+            if near >= length || far >= length || near + far > length { continue; }
+            let mut approaches = [None,None];
+            for axis in [true,false] {
+                let mut sides = [None,None];
+                for &(a,b) in &span {
+                    for (i,d) in [-1,1].into_iter().enumerate() {
+                        let step = |n| if axis {(a.saturating_add_signed(n),b)}
+                            else {(a,b.saturating_add_signed(n))};
+                        let at = step(d);
+                        if bridges::deck_at(sim,at) || reach_at(sim,reach.zone,at)!=Some(reach)
+                            || reach_at(sim,reach.zone,step(2*d))!=Some(reach) {continue;}
+                        let rank = (distance_sq(home,at),at);
+                        if sides[i].is_none_or(|old| rank < old) {sides[i]=Some(rank);}
+                    }
+                }
+                if let [Some(a),Some(b)] = sides {
+                    approaches[usize::from(axis)] = Some(a.min(b));
+                }
+            }
+            if approaches.iter().any(Option::is_some) {
+                candidates.push((near + far + near / 2, c, approaches));
+            }
+        }
+    }
+    // A ramp may belong to the adjacent span of the same crossing.
+    let Some(&(_,center,_)) = candidates.iter().min() else {return Vec::new()};
+    let mut posts = Vec::new();
+    for axis in 0..2 {
+        if let Some((_,cell)) = candidates.iter()
+            .filter(|(_,c,_)| distance_sq(center,*c) <= 8*8)
+            .filter_map(|(_,_,slots)| slots[axis])
+            .min()
+            && !posts.contains(&cell)
+        {
+            posts.push(cell);
+        }
+    }
+    posts
 }
 
 /// The home bank of a bridge or a narrow strip between two stretches of
@@ -4014,7 +4142,9 @@ fn post_pickets(
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let frame = view.frame;
-    let gates = state.gates.clone();
+    let mut gates = state.gates.clone();
+    let crossing = |cell| tuning.next_gen && beside_span(sim,cell);
+    gates.sort_by_key(|&g| !crossing(g));
     let rally = state.rally;
     let picket_cost = if tuning.group_forces {
         WATCH_CHEAP_COST
@@ -4026,7 +4156,7 @@ fn post_pickets(
     } else {
         PICKET_FRAMES
     };
-    let watched = |gate: (u16, u16)| distance_sq(gate, rally) <= PICKET_SKIP * PICKET_SKIP;
+    let watched = |gate: (u16, u16)| !crossing(gate) && distance_sq(gate, rally) <= PICKET_SKIP * PICKET_SKIP;
     state.pickets.retain(|(id, gate)| {
         land.iter().any(|unit| unit.id == *id) && gates.contains(gate) && !watched(*gate)
     });
@@ -4034,14 +4164,17 @@ fn post_pickets(
         if watched(gate) || state.pickets.iter().any(|&(_, other)| other == gate) {
             continue;
         }
-        if state.picket_frame != 0 && frame.saturating_sub(state.picket_frame) < picket_frames {
+        if state.picket_frame != 0 && frame.saturating_sub(state.picket_frame) < if crossing(gate) { 150 } else { picket_frames } {
             break;
         }
-        let forward = tuning.next_gen && distance_sq(gate, view.base_center) > home_radius * home_radius;
+        let forward = crossing(gate) || tuning.next_gen && distance_sq(gate, view.base_center) > home_radius * home_radius;
         let pick = land
             .iter()
             .filter(|unit| matches!(unit.kind, Kind::Infantry | Kind::Vehicle))
-            .filter(|unit| !unit.deployed && Some(unit.id) != state.scout)
+            .filter(|unit| Some(unit.id) != state.scout && !unit.deploy_transitioning
+                && !orders.held(unit.id)
+                && (!unit.deployed || (crossing(gate) && unit.kind == Kind::Infantry
+                    && profiles.get(unit.type_id).is_some_and(|p| p.deploys))))
             .filter(|unit| {
                 !state.wave.contains(&unit.id)
                     && !state.pickets.iter().any(|(id, _)| *id == unit.id)
@@ -4050,8 +4183,12 @@ fn post_pickets(
             .filter(|unit| {
                 profiles
                     .get(unit.type_id)
-                    .is_some_and(|p| p.cost <= picket_cost && !p.parasite && p.hits_ground())
+                    .is_some_and(|p| (p.cost <= picket_cost || crossing(gate) && p.cost <= picket_cost * 3)
+                        && !p.parasite && p.hits_ground())
             })
+            .filter(|unit| !crossing(gate) || profiles.get(unit.type_id)
+                .is_some_and(|p| p.ground_range.max(p.deployed_range) >= 3
+                    && !p.repairs && !p.parasite))
             .filter(|unit| unit_reaches(sim, profiles, unit, gate, 3))
             .min_by_key(|unit| {
                 (
@@ -4077,17 +4214,26 @@ fn post_pickets(
             let cell = reach_of(sim, profiles, unit)
                 .and_then(|reach| reach_cell(sim, reach, *gate, 3))
                 .unwrap_or(*gate);
+            let arrival = if crossing(*gate) {4} else {9};
             if tuning.next_gen && tuning.deploy_infantry
-                && distance_sq(*gate, view.base_center) > home_radius * home_radius
-                && distance_sq(unit.cell, cell) <= 9
+                && (crossing(*gate) || distance_sq(*gate, view.base_center) > home_radius * home_radius)
+                && distance_sq(unit.cell, cell) <= arrival
                 && unit.kind == Kind::Infantry && !unit.deployed && !unit.deploy_transitioning
                 && !orders.held(unit.id) && state.mode != Mode::Retreat
                 && profiles.get(unit.type_id).is_some_and(|p| p.deploys && p.deployed_range > 0)
             {
                 orders.deploy(state, unit);
                 orders.hold(unit.id);
-            } else if distance_sq(unit.cell, cell) > 9 {
-                if tuning.group_forces {
+                log.push(format!("deploys lookout {} at {:?}", unit.id,unit.cell));
+            } else if distance_sq(unit.cell, cell) > arrival && !unit.deploy_transitioning {
+                if crossing(*gate) && unit.deployed && unit.kind == Kind::Infantry && !orders.held(unit.id) {
+                    orders.deploy(state, unit);
+                    orders.hold(unit.id);
+                    continue;
+                }
+                if crossing(*gate) && distance_sq(unit.cell,cell) <= 9 && !orders.firing(unit.id) {
+                    orders.move_to_exact(state, unit, cell);
+                } else if tuning.group_forces {
                     orders.march(state, &[*unit], cell, tuning.next_gen);
                 } else if tuning.next_gen {
                     orders.reposition(state, unit, cell);
@@ -4096,6 +4242,9 @@ fn post_pickets(
                 }
             }
         }
+    }
+    for &(id,gate) in &posts {
+        if crossing(gate) { orders.hold(id); }
     }
     posts.into_iter().map(|(id, _)| id).collect()
 }

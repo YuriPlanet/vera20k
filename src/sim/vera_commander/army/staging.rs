@@ -161,7 +161,29 @@ pub(super) fn regroup(
         let ax = i64::from(state.step.0) - i64::from(center.0);
         let ay = i64::from(state.step.1) - i64::from(center.1);
         let ahead = dx * ax + dy * ay > (dx * ay - dy * ax).abs();
-        if distance_sq(u.cell, goal) > 4 && !(ahead && safe(u.cell, 1)) {
+        // So can one off to the side that is still in front: a closing move
+        // would turn it around, and the next step would turn it back again.
+        // Launchers and repairers still drop behind the screen.
+        let waits = orders::on_land(u)
+            && rank < 2
+            && dx * ax + dy * ay > 0
+            && safe(u.cell, 1)
+            && (orders.settled(state, u) || orders.reversing_march(state, u, goal));
+        // The slots move with the centroid. Finish the trip to a slot that
+        // is still safe instead of chasing each small shift.
+        let closing = orders::on_land(u)
+            && orders.current_leg(state, u, MOVE, goal).is_some_and(|cell| safe(cell, 1));
+        if orders.firing(u.id) {
+            assigned += 1;
+            continue;
+        }
+        if waits {
+            if !orders.settled(state, u) {
+                orders.move_to(state, &[u], u.cell);
+            }
+        } else if closing {
+            // Already on its way.
+        } else if distance_sq(u.cell, goal) > 4 && !(ahead && safe(u.cell, 1)) {
             orders.move_to(state, &[u], goal);
         } else if state
             .orders

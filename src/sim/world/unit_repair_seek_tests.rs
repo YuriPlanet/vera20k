@@ -1102,3 +1102,22 @@ fn fix_original_bugs_tank_exit_ra2_depot_order_during_production_exit() {
         }
     }
 }
+
+#[test]
+fn commander_repair_assignments_exclude_the_native_depot_seek() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+    let Some((mut sim, rules, _)) = scene() else {return};
+    let owner = sim.interner.get("Russians").unwrap();
+    spawn(&mut sim, &rules, "GADEPT", "Russians", 24, 20);
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    assert!(house.commander_controls_units(&rules));
+    for (x, mission) in [(14, MissionType::Guard), (16, MissionType::AreaGuard)] {
+        let tank = damaged_tank(&mut sim, &rules, "HTNK", "Russians", (x,14), mission);
+        seek(&mut sim, &rules, tank);
+        assert_eq!(queued(&sim,tank),MissionId::NONE);
+        assert!(sim.substrate.entities.get(tank).unwrap().navigation.nav_com().is_none());
+    }
+}

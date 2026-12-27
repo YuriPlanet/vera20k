@@ -29,6 +29,14 @@ fn idle(unit: &Own, commander_control: bool) -> bool {
             && matches!(unit.mission, Some(MissionType::Rescue | MissionType::Hunt))))
 }
 
+/// Infantry and vehicles that drive or walk now, whatever their type.
+pub(super) fn on_land(unit: &Own) -> bool {
+    matches!(unit.kind, super::Kind::Infantry | super::Kind::Vehicle)
+        && !unit.airborne
+        && !unit.deployed
+        && !unit.deploy_transitioning
+}
+
 fn attack_move(entity_id: u64, cell: Cell) -> Command {
     Command::AttackMove {
         entity_id,
@@ -47,6 +55,7 @@ pub(crate) struct Orders<'a> {
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
     hold: BTreeSet<u64>,
+    firing: BTreeSet<u64>,
     /// Projected damage from this decision only. Siege, individual fire and
     /// the final group order all need to know which targets are covered.
     assigned_damage: BTreeMap<u64, i64>,
@@ -62,6 +71,7 @@ impl<'a> Orders<'a> {
             avoid: None,
             groups: Vec::new(),
             hold: BTreeSet::new(),
+            firing: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
         }
     }
@@ -114,6 +124,16 @@ impl<'a> Orders<'a> {
                 .avoid
                 .as_ref()
                 .is_some_and(|avoid| avoid.unit_attacking_passive_structure(unit.id))
+    }
+
+    pub(super) fn sustain(&mut self, id: u64) {
+        if !self.avoid.as_ref().is_some_and(|a| a.unit_attacking_passive_structure(id)) {
+            self.firing.insert(id);
+        }
+    }
+
+    pub(super) fn firing(&self, id: u64) -> bool {
+        self.firing.contains(&id)
     }
 
     fn issue(
@@ -312,6 +332,78 @@ impl<'a> Orders<'a> {
         shift <= 9 || dot2 < 0 || (shift >= 100 && dot2 < i64::from(remaining))
     }
 
+    /// The destination of the unit's unfinished leg of this `kind`, if `next`
+    /// asks for the same trip. A moving column's center or a snapped cell
+    /// shifts a little between thinks. For land units that still confirms the
+    /// leg, but only within the arrival radius of its original destination,
+    /// so a drifting goal cannot be ignored for long.
+    pub(super) fn current_leg(
+        &self,
+        state: &ArmyState,
+        unit: &Own,
+        kind: u8,
+        next: Cell,
+    ) -> Option<Cell> {
+        let last = state.orders.get(&unit.id).filter(|last| last.kind == kind)?;
+        let prior = decode_cell_key(last.target);
+        let land = on_land(unit);
+        // Fire met on the way does not end the trip. A passive building
+        // does distract from it, and must stay subject to the breakout.
+        let under_way = unit.mission == Some(MissionType::Move)
+            || (land
+                && unit.mission == Some(MissionType::Attack)
+                && !self
+                    .avoid
+                    .as_ref()
+                    .is_some_and(|avoid| avoid.unit_attacking_passive_structure(unit.id)));
+        let same = prior == next
+            || (land
+                && distance_sq(prior, next) <= 9
+                && self.frame.saturating_sub(last.frame) < 120);
+        (under_way
+            && same
+            && distance_sq(unit.cell, prior) > 9
+            && !self.repeat(unit, last, Some(prior)))
+        .then_some(prior)
+    }
+
+    /// Renew the unit's leg if `next` confirms it: the assignment, not the
+    /// engine order.
+    fn renew_leg(&self, state: &mut ArmyState, unit: &Own, kind: u8, next: Cell) -> bool {
+        if self.current_leg(state, unit, kind, next).is_none() {
+            return false;
+        }
+        if let Some(last) = state.orders.get_mut(&unit.id) {
+            last.frame = self.frame;
+        }
+        true
+    }
+
+    /// A land unit rolling up to its goal need not turn around for a new one
+    /// just behind it: it is within the arrival radius of both.
+    fn overshoots(&self, state: &ArmyState, unit: &Own, next: Cell) -> bool {
+        on_land(unit)
+            && unit.mission == Some(MissionType::Move)
+            && state.orders.get(&unit.id).is_some_and(|last| {
+                let prior = decode_cell_key(last.target);
+                let remaining = distance_sq(unit.cell, prior);
+                let onward = distance_sq(unit.cell, next);
+                last.kind == ATTACK_MOVE
+                    && remaining <= 9
+                    && onward <= 9
+                    && distance_sq(prior, next) > remaining + onward
+            })
+    }
+
+    /// Whether the unit was recently told to move to where it now stands.
+    pub(super) fn settled(&self, state: &ArmyState, unit: &Own) -> bool {
+        state.orders.get(&unit.id).is_some_and(|last| {
+            last.kind == MOVE
+                && self.frame.saturating_sub(last.frame) < 180
+                && distance_sq(unit.cell, decode_cell_key(last.target)) <= 4
+        })
+    }
+
     pub(super) fn march(&mut self, state: &mut ArmyState, units: &[&Own], next: Cell, steady: bool) {
         if !steady || state.mode == super::Mode::Retreat {
             return self.attack_move(state, units, next);
@@ -320,13 +412,10 @@ impl<'a> Orders<'a> {
         for &u in units {
             // A long march can outlast the turn guard. Renew only a
             // confirmed leg, never the conflicting destination.
-            if let Some(o) = state.orders.get_mut(&u.id)
-                && o.kind == ATTACK_MOVE && decode_cell_key(o.target) == next
-                && u.mission == Some(MissionType::Move)
-                && distance_sq(u.cell, next) > 9 && !self.repeat(u, o, Some(next))
+            if !self.firing(u.id) && !self.renew_leg(state, u, ATTACK_MOVE, next)
+                && !self.in_transit(state, u, next)
+                && !self.overshoots(state, u, next)
             {
-                o.frame = self.frame;
-            } else if !self.in_transit(state, u, next) {
                 moving.push(u);
             }
         }
@@ -336,7 +425,9 @@ impl<'a> Orders<'a> {
     /// Noncombat repositioning only. Urgent retreat, repairs and avoidance
     /// use move_to directly, including when they reverse a recent march.
     pub(super) fn reposition(&mut self, state: &mut ArmyState, unit: &Own, next: Cell) {
-        if state.mode == super::Mode::Retreat || !self.in_transit(state, unit, next) {
+        if state.mode == super::Mode::Retreat
+            || (!self.firing(unit.id) && !self.renew_leg(state, unit, MOVE, next) && !self.in_transit(state, unit, next))
+        {
             self.move_to(state, &[unit], next);
         }
     }
@@ -870,4 +961,104 @@ fn a_reconfirmed_march_ignores_one_reverse_order_but_can_change_course() {
     assert_eq!(state.orders[&9].target, cell_key((50,40)));
     turn(420).march(&mut state, &[&u], (10, 40), true);
     assert_eq!(state.orders[&9].target, cell_key((10,40)));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_shifting_goal_keeps_land_units_on_course_against_a_competing_order() {
+    use super::Kind;
+    for (kind, mission) in [
+        (Kind::Infantry, MissionType::Move),
+        (Kind::Vehicle, MissionType::Move),
+        (Kind::Vehicle, MissionType::Attack),
+    ] {
+        let u = Own { kind, mission: Some(mission),
+            ..super::tests::engineer_at(9, (30, 40)) };
+        let mut state = ArmyState::default();
+        let turn = |frame| Orders::new(InternedId::default(), 0, frame);
+        turn(0).march(&mut state, &[&u], (50, 40), true);
+        for t in (30..=600).step_by(30) {
+            let mut orders = turn(t);
+            // The column's center wavers while another job calls it back.
+            let y = if t % 60 == 0 { 39 } else { 42 };
+            orders.march(&mut state, &[&u], (50, y), true);
+            orders.march(&mut state, &[&u], (10, 40), true);
+            orders.reposition(&mut state, &u, (12, 40));
+            assert!(orders.groups().is_empty(), "turned at {t}");
+            assert_eq!(state.orders[&9].target, cell_key((50, 40)));
+        }
+        // A real change of goal goes through, and urgent orders always do.
+        turn(630).march(&mut state, &[&u], (58, 42), true);
+        assert_eq!(state.orders[&9].target, cell_key((58, 42)));
+        turn(660).defend(&mut state, &[&u], (10, 40));
+        assert_eq!(state.orders[&9].kind, INTERCEPT);
+        turn(690).withdraw(&mut state, &u, (10, 40));
+        assert_eq!(state.orders[&9].kind, WITHDRAW);
+        state.mode = super::Mode::Retreat;
+        turn(720).march(&mut state, &[&u], (12, 40), true);
+        assert_eq!(state.orders[&9].target, cell_key((12, 40)));
+        turn(750).reposition(&mut state, &u, (50, 40));
+        assert_eq!(state.orders[&9].kind, MOVE);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn an_unconfirmed_leg_still_expires() {
+    let u = Own { kind: super::Kind::Vehicle, mission: Some(MissionType::Move),
+        ..super::tests::engineer_at(9, (30, 40)) };
+    let mut state = ArmyState::default();
+    let turn = |frame| Orders::new(InternedId::default(), 0, frame);
+    turn(0).march(&mut state, &[&u], (50, 40), true);
+    turn(90).march(&mut state, &[&u], (10, 40), true);
+    assert_eq!(state.orders[&9].target, cell_key((50, 40)));
+    turn(120).march(&mut state, &[&u], (10, 40), true);
+    assert_eq!(state.orders[&9].target, cell_key((10, 40)));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_repeated_reposition_is_not_reversed_by_a_routine_march() {
+    let u = Own { kind: super::Kind::Vehicle, mission: Some(MissionType::Move),
+        ..super::tests::engineer_at(9, (30, 40)) };
+    let mut state = ArmyState::default();
+    let turn = |frame| Orders::new(InternedId::default(), 0, frame);
+    for t in (0..=300).step_by(30) {
+        turn(t).reposition(&mut state, &u, (50, 40));
+        turn(t).march(&mut state, &[&u], (10, 40), true);
+        assert_eq!(state.orders[&9].kind, MOVE);
+        assert_eq!(state.orders[&9].target, cell_key((50, 40)));
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn an_arriving_tank_does_not_turn_around_for_a_goal_just_behind_it() {
+    let mut u = Own { kind: super::Kind::Vehicle, mission: Some(MissionType::Move),
+        ..super::tests::engineer_at(9, (30, 40)) };
+    let mut state = ArmyState::default();
+    let turn = |frame| Orders::new(InternedId::default(), 0, frame);
+    turn(0).march(&mut state, &[&u], (50, 40), true);
+    u.cell = (48, 40);
+    turn(150).march(&mut state, &[&u], (46, 40), true);
+    assert_eq!(state.orders[&9].target, cell_key((50, 40)));
+    turn(150).march(&mut state, &[&u], (56, 40), true);
+    assert_eq!(state.orders[&9].target, cell_key((56, 40)));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn active_fire_blocks_regrouping_but_allows_retreat() {
+    let u = Own {kind: super::Kind::Infantry, ..super::tests::engineer_at(4, (15, 15))};
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(InternedId::default(), 60, 60);
+    orders.sustain(u.id);
+    orders.reposition(&mut state, &u, (40, 40));
+    orders.march(&mut state, &[&u], (35, 35), true);
+    assert!(orders.groups().is_empty());
+    orders.intercept(&mut state, &[&u], (35, 35));
+    assert_eq!(state.orders[&u.id].kind, INTERCEPT);
+    state.mode = super::Mode::Retreat;
+    orders.reposition(&mut state, &u, (40, 40));
+    assert_eq!(state.orders[&u.id].kind, MOVE);
 }
