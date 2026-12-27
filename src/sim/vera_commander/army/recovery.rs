@@ -152,6 +152,35 @@ pub(super) fn pull_back(
             continue;
         }
         let incoming = fire(u.cell, p);
+        // A short, favorable exchange can finish before the next recall.
+        // Keep the original attack timestamp so this cannot renew itself.
+        if state.mode != Mode::Retreat
+            && u.kind == Kind::Vehicle
+            && u.mission == Some(MissionType::Attack)
+            && u.hp > p.hp / 3
+            && let Some(last) = state.orders.get(&u.id)
+            && last.kind == ATTACK && view.frame.saturating_sub(last.frame) < 135
+            && sim.entities().attack_target_of(u.id)
+                == Some(crate::sim::combat::TargetKind::Entity(last.target))
+            && let Some(target) = view.contact(last.target)
+            && target.kind == Kind::Defense && orders.needs_fire(target)
+            && let Some(tower) = profiles.get(target.type_id)
+            && let Some(gun) = fighting_profile(profiles, u)
+        {
+            let volley = objective::damage_in_reach(
+                sim, u, gun, target, tower, distance_sq(u.cell, target.cell),
+            );
+            let remaining = orders.remaining_hp(target);
+            if volley > 0 && remaining <= volley * 3 {
+                let frames = (remaining * 45 + volley - 1) / volley + 15;
+                if i64::from(view.frame.saturating_sub(last.frame)) + frames <= 135
+                    && incoming.saturating_mul(frames) < i64::from(u.hp - p.hp / 4) * 1000 {
+                    orders.assign_damage(target, volley);
+                    orders.hold(u.id);
+                    continue;
+                }
+            }
+        }
         let naval = u.kind == Kind::Naval || p.naval;
         let engaged = u.mission == Some(MissionType::Attack)
             || (naval
