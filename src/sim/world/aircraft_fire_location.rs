@@ -335,7 +335,7 @@ pub(super) fn aircraft_cell_free_for_landing(
         match entity.navigation.nav_com() {
             Some(NavTargetRef::Object { id }) => entities
                 .get(id)
-                .filter(|e| e.category() == EntityCategory::Unit)
+                .filter(|e| e.category().is_unit())
                 .map(|e| e.stable_id()),
             _ => None,
         }

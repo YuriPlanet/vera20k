@@ -16,6 +16,7 @@
 //! track_host_tests::accepted_chain_preserves_call_budget_and_reloads_callback_queue_once.
 
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;

@@ -635,7 +635,7 @@ impl Simulation {
 /// Whether one of the commander's own structures counts for Short Game.
 pub fn sustains_base(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     sim.entities().get(id).is_some_and(|entity| {
-        entity.category() == crate::map::entities::EntityCategory::Structure
+        entity.category().is_structure()
             && entity.tracking_facts().sustains_base(rules.ares_form())
     })
 }
@@ -743,7 +743,7 @@ pub(crate) fn report_enemy_loss(
     let Some((victim, status)) = entities.get_with_status(id) else {
         return;
     };
-    let building = victim.category() == crate::map::entities::EntityCategory::Structure;
+    let building = victim.category().is_structure();
     if status.in_limbo()
         || victim.tracking_facts().dont_score()
         || (building && victim.building_loss_index() == -1)

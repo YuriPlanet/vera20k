@@ -4,6 +4,7 @@
 //! owns transitions and completes in the object's Techno AI turn. Only the
 //! separate Building +604 hold clock belongs to the Gate owner.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -51,7 +52,7 @@ pub(crate) fn request_gate_open_for_cell(
     // Only a Structure can be a Gate. With none among the others the walk
     // below skips every candidate, so its list is not built (VERA-only,
     // results unchanged).
-    if !others().any(|id| substrate.entities.category_of(id) == Some(EntityCategory::Structure)) {
+    if !others().any(|id| substrate.entities.category_of(id).is_some_and(|c| c.is_structure())) {
         return true;
     }
     let candidates: Vec<u64> = others().collect();
@@ -60,7 +61,7 @@ pub(crate) fn request_gate_open_for_cell(
             continue;
         };
         let candidate_mission = candidate_hot.mission();
-        if candidate.category() != EntityCategory::Structure
+        if !candidate.category().is_structure()
             || !interner
                 .object_type(candidate.type_ref(), rules)
                 .is_some_and(|obj| obj.gate)

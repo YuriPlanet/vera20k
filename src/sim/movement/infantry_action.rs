@@ -28,7 +28,6 @@
 //! ([`tests`]); `tools/spatial_oracle/jumpjet_infantry_crash.py` runs its kill
 //! and fall (`world::jumpjet_infantry_tests`).
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::infantry_sequence::{action_kind, action_record};
@@ -155,7 +154,7 @@ pub fn in_death_sequence(doing: i32) -> bool {
 /// The native Infantry locomotor-class test, independent of which families
 /// have migrated their presentation to Doing/Stage.
 pub(crate) fn uses_jumpjet_locomotor(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Infantry
+    entity.category().is_infantry()
         && entity
             .locomotor
             .as_ref()
@@ -312,7 +311,7 @@ pub fn foot_play_idle_animation(
     if !substrate
         .entities
         .get(id)
-        .is_some_and(|actor| actor.category() == EntityCategory::Infantry)
+        .is_some_and(|actor| actor.category().is_infantry())
     {
         return;
     }
@@ -1042,7 +1041,7 @@ impl Simulation {
         // Original51BCA4/51BCAC and51BF5E/51BF66 test Object+90, not
         // Health or the presentation death flag. Retained death sequences
         // still reach Fear -> Fire -> Sequencer until actual UnInit.
-        if actor.category() != EntityCategory::Infantry
+        if !actor.category().is_infantry()
             || !self.substrate.entities.status_at(slot).is_object_alive()
         {
             return Ok(DamageCommitReceipt::default());
@@ -1741,7 +1740,7 @@ impl Simulation {
             .entities
             .get_with_hot(id)
             .is_some_and(|(actor, hot)| {
-                actor.category() == EntityCategory::Infantry
+                actor.category().is_infantry()
                     && hot.mission().effective().known()
                         == Some(crate::sim::mission::MissionType::Move)
                     && super::motion_query::is_moving(actor) == Some(false)
@@ -1852,7 +1851,7 @@ pub(crate) fn infantry_target_change_action(
     let Some((actor, core)) = substrate.entities.get_with_core(id) else {
         return false;
     };
-    if actor.category() != EntityCategory::Infantry || core.health().current() <= 0 {
+    if !actor.category().is_infantry() || core.health().current() <= 0 {
         return false;
     }
     let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {

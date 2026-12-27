@@ -268,9 +268,8 @@ fn match_cheat_b2_world(clones: bool, independent: bool, limited: bool) -> (
     (owner,rules,sim,first,second)
 }
 fn match_cheat_b2_tanks(sim:&Simulation)->Vec<u64> {
-    use crate::map::entities::EntityCategory;
     let owner=sim.houses().order()[0];
-    let mut ids:Vec<_>=sim.entities().ids_of_categories(|c|c==EntityCategory::Unit)
+    let mut ids:Vec<_>=sim.entities().ids_of_categories(|c|c.is_unit())
         .into_iter().filter(|&id|sim.entities().get_with_status(id).is_some_and(|(e,status)|
             e.owner()==owner && sim.interner().resolve(e.type_ref())=="B2TANK"
                 && status.is_object_alive() && !status.in_limbo())).collect();
@@ -944,7 +943,7 @@ fn match_cheat_b2b_computer_explicit_native_factory_ai_completion() {
             if sim.entities().get_with_status(held).is_some_and(|(_,status)|!status.in_limbo()) {break;}
             match_cheat_b2_tick(&mut sim,&rules);
         }
-        let mut ids:Vec<_>=sim.entities().ids_of_categories(|c|c==crate::map::entities::EntityCategory::Unit)
+        let mut ids:Vec<_>=sim.entities().ids_of_categories(|c|c.is_unit())
             .into_iter().filter(|id|sim.entities().get_with_status(*id).is_some_and(|(e,status)|
                 e.owner()==owner && sim.interner().resolve(e.type_ref())=="B2AITANK"
                     && status.is_object_alive() && !status.in_limbo())).collect();

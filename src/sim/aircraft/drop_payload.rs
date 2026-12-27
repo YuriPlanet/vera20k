@@ -307,7 +307,7 @@ fn drop_passenger(
         && substrate
             .entities
             .get(passenger)
-            .is_some_and(|rider| rider.category() != EntityCategory::Infantry)
+            .is_some_and(|rider| !rider.category().is_infantry())
     {
         let Some((plane_entity, plane_status)) = substrate.entities.get_with_status(plane) else {
             return Err(DepartureFailure::Placement);
@@ -489,7 +489,7 @@ pub(crate) fn spawn_parachuted(
     // Infantry or Unit takes its configured mission after the placement.
     let phobos_foot =
         rules.phobos() && matches!(category, EntityCategory::Infantry | EntityCategory::Unit);
-    if !phobos_foot && category != EntityCategory::Infantry {
+    if !phobos_foot && !category.is_infantry() {
         return Ok(());
     }
     let human = owner_is_human(&sim.session, &sim.houses, owner);
@@ -519,7 +519,7 @@ pub(crate) fn spawn_parachuted(
             mission,
         );
     }
-    if category != EntityCategory::Infantry {
+    if !category.is_infantry() {
         return Ok(());
     }
     #[cfg(any(test, feature = "test-support"))]
@@ -633,7 +633,7 @@ fn paradrop(
     let on_bridge = entities
         .get_mut_with_status(passenger)
         .is_some_and(|(rider, status)| {
-            if rider.category() == EntityCategory::Infantry {
+            if rider.category().is_infantry() {
                 rider.seldom.sub_cell.hold(spot);
             } else {
                 rider.seldom.sub_cell.release();

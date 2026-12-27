@@ -7,7 +7,6 @@
 //! No Logic/Display registration, native Create_ID or private deletion queue.
 
 use super::{FrameEffects, SimSoundEvent, Simulation};
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -368,7 +367,7 @@ impl Simulation {
             );
             if let TargetKind::Entity(target_id) = target
                 && let Some(building) = self.substrate.entities.get(target_id)
-                && building.category() == EntityCategory::Structure
+                && building.category().is_structure()
             {
                 let (width, height) = building.seldom.type_facts.foundation().dimensions();
                 distance = distance

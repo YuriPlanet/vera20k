@@ -351,7 +351,7 @@ pub fn render_game<S>(
         .frame(state.match_state.sim_runtime)
         .is_some_and(|frame| {
             let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
                     && entity.selected
             };
             let found = cursor_targets

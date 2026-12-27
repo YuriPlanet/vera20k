@@ -586,7 +586,7 @@ impl<'a> FireSubject<'a> {
             tethered,
             radio_link: match radio_link {
                 None => RadioLink::None,
-                Some(contact) if contact.category() == EntityCategory::Structure => {
+                Some(contact) if contact.category().is_structure() => {
                     RadioLink::Building
                 }
                 Some(_) => RadioLink::Other,
@@ -693,7 +693,7 @@ impl<'a> FireSubject<'a> {
                         loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
                             || loco.is_overridden()
                     }) && entity.chrono_warp_latch();
-                    let deploying = category == EntityCategory::Unit
+                    let deploying = category.is_unit()
                         && entity.mission_leaf.as_unit().is_some_and(|leaf| {
                             leaf.deploy_begin_active() != 0 || leaf.deploy_reverse_active() != 0
                         });
@@ -747,7 +747,7 @@ impl<'a> FireSubject<'a> {
                             organic: target_obj.organic,
                             is_simple_deployer: target_obj.is_simple_deployer,
                             non_vehicle: target_obj.non_vehicle,
-                            is_1x1_with_undeploy: category == EntityCategory::Structure
+                            is_1x1_with_undeploy: category.is_structure()
                                 && target_obj.is_1x1_with_undeploy(),
                             allow_airstrike: target_obj.allow_airstrike,
                             can_c4: target_obj.can_c4,
@@ -1179,7 +1179,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             return 0;
         };
         let invisible = obj.invisible
-            || target.category() == EntityCategory::Structure && obj.invisible_in_game;
+            || target.category().is_structure() && obj.invisible_in_game;
         // Fast path: an ordinary visible, non-cloaking, non-tunnel target always
         // reports VisualType 0 without querying fog sensors or reading Box<Seldom>.
         if !invisible
@@ -1282,7 +1282,7 @@ impl FireQuery for WorldQuery<'_, '_> {
         let Some(target) = self.target.entity else {
             return i32::from(crate::sim::world::display_layers::DisplayLayer::GROUND.index());
         };
-        if target.category() != EntityCategory::Structure
+        if !target.category().is_structure()
             && target.locomotor.as_ref().is_none_or(|loco| {
                 !matches!(
                     loco.active_kind(),
@@ -1318,7 +1318,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             // an already-resolved real `target_center_cell` skips both world
             // coordinate conversion and redundant cell lookups without changing
             // fallback-cell stamps.
-            if target.category() != EntityCategory::Structure
+            if !target.category().is_structure()
                 && let Some(cell @ NativeCellIdentity::Real(_)) = self.target_center_cell
             {
                 cell
@@ -1736,7 +1736,7 @@ impl WorldQuery<'_, '_> {
     fn direction(&self) -> u16 {
         let subject = self.subject;
         let firer = subject.firer;
-        if firer.category() == EntityCategory::Structure {
+        if firer.category().is_structure() {
             return subject.target.map_or(0, |target| {
                 super::fire_coord::building_direction_to(
                     subject.entities,

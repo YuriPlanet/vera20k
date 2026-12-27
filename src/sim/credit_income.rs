@@ -15,7 +15,6 @@
 //! - Part of sim/ — depends on rules/ and sim/ only. NEVER on render/, ui/,
 //!   audio/ or net/.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -186,7 +185,7 @@ fn stock_produce_cash_on_owner_change(
     let Some(entity) = substrate.entities.get(stable_id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
@@ -267,7 +266,7 @@ fn ares_produce_cash_on_owner_change(
     let Some(entity) = substrate.entities.get(stable_id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || !houses
             .get(&old_owner)
             .is_some_and(|house| house.multiplay_passive())
@@ -437,7 +436,7 @@ fn stock_produce_cash_step(
     let Some(entity) = entities.get(stable_id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let frame = binary_frame;
@@ -514,7 +513,7 @@ fn ares_produce_cash_step(
     let Some(entity) = substrate.entities.get(stable_id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let owner = entity.owner();

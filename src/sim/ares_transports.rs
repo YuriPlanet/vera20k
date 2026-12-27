@@ -16,7 +16,6 @@
 //!   (`100145B0`, hook `0x44D8A1`), on every Sell_Back (`10016970`, hook
 //!   `0x447113`) and on ChangeOwner (`100163B0`, hook `0x448277`).
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -84,7 +83,7 @@ impl Simulation {
         if types.is_empty() {
             return;
         }
-        let building = entity.category() == EntityCategory::Structure;
+        let building = entity.category().is_structure();
         let occupiable = building && object.can_be_occupied;
         // Discovery can open a building while its footprint is still being
         // placed. In that case placement will publish the full garrison once.

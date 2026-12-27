@@ -5,7 +5,6 @@
 
 use super::{ObjectAiCtx, Simulation, target_scan};
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -54,7 +53,7 @@ pub(super) fn mission_patrol(
     ctx: &mut ObjectAiCtx<'_>,
 ) -> i32 {
     let actor = sim.substrate.entities.get(id).expect("Patrol receiver");
-    if actor.category() == EntityCategory::Unit {
+    if actor.category().is_unit() {
         let ticks = sim
             .object_type(actor.type_ref(), rules)
             .map_or(0, |t| t.deploy_time_ticks);
@@ -996,7 +995,7 @@ fn healthy_allied_building_for_engineer(
     rules: &RuleSet,
 ) -> bool {
     let actor = entities.get(id).unwrap();
-    if actor.category() != EntityCategory::Infantry
+    if !actor.category().is_infantry()
         || !interner
             .object_type(actor.type_ref(), rules)
             .is_some_and(|t| t.engineer)
@@ -1008,7 +1007,7 @@ fn healthy_allied_building_for_engineer(
     };
     let Some((building, building_core)) = entities
         .get_with_core(target)
-        .filter(|(t, _)| t.category() == EntityCategory::Structure)
+        .filter(|(t, _)| t.category().is_structure())
     else {
         return false;
     };

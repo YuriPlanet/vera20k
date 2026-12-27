@@ -3341,7 +3341,7 @@ fn installed_campaign_runtime_receipt(
     };
     let rules = &runtime.resources.rules;
     let player_buildings: Vec<_> = sim.entities().iter_with_hot().filter_map(|(id, entity, hot)| {
-        (entity.owner() == current && entity.category() == crate::map::entities::EntityCategory::Structure)
+        (entity.owner() == current && entity.category().is_structure())
             .then(|| json!({
                 "id": id, "type": sim.interner().resolve(entity.type_ref()),
                 "cell": [entity.position.rx(), entity.position.ry()],

@@ -114,13 +114,13 @@ pub(crate) fn effect_z_adjust(
     clamp_positive: bool,
 ) -> i32 {
     if projection == EffectDepthProjection::ClampedBuilding
-        && source.category() != EntityCategory::Structure
+        && !source.category().is_structure()
     {
         return 0;
     }
     let location =
         crate::sim::movement::ground_pose::object_location(source, source_on_bridge, terrain);
-    let base = if source.category() == EntityCategory::Structure {
+    let base = if source.category().is_structure() {
         crate::sim::movement::ground_pose::building_render_order_parts(location, false, false).0
     } else {
         location
@@ -277,7 +277,7 @@ pub fn turret_pivot_coordinate(
         hot.map_or_default(crate::sim::entity_store::HotCore::body_facing),
         hot.and_then(|hot| hot.attack_target().target()),
     );
-    if entity.category() == EntityCategory::Infantry {
+    if entity.category().is_infantry() {
         return Some(
             fire_coordinate(
                 entities,
@@ -305,7 +305,7 @@ pub fn turret_pivot_coordinate(
         &source,
         obj,
     );
-    let building = entity.category() == EntityCategory::Structure;
+    let building = entity.category().is_structure();
     if building {
         if let Some((px, py)) = building_pixel_offset(base.art, &source) {
             let (dx, dy) = PixelConversionBounds::isometric_pixel_to_leptons(px, py);
@@ -554,7 +554,7 @@ pub fn fire_coordinate(
         base.locomotor_basis,
     )
     .unwrap_or((0, 0, 0));
-    if snap.category == EntityCategory::Structure
+    if snap.category.is_structure()
         && let Some((px, py)) = building_pixel_offset(art, snap)
     {
         let (dx, dy) = PixelConversionBounds::isometric_pixel_to_leptons(px, py);
@@ -588,7 +588,7 @@ pub fn fire_coordinate(
     // unset, which is exactly `building_pixel_offset` answering None (an
     // occupied building keeps its muzzle-port arm above). The checked stock
     // Battle layers leave the flag unset.
-    if snap.category == EntityCategory::Structure
+    if snap.category.is_structure()
         && building_pixel_offset(art, snap).is_none()
         && obj.barrel_anim_is_voxel
         && let Some(fire) = barrel_voxel_coordinate(entities, binary_frame, snap, obj, &base)
@@ -603,7 +603,7 @@ pub fn fire_coordinate(
     // return above, and an armed `BarrelAnimIsVoxel` type returned before
     // this block. Without ART, an occupied building retains its zero-port
     // fallback and must not enter this arm either.
-    let (voxel_x, voxel_y) = if snap.category == EntityCategory::Structure
+    let (voxel_x, voxel_y) = if snap.category.is_structure()
         && snap.garrison_fire_index.is_none()
         && obj.turret_anim_is_voxel
     {
@@ -739,7 +739,7 @@ fn fire_coordinate_base<'r>(
         y: i32::from(snap.ry) * 256 + snap.sub_y.to_num::<i32>(),
         z: source_z,
     };
-    let base = if snap.category == EntityCategory::Structure {
+    let base = if snap.category.is_structure() {
         crate::sim::movement::ground_pose::building_render_order_parts(location, false, false).0
     } else {
         location
@@ -841,7 +841,7 @@ fn fire_coordinate_base<'r>(
             half_sizes,
         ))
     });
-    let (flh_facing16, fire_facing) = if snap.category == EntityCategory::Structure {
+    let (flh_facing16, fire_facing) = if snap.category.is_structure() {
         building_fire_facings(
             entities,
             interner,
@@ -866,7 +866,7 @@ fn fire_coordinate_base<'r>(
             body: body_facing16,
             matrix: matrix_facing16,
         },
-        locomotor_basis: if snap.category == EntityCategory::Structure {
+        locomotor_basis: if snap.category.is_structure() {
             crate::util::flh_transform::FlhBasis::NoLocomotor
         } else {
             crate::util::flh_transform::FlhBasis::Locomotor(locomotor_basis)
@@ -1025,7 +1025,7 @@ fn flh_turret_space(
     category: EntityCategory,
     on_turret: bool,
 ) -> bool {
-    !rules.phobos() || (on_turret && (category == EntityCategory::Structure || obj.has_turret))
+    !rules.phobos() || (on_turret && (category.is_structure() || obj.has_turret))
 }
 
 /// `AlternateFLH.OnTurret`: the type's ART override, else `[General]`, default
@@ -1153,7 +1153,7 @@ fn open_topped_port_coordinate(
     // keeps the carrier port regardless of ApplyVehicle; an Aircraft rider
     // keeps its own FLH because the Phobos override is installed on
     // UnitClass only.
-    if rider.category() == EntityCategory::Unit
+    if rider.category().is_unit()
         && !(rules.phobos()
             && transport_obj
                 .alternate_flh_apply_vehicle()
@@ -1168,7 +1168,7 @@ fn open_topped_port_coordinate(
     if rules.phobos() {
         let mut visited = vec![transport_id];
         loop {
-            if transport.category() != EntityCategory::Unit {
+            if !transport.category().is_unit() {
                 break;
             }
             let Some(outer_id) = transport.passenger_role().open_transport_id() else {
@@ -2027,7 +2027,7 @@ mod tests {
             (INNER_ID, "INNER", EntityCategory::Unit),
             (
                 RIDER_ID,
-                if rider_category == EntityCategory::Infantry {
+                if rider_category.is_infantry() {
                     "GI"
                 } else {
                     "RIDE"

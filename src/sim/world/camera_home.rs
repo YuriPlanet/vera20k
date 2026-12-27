@@ -1,6 +1,5 @@
 //! Current-player base view selection, shared by TAction145 and the H command.
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -155,7 +154,7 @@ pub fn home_camera_coordinate(
         // store's monotone stable handles retain that order independently
         // of Logic's active-object order, including constructor Limbo.
         for (_, entity, status) in entities.iter_with_status().rev() {
-            if entity.category() != EntityCategory::Unit
+            if !entity.category().is_unit()
                 || status.in_limbo()
                 || !house_is_human_player(session, houses, entity.owner())
                 || !rules.general.base_unit_types.iter().any(|name| {

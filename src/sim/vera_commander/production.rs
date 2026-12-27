@@ -701,7 +701,7 @@ pub(crate) fn plan_with_roster(
             if can_raid_land(p)
                 && (p.mobile_gunship()
                     || p.rate_vs_buildings() > 0
-                    || (object.category == crate::map::entities::EntityCategory::Infantry
+                    || (object.category.is_infantry()
                         && airborne_infantry(p)))
             {
                 mobile_air_count += 1;
@@ -1428,7 +1428,7 @@ pub(crate) fn plan_with_roster(
             if !(object.kind.fights() || object.kind == Kind::Transport) {
                 continue;
             }
-            if object.category != crate::map::entities::EntityCategory::Unit {
+            if !object.category.is_unit() {
                 continue;
             }
             let Some(p) = profiles.get(object.type_id) else {

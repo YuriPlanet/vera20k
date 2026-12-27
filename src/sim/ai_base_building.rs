@@ -3065,7 +3065,7 @@ fn open_site(
         let category = provider.category();
         if status.in_limbo()
             || status.is_dying()
-            || (category != EntityCategory::Structure && !has_mobile)
+            || (!category.is_structure() && !has_mobile)
         {
             return None;
         }
@@ -3089,7 +3089,7 @@ fn open_site(
         if anchor == center {
             return None;
         }
-        let (w, h) = if category == EntityCategory::Structure {
+        let (w, h) = if category.is_structure() {
             provider_type.foundation.dimensions()
         } else {
             (1, 1)
@@ -3961,7 +3961,7 @@ pub(crate) fn con_yard_count(
         .values_with_status()
         .filter(|(entity, status)| {
             entity.owner() == owner
-                && entity.category() == EntityCategory::Structure
+                && entity.category().is_structure()
                 && status.is_object_alive()
                 && !status.in_limbo()
         })

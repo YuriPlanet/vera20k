@@ -22,7 +22,7 @@ pub(in crate::app::input) fn is_simple_deploy_unit(
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
 ) -> bool {
-    entity.category() == EntityCategory::Unit && object.is_simple_deployer
+    entity.category().is_unit() && object.is_simple_deployer
 }
 
 /// Infantry51EC14..51EC9F blocks Doing27..31 only when Type+6C4
@@ -34,13 +34,13 @@ fn self_deploy_is_blocked(
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
 ) -> bool {
-    (entity.category() == EntityCategory::Infantry
+    (entity.category().is_infantry()
         && object.deployer
         && object.undeploy_delay > -1
         && entity
             .infantry_sprite_pose(Default::default())
             .is_some_and(|(doing, _)| (27..=31).contains(&doing)))
-        || (entity.category() == EntityCategory::Unit
+        || (entity.category().is_unit()
             && object.passengers > 0
             && !object.is_simple_deployer
             && entity.bunker.link().installed_in().is_none()
@@ -69,7 +69,7 @@ pub(in crate::app::input) fn self_detonates(
     };
     selected_ids == [target]
         && sim.entities().get_with_status(target).is_some_and(|(entity, status)| {
-            let invisible_building = entity.category() == EntityCategory::Structure
+            let invisible_building = entity.category().is_structure()
                 && sim
                     .interner()
                     .object_type(entity.type_ref(), rules)
@@ -145,7 +145,7 @@ pub(in crate::app::input) fn ares_emp_deployer_refuses_itself(
     rules.ares()
         && actor == target
         && sim.entities().get(actor).is_some_and(|entity| {
-            entity.category() == EntityCategory::Infantry
+            entity.category().is_infantry()
                 && sim.entities().is_under_emp(actor)
                 && sim
                     .interner()
@@ -434,7 +434,7 @@ fn unit_refuses_deploy(
 ) -> bool {
     sim.entities()
         .get(id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+        .is_some_and(|entity| entity.category().is_unit())
         && (sim.unit_self_deploy_site_refused(id, rules, registry)
             || !sim.can_deploy_slash_unload(id, rules))
 }
@@ -461,7 +461,7 @@ fn self_action(
     // Unit740023/740107: a unit in a tank bunker skips the transport arm
     // and offers Deploy whenever CanDeploySlashUnload admits it; its normal
     // Unload mission releases the installed tank from the bunker.
-    if entity.category() == EntityCategory::Unit && entity.bunker.link().installed_in().is_some() {
+    if entity.category().is_unit() && entity.bunker.link().installed_in().is_some() {
         return Some(Command::DeployMcv {
             entity_id: target.stable_id,
         });
@@ -507,7 +507,7 @@ fn self_action(
     {
         return Some(command);
     }
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         // Building44731C..447358 keeps self action for cargo/garrisons or
         // factory primary selection. The tank-bunker link is separate from
         // those containers and does not grant the Building a self action.
@@ -549,7 +549,7 @@ fn self_action(
             None
         };
     }
-    if entity.category() == EntityCategory::Infantry && obj.is_some_and(|o| o.deploy_fire) {
+    if entity.category().is_infantry() && obj.is_some_and(|o| o.deploy_fire) {
         return Some(Command::ToggleInfantryDeploy {
             entity_id: target.stable_id,
         });
@@ -558,7 +558,7 @@ fn self_action(
     // DeploysInto unit or a `DeployFire=` one (`0x0074000B`, `0x007400F0`).
     obj.is_some_and(|o| {
         o.deploys_into.is_some()
-            || if entity.category() == EntityCategory::Unit {
+            || if entity.category().is_unit() {
                 o.is_simple_deployer || o.deploy_fire
             } else {
                 o.deployer

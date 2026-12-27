@@ -4513,7 +4513,7 @@ impl App {
                         frame
                             .objects()
                             .filter(|object| {
-                                object.category() != crate::map::entities::EntityCategory::Structure
+                                !object.category().is_structure()
                                     && object.is_object_alive()
                                     && !object.in_limbo()
                             })

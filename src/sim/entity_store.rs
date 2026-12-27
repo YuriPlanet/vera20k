@@ -290,7 +290,7 @@ impl EntityStore {
     #[inline]
     fn note_blocker_source(&mut self, id: u64, slot: usize) {
         self.touched.record_access();
-        if !self.touched.buildings_only || self.cols.classes.live(slot) == EntityCategory::Structure
+        if !self.touched.buildings_only || self.cols.classes.live(slot).is_structure()
         {
             self.touched
                 .blockers

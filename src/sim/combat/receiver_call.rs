@@ -22,7 +22,7 @@ pub(super) fn infantry_prone_raw_damage(
     ignore_defenses: bool,
 ) -> i32 {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
-    if target.category() != EntityCategory::Infantry
+    if !target.category().is_infantry()
         || !infantry::is_prone_for_damage(target)
         || damage <= 0
         || ignore_defenses
@@ -51,7 +51,7 @@ fn infantry_deployed_raw_damage(
         return None;
     }
     let combat = warhead.ares_combat()?;
-    if target.category() != EntityCategory::Infantry
+    if !target.category().is_infantry()
         || flags.ignore_defenses
         || !target.is_deployed()
     {
@@ -75,7 +75,7 @@ fn infantry_spared_mutation(
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> bool {
     const MUTATE_INF_DEATH: i32 = 9;
-    target.category() == EntityCategory::Infantry
+    target.category().is_infantry()
         && warhead.inf_death == MUTATE_INF_DEATH
         && crate::sim::movement::air_movement::current_fly_height(target, on_bridge, terrain) > 0
 }
@@ -206,7 +206,7 @@ pub(super) fn apply_building_receive_prelude(
 ) -> BuildingReceivePrelude {
     // The category column answers for every non-building (and a missing
     // target) without reading its record.
-    if entities.category_of(event.target_id) != Some(EntityCategory::Structure) {
+    if !entities.category_of(event.target_id).is_some_and(|c| c.is_structure()) {
         return BuildingReceivePrelude::Continue;
     }
     let Some(target) = entities.get(event.target_id) else {
@@ -432,7 +432,7 @@ pub(super) fn resolve_receive_damage_with_input(
     let target_status = target_core.status();
     let target_health = target_core.health().current();
     let target_type = interner.object_type(target.type_ref(), rules);
-    let target_is_building = target.category() == EntityCategory::Structure;
+    let target_is_building = target.category().is_structure();
     if target_is_building && building_type_gate_returns_zero(target_type, receiver_flags) {
         return None;
     }
@@ -749,7 +749,7 @@ pub(super) fn postmortem_duration_for_event(
     interner: &StringInterner,
     state: damage::DamageState,
 ) -> Option<i32> {
-    if state != damage::DamageState::Dead || target.category() != EntityCategory::Structure {
+    if state != damage::DamageState::Dead || !target.category().is_structure() {
         return None;
     }
     let warhead = interner.warhead_type(event.warhead_ref, rules)?;

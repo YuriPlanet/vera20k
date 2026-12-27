@@ -1,6 +1,7 @@
 //! IFlyControl's landing queries: the live landing base in leptons
 //! (`0x0041B6A0`) and the landing direction (`0x0041B760`).
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -18,7 +19,7 @@ pub(crate) fn landing_base(
     entities: &EntityStore,
     rules_context: Option<(&RuleSet, &StringInterner)>,
 ) -> i32 {
-    if entity.category() != EntityCategory::Aircraft {
+    if !entity.category().is_aircraft() {
         return 0;
     }
     let Some((rules, interner)) = rules_context else {
@@ -46,7 +47,7 @@ pub(crate) fn landing_base(
             .radio_contacts
             .slot(0)
             .and_then(|id| entities.get(id))
-            .filter(|contact| contact.category() == EntityCategory::Structure)
+            .filter(|contact| contact.category().is_structure())
             .and_then(|contact| {
                 interner.object_type_in_category(
                     contact.type_ref(),
@@ -105,7 +106,7 @@ pub(crate) fn phobos_dock_direction(
     rules: &RuleSet,
     interner: &StringInterner,
 ) -> PhobosDockDirection {
-    if !rules.phobos() || building.category() != EntityCategory::Structure {
+    if !rules.phobos() || !building.category().is_structure() {
         return PhobosDockDirection::Fallback;
     }
     let Some(object) =
@@ -193,7 +194,7 @@ pub(crate) fn landing_direction(
     let airport_bound = object.airport_bound;
 
     if let Some(contact) = contact {
-        if contact.category() == EntityCategory::Structure {
+        if contact.category().is_structure() {
             match phobos_dock_direction(contact, Some(entity.stable_id()), false, rules, interner) {
                 PhobosDockDirection::Override(dir) => return u16::from(dir) << 8,
                 PhobosDockDirection::BuildingFacing => {
@@ -209,7 +210,7 @@ pub(crate) fn landing_direction(
         // AirportBound=false aircraft before consulting LandingDir. Its
         // `DirType` is the high byte of the 16-bit facing, not stock's
         // three-bit octant.
-        if contact.category() != EntityCategory::Structure && !airport_bound {
+        if !contact.category().is_structure() && !airport_bound {
             return entities.body_facing_current(contact.stable_id(), frame).expect("live contact") & 0xFF00;
         }
     }
