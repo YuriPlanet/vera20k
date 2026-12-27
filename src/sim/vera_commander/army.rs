@@ -1372,6 +1372,9 @@ pub(crate) fn think_keeping(
     // Strike aircraft lost since the last think mark where (`AirLessons=`).
     note_strike_losses(view, memory, tuning, state, log);
     state.orders.retain(|id, _| view.unit(*id).is_some());
+    if tuning.next_gen {
+        transports::hold_raid_targets(sim, view, profiles, state, orders);
+    }
     state.avoid.retain(|&(_, until)| frame < until);
     state.stalled.retain(|id| memory.objects.contains_key(id));
     state

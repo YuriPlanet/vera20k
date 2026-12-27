@@ -1378,6 +1378,10 @@ pub(super) fn air_drops(
         let Some(unit) = own(id) else {
             continue;
         };
+        if orders.held(id) {
+            state.raiders.insert(id, target);
+            continue;
+        }
         let is_c4 = profiles.get(unit.type_id).is_some_and(|p| p.c4);
         let next = if memory
             .objects
@@ -2424,5 +2428,45 @@ mod departure_tests {
         assert!(state.trips.is_empty());
         assert_eq!(state.landing, None);
         assert_eq!(state.landing_target, None);
+    }
+}
+
+// Warped armor has a short window to fire before other roles can
+// redirect it. Never chase a moving attacker out of the landing zone.
+pub(super) fn hold_raid_targets(
+    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
+) {
+    if state.raiders.is_empty() { return; }
+    let landing = sim.houses().get(&view.owner).and_then(|h| h.vera_commander())
+        .and_then(|s| s.team.report?.drop_request)
+        .filter(|&(since, _)| view.frame.saturating_sub(since) <= 180);
+    for id in state.raiders.keys().copied().collect::<Vec<_>>() {
+        let Some(u) = view.unit(id) else { continue };
+        if u.kind != Kind::Vehicle || u.in_team || u.docked || orders.held(id) { continue; }
+        if sim.entities().get(id).is_some_and(|e| e.chrono_warp_delay() > 0) {
+            orders.hold(id);
+            continue;
+        }
+        let Some(gun) = fighting_profile(profiles, u) else { continue };
+        let best = view.contacts().filter_map(|e| {
+            let p = profiles.get(e.type_id)?;
+            if e.invulnerable || p.is_wall || p.is_insignificant || !orders.needs_fire(e) {
+                return None;
+            }
+            let d = distance_sq(u.cell, e.cell);
+            let damage = super::objective::damage_in_reach(sim, u, gun, e, p, d);
+            if damage <= 0 { return None; }
+            let attacker = matches!(sim.entities().attack_target_of(e.id),
+                Some(crate::sim::combat::TargetKind::Entity(v)) if state.raiders.contains_key(&v));
+            let worth = if e.kind.building() { building_worth(profiles, e.type_id) } else { 0 };
+            Some(((attacker, worth, std::cmp::Reverse(d), std::cmp::Reverse(e.id)), e, damage))
+        }).max_by_key(|x| x.0);
+        if let Some((_, e, damage)) = best {
+            orders.attack(state, &[u], e);
+            orders.assign_damage(e, damage);
+            orders.hold(id);
+        } else if !u.invulnerable && landing.is_some_and(|(_, c)| distance_sq(c, u.cell) <= 4) {
+            orders.hold(id);
+        }
     }
 }

@@ -310,7 +310,7 @@ pub(super) fn shield_arrivals(
             continue;
         }
         let count = armor.iter().filter(|a| inside(a.cell)).count();
-        if count >= 3 {
+        if count >= 2 {
             choices.push((count as i64, c));
         }
     }

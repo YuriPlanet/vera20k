@@ -419,7 +419,7 @@ fn try_chronosphere(
         return remove_enemy(orders, log);
     };
 
-    if squad_ids.len() >= 3
+    if squad_ids.len() >= 2
         && !view.contacts().any(|e| {
             profiles.get(e.type_id).is_some_and(|p| {
                 let range = p.ground_range.clamp(0, 512);
