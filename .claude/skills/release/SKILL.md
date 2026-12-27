@@ -37,7 +37,8 @@ printf 'Engine main %s\nShell main %s\n' "$ENGINE_MAIN" "$SHELL_MAIN"
 for repo in "$ENGINE" "$SHELL_REPO"; do
   gh release list -R "$repo" --limit 30 --json tagName,isDraft,isPrerelease,isLatest
 done
-fields=workflowName,event,headBranch,headSha,status,conclusion,url
+fields=workflowName,event,headBranch,headSha,status,conclusion,createdAt,url
+gh run list -R "$ENGINE" -w nightly-tests.yml -b main --limit 5 --json "$fields"
 gh run list -R "$ENGINE" -w release.yml --json "$fields"
 gh run list -R "$ENGINE" -w downloads.yml --json "$fields"
 gh run list -R "$SHELL_REPO" -w android-apk.yml -e workflow_dispatch --json "$fields"
@@ -50,11 +51,23 @@ gh workflow view android-release.yml -R "$SHELL_REPO" --ref "$SHELL_MAIN" --yaml
    Recover `ENGINE_SHA` and `SHELL_SHA` from the exact tested tags, runs and artifacts.
    Keep both pins on resume even if main moved. Reuse matching work and leave
    unrelated drafts and approvals alone.
-2. For new candidates set `ENGINE_SHA=$ENGINE_MAIN` and `SHELL_SHA=$SHELL_MAIN`.
+2. Before a new candidate, read the newest completed nightly test run of engine `main`
+   (`gh run view RUN -R "$ENGINE"` lists its jobs and errors). Only `success` is a pass:
+   a platform that runs out of time ends the run as `cancelled`.
+   - Failed or timed-out tests would stop the release too. Check each against
+     `$ENGINE_MAIN` and land a fix for any that is still broken before dispatching,
+     repaired like a [confirmed defect](recovery.md#fix-a-confirmed-defect) on a
+     `feature/<topic>` branch.
+   - A job that was "not acquired by Runner" tested nothing. Report that platform as
+     untested and go on. The release retries dropped runners.
+   - With no run from the last two days, say so and go on.
+
+   A pass covers only its own commit, so the release still tests what landed since.
+3. For new candidates set `ENGINE_SHA=$ENGINE_MAIN` and `SHELL_SHA=$SHELL_MAIN`.
    Confirm the intended changes landed, including compatible Android bridges. At
    the engine commit run `python3 -m tools.version_sync --check` with Python 3.11+.
    All ten entries must match the request and exceed every stable engine tag.
-3. Check both shell workflows at the selected revision. Play needs `include_play` in
+4. Check both shell workflows at the selected revision. Play needs `include_play` in
    `android-release.yml` dispatch inputs and bundle checks in `android-apk.yml`.
    If required code is missing, hold the affected build and report what must land.
    Never dispatch an unsupported input or silently omit a requested channel. Check
@@ -243,8 +256,26 @@ gh workflow run android-release.yml -R "$SHELL_REPO" --ref main -f engine_ref="$
 
 In a PR, raise the ten tracked engine, Android bridge and launcher manifest and lockfile
 versions above the release with `python3 -m tools.version_sync --set X.Y.Z`. Verify
-with `python3 -m tools.version_sync --check`. This enables future dev builds.
+with `python3 -m tools.version_sync --check`, then merge it as described below. This
+enables future dev builds.
 PR CI and `release.yml` reject mismatched versions.
+
+## Merging the release's own PRs
+
+A repair or version PR that an authorized release session opened for this release, from
+this repository and with the maintainer's login, does not wait for a GitHub approval,
+because GitHub lets nobody approve their own PR. Merge it once the independent review is
+clean and `gh pr checks "$PR" -R "$ENGINE" --required`, run just before, lists
+`Plan checks` and `Quick checks` as passed and `Rust gate` as passed or, for a PR without
+Rust changes, as skipping.
+
+```bash
+gh pr merge "$PR" -R "$ENGINE" --squash --admin --match-head-commit "$REVIEWED_SHA"
+```
+
+`--admin` skips the checks as well, so never use it past a red, pending or missing check
+or an open change request. An unattended automation has no such authority and waits for
+the maintainer.
 
 ## Release safeguards
 

@@ -1,7 +1,7 @@
 name: Fast PR gate
 
 # Lightweight Linux PR check (~3-5 min warm) that catches cross-cutting breaks
-# before merge instead of waiting for the nightly Release build:
+# before merge instead of waiting for the nightly tests:
 # - `plan` inspects the PR diff (`tools/pr_fast_plan.py`) so docs-only PRs skip
 #   Rust builds and focused PRs test only their changed test groups (<= 2 per
 #   crate).
@@ -12,8 +12,8 @@ name: Fast PR gate
 #   bins), architecture guards, frozen player save checks, and diff-scoped test
 #   groups of each crate.
 #
-# Full cross-platform library tests remain in the manual platform workflows and
-# the nightly Release workflow.
+# Full cross-platform library tests remain in the manual platform workflows, the
+# nightly tests of main (`nightly-tests.yml`) and the Release workflow.
 on:
   pull_request:
   workflow_dispatch:
@@ -86,11 +86,11 @@ jobs:
           cargo fetch --locked
           python -m tools.run_tests
 
-  # Job id `test` on `ubuntu-latest` matches `test.yml` (run nightly on `main`
-  # by `release.yml`), including its `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER`
-  # env var (no-op on Linux, part of Swatinem/rust-cache's env hash), so pull
-  # requests reuse main's warm third-party dependency builds without extra push
-  # runs on `main`.
+  # Job id `test` on `ubuntu-latest` matches `test.yml` (run on `main` by
+  # `nightly-tests.yml` and `release.yml`), including its
+  # `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER` env var (no-op on Linux, part of
+  # Swatinem/rust-cache's env hash), so pull requests reuse main's warm
+  # third-party dependency builds without extra push runs on `main`.
   test:
     name: Rust gate
     needs: plan
