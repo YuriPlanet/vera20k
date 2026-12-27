@@ -1,17 +1,19 @@
 //! Serialization of a live match's ordinary ground units: no rare state
 //! takes attachment storage through movement and combat.
 
-use crate::sim::entity_store::HotRow;
+use crate::sim::entity_store::{EntityStore, HotRow};
 use crate::sim::game_entity::{GameEntity, GameEntityWire, GameEntityWireRef};
+use crate::util::sparse::Sparse;
 use crate::util::save_codec;
 
 fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
     let hot = HotRow::constructed(0, 100);
-    let encode =
-        |e: &GameEntity| save_codec::serialize(&GameEntityWireRef::from_parts(e, hot)).unwrap();
+    let encode = |e: &GameEntity| {
+        save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, &Sparse::EMPTY)).unwrap()
+    };
     let bytes = encode(entity);
     let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-    let (loaded, _) = restored.into_parts();
+    let (loaded, _, _) = restored.into_parts();
     assert_eq!(encode(&loaded), bytes);
     (bytes, loaded)
 }
@@ -69,7 +71,8 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
         discover(&mut sim, id);
     }
 
-    let assert_moved_states_unstored = |entity: &GameEntity, label: &str| {
+    let assert_moved_states_unstored =
+        |entity: &GameEntity, entities: &EntityStore, label: &str| {
         assert!(
             entity.parasite().is_unlinked(),
             "{label}: parasite unlinked"
@@ -101,7 +104,7 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
         );
         assert!(!entity.temporal_is_stored(), "{label}: temporal unstored");
         assert!(
-            !entity.damage_fires_is_stored(),
+            !entities.damage_fires_is_stored(entity.stable_id()),
             "{label}: damage_fires unstored"
         );
         assert!(entity.rocking().is_none(), "{label}: rocking none");
@@ -119,10 +122,14 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
             !entity.has_attachments(),
             "{label} must not allocate Attachments on construction"
         );
-        assert_moved_states_unstored(entity, label);
+        assert_moved_states_unstored(entity, &sim.substrate.entities, label);
     }
     // IFV allocates Attachments only for its cargo hold; all 12 moved rare states stay unstored.
-    assert_moved_states_unstored(sim.substrate.entities.get(ifv).expect("IFV"), "IFV");
+    assert_moved_states_unstored(
+        sim.substrate.entities.get(ifv).expect("IFV"),
+        &sim.substrate.entities,
+        "IFV",
+    );
 
     let grizzly_start = sim.substrate.entities.get(grizzly).unwrap().position;
     let rhino_start_hp = sim.substrate.entities.health(rhino).unwrap().current();
@@ -201,7 +208,7 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
                 !entity.has_attachments(),
                 "{label} must keep Attachments == None during normal movement and combat"
             );
-            assert_moved_states_unstored(entity, label);
+            assert_moved_states_unstored(entity, &sim.substrate.entities, label);
             let (_, loaded) = round_trip_bytes(entity);
             assert!(
                 !loaded.has_attachments(),
@@ -210,6 +217,6 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
         }
     }
     if let Some(entity) = sim.substrate.entities.get(ifv) {
-        assert_moved_states_unstored(entity, "IFV after combat");
+        assert_moved_states_unstored(entity, &sim.substrate.entities, "IFV after combat");
     }
 }

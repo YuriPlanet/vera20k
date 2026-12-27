@@ -24,7 +24,6 @@ impl Attachments {
         gattling: Sparse::EMPTY,
         low_bridge_tube_state: None,
         temporal: Sparse::EMPTY,
-        damage_fires: Sparse::EMPTY,
         rocking: None,
         kratos_aircraft_attitude: None,
     };
@@ -301,22 +300,6 @@ impl GameEntity {
         if self.has_attachments() || state != *TemporalState::sparse_default() {
             self.attachments_mut().temporal.set_value(state);
         }
-    }
-
-    /// The damage-fire transition cache and its animation slots.
-    #[inline]
-    pub fn damage_fires(&self) -> &DamageFires {
-        &self.attachments().damage_fires
-    }
-
-    #[inline]
-    pub fn damage_fires_is_stored(&self) -> bool {
-        self.attachments().damage_fires.is_stored()
-    }
-
-    #[inline]
-    pub fn damage_fires_mut(&mut self) -> &mut DamageFires {
-        &mut self.attachments_mut().damage_fires
     }
 
     /// The body-rocking state, once a producer has created it.

@@ -96,6 +96,7 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
 pub(super) fn hash_entity(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
+    damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -615,8 +616,8 @@ pub(super) fn hash_entity(
     entity.seldom.base_defense_response.hash(hasher);
     hot.mover_facts().regular_crusher().hash(hasher);
     hot.mover_facts().drive_accelerates().hash(hasher);
-    entity.damage_fires().is_active().hash(hasher);
-    entity.damage_fires().anim_ids().hash(hasher);
+    damage_fires.is_active().hash(hasher);
+    damage_fires.anim_ids().hash(hasher);
     entity.seldom.sight.range().hash(hasher);
     entity.seldom.sight_refresh_timers.hash(hasher);
     if entity.building.gap_generator != crate::sim::world::GapGeneratorRuntime::default() {
