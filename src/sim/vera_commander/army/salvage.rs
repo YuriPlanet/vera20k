@@ -128,6 +128,16 @@ pub(crate) fn plan(
         }
     }
     let mut reserve = overload::resolve(sim, rules, view, profiles, state, orders, &links);
+    let engaged = |u: &Own, state: &ArmyState| {
+        let controller = links.get(&u.id);
+        let Some(p) = profiles.get(u.type_id) else { return false };
+        let unlimited = controller.is_some_and(|&id| sim.entities().get(id)
+            .and_then(|e| e.capture_manager()).is_some_and(|m| m.infinite()));
+        (controller.is_some() || wounded(u.hp, p.hp))
+            && keep_fighting(unlimited, u.mission == Some(MissionType::Attack),
+                super::out_with_attack(state, u.id) || state.raiders.contains_key(&u.id),
+                !quiet(view, profiles, u.cell, p.ground_range.max(12)))
+    };
     // The Grinder refunds passengers and the attached parasite separately.
     // Keep the load intact and claim the host before ordinary drone rescue.
     for u in view.own.iter().filter(|u| links.contains_key(&u.id)) {
@@ -144,6 +154,9 @@ pub(crate) fn plan(
         }
         let reach = reach_of(sim, profiles, u);
         let Some(p) = profiles.get(u.type_id) else { continue };
+        if engaged(u, state) && !sim.entities().get(u.id).is_some_and(|e| e.parasite().is_infested()) {
+            continue;
+        }
         let budget = crate::sim::commander_bridge::bite_budget(sim, rules, u.id, u.hp, p.armor);
         if let Some((plant, _)) = plants.iter()
             .filter(|(b, grinder)| *grinder
@@ -166,12 +179,7 @@ pub(crate) fn plan(
         let Some(p) = profiles.get(u.type_id) else {
             continue;
         };
-        let unlimited = controller.is_some_and(|&id| sim.entities().get(id)
-            .and_then(|e| e.capture_manager()).is_some_and(|m| m.infinite()));
-        let fighting = (controller.is_some() || wounded(u.hp, p.hp))
-            && keep_fighting(unlimited, u.mission == Some(MissionType::Attack),
-                super::out_with_attack(state, u.id) || state.raiders.contains_key(&u.id),
-                !quiet(view, profiles, u.cell, p.ground_range.max(12)));
+        let fighting = engaged(u, state);
         let spare = !fighting && controller.is_some() && !useful(u.kind, p)
             && (u.category == EntityCategory::Infantry || plants.iter().any(|(b, grinder)| {
                 *grinder && crate::sim::commander_bridge::accepts_salvage(sim, rules, b.id, u.id)
