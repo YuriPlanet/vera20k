@@ -50,6 +50,8 @@ MindControl.Anim=                   ; nullable Animation; fehlt -> [CombatDamage
   neue Ziel passt.
 - `MultiMindControl.ReleaseVictim=yes` lässt einen endlichen Controller das älteste Opfer
   vor der Überlast freigeben; `no` lehnt eine Übernahme ab, die nicht passt.
+- Das Freigeben eines Opfers bei aktivem Phobos gibt es an sein ursprüngliches Haus
+  zurück; ist dieses Haus bereits besiegt, geht es stattdessen an das Haus `Neutral`.
 - `MindControlLink.VisibleToHouse=` bestimmt, welche Häuser die Steuerlinie sehen:
   `none`, `owner`/`self`, `allies`/`ally`, `team`, `enemies`/`enemy` oder `all`.
 - `MindControl.Anim=` am Warhead überschreibt die Animation, die bei erfolgreicher
@@ -93,18 +95,21 @@ nach Abschluss der Umwandlung vom **vorherigen Typ** gelesen:
 - Ist der Schlüssel aktiv, werden die Waffen des Zieltyps nach dem größten `Damage=` eines
   `MindControl=yes`-Warheads (mit der aktuellen Veteranen-Stufe der Einheit) und nach
   `InfiniteMindControl=yes` durchsucht.
-- Ein Zieltyp mit Gedankenkontrollwaffen, aber ohne Controller legt einen neuen Capture
-  Manager an.
-- Bei vorhandenem Manager: Ein Zieltyp ohne Gedankenkontrollwaffe gibt alle Opfer frei und
-  entfernt den Manager; andernfalls gibt ein endlicher Manager Knoten jenseits der neuen
-  Kapazität in Knotenreihenfolge frei und aktualisiert das Limit, während ein unendlicher
-  Manager seine Opfer behält und nur Unendlich-Flag und Limit aktualisiert.
+- Ein Zieltyp mit positiver Gedankenkontrollkapazität (`MindControl=yes`-Waffe mit
+  `Damage > 0`), aber ohne Controller legt einen neuen Capture Manager an.
+- Bei vorhandenem Manager: Ein Zieltyp ohne positive Kapazität gibt alle Opfer frei und
+  entfernt den Manager. Andernfalls gibt ein endlicher Manager Knoten ab dem Index des neuen
+  Limits neueste zuerst frei, wenn die effektive kontrollierte Anzahl des Zieltyps (bei
+  `IgnoreSize=no` die Summe der Opfergrößen) das Limit überschreitet, und aktualisiert danach
+  Limit und Unendlich-Flag; ein unendlicher Manager behält seine Opfer und aktualisiert nur
+  diese Werte.
 - Ist der Schlüssel am vorherigen Typ aus, bleibt der vorhandene Manager unverändert.
 
 ## Restabweichungen
 
 - `MindControl.Anim=` und `Overload.ParticleSys=` lösen Namen gegen die geladenen
   Animations- und Partikelsystemtypen auf; unbekannte Namen fallen jeweils auf die globale
-  Steueranimation und das Standard-Funkensystem zurück.
+  Steueranimation und das Standard-Funkensystem zurück, und ein unbekannter Name in einer
+  späteren Schicht überschreibt einen früher gültigen Namen, statt ihn zu behalten.
 - `MindControlRangeLimit=` verwendet die ursprüngliche zweidimensionale Bodenentfernung
   wie Phobos, ohne Höhenanteil.

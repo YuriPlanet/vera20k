@@ -46,6 +46,8 @@ MindControl.Anim=                   ; nullable animation; unset falls back to [C
   frees the oldest victims in node order until the new target fits.
 - `MultiMindControl.ReleaseVictim=yes` lets a finite controller release its oldest
   victim before overloading; `no` refuses a capture that does not fit.
+- Releasing a victim while Phobos plays returns it to its original house; if that
+  house is already defeated, it goes to the `Neutral` house instead.
 - `MindControlLink.VisibleToHouse=` selects which houses see the control link:
   `none`, `owner`/`self`, `allies`/`ally`, `team`, `enemies`/`enemy` or `all`.
 - A warhead's `MindControl.Anim=` overrides the animation attached to the victim on a
@@ -88,17 +90,20 @@ from the **pre-conversion** type after a unit finishes converting:
 - If enabled, the destination type's weapons are scanned for the largest `Damage=` of a
   `MindControl=yes` warhead (using the unit's current veterancy) and for
   `InfiniteMindControl=yes`.
-- A destination with mind-control weapons but no controller installs a new capture manager.
-- With an existing manager: a destination with no mind-control weapon frees all victims
-  and removes the manager; otherwise a finite manager frees nodes beyond the new capacity
-  in node order and updates its limit, while an infinite manager keeps its victims and
-  only updates the infinite flag and limit.
+- A destination with positive mind-control capacity (`MindControl=yes` weapon with
+  `Damage > 0`) but no manager installs a new capture manager.
+- With an existing manager: a destination without positive capacity releases every victim
+  and removes the manager. Otherwise a finite manager frees nodes at indexes at or above
+  the new limit newest-first when the destination's effective controlled count (the sum of
+  victim sizes with `IgnoreSize=no`) exceeds that limit, then updates its limit and
+  infinite flag; an infinite manager keeps its victims and only updates them.
 - When the pre-conversion type leaves the key off, the existing manager is unchanged.
 
 ## Residuals
 
 - `MindControl.Anim=` and `Overload.ParticleSys=` resolve names against the loaded
   animation and particle-system types; unknown names fall back to the global control
-  animation and default spark system respectively.
+  animation and default spark system respectively, and an unknown name in a later layer
+  replaces an earlier valid name instead of keeping it.
 - `MindControlRangeLimit=` uses the original two-dimensional ground distance, matching
   Phobos, with no altitude term.

@@ -5,9 +5,10 @@
 //! The per-type keys (`ImmuneToPsionics=`, `MindControlRingOffset=`, a type's
 //! own `MindClearedSound=`) live on `ObjectType`; the per-weapon ones
 //! (`InfiniteMindControl=`) on `WeaponType`; `MindControl=` on `WarheadType`.
-//! Phobos adds `[General] MindControl.IgnoreSize=`,
-//! `MindControlLink.VisibleToHouse=` and `MultiMindControl.ReleaseVictim=`,
-//! resolved per type with these constructor defaults.
+//! Phobos adds `[General] Convert.ResetMindControl=`, `[General] MindControl.IgnoreSize=`,
+//! `MindControlLink.VisibleToHouse=` and `MultiMindControl.ReleaseVictim=`, plus
+//! `[CombatDamage] Overload.ParticleSysCount=`, resolved per type with these
+//! constructor defaults.
 //!
 //! ## Dependency rules
 //! - Part of rules/ — no dependencies on sim/, render/, ui/, etc.

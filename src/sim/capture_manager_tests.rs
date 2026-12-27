@@ -2889,3 +2889,185 @@ fn convert_reset_mind_control_rebuilds_limits_and_frees_excess() {
     assert!(manager.infinite());
     assert_eq!(victims(&keep_sim, keep_mind), vec![first, second]);
 }
+
+#[test]
+fn phobos_overload_uses_raw_row_and_clamps_short_tables() {
+    for counts in ["1", "1,2"] {
+        let text = RULES.replace(
+            "[MIND]\nStrength=500",
+            &format!(
+                "[MIND]\nStrength=500\n\
+                 Overload.Count={counts}\n\
+                 Overload.Damage=10\n\
+                 Overload.Frames=4\n\
+                 Overload.ParticleSysCount=0\n"
+            ),
+        );
+        let rules = rules_from(&text);
+        assert!(rules.phobos());
+        let mut sim = sim(43);
+        let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+        let nodes: Vec<ControlNode> = (0..2)
+            .map(|index| {
+                ControlNode::new(900_000 + index, InternedId::default(), Default::default())
+            })
+            .collect();
+        let mut manager = CaptureManagerState::with_victims_for_test(3, true, &[]);
+        manager.set_nodes_for_test(nodes);
+        manager.set_overload_countdown_for_test(0);
+        manager.set_overload_sound_played_for_test(false);
+        sim.substrate
+            .entities
+            .get_mut(mind)
+            .unwrap()
+            .install_capture_manager(Box::new(manager));
+        sim.scenario_rng = SimRng::new(91);
+        let mut replay = sim.scenario_rng.clone();
+        sim.capture_manager_update(
+            mind,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(
+            sim.substrate.entities.health(mind).unwrap().current(),
+            490,
+            "{counts}: short Damage/Frames lists clamp to their last row"
+        );
+        let entity = sim.substrate.entities.get(mind).unwrap();
+        let rate = entity.rocking().map_or(0, |state| state.native_bits()[2]);
+        assert_eq!(
+            rate & 0x7fff_ffff,
+            0x3c75_c28f,
+            "{counts}: the raw tier one selects the stronger lean"
+        );
+        assert_eq!(
+            entity.capture_manager().unwrap().overload_countdown(),
+            4,
+            "{counts}: short Frames list clamps to its last row"
+        );
+        replay.next_range_i32_inclusive(0, 100);
+        assert_eq!(
+            sim.scenario_rng.state(),
+            replay.state(),
+            "{counts}: no particle systems, one lean draw"
+        );
+    }
+}
+
+#[test]
+fn convert_reset_mind_control_gates_on_effective_count_and_clears_zero_capacity() {
+    let target = |id: &str| crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: id.to_owned(),
+    };
+    let build_sim = sim;
+    let rules = enhanced_rules(&[
+        (
+            "[MIND]\nStrength=500",
+            "[MIND]\nStrength=500\nConvert.ResetMindControl=yes",
+        ),
+        ("[MindControl]\nDamage=1", "[MindControl]\nDamage=2"),
+        (
+            "[HTNK]\nStrength=400\nSpeed=4",
+            "[HTNK]\nStrength=400\nSpeed=4\nSecondary=MindControl\nMindControl.IgnoreSize=no",
+        ),
+        (
+            "[E1]\nStrength=125",
+            "[E1]\nStrength=125\nMindControlSize=0",
+        ),
+    ]);
+    let mut sim = build_sim(17);
+    let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+    let captured: Vec<u64> = (0..3)
+        .map(|index| spawn(&mut sim, &rules, "E1", "Americans", 11 + index as u16, 10))
+        .collect();
+    for &victim in &captured {
+        assert!(sim.capture_unit(mind, victim, &rules, None, &mut FrameEffects::default()));
+    }
+    assert!(sim.convert_techno_type(mind, &target("HTNK"), &rules, &mut FrameEffects::default()));
+    let manager = sim
+        .substrate
+        .entities
+        .get(mind)
+        .unwrap()
+        .capture_manager()
+        .unwrap();
+    assert_eq!(manager.max_control(), 2);
+    assert!(!manager.infinite());
+    assert_eq!(
+        victims(&sim, mind),
+        captured,
+        "effective count 0 <= 2 skips the index loop even with 3 nodes"
+    );
+
+    let zero_rules = enhanced_rules(&[
+        (
+            "[MIND]\nStrength=500",
+            "[MIND]\nStrength=500\nConvert.ResetMindControl=yes",
+        ),
+        (
+            "[HTNK]\nStrength=400\nSpeed=4",
+            "[HTNK]\nStrength=400\nSpeed=4\nSecondary=ZeroMind",
+        ),
+        (
+            "[Controller]\nMindControl=yes",
+            "[ZeroMind]\nDamage=0\nROF=10\nRange=6\nSpeed=100\n\
+             InfiniteMindControl=yes\nProjectile=PsychicControl\nWarhead=Controller\n\
+             [Controller]\nMindControl=yes",
+        ),
+    ]);
+    let mut zero_sim = build_sim(19);
+    let zero_mind = spawn(&mut zero_sim, &zero_rules, "MIND", "YuriCountry", 10, 10);
+    let first = spawn(&mut zero_sim, &zero_rules, "E1", "Americans", 11, 10);
+    let second = spawn(&mut zero_sim, &zero_rules, "E1", "Americans", 12, 10);
+    for victim in [first, second] {
+        assert!(zero_sim.capture_unit(
+            zero_mind,
+            victim,
+            &zero_rules,
+            None,
+            &mut FrameEffects::default()
+        ));
+    }
+    assert!(zero_sim.convert_techno_type(
+        zero_mind,
+        &target("HTNK"),
+        &zero_rules,
+        &mut FrameEffects::default()
+    ));
+    assert!(victims(&zero_sim, zero_mind).is_empty());
+    assert!(
+        zero_sim
+            .substrate
+            .entities
+            .get(zero_mind)
+            .unwrap()
+            .capture_manager()
+            .is_none()
+    );
+    assert_eq!(owner(&zero_sim, first), "Americans");
+    assert_eq!(owner(&zero_sim, second), "Americans");
+}
+
+#[test]
+fn phobos_free_unit_sends_defeated_original_house_victim_to_neutral() {
+    let rules = enhanced_rules(&[(
+        "[MIND]\nStrength=500",
+        "[MIND]\nStrength=500\nMindControlSize=2",
+    )]);
+    let mut sim = sim(53);
+    let neutral = sim.interner.intern("Neutral");
+    sim.houses
+        .register(HouseState::new(neutral, 3, None, false, 0, 10));
+    let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+    let victim = spawn(&mut sim, &rules, "E1", "Americans", 11, 10);
+    assert!(sim.capture_unit(mind, victim, &rules, None, &mut FrameEffects::default()));
+    let americans = sim.interner.get("Americans").expect("Americans");
+    sim.houses
+        .get_mut(&americans)
+        .expect("Americans house")
+        .set_is_defeated_for_test(true);
+    assert!(sim.free_unit(mind, victim, &rules, None, &mut FrameEffects::default()));
+    assert_eq!(owner(&sim, victim), "Neutral");
+}

@@ -285,7 +285,7 @@ impl<'a> ChildContext<'a> {
             .map(|source| source.owner())
             .or(parent.phobos_firer_house())
             .filter(|house| !houses.get(house).is_some_and(|state| state.is_defeated()))
-            .or_else(|| neutral_house(interner, houses))?;
+            .or_else(|| houses.find_neutral(interner))?;
         let mut damage = weapon.damage;
         if ext.apply_firepower_mult(globals) {
             damage = X::ftol_i32_low_masked(X::mul(
@@ -766,16 +766,6 @@ fn trig(angle: f64) -> (f64, f64) {
     let sin = X::store_f64(table.sin_from_table(radians)).expect("finite table sine");
     let cos = X::store_f64(table.cos_from_table(radians)).expect("finite table cosine");
     (f64::from_bits(sin.bits()), f64::from_bits(cos.bits()))
-}
-
-/// YRpp `HouseClass::FindNeutral`: the first House whose type is the
-/// `Neutral` country (`FindByCountryName`); none without one.
-fn neutral_house(interner: &StringInterner, houses: &Houses) -> Option<InternedId> {
-    let neutral = interner.get("Neutral")?;
-    houses
-        .in_order()
-        .find(|house| house.house_type_id() == neutral)
-        .map(|house| house.name())
 }
 
 /// `CellRangeIterator<CellClass>`: a square of `floor(radius + 0.99) * 2 + 1`

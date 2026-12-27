@@ -447,11 +447,12 @@ impl Simulation {
     /// new type is applied. It scans all 18 weapon slots for a
     /// `MindControl=yes` warhead: the largest `Damage=` is the new control
     /// limit and any `InfiniteMindControl=yes` weapon keeps the manager
-    /// infinite. A type with such a weapon but no manager gains one
+    /// infinite. A type with positive capacity but no manager gains one
     /// unconditionally. When the *old* type sets `Convert.ResetMindControl=`,
-    /// an existing manager releases excess nodes newest-first (unless the new
-    /// weapons are infinite), adopts the new limit, or — with no new
-    /// mind-control weapon — releases every node and is removed.
+    /// an existing manager adopts the new limit; a finite one releases nodes
+    /// from the new limit upward (newest first) when the destination's
+    /// effective controlled count exceeds it, and a destination without
+    /// positive capacity releases every node and removes the manager.
     fn convert_mind_control(
         &mut self,
         id: u64,
@@ -476,57 +477,68 @@ impl Simulation {
             .get(id)
             .and_then(|entity| entity.capture_manager())
             .is_some();
-        if max_control > 0 && !has_manager {
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.install_capture_manager(Box::new(
-                    crate::sim::capture_manager::CaptureManagerState::constructed(
-                        max_control,
-                        infinite,
-                    ),
-                ));
+        let reset = rules.convert_reset_mind_control_for(source);
+        if max_control > 0 {
+            if !has_manager {
+                if let Some(entity) = self.substrate.entities.get_mut(id) {
+                    entity.install_capture_manager(Box::new(
+                        crate::sim::capture_manager::CaptureManagerState::constructed(
+                            max_control,
+                            infinite,
+                        ),
+                    ));
+                }
+                return;
             }
-            return;
-        }
-        if !has_manager || !rules.convert_reset_mind_control_for(source) {
-            return;
-        }
-        let keep = if infinite {
-            usize::MAX
-        } else {
-            usize::try_from(max_control).unwrap_or(0)
-        };
-        let victims: Vec<u64> = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.capture_manager())
-            .map(|manager| {
-                manager
-                    .nodes()
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| *index >= keep)
-                    .map(|(_, node)| node.victim())
-                    .rev()
-                    .collect()
-            })
-            .unwrap_or_default();
-        for victim in victims {
-            self.free_unit(id, victim, rules, None, effects);
-        }
-        if !self.substrate.entities.is_object_alive(id) {
-            return;
-        }
-        if max_control <= 0 {
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.clear_capture_manager();
+            if !reset {
+                return;
             }
-        } else {
+            let excess = !infinite
+                && crate::sim::capture_manager::capture_effective_count(
+                    &self.substrate.entities,
+                    &self.interner,
+                    id,
+                    rules,
+                )
+                .is_some_and(|count| count > max_control);
+            if excess {
+                let keep = usize::try_from(max_control).unwrap_or(usize::MAX);
+                let victims: Vec<u64> = self
+                    .substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| entity.capture_manager())
+                    .map(|manager| {
+                        manager
+                            .nodes()
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, _)| *index >= keep)
+                            .map(|(_, node)| node.victim())
+                            .rev()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for victim in victims {
+                    self.free_unit(id, victim, rules, None, effects);
+                }
+            }
+            if !self.substrate.entities.is_object_alive(id) {
+                return;
+            }
             self.substrate
                 .entities
                 .update_capture_manager(id, |manager| {
                     manager.reconfigure_control_limit(max_control, infinite);
                 });
+        } else if has_manager && reset {
+            self.free_all_captures(id, rules, None, effects);
+            if !self.substrate.entities.is_object_alive(id) {
+                return;
+            }
+            if let Some(entity) = self.substrate.entities.get_mut(id) {
+                entity.clear_capture_manager();
+            }
         }
     }
 }

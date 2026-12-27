@@ -13,12 +13,15 @@
 //!
 //! Phobos extends this owner with `MindControlSize=`,
 //! `MindControl.IgnoreSize=`, `MultiMindControl.ReleaseVictim=`,
-//! `MindControlLink.VisibleToHouse=`, `MindControlRangeLimit=` and the
-//! warhead `MindControl.Anim=`. Its `GetControlledCount` (`0x4722D0`)
+//! `MindControlLink.VisibleToHouse=`, `MindControlRangeLimit=`,
+//! `Convert.ResetMindControl=`, the per-type `Overload.*` tables/effects and
+//! the warhead `MindControl.Anim=`. Its `GetControlledCount` (`0x4722D0`)
 //! replacement sums victim sizes when `IgnoreSize=` is off;
 //! `CanCapture`/`CaptureUnit` (`src/Ext/CaptureManager/Body.cpp`) use that
-//! size for the capacity gate and release-first block, and
-//! `TechnoExt::OnEarlyUpdate` frees a victim outside the controller's range.
+//! size for the capacity gate and release-first block,
+//! `TechnoExt::OnEarlyUpdate` frees a victim outside the controller's range,
+//! and `FootExt::UpdateTypeData` rebuilds or trims the manager after a
+//! conversion.
 //!
 //! Releases (`FreeUnit @ 0x00471FF0`, through `FreeAll @ 0x00472140`): the
 //! controller's death arm (`TechnoClass::ReceiveDamage @ 0x00702112`; the
@@ -39,8 +42,9 @@
 //!
 //! Scenario draws: DecideUnitFate takes one `RandomRanged(1, 100)` when the
 //! object's current house is not human (`0x004724F2`); a Mastermind's damaging
-//! overload check takes five pairs of `RandomRanged(-200, 200)` and, while it
-//! survives above the first row, one `RandomRanged(0, 100)`.
+//! overload check takes one pair of `RandomRanged(-200, 200)` per configured
+//! particle system (stock five) and, while it survives above the first overload
+//! row, one `RandomRanged(0, 100)`.
 //!
 //! Evidence: control flow and ordering read from the disassembly at the
 //! addresses cited here, with Ghidra plates on the functions. Native
@@ -1015,8 +1019,8 @@ impl Simulation {
             let Some(first) = manager.nodes().first().map(|node| node.victim()) else {
                 break;
             };
-            let should_release = if max_control == 1 {
-                count == 1
+            let should_release = if max_control == 1 && count == 1 {
+                true
             } else if !release_victim {
                 false
             } else if ignore_size {
@@ -2131,6 +2135,20 @@ impl Simulation {
                     });
                 continue;
             }
+            // Phobos `CaptureManagerExt::FreeUnit`: a defeated original
+            // house does not get its unit back; it returns to `Neutral`.
+            let return_owner = if rules.phobos()
+                && self
+                    .houses
+                    .get(&original_owner)
+                    .is_some_and(|house| house.is_defeated())
+            {
+                self.houses
+                    .find_neutral(&self.interner)
+                    .unwrap_or(original_owner)
+            } else {
+                original_owner
+            };
             // The ring goes (`vt+0xF8` UnInit), then MindClearedSound: the
             // type's own, else the global.
             if let Some(ring) = self
@@ -2180,7 +2198,7 @@ impl Simulation {
                     // `VocClass::PlayAt`, so every player heard it.
                     let audience = controller_owner
                         .filter(|_| rules.npatch_fixes())
-                        .map(|controller| [controller, original_owner]);
+                        .map(|controller| [controller, return_owner]);
                     let event = match audience {
                         Some(houses) => SimSoundEvent::tactical_voc_at(
                             rules.sound_name(sound),
@@ -2204,12 +2222,12 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.houses,
                 victim_id,
-                original_owner,
+                return_owner,
                 rules,
             );
             self.change_owner_by_mind_control(
                 victim_id,
-                original_owner,
+                return_owner,
                 rules,
                 registry,
                 frame_effects,
@@ -2794,7 +2812,7 @@ pub(crate) fn capture_overload_hit(
     let (damage, sound_played, index) = substrate
         .entities
         .update_capture_manager(controller_id, |manager| {
-            manager.overload_tick(counts, damages, frames, effective_count)
+            manager.overload_tick(counts, damages, frames, effective_count, rules.phobos())
         })
         .flatten()?;
     // 0x00471B04: `ReceiveDamage(&damage, 0, C4Warhead, NULL, 0, 0, NULL)`.

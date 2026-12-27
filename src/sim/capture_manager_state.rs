@@ -324,13 +324,18 @@ impl CaptureManagerState {
     /// `CaptureManagerClass::Update @ 0x00471A50`'s overload check over the
     /// effective `OverloadCount=`, `OverloadFrames=` and `OverloadDamage=`
     /// tables: the countdowns step, and a due check answers the hit's damage,
-    /// whether the voice already played and the table row.
+    /// whether the voice already played and the table row. With
+    /// `phobos_semantics` (the `CaptureManagerClass_Overload_AI` hook), the
+    /// full `OverloadCount` loop yields the raw row used by the rock check and
+    /// `FixIdx` clamps a missing Damage/Frames row to the last element; stock
+    /// keeps the native first-crossing scan and zero for a missing row.
     pub fn overload_tick(
         &mut self,
         counts: &[i32],
         damages: &[i32],
         frames: &[i32],
         effective_count: Option<i32>,
+        phobos_semantics: bool,
     ) -> Option<(i32, bool, usize)> {
         // `0x00471A64..0x00471A6C`: this precedes the overload-check
         // countdown's early return, so the pip also expires on quiet visits.
@@ -344,19 +349,38 @@ impl CaptureManagerState {
         // `0x00471A82..0x00471AB1` reads `OverloadCount[0]` unguarded; stock
         // authors the table. Phobos' `OverloadCount.empty()` returns before
         // writing a countdown.
-        let &first = counts.first()?;
+        counts.first()?;
         let count = effective_count.unwrap_or_else(|| self.count());
-        let mut index = 0;
-        if count > first {
-            while index + 1 < counts.len() {
-                index += 1;
-                if count <= counts[index] {
-                    break;
+        let index = if phobos_semantics {
+            let mut index = 0;
+            for (row, &threshold) in counts.iter().enumerate() {
+                if count > threshold {
+                    index = row + 1;
                 }
             }
-        }
-        self.overload_countdown = frames.get(index).copied().unwrap_or(0);
-        let damage = damages.get(index).copied().unwrap_or(0);
+            index
+        } else {
+            let mut index = 0;
+            if count > counts[0] {
+                while index + 1 < counts.len() {
+                    index += 1;
+                    if count <= counts[index] {
+                        break;
+                    }
+                }
+            }
+            index
+        };
+        let row_value = |values: &[i32]| {
+            let row = if phobos_semantics {
+                index.min(values.len().saturating_sub(1))
+            } else {
+                index
+            };
+            values.get(row).copied().unwrap_or(0)
+        };
+        self.overload_countdown = row_value(frames);
+        let damage = row_value(damages);
         if damage <= 0 {
             // `0x00471C83`: leaving overload re-arms the voice.
             self.overload_sound_played = false;
