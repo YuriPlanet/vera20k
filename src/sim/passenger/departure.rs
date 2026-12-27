@@ -168,28 +168,10 @@ pub fn depart_cargo_head(
             route,
             failure,
         );
-        // Native's failed-exit retry calls TechnoClass::AddPassenger, whose
-        // EnterTransport hook re-registers an eligible reloader.
-        if rules.phobos() {
-            let eligible = sim
-                .substrate
-                .entities
-                .get(passenger_id)
-                .is_some_and(|passenger| {
-                    sim.interner
-                        .object_type(passenger.type_ref(), rules)
-                        .is_some_and(|object| {
-                            super::passenger_is_transport_reloader(
-                                passenger.category(),
-                                object,
-                                rules,
-                            )
-                        })
-                });
-            if eligible {
-                sim.transport_reloaders.register(passenger_id);
-            }
-        }
+        // The retry calls `CargoClass::AddPassenger` (`0x004733A0`), which
+        // bypasses the Phobos EnterTransport hook at `TechnoClass::AddPassenger`
+        // (`0x71067B`). `FootClass_LeaveTransport` (`0x4DE722`) already removed
+        // any reloader entry, so do not register the passenger again here.
     }
     result
 }

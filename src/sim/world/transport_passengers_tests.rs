@@ -7,7 +7,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_weapon::weapon_range;
 use crate::sim::house_state::HouseState;
 use crate::sim::passenger::{
-    BoardingArm, DepartureRoute, board_passenger, depart_cargo_head, depart_cargo_head_at_for_test,
+    BoardingArm, DepartureFailure, DepartureRoute, board_passenger, depart_cargo_head,
+    depart_cargo_head_at_for_test,
 };
 use crate::sim::transport_reloaders::start_reloading_ammo_with_shared;
 use crate::sim::world::entry_test_fixture::fixture_with_rules;
@@ -729,6 +730,50 @@ fn reload_in_transport_registers_lists_reloads_and_removes_on_exit() {
         ammo_of(&sim, passenger),
         1,
         "the removed passenger no longer reloads from the transport update"
+    );
+}
+
+#[test]
+fn failed_departure_retry_does_not_restore_the_transport_reloader() {
+    let (mut sim, rules, overlays) = scene("");
+    let transport = spawn(&mut sim, &rules, "APC", "Americans", 15, 15);
+    let passenger = spawn(&mut sim, &rules, "GI", "Americans", 16, 15);
+    assert!(board(&mut sim, &rules, &overlays, passenger, transport));
+    assert_eq!(sim.transport_reloaders.ids(), &[passenger]);
+
+    let mut effects = FrameEffects::default();
+    let result = depart_cargo_head(
+        &mut sim,
+        &rules,
+        transport,
+        DepartureRoute::Vehicle,
+        |_, _, _| Err(DepartureFailure::Placement),
+        &mut effects,
+    );
+    assert_eq!(result, Err(DepartureFailure::Placement));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(transport)
+            .unwrap()
+            .passenger_role()
+            .cargo()
+            .unwrap()
+            .passengers()
+            .to_vec(),
+        vec![passenger],
+        "a failed exit reattaches the passenger through CargoClass::AddPassenger 0x4733A0"
+    );
+    assert!(
+        sim.transport_reloaders.ids().is_empty(),
+        "the 0x4733A0 retry bypasses the EnterTransport hook at 0x71067B"
+    );
+    set_ammo(&mut sim, passenger, 2);
+    sim.update_transport_reloaders(&rules);
+    assert_eq!(
+        ammo_of(&sim, passenger),
+        2,
+        "a failed-exit passenger stays out of the transport reload list"
     );
 }
 

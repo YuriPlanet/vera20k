@@ -217,11 +217,12 @@
 //! WarheadType's `Temporal.ApplyVersus`, `Temporal.ApplyMultiplier` and
 //! `Psychedelic.StackingMode`), and the transport/passenger keys
 //! (`PassengerDeletion.*` with its `[General]` defaults, a TechnoType's
-//! `OpenTopped.*`/`OpenTransport.*`/`Ammo.Shared*`/`Passengers.SyncOwner*` and
-//! `ReloadInTransport`, their `[General]` defaults, and `[CombatDamage]`
+//! `OpenTopped.*`/`ReloadInTransport`/`Passengers.SyncOwner*` with their
+//! `[General]` defaults, `Ammo.Shared*`, and a TechnoType's `OpenTransport.*`
+//! with its `[CombatDamage]` `OpenTransport.RangeBonus`/
+//! `OpenTransport.DamageMultiplier` defaults, plus `[CombatDamage]`
 //! `OpenToppedDamageMultiplier`/`OpenToppedRangeBonus`/
-//! `OpenToppedWarpDistance`/`OpenTransport.RangeBonus`, `OpenTransport.*`
-//! type keys also reading `[General]` defaults). Phobos also reads the
+//! `OpenToppedWarpDistance`). Phobos also reads the
 //! Ares-owned
 //! `Damage.Deployed` through its own parser for Temporal helpers; that read is
 //! kept out of the switch recorder so the Ares key still belongs to Ares.
