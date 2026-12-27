@@ -460,7 +460,21 @@ impl Simulation {
                     rules,
                 );
                 if assigned {
-                    self.apply_rate_down_target_reset(owner, rules, effects);
+                    crate::sim::combat::gattling::apply_rate_down_target_reset(
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.sound_events,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        &self.super_weapons,
+                        &self.terrain_objects,
+                        owner,
+                        rules,
+                        effects,
+                    );
                 }
                 if let Some(event) = changed {
                     self.raise_module_event(rules, effects, event);

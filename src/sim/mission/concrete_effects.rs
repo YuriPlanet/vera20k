@@ -583,7 +583,17 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         ) {
             // Phobos `0x6FCF3E`: `UpdateGattlingRateDownReset` runs right
             // after the target store, before the spawn-manager clear.
-            sim.apply_rate_down_target_reset(
+            crate::sim::combat::gattling::apply_rate_down_target_reset(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                &sim.terrain_objects,
                 prepared.receiver,
                 self.rules,
                 &mut self.frame_effects,

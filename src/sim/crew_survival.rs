@@ -580,7 +580,21 @@ impl Simulation {
                     false
                 };
                 if assigned {
-                    self.apply_rate_down_target_reset(id, rules, effects);
+                    crate::sim::combat::gattling::apply_rate_down_target_reset(
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.sound_events,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        &self.super_weapons,
+                        &self.terrain_objects,
+                        id,
+                        rules,
+                        effects,
+                    );
                 }
             }
             true

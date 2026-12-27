@@ -1418,7 +1418,17 @@ fn commit_entity(
                         rules,
                     );
                     if assigned {
-                        world.apply_rate_down_target_reset(
+                        crate::sim::combat::gattling::apply_rate_down_target_reset(
+                            &mut world.substrate.entities,
+                            &world.interner,
+                            &world.session,
+                            &world.fog,
+                            &world.house_alliances,
+                            &mut world.sound_events,
+                            &world.houses,
+                            world.map.resolved_terrain.as_ref(),
+                            &world.super_weapons,
+                            &world.terrain_objects,
                             target.attacker_id,
                             rules,
                             run.effects(),

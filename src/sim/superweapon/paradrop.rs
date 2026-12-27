@@ -770,7 +770,21 @@ pub(crate) fn send_planes(
         rules.keeps_interrupted_burst(),
     );
     if assigned {
-        sim.apply_rate_down_target_reset(plane, rules, frame_effects);
+        crate::sim::combat::gattling::apply_rate_down_target_reset(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            &sim.terrain_objects,
+            plane,
+            rules,
+            frame_effects,
+        );
     }
     let spawn = phobos_reinforcement_spawn(
         rules,

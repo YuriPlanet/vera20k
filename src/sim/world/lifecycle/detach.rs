@@ -630,8 +630,21 @@ impl Simulation {
                 false
             };
             if assigned {
-                let rules = context.rules;
-                self.apply_rate_down_target_reset(stable_id, rules, context.effects());
+                crate::sim::combat::gattling::apply_rate_down_target_reset(
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    &self.terrain_objects,
+                    stable_id,
+                    context.rules,
+                    context.effects(),
+                );
             }
             if target_changed {
                 self.substrate.clear_spawn_manager_target(stable_id);

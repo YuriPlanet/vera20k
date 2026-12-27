@@ -305,7 +305,21 @@ fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut F
         false
     };
     if assigned {
-        sim.apply_rate_down_target_reset(id, rules, frame_effects);
+        crate::sim::combat::gattling::apply_rate_down_target_reset(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            &sim.terrain_objects,
+            id,
+            rules,
+            frame_effects,
+        );
     }
     // Wasm module `TargetChanged` (`ext_modules::control`).
     if let Some(event) =

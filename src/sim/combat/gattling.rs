@@ -415,71 +415,78 @@ impl crate::sim::world::Simulation {
             frame_effects,
         )
     }
+}
 
-    /// Phobos `TechnoExt::UpdateGattlingRateDownReset`
-    /// (`Ext/Techno/Hooks.cpp` at `SetTarget 0x6FCF3E` and the bare attack-move
-    /// writes `0x4DF3D3`/`0x4DF46A`/`0x4DF4A5`). Called after a target store:
-    /// when `RateDown.Reset=yes` and the target is absent or changed, the
-    /// Gattling value and stage reset, and a previously non-zero stage runs
-    /// `GattlingRateDown(0)` through the production update path.
-    pub(crate) fn apply_rate_down_target_reset(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) {
-        if !rules.phobos() {
-            return;
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(obj) = self.interner.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if !obj.is_gattling || !obj.phobos_rate_down.reset {
-            return;
-        }
-        let settings = obj.phobos_rate_down;
-        let target_unique = match self.substrate.entities.attack_target_of(id) {
-            Some(crate::sim::combat::TargetKind::Entity(target)) => self
-                .substrate
-                .entities
-                .get(target)
-                .map(|target| target.native_unique_id() as u32)
-                .or_else(|| {
-                    self.terrain_objects
-                        .get(target)
-                        .and_then(|target| target.native_unique_id())
-                        .map(|unique| unique as u32)
-                }),
-            // RESIDUAL: Ground-targeted Cell targets carry map coordinates
-            // rather than an AbstractClass UniqueID, so they currently read
-            // as "no target" and always take the reset branch.
-            _ => None,
-        };
-        let mut state = *entity.gattling();
-        let old_stage_nonzero = state.reset_rate_down(&settings, target_unique);
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.set_gattling(state);
-        }
-        if old_stage_nonzero {
-            gattling_update(
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.sound_events,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                &self.super_weapons,
-                id,
-                rules,
-                0,
-                frame_effects,
-            );
-        }
+/// Phobos `TechnoExt::UpdateGattlingRateDownReset`
+/// (`Ext/Techno/Hooks.cpp` at `SetTarget 0x6FCF3E` and the bare attack-move
+/// writes `0x4DF3D3`/`0x4DF46A`/`0x4DF4A5`). Called after a target store:
+/// when `RateDown.Reset=yes` and the target is absent or changed, the
+/// Gattling value and stage reset, and a previously non-zero stage runs
+/// `GattlingRateDown(0)` through the production update path.
+pub(crate) fn apply_rate_down_target_reset(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+) {
+    if !rules.phobos() {
+        return;
+    }
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if !obj.is_gattling || !obj.phobos_rate_down.reset {
+        return;
+    }
+    let settings = obj.phobos_rate_down;
+    let target_unique = match entities.attack_target_of(id) {
+        Some(crate::sim::combat::TargetKind::Entity(target)) => entities
+            .get(target)
+            .map(|target| target.native_unique_id() as u32)
+            .or_else(|| {
+                terrain_objects
+                    .get(target)
+                    .and_then(|target| target.native_unique_id())
+                    .map(|unique| unique as u32)
+            }),
+        // RESIDUAL: Ground-targeted Cell targets carry map coordinates
+        // rather than an AbstractClass UniqueID, so they currently read
+        // as "no target" and always take the reset branch.
+        _ => None,
+    };
+    let mut state = *entity.gattling();
+    let old_stage_nonzero = state.reset_rate_down(&settings, target_unique);
+    if let Some(entity) = entities.get_mut(id) {
+        entity.set_gattling(state);
+    }
+    if old_stage_nonzero {
+        gattling_update(
+            entities,
+            interner,
+            session,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            terrain,
+            super_weapons,
+            id,
+            rules,
+            0,
+            frame_effects,
+        );
     }
 }
 

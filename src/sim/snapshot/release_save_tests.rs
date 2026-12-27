@@ -820,11 +820,14 @@ fn resume_player_file(
             let parasite_default: &[u8] = &[0, 0, 8, 0];
             // The Phobos Jumpjet override read state defaults to nine `None`s.
             let jumpjet_default: &[u8] = &[0; 9];
+            // No target yet for the Phobos Gattling rate-down reset (`LastTargetID`).
+            let rate_down_no_target: &[u8] = &[0xFF; 4];
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
-            // the stock `MissingCameo=XXICON.SHP` name or the third `[Colors]`
-            // entry `TimerBlinkColorScheme=5`.
+            // the stock `MissingCameo=XXICON.SHP` name, the third `[Colors]`
+            // entry `TimerBlinkColorScheme=5`, or the Phobos rate-down
+            // `LastTargetID=0xFFFFFFFF` sentinel.
             let mut expected = std::collections::BTreeMap::new();
             for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
                 assert!(
@@ -836,6 +839,7 @@ fn resume_player_file(
                         || fill == deploy_anim_yes
                         || fill == parasite_default
                         || fill == jumpjet_default
+                        || fill == rate_down_no_target
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );
