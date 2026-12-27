@@ -249,6 +249,7 @@ impl LocalState {
 
     /// Records which client sources have live loaded slots, clearing queues
     /// for any unloaded source so events never accumulate unread.
+    #[cfg(test)]
     pub(crate) fn set_active_sources(&mut self, active: [bool; Source::COUNT]) {
         let origins: Vec<super::SlotOrigin> = Source::ALL
             .into_iter()
@@ -269,6 +270,7 @@ impl LocalState {
 
     /// Stops queuing events for a retired or unloaded source and drops its
     /// unread backlog, registered hotkeys, and rate-limit state.
+    #[cfg(test)]
     pub(crate) fn deactivate(&mut self, source: Source) {
         self.deactivate_origin(super::SlotOrigin::of_source(source));
     }
@@ -303,6 +305,7 @@ impl LocalState {
 
     /// `client_action` (appendix 5.4).
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) fn action(
         &mut self,
         effects: &mut LocalEffects,
@@ -546,6 +549,7 @@ impl LocalState {
 
     /// `client_lookup(Hotkey, name)`: this source's hotkey, ASCII
     /// case-insensitive.
+    #[cfg(test)]
     pub(crate) fn hotkey_id(&self, source: Source, name: &str) -> (i32, Status) {
         self.hotkey_id_for_origin(super::SlotOrigin::of_source(source), name)
     }
@@ -748,6 +752,7 @@ impl LocalState {
     /// What a click on a module's button orders is the player's input, as
     /// a click on the native sidebar is. Player co-pilots (`Source::Player`)
     /// are private automation modules and never receive this exemption.
+    #[cfg(test)]
     pub(crate) fn begin_input(&mut self, source: Source, events: &[ClientEvent], clicks: usize) {
         self.begin_input_for_origin(super::SlotOrigin::of_source(source), events, clicks);
     }
@@ -790,6 +795,7 @@ impl LocalState {
     /// limits. Either way checked like `order` ([`check_client_order`]: the
     /// command table, only this player's units) and queued as the player
     /// commands it becomes.
+    #[cfg(test)]
     pub(crate) fn send_order(
         &mut self,
         effects: &mut LocalEffects,
@@ -924,6 +930,7 @@ impl LocalState {
     /// spectators, over 96 bytes, and over 2 a frame or 16 in 15 frames for
     /// this source; otherwise `Command::ModuleMessage` for the command
     /// stream (the engine fills in the sender house).
+    #[cfg(test)]
     pub(crate) fn send_message(
         &mut self,
         effects: &mut LocalEffects,
@@ -1024,6 +1031,7 @@ impl LocalState {
     /// The frame's `Hotkey`, `SelectionChanged`, `Notify` and `SimEvent`
     /// events for `source`'s module, after what `out` already holds, up to
     /// [`CLIENT_FRAME_EVENTS`] in all; the rest wait for the next frame.
+    #[cfg(test)]
     pub(crate) fn take_events(&mut self, source: Source, out: &mut Vec<ClientEvent>) {
         self.take_events_for_origin(super::SlotOrigin::of_source(source), out);
     }

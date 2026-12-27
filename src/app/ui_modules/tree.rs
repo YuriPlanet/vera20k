@@ -254,6 +254,7 @@ impl Owner {
         }
     }
 
+    #[cfg(test)]
     fn source(source: Source) -> Self {
         Self::for_slot_origin(super::SlotOrigin::of_source(source))
     }
@@ -892,6 +893,7 @@ impl UiTree {
     }
 
     /// `client_node_create`.
+    #[cfg(test)]
     pub(crate) fn create(
         &mut self,
         gui: &mut Gui,
@@ -1078,6 +1080,7 @@ impl UiTree {
         self.active_mod_layers = layers;
     }
 
+    #[cfg(test)]
     pub(crate) fn find(&mut self, gui: &Gui, source: Source, name: &str) -> (i64, Status) {
         self.find_for_origin(gui, super::SlotOrigin::of_source(source), name)
     }
@@ -1139,6 +1142,7 @@ impl UiTree {
 
     /// [`Self::get`] with the picture files `pictures` the nodes' `ArtFrame`
     /// and `ArtFrames` read (none: a node shows its first of none).
+    #[cfg(test)]
     pub(crate) fn get_with(
         &self,
         gui: &Gui,
@@ -1274,6 +1278,7 @@ impl UiTree {
         clippy::too_many_arguments,
         reason = "set's, and the pictures it reads"
     )]
+    #[cfg(test)]
     pub(crate) fn set_with(
         &mut self,
         gui: &mut Gui,
@@ -1520,6 +1525,7 @@ impl UiTree {
 
     /// `client_set_bytes` on a node: `Name` (see [`name`]), `Label`, `Art`,
     /// `Items` (one entry a line), `ItemTooltips`.
+    #[cfg(test)]
     pub(crate) fn set_bytes(
         &mut self,
         gui: &mut Gui,
@@ -1661,6 +1667,7 @@ impl UiTree {
     /// one of its nodes (for the mod also the engine's and its
     /// `veraui.ini` parts), or a `MapClick` while it captures map clicks.
     /// Player co-pilots (`Source::Player`) never receive input-order exemptions.
+    #[cfg(test)]
     pub(crate) fn module_input(&self, source: Source, event: &ClientEvent) -> bool {
         self.module_input_for_origin(super::SlotOrigin::of_source(source), event)
     }
@@ -1693,6 +1700,7 @@ impl UiTree {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn remove_source(&mut self, gui: &mut Gui, source: Source) {
         self.remove_origin_slot(gui, super::SlotOrigin::of_source(source));
     }
@@ -2527,6 +2535,7 @@ fn event(kind: i32, reference: i64, id: i32, value: i32) -> ClientEvent {
 }
 
 /// The module whose node `node` is.
+#[cfg(test)]
 fn made_by(gui: &Gui, node: NodeId) -> Option<Source> {
     match gui.origin(node) {
         Ok(MOD_MODULE) => Some(Source::Mod),

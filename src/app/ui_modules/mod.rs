@@ -137,6 +137,7 @@ impl SlotOrigin {
         }
     }
 
+    #[cfg(test)]
     pub(crate) const fn is_mod(self) -> bool {
         matches!(self, Self::Mod(_))
     }

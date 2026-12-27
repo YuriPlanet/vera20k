@@ -109,13 +109,13 @@ The composer handles each artifact class explicitly inside the staged folder:
 | Artifact class | How the composer combines `[M_0, ..., M_{n-1}]` | Why |
 | --- | --- | --- |
 | **Loose art, audio, 3D models, maps, campaigns, `hd_art/pack/`, `widescreen/`, `Taunts/`** | Ordered overlay; later mod wins on case-insensitive relative path collisions, non-colliding files union. | Matches standard retail and `ModPackage` override semantics with zero consumer changes. |
-| **Core INI roots** (`rulesmd.ini`, `artmd.ini`, `aimd.ini`, `soundmd.ini`, `evamd.ini`, `thememd.ini`, `battlemd.ini`, `missionmd.ini`, `mapselmd.ini`, `mpmodesmd.ini`, `missionsmd.pkt`) | If 0 mods supply a root, stock loads. If 1 mod supplies it, that filename stays in `[Files]`. If 2+ mods supply it: stock-named loose roots (e.g. `rulesmd.ini`) are staged under non-shadowing basenames (`mm-00-rules.ini`, `mm-01-rules.ini`), and the composer emits a synthetic root `mm-rules.ini` referenced by `[Files] Rules=mm-rules.ini` that includes stock `rulesmd.ini` first and then each contributing mod's root in exact user order. | Modular VERA20k mods (such as VERA20k Extended's `tc-rules.ini`) declare custom `[Files]` roots that `[$Include]` retail `rulesmd.ini`. Naive overwrite would discard earlier mods or invert order. Placing retail `rulesmd.ini` first lets Phobos `SavedIncludes` read stock once and skip duplicate `1=rulesmd.ini` lines while layering every mod in exact order. Because `rules::ini_directives::process_directives` selects one include dialect per root load, the composer emits `[#include]` for pure-Ares stacks and `[$Include]` otherwise (normalizing top-level `[#include]` headers in staged copies when mixing Ares and Phobos/VERA mods). |
-| **`strings.ini`, `strings.<tag>.ini`** | Merged key-by-key in mod order (case-insensitive key match, later wins) per language tag. | Lossless text composition across mods with zero changes to `i18n`. |
-| **`veraui.ini`** | Merged section-by-section and key-by-key in mod order (later wins). | Lets HUD and `[VeraStatus]` mods stack without touching `ui::match_layout`. |
-| **Colliding MIX archives** (`expandmdNN.mix`, `ecache*.mix`, `elocal*.mix`) | Later mods keep higher `expandmdNN` slots (`99` down) and colliding archives from earlier mods shift into unused lower `NN` slots, preserving both intra-mod and cross-mod priority. Colliding `ecache*` / `elocal*` archives receive deterministic order-preserving prefixes. Over 100 total expansion archives returns an explicit error. | Prevents Mod 2's `expandmd99.mix` from silently erasing Mod 1's `expandmd99.mix`, with zero `AssetManager` changes. |
-| **`mod.ini` (`ModDefinition` + `ResourceConfig`)** | Per-mod manifests are resolved individually first, then synthesized into one staged `mod.ini`: `requires_ares`, `requires_kratos`, `requires_phobos`, `unit_command_panel`, and `radar_coverage` are OR-combined; titles combine as `"Mod A + Mod B"` (or `"Mod A + Mod B (+N)"`); `ClientInstall` from a single client-folder mod is preserved. | Preserves every mod's extension requirements and HUD defaults while keeping `ModDefinition::read` and `ResourceConfig` unchanged. |
+| **Core INI roots** (`rulesmd.ini`, `artmd.ini`, `aimd.ini`, `soundmd.ini`, `evamd.ini`, `thememd.ini`, `battlemd.ini`, `missionmd.ini`, `mapselmd.ini`, `mpmodesmd.ini`, `missionsmd.pkt`) | If 0 mods supply a root, stock loads. If 1 mod supplies it, that filename stays in `[Files]`. If 2+ mods supply it: stock-named loose roots (e.g. `rulesmd.ini`) are staged under non-shadowing basenames (`mm-00-rules.ini`, `mm-01-rules.ini`), and the composer emits a synthetic root `mm-rules.ini` referenced by `[Files] Rules=mm-rules.ini` that includes stock `rulesmd.ini` first and then each contributing mod's root in exact user order. | Modular VERA20k mods (such as VERA20k Extended's `tc-rules.ini`) declare custom `[Files]` roots that `[$Include]` retail `rulesmd.ini`. Naive overwrite would discard earlier mods or invert order. Placing retail `rulesmd.ini` first lets Phobos `SavedIncludes` read stock once and skip duplicate `1=rulesmd.ini` lines while layering every mod in exact order. Because `rules::ini_directives::process_directives` selects one include dialect per root load, the composer emits `[#include]` for pure-Ares stacks and `[$Include]` otherwise (normalizing top-level `[#include]` headers in both root and nested Ares include files when mixing Ares and Phobos/VERA mods). |
+| **`strings.ini`, `strings.<tag>.ini`** | Merged key-by-key in mod order (case-insensitive key match keeping original spelling, later value wins) per language tag. Requires valid UTF-8 and refuses invalid encodings explicitly instead of corrupting characters. | Lossless text composition across mods with zero changes to `i18n`. |
+| **`veraui.ini`** | Merged section-by-section and key-by-key in mod order (later wins). Requires valid UTF-8. | Lets HUD and `[VeraStatus]` mods stack without touching `ui::match_layout`. |
+| **Colliding MIX archives** (`expandmdNN.mix`, `ecache*.mix`, `elocal*.mix`) | Later mods keep higher `expandmdNN` slots (`99` down) and colliding archives from earlier mods shift into unused lower `NN` slots, preserving both intra-mod and cross-mod priority. Colliding `ecache*` / `elocal*` archives receive inverted order-preserving prefixes so later mods sort alphabetically first (matching `mount_wildcard_archives`'s first-match-wins index). Over 100 total expansion archives returns an explicit error. | Prevents Mod 2's `expandmd99.mix` or `ecache99.mix` from silently erasing or losing to Mod 1's copy, with zero `AssetManager` changes. |
+| **`mod.ini` (`ModDefinition` + `ResourceConfig`)** | Per-mod manifests are resolved individually first, then synthesized into one staged `mod.ini`: `requires_ares`, `requires_kratos`, `requires_phobos`, `unit_command_panel`, and `radar_coverage` are OR-combined; titles are sanitized against `;`/newlines and combine as `"Mod A + Mod B"` (or `"Mod A + Mod B (+N)"`); `ClientInstall` from a single client-folder mod is preserved by omitting `[Files]`/`[Archives]`/`[Extensions]` (and refusing the stack if another mod requires those overrides). | Preserves every mod's extension requirements and HUD defaults while keeping `ModDefinition::read` and `ResourceConfig` unchanged. |
 | **Pure map-addition mods** (`app::mod_additions`) | Detected per source mod *before* merging. If all selected mods are pure map-addition mods, their INIs stage at root with order prefixes for ordinary `MapAdditions::read`. If combined with a full mod, their INIs stage under `vera-multimod/additions/` and are listed in `vera-multimod/map-additions.ini`, which `ProcessAssets::map_additions` loads in order. | Without this, combining an AI map-addition mod with any full mod would cause `MapAdditions::read` to see `rulesmd.ini` / `.mix` files and silently disqualify the additions. |
-| **Wasm modules** (`rules.wasm`, `ui.wasm`) | If 0 or 1 mod ships `rules.wasm` (or `ui.wasm`), it stages normally at root. If 2+ mods ship either, they stage under `vera-multimod/00-rules.wasm`, `vera-multimod/01-rules.wasm`, ... alongside `vera-multimod/wasm-order.ini` recording each layer's relative path, display label, and original mod `storage_key`. | Preserves every mod's Wasm package in exact user-selected execution order while hashing everything automatically for multiplayer. |
+| **Wasm modules** (`rules.wasm`, `ui.wasm`) | A lone `rules.wasm` or `ui.wasm` stages at root; 2+ `rules.wasm` (or 2+ `ui.wasm`) stage under `vera-multimod/00-rules.wasm`, `vera-multimod/01-rules.wasm`, ... alongside `vera-multimod/wasm-order.ini`. A lone `ui.wasm` in a 2+ mod stack still records a `[UI]` entry pointing at `ui.wasm` so it keeps its original `storage_key`. | Preserves every mod's Wasm package in exact execution order and keeps per-mod `ui.wasm` storage intact while hashing everything automatically for multiplayer. |
 
 > **Full-copy INIs vs. delta INIs:** If a later mod ships a complete copy of
 > `rulesmd.ini` (such as one created by **New Mod**) rather than a delta
@@ -153,10 +153,14 @@ untouched:
   cap, and independent fault isolation (a fault in one mod disables only that
   mod's slot, triggers, claims, and orders). Pairwise `check_notify_collision`
   checks all loaded modules at scenario load.
-- **Cross-layer variable visibility:** `VarStore::lookup_opt` resolves
-  `mod.<name>` (and engine lookups such as `sim::world::fuel`'s `FuelUsed`)
-  across `Mod` and all `ModLayer(_)` entries so a mod declaring engine-read
-  variables works at any position in the load order, not only slot 0.
+- **Cross-layer variable visibility:** `VarStore::lookup_opt` checks the
+  caller's own `Mod` or `ModLayer(k)` declaration first, then searches all
+  `Mod` / `ModLayer(_)` entries in reverse load order so later mods win on
+  shared lookups and engine callers (such as `sim::world::fuel`'s `FuelUsed`)
+  find variables declared at any position in the load order.
+- **Controller AI seats:** When `[VeraWasm] Controller=yes`, `mod_ai_seats`
+  memory is granted to slot 0 (`ModuleSource::Mod`) only; place controller
+  mods first in Multi-Mod order.
 - **Save and hash invariance:** `HouseClaim` stores layer claims in
   `by_mod_layer: BTreeMap<u8, u8>` omitted from hashing when empty (binary
   saves always write it, matching `bot_policy`); `ModuleSource::ModLayer` sits
@@ -272,9 +276,16 @@ in `Mods/` in one ordered list:
 
 - Stacking two full-copy `rulesmd.ini` mods overwrites keys baked into the
   later copy; modular mods using `[$Include]` deltas compose cleanly.
-- Mixing a classic RA2 mod with a Yuri's Revenge mod, or stacking two external
-  `ClientInstall` launcher folders, is refused at startup with an explanation.
+- Mixing a classic RA2 mod with a Yuri's Revenge mod, stacking two external
+  `ClientInstall` launcher folders, or combining a `ClientInstall` mod with a
+  mod requiring synthesized `[Files]`, `[Archives]`, or `[Extensions]`
+  overrides is refused at startup with an explanation.
 - More than 32 simultaneously enabled mods or more than 100 combined expansion
   `expandmdNN.mix` archives across the stack is refused at startup.
+- Public UI entry points preserve their single-mod signatures via additive
+  `*_for` variants (`nodes_for`, `compute_layout_for`, `mods_layout_for`,
+  `open_mods_page_for`) with zero removed or altered public APIs.
+- `policy.controller` `mod_ai_seats` are granted to slot 0 only; place
+  controller mods first in the load order.
 - Multi-Mod Mode is experimental and off by default; single-mod play remains
   the default path.

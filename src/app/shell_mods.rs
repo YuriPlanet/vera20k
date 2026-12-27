@@ -52,6 +52,29 @@ pub fn open_mods_page(
     mods: &mut Mods,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
+) {
+    open_mods_page_for(
+        game_config,
+        gpu,
+        chrome,
+        main_menu,
+        mods,
+        dialogs,
+        shell_layout,
+        false,
+    );
+}
+
+/// Open the Mods page for single-mod (`false`) or experimental Multi-Mod Mode (`true`).
+#[allow(clippy::too_many_arguments, reason = "matches open_mods_page")]
+pub fn open_mods_page_for(
+    game_config: Option<&GameConfig>,
+    gpu: &GpuContext,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    mods: &mut Mods,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     multi_mod: bool,
 ) {
     super::shell_movies_credits::destroy_current_shell_dialog(chrome, main_menu, dialogs);
