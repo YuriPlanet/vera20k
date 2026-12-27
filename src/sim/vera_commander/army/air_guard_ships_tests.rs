@@ -28,6 +28,11 @@ Crate=no
 1=Russians
 [BuildingTypes]
 0=POWR
+1=PIER
+[PIER]
+Naval=yes
+Factory=UnitType
+Strength=700
 [VehicleTypes]
 0=AEGIS
 1=DEST
@@ -591,42 +596,90 @@ fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {
 #[test]
 fn crate_runs_respect_water_islands_and_passengers() {
     let a = arena();
-    let ferry = a.own(90,"FERRY",Kind::Transport,(39,30));
-    let ship = a.own(91,"HYD",Kind::Naval,(39,31));
-    let tank = a.own(92,"TANK",Kind::Vehicle,(24,30));
+    let ferry = a.own(90, "FERRY", Kind::Transport, (39, 30));
+    let ship = a.own(91, "HYD", Kind::Naval, (39, 31));
+    let tank = a.own(92, "TANK", Kind::Vehicle, (24, 30));
     let run = |frame, transport: &Own, cell| {
         let mut view = a.view();
         view.frame = frame;
         let mut orders = Orders::new(view.owner, u64::from(frame), frame);
-        let sent = crate::sim::vera_commander::army::pickups::dispatch(&a.sim,&view,&a.profiles,&mut ArmyState::default(),&mut orders,
-            [transport,&ship,&tank].into_iter(),&[cell]);
-        if let Some(&id) = sent.first(){
-            assert!(matches!(commands(orders).as_slice(), [Command::Move{entity_id,target_rx,target_ry}] if *entity_id==id && (*target_rx,*target_ry)==cell));
+        let sent = crate::sim::vera_commander::army::pickups::dispatch(
+            &a.sim,
+            &view,
+            &a.profiles,
+            &mut ArmyState::default(),
+            &mut orders,
+            [transport, &ship, &tank].into_iter(),
+            &[cell],
+        );
+        if let Some(&id) = sent.first() {
+            assert!(
+                matches!(commands(orders).as_slice(), [Command::Move{entity_id,target_rx,target_ry}] if *entity_id==id && (*target_rx,*target_ry)==cell)
+            );
         }
         sent
     };
-    assert_eq!(run(100,&ferry,(40,30)),vec![90]);
-    assert_eq!(run(9000,&ferry,(40,30)),vec![91]);
-    assert_eq!(run(9000,&ferry,(58,30)),vec![90]);
-    assert_eq!(run(100,&ferry,(23,30)),vec![92]);
-    let loaded = Own{passengers:1,..ferry};
-    assert!(run(100,&loaded,(58,30)).is_empty());
+    assert_eq!(run(100, &ferry, (40, 30)), vec![90]);
+    assert_eq!(run(9000, &ferry, (40, 30)), vec![91]);
+    assert_eq!(run(9000, &ferry, (58, 30)), vec![90]);
+    assert_eq!(run(100, &ferry, (23, 30)), vec![92]);
+    let loaded = Own {
+        passengers: 1,
+        ..ferry
+    };
+    assert!(run(100, &loaded, (58, 30)).is_empty());
 }
-
 
 #[test]
 fn crate_runs_use_live_overlay_flags_and_prefer_a_free_gunner_vehicle() {
-    let mut a=arena();
-    let slot=a.sim.crate_authority_mut_for_test().slot_mut_for_test(0);
-    slot.cell_x=20;
-    slot.cell_y=30;
-    let view=a.view();
-    let tank=a.own(92,"TANK",Kind::Vehicle,(21,30));
-    let scout=a.own(93,"SCOUT",Kind::Vehicle,(17,30));
-    for (name,wanted) in [("PRIZE",vec![93]),("EMPTY",vec![])] {
-        a.sim.overlay_cell_mut_for_test(20,30).overlay_id=a.rules.overlay_registry().id_for_name(name);
-        let mut orders=Orders::new(view.owner,100,100);
-        let sent=crate::sim::vera_commander::army::pickups::collect(&a.sim,&a.rules,&view,&a.profiles,&mut ArmyState::default(),&mut orders,[&tank,&scout].into_iter());
-        assert_eq!(sent,wanted);
+    let mut a = arena();
+    let slot = a.sim.crate_authority_mut_for_test().slot_mut_for_test(0);
+    slot.cell_x = 20;
+    slot.cell_y = 30;
+    let view = a.view();
+    let tank = a.own(92, "TANK", Kind::Vehicle, (21, 30));
+    let scout = a.own(93, "SCOUT", Kind::Vehicle, (17, 30));
+    for (name, wanted) in [("PRIZE", vec![93]), ("EMPTY", vec![])] {
+        a.sim.overlay_cell_mut_for_test(20, 30).overlay_id =
+            a.rules.overlay_registry().id_for_name(name);
+        let mut orders = Orders::new(view.owner, 100, 100);
+        let sent = crate::sim::vera_commander::army::pickups::collect(
+            &a.sim,
+            &a.rules,
+            &view,
+            &a.profiles,
+            &mut ArmyState::default(),
+            &mut orders,
+            [&tank, &scout].into_iter(),
+        );
+        assert_eq!(sent, wanted);
     }
+}
+
+#[test]
+fn crate_runs_request_an_extra_empty_craft_even_just_offshore() {
+    let mut a = arena();
+    let mut view = a.view();
+    view.frame = 100;
+    view.base_center = (20, 30);
+    view.own.push(a.own(99, "PIER", Kind::Building, (32, 32)));
+    let slot = a.sim.crate_authority_mut_for_test().slot_mut_for_test(0);
+    slot.cell_x = 31;
+    slot.cell_y = 30;
+    a.sim.overlay_cell_mut_for_test(31, 30).overlay_id =
+        a.rules.overlay_registry().id_for_name("PRIZE");
+    let wants = |v: &View| {
+        crate::sim::vera_commander::army::pickups::wants_boat(
+            &a.sim,
+            &a.rules,
+            v,
+            &a.profiles,
+            &ArmyState::default(),
+        )
+    };
+    assert!(wants(&view));
+    view.own.push(a.own(98, "FERRY", Kind::Transport, (35, 30)));
+    assert!(!wants(&view));
+    view.own.last_mut().unwrap().passengers = 1;
+    assert!(wants(&view));
 }

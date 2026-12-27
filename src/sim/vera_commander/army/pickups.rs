@@ -37,6 +37,13 @@ fn live(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
     cells
 }
 
+fn on_home_land(sim: &Simulation, base: Cell, cell: Cell) -> bool {
+    let zone = MovementZone::Normal;
+    let home =
+        reach_at(sim, zone, base).or_else(|| reach_at(sim, zone, zone_cell(sim, zone, base)?));
+    home.is_some_and(|r| reaches(sim, r, cell, 0))
+}
+
 pub(crate) fn wants_boat(
     sim: &Simulation,
     rules: &RuleSet,
@@ -60,19 +67,20 @@ pub(crate) fn wants_boat(
                 )
             })
     };
-    // At most one extra craft beyond the active ferry fleet.
-    if view
-        .own
-        .iter()
-        .any(|u| available(u) && !state.trips.iter().any(|t| t.transport == u.id))
-    {
-        return false;
-    }
     cells.into_iter().any(|cell| {
         distance_sq(cell, view.base_center) <= 72 * 72
-            && !ground_connected(sim, view.base_center, cell)
+            && (reach_at(sim, MovementZone::Water, cell).is_some()
+                || !on_home_land(sim, view.base_center, cell))
+            && !view.own.iter().any(|u| {
+                available(u)
+                    && u.passengers == 0
+                    && !state.trips.iter().any(|t| t.transport == u.id)
+                    && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, cell, 0))
+            })
             && view.own.iter().any(|u| {
-                profiles.get(u.type_id).is_some_and(|p| p.naval_factory)
+                profiles
+                    .get(u.type_id)
+                    .is_some_and(|p| p.naval_factory && p.factory.is_some())
                     && [
                         MovementZone::Amphibious,
                         MovementZone::AmphibiousCrusher,
@@ -101,6 +109,16 @@ pub(super) fn dispatch<'a>(
     if cells.is_empty() {
         return vec![];
     }
+    let locations: Vec<_> = cells
+        .iter()
+        .map(|&cell| {
+            (
+                cell,
+                reach_at(sim, MovementZone::Water, cell).is_some(),
+                on_home_land(sim, view.base_center, cell),
+            )
+        })
+        .collect();
     let mut runs = Vec::new();
     for u in candidates {
         let Some(p) = profiles.get(u.type_id) else {
@@ -119,6 +137,7 @@ pub(super) fn dispatch<'a>(
             || p.c4
             || orders.held(u.id)
             || state.boarding.contains_key(&u.id)
+            || state.boarding.values().any(|&(carrier, _)| carrier == u.id)
             || state.raiders.contains_key(&u.id)
             || state.trips.iter().any(|t| t.passengers.contains(&u.id))
             || state.wave.contains(&u.id)
@@ -134,7 +153,7 @@ pub(super) fn dispatch<'a>(
         let Some(reach) = reach_of(sim, profiles, u) else {
             continue;
         };
-        for &cell in cells {
+        for &(cell, water, home) in &locations {
             let continuing = state
                 .orders
                 .get(&u.id)
@@ -160,23 +179,15 @@ pub(super) fn dispatch<'a>(
             {
                 continue;
             }
-            let water = reach_at(sim, MovementZone::Water, cell).is_some();
-            if !water && u.kind == Kind::Transport && ground_connected(sim, view.base_center, cell)
-            {
+            if !water && home && u.kind == Kind::Transport {
                 continue;
             }
-            let preferred = if water {
-                if view.frame >= 5400 {
-                    u.kind == Kind::Naval
-                } else {
-                    u.kind == Kind::Transport
-                }
+            let preferred = if water && view.frame >= 5400 {
+                u.kind == Kind::Naval
+            } else if water || !home {
+                u.kind == Kind::Transport
             } else {
-                if ground_connected(sim, view.base_center, cell) {
-                    p.gunner || p.parasite
-                } else {
-                    u.kind == Kind::Transport
-                }
+                p.gunner || p.parasite
             };
             runs.push((
                 (
@@ -198,7 +209,7 @@ pub(super) fn dispatch<'a>(
         if sent.contains(&u.id) || claimed.contains(&cell) {
             continue;
         }
-        if view.seen.iter().any(|e| {
+        if view.contacts().any(|e| {
             profiles.get(e.type_id).is_some_and(|p| {
                 let radius = p.ground_range.clamp(0, 100) + 4;
                 p.hits_ground && distance_to_way_sq(e.cell, u.cell, cell) <= radius * radius
