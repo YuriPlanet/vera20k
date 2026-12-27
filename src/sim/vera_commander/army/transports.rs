@@ -41,8 +41,11 @@ struct Crossing<'a> {
 
 // A water waypoint can be eight cells from home on each axis. Once
 // inside that square, routing back to water can undo the last shore leg.
-fn home_approach(cell: (u16, u16), rally: (u16, u16)) -> bool {
-    cell.0.abs_diff(rally.0) <= 11 && cell.1.abs_diff(rally.1) <= 11
+fn use_water_waypoint(
+    cell: (u16, u16), goal: (u16, u16), end: (u16, u16), returning: bool,
+) -> bool {
+    let near_home = cell.0.abs_diff(goal.0) <= 11 && cell.1.abs_diff(goal.1) <= 11;
+    distance_sq(cell, end) > 9 && !(returning && near_home)
 }
 
 impl Crossing<'_> {
@@ -73,8 +76,7 @@ impl Crossing<'_> {
             .and_then(|sea| reach_cell(self.sim, sea, goal, if returning { 8 } else { 2 })
                 .map(|end| (sea, end)));
         let (reach, end) = match water {
-            Some((sea, end)) if distance_sq(ship.cell, end) > 9
-                && !(returning && home_approach(ship.cell, goal)) => (sea, end),
+            Some((sea, end)) if use_water_waypoint(ship.cell, goal, end, returning) => (sea, end),
             _ => (reach, goal),
         };
         let shun: Vec<_> = self.bases.iter().copied()
@@ -94,7 +96,10 @@ impl Crossing<'_> {
         if !returning && (way.lost > 200 || self.exposed(goal)) {
             return None;
         }
-        let turn = way.path.iter().copied()
+        // Raw tile centres can lie behind the ship as the route is
+        // recomputed along a coast. Follow the connected turns on return.
+        let points = if returning { &way.turns } else { &way.path };
+        let turn = points.iter().copied()
             .filter_map(|cell| reach_cell(self.sim, reach, cell, 2))
             .find(|&cell| distance_sq(ship.cell, cell) > 16)
             .unwrap_or(end);
@@ -499,7 +504,20 @@ fn sail(
         let Some(transport) = own(trip.transport) else {
             continue;
         };
-        let home=||safety.and_then(|s|s.turn(transport,rally,true)).unwrap_or(rally);
+        let home = || {
+            // A congested harbour can push the ship across the waypoint
+            // boundary repeatedly. Finish a stalled local trip via the
+            // engine's amphibious pathfinder if the home approach is safe.
+            if trip.leg == Leg::Returning && frame.saturating_sub(trip.frame) >= 900
+                && distance_sq(transport.cell, rally) <= 16 * 16
+                && let Some(s) = safety
+                && !s.exposed(rally)
+                && !s.bases.iter().any(|&at| distance_to_way_sq(at, transport.cell, rally) <= 25)
+            {
+                return rally;
+            }
+            safety.and_then(|s| s.turn(transport, rally, true)).unwrap_or(rally)
+        };
         let outbound = safety.zip(landing).filter(|_|matches!(trip.leg,Leg::Crossing|Leg::Landing)
             && transport.passengers>0).map(|(s,goal)| {
                 if s.exposed(goal) {None} else if distance_sq(transport.cell,goal)<=9 {Some(goal)}
@@ -2381,11 +2399,14 @@ mod departure_tests {
     #[test]
     fn returning_transport_stays_on_the_shore_leg_after_leaving_the_water_waypoint() {
         let home = (20, 20);
-        assert!(!home_approach((40, 40), home));
+        let water = (28, 28);
+        assert!(use_water_waypoint((40, 40), home, water, true));
+        assert!(use_water_waypoint((25, 25), home, water, false));
+        assert!(!use_water_waypoint((27, 28), home, water, false));
         // At the edge of the routing search, a diagonal water waypoint
         // is still outside the eight-cell circular unloading radius.
         for at in [(31, 28), (28, 28), (26, 26), (25, 25)] {
-            assert!(home_approach(at, home));
+            assert!(!use_water_waypoint(at, home, water, true));
         }
     }
 
