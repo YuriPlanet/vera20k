@@ -32,7 +32,7 @@ fn disposal_rules(service:&str) -> RuleSet {
              [InfantryTypes]\n0=E1\n\
              [E1]\nStrength=100\nCost=100\nSpeed=4\nSight=5\nPrimary=Pistol\n\
              Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
-             [VehicleTypes]\n0=YTNK\n1=Biter\n2=Mechanic\n\
+             [VehicleTypes]\n0=YTNK\n1=Biter\n2=Mechanic\n3=Carrier\n[Carrier]\nPassengers=4\nStrength=300\nCost=500\nSpeed=6\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [Biter]\nStrength=80\nSpeed=8\nPrimary=Bite\n[Bite]\nDamage=10\nROF=20\nRange=1\nWarhead=Latch\nProjectile=SHELL\n\
              [Mechanic]\nStrength=200\nSpeed=6\nPrimary=Mend\n[Mend]\nDamage=-20\nROF=10\nRange=3\nWarhead=AP\nProjectile=SHELL\n\
              [YTNK]\nStrength=375\nCost=600\nSpeed=6\nSight=6\nTurret=yes\nPrimary=Gun\n\
@@ -691,6 +691,12 @@ fn infestation_preempts_routine_orders_even_above_half_health() {
     ] {
         let rules = disposal_rules(service);
         let mut a = arena(&rules, AiProfile::Adaptive);
+        a.sim
+            .houses_mut_for_test()
+            .get_mut(&a.owner)
+            .unwrap()
+            .economy_mut_for_test()
+            .set_credits_for_test(1000);
         let host = a.tanks[0];
         let eater = a
             .sim
@@ -717,6 +723,22 @@ fn infestation_preempts_routine_orders_even_above_half_health() {
         assert!(cmds.iter().any(|c|matches!(c,Command::MegaMission{entity_id,mission,..} if *entity_id==host && *mission==expected)), "{expected:?} {cmds:?}");
         assert_eq!(ordered(&cmds).iter().filter(|&&id| id == host).count(), 1);
 
+        if expected == MissionType::Enter {
+            a.sim
+                .houses_mut_for_test()
+                .get_mut(&a.owner)
+                .unwrap()
+                .economy_mut_for_test()
+                .set_credits_for_test(0);
+            let broke = think_once(
+                &a.sim,
+                &rules,
+                a.owner,
+                AiProfile::Adaptive,
+                &mut Default::default(),
+            );
+            assert!(!broke.iter().any(|c|matches!(c,Command::MegaMission{entity_id,mission:MissionType::Enter,..} if *entity_id==host)), "{broke:?}");
+        }
         let helper = a
             .sim
             .spawn_object("Mechanic", "Russians", 11, 26, 0, &rules)
@@ -788,6 +810,25 @@ fn dying_infested_vehicle_gets_a_suppressing_shot_when_it_cannot_reach_the_enemy
 
 #[test]
 fn retail_friendly_fire_kills_the_attached_drone_with_its_host() {
+    drone_scenario("MTNK");
+}
+
+#[test]
+fn retail_chrono_miner_returns_and_friends_target_the_ejected_drone() {
+    drone_scenario("CMIN");
+}
+
+#[test]
+fn retail_war_miner_requests_a_depot_while_it_can_survive_construction() {
+    drone_scenario("HARV");
+}
+
+#[test]
+fn a_repair_gunner_switches_to_a_spare_carrier_to_remove_a_drone() {
+    drone_scenario("FV");
+}
+
+fn drone_scenario(unit: &str) {
     use crate::sim::command::CommandEnvelope;
     let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
     else {
@@ -812,8 +853,25 @@ fn retail_friendly_fire_kills_the_attached_drone_with_its_host() {
         .spawn_object("DRON", "Americans", 24, 24, 0, rules)
         .unwrap();
     let host = sim
-        .spawn_object("MTNK", "Russians", 25, 24, 0, rules)
+        .spawn_object(unit, "Russians", 25, 24, 0, rules)
         .unwrap();
+    let crew = if unit == "FV" {
+        let crew = sim
+            .spawn_object("ENGINEER", "Russians", 25, 25, 0, rules)
+            .unwrap();
+        assert!(crate::sim::passenger::board_passenger(
+            &mut sim,
+            rules,
+            crew,
+            host,
+            crate::sim::passenger::BoardingArm::InfantryTransport,
+            None,
+            &mut Default::default()
+        ));
+        Some(crew)
+    } else {
+        None
+    };
     let cmd = CommandEnvelope::new(
         opponent,
         1,
@@ -825,7 +883,7 @@ fn retail_friendly_fire_kills_the_attached_drone_with_its_host() {
     sim.advance_tick(&[cmd], Some(rules), None, None, 33);
     for _ in 0..150 {
         if sim.entities().get(host).unwrap().parasite().eater() == Some(drone)
-            && sim.entities().health(host).unwrap().current() < 300
+            && sim.entities().health(host).unwrap().current() < rules.object(unit).unwrap().strength
         {
             break;
         }
@@ -835,24 +893,110 @@ fn retail_friendly_fire_kills_the_attached_drone_with_its_host() {
         sim.entities().get(host).unwrap().parasite().eater(),
         Some(drone)
     );
-    sim.entities_mut_for_test()
-        .health_mut(host)
-        .unwrap()
-        .set_for_test(10);
+    if unit == "CMIN" {
+        sim.spawn_object("GAREFN", "Russians", 14, 14, 0, rules)
+            .unwrap();
+    } else if unit == "HARV" {
+        for (b, x, y) in [
+            ("NACNST", 10, 12),
+            ("NAWEAP", 12, 18),
+            ("NAHAND", 17, 18),
+            ("NAREFN", 18, 12),
+        ] {
+            sim.spawn_object(b, "Russians", x, y, 0, rules).unwrap();
+        }
+    } else if unit != "FV" {
+        sim.entities_mut_for_test()
+            .health_mut(host)
+            .unwrap()
+            .set_for_test(10);
+    }
+    let spare = crew.map(|_| {
+        sim.spawn_object("FV", "Russians", 26, 25, 0, rules)
+            .unwrap()
+    });
     let shooter = sim
         .spawn_object("MTNK", "Russians", 28, 24, 0, rules)
         .unwrap();
     let h = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    h.set_country_for_test(Some(owner));
+    h.economy_mut_for_test().set_credits_for_test(20000);
     h.set_difficulty_for_test(HouseDifficulty::Hard);
     h.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
     crate::sim::commander_bridge::fixtures::set_base_center(h, (26, 24));
-    let cmds = think_once(
-        &sim,
-        rules,
-        owner,
-        AiProfile::Adaptive,
-        &mut Default::default(),
-    );
+    let mut state = Default::default();
+    let cmds = think_once(&sim, rules, owner, AiProfile::Adaptive, &mut state);
+    if let (Some(crew), Some(spare)) = (crew, spare) {
+        assert!(
+            cmds.iter().any(
+                |c| matches!(c,Command::UnloadPassengers{transport_id} if *transport_id==host)
+            ),
+            "{cmds:?}"
+        );
+        attach(&mut sim);
+        for _ in 0..250 {
+            sim.advance_tick(&[], Some(rules), None, None, 33);
+            if !sim.entities().is_alive(host)
+                || !sim.entities().get(host).unwrap().parasite().is_infested()
+            {
+                break;
+            }
+        }
+        let car = sim.entities().get(spare).unwrap();
+        assert!(
+            car.passenger_role()
+                .cargo()
+                .unwrap()
+                .passengers()
+                .contains(&crew),
+            "host alive={} aboard={:?} crew={:?} spare={:?}",
+            sim.entities().is_alive(host),
+            sim.entities()
+                .get(host)
+                .map(|h| h.passenger_role().passenger_count()),
+            mission(&sim, crew),
+            mission(&sim, spare)
+        );
+        assert!(sim.entities().is_alive(host));
+        assert!(!sim.entities().get(host).unwrap().parasite().is_infested());
+        return;
+    }
+    if unit == "HARV" {
+        let index = state.wanted_building.expect("request a repair bay");
+        assert!(
+            rules.building_type_at(index).is_some_and(|t| t.unit_repair),
+            "{index} {cmds:?} {:?}",
+            crate::sim::commander_bridge::bite_budget(&sim, rules, host, 950, 4)
+        );
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, Command::ForceAttackCell { .. }))
+        );
+        return;
+    }
+    if unit == "CMIN" {
+        let enter = cmds.iter()
+            .find(|c| matches!(c, Command::MegaMission {entity_id, mission: MissionType::Enter,..} if *entity_id==host))
+            .unwrap_or_else(|| panic!("{cmds:?}")).clone();
+        attach(&mut sim);
+        let cmd = CommandEnvelope::new(owner, sim.session().tick() + 1, enter);
+        sim.advance_tick(&[cmd], Some(rules), None, None, 33);
+        for _ in 0..160 {
+            if !sim.entities().get(host).unwrap().parasite().is_infested() {
+                break;
+            }
+            sim.advance_tick(&[], Some(rules), None, None, 33);
+        }
+        assert!(!sim.entities().get(host).unwrap().parasite().is_infested());
+        let pos = &sim.entities().get(host).unwrap().position;
+        assert!(pos.rx() < 20 && pos.ry() < 20, "{} {}", pos.rx(), pos.ry());
+        let pos = &sim.entities().get(drone).unwrap().position;
+        assert!(pos.rx() > 20 && pos.ry() > 20);
+        let help = think_once(&sim, rules, owner, AiProfile::Adaptive, &mut state);
+        assert!(help.iter().any(|c|matches!(c,Command::Attack{attacker_id,target_id} if *attacker_id==shooter && *target_id==drone)), "{help:?}");
+        return;
+    }
     let shot = cmds
         .iter()
         .find(|c| matches!(c,Command::ForceAttackCell{attacker_id,..} if *attacker_id==shooter))
@@ -867,4 +1011,60 @@ fn retail_friendly_fire_kills_the_attached_drone_with_its_host() {
     assert!(!sim.entities().is_alive(host));
     assert!(!sim.entities().is_alive(drone));
     assert!(sim.entities().is_alive(shooter));
+}
+
+#[test]
+fn unload_before_firing_on_an_infested_transport() {
+    let rules = rules();
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let host = a
+        .sim
+        .spawn_object("Carrier", "Russians", 11, 26, 0, &rules)
+        .unwrap();
+    let eater = a
+        .sim
+        .spawn_object("Biter", "Americans", 32, 32, 0, &rules)
+        .unwrap();
+    a.sim
+        .entities_mut_for_test()
+        .health_mut(host)
+        .unwrap()
+        .set_for_test(5);
+    a.sim
+        .entities_mut_for_test()
+        .get_mut(host)
+        .unwrap()
+        .parasite_mut()
+        .set_eater_for_test(Some(eater));
+    let mut state = Default::default();
+    for loaded in [true, true, false] {
+        a.sim
+            .entities_mut_for_test()
+            .get_mut(host)
+            .unwrap()
+            .passenger_role_mut_for_test()
+            .cargo_mut()
+            .unwrap()
+            .set_passengers_for_test(if loaded { vec![a.infantry] } else { vec![] });
+        let cmds = think_once(&a.sim, &rules, a.owner, AiProfile::Adaptive, &mut state);
+        assert_eq!(
+            cmds.iter().any(
+                |c| matches!(c,Command::UnloadPassengers{transport_id} if *transport_id==host)
+            ),
+            loaded,
+            "{cmds:?}"
+        );
+        assert_eq!(
+            cmds.iter().any(|c| matches!(
+                c,
+                Command::ForceAttackCell {
+                    target_rx: 11,
+                    target_ry: 26,
+                    ..
+                }
+            )),
+            !loaded,
+            "{cmds:?}"
+        );
+    }
 }

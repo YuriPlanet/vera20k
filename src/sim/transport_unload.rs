@@ -224,7 +224,7 @@ fn octant_cell_open(
 /// The `UnitType+0xC94` (`IsTrain=`) override that returns the current facing
 /// octant instead (`0x00740DC5`) is not represented: no stock YR unit sets
 /// the key and it is not parsed.
-fn pick_exit_octant(
+pub(crate) fn pick_exit_octant(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,

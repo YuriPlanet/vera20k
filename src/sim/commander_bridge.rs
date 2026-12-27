@@ -1249,10 +1249,28 @@ pub fn control_limit(_ty: &ObjectType) -> i32 {
     }
 }
 
+pub fn can_pay_for_repair(
+    sim: &Simulation,
+    rules: &RuleSet,
+    unit: u64,
+    bay: &crate::rules::object_type::ObjectType,
+) -> bool {
+    let Some(entity) = sim.entities().get(unit) else {
+        return false;
+    };
+    let Some(ty) = sim.interner().object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    crate::sim::radio::receive::vehicle_repair_cost(rules, bay, ty).is_some_and(|cost| {
+        crate::sim::credit_income::available_money(sim.houses(), entity.owner()) >= cost
+    })
+}
+
 pub struct FriendlyShot {
+    pub sonic: bool,
     pub raw: i32,
     pub damage: i32,
-    pub spread: i32,
+    pub spread_sq: i32,
     pub min_range: i32,
     pub range: i32,
 }
@@ -1305,9 +1323,10 @@ pub fn friendly_shot(
             .and_then(|id| rules.projectile(id))
             .is_none_or(|shot| shot.ag))
     .then(|| FriendlyShot {
+        sonic: wh.sonic,
         raw: w.damage,
         damage: (f64::from(w.damage) * wh.verses_f64[armor]).round() as i32,
-        spread: wh.cell_spread_f64.ceil() as i32,
+        spread_sq: (wh.cell_spread_f64.max(0.0).powi(2)).floor() as i32,
         min_range: w.minimum_range_leptons,
         range: w.range_leptons,
     })
@@ -1342,4 +1361,19 @@ pub fn bite_budget(
             ty.suppression_threshold,
         )
     })
+}
+
+/// The engine's preferred adjacent exit before a ground transport turns.
+pub fn passenger_exit(sim: &Simulation, id: u64) -> Option<(u16, u16)> {
+    crate::sim::transport_unload::pick_exit_octant(
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        sim.entities(),
+        sim.interner(),
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session().binary_frame(),
+        sim.entities().get(id)?,
+    )
+    .map(|(exit, _)| exit)
 }

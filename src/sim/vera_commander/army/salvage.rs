@@ -1,6 +1,7 @@
 //! Recycle spare captives and wounded units. Keep valuable captures by
 //! withdrawing their mobile controllers until the control links disappear.
 mod infestation;
+mod rescue;
 mod overload;
 
 use super::super::{
@@ -78,7 +79,7 @@ pub(crate) fn plan(
     profiles: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
-) {
+) -> Option<i32> {
     let mut links = BTreeMap::new();
     let mut plants = Vec::new();
     for u in &view.own {
@@ -104,9 +105,9 @@ pub(crate) fn plan(
         }
     }
     let mut reserve = overload::resolve(sim, rules, view, profiles, state, orders, &links);
-    infestation::respond(sim, rules, view, profiles, state, orders, &mut reserve);
+    let depot = infestation::respond(sim, rules, view, profiles, state, orders, &mut reserve);
     if plants.is_empty() && links.is_empty() && reserve.is_empty() {
-        return;
+        return depot;
     }
     let mut protect = BTreeSet::new();
     for u in &view.own {
@@ -230,6 +231,7 @@ pub(crate) fn plan(
             orders.hold(u.id);
         }
     }
+    depot
 }
 
 /// Spare controllers may pick up nearby neutral units. Never send a controller

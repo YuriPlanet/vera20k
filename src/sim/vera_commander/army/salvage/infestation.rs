@@ -30,7 +30,9 @@ pub(super) fn respond(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     reserve: &mut BTreeSet<u64>,
-) {
+) -> Option<i32> {
+    let mut depot = None;
+    rescue::cover(sim, view, profiles, state, orders, reserve);
     let mut patients: Vec<_> = view
         .own
         .iter()
@@ -50,14 +52,19 @@ pub(super) fn respond(
                 return None;
             }
             let p = profiles.get(u.type_id)?;
-            if p.organic || p.naval || p.flies || u.hp >= p.hp || u.hp <= 0 {
+            if p.organic
+                || p.naval
+                || p.flies
+                || u.hp >= p.hp && !matches!(u.kind, Kind::Harvester)
+                || u.hp <= 0
+            {
                 return None;
             }
             Some((bite_budget(sim, rules, u.id, u.hp, p.armor)?, u, p))
         })
         .collect();
     if patients.is_empty() && !state.orders.values().any(|o| o.kind == FINISH) {
-        return;
+        return None;
     }
     patients.sort_by_key(|((life, _), u, _)| (*life, u.id));
     let mut firing = BTreeSet::new();
@@ -73,6 +80,12 @@ pub(super) fn respond(
         }
     }
     for ((life, threshold), u, p) in patients {
+        if let Some(id) = rescue::jump(sim, rules, view, u) {
+            orders.enter(state, &[u], id);
+            reserve.insert(u.id);
+            continue;
+        }
+        let valuable = rescue::valuable(sim, u, p.cost);
         let reachable = |cell, radius| {
             sim.zone_grid().is_none() || unit_reaches(sim, profiles, u, cell, radius)
         };
@@ -101,6 +114,7 @@ pub(super) fn respond(
                 }
                 let mode = if ty.unit_repair
                     && !ty.helipad
+                    && crate::sim::commander_bridge::can_pay_for_repair(sim, rules, u.id, ty)
                     && entity.seldom.radio_contacts.has_free_or(u.id)
                     && claimed.get(&b.id).is_none_or(|&id| id == u.id)
                 {
@@ -139,6 +153,58 @@ pub(super) fn respond(
             .into_iter()
             .filter(|&(eta, mode, _)| eta < life || (eta == 0 && mode == Rescue::Mechanic))
             .min_by_key(|&(eta, mode, id)| (mode == Rescue::Grinder, eta, mode, id));
+        if let Some((eta, car, crew)) =
+            rescue::transfer(sim, rules, view, profiles, state, reserve, u, p.armor)
+            && eta < life
+            && best.is_none_or(|(time, mode, _)| mode == Rescue::Grinder || time > eta)
+        {
+            if let Some(crew) = crew {
+                orders.enter(state, &[crew], car.id);
+                reserve.insert(crew.id);
+            } else if u.mission != Some(MissionType::Unload) {
+                orders.unload(u.id);
+                state.orders.remove(&u.id);
+            }
+            // Meet the gunner beside the exit while the carrier turns.
+            if crew.is_none() {
+                if !state
+                    .orders
+                    .get(&car.id)
+                    .is_some_and(|o| o.kind == rescue::SWAP && o.target == u.id)
+                    && let Some(cell) = rescue::pickup(sim, profiles, u, car)
+                {
+                    orders.move_to_exact(state, car, cell);
+                }
+            } else if matches!(car.mission, Some(MissionType::Move | MissionType::Attack)) {
+                orders.push([Command::Stop { entity_id: car.id }]);
+            }
+            state.orders.insert(
+                car.id,
+                LastOrder {
+                    kind: rescue::SWAP,
+                    target: u.id,
+                    frame: view.frame,
+                },
+            );
+            reserve.extend([u.id, car.id]);
+            continue;
+        }
+        if valuable && best.is_none_or(|(_, mode, _)| mode == Rescue::Grinder) {
+            let construction = rescue::prepare(sim, rules, view, life);
+            // A queue or a bay can clear before the next bites. Recheck on
+            // the way home before committing an expensive hull to disposal.
+            if construction.is_some() || (u.hp > p.hp / 2 && life > 120) {
+                depot = depot.or(construction.flatten());
+                if let Some(cell) =
+                    reach_of(sim, profiles, u).and_then(|r| reach_cell(sim, r, view.base_center, 6))
+                    && distance_sq(cell, u.cell) > 9
+                {
+                    orders.move_to(state, &[u], cell);
+                }
+                reserve.insert(u.id);
+                continue;
+            }
+        }
         if let Some((_, mode, id)) = best {
             match mode {
                 Rescue::Bay => {
@@ -167,7 +233,15 @@ pub(super) fn respond(
         } else {
             // An unsuppressed parasite survives its host. Take it toward
             // enemy ground forces instead of releasing it in our formation.
-            if u.passengers != 0 || u.kind == Kind::Mcv || p.speed <= 0 {
+            if u.passengers != 0 {
+                if u.mission != Some(MissionType::Unload) {
+                    orders.unload(u.id);
+                    state.orders.remove(&u.id);
+                }
+                reserve.insert(u.id);
+                continue;
+            }
+            if p.speed <= 0 {
                 continue;
             }
             let enemy = view
@@ -180,8 +254,8 @@ pub(super) fn respond(
                 })
                 .filter(|e| reachable(e.cell, 1))
                 .min_by_key(|e| (distance_sq(u.cell, e.cell), e.id));
-            if let Some(e) =
-                enemy.filter(|e| travel(distance_sq(u.cell, e.cell), 1, p.speed) < life)
+            if let Some(e) = enemy
+                .filter(|e| !valuable && travel(distance_sq(u.cell, e.cell), 1, p.speed) < life)
             {
                 orders.move_to(state, &[u], e.cell);
             } else if let Some(id) = finisher(sim, rules, view, reserve, u, p.armor, threshold) {
@@ -215,7 +289,7 @@ pub(super) fn respond(
                 );
                 firing.insert(id);
                 reserve.insert(id);
-            } else if let Some(e) = enemy {
+            } else if let Some(e) = enemy.filter(|_| !valuable) {
                 orders.move_to(state, &[u], e.cell);
             } else {
                 continue;
@@ -241,6 +315,7 @@ pub(super) fn respond(
             }
         }
     }
+    depot
 }
 
 // An ordinary kill releases the parasite. A hit above its suppression
@@ -270,14 +345,15 @@ fn finisher(
                 crate::sim::commander_bridge::friendly_shot(sim, rules, a.id, u.cell, armor)?;
             let dist = distance_sq(a.cell, u.cell);
             let d = i64::from(dist) * 256 * 256;
-            if shot.raw <= threshold
+            if shot.sonic
+                || shot.raw <= threshold
                 || shot.damage <= 0
                 || d < i64::from(shot.min_range.max(0)).pow(2)
                 || (shot.range >= 0 && d > i64::from(shot.range).pow(2))
             {
                 return None;
             }
-            let danger = shot.spread.saturating_pow(2);
+            let danger = shot.spread_sq;
             if view
                 .own
                 .iter()
@@ -291,7 +367,7 @@ fn finisher(
             }
             Some((
                 shot.damage < u.hp,
-                shot.spread,
+                shot.spread_sq,
                 std::cmp::Reverse(shot.damage),
                 dist,
                 a.id,

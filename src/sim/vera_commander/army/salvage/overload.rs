@@ -16,6 +16,7 @@ fn can_hit(
     a: &Own,
     b: &Own,
     pursue: bool,
+    protected: &BTreeSet<(u16, u16)>,
 ) -> bool {
     if a.id == b.id || b.airborne {
         return false;
@@ -39,6 +40,13 @@ fn can_hit(
     crate::sim::commander_bridge::friendly_shot(sim, rules, a.id, b.cell, t.armor).is_some_and(
         |shot| {
             let d = i64::from(distance_sq(a.cell, b.cell)) * 256 * 256;
+            if shot.spread_sq > 0
+                && protected
+                    .iter()
+                    .any(|&cell| cell != b.cell && distance_sq(cell, b.cell) <= shot.spread_sq)
+            {
+                return false;
+            }
             d >= i64::from(shot.min_range.max(0)).pow(2)
                 && (pursue || shot.range < 0 || d <= i64::from(shot.range).pow(2))
         },
@@ -142,7 +150,7 @@ pub(super) fn resolve(
             let Some(target) = targets
                 .iter()
                 .copied()
-                .filter(|b| can_hit(sim, rules, profiles, actor, b, captive))
+                .filter(|b| can_hit(sim, rules, profiles, actor, b, captive, &occupied))
                 // Remember viable pairs through temporary shields or a
                 // friendly crossing the target cell, even if fire pauses.
                 .inspect(|b| {
