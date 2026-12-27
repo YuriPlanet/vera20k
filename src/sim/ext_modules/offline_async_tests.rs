@@ -52,8 +52,11 @@ pub(super) fn mover_count(actor:u64,seat:usize,target:i64,terminal_code:i64,coun
 /// ended with the receipt `terminal_code`.
 pub(super) fn order_guest(kind:i32,actor:u64,seat:usize,target:i64,terminal_code:i64,count:u32)->Vec<u8> {
     let expected_seat = house_ref(seat);
+    let global = REF_GLOBAL << REF_KIND_SHIFT;
+    let seat_prop = property_id("SeatHouse").unwrap();
     wat::parse_str(format!(r#"(module
       (import "vera:sim@1.0" "frame" (func $frame (result i32)))
+      (import "vera:sim@1.0" "get" (func $get (param i64 i32 i32) (result i32)))
       (import "vera:copilot@1.0" "snapshot_capture" (func $snap (param i32 i32 i32) (result i32)))
       (import "vera:copilot@1.0" "async_submit" (func $submit (param i32 i32 i32) (result i32)))
       (import "vera:copilot@1.0" "async_receipt" (func $receipt (param i64 i32 i32) (result i32)))
@@ -66,6 +69,9 @@ pub(super) fn order_guest(kind:i32,actor:u64,seat:usize,target:i64,terminal_code
         (if (i32.ne (i32.load (i32.const 1024)) (i32.const 1)) (then unreachable))
         (if (i32.ne (i32.load (i32.const 1028)) (call $frame)) (then unreachable))
         (if (i64.ne (i64.load (i32.const 1032)) (i64.const {expected_seat})) (then unreachable))
+        (if (call $get (i64.const {global}) (i32.const {seat_prop}) (i32.const 32)) (then unreachable))
+        (if (i64.ne (i64.load (i32.const 32)) (i64.const {expected_seat})) (then unreachable))
+        (if (i32.eqz (call $get (i64.const 4) (i32.const {seat_prop}) (i32.const 32))) (then unreachable))
         (if (i64.eqz (global.get $ticket))
           (then
             (i32.store (i32.const 256) (i32.const {kind}))

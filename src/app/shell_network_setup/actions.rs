@@ -36,6 +36,15 @@ use anyhow::Context;
 pub use start::begin_external_lan_go;
 pub(super) use start::request_campaign_start;
 
+/// Pressing Enter on a local file draft must not send a path to peers.
+fn local_ai_draft(text: &str) -> bool {
+    if text.split_whitespace().next().is_some_and(|word| word.eq_ignore_ascii_case("/ai")) {
+        return true;
+    }
+    let path = text.trim().trim_matches('"');
+    path.to_ascii_lowercase().ends_with(".wasm") && path.contains(['/', '\\'])
+}
+
 /// Plain-data transition requested by [`apply_action`] for `online_driver::setup`
 /// (`Layer::Entry`) to perform.
 #[must_use = "a setup action outcome runs only when online_driver::setup applies it"]
@@ -276,7 +285,8 @@ pub fn apply_action(
                             .ok_or_else(||anyhow::anyhow!("No local path field"))?;
                         let draft=dialogs.gui().edit_state(edit).unwrap_or_default();
                         let typed=String::from_utf16_lossy(&draft.wide_text(111));
-                        let path=typed.trim().trim_matches('"');
+                        let typed = typed.trim();
+                        let path = typed.strip_prefix("/ai file ").unwrap_or(typed).trim().trim_matches('"');
                         if path.is_empty() {
                             return Ok(crate::i18n::tr("VERA:LanAiPathHelp"));
                         }
@@ -624,7 +634,13 @@ pub fn apply_action(
         }
         SetupAction::Chat(text) => {
             let typed=String::from_utf16_lossy(&text);
-            if typed.split_whitespace().next()==Some("/ai") {
+            if local_ai_draft(&typed) {
+                if typed.split_whitespace().next() != Some("/ai") {
+                    let help = crate::i18n::tr("VERA:LanAiPathHelp");
+                    super::room_notice(renderer, route, multiplayer_setup, wol, dialogs, shell_layout,
+                        session, session_mode, &help);
+                    return SetupActionOutcome::None;
+                }
                 let reply=if protocol.as_ref().is_some_and(|p|!p.locked && !p.external)
                     && session_mode==SessionMode::Lan {
                     match lan_service.as_mut() {
@@ -632,9 +648,8 @@ pub fn apply_action(
                         None=>Err(anyhow::anyhow!("No LAN service")),
                     }
                 } else { Err(anyhow::anyhow!("LAN automation review is unavailable now")) };
-                let (notice,broadcast)=reply.unwrap_or_else(|e|(format!("LAN Copilot: {e}"),false));
+                let notice = reply.unwrap_or_else(|e| format!("LAN Copilot refused {e}"));
                 super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,&notice);
-                if broadcast { queue(protocol,NetworkSetupRequest::Chat(text)); }
                 return SetupActionOutcome::None;
             }
             // Original BC/BD chat is admitted even during its GO input lock.
@@ -1957,6 +1972,17 @@ pub fn commit_map_selection(
 #[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_wasm_drafts_stay_out_of_room_chat() {
+        for draft in ["/ai off", " /ai file folder/Guest.wasm", "/AI file guest.wasm",
+            r#""C:\Bots\Training Guest.WASM""#, "/games/bots/Guest.wasm"] {
+            assert!(local_ai_draft(draft), "{draft}");
+        }
+        for chat in ["ready", "I use Guest.wasm", "/air support", "east/west"] {
+            assert!(!local_ai_draft(chat), "{chat}");
+        }
+    }
 
     fn watching_host(full: bool) -> (MatchSession, Option<NetworkSetupProtocol>) {
         use crate::app::match_runtime::session::NetworkReturnContext;

@@ -201,6 +201,11 @@ impl super::LanService {
     /// Second Start is permitted only on the exact reviewed revision.
     pub fn confirm_automation_review(&self,session:&MatchSession)->anyhow::Result<()> {
         anyhow::ensure!(self.queued_setup_count()==0,"Final room publication still pending");
+        let launch = session.network_setup().ok_or_else(|| anyhow::anyhow!("No admitted room"))?;
+        anyhow::ensure!(
+            (0..launch.humans.len()).all(|index| session.network_player_ready(index)),
+            "Waiting for every player to be ready"
+        );
         self.validate_automation_votes(session)
     }
 
@@ -405,27 +410,27 @@ impl super::LanService {
         Ok((policy,bytes))
     }
 
-    /// Local chat command, never a received chat message. No Auto-ready
-    /// state is consulted. The returned line is displayed locally; the
-    /// caller may broadcast the original typed text for human review.
-    pub fn automation_command(&mut self,session:&MatchSession,text:&str)->anyhow::Result<(String,bool)> {
+    /// These commands may contain a local filename. Only return a local notice.
+    pub fn automation_command(&mut self,session:&MatchSession,text:&str)->anyhow::Result<String> {
         anyhow::ensure!(cfg!(any(target_os="windows",target_os="linux",target_os="macos")),
             "LAN automation review requires a desktop client");
         let parts:Vec<_>=text.split_whitespace().collect();
         match parts.as_slice() {
-            ["/ai"] | ["/ai","status"] => Ok((self.automation_review_text(session),false)),
-            ["/ai","off"] => { self.clear_automation_review(session)?; Ok((crate::i18n::tr("VERA:LanAiOffDetail"),false)) },
+            ["/ai"] | ["/ai","status"] => Ok(self.automation_review_text(session)),
+            ["/ai","off"] => { self.clear_automation_review(session)?; Ok(crate::i18n::tr("VERA:LanAiOffDetail")) },
             ["/ai","file",..] => {
-                let path=text.trim().strip_prefix("/ai file").unwrap_or("").trim().trim_matches('"');
+                let path = text.trim_start_matches(char::is_whitespace)
+                    .strip_prefix("/ai").unwrap_or_default().trim_start()
+                    .strip_prefix("file").unwrap_or_default().trim().trim_matches('"');
                 anyhow::ensure!(!path.is_empty(),"Choose a local Wasm file");
                 let label=self.select_automation_guest(session,Path::new(path))?;
-                Ok((format!("{}\n{label}",crate::i18n::tr("VERA:LanAiReviewPending")),false))
+                Ok(format!("{}\n{label}",crate::i18n::tr("VERA:LanAiReviewPending")))
             }
             ["/ai","yes",row,sha] => {
                 let offer=parse_offer(row,sha)?;
                 anyhow::ensure!(self.automation_consent.review.is_some_and(|r|r.offer==offer),"No matching final host offer");
                 self.accept_automation_review(session)?;
-                Ok((self.automation_review_text(session),false))
+                Ok(self.automation_review_text(session))
             }
             _=>anyhow::bail!("Use AI file/review/accept/off controls or /ai file PATH"),
         }
@@ -460,6 +465,8 @@ mod tests {
         let remote=SocketAddrV4::new(Ipv4Addr::LOCALHOST,30123);
         let mut host=super::super::tests::service();
         let mut session=super::super::tests::session(true,remote);
+        session.set_network_player_ready(0, true).unwrap();
+        session.set_network_player_ready(1, true).unwrap();
         let row=session.network_setup().unwrap().local_player().raw_slot_index.unwrap();
         let offer=Offer {row,digest:[0xab;32]};
         let peer=PeerAdmission {join_nonce:[11;16],admission_nonce:[12;16]};
@@ -541,6 +548,8 @@ mod tests {
         let wrong=SocketAddrV4::new(Ipv4Addr::LOCALHOST,30124);
         let mut host=super::super::tests::service();
         let mut session=super::super::tests::session(true,remote);
+        session.set_network_player_ready(0, true).unwrap();
+        session.set_network_player_ready(1, true).unwrap();
         session.set_network_start_seed(77).unwrap();
         let scope=host.setup_scope().unwrap();
         let offer=Offer {row:session.network_setup().unwrap().local_player().raw_slot_index.unwrap(),digest:[1;32]};
@@ -620,6 +629,8 @@ mod tests {
         let host_addr=host.transport.as_ref().unwrap().primary_addr().unwrap();
         let guest_addr=guest.transport.as_ref().unwrap().primary_addr().unwrap();
         let mut host_session=super::super::tests::session(true,guest_addr);
+        host_session.set_network_player_ready(0, true).unwrap();
+        host_session.set_network_player_ready(1, true).unwrap();
         let mut guest_session=super::super::tests::session(false,host_addr);
         host_session.set_network_start_seed(77).unwrap();
         guest_session.set_network_start_seed(77).unwrap();
@@ -666,6 +677,13 @@ mod tests {
             pump(&mut host,&mut guest,&host_session,&guest_session,&mut now);
             std::thread::yield_now();
         }
+        // With the AI vote still in place a normal Ready withdrawal
+        // blocks both the host's second Start and the final GO send.
+        host_session.set_network_player_ready(1, false).unwrap();
+        assert!(host.validate_automation_votes(&host_session).is_ok());
+        assert!(host.confirm_automation_review(&host_session).is_err());
+        host_session.set_network_player_ready(1, true).unwrap();
+        host.confirm_automation_review(&host_session).unwrap();
         guest.clear_automation_review(&guest_session).unwrap();
         let deadline=Instant::now()+Duration::from_secs(5);
         while host.confirm_automation_review(&host_session).is_ok() || guest.queued_setup_count()!=0 {

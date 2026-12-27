@@ -148,11 +148,18 @@ pub struct PlayerAuthority {
 }
 
 impl PlayerAuthority {
-    pub fn bind(sim: &Simulation, policy: Policy) -> Result<Self, Refusal> {
+    /// Local UI preflight. Only the worker that holds the room lease
+    /// can start a network Copilot.
+    pub fn check_offline(sim: &Simulation) -> Result<(), Refusal> {
+        Self::bind(sim, Policy::OfflineOnly).map(|_| ())
+    }
+
+    pub(super) fn bind(sim: &Simulation, policy: Policy) -> Result<Self, Refusal> {
         let session = sim.session();
         let network = session.execution_topology().is_lockstep();
         if policy == Policy::Disabled
-            || (network && policy != Policy::RoomApprovedPlayer)
+            || network != (policy == Policy::RoomApprovedPlayer)
+            || (network && !session.is_lan_match())
             || (!network && !session.is_offline_skirmish())
         {
             return Err(Refusal::Policy);
@@ -262,7 +269,7 @@ impl PlayerAuthority {
 use std::collections::{BTreeSet, VecDeque};
 
 const MAX_PROPOSALS: usize = 64;
-const MAX_SCOPE: usize = 4096;
+const MAX_SCOPE: usize = vera20k_wasm_ext_abi::copilot_intents_v1::MAX_ACTORS;
 const MAX_OBSERVATION_LAG: u32 = 600;
 
 /// Explicit operations, independently granted by the player. Unknown bits
@@ -358,7 +365,7 @@ pub struct Copilot {
 }
 
 impl Copilot {
-    pub fn new(sim: &Simulation, policy: Policy) -> Result<Self, Refusal> {
+    pub(super) fn new(sim: &Simulation, policy: Policy) -> Result<Self, Refusal> {
         Ok(Self { authority: PlayerAuthority::bind(sim, policy)?,
             generation: 1, next_sequence: 0, grant: Grant::default(),
             active: Permissions::NONE, selected: BTreeSet::new(),
@@ -627,20 +634,29 @@ impl Copilot {
     /// references or unfiltered target IDs are sent to the Worker.
     pub(super) fn observe_with_intents(&self,sim:&Simulation,rules:&RuleSet)
         ->Result<std::sync::Arc<super::snapshot_view::SeatSnapshot>,ObservationFailure> {
-        use vera20k_wasm_ext_abi::copilot_intents_v1 as w;
         let mut image=self.observe(sim,rules)?;
         let mut actors=Vec::new();
         for row in image.objects() {
             let Ok(actor)=u64::try_from(row.reference) else {continue;};
             if self.authority.owns_actor(sim,actor) &&
                 self.check_subject(Subject {domain:Domain::Forces,actor:Some(actor)}).is_ok() {
-                if actors.len()==w::MAX_ACTORS {return Err(ObservationFailure::Status(vera20k_wasm_ext::Status::Refused));}
                 actors.push(actor);
             }
         }
+        let bytes = self.encode_intents(image.frame(), &actors)?;
+        super::snapshot_view::SeatSnapshot::attach_intents(&mut image, self.generation, bytes)
+            .map_err(ObservationFailure::Host)?;
+        Ok(image)
+    }
+
+    pub(super) fn encode_intents(&self, frame: u32, actors: &[u64]) -> Result<Vec<u8>, ObservationFailure> {
+        use vera20k_wasm_ext_abi::copilot_intents_v1 as w;
+        if actors.len() > w::MAX_ACTORS {
+            return Err(ObservationFailure::Status(vera20k_wasm_ext::Status::Refused));
+        }
         let mut bytes=Vec::with_capacity(w::HEADER_BYTES+w::ROW_BYTES+actors.len()*8);
         bytes.extend(w::VERSION.to_le_bytes());
-        bytes.extend(image.frame().to_le_bytes());
+        bytes.extend(frame.to_le_bytes());
         bytes.extend(self.generation.to_le_bytes());
         bytes.extend(u32::from(self.active.0).to_le_bytes());
         bytes.extend(u32::from(self.beacon.is_some()).to_le_bytes());
@@ -655,9 +671,7 @@ impl Copilot {
             bytes.extend((super::cell_ref(x, y) as u64).to_le_bytes());
         }
         for actor in actors {bytes.extend(actor.to_le_bytes());}
-        super::snapshot_view::SeatSnapshot::attach_intents(&mut image,self.generation,bytes)
-            .map_err(ObservationFailure::Host)?;
-        Ok(image)
+        Ok(bytes)
     }
 
     /// Marks a cell of the map, or moves the mark there. A new mark gets an

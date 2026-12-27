@@ -808,10 +808,8 @@ fn two_bots_each_play_their_own_seat() {
         reason.contains("beta.wasm")
             && reason.contains("seat 3")
             && reason.contains("the native AI takes over its house")
-            && reason.contains("wasm trap: wasm `unreachable` instruction executed")
-            && reason.contains("; wasm backtrace:")
-            && reason.contains("func_index=")
-            && reason.contains("module_offset=0x"),
+            && reason.contains("wasm `unreachable` instruction executed")
+            && !reason.contains("wasm backtrace:"),
         "{reason}"
     );
     let claims = scene.sim().ext_modules().claims();

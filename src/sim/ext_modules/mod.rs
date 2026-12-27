@@ -109,6 +109,7 @@ pub mod ingress;
 pub mod offline_async;
 /// Trusted local player-proxy preview; not a Wasm import or room activation.
 pub mod player_proxy;
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub mod bridge_policy;
 
 /// Offline checkpoint envelope family, not a valid Wasm binary.
@@ -789,12 +790,16 @@ impl Host<'_, '_> {
     /// Whether this call is a guest the host selected as a standard player.
     pub(super) fn is_standard_player(&self) -> bool {
         match self.source {
-            ModuleSource::Bot(seat) => self
-                .sim
-                .ext_modules()
-                .claims()
-                .bot_policy_of_seat(seat)
-                .is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player),
+            ModuleSource::Bot(seat) => {
+                let modules = self.sim.ext_modules();
+                // At vera_init the bot already has its host-selected import
+                // world, but the launch has yet to create the house claims.
+                modules.claims().bot_policy_of_seat(seat)
+                    .is_some_and(BotSeatPolicy::is_standard_player)
+                    || ext_runtime(modules).is_some_and(|runtime| {
+                        runtime.calling.iter().any(|bot| bot.standard_for(self.source))
+                    })
+            }
             _ => false,
         }
     }
@@ -1489,14 +1494,20 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn find(&mut self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
-        if let Some(view) = self.standard_view() {
+        if self.is_standard_player() {
+            let Some(view) = self.standard_view() else {
+                return Ok((FindPage::default(), Status::Refused));
+            };
             return view.find(query, cap);
         }
         self.reader().find(query, cap)
     }
 
     fn var_get(&mut self, scope: i64, var: i32) -> Result<(i64, Status), Invalid> {
-        if let Some(view) = self.standard_view() {
+        if self.is_standard_player() {
+            let Some(view) = self.standard_view() else {
+                return Ok((0, Status::Refused));
+            };
             return view.var_get(scope, var);
         }
         self.reader().read_var(scope, var)

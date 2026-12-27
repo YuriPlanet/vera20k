@@ -59,6 +59,22 @@ pub(super) fn request_start(
     if !is_wol && lan_service.as_ref().is_some_and(|service|service.automation_prepared()) {
         anyhow::ensure!(crate::app::shell_wol::host_start_rules_ready(wol.as_ref(),session,process_assets),
             "Room rules are no longer ready");
+        // An AI vote survives a normal Ready withdrawal. Ask again through
+        // the ordinary lobby path before locking the room for GO.
+        if !all_ready(
+            renderer,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
+            dialogs,
+            shell_layout,
+            session,
+            session_mode,
+            strings,
+        ) {
+            return Ok(());
+        }
         let service=lan_service.as_ref().expect("checked");
         if let Err(error)=service.confirm_automation_review(session) {
             log::warn!(target:"copilot","Start held: {error:#}");

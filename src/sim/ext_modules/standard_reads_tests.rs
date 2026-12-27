@@ -127,10 +127,22 @@ fn restored_arena(scene: &Arena) -> Simulation {
         ext: Some(crate::sim::ext_modules::driver()),
         ..SimDrivers::NONE
     });
+    // Real player loads and checkpoints walk IDs before restoring modules.
     let mut loaded = snapshot.sim;
+    assert!(loaded.ext_modules().has_pending_slots());
+    crate::sim::snapshot_restore::saved_ids::check_saved_interned_ids(
+        &loaded,
+        loaded.interner().len(),
+    ).expect("decoded slots must be walkable before restore");
+    let early = GameSnapshot::save_validated_with_presentation(
+        &loaded, 0, rules.simulation_config_hash(), "before restore", 0,
+        &[], &[], None, None, None, None,
+    ).unwrap_err();
+    assert!(early.to_string().contains("extension slots must be restored"));
     loaded
         .restore_after_snapshot_load()
         .expect("snapshot modules restore");
+    assert!(!loaded.ext_modules().has_pending_slots());
     loaded.resolve_type_handles(rules);
     loaded
 }
@@ -814,6 +826,103 @@ fn standard_seat_lists_unrevealed_cells_but_hides_dynamic_cell_props() {
             .any(|&(_, reference)| reference == cell),
         "unexplored cell is listed by Revealed=0"
     );
+}
+
+/// Exercise the same ID walk, module installation and map restoration as
+/// a player load. Include a writer from before bot policies were saved.
+#[test]
+fn player_load_restores_module_slots_and_resaves_them() {
+    use crate::sim::drivers::SimDrivers;
+    use crate::sim::snapshot::saved_local_view::SavedLocalView;
+    use crate::sim::snapshot::scenario_resources::{SavedMapMetadata, SavedScenarioResourcesRef};
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells, migration};
+    use crate::sim::world::SnapshotProcessState;
+
+    vera20k_util::test_fixture::on_game_stack(|| {
+        let guest = wat::parse_str(r#"(module
+            (memory (export "memory") 1)
+            (func (export "vera_init") (i32.store (i32.const 0) (i32.const 17)))
+            (func (export "on_frame")
+              (i32.store (i32.const 0) (i32.add (i32.load (i32.const 0)) (i32.const 1)))))"#)
+            .unwrap();
+        for (source, policy) in [
+            (None, BotSeatPolicy::Compatibility),
+            (Some(ModuleSource::Map), BotSeatPolicy::Compatibility),
+            (Some(ModuleSource::Mod), BotSeatPolicy::Compatibility),
+            (Some(ModuleSource::Bot(1)), BotSeatPolicy::Compatibility),
+            (Some(ModuleSource::Bot(1)), BotSeatPolicy::StandardPlayer),
+        ] {
+            // A skirmish with real processed rules and a saved terrain template.
+            let (owner, rules, mut sim, _) = match_cheat::match_cheat_b1_world(false);
+            if let Some(source) = source {
+                if let ModuleSource::Bot(seat) = source {
+                    assert!(sim.ext_modules_mut().claims_mut_for_test()
+                        .seat_bot_with_policy_for_test(1, seat, policy));
+                }
+                sim.install_ext_module(&rules, source, &guest).unwrap();
+                sim.run_ext_module_phase_impl(&rules, None, &mut Default::default());
+                assert_eq!(sim.ext_modules().slot_memory_for_test(0)[0], 18);
+            }
+            let terrain = sim.resolved_terrain().unwrap().clone();
+            let mut resources = crate::sim::runtime::SimResources::new(rules);
+            resources.terrain_template = Some(terrain.clone());
+            let rules = &resources.rules;
+            let map = crate::map::source::LoadedMapSource::Loose {
+                cache_lease: Default::default(),
+                path: "module-load.map".into(),
+                payload_len: 7,
+                source_sha256: "module-load-fixture".into(),
+            };
+            let saved = SavedScenarioResourcesRef::capture(
+                &resources, owner.saved_scenario_rules().unwrap(), owner.fixed_art().content_hash(),
+                terrain.capture_saved_template().unwrap(),
+                SavedMapMetadata::capture(1, &map, &Default::default(), &Default::default(),
+                    &Default::default(), &[], &Default::default(), &Default::default(),
+                    &Default::default(), 0, None, [-1, -1], false),
+            );
+            let local_view = SavedLocalView::new(
+                [[0, 0]; 4], Vec::new(), false, None, Default::default(),
+            ).unwrap();
+            let save = |world: &Simulation| {
+                GameSnapshot::save_validated_with_presentation(
+                    world, 1, rules.simulation_config_hash(), "module load", 0,
+                    &[], &[], None, None, Some(&local_view), Some(&saved),
+                ).unwrap()
+            };
+            let bytes = save(&sim);
+            let mut saves = vec![bytes];
+            if policy == BotSeatPolicy::Compatibility {
+                let decoded = GameSnapshot::load_with_resources(&saves[0]).unwrap();
+                let mut old = decoded.serialize_previous_for_test(
+                    0x8FD1_415D, &[("HouseClaim", &["bot_policy"])],
+                ).unwrap().unwrap();
+                migration::migrate(&mut old).expect("pre-policy player save");
+                saves.push(old);
+            }
+            for bytes in saves {
+                let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
+                assert_eq!(snapshot.sim.ext_modules().has_pending_slots(), source.is_some());
+                snapshot.attach_drivers(SimDrivers {
+                    ext: Some(crate::sim::ext_modules::driver()), ..SimDrivers::NONE
+                });
+                let (mut restored, _) = snapshot.restore_player_world(
+                    SnapshotProcessState::Live(&sim), rules, terrain.clone(),
+                    *sim.terrain_speed_config(), PlayerSaveCells::FixtureBaseline,
+                ).unwrap();
+                assert!(!restored.ext_modules().has_pending_slots());
+                if let Some(ModuleSource::Bot(seat)) = source {
+                    assert_eq!(restored.ext_modules().claims().bot_policy_of_seat(seat), Some(policy));
+                }
+                if source.is_some() {
+                    assert_eq!(restored.ext_modules().slot_memory_for_test(0)[0], 18);
+                    restored.run_ext_module_phase_impl(rules, None, &mut Default::default());
+                    assert_eq!(restored.ext_modules().slot_memory_for_test(0)[0], 19);
+                }
+                let saved_again = GameSnapshot::load_with_resources(&save(&restored)).unwrap();
+                assert_eq!(saved_again.sim.ext_modules().has_pending_slots(), source.is_some());
+            }
+        }
+    });
 }
 
 #[test]
@@ -2145,6 +2254,51 @@ fn standard_order_at_guest_uses_existing_pending_queue() {
 }
 
 #[test]
+fn standard_rally_receipts_count_producers_across_ownership_changes() {
+    use super::super::ingress::recent_receipts;
+    use crate::sim::ext_state::DispatchState;
+    use vera20k_wasm_ext_abi::ingress_v1 as c;
+
+    for lost in 0..=2 {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        let source = ModuleSource::Bot(0);
+        let quiet = wat::parse_str(r#"(module (memory (export "memory") 1)
+            (func (export "on_frame")))"#).unwrap();
+        scene.sim.install_ext_module(&scene.rules, source, &quiet).unwrap();
+        let producers = [7, 11].map(|x| {
+            scene.sim.spawn_object("YARD", "Russians", x, 4, 0, &scene.rules).unwrap()
+        });
+        scene.sim.resolve_type_handles(&scene.rules);
+        let frame = scene.sim.session().binary_frame();
+        let rally = Order {
+            kind: 8,
+            target: cell_ref(5, 5),
+            value: 0,
+            units: producers.iter().map(|&id| id as i64).collect(),
+        };
+        scene.sim.with_module_host(&scene.rules, source, |host| {
+            assert_eq!(host.order_at(frame, 0, &rally).unwrap(), (c::QUEUED, Status::Ok));
+        });
+        let other = scene.sim.houses().order()[1];
+        for &id in &producers[..lost] {
+            scene.sim.change_owner(id, other);
+            assert_eq!(scene.sim.entities().get(id).unwrap().owner(), other);
+        }
+        for _ in 0..3 {
+            scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+            if !recent_receipts(&scene.sim, 0, 0, 1).unwrap().receipts.is_empty() {
+                break;
+            }
+        }
+        let page = recent_receipts(&scene.sim, 0, 0, 2).unwrap();
+        assert_eq!(page.receipts.len(), 1);
+        let receipt = page.receipts[0].receipt;
+        assert_eq!(receipt.state, DispatchState::ReceiverResults);
+        assert_eq!((receipt.requested, receipt.applied, receipt.refused), (2, 2 - lost, lost));
+    }
+}
+
+#[test]
 fn standard_native_order_receipts_correlate_actual_dispatch_and_rejection() {
     use super::super::ingress::recent_receipts;
     use crate::sim::ext_state::DispatchState;
@@ -2188,6 +2342,7 @@ fn standard_native_order_receipts_correlate_actual_dispatch_and_rejection() {
 mod offline_async_tests;
 
 
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 #[path = "player_proxy_tests.rs"]
 mod player_proxy_tests;
 

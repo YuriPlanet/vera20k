@@ -1,33 +1,27 @@
-#!/usr/bin/env python3
-"""Trusted external R26 Adapter. Child stdout is ONLY R25 pipe protocol.
+"""Local provider interface for the Copilot decision protocol.
 
-Provider contract: POST a bounded JSON {schema,model,context,allowed_actions}
-to the configured endpoint; receive one JSON decision object. Providers are
-replaceable in Python; a model-specific service can translate this contract.
-No credentials, raw native commands, or authority values in model outputs.
+An embedding program supplies a Provider and calls run(config, Client(), provider).
+Only the adapter can exchange messages with the game. The provider receives a
+bounded JSON request and returns one JSON decision as bytes. See the local
+test provider for an example.
 """
-import argparse
 from collections import deque
-from dataclasses import dataclass, field
-import ipaddress
+from dataclasses import dataclass
 import json
-import os
-from pathlib import Path
 import queue
 import re
 import struct
 import sys
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 
 from r25_external_probe import Bridge, marker, keep_alive
 
 MAX_REQUEST = 65536
 MAX_RESPONSE = 8192
-MAX_PIPE_LINE = 2 * (84 + 32768 * 140 + 34848) + 256
+MAX_ROWS = 32768
+MAX_INTENTS = 32 + 64 * 32 + MAX_ROWS * 8
+MAX_PIPE_LINE = 2 * (84 + MAX_ROWS * 140 + MAX_INTENTS) + 256
 MAX_CONTEXT_ROWS = 128
 MAX_HISTORY = 8
 HOUSE_FIELDS = ("money","power_output","power_drain","low_power","defeated")
@@ -56,74 +50,21 @@ def strict_json(raw):
 
 @dataclass(frozen=True)
 class Config:
-    endpoint:str
-    model:str
-    secret:str=field(repr=False)
-    timeout:float
-    interval:float
+    model: str
+    timeout: float = 8.0
+    interval: float = 1.0
 
-    @staticmethod
-    def from_env():
-        url=os.environ.get("VERA20K_LLM_ENDPOINT","")
-        model=os.environ.get("VERA20K_LLM_MODEL","")
-        key=os.environ.get("VERA20K_LLM_TOKEN","")
-        try:
-            parts=urllib.parse.urlsplit(url)
-            host=parts.hostname
-            _=parts.port
-        except ValueError: raise Rejected("invalid_endpoint") from None
-        try: loopback=bool(host and ipaddress.ip_address(host).is_loopback)
-        except ValueError: loopback=False
-        if not url or not host or parts.username or parts.password or parts.fragment or parts.query:
-            raise Rejected("invalid_endpoint")
-        if parts.scheme!="https" and not(parts.scheme=="http" and loopback):
-            raise Rejected("https_or_literal_loopback_required")
-        if not loopback and os.environ.get("VERA20K_LLM_ALLOW_REMOTE")!="1":
-            raise Rejected("remote_context_export_requires_opt_in")
-        if not model or len(model)>128 or not model.isprintable():
+    def __post_init__(self):
+        if not self.model or len(self.model) > 128 or not self.model.isprintable():
             raise Rejected("invalid_model")
-        if len(key)>4096 or any(ord(c)<33 or ord(c)>126 for c in key):
-            raise Rejected("invalid_token")
-        try:
-            timeout=float(os.environ.get("VERA20K_LLM_TIMEOUT","8"))
-            interval=float(os.environ.get("VERA20K_LLM_INTERVAL","1"))
-        except ValueError: raise Rejected("invalid_limits") from None
-        if not .1<=timeout<=20 or not .05<=interval<=60:
+        if not .1 <= self.timeout <= 20 or not .05 <= self.interval <= 60:
             raise Rejected("invalid_limits")
-        return Config(url,model,key,timeout,interval)
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self,*args,**kwargs):
-        raise Rejected("redirect_denied")
 
 class Provider:
     """Implement decide(request_bytes)->bounded response bytes."""
     def decide(self,payload):
         raise NotImplementedError
-
-class HttpJsonProvider(Provider):
-    def __init__(self,config):
-        self.config=config
-        # Explicit endpoint only. No ambient proxy or redirect to a
-        # different origin that could leak context/credentials.
-        self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
-    def decide(self,payload):
-        headers={"Content-Type":"application/json","Accept":"application/json"}
-        if self.config.secret: headers["Authorization"]="Bearer "+self.config.secret
-        req=urllib.request.Request(self.config.endpoint,data=payload,headers=headers,method="POST")
-        try:
-            with self.opener.open(req,timeout=self.config.timeout) as response:
-                if response.status!=200: raise Rejected("http_status")
-                if response.headers.get_content_type()!="application/json":
-                    raise Rejected("content_type")
-                if response.headers.get("Content-Encoding","identity")!="identity":
-                    raise Rejected("content_encoding")
-                raw=response.read(MAX_RESPONSE+1)
-                if len(raw)>MAX_RESPONSE: raise Rejected("response_budget")
-                return raw
-        except Rejected: raise
-        except urllib.error.HTTPError: raise Rejected("http_status") from None
-        except (OSError,ValueError,urllib.error.URLError): raise Rejected("provider_io") from None
 
 class Client(Bridge):
     @staticmethod
@@ -158,7 +99,7 @@ def decode_observation(token,frame,generation,snap,intents):
     iv,iframe,igen,active,count,actors,ir=struct.unpack_from("<IIQIIII",intents)
     if (v,sf,reserved)!=(1,frame,0) or (iv,iframe,igen,ir)!=(1,frame,generation,0):
         raise Rejected("image_identity")
-    if not token or not generation or active&~15 or rows>32768 or count>64 or actors>4096:
+    if not token or not generation or active&~15 or rows>MAX_ROWS or count>64 or actors>rows:
         raise Rejected("image_bounds")
     if len(snap)!=84+rows*140 or len(intents)!=32+count*32+actors*8:
         raise Rejected("image_length")
@@ -207,6 +148,7 @@ def request_context(obs,history,model,stop):
         context["visible_rows_omitted"]=True
 
 def validate(raw,eligible,stop):
+    if not isinstance(raw, bytes): raise Rejected("response_type")
     if len(raw)>MAX_RESPONSE: raise Rejected("response_budget")
     obj=strict_json(raw)
     if type(obj) is not dict: raise Rejected("decision_shape")
@@ -228,10 +170,8 @@ def decision_with_deadline(provider,payload,client,timeout):
     replies=queue.Queue(maxsize=1)
     def run():
         try: replies.put((True,provider.decide(payload)))
-        except Rejected as e:
-            code=str(e)
-            replies.put((False,code if code in {"http_status","content_type","content_encoding","response_budget","redirect_denied","provider_io"} else "provider_failure"))
-        except Exception: replies.put((False,"provider_failure"))
+        except Exception:
+            replies.put((False, "provider_failure"))
     started=time.monotonic()
     threading.Thread(target=run,daemon=True,name="llm-provider").start()
     while True:
@@ -294,8 +234,7 @@ def run(config,client,provider,attempts=None,directory=None):
                 else: raise Rejected("bridge_reply")
         except Rejected as e:
             record["result"]="rejected";record["reason"]=str(e)
-            # If a socket timeout occurs the thread has returned. If absolute
-            # deadline elapsed while a provider is still running, retire.
+            # Retire when the provider outlives its absolute deadline.
             retire=str(e)=="decision_timeout"
         finished+=1
         # Fixed bounded diagnostics; no provider body, URL, token or prompt.
@@ -305,22 +244,3 @@ def run(config,client,provider,attempts=None,directory=None):
     if directory:
         marker(directory,"done",str(finished))
         keep_alive(client)
-
-def main():
-    p=argparse.ArgumentParser()
-    p.add_argument("--attempts",type=int)
-    p.add_argument("--directory",type=Path)
-    a=p.parse_args()
-    try:
-        cfg=Config.from_env()
-        run(cfg,Client(),HttpJsonProvider(cfg),a.attempts,a.directory)
-    except EOFError: return
-    except Rejected as e:
-        print("R26 adapter retired: "+str(e),file=sys.stderr,flush=True)
-        raise SystemExit(2)
-    except Exception:
-        # Never leak URL/credentials in tracebacks from provider errors.
-        print("R26 adapter retired: unexpected_protocol_error",file=sys.stderr,flush=True)
-        raise SystemExit(2)
-
-if __name__=="__main__": main()

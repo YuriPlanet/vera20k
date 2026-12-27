@@ -36,6 +36,7 @@ fn player_proxy_needs_the_allow_automation_switch() {
     scene.sim.ext_modules_mut().set_automation_allowed_for_test(false);
     assert_eq!(PlayerAuthority::bind(&scene.sim, policy), Err(Refusal::AutomationNotAllowed));
     assert!(Copilot::new(&scene.sim, policy).is_err());
+    assert_eq!(PlayerAuthority::bind(&scene.sim, Policy::RoomApprovedPlayer), Err(Refusal::Policy));
     let command = movement(scene.hidden_enemy);
     assert!(matches!(authority.issue(&mut scene.sim, &scene.rules, &command),
         Err(Refusal::AutomationNotAllowed)));
@@ -176,6 +177,28 @@ fn player_proxy_manual_override_cancels_old_tickets_and_is_unit_scoped() {
     assert_eq!(pilot.stage(pilot.generation(), frame, movement(a)), Err(Refusal::ManualPriority));
     pilot.selected(Default::default()).unwrap();
     assert_eq!(pilot.stage(pilot.generation(), frame, movement(scene.own)), Err(Refusal::Scope));
+}
+
+#[test]
+fn player_proxy_intents_cover_the_full_visible_force() {
+    use vera20k_wasm_ext_abi::{copilot_intents_v1 as wire, snapshot_v1};
+    use crate::sim::ext_modules::player_proxy::ObservationFailure;
+
+    let scene = local_scene(false);
+    let mut pilot = enabled(&scene, Permissions::ALL, ForceScope::AllOwned);
+    let max = snapshot_v1::MAX_VISIBLE_ROWS;
+    let actors: Vec<u64> = (1..=max as u64 + 1).collect();
+    for count in [4096, 4097, 20_000, max] {
+        let ids = &actors[..count];
+        pilot.selected(ids.iter().copied().collect()).unwrap();
+        let bytes = pilot.encode_intents(17, ids).unwrap();
+        assert!(bytes.len() <= wire::MAX_BYTES);
+        assert_eq!(&bytes[24..28], &(count as u32).to_le_bytes());
+        assert_eq!(bytes.len(), wire::HEADER_BYTES + 8 * count);
+        assert_eq!(&bytes[bytes.len() - 8..], &ids[count - 1].to_le_bytes());
+    }
+    assert_eq!(pilot.selected(actors.iter().copied().collect()), Err(Refusal::Capacity));
+    assert!(matches!(pilot.encode_intents(17, &actors), Err(ObservationFailure::Status(Status::Refused))));
 }
 
 #[test]

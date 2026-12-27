@@ -519,6 +519,11 @@ impl GameSnapshot {
             local_view,
             scenario_resources,
         ) = presentation;
+        if sim.ext_modules().has_pending_slots() {
+            return Err(save_codec::Error::Custom(
+                "extension slots must be restored before saving again".into(),
+            ));
+        }
         let snapshot = GameSnapshotRef {
             product_magic: SNAPSHOT_PRODUCT_MAGIC,
             envelope_version: SNAPSHOT_ENVELOPE_VERSION,

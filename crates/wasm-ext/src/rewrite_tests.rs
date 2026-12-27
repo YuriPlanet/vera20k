@@ -87,6 +87,14 @@ fn run(wat: &str, budgets: &[u64]) -> Outcome {
     }
 }
 
+#[cfg(any(target_os = "wasi", target_os = "horizon"))]
+#[test]
+fn copilot_trap_uses_the_portable_reason_without_a_backtrace() {
+    let wat = r#"(module (memory (export "memory") 1)
+        (func (export "on_frame") unreachable))"#;
+    assert_eq!(copilot_trap(wat), "wasm `unreachable` instruction executed");
+}
+
 /// The stop reason of a Copilot guest whose `on_frame` traps.
 fn copilot_trap(wat: &str) -> String {
     let bytes = wat::parse_str(wat).expect("test WAT parses");
@@ -195,6 +203,7 @@ fn recursion_stops_at_the_weighted_depth_limit() {
     );
 }
 
+#[cfg(not(any(target_os = "wasi", target_os = "horizon", all(target_arch = "wasm32", target_os = "unknown"))))]
 #[test]
 fn only_a_copilot_trap_keeps_wasmtimes_raw_error_and_wasm_backtrace() {
     let wat = r#"(module (memory (export "memory") 1)
@@ -220,6 +229,7 @@ fn only_a_copilot_trap_keeps_wasmtimes_raw_error_and_wasm_backtrace() {
     assert!(why.contains(" name=\"outer\""), "{why}");
 }
 
+#[cfg(not(any(target_os = "wasi", target_os = "horizon", all(target_arch = "wasm32", target_os = "unknown"))))]
 #[test]
 fn a_trap_detail_is_capped_after_the_raw_error() {
     let name = "a".repeat(4_000);

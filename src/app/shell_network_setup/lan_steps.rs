@@ -452,9 +452,23 @@ pub fn send_agreed_request(
                 })
                 .collect::<Result<Vec<_>>>()?;
             let service = lan_service.as_mut().ok_or_else(closed_visit)?;
-            if service.automation_offered() && service.confirm_automation_review(session).is_err() {
-                log::warn!(target:"copilot","I5 GO held: final automation consent not unanimous/current");
-                return Ok(false);
+            if service.automation_offered() {
+                if service.queued_setup_count() != 0 {
+                    return Ok(false);
+                }
+                if let Err(error) = service.confirm_automation_review(session) {
+                    // A vote may have changed while GO waited for transport.
+                    // Nothing was sent. Consume this request and let the host
+                    // try again, rather than starting on a future Ready vote.
+                    log::warn!(target: "copilot", "LAN start canceled: {error}");
+                    if let Some(setup) = protocol.as_mut()
+                        && matches!(setup.lan_go, Some(super::LanGoWait::HostSending { .. }))
+                    {
+                        setup.lan_go = None;
+                        setup.locked = false;
+                    }
+                    return Ok(true);
+                }
             }
             if !service.queue_go(&LanMessage::go(max_ahead_frames), &destinations)? {
                 return Ok(false);

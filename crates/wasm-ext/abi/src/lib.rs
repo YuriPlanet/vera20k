@@ -422,7 +422,9 @@ pub mod copilot_intents_v1 {
     pub const HEADER_BYTES:usize=32;
     pub const ROW_BYTES:usize=32;
     pub const MAX_BEACONS:usize=64;
-    pub const MAX_ACTORS:usize=4096;
+    /// At most one eligible actor per visible object. A valid snapshot
+    /// always fits in the corresponding intent message.
+    pub const MAX_ACTORS: usize = super::snapshot_v1::MAX_VISIBLE_ROWS;
     pub const MAX_BYTES:usize=HEADER_BYTES+MAX_BEACONS*ROW_BYTES+MAX_ACTORS*8;
 }
 

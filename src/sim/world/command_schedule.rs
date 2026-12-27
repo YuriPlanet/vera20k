@@ -1704,8 +1704,18 @@ impl Simulation {
         self.apply_order_groups_counted(sender, groups, rules, frame_effects).0
     }
 
-    /// Same native receiver, additionally returning the number of actual
-    /// applied/refused envelopes. No success is inferred from admission.
+    // A rally is one envelope for the whole group, even when dispatch
+    // separates lost producers from producers still owned by the house.
+    // Receipts count subjects in the same units as the original order.
+    fn order_subject_count(command: &CommandEnvelope) -> usize {
+        match &command.payload {
+            Command::SetRally { producer_ids, .. } => producer_ids.len().max(1),
+            _ => 1,
+        }
+    }
+
+    /// Return the number of subjects accepted and refused by the receiver.
+    /// No success is inferred from admission.
     fn apply_order_groups_counted(
         &mut self,
         sender: CommandSender,
@@ -1726,7 +1736,7 @@ impl Simulation {
             match self.house_connect_group(&order) {
                 Some(Ok(widened)) => order = widened,
                 Some(Err(())) => {
-                    refused += order.len();
+                    refused += order.iter().map(Self::order_subject_count).sum::<usize>();
                     for command in &order {
                         self.raise_module_command_outcome(
                             rules,
@@ -1744,7 +1754,12 @@ impl Simulation {
                 let (ok, did_spawn) = self.apply_one_due_command(
                     sender, command, rules, Some(rules.overlay_registry()), frame_effects);
                 spawned |= did_spawn;
-                if ok { applied += 1; } else { refused += 1; }
+                let count = Self::order_subject_count(command);
+                if ok {
+                    applied += count;
+                } else {
+                    refused += count;
+                }
             }
         }
         (spawned, applied, refused)
@@ -1802,7 +1817,9 @@ impl Simulation {
                     }
                 }
                 DueModuleOrder::Refused(commands, reason) => {
-                    if let Some(result) = &mut receipt { result.note(0, commands.len()); }
+                    if let Some(result) = &mut receipt {
+                        result.note(0, commands.iter().map(Self::order_subject_count).sum());
+                    }
                     // Admission already failed. Report the original request;
                     // never execute a refused command or synthesize success.
                     for command in &commands {

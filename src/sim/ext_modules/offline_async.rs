@@ -15,7 +15,7 @@ use super::ingress::{self, IngressOwner, IngressProducer, MailError, MailOutcome
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::{rng::SimRng, scenario_session::ScenarioSession, world::Simulation};
-use super::{ASYNC_SLOT_MARKER, ModuleSource, SimExtModulesExt, REF_GLOBAL,
+use super::{ASYNC_SLOT_MARKER, ModuleSource, SimExtModulesExt,
     ext_runtime, ext_runtime_mut, ext_slots, orders::order_house_allowed,
     snapshot_view::{SeatSnapshot, capture_standard_snapshot}};
 
@@ -621,9 +621,7 @@ impl Controller {
             Err(Status::Refused) => {
                 self.snapshot_refused += 1;
                 self.snapshot_micros = micros(start);
-                // Oversized image: no partial visibility. Throttle retries
-                // with the same cadence rather than scanning every frame.
-                return Ok(());
+                return Err("Bot observation exceeds the visible object limit".into());
             }
             Err(status) => return Err(format!("snapshot unavailable: {status:?}")),
         };
@@ -700,7 +698,7 @@ fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: Ing
         if shared.stop.load(Ordering::Acquire) { break; }
         let start = Instant::now();
         observed_frame = Some(image.frame());
-        let mut host = WorkerHost { image, rng: &mut rng, shared, producer: &producer,
+        let mut host = WorkerHost { image, encoded: None, rng: &mut rng, shared, producer: &producer,
             next_sequence: &mut next_sequence, seat, log_lines: 0 };
         if !started {
             for export in [Export::Init, Export::ScenarioStart] {
@@ -726,6 +724,7 @@ fn log_text(line: &str) -> String {
 // rules, world pointers, triggers, live kind/name lookups or direct writes.
 struct WorkerHost<'a> {
     image: Arc<SeatSnapshot>,
+    encoded: Option<Arc<[u8]>>,
     rng: &'a mut SimRng,
     shared: &'a Shared,
     producer: &'a IngressProducer,
@@ -752,7 +751,9 @@ impl SimHost for WorkerHost<'_> {
     fn name_of(&mut self, _: i32, _: i32) -> Result<(String, Status), Invalid> { Ok((String::new(), Status::Unsupported)) }
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         let name = property_name(prop).unwrap_or("");
-        if reference == REF_GLOBAL && name == "SeatHouse" { return Ok((self.image.seat(), Status::Ok)); }
+        if name == "SeatHouse" && matches!(super::decode_ref(reference)?, Some(super::Ref::Global)) {
+            return Ok((self.image.seat(), Status::Ok));
+        }
         let value = if reference == self.image.seat() {
             wire::HOUSE_FIELDS.iter().position(|&n| n == name).map(|i| self.image.house_fields()[i])
         } else if let Some(row) = self.image.object(reference) {
@@ -760,7 +761,11 @@ impl SimHost for WorkerHost<'_> {
         } else { return Ok((0, Status::Gone)); };
         Ok(value.map_or((0, Status::Unsupported), |v| (v.value, v.status)))
     }
-    fn snapshot_capture(&mut self) -> Result<(Arc<[u8]>, Status), Invalid> { Ok((self.image.encode().into(), Status::Ok)) }
+    fn snapshot_capture(&mut self) -> Result<(Arc<[u8]>, Status), Invalid> {
+        // Every read in this callback observes the same immutable image.
+        let bytes = self.encoded.get_or_insert_with(|| self.image.encode().into());
+        Ok((Arc::clone(bytes), Status::Ok))
+    }
     fn copilot_intents(&mut self)->Result<(Vec<u8>,Status),Invalid> {
         Ok(self.image.intent_bytes().map_or((Vec::new(),Status::Unsupported),|bytes|(bytes.to_vec(),Status::Ok)))
     }

@@ -163,23 +163,14 @@ fn python_script(name:&str)->ChildCommand {
     command.arg("-u").arg(script);
     command
 }
-struct ModelService(std::process::Child);
-impl Drop for ModelService {fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
-fn model_child(dir:&Path,mode:&str,hidden:u64,attempts:u32,timeout:&str)->(ModelService,ChildCommand) {
-    let mut service=python_script("r26_test_model_service.py");
-    service.args(["--directory"]).arg(dir).args(["--mode",mode,"--hidden"]).arg(hidden.to_string())
-        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
-    let service=ModelService(service.spawn().unwrap());
-    let port:u16=marker(dir,"port").parse().unwrap();
-    let mut adapter=python_script("r26_llm_adapter.py");
-    adapter.args(["--directory"]).arg(dir).arg("--attempts").arg(attempts.to_string())
-        .env("VERA20K_LLM_ENDPOINT",format!("http://127.0.0.1:{port}/decision"))
-        .env("VERA20K_LLM_MODEL","deterministic-local-test")
-        .env("VERA20K_LLM_TOKEN","local-test-only")
-        .env("VERA20K_LLM_TIMEOUT",timeout).env("VERA20K_LLM_INTERVAL","0.1")
-        .env_remove("VERA20K_LLM_ALLOW_REMOTE");
-    (service,adapter)
+fn model_child(dir: &Path, mode: &str, hidden: u64, attempts: u32, timeout: &str) -> ChildCommand {
+    let mut adapter = python_script("r26_test_model_service.py");
+    adapter.arg("--directory").arg(dir)
+        .args(["--mode", mode, "--timeout", timeout, "--hidden"]).arg(hidden.to_string())
+        .arg("--attempts").arg(attempts.to_string());
+    adapter
 }
+
 fn wait_with_frames(scene:&mut Arena,worker:&mut PlayerWorker,dir:&Path,name:&str) {
     let deadline=Instant::now()+Duration::from_secs(15);
     while !dir.join(name).exists() {
@@ -191,10 +182,10 @@ fn wait_with_frames(scene:&mut Arena,worker:&mut PlayerWorker,dir:&Path,name:&st
     }
 }
 #[test]
-fn llm_bridge_real_http_model_native_receipts_and_history() {
+fn llm_bridge_local_provider_native_receipts_and_history() {
     let dir=Scratch::new();let mut scene=local_scene(false);
     *scene.sim.fog_mut_for_test()=FogState::new(32,32);
-    let (_service,program)=model_child(&dir.0,"positive",scene.own,2,"8");
+    let program=model_child(&dir.0,"positive",scene.own,2,"8");
     let mut worker=PlayerWorker::start_external(&scene.sim,program,config(),Duration::from_secs(30)).unwrap();
     grant(&scene,&mut worker,12);
     let initial=xy(&scene);
@@ -213,15 +204,15 @@ fn llm_bridge_real_http_model_native_receipts_and_history() {
     assert_eq!(decision["status"].as_i64(),Some(4));
     for _ in 0..256 {if xy(&scene)[0]>initial[0]{break;}step(&mut scene,&mut worker);}
     let final_xy=xy(&scene);assert!(final_xy[0]>initial[0]);
-    eprintln!("R26 real HTTP model: {req2}; {d:?}; physical {initial:?} -> {final_xy:?}");
+    eprintln!("R26 local provider: {req2}; {d:?}; physical {initial:?} -> {final_xy:?}");
     let retired=worker.stop();wait(||retired.finished());
 }
 
 #[test]
-fn llm_bridge_invalid_service_outputs_never_submit() {
+fn llm_bridge_invalid_provider_outputs_never_submit() {
     let dir=Scratch::new();let mut scene=local_scene(false);
     *scene.sim.fog_mut_for_test()=FogState::new(32,32);
-    let (_service,program)=model_child(&dir.0,"faults",scene.own,7,"8");
+    let program=model_child(&dir.0,"faults",scene.own,7,"8");
     let mut worker=PlayerWorker::start_external(&scene.sim,program,config(),Duration::from_secs(30)).unwrap();
     grant(&scene,&mut worker,12);
     let start=xy(&scene);
@@ -229,15 +220,15 @@ fn llm_bridge_invalid_service_outputs_never_submit() {
     let d=worker.diagnostics();
     assert_eq!((d.submitted,d.admitted,d.applied,d.acknowledged),(0,0,0,0));
     assert_eq!(scene.sim.pending_local_command_count(),0);assert_eq!(xy(&scene),start);
-    let reasons=["duplicate_key","decision_schema","actor_not_eligible","http_status",
-        "response_budget","redirect_denied","cell_range"];
+    let reasons=["duplicate_key","decision_schema","actor_not_eligible","decision_shape",
+        "response_budget","command_denied","cell_range"];
     for (i,reason) in reasons.iter().enumerate() {
         let text=marker(&dir.0,&format!("decision-{}",i+1));
         let record:serde_json::Value=serde_json::from_str(&text).unwrap();
         assert_eq!(record["result"].as_str(),Some("rejected"));
         assert_eq!(record["reason"].as_str(),Some(*reason));
     }
-    eprintln!("R26 model failures: seven actual HTTP invalid/fault responses, zero proposals; {d:?}");
+    eprintln!("R26 model failures: seven invalid provider responses, zero proposals; {d:?}");
     let retired=worker.stop();wait(||retired.finished());
 }
 
@@ -245,7 +236,7 @@ fn llm_bridge_invalid_service_outputs_never_submit() {
 fn llm_bridge_delayed_old_grant_refused_and_new_decision_applied() {
     let dir=Scratch::new();let mut scene=local_scene(false);
     *scene.sim.fog_mut_for_test()=FogState::new(32,32);
-    let (_service,program)=model_child(&dir.0,"stale",scene.own,2,"8");
+    let program=model_child(&dir.0,"stale",scene.own,2,"8");
     let mut worker=PlayerWorker::start_external(&scene.sim,program,config(),Duration::from_secs(30)).unwrap();
     grant(&scene,&mut worker,8);
     worker.before_frame(&mut scene.sim,&scene.rules,Default::default(),false).unwrap();
@@ -274,21 +265,20 @@ fn llm_bridge_delayed_old_grant_refused_and_new_decision_applied() {
 fn llm_bridge_timeout_does_not_submit_late_response() {
     let dir=Scratch::new();let mut scene=local_scene(false);
     *scene.sim.fog_mut_for_test()=FogState::new(32,32);
-    let (_service,program)=model_child(&dir.0,"timeout",scene.own,1,"0.5");
+    let program=model_child(&dir.0,"timeout",scene.own,1,"0.5");
     let mut worker=PlayerWorker::start_external(&scene.sim,program,config(),Duration::from_secs(30)).unwrap();
     grant(&scene,&mut worker,12);
     worker.before_frame(&mut scene.sim,&scene.rules,Default::default(),false).unwrap();
     marker(&dir.0,"request-1");
     let start=xy(&scene);let frame=scene.sim.session().binary_frame();
-    // No game dependency on the model call; the provider may
-    // reach socket timeout or the adapter's absolute deadline.
+    // The game keeps advancing while the provider is busy.
     for _ in 0..10 {step(&mut scene,&mut worker);}
     assert_eq!(scene.sim.session().binary_frame(),frame+10);
     let text=marker(&dir.0,"decision-1");
     let record:serde_json::Value=serde_json::from_str(&text).unwrap();
     assert_eq!(record["result"].as_str(),Some("rejected"));
-    assert!(matches!(record["reason"].as_str(),Some("decision_timeout"|"provider_io")));
-    std::thread::sleep(Duration::from_millis(2200)); // actual late service result
+    assert_eq!(record["reason"].as_str(), Some("decision_timeout"));
+    std::thread::sleep(Duration::from_millis(2200)); // past the delayed provider response
     let d=worker.diagnostics();assert_eq!((d.submitted,d.admitted,d.applied),(0,0,0));
     assert_eq!(xy(&scene),start);assert_eq!(scene.sim.pending_local_command_count(),0);
     assert!(!dir.0.join("service-error").exists());

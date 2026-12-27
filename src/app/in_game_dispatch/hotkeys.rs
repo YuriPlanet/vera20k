@@ -2028,8 +2028,8 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {
             use std::io::Read;
-            use crate::sim::ext_modules::player_proxy::{Permissions, PlayerAuthority, Policy, Refusal};
-            PlayerAuthority::bind(sim, Policy::OfflineOnly).map_err(|e| match e {
+            use crate::sim::ext_modules::player_proxy::{Permissions, PlayerAuthority, Refusal};
+            PlayerAuthority::check_offline(sim).map_err(|e| match e {
                 Refusal::AutomationNotAllowed => "Set AutomationAllowed=yes under [VERA] in VERA.INI first".to_owned(),
                 e => format!("Copilot unavailable: {e:?}"),
             })?;
@@ -2041,7 +2041,15 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
                 }
                 let path=std::path::PathBuf::from(path);
                 if !path.is_absolute() || !path.is_file(){return Err("Bridge program must be a trusted absolute executable path".into());}
-                let mut program=std::process::Command::new(path);
+                let mut program = std::process::Command::new(path);
+                // Keep unrelated environment settings out of the controller.
+                // A player-selected native program still runs as the player.
+                program.env_clear();
+                for key in ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"] {
+                    if let Some(value) = std::env::var_os(key) {
+                        program.env(key, value);
+                    }
+                }
                 if let Some(script)=std::env::var_os("VERA20K_BRIDGE_SCRIPT") {
                     let script=std::path::PathBuf::from(script);
                     if !script.is_absolute() || !script.is_file(){return Err("Bridge script must be a trusted absolute path".into());}

@@ -655,8 +655,8 @@ pub struct ExtModules {
 /// What a save holds: the modules, the modifiers and the variable values
 /// (the declarations come back from the module bytes).
 #[derive(serde::Serialize, serde::Deserialize)]
-struct SavedExtModules {
-    slots: Vec<SavedSlot>,
+struct SavedExtModules<Slots = Vec<SavedSlot>> {
+    slots: Slots,
     modifiers: ModifierStore,
     vars: VarValues,
     #[serde(default)]
@@ -678,10 +678,6 @@ struct SavedExtModules {
 
 impl serde::Serialize for ExtModules {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if !self.pending.is_empty() {
-            return Err(<S::Error as serde::ser::Error>::custom(
-                "extension slots must be restored before saving again"));
-        }
         let mut slots = self
             .snapshot_slots()
             .map_err(<S::Error as serde::ser::Error>::custom)?;
@@ -690,6 +686,17 @@ impl serde::Serialize for ExtModules {
                 slot.bytes = crate::util::sha256::sha256_bytes(&slot.bytes).to_vec();
             }
         }
+        // The load-time ID validator walks the serialized fields before the
+        // runtime is installed. Borrow the decoded slots, including their
+        // pending orders, instead of discarding them or starting guest code.
+        let slots = if self.pending.is_empty() {
+            slots.as_slice()
+        } else {
+            if self.runtime.is_active() || self.checkpoint_encoding {
+                return Err(serde::ser::Error::custom("unrestored extension slots"));
+            }
+            self.pending.as_slice()
+        };
         SavedExtModules {
             slots,
             modifiers: self.modifiers.clone(),
@@ -713,7 +720,7 @@ impl serde::Serialize for ExtModules {
 
 impl<'de> serde::Deserialize<'de> for ExtModules {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let saved = SavedExtModules::deserialize(deserializer)?;
+        let saved: SavedExtModules = SavedExtModules::deserialize(deserializer)?;
         Ok(Self {
             pending: saved.slots,
             modifiers: saved.modifiers,
@@ -808,6 +815,11 @@ impl ExtModules {
     #[inline]
     pub fn is_empty(&self) -> bool {
         !self.runtime.is_active() && !self.recorded.playing()
+    }
+
+    /// A decoded world cannot be saved as a live match before restore.
+    pub fn has_pending_slots(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     /// The live runtime `vera20k-sim-ext` plugs in.

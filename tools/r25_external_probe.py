@@ -52,12 +52,13 @@ class Bridge:
                 assert version==1 and sframe==frame and reserved==0
                 assert rows<=32768 and len(snapshot)==84+140*rows
                 refs=[struct.unpack_from("<q",snapshot,84+140*i)[0] for i in range(rows)]
-                assert refs==sorted(set(refs))
+                visible=set(refs)
+                assert refs==sorted(visible)
                 iv,iframe,igen,active,count,actors,reserved=struct.unpack_from("<IIQIIII",intents)
                 assert (iv,iframe,igen,reserved)==(1,frame,generation,0)
-                assert count<=64 and actors<=4096 and len(intents)==32+32*count+8*actors
+                assert count<=64 and actors<=rows and len(intents)==32+32*count+8*actors
                 eligible=list(struct.unpack_from(f"<{actors}Q",intents,32+32*count))
-                assert eligible==sorted(set(eligible)) and all(a in refs for a in eligible)
+                assert eligible==sorted(set(eligible)) and all(a in visible for a in eligible)
                 beacons=[]
                 for i in range(count):
                     bid,kind,priority,target,reserved,payload=struct.unpack_from("<QIIIIQ",intents,32+32*i)

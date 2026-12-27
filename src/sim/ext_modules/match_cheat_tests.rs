@@ -41,7 +41,7 @@ fn match_cheat_b1_launch_fixture(cheat: bool)
     descriptor
 }
 
-fn match_cheat_b1_world(cheat: bool) -> (
+pub(super) fn match_cheat_b1_world(cheat: bool) -> (
     crate::rules::process_owner::NativeRulesProcessOwner,
     crate::rules::ruleset::RuleSet, Simulation, u64,
 ) {

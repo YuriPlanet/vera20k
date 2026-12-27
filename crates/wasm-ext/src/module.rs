@@ -163,6 +163,7 @@ pub(crate) trait Runtime: Sized {
 
 /// One loaded simulation module.
 pub struct SimModuleOn<R> {
+    world: World,
     /// The module as supplied, before load-time rewriting; saves carry it.
     bytes: Vec<u8>,
     rt: R,
@@ -185,6 +186,11 @@ pub struct SimModuleOn<R> {
 
 #[allow(private_bounds)]
 impl<R: Runtime> SimModuleOn<R> {
+    /// Available during initialization, before a launch assigns houses.
+    pub fn is_copilot(&self) -> bool {
+        self.world == World::Copilot
+    }
+
     /// Checks, rewrites and instantiates the module. No module code runs:
     /// modules with a `start` section are rejected.
     pub fn load(bytes: &[u8], limits: Limits) -> Result<Self, LoadError> {
@@ -254,6 +260,7 @@ impl<R: Runtime> SimModuleOn<R> {
             )));
         }
         let mut module = Self {
+            world,
             bytes: bytes.to_vec(),
             rt,
             sections,

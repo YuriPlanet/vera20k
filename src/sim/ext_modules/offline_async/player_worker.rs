@@ -372,7 +372,10 @@ impl PlayerWorker {
         c.last_capture_attempt = Some(frame);
         let mut image = match self.pilot.observe_with_intents(sim, rules) {
             Ok(image) => image,
-            Err(ObservationFailure::Status(Status::Refused)) => { c.snapshot_refused += 1; return Ok(()); }
+            Err(ObservationFailure::Status(Status::Refused)) => {
+                c.snapshot_refused += 1;
+                return Err("Copilot observation exceeds the visible object limit".into());
+            }
             Err(e) => return Err(format!("Copilot observation: {e:?}")),
         };
         if self.external_profile.is_some_and(|profile|profile.hidden_positions()) {
