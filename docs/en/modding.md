@@ -715,8 +715,8 @@ On Windows, macOS and Linux, **Options → Mods → Get Mods** lists the mods in
 library and installs the one you pick:
 
 1. Select a mod to see its size, its maker, what it does and its terms, then press
-   **Download**. The button stays dark for a mod you already have and for one that needs a
-   newer VERA20k.
+   **Download**. The button stays dark if you already have that version or a newer one, and
+   for a mod that needs a newer VERA20k.
 2. VERA20k checks the file, installs it in its own folder in `Mods/` and asks whether to play
    it now. **Restart** starts it; **Later** keeps it for **Use This Mod**.
 

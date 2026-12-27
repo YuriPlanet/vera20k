@@ -37,6 +37,7 @@ pub enum Standing {
     Available,
     /// An older version is installed.
     Newer,
+    /// This version or a later one is installed.
     Installed,
     /// This VERA20K is too old for it.
     Unplayable,
@@ -50,8 +51,10 @@ impl Standing {
             .map(|row| row.version.as_deref().unwrap_or_default())
             .collect();
         let newer = |mine: &&str| version_is_newer(&offered.version, mine);
+        let here =
+            |mine: &&str| *mine == offered.version || version_is_newer(mine, &offered.version);
         let needs = offered.needs.as_deref();
-        if mine.contains(&offered.version.as_str()) {
+        if mine.iter().any(here) {
             Self::Installed
         } else if needs.is_some_and(|needs| !version_serves(GAME_VERSION, needs)) {
             Self::Unplayable
@@ -229,7 +232,8 @@ mod tests {
             ("1.2.0", None, vec![], Standing::Available),
             ("1.2.0", None, vec!["1.1.0"], Standing::Newer),
             ("1.2.0", None, vec!["1.1.0", "1.2.0"], Standing::Installed),
-            ("1.2.0", None, vec!["1.3.0"], Standing::Available),
+            ("1.2.0", None, vec!["1.3.0"], Standing::Installed),
+            ("1.2.0", None, vec!["1.1.0", "1.3.0"], Standing::Installed),
             // Versions that are not numbers claim nothing.
             ("1.2b", None, vec!["1.1.0"], Standing::Available),
             ("1.2.0", None, vec!["beta"], Standing::Available),
@@ -237,6 +241,7 @@ mod tests {
             ("1.2.0", Some("0.1.0"), vec![], Standing::Available),
             // Installed counts even where this game cannot play it.
             ("1.2.0", Some("999.0.0"), vec!["1.2.0"], Standing::Installed),
+            ("1.2.0", Some("999.0.0"), vec!["1.3.0"], Standing::Installed),
         ] {
             assert_eq!(
                 Standing::of(&offered(version, needs), &have(&installed)),
