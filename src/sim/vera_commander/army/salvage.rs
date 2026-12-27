@@ -149,7 +149,11 @@ pub(crate) fn plan(
             continue;
         };
         let spare = controller.is_some() && !useful(u.kind, p)
-            && (u.category == EntityCategory::Infantry || plants.iter().any(|(_, grinder)| *grinder));
+            && (u.category == EntityCategory::Infantry || plants.iter().any(|(b, grinder)| {
+                *grinder && crate::sim::commander_bridge::accepts_salvage(sim, rules, b.id, u.id)
+                    && reach_of(sim, profiles, u).map_or_else(|| sim.zone_grid().is_none(),
+                        |r| reaches(sim, r, b.cell, 2))
+            }));
         if let Some(&id) = controller
             && !spare
         {
