@@ -2761,12 +2761,14 @@ fn advance_one_simulation_frame(
     // Recorded whether or not a client is attached: the history ring
     // backfills a dashboard that connects mid-match.
     // A lent tick spends them on the simulation thread, the unreported
-    // part before its cost is timed and the rest inside it.
-    if !threaded {
+    // part before its cost is timed and the rest inside it. A resumed one
+    // spent them before it stopped.
+    let spends_here = !threaded && !resuming;
+    if spends_here {
         crate::app::spawn_launch::SpawnSlowPc::spend(slow.unreported);
     }
     let advance_started = crate::util::time::Instant::now();
-    if !threaded {
+    if spends_here {
         crate::app::spawn_launch::SpawnSlowPc::spend(slow.tick);
     }
     let production_sidebar = state
