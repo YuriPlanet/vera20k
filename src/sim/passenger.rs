@@ -218,6 +218,8 @@ impl Simulation {
         let Some(&(head, _)) = head_first.first() else {
             return true;
         };
+        let rules_for_enter = context.rules();
+        self.enter_transport_hook(carrier, head, rules_for_enter);
         // CargoClass::AddPassenger4733A0 Limbos the head first.
         let _ = self.techno_limbo_with_context(head, context.reborrow());
         if !add_cargo_members(&mut self.substrate.entities, carrier, head_first) {
@@ -272,6 +274,107 @@ impl Simulation {
         true
     }
 
+    /// Phobos `TechnoClass_EnterTransport` (`Ext/Techno/Hooks.Transport.cpp:66-89`,
+    /// hook `0x71067B` at the head of `TechnoClass::AddPassenger`, before
+    /// Limbo/Cargo add): store `OriginalPassengerOwner` when the transport
+    /// resolves both `Passengers.SyncOwner` and `RevertOnExit`, and register an
+    /// eligible reloader (`ReloadInTransport=yes`, `Ammo>0`, not Aircraft or
+    /// Building) in `TransportReloaders` (duplicates allowed).
+    pub(crate) fn enter_transport_hook(
+        &mut self,
+        carrier: u64,
+        passenger_id: u64,
+        rules: &RuleSet,
+    ) {
+        let Some(transport) = self.substrate.entities.get(carrier) else {
+            return;
+        };
+        let Some(transport_type) = self.interner.object_type(transport.type_ref(), rules) else {
+            return;
+        };
+        let sync_owner = transport_type
+            .passengers_sync_owner()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner);
+        let revert_on_exit = transport_type
+            .passengers_sync_owner_revert_on_exit()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner_revert_on_exit);
+        let store_original = rules.phobos() && sync_owner && revert_on_exit;
+        let passenger_owner = self
+            .substrate
+            .entities
+            .get(passenger_id)
+            .map(GameEntity::owner);
+        let register_reloader = rules.phobos()
+            && self
+                .substrate
+                .entities
+                .get(passenger_id)
+                .is_some_and(|passenger| {
+                    self.interner
+                        .object_type(passenger.type_ref(), rules)
+                        .is_some_and(|object| {
+                            passenger_is_transport_reloader(passenger.category(), object, rules)
+                        })
+                });
+        if store_original && let Some(owner) = passenger_owner {
+            if let Some(passenger) = self.substrate.entities.get_mut(passenger_id) {
+                passenger.seldom.original_passenger_owner = Some(owner);
+            }
+        }
+        if register_reloader {
+            self.transport_reloaders.register(passenger_id);
+        }
+    }
+
+    /// Phobos `FootClass_LeaveTransport` (`Ext/Techno/Hooks.Transport.cpp:91-122`,
+    /// hook `0x4DE722` after `CargoClass::RemoveFirstPassenger`): erase the
+    /// passenger's reloader entries, then revert its owner when the transport
+    /// resolves `SyncOwner && RevertOnExit` and an original owner exists. The
+    /// latch is held across the owner change so the AutoDeath owner-change hook
+    /// sees `IsOwnerChangeFromRevertOnExit`.
+    pub(crate) fn leave_transport_hook(
+        &mut self,
+        rules: &RuleSet,
+        transport_id: u64,
+        passenger_id: u64,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        self.transport_reloaders.remove(passenger_id);
+        if !rules.phobos() {
+            return;
+        }
+        let Some(transport) = self.substrate.entities.get(transport_id) else {
+            return;
+        };
+        let Some(transport_type) = self.interner.object_type(transport.type_ref(), rules) else {
+            return;
+        };
+        let sync_owner = transport_type
+            .passengers_sync_owner()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner);
+        let revert_on_exit = transport_type
+            .passengers_sync_owner_revert_on_exit()
+            .unwrap_or(rules.phobos_globals.passengers_sync_owner_revert_on_exit);
+        if !(sync_owner && revert_on_exit) {
+            return;
+        }
+        let Some(original) = self
+            .substrate
+            .entities
+            .get(passenger_id)
+            .and_then(|passenger| passenger.seldom.original_passenger_owner)
+        else {
+            return;
+        };
+        if let Some(passenger) = self.substrate.entities.get_mut(passenger_id) {
+            passenger.seldom.phobos_revert_on_exit_latch.hold();
+        }
+        self.change_owner_with_rules(passenger_id, original, rules, None, effects);
+        if let Some(passenger) = self.substrate.entities.get_mut(passenger_id) {
+            passenger.seldom.phobos_revert_on_exit_latch.release();
+        }
+    }
+
     /// Ares conductAbduction's tail (10054A80), after its Limbo: the
     /// abductee's Transporter (`+0x11C`) is the abductor, an allied rider of
     /// an `OpenTopped=` abductor enters it ([`enter_open_topped`],
@@ -321,6 +424,25 @@ fn mark_boarded_transport_passenger(
     if open_topped {
         enter_open_topped(&mut substrate.call_follow_ups, passenger);
     }
+}
+
+/// Phobos Enter/Leave transport reloader condition (`Hooks.Transport.cpp:81-85`):
+/// not Aircraft or Building, type `Ammo > 0`, resolved `ReloadInTransport`.
+pub(crate) fn passenger_is_transport_reloader(
+    category: crate::map::entities::EntityCategory,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+) -> bool {
+    rules.phobos()
+        && !matches!(
+            category,
+            crate::map::entities::EntityCategory::Aircraft
+                | crate::map::entities::EntityCategory::Structure
+        )
+        && object.ammo > 0
+        && object
+            .reload_in_transport()
+            .unwrap_or(rules.phobos_globals.reload_in_transport)
 }
 
 /// An accepted open-topped rider stays in the logic vector once its
@@ -817,10 +939,9 @@ pub(crate) fn building_can_be_occupied_by(
     if infantry.category() != EntityCategory::Infantry {
         return false;
     }
-    let (Some(building_core), Some(building_mission)) = (
-        entities.core_of(building_id),
-        entities.mission(building_id),
-    ) else {
+    let (Some(building_core), Some(building_mission)) =
+        (entities.core_of(building_id), entities.mission(building_id))
+    else {
         return false;
     };
     can_dock_occupier_garrison(
@@ -1702,9 +1823,17 @@ pub(crate) fn open_topped_passengers_take_target(
     let Some(transport) = entities.get(transport_id) else {
         return;
     };
-    if !interner
-        .object_type(transport.type_ref(), rules)
-        .is_some_and(|object| object.open_topped)
+    let Some(object) = interner.object_type(transport.type_ref(), rules) else {
+        return;
+    };
+    if !object.open_topped {
+        return;
+    }
+    if rules.phobos()
+        && target.is_some()
+        && !object
+            .open_topped_share_transport_target()
+            .unwrap_or(rules.phobos_globals.open_topped_share_transport_target)
     {
         return;
     }
@@ -2235,7 +2364,9 @@ ConditionYellow=50%
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x51A7);
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
-        let gi = sim.spawn_object("E1", "Americans", 10, 10, 0, &rules).unwrap();
+        let gi = sim
+            .spawn_object("E1", "Americans", 10, 10, 0, &rules)
+            .unwrap();
         let bld = sim
             .spawn_object("CAGARD", "Americans", 1, 1, 0, &rules)
             .unwrap();

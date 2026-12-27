@@ -203,6 +203,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Animationspaletten und Beleuchtung](phobos-anim-palette.md) (`AltPalette` Besitzer-/Standardschema, `NO_REMAP` und Nebelschicht, Vorrang des Zellzeichners, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, Gebäudeslots und `TheaterPalette=`)
 - [Tiled-Animationsabstand und -ausrichtung](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` und der Tiled-`CustomPalette=`-Palettenhook)
 - [Transparenz getarnter Anhänge und Keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, Keyframes für `Translucency`/`Translucency.Cloaked`, verzögerte `Absolute=`-Auflösung, Gebäudeslot-Frames und Interpolation)
+- [Transportpassagiere, offene Feuerluken und geteilte Munition](phobos-transport-passengers.md) (`PassengerDeletion.*`, Overrides für `OpenTopped.*`/`OpenTransport.*`, `Ammo.Shared*`, `Passengers.SyncOwner*` und `ReloadInTransport`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

@@ -129,6 +129,7 @@ fn fire_at_uses_house_firepower_before_the_existing_native_fold() {
         snap.veterancy = 0;
         let actual = super::fireat_damage(
             &sim.substrate.entities,
+            &sim.interner,
             &sim.houses,
             &rules,
             &snap,
@@ -186,6 +187,7 @@ fn per_type_occupy_damage_multiplier_replaces_the_global_stage() {
     snap.veterancy = 0;
     let actual = super::fireat_damage(
         &sim.substrate.entities,
+        &sim.interner,
         &sim.houses,
         &rules,
         &snap,
@@ -234,6 +236,7 @@ fn per_type_bunker_damage_multiplier_replaces_the_global_stage() {
     snap.veterancy = 0;
     let actual = super::fireat_damage_with_bunker(
         &sim.substrate.entities,
+        &sim.interner,
         &sim.houses,
         &rules,
         &snap,
@@ -357,6 +360,7 @@ fn per_type_occupancy_overrides_require_the_phobos_switch() {
 
     let damage = super::fireat_damage(
         &sim.substrate.entities,
+        &sim.interner,
         &sim.houses,
         &rules,
         &snap,
@@ -408,6 +412,7 @@ fn per_type_occupancy_overrides_require_the_phobos_switch() {
         .set_bunker_link_for_test(BunkerLink::Installed(3));
     let damage = super::fireat_damage_with_bunker(
         &sim.substrate.entities,
+        &sim.interner,
         &sim.houses,
         &rules,
         &snap,
@@ -430,10 +435,48 @@ fn phobos_firepower_multiplier_folds_the_constructor_stages() {
         occupied: Some(NativeF32Bits::from_bits(0.5_f32.to_bits())),
         bunkered: None,
         open_topped: None,
+        open_topped_phobos: None,
+        open_topped_phobos_has_transporter: false,
         ae_firepower: 1.1,
     };
     let value = super::phobos_firepower_multiplier(&stages);
     assert!((f64::from_bits(value.bits()) - 1.98).abs() < 1e-12);
+
+    let split = super::damage::attacker::FireDamageStages {
+        house_firepower: NativeF64Bits::ONE,
+        unit_firepower: NativeF64Bits::ONE,
+        rank_firepower: None,
+        occupied: None,
+        bunkered: None,
+        open_topped: Some(NativeF32Bits::from_bits((2.0_f32 * 1.5_f32).to_bits())),
+        open_topped_phobos: Some((
+            NativeF32Bits::from_bits(2.0_f32.to_bits()),
+            NativeF32Bits::from_bits(1.5_f32.to_bits()),
+        )),
+        open_topped_phobos_has_transporter: true,
+        ae_firepower: 1.0,
+    };
+    let value = super::phobos_firepower_multiplier(&split);
+    assert_eq!(
+        f64::from_bits(value.bits()),
+        3.0,
+        "GetCurrentFirepowerMultiplier applies the two open-topped factors separately"
+    );
+
+    let without_transporter = super::damage::attacker::FireDamageStages {
+        open_topped_phobos_has_transporter: false,
+        ..split
+    };
+    assert_eq!(
+        f64::from_bits(super::phobos_firepower_multiplier(&without_transporter).bits()),
+        1.0,
+        "GetCurrentFirepowerMultiplier skips open-topped factors without a live Transporter"
+    );
+    assert_eq!(
+        super::damage::attacker::fire_damage(100, false, &without_transporter),
+        300,
+        "FireAt's damage build still applies the open-topped product"
+    );
 }
 
 /// Regression for C5: `world_fire` stamps `firepower_multiplier` on launched

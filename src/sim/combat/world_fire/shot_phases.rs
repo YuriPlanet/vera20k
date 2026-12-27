@@ -208,6 +208,7 @@ pub(super) fn shot_head(
         .flatten();
     let damage_stages = fire_damage_stages(
         entities,
+        interner,
         houses,
         rules,
         snap,
@@ -439,20 +440,19 @@ pub(super) fn shot_launch(
     let delta = ProjectileCoord::new(aim.x - origin.x, aim.y - origin.y, aim.z - origin.z);
     let delta = match launch_scatter_is_flak {
         Some(flak) => {
-            let range =
-                substrate
-                    .entities
-                    .get_if_object_alive(snap.stable_id)
-                    .map_or(weapon.range_leptons, |firer| {
-                        combat_weapon::weapon_range(
-                            firer,
-                            obj,
-                            selected.index,
-                            &substrate.entities,
-                            rules,
-                            interner,
-                        )
-                    });
+            let range = substrate
+                .entities
+                .get_if_object_alive(snap.stable_id)
+                .map_or(weapon.range_leptons, |firer| {
+                    combat_weapon::weapon_range(
+                        firer,
+                        obj,
+                        selected.index,
+                        &substrate.entities,
+                        rules,
+                        interner,
+                    )
+                });
             let bounds = crate::sim::projectile::launch::fireat_scatter_bounds(
                 flak,
                 rules.combat_damage.ballistic_scatter,
@@ -863,21 +863,61 @@ pub(super) fn settle_class_fire(
     shot_bullet: Option<u64>,
     binary_frame: u32,
 ) {
-    if rules.ares()
-        && snap.category == EntityCategory::Infantry
-        && weapon.ammo_cost() > 0
-        && let Some((entity, status)) = entities.get_mut_with_status(snap.stable_id)
-        && !status.in_limbo()
-        && let Some(live_type) = interner.object_type(entity.type_ref(), rules)
-        && live_type.ammo > 0
-        && entity
-            .ammo()
-            .is_some_and(|ammo| ammo.current() < live_type.ammo)
-    {
+    let (transport_reload, ares_reload) = if snap.category == EntityCategory::Infantry {
+        // Phobos `InfantryClass_FireAt_ReloadInTransport` (`0x51DF82`,
+        // Hooks.Transport.cpp:151-165): a transported infantry with
+        // `ReloadInTransport` and ammo below its maximum starts reloading here.
+        let transport_reload = rules.phobos()
+            && entities.get(snap.stable_id).is_some_and(|entity| {
+                entity.passenger_role().transporter().is_some()
+                    && interner
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|t| {
+                            t.ammo > 0
+                                && t.reload_in_transport()
+                                    .unwrap_or(rules.phobos_globals.reload_in_transport)
+                                && entity.ammo().is_some_and(|ammo| ammo.current() < t.ammo)
+                        })
+            });
+        let ares_reload = rules.ares()
+            && weapon.ammo_cost() > 0
+            && entities
+                .get_with_status(snap.stable_id)
+                .is_some_and(|(entity, status)| {
+                    !status.in_limbo()
+                        && interner
+                            .object_type(entity.type_ref(), rules)
+                            .is_some_and(|t| {
+                                t.ammo > 0
+                                    && entity.ammo().is_some_and(|ammo| ammo.current() < t.ammo)
+                            })
+                });
+        (transport_reload, ares_reload)
+    } else {
+        (false, false)
+    };
+    if transport_reload {
+        // Installed Phobos InfantryClass_FireAt_ReloadInTransport (`0x51DF82`)
+        // calls StartReloading before Ares' hook.
+        crate::sim::transport_reloaders::start_reloading_ammo_with_shared(
+            entities,
+            interner,
+            rules,
+            snap.stable_id,
+            binary_frame as i32,
+        );
+    }
+    if ares_reload {
         // Installed Ares InfantryClass_Fire_Ammo10047910, gamemd51DF8C:
         // after a returned Bullet, start the shared reload clock. The
         // Weapon Ammo<=0 arm consumes nothing and does not restart it.
-        entity.start_reloading_ammo(live_type, binary_frame as i32);
+        crate::sim::transport_reloaders::start_reloading_ammo_with_shared(
+            entities,
+            interner,
+            rules,
+            snap.stable_id,
+            binary_frame as i32,
+        );
     }
     // Installed Ares 51DF8C returns 0, so this panic follows its reload.
     if snap.category == EntityCategory::Infantry
@@ -898,26 +938,30 @@ pub(super) fn settle_class_fire(
             crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
         );
     }
-    if snap.category == EntityCategory::Unit {
-        // UnitFireAt7413D3..741401: only a nonnull base Bullet return
-        // restarts a finite, non-full automatic magazine. Re-read the live
-        // type after the common tail, before the firing counter/scalable.
-        if let Some(entity) = entities.get_mut_if_object_alive(snap.stable_id)
-            && let Some(live_type) = interner.object_type(entity.type_ref(), rules)
-            && if rules.ares() {
-                // Ares UnitClass_Fire_Ammo10047B30 replaces7413D3:
-                // positive Weapon Ammo invokes StartReloading directly.
-                weapon.ammo_cost() > 0
-            } else {
-                live_type.ammo > 0
-                    && entity
-                        .ammo()
-                        .is_some_and(|ammo| ammo.current() < live_type.ammo)
-                    && !live_type.manual_reload
-            }
-        {
-            entity.start_reloading_ammo(live_type, binary_frame as i32);
+    if snap.category == EntityCategory::Unit
+        && let Some(entity) = entities.get_if_object_alive(snap.stable_id)
+        && let Some(live_type) = interner.object_type(entity.type_ref(), rules)
+        && if rules.ares() {
+            // Ares UnitClass_Fire_Ammo10047B30 replaces7413D3:
+            // positive Weapon Ammo invokes StartReloading directly.
+            weapon.ammo_cost() > 0
+        } else {
+            live_type.ammo > 0
+                && entity
+                    .ammo()
+                    .is_some_and(|ammo| ammo.current() < live_type.ammo)
+                && !live_type.manual_reload
         }
+    {
+        crate::sim::transport_reloaders::start_reloading_ammo_with_shared(
+            entities,
+            interner,
+            rules,
+            snap.stable_id,
+            binary_frame as i32,
+        );
+    }
+    if snap.category == EntityCategory::Unit {
         let frames = interner
             .object_type(snap.type_id, rules)
             .and_then(|object| rules.unit_shp_read_state_of(object))

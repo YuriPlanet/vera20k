@@ -524,6 +524,10 @@ mod multi_engineer_tests;
 mod passenger_entry_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
+#[path = "transport_passengers_tests.rs"]
+mod transport_passengers_tests;
+
+#[cfg(all(test, tests_sim_world_t_z))]
 #[path = "self_deploy_site_tests.rs"]
 mod self_deploy_site_tests;
 

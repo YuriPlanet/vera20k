@@ -836,6 +836,47 @@ pub struct ObjectType {
     /// (`OpenTransport.DamageMultiplier=` on the passenger); `None` inherits
     /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
     open_transport_damage_multiplier: Option<f32>,
+    /// Phobos `TechnoTypeExt::ReloadInTransport` (`ReloadInTransport=`),
+    /// `None` inherits `[General] ReloadInTransport`.
+    reload_in_transport: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_RangeBonus`
+    /// (`OpenTopped.RangeBonus=`); `None` inherits
+    /// `[CombatDamage] OpenToppedRangeBonus=`.
+    open_topped_range_bonus: Option<i32>,
+    /// Phobos `TechnoTypeExt::OpenTopped_WarpDistance`
+    /// (`OpenTopped.WarpDistance=`); `None` inherits
+    /// `[CombatDamage] OpenToppedWarpDistance=`.
+    open_topped_warp_distance: Option<i32>,
+    /// Phobos `TechnoTypeExt::OpenTopped_IgnoreRangefinding`; `None` inherits
+    /// `[General] OpenTopped.IgnoreRangefinding`.
+    open_topped_ignore_rangefinding: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfDeactivated`; `None`
+    /// inherits `[General] OpenTopped.AllowFiringIfDeactivated`.
+    open_topped_allow_firing_if_deactivated: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfAttackedByLocomotor`;
+    /// `None` inherits `[General] OpenTopped.AllowFiringIfAttackedByLocomotor`.
+    open_topped_allow_firing_if_attacked_by_locomotor: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_ShareTransportTarget`; `None`
+    /// inherits `[General] OpenTopped.ShareTransportTarget`.
+    open_topped_share_transport_target: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_DecloakToFire`; `None` inherits
+    /// `[General] OpenTopped.DecloakToFire`.
+    open_topped_decloak_to_fire: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTransport_RangeBonus`
+    /// (`OpenTransport.RangeBonus=` on the passenger); `None` inherits
+    /// `[CombatDamage] OpenTransport.RangeBonus=`.
+    open_transport_range_bonus: Option<i32>,
+    /// Phobos `TechnoTypeExt::Ammo_Shared` (`Ammo.Shared=`), default `no`.
+    ammo_shared: bool,
+    /// Phobos `TechnoTypeExt::Ammo_Shared_Group` (`Ammo.Shared.Group=`),
+    /// default `-1` (wildcard). Stored as `Some` only when the key is present.
+    ammo_shared_group: Option<i32>,
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner`; `None` inherits
+    /// `[General] Passengers.SyncOwner`.
+    passengers_sync_owner: Option<bool>,
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner_RevertOnExit`; `None`
+    /// inherits `[General] Passengers.SyncOwner.RevertOnExit`.
+    passengers_sync_owner_revert_on_exit: Option<bool>,
     /// Phobos `BuildingTypeExt::PlacementPreview` (`PlacementPreview=`),
     /// default true. The preview also needs the rules global and the client
     /// switch.

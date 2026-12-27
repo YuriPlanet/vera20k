@@ -489,7 +489,9 @@ pub(super) fn advance_occupant_recoil_and_particles(
     // occupant's ROF and Burst) and the shot's own kill credit, since its
     // Inviso bullet detonates later in its own AI (possibly this frame's
     // Logic tail, once its impact/fuse admits it).
-    if is_garrison && let Some(building) = substrate.entities.get_mut_if_object_alive(snap.stable_id) {
+    if is_garrison
+        && let Some(building) = substrate.entities.get_mut_if_object_alive(snap.stable_id)
+    {
         building
             .passenger_role_mut()
             .occupants_mut()

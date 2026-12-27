@@ -263,6 +263,10 @@ pub(super) fn hash_entity(
         b"phobos-should-be-dead-v1".hash(hasher);
         true.hash(hasher);
     }
+    if let Some(owner) = entity.seldom.original_passenger_owner {
+        b"phobos-original-passenger-owner-v1".hash(hasher);
+        owner.hash(hasher);
+    }
     if entity.passenger_deletion_timer() != Default::default() {
         b"phobos-passenger-deletion-timer-v1".hash(hasher);
         entity.passenger_deletion_timer().hash(hasher);

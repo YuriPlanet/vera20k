@@ -1330,6 +1330,16 @@ const HISTORY: &[Writer] = &[
         after: &[0x9DF2_FFC9],
         adds: &[Fields("ArmyState", &["tech_ride"])],
     },
+    // Phobos Passengers.SyncOwner original owner and the ReloadInTransport
+    // passenger list. Older saves have neither.
+    Writer {
+        layout: 0x9EB8_81AB,
+        after: &[0x8C1D_CCA7],
+        adds: &[
+            Fields("Seldom", &["original_passenger_owner"]),
+            Fields("Simulation", &["transport_reloaders"]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

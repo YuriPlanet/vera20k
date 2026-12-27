@@ -230,6 +230,7 @@ pub(crate) mod slave_deposit;
 pub mod slave_manager;
 pub mod spawn_manager;
 pub mod transport_unload;
+pub(crate) mod transport_reloaders;
 
 // --- Economy, map resources ---
 pub mod ore_growth;

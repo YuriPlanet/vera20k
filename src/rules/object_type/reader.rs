@@ -496,6 +496,49 @@ impl ObjectType {
                     .read_phobos_nullable_double("OpenTransport.DamageMultiplier", None)
                     .map(|value| value as f32)
             }),
+            reload_in_transport: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("ReloadInTransport", None)
+            }),
+            open_topped_range_bonus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("OpenTopped.RangeBonus", None)
+            }),
+            open_topped_warp_distance: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("OpenTopped.WarpDistance", None)
+            }),
+            open_topped_ignore_rangefinding: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.IgnoreRangefinding", None)
+            }),
+            open_topped_allow_firing_if_deactivated: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_bool("OpenTopped.AllowFiringIfDeactivated", None),
+            ),
+            open_topped_allow_firing_if_attacked_by_locomotor:
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_phobos_nullable_bool(
+                        "OpenTopped.AllowFiringIfAttackedByLocomotor",
+                        None,
+                    )
+                }),
+            open_topped_share_transport_target: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.ShareTransportTarget", None)
+            }),
+            open_topped_decloak_to_fire: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.DecloakToFire", None)
+            }),
+            open_transport_range_bonus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("OpenTransport.RangeBonus", None)
+            }),
+            ammo_shared: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("Ammo.Shared", false)
+            }),
+            ammo_shared_group: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("Ammo.Shared.Group", None)
+            }),
+            passengers_sync_owner: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Passengers.SyncOwner", None)
+            }),
+            passengers_sync_owner_revert_on_exit: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Passengers.SyncOwner.RevertOnExit", None)
+            }),
             placement_preview: category == ObjectCategory::Building
                 && phobos_read(|| section.read_bool("PlacementPreview", true)),
             placement_preview_shape: if category == ObjectCategory::Building {
@@ -776,11 +819,10 @@ impl ObjectType {
             aibuild_limit: crate::rules::npatch_switch::npatch_read(|| {
                 section.read_int("AIBuildLimit", i32::MAX)
             }),
-            forbid_parallel_ai_queues:
-                crate::rules::phobos_parallel_ai_queues::read_forbid_flag(
-                    section,
-                    "ForbidParallelAIQueues",
-                ),
+            forbid_parallel_ai_queues: crate::rules::phobos_parallel_ai_queues::read_forbid_flag(
+                section,
+                "ForbidParallelAIQueues",
+            ),
             // TechnoTypeExt::ExtData::LoadFromINIFile (src/Ext/TechnoType/Body.cpp).
             target_zone_scan_type: crate::rules::phobos_switch::phobos_read(|| {
                 TargetZoneScanType::read_ini(section)

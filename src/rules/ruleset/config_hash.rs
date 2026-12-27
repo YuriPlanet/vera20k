@@ -1566,11 +1566,13 @@ impl RuleSet {
         // Kratos AircraftAttitude changes simulation pitch and spawn child
         // facings; customized aircraft settings join the digest while Kratos
         // plays so default rules keep their old identity.
-        if self.kratos() && self.object_list.iter().any(|object| {
-            object.category == ObjectCategory::Aircraft
+        if self.kratos()
+            && self.object_list.iter().any(|object| {
+                object.category == ObjectCategory::Aircraft
                 && *object.kratos_aircraft_attitude()
                     != crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData::default()
-        }) {
+            })
+        {
             b"kratos-aircraft-attitude-v1".hash(&mut hasher);
             self.object_list
                 .iter()
@@ -1637,6 +1639,94 @@ impl RuleSet {
                 settings.report_sound.hash(&mut hasher);
                 settings.anim.hash(&mut hasher);
                 settings.under_emp.hash(&mut hasher);
+            }
+        }
+        let transport_passenger_types = self.object_list.iter().any(|object| {
+            object.reload_in_transport().is_some()
+                || object.open_topped_range_bonus().is_some()
+                || object.open_topped_warp_distance().is_some()
+                || object.open_topped_ignore_rangefinding().is_some()
+                || object.open_topped_allow_firing_if_deactivated().is_some()
+                || object
+                    .open_topped_allow_firing_if_attacked_by_locomotor()
+                    .is_some()
+                || object.open_topped_share_transport_target().is_some()
+                || object.open_topped_decloak_to_fire().is_some()
+                || object.open_transport_range_bonus().is_some()
+                || object.ammo_shared()
+                || object.ammo_shared_group() != -1
+                || object.passengers_sync_owner().is_some()
+                || object.passengers_sync_owner_revert_on_exit().is_some()
+        });
+        if self.phobos()
+            && (self.phobos_globals.transport_globals_changed()
+                || self.garrison_rules.open_transport_range_bonus != 0
+                || transport_passenger_types)
+        {
+            b"phobos-transport-passengers-v1".hash(&mut hasher);
+            self.phobos_globals.reload_in_transport.hash(&mut hasher);
+            self.phobos_globals
+                .open_topped_ignore_rangefinding
+                .hash(&mut hasher);
+            self.phobos_globals
+                .open_topped_allow_firing_if_deactivated
+                .hash(&mut hasher);
+            self.phobos_globals
+                .open_topped_allow_firing_if_attacked_by_locomotor
+                .hash(&mut hasher);
+            self.phobos_globals
+                .open_topped_share_transport_target
+                .hash(&mut hasher);
+            self.phobos_globals
+                .open_topped_decloak_to_fire
+                .hash(&mut hasher);
+            self.phobos_globals.passengers_sync_owner.hash(&mut hasher);
+            self.phobos_globals
+                .passengers_sync_owner_revert_on_exit
+                .hash(&mut hasher);
+            self.garrison_rules
+                .open_transport_range_bonus
+                .hash(&mut hasher);
+            for object in &self.object_list {
+                let default = object.reload_in_transport().is_none()
+                    && object.open_topped_range_bonus().is_none()
+                    && object.open_topped_warp_distance().is_none()
+                    && object.open_topped_ignore_rangefinding().is_none()
+                    && object.open_topped_allow_firing_if_deactivated().is_none()
+                    && object
+                        .open_topped_allow_firing_if_attacked_by_locomotor()
+                        .is_none()
+                    && object.open_topped_share_transport_target().is_none()
+                    && object.open_topped_decloak_to_fire().is_none()
+                    && object.open_transport_range_bonus().is_none()
+                    && !object.ammo_shared()
+                    && object.ammo_shared_group() == -1
+                    && object.passengers_sync_owner().is_none()
+                    && object.passengers_sync_owner_revert_on_exit().is_none();
+                if !default {
+                    object.id.hash(&mut hasher);
+                    object.reload_in_transport().hash(&mut hasher);
+                    object.open_topped_range_bonus().hash(&mut hasher);
+                    object.open_topped_warp_distance().hash(&mut hasher);
+                    object.open_topped_ignore_rangefinding().hash(&mut hasher);
+                    object
+                        .open_topped_allow_firing_if_deactivated()
+                        .hash(&mut hasher);
+                    object
+                        .open_topped_allow_firing_if_attacked_by_locomotor()
+                        .hash(&mut hasher);
+                    object
+                        .open_topped_share_transport_target()
+                        .hash(&mut hasher);
+                    object.open_topped_decloak_to_fire().hash(&mut hasher);
+                    object.open_transport_range_bonus().hash(&mut hasher);
+                    object.ammo_shared().hash(&mut hasher);
+                    object.ammo_shared_group().hash(&mut hasher);
+                    object.passengers_sync_owner().hash(&mut hasher);
+                    object
+                        .passengers_sync_owner_revert_on_exit()
+                        .hash(&mut hasher);
+                }
             }
         }
         // The process registry is admitted only when its retained capability
@@ -3960,13 +4050,16 @@ impl RuleSet {
     /// `Lightning.CloudHeight` is negative.
     fn lightning_bolt_height_anims(&self) -> impl Iterator<Item = &str> {
         let general = self.general.weather_con_bolts.first().map(String::as_str);
-        let per_weapon = self.ares_super_weapon_metadata.values().filter_map(|metadata| {
-            let lightning = metadata.launch().lightning();
-            if lightning.cloud_height >= 0 {
-                return None;
-            }
-            lightning.bolts.as_deref()?.first().map(String::as_str)
-        });
+        let per_weapon = self
+            .ares_super_weapon_metadata
+            .values()
+            .filter_map(|metadata| {
+                let lightning = metadata.launch().lightning();
+                if lightning.cloud_height >= 0 {
+                    return None;
+                }
+                lightning.bolts.as_deref()?.first().map(String::as_str)
+            });
         general.into_iter().chain(per_weapon)
     }
 

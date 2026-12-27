@@ -771,6 +771,12 @@ pub struct Seldom {
     /// (`Ext/House/Hooks.cpp:225`).
     #[serde(default)]
     pub phobos_revert_on_exit_latch: crate::sim::auto_death_state::RevertOnExitLatch,
+    /// Phobos `FootExt::OriginalPassengerOwner` (`Ext/Foot/Body.h`): the
+    /// passenger's owner when it boarded a transport whose
+    /// `Passengers.SyncOwner` and `Passengers.SyncOwner.RevertOnExit` both
+    /// resolve true. Saved and hashed when present.
+    #[serde(default)]
+    pub original_passenger_owner: Option<InternedId>,
     /// Low word of the one raw Scenario RNG draw performed by the active-retail
     /// `TechnoClass` constructor (`0x006F3254`, stored at native `+0x3C8`).
     /// Later report-selection consumers read this persistent value; placement
@@ -1556,6 +1562,12 @@ impl GameEntity {
         self.seldom.ammo.as_mut()
     }
 
+    /// Drops the ammo component for a passenger whose type still authors ammo.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clear_ammo_for_test(&mut self) {
+        self.seldom.ammo = None;
+    }
+
     /// Building442C81, Unit735592, Infantry517D69 and Aircraft414033 writes.
     pub fn initialize_ammo_from_type(&mut self, object: &crate::rules::object_type::ObjectType) {
         let ammo = TechnoAmmo::from_type(object);
@@ -1582,8 +1594,21 @@ impl GameEntity {
         damage: i32,
         now: i32,
     ) {
+        if self.reduce_ammo_readiness(object, damage) {
+            self.start_reloading_ammo(object, now);
+        }
+    }
+
+    /// The count write of [`Self::reduce_ammo_for_damage`], without the
+    /// trailing `StartReloading`. World callers run the Phobos shared-ammo
+    /// hook between the two steps. Answers whether an ammo owner was ready.
+    pub fn reduce_ammo_readiness(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        damage: i32,
+    ) -> bool {
         if !object.damage_reduces_readiness {
-            return;
+            return false;
         }
         if let Some(ammo) = self.ammo_mut() {
             ammo.reduce_readiness(
@@ -1592,7 +1617,9 @@ impl GameEntity {
                 object.ammo,
                 object.readiness_reduction_multiplier,
             );
-            self.start_reloading_ammo(object, now);
+            true
+        } else {
+            false
         }
     }
 
@@ -1645,6 +1672,21 @@ impl GameEntity {
         is_moving: impl FnOnce(&Self) -> Option<bool>,
     ) -> Result<(), String> {
         if !object.mobile_fire {
+            self.reanchor_unit_reload_for_motion(object, now, is_moving)?;
+        }
+        self.reload_techno_ammo(object, now, ares);
+        Ok(())
+    }
+
+    /// The MobileFire clock re-anchor at the head of [`Self::reload_unit_ammo`]
+    /// (`UnitClass::Reload736CA0` before its inherited Techno Reload).
+    pub fn reanchor_unit_reload_for_motion(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        now: i32,
+        is_moving: impl FnOnce(&Self) -> Option<bool>,
+    ) -> Result<(), String> {
+        if !object.mobile_fire {
             let moving = is_moving(self).ok_or_else(|| {
                 "Unit Reload736CA0 requires ILocomotion+10 (E_POINTER)".to_owned()
             })?;
@@ -1655,7 +1697,6 @@ impl GameEntity {
                     .start(now, remaining.wrapping_add(1));
             }
         }
-        self.reload_techno_ammo(object, now, ares);
         Ok(())
     }
 
@@ -1720,20 +1761,35 @@ impl GameEntity {
         now: i32,
         ares: bool,
     ) {
-        if self.techno_ammo_reloads(object, now) {
-            let ammo = self.ammo_mut().unwrap();
-            if ares {
-                ammo.reload_rounds(
-                    object.techno_combat().ammo().reload_amount(ammo.current()),
-                    object.ammo,
-                );
-            } else {
-                ammo.reload_round();
-            }
+        if self.reload_techno_ammo_round(object, now, ares) {
             // Foot/Unit Mark(2)4D3780 returns immediately, before any
             // callback or spatial write. No redraw event is synthesized.
             self.start_reloading_ammo(object, now);
         }
+    }
+
+    /// The round addition of [`Self::reload_techno_ammo`] without its trailing
+    /// `StartReloading` (`0x6FB080`). World callers run the Phobos shared-ammo
+    /// hook between the two steps. Answers whether a round was added.
+    pub fn reload_techno_ammo_round(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        now: i32,
+        ares: bool,
+    ) -> bool {
+        if !self.techno_ammo_reloads(object, now) {
+            return false;
+        }
+        let ammo = self.ammo_mut().unwrap();
+        if ares {
+            ammo.reload_rounds(
+                object.techno_combat().ammo().reload_amount(ammo.current()),
+                object.ammo,
+            );
+        } else {
+            ammo.reload_round();
+        }
+        true
     }
 
     /// Techno+0x284, the Chronosphere warp-in's frames.

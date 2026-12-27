@@ -759,12 +759,21 @@ impl Simulation {
                 [victim.x, victim.y, victim.z],
                 [owner.x, owner.y, owner.z],
             );
-            if distance
-                > rules
-                    .combat_damage
-                    .open_topped_warp_distance
-                    .wrapping_mul(256)
-            {
+            let transport_warp_distance = if rules.phobos() {
+                // Phobos `0x71A82C`: only a non-null `Transporter` overrides
+                // `OpenTopped.WarpDistance`; otherwise the stock global runs.
+                self.substrate
+                    .entities
+                    .get(head)
+                    .and_then(|entity| entity.passenger_role().transporter())
+                    .and_then(|id| self.substrate.entities.get(id))
+                    .and_then(|transport| self.interner.object_type(transport.type_ref(), rules))
+                    .and_then(|obj| obj.open_topped_warp_distance())
+                    .unwrap_or(rules.combat_damage.open_topped_warp_distance)
+            } else {
+                rules.combat_damage.open_topped_warp_distance
+            };
+            if distance > transport_warp_distance.wrapping_mul(256) {
                 Self::temporal_let_go(
                     &mut self.substrate,
                     &mut self.houses,
