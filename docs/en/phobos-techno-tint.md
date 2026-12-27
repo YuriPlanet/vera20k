@@ -33,6 +33,11 @@ first into the same custom tint lane as AttachEffect and shield tints: colour
 words are ORed and intensities are added. `team` covers the owner and its
 allies; `self` is an alias for `owner` and `ally` for `allies`.
 
+Phobos keeps `TintTypeClass` on the TechnoType and calls `LoadFromINIFile` on
+every reached Rules pass. Each `Valueable` read keeps the current value on
+absent, empty or rejected text, so a later layer's invalid entry preserves the
+value an earlier layer set while a valid entry replaces only its own field.
+
 The three keys belong to Phobos: any one of them selects Phobos when
 `[General] Phobos=` is absent, while `Phobos=no` or the launcher's Phobos
 setting keeps retail behaviour even though the values stay parsed. No
@@ -40,9 +45,20 @@ per-object state is stored; the type's values are read at draw time, so a
 change to the type data follows the same lifetime as every other TechnoType
 property.
 
-Phobos reads them in `TintTypeClass::LoadFromINIFile` and applies the type's
-colour first in `TechnoExt::UpdateTintValues` (`TechnoType/Body.cpp`,
+The tint reaches every Techno draw that reads Phobos's custom tint
+(`GetTintColor` ORs `GetCustomTintColor`, and `ApplyCustomTintValues` adds the
+intensity), including building, infantry, vehicle and aircraft bodies. Through Phobos
+`AnimClass_Draw_TintColor` (`0x00423420`), a building's slot animation and a
+Unit's deployment animation (`DeployAnim`) inherit the owner's custom tint;
+other animations, including AttachEffect and parachute animations, do not
+inherit the owner's custom tint in Phobos.
+
+Phobos reads them in `TintTypeClass::LoadFromINIFile`
+(`src/New/Type/Affiliated/TintTypeClass.cpp`) and applies the type's colour
+first in `TechnoExt::UpdateTintValues` (`TechnoType/Body.cpp`,
 `Techno/Body.Update.cpp`). VERA stores them in
 `rules::object_type::PhobosTechnoTint`, reads them in
-`rules::object_type::reader`, and folds them through
+`rules::object_type::reader` through `IniSection`'s recorded pass history (each
+reached layer's value is applied in order, so invalid later text keeps the
+earlier layer's value), and folds them through
 `app::presentation::lighting::techno_type_tint` and `custom_tint`.

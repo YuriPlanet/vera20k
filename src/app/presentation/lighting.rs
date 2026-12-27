@@ -664,10 +664,11 @@ fn viewer_bucket(
 ///
 /// Read only: no simulation state, timer, RNG or detach is written.
 ///
-/// RESIDUAL: the `AnimClass_Draw_TintColor` hook (`0x00423420`) also applies
-/// the owner's custom tint to an owner-attached animation; building slot anims
-/// already take it, ordinary attached anims (AttachEffect and parachutes) do
-/// not yet.
+/// The Phobos `AnimClass_Draw_TintColor` hook (`0x00423420`) applies custom
+/// tint only to a building's slot animation (building custom tint, handled in
+/// `shp.rs`) and a Unit's `DeployAnim` (Unit custom tint, handled in
+/// `overlays.rs`). Ordinary animations, including AttachEffect and parachute
+/// animations, take no owner custom tint in Phobos.
 pub(crate) fn attach_effect_tint(
     entity: &crate::app::presentation::frame::ObjectRecord,
     simulation: &Simulation,
