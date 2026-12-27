@@ -1029,7 +1029,6 @@ fn think_with_cache(
     army::spy_watch::mark(&mut view, &watch);
     let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
         .with_commander_control(tuning.commander_control)
-        .steady_march(tuning.next_gen)
         .with_structure_avoidance(army::StructureAvoidance::new(
             sim,
             rules,

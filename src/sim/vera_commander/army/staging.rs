@@ -235,7 +235,7 @@ pub(super) fn spread(
         }) {
             return true;
         }
-        orders.attack_move(state, &[u], (x, y));
+        orders.march(state, &[u], (x, y), true);
         false
     });
 }

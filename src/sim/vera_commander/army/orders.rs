@@ -42,7 +42,6 @@ pub(crate) struct Orders<'a> {
     tick: u64,
     frame: u32,
     commander_control: bool,
-    steady_march: bool,
     avoid: Option<StructureAvoidance<'a>>,
     groups: Vec<Vec<CommandEnvelope>>,
     /// Units that hold where they stand this think: deployed infantry with
@@ -60,17 +59,11 @@ impl<'a> Orders<'a> {
             tick,
             frame,
             commander_control: true,
-            steady_march: false,
             avoid: None,
             groups: Vec::new(),
             hold: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
         }
-    }
-
-    pub(crate) fn steady_march(mut self, enabled: bool) -> Self {
-        self.steady_march = enabled;
-        self
     }
 
     pub(crate) fn with_commander_control(mut self, enabled: bool) -> Self {
@@ -142,22 +135,6 @@ impl<'a> Orders<'a> {
             if unit.docked || self.held(unit.id) {
                 continue;
             }
-            // A moving front changes the rally cell almost every think. Let
-            // vehicles finish a short leg before another attack-move reverses
-            // it. Direct shots, retreat and repair never wait on this gate.
-            if self.steady_march && kind == ATTACK_MOVE
-                && unit.kind == super::Kind::Vehicle
-                && unit.mission == Some(MissionType::Move)
-                && let Some(next) = destination
-                && let Some(last) = state.orders.get(&unit.id)
-                && self.frame.saturating_sub(last.frame) < 120
-                && (super::keep_heading(state, unit, next, self.frame)
-                    || (last.kind == ATTACK_MOVE
-                        && distance_sq(unit.cell, decode_cell_key(last.target)) > 25
-                        && distance_sq(next, decode_cell_key(last.target)) <= 9))
-            {
-                continue;
-            }
             // Deployed infantry near its post remembers the order in place.
             let in_place =
                 unit.deployed && destination.is_some_and(|cell| distance_sq(cell, unit.cell) <= 25);
@@ -214,6 +191,25 @@ impl<'a> Orders<'a> {
             }
         }
         by_dest
+    }
+
+    /// Filter routine column movement only. A defense alarm, direct shot
+    /// or retreat always has immediate access to the regular order path.
+    pub(super) fn march(&mut self, state: &mut ArmyState, units: &[&Own], next: Cell, steady: bool) {
+        if !steady {
+            return self.attack_move(state,units,next);
+        }
+        let moving: Vec<_> = units.iter().copied().filter(|unit| {
+            !(unit.kind == super::Kind::Vehicle && unit.mission == Some(MissionType::Move)
+                && state.orders.get(&unit.id).is_some_and(|last| {
+                    self.frame.saturating_sub(last.frame) < 120
+                        && (super::keep_heading(state, unit, next, self.frame)
+                            || (last.kind == ATTACK_MOVE
+                                && distance_sq(unit.cell, decode_cell_key(last.target)) > 25
+                                && distance_sq(next, decode_cell_key(last.target)) <= 9))
+                }))
+        }).collect();
+        self.attack_move(state,&moving,next);
     }
 
     pub(crate) fn attack_move(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
@@ -615,9 +611,11 @@ fn moving_tanks_ignore_jitter_and_reversal_but_can_retreat() {
         for dest in [(77,66),(101,72)] {
             let mut state = ArmyState::default();
             state.orders.insert(9,LastOrder{kind: ATTACK_MOVE,target:cell_key((100,72)),frame:0});
-            let mut orders = Orders::new(InternedId::default(),0,frame).steady_march(enabled);
-            orders.attack_move(&mut state,&[&tank],dest);
+            let mut orders = Orders::new(InternedId::default(),0,frame);
+            orders.march(&mut state,&[&tank],dest,enabled);
             assert_eq!(orders.groups().len(),expected);
+            orders.attack_move(&mut state,&[&tank],(72,60));
+            assert_eq!(state.orders[&9].target,cell_key((72,60)));
             orders.move_to(&mut state,&[&tank],(112,75));
             assert_eq!(state.orders[&9].kind,MOVE);
         }

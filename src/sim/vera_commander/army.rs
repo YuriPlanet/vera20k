@@ -3403,7 +3403,7 @@ fn advance_with_team(
         }
         _ => wave_center,
     };
-    orders.attack_move(state, &relief, relief_to);
+    orders.march(state, &relief, relief_to, tuning.next_gen);
     let rest: Vec<&Own> = main
         .iter()
         .copied()
@@ -3419,7 +3419,7 @@ fn advance_with_team(
         })
         .filter(|unit| !tuning.next_gen || !keep_heading(state, unit, state.rally, frame))
         .collect();
-    orders.attack_move(state, &away, state.rally);
+    orders.march(state, &away, state.rally, tuning.next_gen);
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
     let center = column_center(&group, state.step, target_cell, on_route).unwrap_or(wave_center);
     if new_way
@@ -3753,11 +3753,11 @@ fn advance_with_team(
             marching.push(unit);
         }
     }
-    orders.attack_move(state, &behind, center);
+    orders.march(state, &behind, center, tuning.next_gen);
     if tuning.next_gen && tuning.multi_tactics {
         staging::spread(sim, view, profiles, state, orders, &mut marching, tuning.leash, step);
     }
-    orders.attack_move(state, &marching, step);
+    orders.march(state, &marching, step, tuning.next_gen);
 }
 
 /// Whether a bridge's deck lies between two objects, each a cell and
