@@ -2047,7 +2047,25 @@ pub(crate) fn think_keeping(
                             && distance_sq(((order.target >> 16) as u16, order.target as u16), cell)
                                 <= 64
                     });
-            pool.sort_by_key(|unit| (!approaching(unit, state, cell), distance_sq(unit.cell, cell), unit.id));
+            // Do not pull responders off a different live alarm merely
+            // because the two groups exchanged rank on this think.
+            let committed_elsewhere = |unit: &Own| {
+                tuning.next_gen && state.mode != Mode::Retreat
+                    && state.orders.get(&unit.id).is_some_and(|o| {
+                        if o.kind != ATTACK_MOVE || frame.saturating_sub(o.frame) >= 120 {
+                            return false;
+                        }
+                        let prior = decode_cell_key(o.target);
+                        distance_sq(prior, cell) > 64 && alarms.iter().any(|other| {
+                            (other.approach.is_none() || alarm.approach.is_some())
+                                && distance_sq(prior, other.cell) <= 64
+                        })
+                    })
+            };
+            pool.sort_by_key(|unit| (
+                !approaching(unit, state, cell), committed_elsewhere(unit),
+                distance_sq(unit.cell, cell), unit.id,
+            ));
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();
             for &unit in &pool {
@@ -2907,7 +2925,7 @@ fn hold_elsewhere(
         .filter(|unit| distance_sq(unit.cell, landing) > tuning.rally_radius * tuning.rally_radius)
         .filter(|unit| unit_reaches(sim, profiles, unit, landing, 4))
         .collect();
-    orders.attack_move(state, &away, landing);
+    orders.march(state, &away, landing, tuning.next_gen);
 }
 
 /// The target the leaning picks among those scoring at least
@@ -3668,9 +3686,9 @@ fn advance_with_team(
                             .is_some_and(|p| p.rate_vs_buildings() > 0)
                     });
                 orders.attack(state, &sieging, focus);
-                orders.attack_move(state, &others, target_cell);
+                orders.march(state, &others, target_cell, tuning.next_gen);
             }
-            None => orders.attack_move(state, &group, target_cell),
+            None => orders.march(state, &group, target_cell, tuning.next_gen),
         }
         return;
     }
@@ -4029,7 +4047,9 @@ fn post_pickets(
                 orders.hold(unit.id);
             } else if distance_sq(unit.cell, cell) > 9 {
                 if tuning.group_forces {
-                    orders.attack_move(state, &[*unit], cell);
+                    orders.march(state, &[*unit], cell, tuning.next_gen);
+                } else if tuning.next_gen {
+                    orders.reposition(state, unit, cell);
                 } else {
                     orders.move_to(state, &[*unit], cell);
                 }

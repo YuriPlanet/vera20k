@@ -187,7 +187,7 @@ pub(in super::super) fn run(
             })
             .collect();
         let rally = state.rally;
-        orders.attack_move(state, &home, rally);
+        orders.march(state, &home, rally, tuning.next_gen);
         return plan;
     }
     let center = centroid(&troops).unwrap_or(view.base_center);
@@ -258,9 +258,9 @@ pub(in super::super) fn run(
         } else if unit_reaches(sim, profiles, unit, site, 5) {
             moving.push(unit);
         } else if let Some(cell) = search_cell(sim, memory, profiles, &[unit], unit.cell) {
-            orders.attack_move(state, &[unit], cell);
+            orders.march(state, &[unit], cell, tuning.next_gen);
         }
     }
-    orders.attack_move(state, &moving, site);
+    orders.march(state, &moving, site, tuning.next_gen);
     plan
 }

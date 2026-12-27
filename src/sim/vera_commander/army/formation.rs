@@ -391,7 +391,7 @@ pub(super) fn gather_with_team(
             let marching: Vec<_> = main.iter().copied().filter(launched).collect();
             let reserve: Vec<_> = away.into_iter().filter(|u| !launched(u)).collect();
             let cut_off: Vec<_> = elsewhere.into_iter().filter(|u| !launched(u)).collect();
-            orders.attack_move(state, &reserve, post);
+            orders.march(state, &reserve, post, tuning.next_gen);
             hold_elsewhere(sim, profiles, state, orders, &cut_off, tuning);
             staging::column(sim, profiles, tuning, dangers, state, orders, &marching);
             return;
@@ -900,11 +900,11 @@ pub(super) fn gather_with_team(
         let marching: Vec<_> = main.iter().copied().filter(launched).collect();
         let reserve: Vec<_> = away.into_iter().filter(|u| !launched(u)).collect();
         let cut_off: Vec<_> = elsewhere.into_iter().filter(|u| !launched(u)).collect();
-        orders.attack_move(state, &reserve, post);
+        orders.march(state, &reserve, post, tuning.next_gen);
         hold_elsewhere(sim, profiles, state, orders, &cut_off, tuning);
         staging::column(sim, profiles, tuning, dangers, state, orders, &marching);
     } else {
-        orders.attack_move(state, &away, post);
+        orders.march(state, &away, post, tuning.next_gen);
         hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
     }
 }

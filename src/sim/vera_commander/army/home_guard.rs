@@ -176,7 +176,7 @@ pub(super) fn post_air_guard(
         .copied()
         .filter(|unit| distance_sq(unit.cell, post) > AIR_GUARD_STAND * AIR_GUARD_STAND)
         .collect();
-    orders.attack_move(state, &away, post);
+    orders.march(state, &away, post, tuning.next_gen);
     if !kept.is_empty() && view.frame % 900 < tuning.think_frames.max(1) as u32 {
         log.push(format!(
             "{} anti-aircraft units worth {} guard its base at {:?} against {} remembered enemy aircraft worth {}",
@@ -334,7 +334,7 @@ pub(super) fn post_air_guard_ships(
     }
     for &(ship, water) in &kept {
         if distance_sq(ship.cell, water) > AIR_GUARD_STAND * AIR_GUARD_STAND {
-            orders.attack_move(state, &[ship], water);
+            orders.march(state, &[ship], water, tuning.next_gen);
         }
     }
     if !kept.is_empty() && view.frame % 900 < tuning.think_frames.max(1) as u32 {

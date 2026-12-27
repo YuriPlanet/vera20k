@@ -224,7 +224,7 @@ pub(super) fn manage_flank_wing(
             if let Some(contact) = view.contact(wing.target) {
                 orders.attack(state, &members, contact);
             } else {
-                orders.attack_move(state, &members, wing.cell);
+                orders.march(state, &members, wing.cell, tuning.next_gen);
             }
         } else {
             let via = flank_lateral_via(
@@ -242,7 +242,7 @@ pub(super) fn manage_flank_wing(
                 .and_then(|grid| army_way(sim, profiles, grid, &members, center, goal))
                 .and_then(|way| way.next_from(center, tuning.leash))
                 .unwrap_or(goal);
-            orders.attack_move(state, &members, step);
+            orders.march(state, &members, step, tuning.next_gen);
         }
         wing.units = members.iter().map(|u| u.id).collect();
         let ids = wing.units.clone();
@@ -446,7 +446,7 @@ pub(super) fn manage_flank_wing(
         .and_then(|grid| army_way(sim, profiles, grid, &chosen, from, goal))
         .and_then(|way| way.next_from(from, tuning.leash))
         .unwrap_or(goal);
-    orders.attack_move(state, &chosen, step);
+    orders.march(state, &chosen, step, tuning.next_gen);
     let ids: Vec<u64> = chosen.iter().map(|u| u.id).collect();
     state.wave.retain(|id| !ids.contains(id));
     log.push(format!(

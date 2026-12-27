@@ -1254,9 +1254,9 @@ pub(super) fn lead_navy(
                         })
                     });
                 orders.attack(state, &sieging, contact);
-                orders.attack_move(state, &others, water);
+                orders.march(state, &others, water, tuning.next_gen);
             } else {
-                orders.attack_move(state, naval, water);
+                orders.march(state, naval, water, tuning.next_gen);
             }
         }
         _ => {
@@ -1280,7 +1280,7 @@ pub(super) fn lead_navy(
                 .copied()
                 .filter(|unit| distance_sq(unit.cell, home) > 64)
                 .collect();
-            orders.attack_move(state, &away, home);
+            orders.march(state, &away, home, tuning.next_gen);
         }
     }
 }
