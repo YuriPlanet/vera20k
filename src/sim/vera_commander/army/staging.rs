@@ -97,9 +97,14 @@ pub(super) fn regroup(
             _ => None,
         };
         // Without a safe slot, stop the previous advance where it is safe.
-        let goal = goal.filter(|&cell| {
-            safe(cell, 1) && !orders.blocks_ground_cell(cell, false) && occupied.insert(cell)
-        }).unwrap_or(u.cell);
+        let goal = goal
+            .filter(|&cell| {
+                (!u.airborne || air_slot_in_play(sim, view, cell))
+                    && safe(cell, 1)
+                    && !orders.blocks_ground_cell(cell, false)
+                    && occupied.insert(cell)
+            })
+            .unwrap_or(u.cell);
         if distance_sq(u.cell, goal) > 4 {
             orders.move_to(state, &[u], goal);
         } else if state
@@ -113,6 +118,15 @@ pub(super) fn regroup(
         assigned += 1;
     }
     assigned > 0
+}
+
+// Ground reach alone cannot validate an airborne slot at a raised map edge.
+fn air_slot_in_play(sim: &Simulation, view: &View, (x, y): (u16, u16)) -> bool {
+    x < view.map_size.0
+        && y < view.map_size.1
+        && sim
+            .playfield_bounds()
+            .is_none_or(|b| b.contains_geometry_packed(i32::from(x), i32::from(y)))
 }
 
 // Integer basis vectors keep adjacent diagonal slots distinct.
@@ -206,8 +220,7 @@ pub(super) fn spread(
         let (x, y) = air_slot(to, index, spacing);
         index += 1;
         if distance_sq((x, y), to) > leash.saturating_mul(leash)
-            || x >= view.map_size.0 || y >= view.map_size.1
-            || sim.playfield_bounds().is_some_and(|b| !b.contains_geometry_packed(i32::from(x), i32::from(y)))
+            || !air_slot_in_play(sim, view, (x, y))
             || !used.insert((x, y))
         {
             return true;
@@ -277,4 +290,107 @@ fn flak_approach_separates_adjacent_air_units() {
             assert!(slots[..i].iter().all(|&q| distance_sq(p, q) >= 9));
         }
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn air_regroup_stops_the_rear_rank_at_the_map_edge() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [VehicleTypes]\n0=FLIER\n[FLIER]\nStrength=300\nSpeed=8\nMovementZone=Fly\nConsideredAircraft=yes\nPrimary=Gun\n\
+         [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=Shell\n[Shell]\nAG=yes\n\
+         [BuildingTypes]\n0=AA\n[AA]\nStrength=500\nIsBaseDefense=yes\nPrimary=Flak\n\
+         [Flak]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=Rocket\n[Rocket]\nAA=yes\nAG=no\n"
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 7, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let air = sim.interner().get("FLIER").unwrap();
+    let own = (1..=12)
+        .map(|id| Own {
+            type_id: air,
+            kind: Kind::Vehicle,
+            airborne: true,
+            hp: 300,
+            category: crate::map::entities::EntityCategory::Unit,
+            ..engineer_at(id, if id <= 6 { (61, 21) } else { (61, 39) })
+        })
+        .collect();
+    let mut view = huts_view(1000, own, vec![]);
+    view.map_size = (64, 64);
+    view.owner = sim.interner().get("Russians").unwrap();
+    view.seen.push(Seen {
+        id: 42,
+        owner: sim.interner().get("Americans").unwrap(),
+        type_id: sim.interner().get("AA").unwrap(),
+        kind: Kind::Defense,
+        cell: (51, 30),
+        hp: 500,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    // The next step enters flak range. The back row would form at x = 65.
+    let mut state = ArmyState {
+        step: (54, 30),
+        step_frame: 970,
+        ..Default::default()
+    };
+    for id in 10..=12 {
+        state.orders.insert(
+            id,
+            LastOrder {
+                kind: ATTACK_MOVE,
+                target: cell_key(state.step),
+                frame: 970,
+            },
+        );
+    }
+    let mut orders = Orders::new(view.owner, 1, view.frame)
+        .with_structure_avoidance(StructureAvoidance::new(&sim, &rules, &view, &profiles));
+    let group = view.army().collect::<Vec<_>>();
+    assert!(regroup(
+        &sim,
+        &view,
+        &profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        (61, 30)
+    ));
+    let mut stopped = Vec::new();
+    let mut moves = 0;
+    for order in orders.into_groups().into_iter().flatten() {
+        match order.payload {
+            Command::Move {
+                target_rx,
+                target_ry,
+                ..
+            } => {
+                assert!(target_rx < 64 && target_ry < 64);
+                moves += 1;
+            }
+            Command::Stop { entity_id } => stopped.push(entity_id),
+            _ => panic!("unexpected regroup order"),
+        }
+    }
+    assert_eq!(moves, 9);
+    assert_eq!(stopped, [10, 11, 12]);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn air_slots_respect_the_playfield_even_above_a_ground_cell() {
+    use crate::sim::cell_rect::PlayfieldBounds;
+    let bounds = PlayfieldBounds::from_normalized_local_size(32, 0, 0, 32, 15);
+    let mut sim = Simulation::with_seed(7);
+    sim.set_playfield_bounds_for_test(Some(bounds));
+    let view = super::tests::huts_view(1000, vec![], vec![]);
+    assert!(air_slot_in_play(&sim, &view, (32, 32)));
+    assert!(bounds.contains_height_aware_packed(32, 33, 1, 0));
+    assert!(!air_slot_in_play(&sim, &view, (32, 33)));
 }
