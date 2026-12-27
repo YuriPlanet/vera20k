@@ -895,6 +895,20 @@ fn ready_for_inland_expansion(sim: &Simulation, rules: &RuleSet, view: &View) ->
         .can_build(sim, rules, mcv)
 }
 
+fn inland_anchor(sim: &Simulation, rules: &RuleSet, view: &View) -> Option<(u16, u16)> {
+    view.own.iter().filter(|u| u.kind.building() && sim.interner()
+        .object_type(u.type_id, rules).is_some_and(|ty| ty.construction_yard))
+        .min_by_key(|u| u.id).map(|u| u.cell)
+}
+
+fn inland_site(
+    sim: &Simulation, rules: &RuleSet, view: &View, building_ty: &ObjectType,
+    reach: Option<Reach>, mcv: Option<u64>, yard: (u16, u16),
+) -> Option<(u16, u16)> {
+    deployable_mcv_cell(sim, rules, reach, mcv, building_ty, yard, 12, 20)
+        .filter(|&at| !view.contacts().any(|e| distance_sq(e.cell, at) < 12 * 12))
+}
+
 /// Whether the commander wants to train an extra MCV from its War Factory
 /// (either to reach water for a Naval Yard or to expand to a remote ore field).
 #[allow(
@@ -930,8 +944,9 @@ pub(crate) fn wants_expansion_mcv(
     if tuning.next_gen && slave_miner_economy && money >= 6000 && own_army_value >= 4000
         && view.own.iter().filter(|u| u.kind.building()).count() >= 10
         && ready_for_inland_expansion(sim, rules, view)
-        && deployable_mcv_cell(sim, rules, reach, None, building_ty, view.base_center, 12, 20)
-            .is_some_and(|at| !view.contacts().any(|e| distance_sq(e.cell, at) < 12 * 12))
+        && let Some(yard) = inland_anchor(sim, rules, view)
+        && inland_site(sim, rules, view, building_ty,
+            reach_at(sim, MovementZone::Normal, yard), None, yard).is_some()
     {
         return true;
     }
@@ -1003,6 +1018,19 @@ pub(crate) fn wants_expansion_mcv(
         }
     }
     false
+}
+
+// Anchor the extension to a standing yard. The house center can drift
+// when mobile refineries deploy and pack up during the drive.
+fn inland_stop(
+    yard: (u16, u16),
+    here: (u16, u16),
+    prior: Option<(u16, u16)>,
+    usable: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    [Some(here), prior].into_iter().flatten().find(|&site| {
+        (12 * 12..=20 * 20).contains(&distance_sq(yard, site)) && usable(site)
+    })
 }
 
 /// Steers owned MCVs to coastal or remote-ore deploy sites and deploys them
@@ -1084,8 +1112,19 @@ pub(super) fn manage_mcv(
             if mcv_grinders(rules, vehicle, mobile).next().is_none() {
                 return None;
             }
-            deployable_mcv_cell(sim, rules, reach, Some(mcv.id), building_ty, view.base_center, 12, 20)
-                .filter(|&site| !view.contacts().any(|e| distance_sq(e.cell, site) < 12 * 12))
+            let yard = inland_anchor(sim, rules, view)?;
+            // A route turn is also an acceptable stop if it meets every
+            // extension requirement. Otherwise recompute from the fixed yard.
+            let prior = state.orders.get(&mcv.id)
+                .filter(|o| o.kind == super::MOVE && view.frame.saturating_sub(o.frame) < 900)
+                .map(|o| super::decode_cell_key(o.target));
+            let safe = |site| !view.contacts().any(|e| distance_sq(e.cell, site) < 12 * 12);
+            inland_stop(yard, mcv.cell, prior, |site| {
+                safe(site) && reach.is_none_or(|r| reaches(sim, r, site, 0))
+                    && can_deploy_at(sim, rules, building_ty, site, Some(&lifted))
+            }).or_else(|| {
+                inland_site(sim, rules, view, building_ty, reach, Some(mcv.id), yard)
+            })
         };
         let (dest, reason) = if needs_coastal_yard {
             if yards.is_empty() && !has_buildings && can_here && here_reaches_water {

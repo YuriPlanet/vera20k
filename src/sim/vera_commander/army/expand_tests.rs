@@ -38,7 +38,11 @@ enum Split {
 }
 
 fn rules() -> RuleSet {
-    RuleSet::from_ini(&clear_ground_ini(
+    expansion_rules("", "")
+}
+
+fn expansion_rules(factory: &str, vehicle: &str) -> RuleSet {
+    RuleSet::from_ini(&clear_ground_ini(&format!(
         "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=10\n\
          [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
          [Countries]\n0=Americans\n1=Russians\n\
@@ -49,10 +53,10 @@ fn rules() -> RuleSet {
          [NACNST]\nStrength=1000\nCost=2500\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
          [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
          [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
-         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
-         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n\
+         [NAWEAP]\n{factory}Strength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [SMCV]\n{vehicle}Strength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n\
          [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nOwner=Americans,Russians\nHarvester=yes\nTechLevel=1\n",
-    ))
+    )))
     .unwrap()
 }
 
@@ -744,4 +748,45 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
             }
         }
     }
+}
+
+#[test]
+fn inland_extensions_keep_a_legal_destination_and_deploy_on_arrival() {
+    let yard = (118, 151);
+    let east = (133, 155);
+    let west = (102, 146);
+    let stop = |at, prior, blocked| super::inland_stop(yard, at, Some(prior), |p| p != blocked);
+    assert_eq!(stop((113, 156), east, west), Some(east));
+    assert_eq!(stop((113, 156), east, east), None);
+    assert_eq!(stop(west, east, east), Some(west));
+    assert_eq!(stop(yard, (86, 130), west), None);
+}
+
+#[test]
+fn inland_mcv_ignores_a_drifting_center_after_a_short_route_turn() {
+    let rules = expansion_rules("Grinding=yes\n", "Prerequisite=NAWEAP\n");
+    let (mut sim, owner, _, _) = arena(&rules, Split::Channel);
+    let id = sim.spawn_object("SMCV", "Russians", 14, 31, 0, &rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let mut state = super::ArmyState::default();
+    let mut tuning = tuning(false);
+    tuning.next_gen = true;
+    let run = |view: &View, state: &mut super::ArmyState| {
+        let mut orders = super::Orders::new(owner, 1, view.frame);
+        super::manage_mcv(&sim, view, &Default::default(), &profiles, &rules, &tuning,
+            None, state, &mut orders, None, true, &mut vec![]);
+    };
+    run(&view, &mut state);
+    let goal = super::super::decode_cell_key(state.orders[&id].target);
+    assert!(super::distance_sq(YARD, goal) >= 144, "goal {goal:?} yard {:?} grinders {}", super::inland_anchor(&sim, &rules, &view), super::mcv_grinders(&rules, rules.object("SMCV").unwrap(), true).count());
+    view.base_center = (25, 40);
+    view.frame += 30;
+    state.orders.get_mut(&id).unwrap().target = super::super::cell_key((14, 32));
+    run(&view, &mut state);
+    assert_eq!(super::super::decode_cell_key(state.orders[&id].target), goal);
+    view.own.iter_mut().find(|u| u.id == id).unwrap().cell = goal;
+    view.frame += 30;
+    run(&view, &mut state);
+    assert_eq!(state.orders[&id].kind, super::super::DEPLOY_MCV);
 }
