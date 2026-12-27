@@ -1025,7 +1025,6 @@ fn allocating_attachment_handouts_have_pinned_callers() {
                 ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity/foot_air_entity.rs", 1),
-                ("sim/game_entity/voxel_recoil.rs", 1),
                 ("sim/game_entity_state.rs", 7),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
@@ -1074,6 +1073,49 @@ fn allocating_attachment_handouts_have_pinned_callers() {
          owners, or a pin is stale. Read through the non-allocating getter \
          unless the caller writes, then pin it here."
     );
+}
+
+/// Voxel recoil lives only in the `Columns` column
+/// (`sim/entity_store/voxel_recoil.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a `voxel_recoil*` accessor:
+/// readers and writers go through the store.
+#[test]
+fn voxel_recoil_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("voxel_recoil:")
+                    && !production.contains(".voxel_recoil")
+                    && !production.contains("voxel_recoil::"),
+                "{} still references Attachments.voxel_recoil",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        if file.rel.as_str() != "sim/entity_store/voxel_recoil.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn voxel_recoil",
+                "fn fire_voxel_recoil",
+                "fn record_phobos_voxel_recoil",
+                "fn update_voxel_recoil",
+                "fn initialize_voxel_recoil",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
 }
 
 /// Occurrences of `ident` as a whole identifier.

@@ -442,8 +442,6 @@ pub struct Attachments {
     /// `None` represents `FootAirState::new(self.stable_id)`.
     #[serde(default)]
     foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
-    /// Optional presentation-only native recoil, owned by voxel_recoil.
-    voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
     /// Rare Ares attached superweapon / target and Behind indicator Anim links.
     #[serde(default)]
     rare_links: Sparse<RareEntityLinks>,
@@ -3070,8 +3068,6 @@ mod legacy_spawn_wire;
 mod save_order;
 #[path = "game_entity/simple_deploy.rs"]
 mod simple_deploy;
-#[path = "game_entity/voxel_recoil.rs"]
-mod voxel_recoil;
 #[path = "game_entity/wire.rs"]
 mod wire;
 

@@ -178,7 +178,7 @@ pub(super) fn rests(
         // The promotion sample, rocking, recoil and the door clock.
         && !entity.veterancy.rank_changed()
         && !crate::sim::rocking::updates(entity)
-        && !entity.voxel_recoil_moves()
+        && !entities.voxel_recoil_moves_at(slot)
         && entity.door_rests()
         // The Behind indicator off a hiding cell.
         && entity.behind_anim().is_none()

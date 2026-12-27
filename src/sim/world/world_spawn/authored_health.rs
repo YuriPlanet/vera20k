@@ -5,6 +5,7 @@
 use super::*;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X87};
 
 pub(super) fn map_object_type<'a>(
@@ -80,6 +81,7 @@ impl Simulation {
         &mut self,
         entity: GameEntity,
         hot: crate::sim::entity_store::HotRow,
+        voxel_recoil: Option<Box<VoxelRecoil>>,
         authored: i32,
         check_infantry_cell: bool,
         terrain: Option<&ResolvedTerrainGrid>,
@@ -99,6 +101,7 @@ impl Simulation {
             &mut self.planning,
             entity,
             hot,
+            voxel_recoil,
             rules,
             &mut super::FrameEffects::default(),
         );
