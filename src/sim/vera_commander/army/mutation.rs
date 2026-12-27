@@ -8,6 +8,8 @@ type Cell = (u16, u16);
 
 // Keep a meaningful minimum even when broke. A smaller rules-defined
 // footprint can still be filled, but a blocked site cannot lower the floor.
+// A remembered site does not reserve a charged superweapon.
+const MUTATION_SITE: u8 = 35;
 const MIN_BATCH: usize = 48;
 
 fn train_only(eta: i32, collecting: bool) -> bool {
@@ -30,11 +32,8 @@ fn cash_out(arrived: usize, total: usize, capacity: usize, floor: usize, elapsed
     if arrived >= capacity {
         return true;
     }
-    // Count recruits still approaching. Once all slots are booked, allow
-    // a nearly full conversion if the last few infantry cannot get in.
-    if can_train {
-        return total >= capacity && arrived * 10 >= capacity * 9 && elapsed >= 900;
-    }
+    if arrived * 10 >= capacity * 9 { return true; }
+    if can_train { return false; }
     arrived * 10 >= total * 9 || elapsed >= MUTATION_TIMEOUT - 180
 }
 
@@ -50,7 +49,8 @@ fn a_cash_shortage_never_waives_the_minimum() {
     assert!(cash_out(207, 207, 207, MIN_BATCH, 0, true));
     assert!(cash_out(27, 27, 27, 27, 0, true));
     assert!(!cash_out(24, 24, 24, MIN_BATCH, 0, true));
-    assert!(cash_out(195, 207, 207, MIN_BATCH, 1000, true));
+    assert!(cash_out(187, 190, 207, MIN_BATCH, 0, true));
+    assert!(!cash_out(186, 190, 207, MIN_BATCH, 0, true));
 }
 
 fn warhead(rules: &RuleSet) -> Option<&crate::rules::warhead_type::WarheadType> {
@@ -224,7 +224,7 @@ pub(crate) fn manage(
     let old = state
         .orders
         .iter()
-        .find(|(_, o)| matches!(o.kind, STAGE_MUTATION | COLLECT_MUTANTS))
+        .find(|(_, o)| matches!(o.kind, STAGE_MUTATION | COLLECT_MUTANTS | MUTATION_SITE))
         .map(|(&id, &o)| (id, o));
     if let Some((id, _)) = old {
         state.orders.remove(&id);
@@ -258,6 +258,10 @@ pub(crate) fn manage(
         })?;
     let (id, home) = (plant.id, plant.cell);
     let frame = view.frame;
+    let prior = old.filter(|(plant,_)| *plant==id).map(|(_, o)| decode_cell_key(o.target));
+    if let Some(c)=prior && charge.is_some() {
+        state.orders.insert(id,LastOrder{kind:MUTATION_SITE,target:cell_key(c),frame});
+    }
     let collecting = old.filter(|(_, o)| o.kind == COLLECT_MUTANTS
         && frame.saturating_sub(o.frame) <= 900);
     let old = old.filter(|(_, o)| o.kind == STAGE_MUTATION);
@@ -318,9 +322,6 @@ pub(crate) fn manage(
     // Construction is paid in installments. Use spendable credits for
     // the next recruit, not the full price of every pending structure.
     let started = old.map_or(frame, |(_, o)| o.frame);
-    if frame.saturating_sub(started) >= MUTATION_TIMEOUT {
-        return None;
-    }
     let refund = crate::sim::production::prospective_refund(
         rules,
         result,
@@ -392,23 +393,15 @@ pub(crate) fn manage(
         .collect();
     let avoid = StructureAvoidance::new(sim, rules, view, profiles);
     let floor = MIN_BATCH.min(area.places.len() * 3);
-    let valid = |c| clear(area, sim, view, &avoid, c, home, &group)
+    // Moving bystanders can delay a launch but must not move the camp.
+    // Replan only after a threat, lost access or a permanent obstruction.
+    let usable_site = |c| reach_at(sim, MovementZone::Infantry, c)
+        .is_some_and(|zone| reaches(sim, zone, home, 3))
+        && !view.contacts().any(|u| distance_sq(c, u.cell) <= 15 * 15)
+        && !view.own.iter().any(|u| u.kind.building() && area.covers(c,u.cell))
         && open_cells(area, sim, &avoid, c).take(floor.div_ceil(3)).count() * 3 >= floor;
-    let center = old
-        .map(|(_, o)| decode_cell_key(o.target))
-        .filter(|&c| valid(c))
-        .or_else(|| {
-            // A passer-by can obstruct one edge of a crowded site. Shift
-            // the blast locally before marching the entire group elsewhere.
-            let prior = decode_cell_key(old?.1.target);
-            slots(prior).flat_map(slots).collect::<BTreeSet<_>>().into_iter()
-                .filter(|&c| valid(c))
-                .max_by_key(|&c| {
-                    let inside = group.iter().filter_map(|&id| view.unit(id))
-                        .filter(|u| area.cells(c).any(|p| p == u.cell)).count();
-                    (inside, open_cells(area,sim,&avoid,c).count(), std::cmp::Reverse(distance_sq(c,prior)))
-                })
-        })
+    let valid = |c| usable_site(c) && clear(area, sim, view, &avoid, c, home, &group);
+    let center = prior.filter(|&c| usable_site(c))
         .or_else(|| {
             (3u16..=24)
                 .flat_map(|r| {
@@ -423,6 +416,9 @@ pub(crate) fn manage(
                 .max_by_key(|&c| (open_cells(area,sim,&avoid,c).count(), std::cmp::Reverse(distance_sq(home,c))))
         });
     if let Some(c) = center {
+        if collecting.is_none() {
+            state.orders.insert(id, LastOrder{kind:MUTATION_SITE,target:cell_key(c),frame});
+        }
         group.retain(|&uid| {
             view.unit(uid)
                 .and_then(|u| reach_of(sim, profiles, u))
@@ -533,6 +529,7 @@ pub(crate) fn manage(
         }
     }
     if ready
+        && clear(area, sim, view, &avoid, c, home, &group)
         && cash_out(
             arrived,
             group.len(),
@@ -553,6 +550,11 @@ pub(crate) fn manage(
         );
         return None;
     }
+    // Give a ready batch the last think before releasing the weapon
+    // to normal targeting. Keep the site for the next cycle.
+    if frame.saturating_sub(started) >= MUTATION_TIMEOUT {
+        return None;
+    }
     state.orders.insert(
         id,
         LastOrder {
@@ -565,11 +567,28 @@ pub(crate) fn manage(
             } else { started },
         },
     );
+    // Reserve destinations already assigned to moving recruits before
+    // filling free subcells. Do not give a moving soldier a new waypoint
+    // just because another soldier arrived first.
+    let mut booked = BTreeSet::new();
+    for &uid in &group {
+        if let Some(u) = view.unit(uid)
+            && !cells.contains(&u.cell)
+            && let Some(o) = state.orders.get(&uid)
+            && o.kind == MOVE
+            && let Some(i) = cells.iter().position(|&p| p == decode_cell_key(o.target))
+            && counts[i] < 3
+            && (u.mission == Some(MissionType::Move) || frame.saturating_sub(o.frame)<90)
+        {
+            counts[i]+=1;
+            booked.insert(uid);
+        }
+    }
     for u in &mut view.own {
         if !group.contains(&u.id) {
             continue;
         }
-        if !cells.contains(&u.cell) {
+        if !booked.contains(&u.id) && !cells.contains(&u.cell) {
             let Some(i) = (0..cells.len())
                 .filter(|&i| counts[i] < 3)
                 .min_by_key(|&i| {
@@ -780,7 +799,7 @@ RechargeTime=5
             assert!(next.is_none());
             assert!(v.own.iter().any(|u|u.in_team && orders.held(u.id)));
             assert!(orders.groups().is_empty());
-            assert!(!s.orders.contains_key(&plant));
+            assert_eq!(s.orders[&plant].kind, MUTATION_SITE);
             arm(&mut sim,owner);
         }
         let run = |sim: &Simulation, state: &mut ArmyState| {
@@ -836,6 +855,17 @@ RechargeTime=5
                     .any(|e| matches!(e.payload, Command::Move { .. }))
             );
             assert_eq!(staging.orders[&plant].kind, STAGE_MUTATION);
+        }
+        if burst {
+            // An unrelated passer-by temporarily occupies the center.
+            // No new orders for the entire group, no collateral damage.
+            let mut v = View::read(&sim,&rules,&profiles,owner,false,true).unwrap();
+            v.own.iter_mut().find(|u|u.cell==(18,18)).unwrap().in_team=true;
+            let mut pending=Orders::new(owner,0,0);
+            manage(&sim,&rules,&mut v,&profiles,&mut state,&mut pending,
+                &PlayerBuildRoster::of(&sim,&rules,owner));
+            assert_eq!(state.orders[&plant].target,cell_key((18,18)));
+            assert!(pending.groups().is_empty());
         }
         let mut guarded = state.clone();
         let groups = run(&sim, &mut state);
