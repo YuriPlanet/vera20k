@@ -2445,7 +2445,7 @@ fn exit_building_placement(
             // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
             // AI's commander plays puts a tech building where it is safest from what
             // it knows (`sim::ai_tech_sites`).
-            ore_site.or_else(|| {
+            ore_site.or_else(|| gap_site(sim, rules, owner, ty)).or_else(|| {
                 crate::sim::ai_tech_sites::tech_site(
                     sim.playfield_bounds(),
                     sim.object_placement_scope_depth(),
@@ -4431,3 +4431,68 @@ mod advanced_power_tests;
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "ai_island_tests.rs"]
 mod island_tests;
+
+
+/// Prefer a legal site that conceals a new cluster of production or economy buildings.
+pub(crate) fn gap_site(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType) -> Option<(i16,i16)> {
+    if !ty.gap_generator || ty.gap_radius_in_cells <= 0 {return None;}
+    let house = sim.houses.get(&owner)?;
+    if !house.plays_commander() || !house.ai_rules(rules).vera_brain_tuning()?.next_gen {return None;}
+    let center = match house.base_plan_center() {
+        (0,0) => house.base_origin(),
+        at => at,
+    };
+    let mut assets = Vec::new();
+    let mut existing = Vec::new();
+    for (id, u) in sim.substrate.entities.iter_sorted() {
+        if u.owner() != owner || u.category() != EntityCategory::Structure { continue; }
+        let Some(status) = sim.substrate.entities.status(id) else { continue };
+        if status.in_limbo() || status.is_dying() { continue; }
+        let Some(t) = crate::sim::world::entity_object_type(&sim.interner, u, rules) else {continue};
+        let at = (i32::from(u.position.rx()),i32::from(u.position.ry()));
+        if t.gap_generator && t.gap_radius_in_cells > 0 {
+            existing.push((at, t.gap_radius_in_cells));
+        } else if !t.wall && !t.gate && !t.naval && !t.is_base_defense && t.cost > 0 {
+            assets.push((at,i64::from(t.cost)));
+        }
+    }
+    let test = OpenSiteTest {
+        bounds:sim.playfield_bounds(), placement_depth:sim.object_placement_scope_depth(),
+        substrate:&sim.substrate, interner:&sim.interner, terrain_objects:&sim.terrain_objects,
+        session:&sim.session,debug_tools:&sim.debug_tools,alliances:&sim.house_alliances,
+        houses:&sim.houses,map:&sim.map,terrain:sim.map.resolved_terrain.as_ref()?,rules,owner,ty,
+    };
+    let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
+        &sim.substrate.occupancy, &sim.substrate.entities, &sim.interner, &sim.session,
+        &sim.debug_tools, &sim.house_alliances, &sim.houses, rules, owner, None,
+    );
+    let walls = crate::sim::ai_tech_sites::ring_walls(&test);
+    let center = (i32::from(center.0), i32::from(center.1));
+    let level = test.level(center.0,center.1);
+    gap_search(center, ty.gap_radius_in_cells, &existing, &assets,
+        |x,y| test.admits_cached(x,y,level,Some(&providers),walls.as_ref()))
+}
+
+fn gap_search(center:(i32,i32), radius:i32, existing:&[((i32,i32),i32)], assets:&[((i32,i32),i64)],
+    legal:impl Fn(i32,i32)->Option<(i16,i16)>) -> Option<(i16,i16)> {
+    let dist = |a:(i32,i32), b:(i32,i32)| i64::from(a.0-b.0).pow(2)+i64::from(a.1-b.1).pow(2);
+    let uncovered:Vec<_> = assets.iter().copied().filter(|&(p,_)|
+        !existing.iter().any(|&(at,r)|dist(at,p)<=i64::from(r).pow(2))).collect();
+    if uncovered.len()<3 {return None;}
+    let mut best=None;
+    for dx in -OPEN_SITE_REACH..=OPEN_SITE_REACH {
+        for dy in -OPEN_SITE_REACH..=OPEN_SITE_REACH {
+            let at=(center.0+dx,center.1+dy);
+            let mut value=0;
+            let mut count=0;
+            for &(p,cost) in &uncovered {
+                if dist(at,p)<=i64::from(radius).pow(2) {count+=1;value+=cost;}
+            }
+            let key=(value,count,-dist(at,center));
+            if count>=3 && best.is_none_or(|(old,_)|key>old) && let Some(cell)=legal(at.0,at.1) {
+                best=Some((key,cell));
+            }
+        }
+    }
+    best.map(|(_,cell)|cell)
+}

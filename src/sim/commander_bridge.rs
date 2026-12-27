@@ -1186,3 +1186,8 @@ pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
             .is_some_and(|ty| ty.naval)
     })
 }
+
+
+pub fn gap_site_available(sim:&Simulation,rules:&RuleSet,owner:InternedId,ty:&ObjectType)->bool {
+    crate::sim::ai_base_building::gap_site(sim,rules,owner,ty).is_some()
+}

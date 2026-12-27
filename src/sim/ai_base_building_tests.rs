@@ -2542,3 +2542,17 @@ fn an_unneeded_robot_center_waits_without_blocking_the_next_node() {
     sim.vera_commander_mut(owner).unwrap().plan_mut_for_test().unit.push(0);
     assert_eq!(next(&mut sim), Some(0));
 }
+
+#[test]
+fn gap_generator_adds_coverage_only_at_a_legal_site() {
+    let assets = [((10,10),500), ((11,10),500), ((10,11),500),
+                  ((22,10),900), ((22,11),900), ((23,10),900)];
+    let choose = |existing: &[((i32,i32),i32)], radius| {
+        super::gap_search((16,10),radius,existing,&assets,
+            |x,y| (y==10 && (x==10 || x==22)).then_some((x as i16,y as i16)))
+    };
+    assert_eq!(choose(&[],3),Some((22,10)));
+    assert_eq!(choose(&[((22,10),3)],3),Some((10,10)));
+    assert_eq!(choose(&[((22,10),3),((10,10),3)],3),None);
+    assert_eq!(choose(&[],0),None);
+}

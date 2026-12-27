@@ -1953,6 +1953,23 @@ fn think_with_cache(
                 })
                 .or_else(tech)
                 .or_else(refinery)
+                .or_else(|| {
+                    if !tuning.next_gen || !econ_ready || situation.income_inactive
+                        || frame % 300 >= tuning.think_frames.max(1) as u32 {return None;}
+                    let house = sim.houses().get(&owner)?;
+                    let grid = sim.power_states().get(&owner)?;
+                    if grid.has_drained_power_source() || grid.blackout_remaining(sim.session().binary_frame()) > 0 {return None;}
+                    let (out,used) = grid.effective_totals();
+                    rules.all_objects().filter(|ty| ty.gap_generator && ty.gap_radius_in_cells > 0
+                        && ty.category == crate::rules::object_type::ObjectCategory::Building
+                        && !site_failed(house,ty.base_plan_type_index)
+                        && money >= sim.cost_of(owner,ty,rules).saturating_add(2500)
+                        && i64::from(out)-i64::from(used)+i64::from(ty.power)>=100
+                        && roster.can_build(sim,rules,ty)
+                        && crate::sim::commander_bridge::gap_site_available(sim,rules,owner,ty))
+                        .max_by_key(|ty| ty.gap_radius_in_cells)
+                        .map(|ty| ty.base_plan_type_index)
+                })
         } else {
             refinery().or(mcv_prerequisite).or_else(tech)
         }
