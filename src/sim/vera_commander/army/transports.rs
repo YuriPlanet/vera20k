@@ -198,7 +198,7 @@ pub(super) fn ferry(
             finish_trips(view, state, orders, frame, safety);
             return Vec::new();
         }
-        if safety.is_some() && state.trips.iter().any(|t| t.leg == Leg::Returning) {
+        if safety.is_some() && !state.trips.is_empty() {
             state.landing = None;
             state.landing_target = None;
             finish_trips(view, state, orders, frame, safety);
@@ -277,8 +277,7 @@ pub(super) fn ferry(
         }
     }
     let Some(landing) = state.landing else {
-        let returning = safety.is_some() && state.trips.iter().any(|t| t.leg == Leg::Returning);
-        if (tuning.finish_crossings || returning) && !state.trips.is_empty() {
+        if (tuning.finish_crossings || safety.is_some()) && !state.trips.is_empty() {
             finish_trips(view, state, orders, frame, safety);
         }
         return Vec::new();
@@ -452,11 +451,13 @@ pub(super) fn ferry(
 /// completion or back home, and clear the landing once no trips remain.
 fn finish_trips(view: &View, state: &mut ArmyState, orders: &mut Orders<'_>, frame: u32, safety:Option<&Crossing<'_>>) {
     let own = |id: u64| view.unit(id);
-    for trip in &state.trips {
+    for trip in &mut state.trips {
         if matches!(trip.leg, Leg::Boarding | Leg::Ready)
             && own(trip.transport).is_some_and(|transport| transport.passengers > 0)
         {
-            orders.unload(trip.transport);
+            trip.leg = Leg::Returning;
+            trip.frame = frame;
+            trip.passengers.clear();
         }
     }
     state
@@ -519,16 +520,10 @@ fn sail(
         }
         match trip.leg {
             Leg::Crossing | Leg::Landing if landing.is_none() => {
-                if transport.passengers == 0 {
-                    state.trips[index].leg = Leg::Returning;
-                    state.trips[index].frame = frame;
-                    state.trips[index].passengers.clear();
-                } else if frame.saturating_sub(trip.frame) > 3000 {
-                    state.trips[index].leg = Leg::Returning;
-                    state.trips[index].passengers.clear();
-                } else if distance_sq(transport.cell, state.rally) <= 64 {
-                    orders.unload(transport.id);
-                } else {
+                state.trips[index].leg = Leg::Returning;
+                state.trips[index].frame = frame;
+                state.trips[index].passengers.clear();
+                if transport.mission != Some(MissionType::Unload) {
                     orders.move_to(state, &[transport], home());
                 }
             }
@@ -607,8 +602,24 @@ fn sail(
                 if transport.mission == Some(MissionType::Unload) {
                     continue;
                 }
-                if transport.passengers > 0 && distance_sq(transport.cell, state.rally) <= 64 {
-                    orders.unload(transport.id);
+                if transport.passengers > 0 && distance_sq(transport.cell, rally) <= 64 {
+                    // An occupied unloading cell can keep failing indefinitely.
+                    // Try another reachable land cell before retrying the ramp.
+                    if frame.saturating_sub(trip.frame) >= 300
+                        && let Some(s) = safety
+                        && let Some(reach) = reach_of(s.sim, s.profiles, transport)
+                        && let Some(land) = reach_at(s.sim, MovementZone::Normal, rally)
+                        && let Some(at) = [(0,0), (3,0), (0,3), (-3,0), (0,-3)].into_iter()
+                            .filter_map(|(x,y)| Some((rally.0.checked_add_signed(x)?, rally.1.checked_add_signed(y)?)))
+                            .find(|&at| at != transport.cell && !s.exposed(at)
+                                && reaches(s.sim, land, at, 0) && reaches(s.sim, reach, at, 0)
+                                && !orders.blocks_ground_cell(at, false))
+                    {
+                        orders.move_to_exact(state, transport, at);
+                        state.trips[index].frame = frame;
+                    } else if transport.mission != Some(MissionType::Move) {
+                        orders.unload(transport.id);
+                    }
                 } else {
                     orders.move_to(state, &[transport], home());
                 }
@@ -619,8 +630,8 @@ fn sail(
     state.trips.retain(|trip| {
         trip.leg != Leg::Returning
             || own(trip.transport).is_some_and(|transport| {
-                (distance_sq(transport.cell, state.rally) > 64 || transport.passengers > 0)
-                    && frame.saturating_sub(trip.frame) < 3000
+                transport.passengers > 0 || (distance_sq(transport.cell, state.rally) > 64
+                    && frame.saturating_sub(trip.frame) < 3000)
             })
     });
 }
@@ -2432,6 +2443,30 @@ mod departure_tests {
                 assert_eq!(retry.trips[0].leg, Leg::Returning);
             }
         }
+
+        let mut convoy = state.clone();
+        convoy.trips.push(Trip { transport: 43, ..state.trips[0].clone() });
+        let mut pair = make_view(rally, 2, 550);
+        pair.own.push(Own { id: 43, cell: landing, ..pair.own[0].clone() });
+        let mut route = safety;
+        route.grouped.clear();
+        let mut orders = Orders::new(owner, 0, 550);
+        sail(&pair, &mut convoy, &mut orders, Some(landing), 550, Some(&route));
+        assert_eq!(convoy.landing, Some(landing));
+        assert_eq!(convoy.trips[0].leg, Leg::Returning);
+        assert_eq!(convoy.trips[1].leg, Leg::Landing);
+        let safety = route;
+
+        let mut unloading = make_view(rally, 2, 4000);
+        unloading.own[0].mission = Some(MissionType::Unload);
+        let mut orders = Orders::new(owner, 0, 4000);
+        finish_trips(&unloading, &mut retry, &mut orders, 4000, Some(&safety));
+        assert!(orders.groups().is_empty());
+        assert_eq!(retry.trips.len(), 1);
+        unloading.own[0].mission = Some(MissionType::Guard);
+        finish_trips(&unloading, &mut retry, &mut orders, 4030, Some(&safety));
+        assert!(!orders.groups().is_empty());
+        assert_eq!(retry.trips.len(), 1);
 
         // Simulate repeated blocked-shore Crossing <-> Landing retries every 350 frames.
         for step in 1..=9 {
