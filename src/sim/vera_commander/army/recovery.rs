@@ -137,6 +137,11 @@ pub(super) fn pull_back(
             continue;
         }
         let incoming = fire(u.cell, p);
+        // Crossing the edge of enemy range does not make a damaged
+        // vehicle ready for another charge. Repair orders still take priority.
+        let recovering = state.orders.get(&u.id).is_some_and(|o|
+            o.kind == WITHDRAW && view.frame.saturating_sub(o.frame) < 300);
+
         let naval = u.kind == Kind::Naval || p.naval;
         let engaged = u.mission == Some(MissionType::Attack)
             || (naval
@@ -152,7 +157,7 @@ pub(super) fn pull_back(
         let quiet = incoming == 0
             && !engaged
             && (at_shore || !out_with_attack(state, u.id) || distance_sq(u.cell, view.base_center) <= 18 * 18);
-        if !needs_service(u.hp, p.hp, incoming, quiet) {
+        if !recovering && !needs_service(u.hp, p.hp, incoming, quiet) {
             continue;
         }
         let reach = reach_of(sim, profiles, u);
@@ -259,8 +264,8 @@ pub(super) fn pull_back(
             else {
                 continue;
             };
-            orders.move_to(state, &[u], cell);
-        } else {
+            orders.withdraw(state, u, cell);
+        } else if !recovering {
             continue;
         }
         resting.insert(u.id);
@@ -330,6 +335,18 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert_eq!(state.orders[&80].target, depot);
     assert_eq!(state.orders[&81].target, yard);
     let mut view = view;
+    let mut patient = obj(87, "TANK", Kind::Vehicle, 25);
+    patient.hp = 90;
+    let mut safe = huts_view(150, vec![patient], vec![]);
+    let mut escaping = ArmyState::default();
+    Orders::new(view.owner, 90, 90).withdraw(&mut escaping, &safe.own[0], (30,22));
+    for (tick, held) in [(150, true), (389, true), (390, false)] {
+        safe.frame = tick;
+        let mut orders = Orders::new(view.owner, tick.into(), tick);
+        let resting = pull_back(&sim, &rules, &safe, &profiles, &mut escaping, &mut orders);
+        assert_eq!(resting.contains(&87), held);
+        assert_eq!(orders.held(87), held);
+    }
     let mut urgent = obj(82, "TANK", Kind::Vehicle, 21);
     urgent.hp = 20;
     view.own.push(urgent);

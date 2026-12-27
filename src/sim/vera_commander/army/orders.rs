@@ -3,7 +3,7 @@
 
 use super::{
     ATTACK, ATTACK_MOVE, ArmyState, CAPTURE, DEPLOY, DEPLOY_MCV, ENTER, FIRE_CELL, GUARD_AREA,
-    LastOrder, MOVE, Own, PLANT_C4, Reach, STRIKE_ATTACK, STRIKE_MOVE, Seen, StructureAvoidance,
+    INTERCEPT, WITHDRAW, LastOrder, MOVE, Own, PLANT_C4, Reach, STRIKE_ATTACK, STRIKE_MOVE, Seen, StructureAvoidance,
     TEAM_RELIEF, WATCH_MOVE, cell_key, decode_cell_key, distance_sq,
 };
 use crate::rules::mission_data::MissionType;
@@ -107,7 +107,7 @@ impl<'a> Orders<'a> {
         {
             return true;
         }
-        matches!(last.kind, MOVE | ATTACK_MOVE)
+        matches!(last.kind, MOVE | ATTACK_MOVE | INTERCEPT)
             && !unit.deployed
             && self.frame.saturating_sub(last.frame) >= PASSIVE_BREAKOUT_COOLDOWN
             && self
@@ -193,9 +193,30 @@ impl<'a> Orders<'a> {
         by_dest
     }
 
+    // A moving enemy can cease qualifying as an approach for a single
+    // observation. Keep its responders on station through that gap.
+    fn covering(&self, state: &ArmyState, unit: &Own) -> bool {
+        state.orders.get(&unit.id).is_some_and(|last| {
+            last.kind == INTERCEPT && self.frame.saturating_sub(last.frame) < 210
+                && !self.repeat(unit, last, Some(decode_cell_key(last.target)))
+        })
+    }
+
+    pub(super) fn intercept(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
+        let free: Vec<_> = units.iter().copied().filter(|u| !self.covering(state, u)).collect();
+        self.move_with_kind(state, &free, INTERCEPT, cell);
+    }
+
+    pub(super) fn withdraw(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
+        self.move_with_kind(state, &[unit], WITHDRAW, cell);
+    }
+
     /// Let a combat unit finish a short leg across changes of routine job.
     /// A forward extension, arrival, idle retry or obstacle escape can proceed.
     fn in_transit(&self, state: &ArmyState, unit: &Own, next: Cell) -> bool {
+        if self.covering(state, unit) {
+            return true;
+        }
         if !unit.kind.fights() || unit.deployed || unit.deploy_transitioning
             || !matches!(unit.mission, Some(MissionType::Move | MissionType::Attack))
         {
@@ -335,7 +356,7 @@ impl<'a> Orders<'a> {
                 cell_key(dest),
                 Some(dest),
                 |entity_id| {
-                    if kind == ATTACK_MOVE {
+                    if matches!(kind, ATTACK_MOVE | INTERCEPT) {
                         attack_move(entity_id, dest)
                     } else {
                         Command::Move {
@@ -681,5 +702,26 @@ fn routine_role_changes_do_not_reverse_mixed_forces() {
         assert_eq!(state.orders[&9].kind, MOVE);
         turn(240).attack_move(&mut state, &[&unit], (55, 94));
         assert_eq!(state.orders[&9].frame, 240);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn an_approach_survives_a_rally_and_a_competing_prediction_but_not_a_raid() {
+    for kind in [super::Kind::Vehicle, super::Kind::Infantry, super::Kind::Naval] {
+        let mut unit = Own { kind, mission: Some(MissionType::Move),
+            ..super::tests::engineer_at(9, (30, 40)) };
+        let mut state = ArmyState::default();
+        let turn = |frame| Orders::new(InternedId::default(), 0, frame);
+        turn(0).intercept(&mut state, &[&unit], (40, 40));
+        unit.cell = (39, 40);
+        unit.mission = Some(MissionType::AreaGuard);
+        turn(60).march(&mut state, &[&unit], (20, 40), true);
+        turn(120).intercept(&mut state, &[&unit], (20, 40));
+        assert_eq!(state.orders[&9].target, cell_key((40,40)));
+        turn(210).intercept(&mut state, &[&unit], (20, 40));
+        assert_eq!(state.orders[&9].frame, 210);
+        turn(240).attack_move(&mut state, &[&unit], (50, 40));
+        assert_eq!(state.orders[&9].kind, ATTACK_MOVE);
     }
 }

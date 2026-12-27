@@ -126,6 +126,8 @@ pub(super) const WATCH_MOVE: u8 = 13;
 pub(super) const STRIKE_ATTACK: u8 = 14;
 pub(super) const STRIKE_MOVE: u8 = 15;
 pub(super) const TEAM_RELIEF: u8 = 16;
+const INTERCEPT: u8 = 26;
+const WITHDRAW: u8 = 27;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -2042,7 +2044,7 @@ pub(crate) fn think_keeping(
             });
             let approaching = |unit: &Own, state: &ArmyState, cell| tuning.next_gen
                     && state.orders.get(&unit.id).is_some_and(|order| {
-                        order.kind == ATTACK_MOVE
+                        matches!(order.kind, ATTACK_MOVE | INTERCEPT)
                             && frame.saturating_sub(order.frame) < 300
                             && distance_sq(((order.target >> 16) as u16, order.target as u16), cell)
                                 <= 64
@@ -2052,7 +2054,7 @@ pub(crate) fn think_keeping(
             let committed_elsewhere = |unit: &Own| {
                 tuning.next_gen && state.mode != Mode::Retreat
                     && state.orders.get(&unit.id).is_some_and(|o| {
-                        if o.kind != ATTACK_MOVE || frame.saturating_sub(o.frame) >= 120 {
+                        if !matches!(o.kind, ATTACK_MOVE | INTERCEPT) || frame.saturating_sub(o.frame) >= 120 {
                             return false;
                         }
                         let prior = decode_cell_key(o.target);
@@ -2141,10 +2143,7 @@ pub(crate) fn think_keeping(
                 objective::engage(sim, profiles, state, orders, &chosen, threats);
             }
             if tuning.next_gen && alarm.approach.is_some() && state.mode != Mode::Retreat {
-                let (continuing, new): (Vec<_>, Vec<_>) =
-                    chosen.iter().copied().partition(|u| approaching(u, state, cell));
-                orders.attack_move(state, &new, cell);
-                orders.march(state, &continuing, cell, true);
+                orders.intercept(state, &chosen, cell);
             } else {
                 orders.attack_move(state, &chosen, cell);
             }
