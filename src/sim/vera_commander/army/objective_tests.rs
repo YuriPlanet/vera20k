@@ -502,6 +502,39 @@ fn next_gen_leaves_legacy_commander_orders_unchanged() {
 }
 
 #[test]
+fn a_wounded_tank_can_finish_a_tower_before_a_routine_recall() {
+    let mut f = Field::new();
+    let id = f.sim.spawn_object("TANK", "Americans", 10, 10, 0, &f.rules).unwrap();
+    for (hp, tower_hp, x, age, mode, finish) in [
+        (200, 80, 14, 60, Mode::Advance, true),
+        (299, 80, 14, 60, Mode::Advance, false),
+        (200, 500, 14, 60, Mode::Advance, false),
+        (200, 80, 18, 60, Mode::Advance, false),
+        (110, 80, 14, 60, Mode::Advance, false),
+        (200, 80, 14, 120, Mode::Advance, false),
+        (200, 80, 14, 30, Mode::Advance, false),
+        (200, 80, 14, 150, Mode::Advance, false),
+        (200, 80, 14, 60, Mode::Retreat, false),
+    ] {
+        let active = if age == 30 { 55 } else { 50 };
+        f.sim.entities_mut_for_test().attack_target_mut_for_test(id).unwrap()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(active)));
+        let tank = Own { hp, mission: Some(MissionType::Attack), ..f.tank(id) };
+        let mut view = huts_view(1000, vec![tank], vec![]);
+        view.seen.push(f.enemy(50, "TOWER", (x, 10), tower_hp));
+        let mut state = ArmyState { mode, ..Default::default() };
+        state.orders.insert(id, LastOrder { kind: ATTACK, target: 50, frame: 1000 - age });
+        let mut orders = Orders::new(view.owner, 1, 1000);
+        let resting = recovery::pull_back(&f.sim, &f.rules, &view, &f.profiles, &mut state, &mut orders);
+        if finish {
+            assert!(resting.contains(&id), "a committed finisher cannot cover a second alarm");
+        }
+        orders.attack_move(&mut state, &[&view.own[0]], (3, 3));
+        assert_eq!(state.orders[&id].kind == ATTACK, finish, "hp {hp}, target {tower_hp}, age {age}, x {x}");
+    }
+}
+
+#[test]
 fn next_gen_seizes_a_quick_factory_kill_without_redirecting_the_army() {
     let f = Field::new();
     let mut shielded = f.enemy(15, "FACTORY", (11, 10), 1);
@@ -759,6 +792,7 @@ fn two_fronts_stage_separately_before_either_attacks() {
     run(&v, &mut state);
     assert_eq!(state.fronts.len(), 2);
     let plans = state.fronts.clone();
+    assert!(v.army().all(|u| out_with_attack(&state, u.id)));
     for p in &plans {
         assert!(p.units.iter().all(|id| {
             state
@@ -769,11 +803,21 @@ fn two_fronts_stage_separately_before_either_attacks() {
     }
     assert!(plans[0].units.iter().all(|id| !plans[1].units.contains(id)));
     let mut recalled = state.clone();
-    let mut defense = Orders::new(v.owner, 1800, 1800);
-    let mut defenders: Vec<_> = v.army().collect();
+    recalled.rally = (10, 30);
+    let mut alarm = huts_view(v.frame + 30, v.own.clone(), Vec::new());
+    alarm.base_center = v.base_center;
+    alarm.seen = v.seen.clone();
+    for u in &mut alarm.own {
+        u.cell = (11, 30);
+        u.mission = Some(MissionType::Move);
+    }
+    let mut defense = Orders::new(v.owner, 1830, 1830);
+    // Unit 1 is already defending. Unit 2 has a higher priority order.
+    let mut defenders: Vec<_> = alarm.army().filter(|u| u.id != 1).collect();
+    defense.hold(2);
     fronts::direct(
         &f.sim,
-        &v,
+        &alarm,
         &memory,
         &f.profiles,
         &f.tuning,
@@ -783,8 +827,24 @@ fn two_fronts_stage_separately_before_either_attacks() {
         true,
     );
     assert!(recalled.fronts.is_empty());
-    assert_eq!(defenders.len(), 24);
-    assert!(defense.into_groups().is_empty());
+    assert!(defenders.is_empty());
+    assert!(alarm.army().all(|u| !out_with_attack(&recalled, u.id)));
+    assert_eq!(recalled.front_retry, alarm.frame + 900);
+    let returning: Vec<_> = defense
+        .groups()
+        .iter()
+        .flatten()
+        .map(|env| match env.payload {
+            Command::Move {
+                entity_id,
+                target_rx: 10,
+                target_ry: 30,
+            } => entity_id,
+            _ => panic!("expected a move back to the rally point"),
+        })
+        .collect();
+    assert_eq!(returning, (3..=24).collect::<Vec<_>>());
+    assert!(returning.iter().all(|&id| defense.held(id)));
 
     let mut interrupted = state.clone();
     let partial = f.memory(&v.seen[..1]);
@@ -859,6 +919,58 @@ fn two_fronts_respect_recovery_and_keep_the_full_home_guard() {
     run(&mut state, &mut remaining);
     assert_eq!(state.fronts.len(), 2);
     assert_eq!(remaining.len(), 6);
+    assert!(remaining.iter().all(|u| !out_with_attack(&state, u.id)));
+    assert_eq!(v.army().filter(|u| out_with_attack(&state, u.id)).count(), 18);
     let reserved = keep_guard(&v, &f.profiles, &f.tuning, &state, &remaining);
     assert!(remaining.iter().all(|u| reserved.contains(&u.id)));
+}
+
+#[test]
+fn two_fronts_count_grouped_defenders_before_assembly_and_launch() {
+    let mut f = Field::new();
+    f.tuning.min_attack_value = 4000;
+    f.tuning.attack_percent = 130;
+    f.tuning.guard = false;
+    let mut v = huts_view(1800, (1..=24).map(|id| f.tank(id)).collect(), vec![]);
+    v.base_center = (10, 30);
+    v.seen = vec![
+        f.enemy(100, "FACTORY", (50, 20), 1000),
+        f.enemy(101, "REF", (50, 45), 1000),
+        f.enemy(102, "TANK", (49, 45), 300),
+    ];
+    v.enemies = vec![f.key("Russians")];
+    let memory = f.memory(&v.seen);
+    let run = |v: &View, state: &mut ArmyState| {
+        let mut orders = Orders::new(v.owner, u64::from(v.frame), v.frame);
+        fronts::direct(
+            &f.sim,
+            v,
+            &memory,
+            &f.profiles,
+            &f.tuning,
+            state,
+            &mut orders,
+            &mut v.army().collect(),
+            false,
+        );
+    };
+    let mut staging = ArmyState::default();
+    run(&v, &mut staging);
+    assert_eq!(staging.fronts.len(), 2);
+    for i in 0..30 {
+        let cell = (48 + i % 6, 39 + i / 6);
+        v.add_grouped_contact(f.enemy(200 + u64::from(i), "TANK", cell, 300));
+    }
+    let mut fresh = ArmyState::default();
+    run(&v, &mut fresh);
+    assert!(
+        fresh.fronts.is_empty(),
+        "a formation must count at its actual strength"
+    );
+    v.frame += 30;
+    run(&v, &mut staging);
+    assert!(
+        staging.fronts.is_empty(),
+        "a reinforced target cancels assembly"
+    );
 }

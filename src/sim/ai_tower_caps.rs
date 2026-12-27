@@ -146,6 +146,15 @@ fn base_defense(rules: &RuleSet, ty: &ObjectType) -> bool {
             && weapons(rules, ty).next().is_some())
 }
 
+pub fn siege_cannon(rules: &RuleSet, ty: &ObjectType) -> bool {
+    ty.category == crate::rules::object_type::ObjectCategory::Building
+        && !ty.required_houses.is_empty()
+        && ty.cost >= POWERED_COST
+        && ty.power < 0
+        && base_defense(rules, ty)
+        && ground_reach(rules, ty).is_some_and(|r| r >= SIEGE_RANGE)
+}
+
 /// The kind of base defense `ty` is to `TowerCaps=`; none for what is no
 /// base defense, a wall, a gate or a tank bunker.
 pub fn tower(rules: &RuleSet, ty: &ObjectType) -> Option<Tower> {
@@ -401,7 +410,7 @@ pub struct Towers {
     /// Its power-hungry defenses ([`Tower::Powered`]).
     pub powered: usize,
     /// Use a separate Grand Cannon allowance for adaptive France.
-    pub french: bool,
+    pub siege_reserve: bool,
     pub cannons: usize,
     /// Its other defenses, and those that hit aircraft and the ground.
     pub other: usize,
@@ -448,7 +457,9 @@ impl Towers {
             ..Self::default()
         };
         for building in &own {
-            if building.ty.id.eq_ignore_ascii_case("GTGCAN"){towers.cannons+=1;}
+            if siege_cannon(rules, building.ty) {
+                towers.cannons += 1;
+            }
             towers.spare_power += i64::from(building.ty.power);
             match tower(rules, building.ty) {
                 Some(Tower::Powered) => towers.powered += 1,
@@ -501,12 +512,11 @@ impl Towers {
             houses.get(&owner).and_then(|h| h.ai_rules(rules).vera_brain_tuning())
                 .is_some_and(|t| t.next_gen),
         );
-        result.french=houses.get(&owner).is_some_and(|h|
+        result.siege_reserve=houses.get(&owner).is_some_and(|h|
             h.ai_rules(rules).vera_brain_tuning().is_some_and(|t|t.next_gen)
-            && interner.resolve(h.country().unwrap_or_else(||h.house_type_id())).eq_ignore_ascii_case("French"));
-        // Count damage to French power plants when the normal defense
-        // planner checks the reserve for an additional cannon.
-        if result.french {
+            && rules.all_objects().any(|ty|siege_cannon(rules,ty) && ty.required_houses.iter().any(|country|
+                country.eq_ignore_ascii_case(interner.resolve(h.country().unwrap_or_else(||h.house_type_id()))))));
+        if result.siege_reserve {
             for &id in entities.owned_ids(owner, EntityCategory::Structure) {
                 let Some((entity, status)) = entities.get_with_status(id) else { continue };
                 if !status.is_object_alive() || status.in_limbo() {
@@ -580,7 +590,7 @@ impl Towers {
     pub fn allows(&self, rules: &RuleSet, ty: &ObjectType) -> bool {
         let room = match tower(rules, ty) {
             None => return true,
-            Some(Tower::Powered) if self.french && ty.id.eq_ignore_ascii_case("GTGCAN") =>
+            Some(Tower::Powered) if self.siege_reserve && siege_cannon(rules,ty) =>
                 self.cannons < self.powered_cap().max(2) && self.powered < POWERED_MOST
                 && self.spare_power+i64::from(ty.power)>=100
                 && ground_reach(rules,ty).is_none_or(|range|range>=self.incoming_range),

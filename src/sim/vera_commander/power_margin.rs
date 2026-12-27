@@ -31,12 +31,12 @@ use crate::sim::mission::MissionType;
 use crate::sim::world::Simulation;
 
 /// The plants' reserve is at most this share of its drain.
-const DRAIN_RESERVE_PERCENT: i32 = 25;
+const DRAIN_RESERVE_PERCENT: i64 = 25;
 /// The reserve covers at least this share of its defenses' drain.
-const DEFENSE_RESERVE_PERCENT: i32 = 25;
+const DEFENSE_RESERVE_PERCENT: i64 = 25;
 /// Defenses draining more than this share of its power want two plants
 /// in reserve.
-const DEFENSE_SHARE_PERCENT: i32 = 30;
+const DEFENSE_SHARE_PERCENT: i64 = 30;
 
 /// What the commander wants of its power this think.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +129,7 @@ fn need_inner(
     let (output, drain) = state.effective_totals();
     let ty = |type_id| sim.interner().object_type(type_id, rules);
     let mut biggest = 0;
-    let mut defense_drain = 0;
+    let mut defense_drain = 0_i64;
     let mut lab = false;
     let mut coming = false;
     for object in &view.own {
@@ -146,7 +146,7 @@ fn need_inner(
                 }
             }
             if object.kind == Kind::Defense {
-                defense_drain += (-profile.power).max(0);
+                defense_drain += (-i64::from(profile.power)).max(0);
             }
             lab |= profile.is_tech_building;
         } else {
@@ -166,7 +166,7 @@ fn need_inner(
                 }
             }
             if object.kind == Kind::Defense {
-                defense_drain += object_type.power_drain();
+                defense_drain += (-i64::from(object_type.power)).max(0);
             }
             lab |= rules
                 .build_tech_types
@@ -183,21 +183,12 @@ fn need_inner(
     }
     let low = output < drain && drain != 0;
     let first_refineries = if slave_miners { 1 } else { 2 };
-    let plants = if war_factories == 0 || refineries < first_refineries {
-        0
-    } else if lab || defense_drain * 100 > drain * DEFENSE_SHARE_PERCENT {
-        2
-    } else {
-        1
-    };
-    let reserve = if plants == 0 {
+    let reserve = if war_factories == 0 || refineries < first_refineries {
         0
     } else {
-        (plants * biggest)
-            .min(drain * DRAIN_RESERVE_PERCENT / 100)
-            .max(defense_drain * DEFENSE_RESERVE_PERCENT / 100)
+        reserve_power(drain, defense_drain, biggest, lab)
     };
-    if !low && output - drain >= reserve {
+    if !low && i64::from(output) - i64::from(drain) >= i64::from(reserve) {
         return None;
     }
     // A plant on the way: placed, in its factory, or the plan's next pick.
@@ -231,6 +222,20 @@ fn need_inner(
         drain,
         reserve,
     })
+}
+
+// Modded power values can fit in the house totals but overflow when scaled.
+fn reserve_power(drain: i32, defense_drain: i64, biggest: i32, lab: bool) -> i32 {
+    let drain = i64::from(drain);
+    let plants = if lab || defense_drain * 100 > drain * DEFENSE_SHARE_PERCENT {
+        2
+    } else {
+        1
+    };
+    let reserve = (plants * i64::from(biggest))
+        .min(drain * DRAIN_RESERVE_PERCENT / 100)
+        .max(defense_drain * DEFENSE_RESERVE_PERCENT / 100);
+    i32::try_from(reserve).unwrap_or(i32::MAX)
 }
 
 #[cfg(all(test, tests_sim_commander))]

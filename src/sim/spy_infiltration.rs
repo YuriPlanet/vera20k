@@ -126,7 +126,7 @@ pub struct AresInfiltrationArms {
 /// `Available_Money` (the money interface's slot `+0x18`) loaded as an
 /// integer (`FILD`), times `[General] SpyMoneyStealPercent=` (`FMUL` of the
 /// stored float), truncated by `Math::ftol` (`0x007C5F00`), all in PC53/chop.
-pub(crate) fn stolen_money(available: i32, percent: NativeF32Bits) -> i32 {
+pub fn stolen_money(available: i32, percent: NativeF32Bits) -> i32 {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
     X87::ftol_i32_low_masked(X87::mul(X87::load_i32(available), X87::load_f32(percent)))
 }

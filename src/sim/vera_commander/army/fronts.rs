@@ -2,6 +2,15 @@
 use super::*;
 use crate::sim::commander_state::FrontOrder;
 
+// Other missions must leave the two attack groups together, even while
+// the ordinary army is gathering. Group IDs are sorted once at selection.
+pub(super) fn committed(state: &ArmyState, unit: u64) -> bool {
+    state
+        .fronts
+        .iter()
+        .any(|p| p.units.binary_search(&unit).is_ok())
+}
+
 fn losing(odds: i64, threshold: i64) -> bool {
     odds * threshold < 10_000
 }
@@ -19,6 +28,22 @@ fn viable(group: &[&Own], profiles: &Profiles, tuning: &BrainTuning, defenders: 
         && force.value >= i64::from(tuning.min_attack_value).max(4000)
         && (defenders.is_empty()
             || ratio(&force, defenders, profiles) >= i64::from(tuning.attack_percent))
+}
+
+// Strategic reports can stand for a whole formation. Count the individual
+// contacts at their positions when judging either attack group.
+fn defenders<'a>(profiles: &Profiles, contacts: impl Iterator<Item = &'a Seen>) -> Force {
+    let mut force = Force::default();
+    for enemy in contacts {
+        if enemy.kind.fights()
+            || enemy.kind == Kind::Defense
+            || (!enemy.cargo.is_empty()
+                && profiles.get(enemy.type_id).is_some_and(|p| p.occupy_fire))
+        {
+            force.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
+        }
+    }
+    force
 }
 
 #[allow(
@@ -64,32 +89,14 @@ fn plan(
     if available.len() < 14 {
         return vec![];
     }
-    // Score many buildings against the same survey. Look up remembered
-    // threats by sector and use live contacts for miners and firing ranges.
-    const RADIUS: u16 = 12;
-    let mut sectors = BTreeMap::<_, Vec<_>>::new();
-    for obj in memory.objects.values() {
-        sectors
-            .entry((obj.cell.0 / RADIUS, obj.cell.1 / RADIUS))
-            .or_default()
-            .push(obj);
-    }
-    let defenders_at = |cell: (u16, u16)| {
-        let (x, y) = (cell.0 / RADIUS, cell.1 / RADIUS);
-        let lo = (x.saturating_sub(1), y.saturating_sub(1));
-        let hi = (x + 1, y + 1);
-        let nearby = sectors
-            .range(lo..=hi)
-            .filter(|((_, row), _)| (lo.1..=hi.1).contains(row))
-            .flat_map(|(_, objects)| objects.iter().copied());
-        remembered_force_near(nearby, profiles, cell, i32::from(RADIUS), true)
-    };
+    // Reuse the local survey for defenders, active miners and firing ranges.
     let mut longest = 0;
     let contacts = super::super::view::ContactGrid::new(view.contacts().inspect(|e| {
         if let Some(p) = profiles.get(e.type_id) {
             longest = longest.max(p.ground_range.clamp(0, 64));
         }
     }));
+    let defenders_at = |cell| defenders(profiles, contacts.within(cell, 12));
     let excluded: BTreeSet<_> = state
         .unreachable
         .iter()
@@ -169,11 +176,13 @@ fn plan(
             group.sort_by_key(|u| (distance_sq(u.cell, stage), u.id));
             group.truncate(budget);
             if viable(&group, profiles, tuning, &defenders) {
+                let mut units: Vec<_> = group.iter().map(|u| u.id).collect();
+                units.sort_unstable();
                 chosen = Some(FrontOrder {
                     target,
                     goal,
                     stage,
-                    units: group.iter().map(|u| u.id).collect(),
+                    units,
                     since: view.frame,
                     launch: None,
                 });
@@ -213,9 +222,28 @@ pub(super) fn direct(
         || tuning.turtle
         || state.mode == Mode::Retreat
     {
-        state.fronts.clear();
+        if !state.fronts.is_empty() {
+            // Units already assigned to defense are absent from this pool.
+            // Cancel the rest's outward orders even inside the rally radius.
+            let recalled: Vec<_> = main
+                .iter()
+                .copied()
+                .filter(|u| committed(state, u.id) && !orders.held(u.id) && !u.docked)
+                .collect();
+            main.retain(|u| !committed(state, u.id));
+            orders.move_to(state, &recalled, state.rally);
+            for unit in recalled {
+                orders.hold(unit.id);
+            }
+            state.fronts.clear();
+            state.front_retry = view.frame.saturating_add(900);
+        }
         return;
     }
+    let opposition_at = |cell, radius| {
+        let nearby = view.nearby(std::iter::once((cell, radius)), |_| true);
+        defenders(profiles, nearby.into_iter())
+    };
     let mut plans = std::mem::take(&mut state.fronts);
     if plans.is_empty() {
         plans = plan(sim, view, memory, profiles, tuning, state, orders, main);
@@ -228,16 +256,16 @@ pub(super) fn direct(
     let mut active = vec![];
     for p in plans {
         // Preserve the order of the army while splitting out this group once.
-        let assigned: BTreeSet<_> = p.units.iter().copied().collect();
+        let assigned = |id| p.units.binary_search(&id).is_ok();
         let units: Vec<_> = main
             .iter()
             .copied()
-            .filter(|u| assigned.contains(&u.id) && !u.docked && !orders.held(u.id))
+            .filter(|u| assigned(u.id) && !u.docked && !orders.held(u.id))
             .collect();
-        main.retain(|u| !assigned.contains(&u.id));
+        main.retain(|u| !assigned(u.id));
         let age = view.frame.saturating_sub(p.since);
         let center = centroid(&units).unwrap_or(p.stage);
-        let opposition = enemy_near(memory, profiles, center, 10, true);
+        let opposition = opposition_at(center, 10);
         let outmatched = !opposition.is_empty()
             && losing(
                 ratio(&force_of(&units, profiles), &opposition, profiles),
@@ -249,13 +277,7 @@ pub(super) fn direct(
             .is_some_and(|o| o.cell == p.goal && !o.lost)
             || units.len() < 4
             || units.len() * 2 < p.units.len()
-            || (staging
-                && !viable(
-                    &units,
-                    profiles,
-                    tuning,
-                    &enemy_near(memory, profiles, p.goal, 12, true),
-                ))
+            || (staging && !viable(&units, profiles, tuning, &opposition_at(p.goal, 12)))
             || outmatched
             || age > 3600
             || (staging && age > 1200)

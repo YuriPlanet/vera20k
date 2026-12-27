@@ -2405,7 +2405,6 @@ struct MainMenuCaptureSnapshot {
     shell_failed: bool,
     single_player_active: bool,
     skirmish_active: bool,
-    legacy_skirmish_setup_active: bool,
     modal_open: bool,
     quit_active: bool,
     first_paint_slide_active: bool,
@@ -2455,9 +2454,6 @@ impl MainMenuCaptureSnapshot {
             shell_failed: frontend.main_menu.shell_error().is_some(),
             single_player_active: frontend.chrome.shell_route() == ShellRoute::SinglePlayer,
             skirmish_active: frontend.chrome.shell_route() == ShellRoute::Skirmish,
-            // The legacy skirmish-setup flag was write-dead (never set after
-            // startup); the capture snapshot keeps the field as literal false.
-            legacy_skirmish_setup_active: false,
             modal_open: frontend.main_menu_dialog_open(),
             quit_active: frontend.quit_cascade.is_some(),
             first_paint_slide_active: frontend.chrome.first_paint_slide().is_some(),
@@ -2526,9 +2522,7 @@ fn main_menu_capture_ready(
     );
     ensure!(!snapshot.shell_failed, "native main-menu shell fell back");
     ensure!(
-        !snapshot.single_player_active
-            && !snapshot.skirmish_active
-            && !snapshot.legacy_skirmish_setup_active,
+        !snapshot.single_player_active && !snapshot.skirmish_active,
         "capture is not on bare dialog 0xE2"
     );
     ensure!(
@@ -3206,9 +3200,7 @@ impl ShellCaptureSession {
         );
         ensure!(!snapshot.shell_failed, "native main-menu shell fell back");
         ensure!(
-            !snapshot.single_player_active
-                && !snapshot.skirmish_active
-                && !snapshot.legacy_skirmish_setup_active,
+            !snapshot.single_player_active && !snapshot.skirmish_active,
             "entry sequence is not on bare dialog 0xE2"
         );
         ensure!(
