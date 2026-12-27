@@ -203,6 +203,29 @@ fn techno_tint_accumulates_each_reached_layer_and_keeps_earlier_values_after_inv
     assert_eq!(tint.visible_to_houses, AffectedHouse::ALLIES);
 }
 
+/// Phobos `Parser<BYTE,3>` splits comma tokens and parses each channel as
+/// `Parser<BYTE>`: `FFh` is hex, `$255` is decimal, and spaces around commas
+/// are trimmed. A bare `FF` is not a decimal channel.
+#[test]
+fn techno_tint_color_uses_the_phobos_byte_parser() {
+    let rules = rules_with(
+        "[InfantryTypes]\n0=E1\n1=E2\n2=E3\n3=E4\n\
+         [E1]\nStrength=100\nTint.Color=FFh,80h,40h\n\
+         [E2]\nStrength=100\nTint.Color=$255,$128,$64\n\
+         [E3]\nStrength=100\nTint.Color=255 , 128 , 64\n\
+         [E4]\nStrength=100\nTint.Color=FF,80,40\n",
+    );
+    assert!(rules.phobos());
+    for id in ["E1", "E2", "E3"] {
+        assert_eq!(
+            rules.object(id).unwrap().phobos_tint.color,
+            [255, 128, 64],
+            "{id} uses the Phobos BYTE parser"
+        );
+    }
+    assert_eq!(rules.object("E4").unwrap().phobos_tint.color, [0, 0, 0]);
+}
+
 /// The three global-default keys are Phobos' own: a mod that sets only one of
 /// them plays Phobos and its defaults. The per-type keys they back up belong
 /// to gamemd/Ares and turn neither extension on.
