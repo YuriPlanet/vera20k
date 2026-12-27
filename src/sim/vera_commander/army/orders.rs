@@ -202,6 +202,11 @@ impl<'a> Orders<'a> {
         })
     }
 
+    pub(super) fn available_for_approach(&self, state: &ArmyState, unit: &Own, cell: Cell) -> bool {
+        !self.covering(state, unit) || state.orders.get(&unit.id)
+            .is_some_and(|o| distance_sq(decode_cell_key(o.target), cell) <= 64)
+    }
+
     pub(super) fn intercept(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
         let free: Vec<_> = units.iter().copied().filter(|u| !self.covering(state, u)).collect();
         self.move_with_kind(state, &free, INTERCEPT, cell);
@@ -716,6 +721,12 @@ fn an_approach_survives_a_rally_and_a_competing_prediction_but_not_a_raid() {
         turn(0).intercept(&mut state, &[&unit], (40, 40));
         unit.cell = (39, 40);
         unit.mission = Some(MissionType::AreaGuard);
+        let spare = Own { id: 10, ..unit.clone() };
+        let responders: Vec<_> = [&unit, &spare].into_iter()
+            .filter(|u| turn(60).available_for_approach(&state, u, (20,40))).collect();
+        assert_eq!(responders.len(), 1);
+        assert_eq!(responders[0].id, spare.id);
+        assert!(turn(60).available_for_approach(&state, &unit, (41,40)));
         turn(60).march(&mut state, &[&unit], (20, 40), true);
         turn(120).intercept(&mut state, &[&unit], (20, 40));
         assert_eq!(state.orders[&9].target, cell_key((40,40)));

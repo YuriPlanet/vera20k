@@ -126,8 +126,9 @@ pub(super) const WATCH_MOVE: u8 = 13;
 pub(super) const STRIKE_ATTACK: u8 = 14;
 pub(super) const STRIKE_MOVE: u8 = 15;
 pub(super) const TEAM_RELIEF: u8 = 16;
-const INTERCEPT: u8 = 26;
-const WITHDRAW: u8 = 27;
+// Values 26 and 27 are reserved for mutation orders in commander_state.
+const INTERCEPT: u8 = 28;
+const WITHDRAW: u8 = 29;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -2033,6 +2034,8 @@ pub(crate) fn think_keeping(
             // there.
             pool.retain(|unit| {
                 !defenders.iter().any(|defender| defender.id == unit.id)
+                    && (!tuning.next_gen || alarm.approach.is_none() || state.mode == Mode::Retreat
+                        || orders.available_for_approach(state, unit, cell))
                     && fighting_profile(profiles, unit).is_some_and(|p| {
                         alarm.enemies.iter().any(|enemy| {
                             profiles

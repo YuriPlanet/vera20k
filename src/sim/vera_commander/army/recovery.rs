@@ -258,13 +258,14 @@ pub(super) fn pull_back(
                 view.base_center
             };
             let goal = toward(u.cell, dest, 10.min(isqrt(distance_sq(u.cell, dest))));
-            let Some(cell) = reach
+            if let Some(cell) = reach
                 .map_or(Some(goal), |r| reach_cell(sim, r, goal, 5))
                 .filter(|&c| fire(c, p) < incoming)
-            else {
+            {
+                orders.withdraw(state, u, cell);
+            } else if !recovering {
                 continue;
-            };
-            orders.withdraw(state, u, cell);
+            }
         } else if !recovering {
             continue;
         }
