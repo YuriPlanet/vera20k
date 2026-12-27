@@ -4451,7 +4451,10 @@ pub(crate) fn gap_site(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty:
         let Some(t) = crate::sim::world::entity_object_type(&sim.interner, u, rules) else {continue};
         let at = (i32::from(u.position.rx()),i32::from(u.position.ry()));
         if t.gap_generator && t.gap_radius_in_cells > 0 {
-            existing.push((at, t.gap_radius_in_cells));
+            let loc = crate::sim::movement::ground_pose::object_location(u, false, sim.map.resolved_terrain.as_ref());
+            let (x,y) = crate::sim::vision::conceal_area_centre([loc.x,loc.y,loc.z]);
+            let radius = if u.gap_supercharged() {t.super_gap_radius_in_cells} else {t.gap_radius_in_cells};
+            existing.push(((i32::from(x),i32::from(y)),radius));
         } else if !t.wall && !t.gate && !t.naval && !t.is_base_defense && t.cost > 0 {
             assets.push((at,i64::from(t.cost)));
         }
@@ -4470,23 +4473,29 @@ pub(crate) fn gap_site(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty:
     let center = (i32::from(center.0), i32::from(center.1));
     let level = test.level(center.0,center.1);
     gap_search(center, ty.gap_radius_in_cells, &existing, &assets,
+        |x,y| {
+            let z=test.level(x,y)*crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
+            let (a,b)=crate::sim::vision::conceal_area_centre([x*256+128,y*256+128,z]);
+            (i32::from(a),i32::from(b))
+        },
         |x,y| test.admits_cached(x,y,level,Some(&providers),walls.as_ref()))
 }
 
 fn gap_search(center:(i32,i32), radius:i32, existing:&[((i32,i32),i32)], assets:&[((i32,i32),i64)],
-    legal:impl Fn(i32,i32)->Option<(i16,i16)>) -> Option<(i16,i16)> {
+    project:impl Fn(i32,i32)->(i32,i32), legal:impl Fn(i32,i32)->Option<(i16,i16)>) -> Option<(i16,i16)> {
     let dist = |a:(i32,i32), b:(i32,i32)| i64::from(a.0-b.0).pow(2)+i64::from(a.1-b.1).pow(2);
     let uncovered:Vec<_> = assets.iter().copied().filter(|&(p,_)|
-        !existing.iter().any(|&(at,r)|dist(at,p)<=i64::from(r).pow(2))).collect();
+        !existing.iter().any(|&(at,r)|r>0 && dist(at,p)<(i64::from(r)+1).pow(2))).collect();
     if uncovered.len()<3 {return None;}
     let mut best=None;
     for dx in -OPEN_SITE_REACH..=OPEN_SITE_REACH {
         for dy in -OPEN_SITE_REACH..=OPEN_SITE_REACH {
             let at=(center.0+dx,center.1+dy);
+            let projected=project(at.0,at.1);
             let mut value=0;
             let mut count=0;
             for &(p,cost) in &uncovered {
-                if dist(at,p)<=i64::from(radius).pow(2) {count+=1;value+=cost;}
+                if radius>0 && dist(projected,p)<(i64::from(radius)+1).pow(2) {count+=1;value+=cost;}
             }
             let key=(value,count,-dist(at,center));
             if count>=3 && best.is_none_or(|(old,_)|key>old) && let Some(cell)=legal(at.0,at.1) {
