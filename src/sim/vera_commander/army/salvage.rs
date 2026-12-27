@@ -1,5 +1,6 @@
 //! Recycle spare captives and wounded units. Keep valuable captures by
 //! withdrawing their mobile controllers until the control links disappear.
+mod infestation;
 mod overload;
 
 use super::super::{
@@ -103,6 +104,7 @@ pub(crate) fn plan(
         }
     }
     let mut reserve = overload::resolve(sim, rules, view, profiles, state, orders, &links);
+    infestation::respond(sim, rules, view, profiles, state, orders, &mut reserve);
     if plants.is_empty() && links.is_empty() && reserve.is_empty() {
         return;
     }

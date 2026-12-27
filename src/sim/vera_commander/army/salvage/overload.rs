@@ -36,7 +36,13 @@ fn can_hit(
     {
         return false;
     }
-    crate::sim::commander_bridge::can_fire_on_captive_cell(sim, rules, a.id, b.cell, t.armor)
+    crate::sim::commander_bridge::friendly_shot(sim, rules, a.id, b.cell, t.armor).is_some_and(
+        |shot| {
+            let d = i64::from(distance_sq(a.cell, b.cell)) * 256 * 256;
+            d >= i64::from(shot.min_range.max(0)).pow(2)
+                && (pursue || shot.range < 0 || d <= i64::from(shot.range).pow(2))
+        },
+    )
 }
 
 pub(super) fn resolve(
@@ -118,7 +124,11 @@ pub(super) fn resolve(
         // Local fire support must not pull the army across the map.
         for actor in &view.own {
             let captive = links.contains_key(&actor.id);
-            if actor.docked
+            if sim
+                .entities()
+                .get(actor.id)
+                .is_some_and(|e| e.parasite().is_infested())
+                || actor.docked
                 || actor.deploy_transitioning
                 || orders.held(actor.id)
                 || if captive {

@@ -23,7 +23,7 @@ fn disposal_rules(service:&str) -> RuleSet {
         &clear_ground_ini(
             &"[Countries]\n0=Americans\n1=Russians\n\
              [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-             [Warheads]\n0=AP\n\
+             [Warheads]\n0=AP\n1=Latch\n[Latch]\nParasite=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [Gun]\nDamage=40\nROF=20\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
              [Pistol]\nDamage=5\nROF=30\nRange=2\nWarhead=AP\nProjectile=SHELL\n\
@@ -32,7 +32,9 @@ fn disposal_rules(service:&str) -> RuleSet {
              [InfantryTypes]\n0=E1\n\
              [E1]\nStrength=100\nCost=100\nSpeed=4\nSight=5\nPrimary=Pistol\n\
              Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
-             [VehicleTypes]\n0=YTNK\n\
+             [VehicleTypes]\n0=YTNK\n1=Biter\n2=Mechanic\n\
+             [Biter]\nStrength=80\nSpeed=8\nPrimary=Bite\n[Bite]\nDamage=10\nROF=20\nRange=1\nWarhead=Latch\nProjectile=SHELL\n\
+             [Mechanic]\nStrength=200\nSpeed=6\nPrimary=Mend\n[Mend]\nDamage=-20\nROF=10\nRange=3\nWarhead=AP\nProjectile=SHELL\n\
              [YTNK]\nStrength=375\nCost=600\nSpeed=6\nSight=6\nTurret=yes\nPrimary=Gun\n\
              Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [BuildingTypes]\n0=NAPOWR\n1=YAGRND\n2=YAPOWR\n\
@@ -679,4 +681,190 @@ fn overload_remembers_a_pair_through_a_shield_below_the_threshold() {
             shots
         );
     }
+}
+
+#[test]
+fn infestation_preempts_routine_orders_even_above_half_health() {
+    for (service, expected) in [
+        ("Grinding=yes", MissionType::Eaten),
+        ("UnitRepair=yes", MissionType::Enter),
+    ] {
+        let rules = disposal_rules(service);
+        let mut a = arena(&rules, AiProfile::Adaptive);
+        let host = a.tanks[0];
+        let eater = a
+            .sim
+            .spawn_object("Biter", "Americans", 32, 32, 0, &rules)
+            .unwrap();
+        a.sim
+            .entities_mut_for_test()
+            .health_mut(host)
+            .unwrap()
+            .set_for_test(350);
+        a.sim
+            .entities_mut_for_test()
+            .get_mut(host)
+            .unwrap()
+            .parasite_mut()
+            .set_eater_for_test(Some(eater));
+        let cmds = think_once(
+            &a.sim,
+            &rules,
+            a.owner,
+            AiProfile::Adaptive,
+            &mut Default::default(),
+        );
+        assert!(cmds.iter().any(|c|matches!(c,Command::MegaMission{entity_id,mission,..} if *entity_id==host && *mission==expected)), "{expected:?} {cmds:?}");
+        assert_eq!(ordered(&cmds).iter().filter(|&&id| id == host).count(), 1);
+
+        let helper = a
+            .sim
+            .spawn_object("Mechanic", "Russians", 11, 26, 0, &rules)
+            .unwrap();
+        let cmds = think_once(
+            &a.sim,
+            &rules,
+            a.owner,
+            AiProfile::Adaptive,
+            &mut Default::default(),
+        );
+        assert!(cmds.iter().any(|c|matches!(c,Command::Attack{attacker_id,target_id} if *attacker_id==helper && *target_id==host)), "{cmds:?}");
+        assert!(!cmds.iter().any(|c|matches!(c,Command::MegaMission{entity_id,mission:MissionType::Eaten|MissionType::Enter,..} if *entity_id==host)));
+    }
+}
+
+#[test]
+fn dying_infested_vehicle_gets_a_suppressing_shot_when_it_cannot_reach_the_enemy() {
+    let rules = rules();
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let host = a.tanks[0];
+    let eater = a
+        .sim
+        .spawn_object("Biter", "Americans", 32, 32, 0, &rules)
+        .unwrap();
+    a.sim
+        .spawn_object("YTNK", "Americans", 10, 30, 0, &rules)
+        .unwrap();
+    a.sim
+        .entities_mut_for_test()
+        .health_mut(host)
+        .unwrap()
+        .set_for_test(5);
+    a.sim
+        .entities_mut_for_test()
+        .get_mut(host)
+        .unwrap()
+        .parasite_mut()
+        .set_eater_for_test(Some(eater));
+    let cmds = think_once(
+        &a.sim,
+        &rules,
+        a.owner,
+        AiProfile::Adaptive,
+        &mut Default::default(),
+    );
+    assert!(cmds.iter().any(|c|matches!(c,Command::ForceAttackCell{attacker_id,target_rx:10,target_ry:26} if *attacker_id==a.tanks[1])), "{cmds:?}");
+    assert!(!cmds.iter().any(|c|matches!(c,Command::MegaMission{entity_id,mission:MissionType::Eaten|MissionType::Enter,..} if *entity_id==host)));
+    // More time to reach the enemy, still too little to reach the Grinder.
+    a.sim
+        .entities_mut_for_test()
+        .health_mut(host)
+        .unwrap()
+        .set_for_test(45);
+    let cmds = think_once(
+        &a.sim,
+        &rules,
+        a.owner,
+        AiProfile::Adaptive,
+        &mut Default::default(),
+    );
+    assert!(cmds.iter().any(|c|matches!(c,Command::Move{entity_id,target_ry,..} if *entity_id==host && *target_ry>26)), "{cmds:?}");
+    assert!(
+        !cmds
+            .iter()
+            .any(|c| matches!(c, Command::ForceAttackCell { .. }))
+    );
+}
+
+#[test]
+fn retail_friendly_fire_kills_the_attached_drone_with_its_host() {
+    use crate::sim::command::CommandEnvelope;
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &data.rules;
+    let mut sim = rival_arena_with_size(rules, 42, 48);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    sim.set_input_delay_ticks(0);
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .short_game = false;
+    let owner = sim.interner().get("Russians").unwrap();
+    let opponent = sim.interner().get("Americans").unwrap();
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(opponent));
+    for (house, x) in [("Americans", 4), ("Russians", 38)] {
+        sim.spawn_object("NAPOWR", house, x, x, 0, rules).unwrap();
+    }
+    let drone = sim
+        .spawn_object("DRON", "Americans", 24, 24, 0, rules)
+        .unwrap();
+    let host = sim
+        .spawn_object("MTNK", "Russians", 25, 24, 0, rules)
+        .unwrap();
+    let cmd = CommandEnvelope::new(
+        opponent,
+        1,
+        Command::Attack {
+            attacker_id: drone,
+            target_id: host,
+        },
+    );
+    sim.advance_tick(&[cmd], Some(rules), None, None, 33);
+    for _ in 0..150 {
+        if sim.entities().get(host).unwrap().parasite().eater() == Some(drone)
+            && sim.entities().health(host).unwrap().current() < 300
+        {
+            break;
+        }
+        sim.advance_tick(&[], Some(rules), None, None, 33);
+    }
+    assert_eq!(
+        sim.entities().get(host).unwrap().parasite().eater(),
+        Some(drone)
+    );
+    sim.entities_mut_for_test()
+        .health_mut(host)
+        .unwrap()
+        .set_for_test(10);
+    let shooter = sim
+        .spawn_object("MTNK", "Russians", 28, 24, 0, rules)
+        .unwrap();
+    let h = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    h.set_difficulty_for_test(HouseDifficulty::Hard);
+    h.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+    crate::sim::commander_bridge::fixtures::set_base_center(h, (26, 24));
+    let cmds = think_once(
+        &sim,
+        rules,
+        owner,
+        AiProfile::Adaptive,
+        &mut Default::default(),
+    );
+    let shot = cmds
+        .iter()
+        .find(|c| matches!(c,Command::ForceAttackCell{attacker_id,..} if *attacker_id==shooter))
+        .unwrap_or_else(|| panic!("{cmds:?}"))
+        .clone();
+    attach(&mut sim);
+    let cmd = CommandEnvelope::new(owner, sim.session().tick() + 1, shot);
+    sim.advance_tick(&[cmd], Some(rules), None, None, 33);
+    for _ in 0..90 {
+        sim.advance_tick(&[], Some(rules), None, None, 33);
+    }
+    assert!(!sim.entities().is_alive(host));
+    assert!(!sim.entities().is_alive(drone));
+    assert!(sim.entities().is_alive(shooter));
 }

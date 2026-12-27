@@ -1249,22 +1249,30 @@ pub fn control_limit(_ty: &ObjectType) -> i32 {
     }
 }
 
+pub struct FriendlyShot {
+    pub raw: i32,
+    pub damage: i32,
+    pub spread: i32,
+    pub min_range: i32,
+    pub range: i32,
+}
+
 /// Use the actual weapon selected for the ground cell. A secondary
 /// weapon that can damage the captive might not fire on a cell order.
-pub fn can_fire_on_captive_cell(
+pub fn friendly_shot(
     sim: &Simulation,
     rules: &RuleSet,
     id: u64,
     cell: (u16, u16),
     armor: usize,
-) -> bool {
+) -> Option<FriendlyShot> {
     use crate::sim::combat::{TargetKind, combat_weapon};
     let entities = sim.entities();
     let Some(actor) = entities.get(id) else {
-        return false;
+        return None;
     };
     let Some(ty) = sim.interner().object_type(actor.type_ref(), rules) else {
-        return false;
+        return None;
     };
     let facts = combat_weapon::attacker_facts(actor, entities.mission(id).unwrap_or_default(), ty);
     let Some((_, Some(selected))) = combat_weapon::select_weapon_against(
@@ -1281,16 +1289,57 @@ pub fn can_fire_on_captive_cell(
         sim.map.resolved_terrain.as_ref(),
         Some(&sim.house_alliances),
     ) else {
-        return false;
+        return None;
     };
     let wh = selected.warhead;
     let w = selected.weapon;
-    w.damage > 0
+    (w.damage > 0
+        && !w.suicide
+        && !wh.parasite
+        && (ty.ammo <= 0 || actor.ammo_current() > 0)
         && !wh.mind_control
         && wh.affects_owner.unwrap_or(wh.affects_allies)
         && wh.verses_f64.get(armor).is_some_and(|&v| v > 0.0)
         && w.projectile
             .as_deref()
             .and_then(|id| rules.projectile(id))
-            .is_none_or(|shot| shot.ag)
+            .is_none_or(|shot| shot.ag))
+    .then(|| FriendlyShot {
+        raw: w.damage,
+        damage: (f64::from(w.damage) * wh.verses_f64[armor]).round() as i32,
+        spread: wh.cell_spread_f64.ceil() as i32,
+        min_range: w.minimum_range_leptons,
+        range: w.range_leptons,
+    })
+}
+
+/// Approximate remaining life in frames after a parasite attaches. Use the
+/// same elite weapon slot as the bite, excluding naval grapples.
+pub fn bite_budget(
+    sim: &Simulation,
+    rules: &RuleSet,
+    host: u64,
+    hp: i32,
+    armor: usize,
+) -> Option<(i32, i32)> {
+    let id = sim.entities().get(host)?.parasite().eater()?;
+    let eater = sim.entities().get(id)?;
+    let ty = sim.interner().object_type(eater.type_ref(), rules)?;
+    if crate::sim::combat::parasite::owner_uses_grapple(ty) {
+        return None;
+    }
+    let gun = crate::sim::combat::combat_weapon::weapon_for_index(ty, eater.veterancy.rank(), 0)?
+        .weapon(rules)?;
+    let wh = rules.weapon_warhead(gun)?;
+    let bite = (f64::from(gun.damage) * wh.verses_f64.get(armor)?).round() as i32;
+    let next = eater
+        .parasite()
+        .class()?
+        .frames_until_bite(sim.session().binary_frame());
+    (wh.parasite && bite > 0).then(|| {
+        (
+            next.saturating_add(((hp - 1).max(0) / bite).saturating_mul(gun.rof.max(1))),
+            ty.suppression_threshold,
+        )
+    })
 }
