@@ -1268,6 +1268,14 @@ const HISTORY: &[Writer] = &[
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
     },
+    // Phobos DelayedFire per-techno state (countdown timer, active weapon
+    // index, firing-sequence pause latch, and spawned delayed-fire anim id).
+    // Older saves had none.
+    Writer {
+        layout: 0xC319_FDA6,
+        after: &[0x8FD1_415D],
+        adds: &[Fields("Seldom", &["phobos_delayed_fire"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

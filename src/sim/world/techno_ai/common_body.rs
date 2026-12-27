@@ -2904,8 +2904,11 @@ pub(super) fn techno_common_post(
 /// (`world::quiet_units`); a steady object's counted visit runs this step
 /// with its visit counter, and a Gattling's with its sound step
 /// (`world::steady_ai`).
-pub(in crate::sim::world) fn stage_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
-    if !entities.is_quiet(id) {
+pub(crate) fn stage_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
+    let delayed_fire_paused = entities
+        .get(id)
+        .is_some_and(crate::sim::combat::delayed_fire::is_firing_sequence_paused);
+    if !entities.is_quiet(id) && !delayed_fire_paused {
         entities.tick_non_building_stage_if_due(id, binary_frame as i32);
     }
 }

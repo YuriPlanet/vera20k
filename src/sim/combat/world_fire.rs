@@ -512,6 +512,45 @@ pub(super) fn admit_attacker_fire<'r>(
         }
         return None;
     }
+    if let Some(selected_weapon) = selected.as_ref()
+        && matches!(
+            snap.category,
+            EntityCategory::Unit | EntityCategory::Infantry
+        )
+        && super::delayed_fire::handle_delayed_fire_with_pause_sequence(
+            world.object_placement_scope_depth(),
+            &mut world.substrate,
+            &mut world.interner,
+            &world.building_upgrade_art_names,
+            &mut world.terrain_objects,
+            &world.ore_growth_config,
+            &mut world.ore_growth_state,
+            &world.session,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &mut world.fog,
+            &mut world.lifecycle_test_events,
+            &mut world.sound_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            &mut world.expiry_listeners,
+            &mut world.map.resolved_terrain,
+            &world.map.shared_cell_dummy,
+            &mut world.map.overlay_grid,
+            &mut world.map.smudge_grid,
+            &mut world.dirty_cells,
+            &world.power_states,
+            &mut world.alpha_shapes,
+            &world.houses,
+            &super::fire_coord::FireSource::from(snap),
+            obj,
+            weapon_index,
+            selected_weapon.weapon,
+            rules,
+        ) == super::delayed_fire::DelayedFireDecision::Delay
+    {
+        return None;
+    }
     admission_stages::finish_admitted_fire(
         &world.substrate.entities,
         &world.terrain_objects,

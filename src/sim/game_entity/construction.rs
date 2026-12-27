@@ -120,6 +120,7 @@ impl GameEntity {
                 setter_force_reassign: Default::default(),
                 chrono_warp_delay: Default::default(),
                 warp_in_extra_delay: Default::default(),
+                phobos_delayed_fire: None,
                 turret_selection: gunner::TurretSelection::constructed(),
                 radio_contacts: Sparse::default(),
                 tether: TetherSlot::default(),

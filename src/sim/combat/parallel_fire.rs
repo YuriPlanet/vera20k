@@ -1717,6 +1717,15 @@ impl<'a> Shot<'a> {
             world.terrain,
             fog.then_some(world.alliances),
         )?;
+        if entity.seldom.phobos_delayed_fire.is_some()
+            || selected.as_ref().is_some_and(|w| {
+                w.weapon
+                    .delayed_fire(view.rules.phobos())
+                    .is_some_and(|df| df.duration.is_some())
+            })
+        {
+            return None;
+        }
         let subject = world.fire_subject(
             view.rules,
             fog.then_some(view.fog),

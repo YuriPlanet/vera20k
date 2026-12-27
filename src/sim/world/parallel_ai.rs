@@ -435,6 +435,9 @@ fn compute_pre_move_one(
     if !entered_quiet && entity.mission_leaf.foot_idle_entry_latch() != 0 {
         return PreMovePlan::Deferred;
     }
+    if entity.seldom.phobos_delayed_fire.is_some() {
+        return PreMovePlan::Deferred;
+    }
     if view.irradiated(stable_id) {
         return PreMovePlan::Deferred;
     }

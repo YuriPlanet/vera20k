@@ -733,6 +733,13 @@ pub(super) fn hash_entity(
         b"phobos-warp-in-extra-delay-v1".hash(hasher);
         entity.seldom.warp_in_extra_delay.get().hash(hasher);
     }
+    // Phobos `DelayedFire.*` state only exists while a delayed shot is active.
+    if let Some(delayed) = entity.seldom.phobos_delayed_fire.as_deref()
+        && !delayed.is_idle()
+    {
+        b"phobos-delayed-fire-v1".hash(hasher);
+        delayed.hash(hasher);
+    }
     // Tiberian Sun's limpets (`sim::limpet`), which Firestorm's sync CRC
     // folds (`Object_CRC 0x00638F4E`); tagged like +0x1F8.
     if entity.seldom.limpets.is_attached() {

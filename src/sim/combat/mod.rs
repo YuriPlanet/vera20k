@@ -47,6 +47,9 @@ mod crit_tests;
 pub(crate) mod damage;
 mod damage_incoming;
 mod death_plan;
+pub(crate) mod delayed_fire;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod delayed_fire_tests;
 pub mod destruction_effects;
 pub(crate) mod detonation_anim;
 mod effects;
