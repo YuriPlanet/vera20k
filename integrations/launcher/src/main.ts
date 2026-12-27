@@ -32,7 +32,6 @@ import {
   sendLobbyCommand,
   takePendingDeepLinks,
   type DeepLinkAction,
-  type RetailArchiveStatus,
 } from './backend/tauriBridge';
 import { createAudioAndPresenceController } from './controllers/audioAndPresenceController';
 import { createEngineController } from './controllers/engineController';
@@ -72,14 +71,13 @@ import type { SettingsTab } from './features/settingsModal';
 import { updateLiveDownloadProgressDom } from './features/updateModal';
 import { detectSystemUiLang, normalizeUiLang, type UiLang } from './i18n/translations';
 import type { ChatMessage, HostMapDraft } from './state/catalog';
-import { programSelection, selectGameProgram } from './state/gameProgram';
+import { applyManualInstallDetection, programSelection, selectGameProgram } from './state/gameProgram';
 import { hydrateSkirmishSetup, persistConfig, recordRecentMap } from './state/persistence';
 import { hydratePreferences, isPage, pages } from './state/playPreferences';
 import { L, hasActiveRoom, isLiveOnline, state } from './state/store';
 import {
   applyUiScale,
   normalizeBackdropMode,
-  normalizePathForCompare,
   preserveFocusedInputSelection,
   restoreScrollPositions,
   setStageDelegation,
@@ -172,35 +170,6 @@ function getPreflightSnapshot(): PreflightEngineSnapshot {
     backdropMode: state.engine.backdropMode,
     backdropPaused: earthCtrl?.isPaused() ?? false,
   };
-}
-
-function applyManualInstallDetection(
-  det: {
-    ra2Dir: string | null;
-    ra2Valid: boolean;
-    isAppBundle: boolean;
-    veraDataDir: string | null;
-    retailArchives?: RetailArchiveStatus[];
-  } | null
-): void {
-  if (!det) return;
-  state.engine.isAppBundle = Boolean(state.engine.veraBin && det.isAppBundle);
-  state.engine.veraDataDir = det.veraDataDir;
-  if (!state.engine.ra2Dir) {
-    state.engine.ra2Valid = false;
-    state.engine.retailArchives = [];
-    return;
-  }
-  const sameRa2 =
-    Boolean(det.ra2Dir) &&
-    normalizePathForCompare(det.ra2Dir) === normalizePathForCompare(state.engine.ra2Dir);
-  if (sameRa2) {
-    state.engine.ra2Valid = det.ra2Valid;
-    state.engine.retailArchives = det.retailArchives ?? [];
-  } else {
-    state.engine.ra2Valid = false;
-    state.engine.retailArchives = [];
-  }
 }
 
 function hostRoomWithMap(draft: HostMapDraft): void {
@@ -703,7 +672,6 @@ const commandModals = createCommandAndSettingsModals({
   setUiLang: (lang) => setUiLang(lang),
   toggleUiLang: () => toggleUiLang(),
   togglePlanetView: () => togglePlanetView(),
-  applyManualInstallDetection,
   importDroppedOrPickedMaps: (paths) => dropAndStartupCtrl.importDroppedOrPickedMaps(paths),
   handleDeepLinkAction,
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),

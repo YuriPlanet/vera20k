@@ -1,4 +1,5 @@
-import { queryVeraVersion } from '../backend/tauriBridge';
+import { queryVeraVersion, type DetectedInstall } from '../backend/tauriBridge';
+import { normalizePathForCompare } from '../ui/dom';
 import { forgetMatchDefaults } from './matchDefaults';
 import { state, type LauncherEngineState } from './store';
 
@@ -53,4 +54,17 @@ export async function selectGameProgram(path: string | null, current = () => tru
   engine.rejectedVeraBin = rejected ? path : null;
   if (rejected) engine.preflightBannerDismissed = false;
   return !rejected;
+}
+
+// Discovery may suggest a different installation. Only display the file
+// checks for the folder the player actually selected.
+export function applyManualInstallDetection(det: DetectedInstall | null): void {
+  if (!det) return;
+  const engine = state.engine;
+  engine.isAppBundle = Boolean(engine.veraBin && det.isAppBundle);
+  engine.veraDataDir = det.veraDataDir;
+  const sameFolder = Boolean(engine.ra2Dir && det.ra2Dir) &&
+    normalizePathForCompare(det.ra2Dir) === normalizePathForCompare(engine.ra2Dir);
+  engine.ra2Valid = sameFolder && det.ra2Valid;
+  engine.retailArchives = sameFolder ? det.retailArchives ?? [] : [];
 }
