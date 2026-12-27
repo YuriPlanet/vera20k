@@ -929,21 +929,28 @@ fn ares_clone_source(
     }
 }
 
-fn ares_clone_source_ready(sim: &Simulation, rules: &RuleSet, source: u64) -> bool {
-    let Some((building, hot)) = sim.substrate.entities.get_with_hot(source) else {
+fn ares_clone_source_ready(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &crate::sim::power_system::PowerStates,
+    frame: u32,
+    rules: &RuleSet,
+    source: u64,
+) -> bool {
+    let Some((building, hot)) = entities.get_with_hot(source) else {
         return false;
     };
     let requires_power = !rules.phobos()
-        || entity_object_type(&sim.interner, building, rules).is_none_or(|ty| ty.cloning_powered);
+        || entity_object_type(interner, building, rules).is_none_or(|ty| ty.cloning_powered);
     hot.health().current() > 0
-        && sim.substrate.entities.status(source).is_some_and(|status| {
+        && entities.status(source).is_some_and(|status| {
             !status.in_limbo() && status.is_object_alive() && !status.is_warped_out()
         })
         && building_operational_state_with_power(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.power_states,
-            sim.session.binary_frame(),
+            entities,
+            interner,
+            power_states,
+            frame,
             source,
             rules,
             requires_power,
@@ -985,7 +992,15 @@ pub fn expected_infantry_clone<'r>(
                 return false;
             };
             if ares {
-                ares_clone_source(product, source, None) && ares_clone_source_ready(sim, rules, id)
+                ares_clone_source(product, source, None)
+                    && ares_clone_source_ready(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.power_states,
+                        sim.session.binary_frame(),
+                        rules,
+                        id,
+                    )
             } else {
                 source.cloning && building.building_online() && !building.in_construction_bstate()
             }
@@ -1068,7 +1083,14 @@ fn kick_out_ares_clones(
         })
         .collect();
     for source in sources {
-        if !ares_clone_source_ready(sim, rules, source) {
+        if !ares_clone_source_ready(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            rules,
+            source,
+        ) {
             continue;
         }
         let Some(clone_id) = sim.construct_resolved_object_limbo_at_height(
