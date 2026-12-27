@@ -172,11 +172,7 @@ impl ZoneGrid {
             self.width,
             self.height,
         );
-        for (movement, map) in &mut self.maps {
-            if movement.can_use_bridges() {
-                map.set_bridge_redirect(redirect.clone());
-            }
-        }
+        self.set_bridge_redirect(redirect);
         self.bridge_records = records.to_vec();
     }
 }

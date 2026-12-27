@@ -596,14 +596,15 @@ pub(super) fn engineers(
                     && engineer_reaches(sim, profiles, engineer, tech.1, 3)
             })
             .collect();
-        tech_candidates.sort_by_key(|tech| {
+        tech_candidates.sort_by_cached_key(|tech| {
+            let distance = distance_sq(tech.1, engineer.cell);
             (
                 current_trip != Some(tech.0),
-                tuning.next_gen && view.contact(tech.0).is_some_and(|o| view.enemies.contains(&o.owner)),
                 !(tuning.next_gen && super::super::prefers_tech_power(
-                    sim, rules, tech.0, distance_sq(tech.1, engineer.cell),
+                    sim, rules, view.owner, tech.0, distance,
                 )),
-                distance_sq(tech.1, engineer.cell),
+                tuning.next_gen && view.contact(tech.0).is_some_and(|o| view.enemies.contains(&o.owner)),
+                distance,
                 tech.0,
             )
         });

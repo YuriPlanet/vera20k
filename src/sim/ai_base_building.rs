@@ -2171,7 +2171,34 @@ fn power_plant_to_splice(
             _ => index(plants.nod_advanced_power.as_deref())
                 .filter(|&advanced| {
                     rules.building_type_at(advanced).is_some_and(|advanced| {
-                        if rules.fixes_original_ai_advanced_power() {
+                        let commander = houses.get(&owner).filter(|house| {
+                            house.plays_commander()
+                                && house
+                                    .ai_rules(rules)
+                                    .vera_brain_tuning()
+                                    .is_some_and(|t| t.power_margin)
+                        });
+                        if commander.is_some_and(|house| {
+                            use crate::sim::ai_buildable::{CountryBuildMasks, candidate_allowed};
+                            let country = interner.resolve(house.house_type_id());
+                            advanced.power <= 0
+                                || (advanced.naval && !house.ai_production().naval_allowed())
+                                || !candidate_allowed(
+                                    advanced,
+                                    CountryBuildMasks::for_country(rules, country),
+                                    side,
+                                    session.game_options().super_weapons,
+                                    rules,
+                                )
+                                || house.base_plan().nodes().iter().any(|node| {
+                                    node.type_or_control == advanced.base_plan_type_index
+                                        && node.retry_count
+                                            >= crate::sim::commander_state::FAILED_SITES
+                                })
+                        }) {
+                            return false;
+                        }
+                        if rules.fixes_original_ai_advanced_power() || commander.is_some() {
                             can_splice_advanced_power(
                                 entities,
                                 interner,
@@ -2196,7 +2223,8 @@ fn power_plant_to_splice(
     }
 }
 
-/// Under [`RuleSet::fixes_original_ai_advanced_power`]: whether house `owner`
+/// For a commander maintaining a power reserve or a game with the original
+/// advanced power fix enabled, check whether house `owner`
 /// owns every `Prerequisite=` of `advanced` ([`prerequisites_satisfied`]) and
 /// can legally construct `advanced` (tech level, country/owner gates, build
 /// limits, and NPatch limits), falling back to `NodRegularPower=` otherwise so

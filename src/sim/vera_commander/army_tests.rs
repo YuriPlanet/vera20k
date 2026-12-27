@@ -5808,13 +5808,18 @@ fn engineers_prefer_defined_powers_in_enabled_slots_of_renamed_sites() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     let rules=RuleSet::from_ini(&clear_ground_ini(
-        "[Countries]\n0=Americans\n1=Russians\n[BuildingTypes]\n0=STRIP\n1=EMPTY\n2=DEPOT\n3=EXTRA\n4=OPTIONAL\n\
+        "[Countries]\n0=Americans\n1=Russians\n[BuildingTypes]\n0=STRIP\n1=EMPTY\n2=DEPOT\n3=EXTRA\n4=OPTIONAL\n5=LOCKED\n6=OWNER\n7=NEG\n\
          [STRIP]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon2=Supplies\n\
          [EMPTY]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon2=Undefined\n\
          [DEPOT]\nStrength=400\nCapturable=yes\nNeedsEngineer=no\nSuperWeapon=Supplies\n\
          [EXTRA]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapons=Supplies\n\
          [OPTIONAL]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon=Strike\n\
-         [SuperWeaponTypes]\n0=Supplies\n1=Strike\n[Supplies]\nType=ParaDrop\n\
+         [LOCKED]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon=HumanOnly\n\
+         [OWNER]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon=SelfAux\n\
+         [NEG]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon=BlockSelf\n\
+         [SuperWeaponTypes]\n0=Supplies\n1=Strike\n2=HumanOnly\n3=SelfAux\n4=BlockSelf\n\
+         [HumanOnly]\nType=ParaDrop\nSW.AllowAI=no\n[SelfAux]\nType=ParaDrop\nAuxBuilding=OWNER\n\
+         [BlockSelf]\nType=ParaDrop\nSW.NegBuildings=NEG\n[Supplies]\nType=ParaDrop\n\
          [Strike]\nType=LightningStorm\nDisableableFromShell=yes\n"
     )).unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 48);
@@ -5829,12 +5834,21 @@ fn engineers_prefer_defined_powers_in_enabled_slots_of_renamed_sites() {
         (15, "DEPOT", false),
         (20, "EXTRA", true),
         (25, "OPTIONAL", false),
+        (30, "LOCKED", false),
+        (35, "OWNER", true),
+        (40, "NEG", false),
     ] {
         let id = sim
-            .spawn_object(name, "Russians", x, 10, 0, &rules)
+            .spawn_object(name, "Americans", x, 10, 0, &rules)
             .unwrap();
         assert_eq!(
-            super::super::prefers_tech_power(&sim, &rules, id, 96 * 96),
+            super::super::prefers_tech_power(
+                &sim,
+                &rules,
+                sim.interner().get("Russians").unwrap(),
+                id,
+                96 * 96,
+            ),
             eligible,
             "{name}"
         );
@@ -5906,4 +5920,127 @@ fn engineers_train_for_a_power_within_reach_only() {
             "{site} {distance} {next_gen}"
         );
     }
+}
+
+#[test]
+fn engineers_walk_to_a_useful_airport_before_riding_to_oil() {
+    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[Water]\nFloat=100%\n\
+         [SuperWeaponTypes]\n0=Supply\n1=Hidden\n\
+         [Supply]\nType=ParaDrop\n[Hidden]\nType=ParaDrop\nSW.AllowAI=no\n\
+         [BuildingTypes]\n0=STRIP\n1=OIL\n2=LOCKED\n\
+         [STRIP]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon=Supply\n\
+         [OIL]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nProduceCashAmount=10\nProduceCashDelay=30\n\
+         [LOCKED]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon=Hidden\n\
+         [InfantryTypes]\n0=WORKER\n[WORKER]\nStrength=60\nSpeed=4\nEngineer=yes\nSize=1\n\
+         [VehicleTypes]\n0=VAN\n[VAN]\nPassengers=1\nSizeLimit=1\nStrength=200\nSpeed=10\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 5, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let engineer = sim
+        .spawn_object("WORKER", "Russians", 12, 30, 0, &rules)
+        .unwrap();
+    let van = sim
+        .spawn_object("VAN", "Russians", 14, 30, 0, &rules)
+        .unwrap();
+    let oil = sim
+        .spawn_object("OIL", "Americans", 52, 30, 0, &rules)
+        .unwrap();
+    let airport = sim
+        .spawn_object("STRIP", "Americans", 32, 30, 0, &rules)
+        .unwrap();
+    let locked = sim
+        .spawn_object("LOCKED", "Americans", 48, 34, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    view.base_center = (12, 30);
+    // The terrain fixture has no fog grid to supply the route bounds.
+    view.map_size = (sim.session().map_width(), sim.session().map_height());
+    view.frame = 200;
+    view.tech = vec![(oil, (52, 30))];
+    // The airport is in enemy hands, the derrick is unguarded and neutral.
+    let enemy = sim.interner().get("Americans").unwrap();
+    view.enemies = vec![enemy];
+    view.seen = vec![Seen {
+        id: airport,
+        owner: enemy,
+        type_id: sim.interner().get("STRIP").unwrap(),
+        kind: Kind::Building,
+        cell: (32, 30),
+        hp: 400,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    }];
+    let decide = |v: &View, state: &mut ArmyState| {
+        let mut orders = Orders::new(owner, u64::from(v.frame), v.frame);
+        think(
+            &sim,
+            &rules,
+            v,
+            &Memory::default(),
+            &profiles,
+            &BrainTuning {
+                next_gen: true,
+                smart_macro: true,
+                ..Default::default()
+            },
+            state,
+            &mut orders,
+            &[],
+            &mut Dice::new(1),
+            &mut Vec::new(),
+        );
+        orders
+            .into_groups()
+            .into_iter()
+            .flatten()
+            .map(|e| e.payload)
+            .collect::<Vec<_>>()
+    };
+    let mut underway = ArmyState::default();
+    decide(&view, &mut underway);
+    assert_eq!(underway.tech_ride.map(|r| r.target), Some(oil));
+    view.tech.push((airport, (32, 30)));
+    view.frame += 30;
+    decide(&view, &mut underway);
+    assert_eq!(underway.tech_ride.map(|r| r.target), Some(oil));
+    let mut fresh = ArmyState::default();
+    let orders = decide(&view, &mut fresh);
+    assert!(fresh.tech_ride.is_none());
+    assert_eq!(
+        fresh.hut_trips.get(&engineer).map(|t| t.hut),
+        Some(airport),
+        "{orders:?}"
+    );
+    let capture = Command::CaptureBuilding {
+        engineer_id: engineer,
+        target_building_id: airport,
+    };
+    assert!(orders.contains(&capture), "{orders:?}");
+    view.own.retain(|u| u.id != van);
+    let mut on_foot = ArmyState::default();
+    decide(&view, &mut on_foot);
+    assert_eq!(on_foot.hut_trips[&engineer].hut, airport);
+    // A power this AI cannot receive is no reason to buy a shuttle.
+    flood(&mut sim, &rules, 64, (0..64).map(|y| (26, y)));
+    view.tech = vec![(locked, (48, 34))];
+    assert!(!tech_rides::needs_crossing(
+        &sim,
+        &rules,
+        &view,
+        &ArmyState::default()
+    ));
+    view.tech = vec![(airport, (32, 30))];
+    assert!(tech_rides::needs_crossing(
+        &sim,
+        &rules,
+        &view,
+        &ArmyState::default()
+    ));
 }

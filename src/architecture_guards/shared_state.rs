@@ -220,11 +220,6 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          redirect reads cells with `cell()`, which answers `None` off the map",
     ),
     (
-        "sim/pathfinding/zone_map.rs",
-        1,
-        "never looks a cell up: rows project the base topology's arrays",
-    ),
-    (
         "sim/secret_lab.rs",
         1,
         "never looks a cell up: the filter reads each building's type in the rules",
@@ -255,8 +250,9 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/pathfinding/zone_map_history.rs",
-        2,
-        "Reads stored zone, block and component data by index with no fallback cell query.",
+        3,
+        "Workers project missing movement rows from stored arrays and hash zone, block \
+         and component data by index. Neither task queries the fallback cell.",
     ),
     (
         "sim/team_script_vm/parallel_team.rs",
