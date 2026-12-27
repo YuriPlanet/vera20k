@@ -52,6 +52,9 @@ pub struct ControlProjection<'a> {
     session: &'a ScenarioSession,
     houses: &'a Houses,
     source: Option<(i8, InternedId)>,
+    // A host-authenticated module seat. Never use a local player's grants
+    // or PlayerPtr when asking the native query for this house.
+    module_house: Option<InternedId>,
 }
 
 impl<'a> ControlProjection<'a> {
@@ -61,7 +64,12 @@ impl<'a> ControlProjection<'a> {
             session,
             houses,
             source: None,
+            module_house: None,
         }
+    }
+
+    fn for_module_house(session: &'a ScenarioSession, houses: &'a Houses, owner: InternedId) -> Self {
+        Self { session, houses, source: None, module_house: Some(owner) }
     }
 
     pub fn native_player_on(&self, owner: InternedId, viewer: Option<InternedId>) -> bool {
@@ -91,6 +99,9 @@ impl<'a> ControlProjection<'a> {
     }
 
     pub fn local_command_house(&self) -> Option<InternedId> {
+        if let Some(owner) = self.module_house {
+            return Some(owner);
+        }
         if self.session.has_custom_control_grants() {
             self.source.map(|(_, house)| house)
         } else {
@@ -104,6 +115,9 @@ impl<'a> ControlProjection<'a> {
     }
 
     pub fn native_current_player(&self, owner: InternedId) -> bool {
+        if let Some(module_house) = self.module_house {
+            return owner == module_house;
+        }
         self.native_player_on(owner, self.native_player_pointer())
     }
 
@@ -112,6 +126,9 @@ impl<'a> ControlProjection<'a> {
     }
 
     fn granted_scope(&self, owner: InternedId) -> Option<ControlScope> {
+        if let Some(module_house) = self.module_house {
+            return Some(if owner == module_house { ControlScope::OwnFull } else { ControlScope::None });
+        }
         self.session
             .has_custom_control_grants()
             .then(|| match self.source {
@@ -1517,6 +1534,64 @@ pub(crate) fn entry_click_action(
 }
 
 impl Simulation {
+    /// First standard-module context slice: the ordinary Select entry row for
+    /// a live own actor and a live own mobile carrier. None is deliberately
+    /// indistinguishable for non-owned, missing or otherwise absent handles.
+    /// This is a read-only preview, not a promise of eventual entry.
+    pub fn module_entry_context(
+        &self, owner: InternedId, actor: u64, target: u64, rules: &RuleSet,
+    ) -> Option<bool> {
+        let house = self.houses.get(&owner)?;
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return None;
+        }
+        let active_owned = |id| {
+            self.entities().get_with_status(id).filter(|(entity, status)| {
+                entity.owner() == owner && status.is_active()
+            })
+        };
+        active_owned(actor)?;
+        active_owned(target)?;
+        Some(self.module_mobile_entry_admitted(owner, actor, target, rules))
+    }
+
+    /// Revalidate ordinary standard mobile Enter at dispatch. Query is
+    /// own-only; execution also admits an actually visible allied carrier
+    /// exactly when the same native entry row allows it. This preserves the
+    /// ordinary command and save layout rather than creating a new order.
+    pub fn module_mobile_entry_admitted(
+        &self, owner: InternedId, actor: u64, target: u64, rules: &RuleSet,
+    ) -> bool {
+        let Some(house) = self.houses.get(&owner) else { return false; };
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return false;
+        }
+        let Some((actor_entity, actor_status)) = self.entities().get_with_status(actor) else { return false; };
+        let Some((target_entity, target_status)) = self.entities().get_with_status(target) else { return false; };
+        if actor == target || actor_entity.owner() != owner
+            || !actor_status.is_active() || !target_status.is_active()
+            || !matches!(actor_entity.category(), EntityCategory::Infantry | EntityCategory::Unit)
+            || !matches!(target_entity.category(), EntityCategory::Unit | EntityCategory::Aircraft)
+            || !self.interner.object_type(target_entity.type_ref(), rules)
+                .is_some_and(|object| object.passengers > 0)
+        {
+            return false;
+        }
+        if target_entity.owner() != owner
+            && !crate::sim::world::object_seen_by(
+                self.interner(), self.session(), self.houses(),
+                self.fog().simulation_sight(owner), self.house_alliances(),
+                self.resolved_terrain(), rules, target_entity, target_status,
+            )
+        {
+            return false;
+        }
+        let control = ControlProjection::for_module_house(&self.session, &self.houses, owner);
+        self.local_techno_controllable_with(&control, actor, rules)
+            && self.entry_click_action_with(&control, actor, target, EntryBaseAction::Select, rules)
+                == Some(EntryClickAction::Enter)
+    }
+
     pub fn entry_click_action_with(
         &self,
         control: &ControlProjection<'_>,
@@ -2275,6 +2350,7 @@ pub fn control_projection<'w>(
         session,
         houses,
         source,
+        module_house: None,
     }
 }
 
@@ -2509,7 +2585,7 @@ pub fn local_techno_controllable_with(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    if !session.has_custom_control_grants() {
+    if !session.has_custom_control_grants() && control.module_house.is_none() {
         return techno_player_controllable(
             entities,
             spawn_managers,

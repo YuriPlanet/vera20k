@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use vera20k_core::sim::ext_state::{BotHelp, LOG_KEPT, ModuleSource};
 use vera20k_core::sim::world::Simulation;
 use vera20k_core::skirmish_launch::{
-    BotSeat, MAX_BOT_FILE_NAME, SkirmishLaunchSession, computer_house_name, valid_bot_file_name,
+    BotSeat, BotSeatPolicy, MAX_BOT_FILE_NAME, SkirmishLaunchSession, computer_house_name,
+    valid_bot_file_name,
 };
 
 /// `--bot`'s value: (computer seat from 1, the bot file).
@@ -39,6 +40,7 @@ pub(super) fn parse(value: &str, seated: &[(usize, PathBuf)]) -> Result<(usize, 
 pub(super) fn seat(
     session: &mut SkirmishLaunchSession,
     bots: &[(usize, PathBuf)],
+    standard: &[usize],
 ) -> Result<(), String> {
     if bots.is_empty() {
         return Ok(());
@@ -69,6 +71,11 @@ pub(super) fn seat(
                 raw_slot_index,
                 file,
                 sha256,
+                policy: if standard.contains(seat) {
+                    BotSeatPolicy::StandardPlayer
+                } else {
+                    BotSeatPolicy::Compatibility
+                },
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

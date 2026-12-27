@@ -100,6 +100,10 @@
 //! `InstantProduction` on, and those controls at the end); see
 //! `sim_bench_bots`. `--record-skirmish-replay` records a match with bots
 //! too, but prints none of these lines.
+//! `--standard-bot 2` (repeatable, with a matching `--bot 2=FILE`) makes that
+//! bot seat a `StandardPlayer`: host-selected seat-vision reads, no
+//! simulation writes, ordinary own-house orders, and only own-house
+//! `ORDER_REFUSED`/`COMMANDED` event subscriptions.
 //!
 //! With an offline recording, `--save-checkpoint <new.json>` also writes a
 //! standalone start at the last committed frame. Use `--load-checkpoint <file>`
@@ -314,6 +318,9 @@ struct Args {
     seat_vera: Vec<(usize, String)>,
     /// `--bot N=FILE`: (computer seat from 1, bot file), each seat once.
     bots: Vec<(usize, PathBuf)>,
+    /// `--standard-bot N`: listed bot seats use the host-selected
+    /// `StandardPlayer` contract instead of the open bot contract.
+    standard_bots: Vec<usize>,
     vera_tuning: Option<String>,
     /// One difficulty for all computers, or one per seat in order.
     difficulties: Vec<AiDifficulty>,
@@ -387,6 +394,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         legacy_commander: Vec::new(),
         seat_vera: Vec::new(),
         bots: Vec::new(),
+        standard_bots: Vec::new(),
         vera_tuning: None,
         income_cut: Vec::new(),
         difficulties: Vec::new(),
@@ -522,6 +530,18 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                 let bot = sim_bench_bots::parse(&value()?, &args.bots)?;
                 args.bots.push(bot);
             }
+            "--standard-bot" => {
+                let seat = number(value()?)? as usize;
+                if seat == 0 {
+                    return Err("--standard-bot counts computer seats from 1".into());
+                }
+                if args.standard_bots.contains(&seat) {
+                    return Err(format!(
+                        "--standard-bot {seat}: the seat already uses the standard policy"
+                    ));
+                }
+                args.standard_bots.push(seat);
+            }
             "--difficulty" => {
                 args.difficulties.clear();
                 for name in value()?.split(',') {
@@ -635,16 +655,22 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         || !args.income_cut.is_empty()
         || args.vera_tuning.is_some()
         || !args.seat_vera.is_empty();
+    for &seat in &args.standard_bots {
+        if !args.bots.iter().any(|(bot, _)| *bot == seat) {
+            return Err(format!("--standard-bot {seat}: the seat has no --bot"));
+        }
+    }
     let seats_ai = overrides
         || !args.teams.is_empty()
         || (!args.difficulties.is_empty() && args.scenario != ScenarioKind::Battle)
         || args.country.is_some()
         || !args.countries.is_empty()
         || !args.bots.is_empty()
+        || !args.standard_bots.is_empty()
         || args.fix_original_bugs;
     if seats_ai && args.scenario != ScenarioKind::Skirmish {
         return Err(
-            "--original-ai, --previous-vera, --legacy-commander, --income-cut, --seat-vera-ai-ini, --country, --teams, --bot and --fix-original-bugs are skirmish options. --difficulty needs skirmish or battle"
+            "--original-ai, --previous-vera, --legacy-commander, --income-cut, --seat-vera-ai-ini, --country, --teams, --bot, --standard-bot and --fix-original-bugs are skirmish options. --difficulty needs skirmish or battle"
                 .to_string(),
         );
     }
@@ -1328,7 +1354,7 @@ fn skirmish_session(args: &Args, computers: usize) -> Result<SkirmishLaunchSessi
         battle_session(&args.map, &sim_bench_match::COMPUTER_ROSTER[..computers])
     };
     let mut session = seat_computers(session, args)?;
-    sim_bench_bots::seat(&mut session, &args.bots)?;
+    sim_bench_bots::seat(&mut session, &args.bots, &args.standard_bots)?;
     Ok(session)
 }
 
@@ -1956,6 +1982,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                  [--difficulty hard|normal|easy|vera or list (skirmish or battle)] [--teams 1,1,2,2 (skirmish)] \
                  [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \
                  [--fix-original-bugs (skirmish)] [--bot N=FILE (skirmish, repeatable)] \
+                 [--standard-bot N (with --bot N, repeatable)] \
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \
                  [--client-timing] [--threads N] [--battle-units 20000 (battle)] [--battle-audit] \
                  [--record-skirmish-replay <new.json> (skirmish, --ticks) [--verify-recording] [--save-checkpoint <new.json>] [--load-checkpoint <file.json>]] \
@@ -2887,6 +2914,33 @@ mod bot_seat_tests {
     }
 
     #[test]
+    fn standard_bot_flag_names_an_existing_bot_seat() {
+        let args = parse(&["--bot", "2=b.wasm", "--standard-bot", "2"]).unwrap();
+        assert_eq!(args.standard_bots, [2]);
+        assert_eq!(args.bots, [(2, PathBuf::from("b.wasm"))]);
+        assert_eq!(
+            parse(&["--standard-bot", "2"]).err().as_deref(),
+            Some("--standard-bot 2: the seat has no --bot")
+        );
+        assert_eq!(
+            parse(&["--bot", "2=b.wasm", "--standard-bot", "1"])
+                .err()
+                .as_deref(),
+            Some("--standard-bot 1: the seat has no --bot")
+        );
+        assert_eq!(
+            parse(&["--bot", "2=b.wasm", "--standard-bot", "2", "--standard-bot", "2"])
+                .err()
+                .as_deref(),
+            Some("--standard-bot 2: the seat already uses the standard policy")
+        );
+        assert_eq!(
+            parse(&["--standard-bot", "0"]).err().as_deref(),
+            Some("--standard-bot counts computer seats from 1")
+        );
+    }
+
+    #[test]
     fn bot_flags_refuse_bad_values() {
         let wrong = "--bot must be N=FILE with N a computer seat from 1";
         for value in ["1", "=a.wasm", "0=a.wasm", "x=a.wasm", "-1=a.wasm", "1="] {
@@ -3225,6 +3279,7 @@ mod bot_seat_tests {
                 raw_slot_index: launch.opponents[1].raw_slot_index,
                 file: "alpha.wasm".into(),
                 sha256: sha256_hex(&alpha),
+                policy: Default::default(),
             }])
             .unwrap();
         let plain = skirmish(&dir, &[]);
