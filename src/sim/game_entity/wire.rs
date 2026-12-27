@@ -141,6 +141,7 @@ impl<'a> GameEntityWireRef<'a> {
         hot: HotRow,
         damage_fires: &'a Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
         voxel_recoil: Option<&'a VoxelRecoil>,
+        rocking: Option<&'a crate::sim::rocking::rocking_state::RockingState>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -215,7 +216,7 @@ impl<'a> GameEntityWireRef<'a> {
             door: &entity.door,
             behind_anim: attachments.rare_links.behind_anim,
             infantry: &entity.infantry,
-            rocking: attachments.rocking.as_deref(),
+            rocking,
             mission: hot.mission(),
             passive_scan: hot.passive_scan(),
             mission_leaf: &entity.mission_leaf,
@@ -413,6 +414,7 @@ impl GameEntityWire {
         HotRow,
         Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
         Option<Box<VoxelRecoil>>,
+        Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -473,8 +475,9 @@ impl GameEntityWire {
         .then(|| Box::new(self.foot_air));
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
-        // Voxel recoil is a store column, not an attachment: a recoil-only
-        // load must not materialise an otherwise-empty `Attachments`.
+        // Voxel recoil and rocking are store columns, not attachments:
+        // a recoil- or rocking-only load must not materialise an
+        // otherwise-empty `Attachments`.
         let linked = self.emp.is_stored()
             || foot_air.is_some()
             || rare_links.is_stored()
@@ -492,7 +495,6 @@ impl GameEntityWire {
             || self.gattling.is_stored()
             || self.low_bridge_tube_state.is_some()
             || self.temporal.is_stored()
-            || self.rocking.is_some()
             || self.kratos_aircraft_attitude.is_some();
         let attachments = linked.then(|| {
             Box::new(super::Attachments {
@@ -513,7 +515,6 @@ impl GameEntityWire {
                 gattling: self.gattling,
                 low_bridge_tube_state: self.low_bridge_tube_state,
                 temporal: self.temporal,
-                rocking: self.rocking,
                 kratos_aircraft_attitude: self.kratos_aircraft_attitude,
             })
         });
@@ -546,7 +547,7 @@ _kratos_aircraft_attitude: Default::default(),
             door: self.door,
             module_modifiers: None,
         };
-        (entity, hot, self.damage_fires, self.voxel_recoil)
+        (entity, hot, self.damage_fires, self.voxel_recoil, self.rocking)
     }
 }
 
@@ -565,13 +566,14 @@ mod tests {
                 hot,
                 &Sparse::EMPTY,
                 None,
+                None,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -616,12 +618,13 @@ mod tests {
                 hot,
                 &Sparse::EMPTY,
                 None,
+                None,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -638,10 +641,8 @@ mod tests {
         // Writers that leave each rare state at its default.
         entity.set_invulnerability(None);
         entity.set_low_bridge_tube_state(None);
-        entity.set_rocking(None);
         entity.set_gattling(GattlingState::default());
         entity.set_temporal(TemporalState::default());
-        entity.with_rocking_slot(|slot| assert!(slot.is_none()));
         assert!(entity.parasite_if_stored_mut().is_none());
         assert!(entity.parasite_class_mut().is_none());
         assert!(entity.invulnerability_mut().is_none());
@@ -650,7 +651,6 @@ mod tests {
         assert!(entity.lift_if_stored_mut().is_none());
         assert!(entity.gattling_if_stored_mut().is_none());
         assert!(entity.temporal_if_stored_mut().is_none());
-        assert!(entity.rocking_if_stored_mut().is_none());
         assert!(entity.attachments.is_none());
 
         // Readers see each default without storage.
@@ -667,7 +667,6 @@ mod tests {
         assert!(entity.low_bridge_tube_state().is_none());
         assert!(!entity.temporal_is_stored());
         assert_eq!(*entity.temporal(), TemporalState::default());
-        assert!(entity.rocking().is_none());
         assert!(entity.attachments.is_none());
 
         let (_, loaded) = round_trip_bytes(&entity);
@@ -683,7 +682,10 @@ mod tests {
 
         let plain = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let (plain_bytes, _) = round_trip_bytes(&plain);
-        let cases: [(&str, fn(&mut GameEntity)); 12] = [
+        // Rocking is a store column, not an attachment: its round trip is
+        // covered by the store tests (`entity_store_tests.rs`), which
+        // serialise through `EntityStore`.
+        let cases: [(&str, fn(&mut GameEntity)); 11] = [
             ("paralysis", |e| e.parasite_mut().arm_paralysis(8, 9)),
             ("parasite class", |e| e.parasite_mut().allocate_class(36)),
             ("invulnerability", |e| {
@@ -720,11 +722,6 @@ mod tests {
                 ));
             }),
             ("temporal", |e| e.set_temporal(TemporalState::warped_by_for_test(5))),
-            ("rocking", |e| {
-                e.set_rocking(Some(
-                    crate::sim::rocking::rocking_state::RockingState::default(),
-                ));
-            }),
         ];
         for (name, write) in cases {
             let mut entity = plain.clone();

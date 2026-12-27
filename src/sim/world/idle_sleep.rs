@@ -528,6 +528,7 @@ pub(super) fn finish_sleep_check(
             hot,
             damage_fires,
             voxel_recoil,
+            None,
         ))
         .expect("an entity serializes")
     };
@@ -544,6 +545,7 @@ pub(super) fn finish_sleep_check(
             hot,
             damage_fires,
             voxel_recoil,
+            None,
         ))
         .expect("an entity serializes")
     };
@@ -809,7 +811,7 @@ fn building_sleep(
         && world.spawn_managers.get(id).is_none()
         && view.slave_managers.get(id).is_none()
         && entity.cloak().is_none()
-        && entity.rocking().is_none()
+        && entities.rocking_at(slot).is_none()
         && entity.passenger_role().occupants().is_empty()
         && entity.passenger_role().passenger_count() == 0
         && !entity.berserk().is_active()
@@ -1061,7 +1063,7 @@ fn infantry_rests(
         && entity.active_tube().is_none()
         && entity.drain.is_idle()
         && !entity.veterancy.rank_changed()
-        && !crate::sim::rocking::updates(entity)
+        && !entities.rocking_updates_at(slot)
         && entity.behind_anim().is_none()
         && !entity.is_falling_down()
         && !entity.falling_edge_pending()

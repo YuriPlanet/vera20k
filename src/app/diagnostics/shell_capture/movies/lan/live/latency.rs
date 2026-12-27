@@ -785,6 +785,7 @@ impl LatencyCapture {
             owners.config.high_terrain_building_lift(),
             rules.kratos(),
             sim.entities().voxel_recoil(actor),
+            sim.entities().rocking_angles_native(actor),
         );
         log::info!(
             "Latency action issued: kind={kind} actor={actor} issue_unix_us={} frame={frame}",

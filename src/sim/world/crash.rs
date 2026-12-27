@@ -35,7 +35,6 @@ use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::air_movement::current_fly_height;
-use crate::sim::rocking::RockingState;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use crate::util::fixed_math::SimFixed;
@@ -270,11 +269,9 @@ impl Simulation {
                 vel_sideways = -vel_sideways;
             }
             let vel_forwards = spin_rate(forwards, SPIN_TENTH, None, spin_multiplier);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.with_rocking_slot(|rocking| {
-                    RockingState::spin_for_crash(rocking, vel_sideways, vel_forwards);
-                });
-            }
+            self.substrate
+                .entities
+                .spin_for_crash(id, vel_sideways, vel_forwards);
         }
         announce_detach_all(
             &self.substrate.entities,

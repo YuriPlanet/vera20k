@@ -792,9 +792,10 @@ mod tests {
                 hot,
                 &damage_fires,
                 None,
+                None,
             );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot, _, _) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _, _, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()

@@ -1518,10 +1518,7 @@ fn rock_bitten(
         no_dampen: false,
         has_loaded_voxel: rules.object_has_loaded_voxel(handle),
     };
-    entities
-        .get_mut(victim)
-        .unwrap()
-        .with_rocking_slot(|slot| crate::sim::rocking::apply_rocker_impulse(slot, impulse));
+    entities.apply_rocker_impulse(victim, impulse);
 }
 
 impl Simulation {
@@ -1867,10 +1864,11 @@ pub(crate) fn parasite_force_release(
 /// Victim-side reset of an ExitUnit: ParalysisTimer {Frame, 0},
 /// Foot+694 = 0, Parasite.Victim = 0 (`0x0062A862..0x0062A88F`).
 fn detach_parasite_victim(entities: &mut EntityStore, owner: u64, victim: u64, frame: u32) {
+    entities.set_angle_sideways_if_stored(
+        victim,
+        crate::util::fixed_math::SimFixed::ZERO,
+    );
     if let Some(entity) = entities.get_mut(victim) {
-        if let Some(rocking) = entity.rocking_if_stored_mut() {
-            rocking.set_angle_sideways(crate::util::fixed_math::SimFixed::ZERO);
-        }
         let parasite = entity.parasite_mut();
         parasite.end_paralysis(frame);
         if parasite.eater() == Some(owner) {

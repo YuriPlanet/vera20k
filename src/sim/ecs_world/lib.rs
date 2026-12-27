@@ -351,6 +351,14 @@ pub mod sim {
 
     pub mod rocking {
         pub mod rocking_state;
+        // The pure impulse/ion owners are compiled here too so the
+        // store column (world crate) can host their arms; the runtime
+        // crate compiles its own copies via `sim::rocking::mod`.
+        pub use rocking_state::{RockingState, absolute, double, load, store};
+        #[path = "../rocking/impulse.rs"]
+        pub mod impulse;
+        #[path = "../rocking/ion_blast.rs"]
+        pub mod ion_blast;
     }
 
     pub mod attach_effect {

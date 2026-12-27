@@ -1148,18 +1148,12 @@ pub(super) fn techno_common_steps(
             .body_facing(id)
             .unwrap_or_default()
             .current(sim.session.binary_frame());
-        let needs_self_damage = sim
-            .substrate
-            .entities
-            .get_mut_if(id, crate::sim::rocking::updates)
-            .is_some_and(|entity| {
-                crate::sim::rocking::update(
-                    entity,
-                    object,
-                    rules.general.fallback_coefficient,
-                    body_facing_current,
-                )
-            });
+        let needs_self_damage = sim.substrate.entities.update_rocking(
+            id,
+            object,
+            rules.general.fallback_coefficient,
+            body_facing_current,
+        );
         if needs_self_damage {
             // RockingUpdate70BC23..70BCA3 calls the actual receiver with
             // type Strength, Rules C4Warhead, ignore-defenses and arg6=false.

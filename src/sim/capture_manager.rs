@@ -2878,10 +2878,7 @@ pub(crate) fn capture_overload_aftermath(
         );
         substrate
             .entities
-            .get_mut(controller_id)
-            .expect("live overload controller remains represented")
-            .rocking_mut()
-            .set_vel_sideways_native(velocity);
+            .set_vel_sideways_native(controller_id, velocity);
     }
 }
 

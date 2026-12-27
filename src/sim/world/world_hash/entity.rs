@@ -97,6 +97,7 @@ pub(super) fn hash_entity(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    rocking: Option<&crate::sim::rocking::RockingState>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1128,7 +1129,7 @@ pub(super) fn hash_entity(
     // rate can select a different damping branch on the next visit, so the
     // presentation's fixed getters cannot stand in for retained state.
     // Drive/Ship slope state is hashed with its locomotor payload below.
-    if let Some(r) = entity.rocking() {
+    if let Some(r) = rocking {
         1u8.hash(hasher);
         r.native_bits().hash(hasher);
     } else {

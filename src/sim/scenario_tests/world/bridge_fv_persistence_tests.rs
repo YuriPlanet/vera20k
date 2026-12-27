@@ -44,7 +44,7 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
         // Recoil is not hashed in the authority fingerprint: the store's
         // `voxel_recoil_slot_at` is `pub(super)`, so this wire serializes
         // `None` on both sides (see E-CONSUMER-LIFECYCLE.md).
-        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, &damage_fires, None)).unwrap()),
+        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, &damage_fires, None, None)).unwrap()),
         "actor_in_logic":sim.in_logic_vector(actor.stable_id()),
         "bullets":bullets,
         "anims":sim.test_parts().substrate.anims.iter().map(|(_, anim)|
