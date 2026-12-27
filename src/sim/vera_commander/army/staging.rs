@@ -1,6 +1,56 @@
 //! Briefly close up a stretched column before the next step enters fire.
 use super::*;
 
+// Keep a few parallel lanes on open ground. Sort by lateral position so
+// units on opposite sides do not repeatedly cross through the column.
+pub(super) fn column(
+    sim: &Simulation,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    dangers: Option<&Dangers>,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    units: &[&Own],
+) {
+    let step = state.step;
+    let ground = |u: &&Own| !u.airborne && matches!(u.kind, Kind::Infantry | Kind::Vehicle);
+    let mut line: Vec<_> = units.iter().copied().filter(ground)
+        .filter(|u| !orders.held(u.id) && !u.docked && !u.deployed).collect();
+    let center = centroid(&line).unwrap_or(step);
+    if !tuning.next_gen || !tuning.group_forces || line.len() < 5
+        || distance_sq(center, step) <= 4
+    {
+        orders.march(state, units, step, tuning.next_gen);
+        return;
+    }
+    let dx = i64::from(step.0) - i64::from(center.0);
+    let dy = i64::from(step.1) - i64::from(center.1);
+    line.sort_by_key(|u| (dx * i64::from(u.cell.1) - dy * i64::from(u.cell.0), u.id));
+    let mut lanes = BTreeMap::<_, Vec<_>>::new();
+    let width = if line.len() < 9 { 3 } else { 5 };
+    let count = line.len();
+    for (i, u) in line.into_iter().enumerate() {
+        let side = (i * width / count) as i32 - (width / 2) as i32;
+        // place() points from its anchor to the second argument.
+        let at = place(step, center, 0, -side);
+        let goal = if at != step && distance_sq(at, step) <= tuning.leash.saturating_pow(2)
+            && !orders.blocks_ground_cell(at, u.kind == Kind::Infantry)
+            && !dangers.is_some_and(|d| d.defended(at))
+            && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, at, 0))
+        {
+            at
+        } else {
+            step
+        };
+        lanes.entry(goal).or_default().push(u);
+    }
+    lanes.entry(step).or_default().extend(units.iter().copied()
+        .filter(|u| !ground(u) || u.deployed));
+    for (goal, members) in lanes {
+        orders.march(state, &members, goal, true);
+    }
+}
+
 pub(super) fn regroup(
     sim: &Simulation,
     view: &View,
@@ -10,7 +60,7 @@ pub(super) fn regroup(
     group: &[&Own],
     center: (u16, u16),
 ) -> bool {
-    if group.len() < 12
+    if group.len() < 8
         || view.frame.saturating_sub(state.step_frame) >= 180
         || group
             .iter()

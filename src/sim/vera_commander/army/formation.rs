@@ -393,8 +393,7 @@ pub(super) fn gather_with_team(
             let cut_off: Vec<_> = elsewhere.into_iter().filter(|u| !launched(u)).collect();
             orders.attack_move(state, &reserve, post);
             hold_elsewhere(sim, profiles, state, orders, &cut_off, tuning);
-            let step = state.step;
-            orders.attack_move(state, &marching, step);
+            staging::column(sim, profiles, tuning, dangers, state, orders, &marching);
             return;
         }
     }
@@ -903,8 +902,7 @@ pub(super) fn gather_with_team(
         let cut_off: Vec<_> = elsewhere.into_iter().filter(|u| !launched(u)).collect();
         orders.attack_move(state, &reserve, post);
         hold_elsewhere(sim, profiles, state, orders, &cut_off, tuning);
-        let step = state.step;
-        orders.attack_move(state, &marching, step);
+        staging::column(sim, profiles, tuning, dangers, state, orders, &marching);
     } else {
         orders.attack_move(state, &away, post);
         hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);

@@ -728,3 +728,24 @@ fn mixed_home_guard_and_short_local_relief() {
     );
     assert!(quiet.into_groups().is_empty());
 }
+
+#[test]
+fn ground_columns_keep_their_sides_within_the_step_leash() {
+    let mut f = Field::new();
+    f.sim.spawn_object("TANK", "Americans", 12, 16, 0, &f.rules).unwrap();
+    let tanks: Vec<_> = (1..=10).rev().map(|id| Own {
+        cell: (20, 15 + id as u16), ..f.tank(id)
+    }).collect();
+    for (leash, width) in [(3, 5), (1, 3), (0, 1)] {
+        f.tuning.leash = leash;
+        let mut state = ArmyState { step: (28,20), ..Default::default() };
+        let mut orders = Orders::new(f.key("Americans"), 1000, 1000);
+        staging::column(&f.sim, &f.profiles, &f.tuning, None, &mut state, &mut orders,
+            &tanks.iter().collect::<Vec<_>>());
+        let goals: BTreeSet<_> = state.orders.values().map(|o| decode_cell_key(o.target)).collect();
+        assert_eq!(goals.len(), width);
+        assert!(goals.iter().all(|&g| distance_sq(g, state.step) <= leash * leash));
+        assert!(decode_cell_key(state.orders[&1].target).1 <= 20);
+        assert!(decode_cell_key(state.orders[&10].target).1 >= 20);
+    }
+}

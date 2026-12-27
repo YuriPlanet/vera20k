@@ -200,7 +200,8 @@ impl<'a> Orders<'a> {
             return self.attack_move(state,units,next);
         }
         let moving: Vec<_> = units.iter().copied().filter(|unit| {
-            !(unit.kind == super::Kind::Vehicle && unit.mission == Some(MissionType::Move)
+            !(matches!(unit.kind, super::Kind::Vehicle | super::Kind::Infantry)
+                && matches!(unit.mission, Some(MissionType::Move | MissionType::Attack))
                 && state.orders.get(&unit.id).is_some_and(|last| {
                     self.frame.saturating_sub(last.frame) < 120
                         && (super::keep_heading(state, unit, next, self.frame)

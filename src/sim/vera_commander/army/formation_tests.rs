@@ -552,7 +552,12 @@ fn an_advance_on_mobile_contacts_respects_alarms_and_regrouping() {
             assert!(
                 units
                     .iter()
-                    .all(|u| state.orders[&u.id].target == cell_key(state.step))
+                    .all(|u| {
+                        let order = state.orders[&u.id];
+                        let at = decode_cell_key(order.target);
+                        order.kind == ATTACK_MOVE && at.0 == state.step.0
+                            && distance_sq(at, state.step) <= tuning.leash * tuning.leash
+                    })
             );
         }
         state.mode

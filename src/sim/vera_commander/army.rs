@@ -2121,7 +2121,7 @@ pub(crate) fn think_keeping(
                     .filter(|e| e.kind.fights() || e.kind == Kind::Defense);
                 objective::engage(sim, profiles, state, orders, &chosen, threats);
             }
-            orders.attack_move(state, &chosen, cell);
+            orders.march(state, &chosen, cell, tuning.next_gen && alarm.approach.is_some() && state.mode != Mode::Retreat);
             defenders.extend(chosen);
         }
     }
@@ -3757,7 +3757,7 @@ fn advance_with_team(
     if tuning.next_gen && tuning.multi_tactics {
         staging::spread(sim, view, profiles, state, orders, &mut marching, tuning.leash, step);
     }
-    orders.march(state, &marching, step, tuning.next_gen);
+    staging::column(sim, profiles, tuning, dangers, state, orders, &marching);
 }
 
 /// Whether a bridge's deck lies between two objects, each a cell and
