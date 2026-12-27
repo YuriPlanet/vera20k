@@ -209,6 +209,19 @@ pub fn build_overlay_presentation(
         )
     });
 
+    // Warm the color page while loading a map with high bridges, even if
+    // its first camera is elsewhere. Runtime-created bodies can still
+    // request it on their first draw.
+    if let Some(atlas) = &bridge_atlas
+        && overlays.iter().any(|overlay| {
+            overlay_names.get(&overlay.overlay_id).is_some_and(|name| {
+                bridge_atlas::is_high_bridge_body_identity(overlay.overlay_id, name)
+            })
+        })
+    {
+        atlas.texture.for_draw();
+    }
+
     OverlayPresentationAssets {
         overlay_atlas: atlas,
         bridge_atlas,

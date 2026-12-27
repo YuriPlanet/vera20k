@@ -2,8 +2,8 @@
 //! world by copying only what changed (docs/en/sim-thread.md).
 //!
 //! Drawing reads its own copy of the world, never the live one: the live
-//! world and the copy share no storage. A copy of the whole terrain each tick
-//! would cost too much, so these containers record what a write changed, and
+//! world and the copy share only immutable chunks. Copying all the terrain
+//! each tick would cost too much, so these containers record changes and
 //! [`Synced::sync_into`] / [`ChunkedVec::sync_into`] bring the one copy last
 //! synced from them up to date by copying only that:
 //!
@@ -18,8 +18,9 @@
 //! type changes a value: equality, hashing and serialization are those of the
 //! content, and a clone is a full, independent value.
 
-use std::iter::Flatten;
+use std::iter::FlatMap;
 use std::ops::{Deref, DerefMut, Index, IndexMut};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A process-unique id for a synced container, so a source can tell the copy
@@ -188,11 +189,24 @@ impl<T> DerefMut for DerivedCache<T> {
 /// write costs the copy little, large enough that the change marks stay few.
 pub const CHUNK: usize = 256;
 
+/// The iterator types also serve borrowed `IntoIterator`. A mutable walk
+/// separates each chunk only when the iterator reaches it.
+pub type Cells<'a, T> =
+    FlatMap<std::slice::Iter<'a, Arc<Vec<T>>>, &'a [T], fn(&'a Arc<Vec<T>>) -> &'a [T]>;
+pub type CellsMut<'a, T> = FlatMap<
+    std::slice::IterMut<'a, Arc<Vec<T>>>,
+    &'a mut [T],
+    fn(&'a mut Arc<Vec<T>>) -> &'a mut [T],
+>;
+
 /// A vector whose presentation copy takes only the chunks of [`CHUNK`]
 /// elements a write touched.
 #[derive(Default)]
 pub struct ChunkedVec<T> {
-    chunks: Vec<Vec<T>>,
+    // A terrain block can be shared by the live, initial and visible maps.
+    // Detach before handing out any mutable access, including to a mirror.
+    // Keep the last block growable and the Arc header out of its allocation.
+    chunks: Vec<Arc<Vec<T>>>,
     len: usize,
     /// One bit per chunk written since the last sync.
     changed: Vec<u64>,
@@ -253,35 +267,34 @@ impl<T: Clone> ChunkedVec<T> {
             return None;
         }
         self.note(index / CHUNK);
-        Some(&mut self.chunks[index / CHUNK][index % CHUNK])
+        Some(&mut Arc::make_mut(&mut self.chunks[index / CHUNK])[index % CHUNK])
     }
 
     pub fn push(&mut self, value: T) {
         if self.len % CHUNK == 0 {
-            self.chunks.push(Vec::with_capacity(CHUNK));
+            self.chunks.push(Arc::new(Vec::with_capacity(CHUNK)));
         }
-        self.chunks
-            .last_mut()
-            .expect("a chunk for the push")
-            .push(value);
+        Arc::make_mut(self.chunks.last_mut().expect("a chunk for the push")).push(value);
         self.len += 1;
         self.note_all();
     }
 
-    pub fn iter(&self) -> Flatten<std::slice::Iter<'_, Vec<T>>> {
-        self.chunks.iter().flatten()
+    pub fn iter(&self) -> Cells<'_, T> {
+        self.chunks.iter().flat_map(|chunk| chunk.as_slice())
     }
 
     /// Every element mutably; the copy takes every chunk again.
-    pub fn iter_mut(&mut self) -> Flatten<std::slice::IterMut<'_, Vec<T>>> {
+    pub fn iter_mut(&mut self) -> CellsMut<'_, T> {
         self.note_all();
-        self.chunks.iter_mut().flatten()
+        self.chunks
+            .iter_mut()
+            .flat_map(|chunk| Arc::make_mut(chunk).as_mut_slice())
     }
 
     /// Set every element to `value`.
     pub fn fill(&mut self, value: T) {
         for chunk in &mut self.chunks {
-            chunk.fill(value.clone());
+            Arc::make_mut(chunk).fill(value.clone());
         }
         self.note_all();
     }
@@ -300,7 +313,7 @@ impl<T: Clone> ChunkedVec<T> {
         let mut left = len;
         while left > 0 {
             let take = left.min(CHUNK);
-            chunks.push(vec![value.clone(); take]);
+            chunks.push(Arc::new(vec![value.clone(); take]));
             left -= take;
         }
         Self {
@@ -358,7 +371,7 @@ impl<T: Clone> From<Vec<T>> for ChunkedVec<T> {
             if chunk.is_empty() {
                 break;
             }
-            chunks.push(chunk);
+            chunks.push(Arc::new(chunk));
         }
         Self {
             chunks,
@@ -472,7 +485,7 @@ impl<'de, T: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for Chunke
 
 impl<'a, T: Clone> IntoIterator for &'a mut ChunkedVec<T> {
     type Item = &'a mut T;
-    type IntoIter = Flatten<std::slice::IterMut<'a, Vec<T>>>;
+    type IntoIter = CellsMut<'a, T>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()
@@ -481,7 +494,7 @@ impl<'a, T: Clone> IntoIterator for &'a mut ChunkedVec<T> {
 
 impl<'a, T: Clone> IntoIterator for &'a ChunkedVec<T> {
     type Item = &'a T;
-    type IntoIter = Flatten<std::slice::Iter<'a, Vec<T>>>;
+    type IntoIter = Cells<'a, T>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -491,6 +504,34 @@ impl<'a, T: Clone> IntoIterator for &'a ChunkedVec<T> {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_blocks_detach_on_write_and_resync_without_mutating_older_views() {
+        let mut live: ChunkedVec<u32> = (0..(CHUNK * 2 + 1) as u32).collect();
+        let initial = live.clone();
+        let mut mirror = ChunkedVec::new();
+        live.sync_into(&mut mirror);
+        for i in 0..3 {
+            assert!(Arc::ptr_eq(&initial.chunks[i], &mirror.chunks[i]));
+        }
+        live[CHUNK + 1] = 7;
+        assert!(!Arc::ptr_eq(&live.chunks[1], &initial.chunks[1]));
+        assert!(Arc::ptr_eq(&live.chunks[0], &initial.chunks[0]));
+        assert_eq!(mirror[CHUNK + 1], (CHUNK + 1) as u32);
+        live.sync_into(&mut mirror);
+        assert!(Arc::ptr_eq(&live.chunks[1], &mirror.chunks[1]));
+        *mirror.iter_mut().next().unwrap() = 11;
+        assert_eq!(live[0], 0);
+        assert!(Arc::ptr_eq(&live.chunks[2], &mirror.chunks[2]));
+        live.push(42);
+        live.sync_into(&mut mirror);
+        assert_eq!(live, mirror);
+        assert_eq!(initial.len(), CHUNK * 2 + 1);
+        mirror.fill(99);
+        assert_eq!(live[CHUNK + 1], 7);
+        assert_eq!(initial[CHUNK + 1], (CHUNK + 1) as u32);
+        assert_eq!(live[CHUNK * 2 + 1], 42);
+    }
 
     #[test]
     fn a_sync_copies_only_the_chunks_written_since_the_last() {

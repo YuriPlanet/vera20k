@@ -52,11 +52,51 @@ fn family_name(width: f32) -> String {
 
 /// GAME.FNT's TrueType faces, as designed and narrowed.
 pub struct FntFont {
-    /// Each face's width, as a share of the designed one, and its bytes: as
-    /// designed first, then each width a [`super::Fit`] step narrows to.
-    pub faces: Vec<(f32, Vec<u8>)>,
+    pub(super) source: FaceSource,
     /// The glyph each mapped code point draws with, in every face.
     pub glyph_ids: std::collections::HashMap<u16, u16>,
+}
+
+/// All widths share a single set of rectangle coordinates. Keep these in
+/// pixel units until the engine asks for the corresponding face.
+pub(super) struct FaceSource {
+    pixels: Vec<PixelGlyph>,
+    missing: Option<PixelGlyph>,
+    groups: Vec<[u32; 3]>,
+    baseline_row: u32,
+    cell_height: u32,
+    bitmap_rows: u32,
+}
+
+impl FaceSource {
+    pub(super) fn face(&self, width: f32) -> Vec<u8> {
+        let baseline_row = self.baseline_row;
+        let latin_px = units_per_pixel(0x41);
+        let ascent = baseline_row as i32 * latin_px;
+        let descent = (self.bitmap_rows as i32 - baseline_row as i32) * latin_px;
+        let line_gap = (self.cell_height as i32 - self.bitmap_rows as i32).max(0) * latin_px;
+        let mut glyphs = Vec::with_capacity(self.pixels.len() + 1);
+        glyphs.push(match &self.missing {
+            Some(glyph) => glyph.outline(baseline_row, width),
+            None => {
+                GlyphOutline::empty((5.0 * units_per_pixel(0x58) as f32 * width).round() as i32)
+            }
+        });
+        glyphs.extend(
+            self.pixels
+                .iter()
+                .map(|glyph| glyph.outline(baseline_row, width)),
+        );
+        Writer::new(
+            &glyphs,
+            &self.groups,
+            ascent,
+            descent,
+            line_gap,
+            &family_name(width),
+        )
+        .finish()
+    }
 }
 
 impl FntFont {
@@ -84,20 +124,6 @@ impl FntFont {
                 PixelGlyph::merge(glyph, rows, units_per_pixel(u32::from(cp)), &mut scratch)
             })
             .collect();
-        let outlines = |width: f32| {
-            let mut glyphs: Vec<GlyphOutline> = Vec::with_capacity(pixels.len() + 1);
-            glyphs.push(match &stand_in {
-                Some(glyph) => glyph.outline(baseline_row, width),
-                None => GlyphOutline::empty((5.0 * stand_in_px as f32 * width).round() as i32),
-            });
-            glyphs.extend(
-                pixels
-                    .iter()
-                    .map(|glyph| glyph.outline(baseline_row, width)),
-            );
-            glyphs
-        };
-
         // Format-12 groups: runs of consecutive code points on consecutive
         // glyph ids (glyph i + 1 is the i-th code point).
         let mut groups: Vec<[u32; 3]> = Vec::new();
@@ -114,24 +140,20 @@ impl FntFont {
             }
         }
 
-        let latin_px = units_per_pixel(0x41);
-        let ascent = baseline_row as i32 * latin_px;
-        let descent = (rows as i32 - baseline_row as i32) * latin_px;
-        let line_gap = (fnt.cell_height as i32 - rows as i32).max(0) * latin_px;
-        let faces = super::Fit::widths()
-            .map(|width| {
-                let glyphs = outlines(width);
-                let family = family_name(width);
-                let writer = Writer::new(&glyphs, &groups, ascent, descent, line_gap, &family);
-                (width, writer.finish())
-            })
-            .collect();
+        let source = FaceSource {
+            pixels,
+            missing: stand_in,
+            groups,
+            baseline_row,
+            bitmap_rows: rows,
+            cell_height: fnt.cell_height,
+        };
         let glyph_ids = codepoints
             .iter()
             .enumerate()
             .map(|(index, &(cp, _))| (cp, index as u16 + 1))
             .collect();
-        Self { faces, glyph_ids }
+        Self { source, glyph_ids }
     }
 }
 
@@ -143,7 +165,8 @@ struct PixelGlyph {
     /// Bitmap width in pixels.
     width: usize,
     /// `[x0, x1, top row, row below]` in pixels, in the order they close.
-    rects: Vec<[usize; 4]>,
+    // A bitmap glyph is at most 256 columns and 255 rows.
+    rects: Box<[[u16; 4]]>,
 }
 
 /// [`PixelGlyph::merge`]'s row buffers, kept from glyph to glyph.
@@ -195,13 +218,17 @@ impl PixelGlyph {
                     runs.remove(at);
                     next_open.push((x0, x1, top));
                 } else {
-                    rects.push([x0, x1, top, y]);
+                    rects.push([x0, x1, top, y].map(|value| value as u16));
                 }
             }
             next_open.extend(runs.iter().map(|&(x0, x1)| (x0, x1, y)));
             std::mem::swap(open, next_open);
         }
-        Self { px, width, rects }
+        Self {
+            px,
+            width,
+            rects: rects.into_boxed_slice(),
+        }
     }
 
     /// The glyph in font units, columns `narrow` times as wide.
@@ -212,7 +239,14 @@ impl PixelGlyph {
         let rects = self
             .rects
             .iter()
-            .map(|&[x0, x1, top, bottom]| [column(x0), row(bottom), column(x1), row(top)])
+            .map(|&[x0, x1, top, bottom]| {
+                [
+                    column(x0.into()),
+                    row(bottom.into()),
+                    column(x1.into()),
+                    row(top.into()),
+                ]
+            })
             .collect();
         GlyphOutline::empty(column(self.width + 1)).with_rects(rects)
     }

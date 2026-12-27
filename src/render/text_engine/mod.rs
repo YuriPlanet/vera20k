@@ -74,11 +74,6 @@ impl Fit {
     fn width(self) -> f32 {
         FIT_STEPS[usize::from(self.0)]
     }
-
-    /// Each width the steps narrow text to, as designed first.
-    fn widths() -> impl Iterator<Item = f32> {
-        FIT_STEPS.into_iter()
-    }
 }
 
 /// One positioned glyph of a shaped line, in native pixels.
@@ -158,6 +153,7 @@ pub struct TextEngine {
     /// GAME.FNT's family at each width a [`Fit`] narrows to, as designed
     /// first ([`fnt_font`]).
     original_families: Vec<(f32, String)>,
+    original_source: Option<fnt_font::FaceSource>,
     /// GAME.FNT's slot and the glyph each of its code points draws with.
     original_slot: Option<u16>,
     noto: bool,
@@ -230,6 +226,7 @@ impl TextEngine {
             arrivals_seen: 0,
             font_folder,
             original_families: Vec::new(),
+            original_source: None,
             original_slot: None,
             noto: false,
             layouts: HashMap::new(),
@@ -346,14 +343,30 @@ impl TextEngine {
     pub fn set_original_font(&mut self, font: fnt_font::FntFont) {
         let first_slot = self.slots.len() as u16;
         self.original_families.clear();
-        for (width, data) in font.faces {
-            let families = self.register(Blob::new(Arc::new(data)), 0.0, true);
-            if let Some(family) = families.into_iter().next() {
-                self.original_families.push((width, family));
-            }
-        }
+        self.original_source = Some(font.source);
+        self.ensure_original_width(Fit::NONE);
         self.original_slot = (usize::from(first_slot) < self.slots.len()).then_some(first_slot);
         self.clear_layouts();
+    }
+
+    /// The full-width face owns the original slot. Narrow faces use the
+    /// same glyph order and rounding, and only occupy slots once requested.
+    fn ensure_original_width(&mut self, fit: Fit) {
+        let Some(source) = &self.original_source else {
+            return;
+        };
+        let width = fit.width();
+        if self.original_families.iter().any(|&(w, _)| w == width) {
+            return;
+        }
+        let data = source.face(width);
+        let families = self.register(Blob::new(Arc::new(data)), 0.0, true);
+        if let Some(family) = families.into_iter().next() {
+            self.original_families.push((width, family));
+            if self.original_families.len() == FIT_STEPS.len() {
+                self.original_source = None;
+            }
+        }
     }
 
     /// Read the interface language (`i18n::interface_language`) again when
@@ -437,6 +450,9 @@ impl TextEngine {
             self.fetch_fonts_for(text);
             // A font read from the languages folder has already come.
             self.add_fetched_fonts();
+        }
+        if !text.is_empty() && fit != Fit::NONE {
+            self.ensure_original_width(fit);
         }
         crate::render::text_audit::laid_out(text);
         let shaped = Arc::new(self.shape_uncached(text, max_width, fit, bold));
@@ -956,6 +972,25 @@ mod tests {
         assert!(glyphs.iter().all(|g| g.font == original && g.id != 0));
         let alpha = draw(&mut engine, text, 1.0, 200, 24);
         assert!(alpha.contains(&255) && alpha.iter().all(|&a| a == 0 || a == 255));
+    }
+
+    #[test]
+    fn original_font_builds_each_width_on_demand_in_any_order() {
+        let mut engine = TextEngine::without_fnt(None);
+        let original = engine.original_slot();
+        assert_eq!(engine.original_families.len(), 1);
+        let label = "Units ready";
+        let plain = engine.shape(label, 0, Fit::NONE);
+        let tight = engine.shape(label, 0, Fit::TIGHTEST);
+        assert_eq!(engine.original_families.len(), 2);
+        assert!(engine.original_source.is_some());
+        let again = engine.shape(label, 0, Fit::TIGHTEST);
+        assert!(Arc::ptr_eq(&tight, &again));
+        let middle = engine.shape(label, 0, Fit::NONE.tighter().unwrap());
+        assert!(tight.width() < middle.width() && middle.width() < plain.width());
+        assert_eq!(engine.original_slot(), original);
+        assert_eq!(engine.original_families.len(), FIT_STEPS.len());
+        assert!(engine.original_source.is_none());
     }
 
     #[test]
