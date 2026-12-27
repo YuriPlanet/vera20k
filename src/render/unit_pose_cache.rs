@@ -353,6 +353,10 @@ impl VxlPoseFrameCache {
             let Some(pixels) = self.entry_pixels(&part.entry) else {
                 return false;
             };
+            if !body.needs_coverage() {
+                body.stamp_pose(&pixels, None, [width, height], part.point);
+                continue;
+            }
             let corner = part
                 .entry
                 .uv_origin
@@ -453,7 +457,7 @@ impl VxlPoseFrameCache {
                 if let Some(&entry) = self.stable_shadows.get(&stable_key) {
                     return Some(entry);
                 }
-                let sprite = atlas.masked_shadow(key, body_offset, |body| {
+                let sprite = atlas.masked_shadow(key, body_offset, true, |body| {
                     self.stamp_shadow_parts(atlas, parts, body)
                 })?;
                 let bounds = Some([
@@ -511,7 +515,7 @@ impl VxlPoseFrameCache {
         {
             return Some(*entry);
         }
-        let sprite = atlas.masked_shadow(key, body_offset, |body| {
+        let sprite = atlas.masked_shadow(key, body_offset, self.hd, |body| {
             self.stamp_shadow_parts(atlas, parts, body)
         })?;
         let bounds = Some([

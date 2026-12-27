@@ -23,6 +23,7 @@ pub struct UnitShadowPart {
 pub struct ShadowBody {
     native: Vec<u8>,
     subpixels: Option<Vec<u8>>,
+    native_pose: bool,
 }
 
 impl ShadowBody {
@@ -30,6 +31,7 @@ impl ShadowBody {
         Self {
             native: vec![0; 256 * 256],
             subpixels: hd.then(|| vec![0; 256 * 256]),
+            native_pose: false,
         }
     }
 
@@ -47,6 +49,10 @@ impl ShadowBody {
         }
     }
 
+    pub(in crate::render) fn needs_coverage(&self) -> bool {
+        self.subpixels.is_some()
+    }
+
     pub(in crate::render) fn stamp_pose(
         &mut self,
         pixels: &[u8],
@@ -57,6 +63,7 @@ impl ShadowBody {
         let mask = hd
             .filter(|samples| self.subpixels.is_some() && samples.len() == 4 * pixels.len())
             .map(|samples| Coverage::new(samples, size[0]));
+        self.native_pose |= self.needs_coverage() && mask.is_none();
         self.stamp(pixels, mask.as_ref(), size, point);
     }
 }
@@ -89,8 +96,9 @@ impl UnitAtlas {
 
     /// Fill only on the first supported request since the image cache's
     /// `flushes`-th flush. `stamp` composes the exact parts and anchor
-    /// offsets of this Unit's visible body draw. Hits perform no body
-    /// composition, pixel filtering, or texture upload. A fill reaches the
+    /// offsets of this Unit's visible body draw. A pose seen only at native
+    /// resolution can supply a finer mask on the first close view. That
+    /// refresh leaves the native mask and its accounting intact. A fill reaches the
     /// template's page at the next [`Self::upload`].
     pub fn prepare_native_shadow_with(
         &self,
@@ -98,43 +106,58 @@ impl UnitAtlas {
         flushes: u32,
         stamp: impl FnOnce(&mut ShadowBody) -> bool,
     ) -> bool {
-        if self
+        let cached = self
             .picture(key)
-            .is_some_and(|p| p.mask.is_some_and(|mask| mask.flushes == flushes))
+            .and_then(|p| p.mask)
+            .filter(|m| m.flushes == flushes);
+        if let Some(mask) = cached
+            && !(self.hd_voxels && mask.refresh_hd)
         {
             return true;
         }
-        let Some(sprite) = self.masked_shadow(key, [0, 0], stamp) else {
-            return false;
+        let mut native_pose = false;
+        let Some(sprite) = self.masked_shadow(key, [0, 0], true, |body| {
+            let stamped = stamp(body);
+            native_pose = body.native_pose;
+            stamped
+        }) else {
+            return cached.is_some();
         };
         let mut resident = self.resident.borrow_mut();
         let Some(&index) = resident.entries.get(key) else {
             return false;
         };
         let picture = &mut resident.pictures[index];
-        let entry = picture.entry;
-        let pool_bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
-            &sprite.palette_indices,
-            entry.pixel_size.map(|side| side as u32),
-            [entry.offset_x, entry.offset_y],
-            None,
-        );
-        // Only the upload needs the composed pixels. Later draws reuse
-        // the byte count without rescanning the mask.
-        picture.mask = Some(MaskStamp {
-            flushes,
-            pool_bytes,
-        });
+        let native_write = if let Some(mask) = cached {
+            picture.mask = Some(MaskStamp {
+                refresh_hd: false,
+                ..mask
+            });
+            None
+        } else {
+            let entry = picture.entry;
+            let pool_bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
+                &sprite.palette_indices,
+                entry.pixel_size.map(|side| side as u32),
+                [entry.offset_x, entry.offset_y],
+                None,
+            );
+            picture.mask = Some(MaskStamp {
+                refresh_hd: native_pose && !self.hd_voxels,
+                flushes,
+                pool_bytes,
+            });
+            Some(AtlasWrite::Shadow(sprite.palette_indices))
+        };
         if let Some(hd) = sprite.hd {
             let pixels = std::sync::Arc::unwrap_or_clone(hd).palette_indices;
             if picture.pending_hd.replace(pixels).is_none() {
                 resident.hd_uploads.push(index);
             }
         }
-        resident.uploads.push(PendingTexels {
-            index,
-            write: AtlasWrite::Shadow(sprite.palette_indices),
-        });
+        if let Some(write) = native_write {
+            resident.uploads.push(PendingTexels { index, write });
+        }
         true
     }
 
@@ -177,6 +200,7 @@ impl UnitAtlas {
         &self,
         key: &UnitSpriteKey,
         body_offset: [i32; 2],
+        hd: bool,
         stamp: impl FnOnce(&mut ShadowBody) -> bool,
     ) -> Option<super::vxl_raster::VxlSprite> {
         self.get(key).filter(|e| e.native_draw_bounds.is_some())?;
@@ -186,7 +210,7 @@ impl UnitAtlas {
             let template = resident.rendered_by_key(key)?;
             (
                 template.pixels.clone(),
-                template.coverage.is_some(),
+                hd && template.coverage.is_some(),
                 template.entry.pixel_size[0] as u32,
                 template.entry.pixel_size[1] as u32,
                 [template.entry.offset_x, template.entry.offset_y],

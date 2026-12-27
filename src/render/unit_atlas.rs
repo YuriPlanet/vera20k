@@ -634,6 +634,8 @@ struct Picture {
 
 #[derive(Clone, Copy)]
 struct MaskStamp {
+    /// A frame-local pose had only native pixels before the first zoom.
+    refresh_hd: bool,
     flushes: u32,
     pool_bytes: u32,
 }
