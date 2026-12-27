@@ -2092,12 +2092,16 @@ fn think_with_cache(
         if let Some(power) = sim.power_states().get(&owner) {
             caps.limit_to_grid(power, sim.session().binary_frame());
         }
-        expansion_defense(rules, sim.interner(), profiles, &caps, &outpost_raids, |tower| {
+        expansion_defense(rules, sim.interner(), profiles, &caps, &outpost_raids, |tower, raid| {
             if site_failed(house, tower.base_plan_type_index) || !roster.can_build(sim, rules, tower) {
                 return None;
             }
             let cost = sim.cost_of(owner, tower, rules).max(0);
-            (cost <= money / 2).then_some(cost)
+            if cost > money / 2 {
+                return None;
+            }
+            sim.yard_tower_site(rules, owner, tower, raid)?;
+            Some(cost)
         })
     };
     // Secure the PCV prerequisite before late-game structures consume
@@ -2422,7 +2426,7 @@ fn think_with_cache(
     // Placement runs after this think. Keep the actual local contact
     // even if the unit representing its formation is far from the yard.
     // Do this after the force totals already counted those members.
-    for raid in outpost_raids {
+    for (raid, _) in outpost_raids {
         if state.memory.objects.contains_key(&raid.id) {
             continue;
         }
@@ -2668,7 +2672,7 @@ fn outpost_raiders<'a>(
     rules: &RuleSet,
     view: &'a view::View,
     profiles: &model::Profiles,
-) -> Vec<&'a view::Seen> {
+) -> Vec<(&'a view::Seen, crate::sim::ai_tower_caps::YardRaid)> {
     use crate::sim::ai_tower_caps::{industrial_center, yard_raiders};
     let owner = view.owner;
     let Some(core) = industrial_center(entities, interner, rules, owner) else {
@@ -2688,11 +2692,14 @@ fn outpost_raiders<'a>(
             .iter()
             .filter(|e| e.hp > 0 && view.enemies.contains(&e.owner))
             .map(|e| (e.type_id, e.cell));
-        for (ty, cell) in yard_raiders(entities, interner, rules, owner, core, building, contacts) {
+        for threat in yard_raiders(entities, interner, rules, owner, core, building, contacts) {
             if let Some(raid) = intruders.iter().copied().find(|e| {
-                e.type_id == ty && e.cell == cell && e.hp > 0 && view.enemies.contains(&e.owner)
+                e.type_id == threat.type_id
+                    && e.cell == threat.cell
+                    && e.hp > 0
+                    && view.enemies.contains(&e.owner)
             }) {
-                result.push(raid);
+                result.push((raid, threat));
             }
         }
     }
@@ -2706,12 +2713,15 @@ fn expansion_defense(
     interner: &StringInterner,
     profiles: &model::Profiles,
     caps: &crate::sim::ai_tower_caps::Towers,
-    raids: &[&view::Seen],
-    price: impl Fn(&crate::rules::object_type::ObjectType) -> Option<i32>,
+    raids: &[(&view::Seen, crate::sim::ai_tower_caps::YardRaid)],
+    price: impl Fn(
+        &crate::rules::object_type::ObjectType,
+        &crate::sim::ai_tower_caps::YardRaid,
+    ) -> Option<i32>,
 ) -> Option<i32> {
     use crate::rules::object_type::ObjectCategory;
     use crate::sim::ai_tower_caps::yard_gun;
-    raids.iter().find_map(|raid| {
+    raids.iter().find_map(|(raid, approach)| {
         let target = profiles.get(raid.type_id)?;
         let threat = interner.object_type(raid.type_id, rules)?;
         rules
@@ -2725,7 +2735,7 @@ fn expansion_defense(
                     .and_then(|id| profiles.get(id))
                     .is_some_and(|gun| gun.rate_vs(target) > 0)
             })
-            .filter_map(|b| Some((price(b)?, b.base_plan_type_index)))
+            .filter_map(|b| Some((price(b, approach)?, b.base_plan_type_index)))
             .min()
             .map(|(_, index)| index)
     })

@@ -20,9 +20,10 @@ mod's rules turn it on. Stock maps play as before.
 To play with it on any map, tick **Dropships** in the Game Options of a
 skirmish, or of a LAN or custom online room you host. Every player can then buy
 up to ten units with their own credits, and two dropships land them. The box is
-off in every new room and online games with it are unranked. Quick Match,
-campaigns and co-op campaign rooms play without it; the Cooperative game mode can
-use it. Computer players buy no units.
+off in every new room and stays ticked when your room comes back after a match.
+Online games with it are unranked. Quick Match, campaigns and co-op campaign
+rooms play without it; the Cooperative game mode can use it. Computer players buy
+no units.
 
 A mod, a mode or a map that sets `DropshipCount` in `[General]` keeps its own
 number, `0` included, and so does a map with `StartingDropships` in `[Basic]`. A

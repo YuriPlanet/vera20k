@@ -397,6 +397,72 @@ fn provides_paradrop(rules: &RuleSet, building: &ObjectType) -> bool {
             .any(|name| crate::sim::commander_bridge::commander_takes_paradrop(rules, name))
 }
 
+impl crate::sim::world::Simulation {
+    /// Use the placement search before buying the gun, while the current
+    /// survey still belongs to the commander job.
+    pub fn yard_tower_site(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        ty: &ObjectType,
+        raid: &crate::sim::ai_tower_caps::YardRaid,
+    ) -> Option<(i16, i16)> {
+        yard_tower_site(
+            &OpenSiteTest {
+                bounds: self.playfield_bounds(),
+                placement_depth: self.object_placement_scope_depth(),
+                substrate: &self.substrate,
+                interner: &self.interner,
+                terrain_objects: &self.terrain_objects,
+                session: &self.session,
+                debug_tools: &self.debug_tools,
+                alliances: &self.house_alliances,
+                houses: &self.houses,
+                map: &self.map,
+                terrain: self.map.resolved_terrain.as_ref()?,
+                rules,
+                owner,
+                ty,
+            },
+            raid,
+        )
+    }
+}
+
+fn yard_tower_site(
+    test: &OpenSiteTest,
+    raid: &crate::sim::ai_tower_caps::YardRaid,
+) -> Option<(i16, i16)> {
+    let target = test.interner.object_type(raid.type_id, test.rules)?;
+    let range = i64::from(crate::sim::ai_tower_caps::yard_gun_range(
+        test.rules, test.ty, target,
+    )?);
+    let (w, h) = foundation_size(test.ty);
+    let (x, y) = raid.center;
+    let level = test.level(x, y);
+    let front = (i32::from(raid.cell.0) - x, i32::from(raid.cell.1) - y);
+    let mut candidates = Vec::new();
+    for dx in -5..=5 {
+        for dy in -5..=5 {
+            if dx * dx + dy * dy > 25 || dx * front.0 + dy * front.1 <= 0 {
+                continue;
+            }
+            let point = (x + dx, y + dy);
+            let (Ok(a), Ok(b)) = (u16::try_from(point.0), u16::try_from(point.1)) else {
+                continue;
+            };
+            let sq = |p| crate::sim::ai_tower_caps::distance_sq((a, b), p);
+            if sq(raid.approach) <= range * range {
+                candidates.push((sq(raid.cell), point.0 - w / 2, point.1 - h / 2));
+            }
+        }
+    }
+    candidates.sort_unstable();
+    candidates
+        .into_iter()
+        .find_map(|(_, a, b)| test.admits(a, b, level))
+}
+
 /// Defend an attacked outpost first. A captured airport still waits
 /// until the main base is guarded and no raider is near it.
 fn forward_defense(test: &OpenSiteTest) -> Option<(i16, i16)> {
@@ -448,7 +514,7 @@ fn forward_defense(test: &OpenSiteTest) -> Option<(i16, i16)> {
             i32::from(entity.position.rx()) + aw / 2,
             i32::from(entity.position.ry()) + ah / 2,
         );
-        let front = if site.construction_yard {
+        if site.construction_yard {
             let Some(core) = scene.industry else { continue };
             let enemies = test
                 .houses
@@ -465,7 +531,7 @@ fn forward_defense(test: &OpenSiteTest) -> Option<(i16, i16)> {
                         && test.session.battle_frame().saturating_sub(e.seen) <= RAID_FRAMES
                 })
                 .map(|e| (e.type_id, e.cell));
-            let Some((_, cell)) = crate::sim::ai_tower_caps::yard_raiders(
+            if let Some(position) = crate::sim::ai_tower_caps::yard_raiders(
                 &test.substrate.entities,
                 test.interner,
                 test.rules,
@@ -474,43 +540,31 @@ fn forward_defense(test: &OpenSiteTest) -> Option<(i16, i16)> {
                 entity,
                 enemies,
             )
-            .into_iter()
-            .find(|&(id, _)| {
-                test.interner
-                    .object_type(id, test.rules)
-                    .is_some_and(|attacker| {
-                        crate::sim::ai_tower_caps::yard_gun(test.rules, ty, attacker)
-                    })
-            }) else {
-                continue;
-            };
-            (i32::from(cell.0), i32::from(cell.1))
-        } else {
-            if !scene.raids.is_empty()
-                || distance(at, scene.center) <= 14
-                || scene.ground_defenses.iter().any(|&d| distance(at, d) <= 7)
+            .iter()
+            .find_map(|raid| yard_tower_site(test, raid))
             {
-                continue;
+                return Some(position);
             }
-            let Some(&front) = scene.threats.iter().min_by_key(|&&t| distance(at, t)) else {
-                continue;
-            };
-            if distance(at, front) >= distance(scene.center, front) {
-                continue;
-            }
-            front
+            continue;
+        }
+        if !scene.raids.is_empty()
+            || distance(at, scene.center) <= 14
+            || scene.ground_defenses.iter().any(|&d| distance(at, d) <= 7)
+        {
+            continue;
+        }
+        let Some(&front) = scene.threats.iter().min_by_key(|&&t| distance(at, t)) else {
+            continue;
         };
+        if distance(at, front) >= distance(scene.center, front) {
+            continue;
+        }
         let level = test.level(at.0, at.1);
         for dy in -5..=5 {
             for dx in -5..=5 {
                 let cell = (at.0 + dx, at.1 + dy);
                 if distance(cell, at) <= 5 && distance(cell, front) < distance(at, front) {
-                    candidates.push((
-                        (!site.construction_yard, distance(cell, front)),
-                        cell.0 - w / 2,
-                        cell.1 - h / 2,
-                        level,
-                    ));
+                    candidates.push((distance(cell, front), cell.0 - w / 2, cell.1 - h / 2, level));
                 }
             }
         }

@@ -1074,6 +1074,7 @@ mod tests {
     fn an_online_round_continues_in_its_room() {
         let (mut session, _) = frozen_in(NetworkReturnContext::Wol, 0);
         session.set_network_room_return(NetworkRoomReturn::Wol {
+            dropships: true,
             cooperative: None,
             campaign: None,
         });
@@ -1095,6 +1096,7 @@ mod tests {
         assert_eq!(
             session.take_network_room_return(),
             NetworkRoomReturn::Wol {
+                dropships: true,
                 cooperative: Some(CooperativeResume {
                     mode_id,
                     scenario: 1

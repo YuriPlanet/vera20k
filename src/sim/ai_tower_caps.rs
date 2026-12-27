@@ -205,7 +205,7 @@ pub fn flier_worth(rules: &RuleSet, ty: &ObjectType) -> i64 {
 
 // Both a full map diagonal and a modded weapon range can exceed
 // i32 when squared. Widen before either multiplication.
-fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i64 {
+pub(crate) fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i64 {
     let dx = i64::from(a.0) - i64::from(b.0);
     let dy = i64::from(a.1) - i64::from(b.1);
     dx * dx + dy * dy
@@ -327,6 +327,15 @@ fn yard_approach(yard: (u16, u16), size: (u16, u16), from: (u16, u16), range: i3
     (project(edge.0, from.0), project(edge.1, from.1))
 }
 
+/// A contact and the approach a new defense must cover.
+#[derive(Clone, Copy)]
+pub struct YardRaid {
+    pub type_id: InternedId,
+    pub cell: (u16, u16),
+    pub(crate) center: (i32, i32),
+    pub(crate) approach: (u16, u16),
+}
+
 /// The nearest short-range attacker of each type at a remote yard.
 /// Decide which guns work once per type, even in a large formation.
 pub fn yard_raiders(
@@ -337,7 +346,7 @@ pub fn yard_raiders(
     core: (u16, u16),
     yard: &crate::sim::game_entity::GameEntity,
     enemies: impl Iterator<Item = (InternedId, (u16, u16))>,
-) -> Vec<(InternedId, (u16, u16))> {
+) -> Vec<YardRaid> {
     let site = (yard.position.rx(), yard.position.ry());
     if distance_sq(site, core) <= 14 * 14 {
         return Vec::new();
@@ -425,14 +434,21 @@ pub fn yard_raiders(
             continue;
         }
         // A covered contact must not hide an uncovered one of its type.
-        let entry = closest.entry(id).or_insert((distance, cell));
-        *entry = (*entry).min((distance, cell));
+        let entry = closest.entry(id).or_insert((distance, cell, approach));
+        *entry = (*entry).min((distance, cell, approach));
     }
+    let (w, h) = crate::sim::ai_base_site::foundation_size(building);
+    let center = (i32::from(site.0) + w / 2, i32::from(site.1) + h / 2);
     let mut raids: Vec<_> = closest
         .into_iter()
-        .map(|(id, (_, cell))| (id, cell))
+        .map(|(type_id, (_, cell, approach))| YardRaid {
+            type_id,
+            cell,
+            center,
+            approach,
+        })
         .collect();
-    raids.sort_unstable_by_key(|&(id, cell)| (distance_sq(site, cell), cell, id));
+    raids.sort_unstable_by_key(|raid| (distance_sq(site, raid.cell), raid.cell, raid.type_id));
     raids
 }
 
@@ -441,7 +457,11 @@ pub fn yard_gun(rules: &RuleSet, tower: &ObjectType, attacker: &ObjectType) -> b
     yard_gun_range(rules, tower, attacker).is_some()
 }
 
-fn yard_gun_range(rules: &RuleSet, tower: &ObjectType, attacker: &ObjectType) -> Option<i32> {
+pub(crate) fn yard_gun_range(
+    rules: &RuleSet,
+    tower: &ObjectType,
+    attacker: &ObjectType,
+) -> Option<i32> {
     let fits = match attacker.category {
         ObjectCategory::Infantry => tower.anti_infantry_value > 0,
         ObjectCategory::Vehicle => tower.anti_armor_value > 0,

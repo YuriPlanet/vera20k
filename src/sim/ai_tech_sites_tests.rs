@@ -1902,3 +1902,55 @@ fn outpost_cover_must_reach_each_attackers_side_and_acquire_its_target() {
         .unwrap();
     assert_eq!(pick(&sim), None);
 }
+
+#[test]
+fn a_short_gun_cannot_cover_a_distant_firing_line_from_the_yard() {
+    let rules = tech_rules_with_extra(
+        false,
+        "[InfantryTypes]\n0=RAIDER\n[RAIDER]\nStrength=100\nSpeed=5\nPrimary=LongGun\n\
+         [Warheads]\n0=AP\n[LongGun]\nDamage=10\nRange=7\nWarhead=AP\n\
+         [BuildingTypes]\n16=SHORT\n[SHORT]\nStrength=300\nCost=100\nIsBaseDefense=yes\nAntiInfantryValue=10\nPrimary=ShortGun\nAdjacent=4\n\
+         [ShortGun]\nDamage=10\nRange=1\nWarhead=AP\n[PILL]\nAdjacent=4\n",
+    );
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let yard = sim
+        .spawn_object("YARD", "Russians", 49, 30, 0, &rules)
+        .unwrap();
+    let unit = sim.interner.get("RAIDER").unwrap();
+    let enemy = sim.interner.get("Americans").unwrap();
+    let short = rules.object("SHORT").unwrap();
+    let long = rules.object("PILL").unwrap();
+    let from = (61, 31);
+    let raids = crate::sim::ai_tower_caps::yard_raiders(
+        &sim.substrate.entities,
+        &sim.interner,
+        &rules,
+        owner,
+        (30, 30),
+        sim.substrate.entities.get(yard).unwrap(),
+        std::iter::once((unit, from)),
+    );
+    assert_eq!(raids[0].approach, (58, 31));
+    assert_eq!(sim.yard_tower_site(&rules, owner, short, &raids[0]), None);
+    let cell = sim.yard_tower_site(&rules, owner, long, &raids[0]).unwrap();
+    sim.vera_commander_mut(owner)
+        .unwrap()
+        .memory
+        .objects
+        .insert(
+            8004,
+            Remembered {
+                owner: enemy,
+                type_id: unit,
+                cell: from,
+                hp: 100,
+                seen: 0,
+                building: false,
+                lost: false,
+                cargo: vec![],
+            },
+        );
+    assert_eq!(tech_site(&sim, &rules, owner, short), None);
+    assert_eq!(tech_site(&sim, &rules, owner, long), Some(cell));
+    assert!((53..=55).contains(&cell.0));
+}
