@@ -238,6 +238,7 @@ pub(crate) fn detonate(
             warhead,
             impact,
             intended_target,
+            source_id,
             receivers.unwrap_or_default(),
         )
     };
@@ -1052,16 +1053,26 @@ fn detonation_targets(
     warhead: &WarheadType,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
+    source_id: u64,
     receivers: &[AreaDamageReceiver],
 ) -> Vec<u64> {
     if warhead.cell_spread_f64 > 0.0 {
-        return receivers
+        let mut targets: Vec<u64> = receivers
             .iter()
             .filter_map(|receiver| match receiver {
                 AreaDamageReceiver::Entity(event) => Some(event.target_id),
                 AreaDamageReceiver::Terrain(_) => None,
             })
             .collect();
+        // Phobos applies per-target effects (AttachEffect, crit, shields)
+        // over the whole CellSpread around the impact, independently of the
+        // native DamageArea source exclusion. A self-detonation whose direct
+        // target is the firer therefore still reaches the firer even when
+        // `AllowDamageOnSelf` is off and the damage receivers omit it.
+        if intended_target == Some(source_id) && source_id != 0 && !targets.contains(&source_id) {
+            targets.push(source_id);
+        }
+        return targets;
     }
     intended_target
         .filter(|&id| {

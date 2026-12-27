@@ -807,6 +807,49 @@ fn phobos_multi_weapon_warp_in_min_range_weapon_replaces_warp_in_weapon() {
     }
 }
 
+/// The teleporter is always a target of the warp weapons, even when the
+/// warhead's default `AllowDamageOnSelf=no` excludes it from damage: Phobos
+/// applies per-target effects such as AttachEffect to it regardless.
+#[test]
+fn phobos_multi_weapon_warp_in_attaches_effect_to_self_without_self_damage() {
+    let rules = rules_with_extras(
+        true,
+        "Phobos=yes\nChronoRangeMinimum=1000\n",
+        "WarpOutWeapon=WOW\nWarpInWeapon=WIW\n",
+        "[WeaponTypes]\n0=WOW\n1=WIW\n\
+         [Warheads]\n0=WARPH_OUT\n1=WARPH_IN\n\
+         [WOW]\nDamage=10\nWarhead=WARPH_OUT\n\
+         [WIW]\nDamage=20\nWarhead=WARPH_IN\n\
+         [WARPH_OUT]\nCellSpread=1\nAttachEffect.AttachTypes=DYE_OUT\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [WARPH_IN]\nCellSpread=1\nAttachEffect.AttachTypes=DYE_IN\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [AttachEffectTypes]\n0=DYE_OUT\n1=DYE_IN\n\
+         [DYE_OUT]\nDuration=100\n[DYE_IN]\nDuration=100\n",
+    );
+    let mut sim = relocating_chrono_unit((6, 5));
+    flatten_warp_ground(&mut sim);
+    let health_before = sim
+        .substrate
+        .entities
+        .get_with_core(1)
+        .unwrap()
+        .1
+        .health()
+        .current();
+
+    sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
+        .unwrap();
+
+    let (entity, core) = sim.substrate.entities.get_with_core(1).unwrap();
+    assert_eq!(core.health().current(), health_before, "self damage is off");
+    assert_eq!(
+        entity.phobos_attach_effects().instances().len(),
+        2,
+        "both warp weapons' AttachEffects must reach the teleporter itself"
+    );
+}
+
 /// Beyond `ChronoRangeMinimum`, WarpIn uses `WarpInWeapon`, and with
 /// `UseDistanceAsDamage=no` its configured damage is not replaced by distance.
 #[test]

@@ -187,8 +187,10 @@ then measures the distance crossed and, after the WarpIn animation, detonates
 is below `ChronoRangeMinimum`. `WarpInWeapon.UseDistanceAsDamage=yes` replaces the
 selected WarpIn weapon's damage with the whole cells crossed (distance divided
 by leptons per cell). Both weapons use the teleporter itself as caller and
-affect it; `WarpInWeapon.FireAsSelf` and `WarpOutWeapon.FireAsSelf` were removed
-in Phobos DevBuild #28 and are not read. Chronosphere warps remain unchanged.
+affect it, including per-target effects such as `AttachEffect` even with the
+default `AllowDamageOnSelf=no`, which only excludes damage.
+`WarpInWeapon.FireAsSelf` and `WarpOutWeapon.FireAsSelf` were removed in Phobos
+DevBuild #28 and are not read. Chronosphere warps remain unchanged.
 
 ## VERA20K implementation
 

@@ -161,9 +161,10 @@ Ares 的 `VoiceRepair`。
 `WarpInWeapon`；当穿过的距离（lepton）小于 `ChronoRangeMinimum` 时改用
 `WarpInMinRangeWeapon`。`WarpInWeapon.UseDistanceAsDamage=yes` 会用穿过的完整
 单元格数（距离除以每格 lepton 数）替代所选 WarpIn 武器的伤害。两件武器都以
-传送者自身为调用者并作用于自身；Phobos DevBuild #28 已移除
-`WarpInWeapon.FireAsSelf` / `WarpOutWeapon.FireAsSelf`，不再读取。超时空传送球
-路径保持不变。
+传送者自身为调用者并作用于自身；即使弹头保持默认的 `AllowDamageOnSelf=no`，
+伤害被排除时 `AttachEffect` 等逐目标效果仍会施加到传送者自身。Phobos
+DevBuild #28 已移除 `WarpInWeapon.FireAsSelf` / `WarpOutWeapon.FireAsSelf`，
+不再读取。超时空传送球路径保持不变。
 
 ## VERA20K 实现位置
 

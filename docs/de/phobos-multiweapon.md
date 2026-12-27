@@ -189,8 +189,10 @@ oder bei einer Strecke (Leptonen) unter `ChronoRangeMinimum` `WarpInMinRangeWeap
 `WarpInWeapon.UseDistanceAsDamage=yes` ersetzt den Schaden der gewählten
 WarpIn-Waffe durch die ganzen überquerten Zellen (Strecke geteilt durch Leptonen
 pro Zelle). Beide Waffen richten sich mit dem Teleporter als Auslöser auf ihn
-selbst; `WarpInWeapon.FireAsSelf` und `WarpOutWeapon.FireAsSelf` wurden in
-Phobos DevBuild #28 entfernt und werden nicht gelesen. Chronosphären-Warps
+selbst; auch bei der Standardeinstellung `AllowDamageOnSelf=no` werden
+zielbezogene Effekte wie `AttachEffect` auf den Teleporter angewendet, nur der
+Schaden entfällt. `WarpInWeapon.FireAsSelf` und `WarpOutWeapon.FireAsSelf` wurden
+in Phobos DevBuild #28 entfernt und werden nicht gelesen. Chronosphären-Warps
 bleiben unverändert.
 
 ## Umsetzung in VERA20K
