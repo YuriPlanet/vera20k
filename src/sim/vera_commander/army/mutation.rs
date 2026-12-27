@@ -6,38 +6,38 @@ use crate::sim::commander_state::{COLLECT_MUTANTS, MUTATION_TIMEOUT, STAGE_MUTAT
 
 type Cell = (u16, u16);
 
-const MIN_BATCH: usize = 5;
+// Keep a meaningful minimum even when broke. A smaller rules-defined
+// footprint can still be filled, but a blocked site cannot lower the floor.
+const MIN_BATCH: usize = 48;
 
-// Reserve a small emergency cash-out for a stalled economy. Otherwise use
-// the preparation window to keep training, especially with a working cloner.
-fn cash_out(arrived: usize, total: usize, capacity: usize, elapsed: u32, can_train: bool) -> bool {
-    if arrived < MIN_BATCH {
+fn cash_out(arrived: usize, total: usize, capacity: usize, floor: usize, elapsed: u32, can_train: bool) -> bool {
+    if arrived < floor || floor == 0 {
         return false;
     }
-    if can_train {
-        return arrived >= capacity;
+    if arrived >= capacity {
+        return true;
     }
-    // A congested entrance can strand the last few recruits indefinitely.
-    // When cash runs out, bank a dense crowd before the site becomes unsafe.
-    arrived >= capacity || (arrived >= 24 && arrived * 5 >= total * 4)
-        || (arrived == total && (arrived >= capacity.min(24) || elapsed >= 900))
-        || elapsed >= MUTATION_TIMEOUT - 180
+    // Count recruits still approaching. Once all slots are booked, allow
+    // a nearly full conversion if the last few infantry cannot get in.
+    if can_train {
+        return total >= capacity && arrived * 10 >= capacity * 9 && elapsed >= 900;
+    }
+    arrived * 10 >= total * 9 || elapsed >= MUTATION_TIMEOUT - 180
 }
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
-fn a_small_wave_waits_for_more_training_or_emergency_cash() {
-    assert!(cash_out(158, 186, 207, 30, false));
-    assert!(!cash_out(158, 186, 207, 30, true));
-    assert!(!cash_out(9, 9, 207, 300, false));
-    assert!(!cash_out(30, 30, 207, 1500, true));
-    assert!(!cash_out(30, 44, 207, 1500, false));
-    assert!(cash_out(30, 30, 207, 1500, false));
-    assert!(cash_out(9, 9, 207, 900, false));
-    assert!(cash_out(207, 207, 207, 0, true));
-    assert!(!cash_out(60, 85, 207, MUTATION_TIMEOUT - 120, true));
-    assert!(!cash_out(7, 7, 207, MUTATION_TIMEOUT, true));
-    assert!(!cash_out(206, 206, 207, MUTATION_TIMEOUT, true));
+fn a_cash_shortage_never_waives_the_minimum() {
+    for n in [0, 9, 13, 26, 42, 47] {
+        assert!(!cash_out(n, n, 207, MIN_BATCH, MUTATION_TIMEOUT, false));
+    }
+    assert!(!cash_out(48, 60, 207, MIN_BATCH, 300, false));
+    assert!(cash_out(54, 60, 207, MIN_BATCH, 300, false));
+    assert!(!cash_out(180, 180, 207, MIN_BATCH, 1500, true));
+    assert!(cash_out(207, 207, 207, MIN_BATCH, 0, true));
+    assert!(cash_out(27, 27, 27, 27, 0, true));
+    assert!(!cash_out(24, 24, 24, MIN_BATCH, 0, true));
+    assert!(cash_out(195, 207, 207, MIN_BATCH, 1000, true));
 }
 
 fn warhead(rules: &RuleSet) -> Option<&crate::rules::warhead_type::WarheadType> {
@@ -380,7 +380,9 @@ pub(crate) fn manage(
         .map(|u| u.id)
         .collect();
     let avoid = StructureAvoidance::new(sim, rules, view, profiles);
-    let valid = |c| clear(area, sim, view, &avoid, c, home, &group);
+    let floor = MIN_BATCH.min(area.places.len() * 3);
+    let valid = |c| clear(area, sim, view, &avoid, c, home, &group)
+        && open_cells(area, sim, &avoid, c).take(floor.div_ceil(3)).count() * 3 >= floor;
     let center = old
         .map(|(_, o)| decode_cell_key(o.target))
         .filter(|&c| valid(c))
@@ -419,7 +421,7 @@ pub(crate) fn manage(
     }
     let ready = eta == 0;
     let can_train = recruit.is_some_and(|(_,cost)| cost <= money);
-    let short = group.len() < MIN_BATCH;
+    let short = group.len() < floor;
     if ready
         && short && !can_train
     {
@@ -449,7 +451,7 @@ pub(crate) fn manage(
                 )
             })
             .filter(|&(n, c)| {
-                n >= MIN_BATCH * 2
+                n >= floor
                     && safe(view, area, c)
                     && ground_connected(sim, home, c)
                     && !view.own.iter().any(|u| {
@@ -475,7 +477,7 @@ pub(crate) fn manage(
         }
     }
     let c = center?;
-    if short && !can_train
+    if short && !can_train && old.is_none()
     {
         return None;
     }
@@ -497,6 +499,7 @@ pub(crate) fn manage(
             arrived,
             group.len(),
             capacity,
+            floor,
             frame.saturating_sub(started),
             can_train,
         )
@@ -751,7 +754,11 @@ RechargeTime=5
             state.orders.clear();
             assert!(run(&sim, &mut state).iter().flatten().all(|e| !matches!(e.payload, Command::LaunchSuperWeapon { .. })));
             state.orders.clear();
-            for (x, y) in slots((18, 18)) {
+            let balance = available_money(sim.houses(), owner);
+            add_credits(sim.houses_mut_for_test(), owner, -balance);
+            assert!(run(&sim, &mut state).iter().flatten().all(|e| !matches!(e.payload, Command::LaunchSuperWeapon { .. })));
+            state.orders.clear();
+            for (x, y) in area.cells((18, 18)).filter(|p| !slots((18,18)).any(|q| q == *p)).take(MIN_BATCH - 9) {
                 sim.spawn_object("WORK", "Russians", x, y, 0, &rules).unwrap();
             }
             let balance = available_money(sim.houses(), owner);
@@ -826,7 +833,7 @@ RechargeTime=5
                 );
             }
         }
-        assert!(dispatched >= MIN_BATCH, "sent {dispatched}");
+        assert!(dispatched >= MIN_BATCH.min(count as usize), "sent {dispatched}");
         assert_eq!(available_money(sim.houses(), owner) - before, count * 250);
     }
 }
