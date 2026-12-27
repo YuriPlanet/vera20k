@@ -1471,7 +1471,7 @@ pub(crate) fn plan_with_roster(
         }
         // Keep emergency intercepts first. Otherwise replace missing support
         // in the same sea as the ships that need it.
-        if !urgent && !yards.is_empty() && !land_raid(view, profiles) && plan.lead[1] == 0 {
+        if !yards.is_empty() && !land_raid(view, profiles) && plan.lead[1] == 0 {
             for &yard in &yards {
                 let here = |cell| same_sea(sim, yard, cell);
                 let fleet: Vec<_> = view.army().filter(|u| u.kind == Kind::Naval && here(u.cell)).collect();

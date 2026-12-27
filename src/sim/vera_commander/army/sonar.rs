@@ -1,5 +1,7 @@
 //! Aim damaging waves through occupied cells. The engine determines actual hits.
 use super::*;
+// Bridge demolition cancels its own cell shots on the next think.
+const WAVE_SHOT: u8 = 22;
 type Cell = (u16, u16);
 
 pub(crate) fn wave(
@@ -87,6 +89,9 @@ pub(super) fn direct(
                     .is_some_and(|e| e.parasite().eater().is_some())
         })
         .collect();
+    if !victims.is_empty() {
+        fleet.sort_by_key(|s| victims.iter().map(|v| distance_sq(s.cell, v.cell)).min());
+    }
     fleet.retain(|&s| {
         if s.docked || orders.held(s.id) {
             return true;
@@ -130,7 +135,7 @@ pub(super) fn direct(
                     .iter()
                     .any(|&at| at != u.cell && distance_to_way_sq(at, s.cell, u.cell) <= 1)
             {
-                orders.fire_at_cell(state, &[s], u.cell);
+                orders.cell_shot(state, &[s], u.cell, WAVE_SHOT);
                 victims.remove(i);
                 return false;
             }
@@ -162,11 +167,11 @@ pub(super) fn direct(
         cells.sort_unstable();
         cells.dedup();
         if let Some(at) = best_ray(s.cell, min, r, &cells, &friendly, wet) {
-            orders.fire_at_cell(state, &[s], at);
+            orders.cell_shot(state, &[s], at, WAVE_SHOT);
             return false;
         }
         // Do not keep firing at an empty cell after a rescue or a moving target.
-        if state.orders.get(&s.id).is_some_and(|o| o.kind == FIRE_CELL) {
+        if state.orders.get(&s.id).is_some_and(|o| o.kind == WAVE_SHOT) {
             orders.push([Command::Stop { entity_id: s.id }]);
             state.orders.remove(&s.id);
         }
@@ -241,7 +246,7 @@ fn rescue_targets_the_grabbed_hull_then_stops() {
         );
         assert_eq!(
             state.orders.get(&id).map(|o| (o.kind, o.target)),
-            grabbed.then_some((FIRE_CELL, cell_key((41, 40))))
+            grabbed.then_some((WAVE_SHOT, cell_key((41, 40))))
         );
     }
 }

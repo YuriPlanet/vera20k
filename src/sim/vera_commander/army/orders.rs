@@ -456,10 +456,14 @@ impl<'a> Orders<'a> {
     /// `units` fire on `cell`, as a player's force-fire there, and hold to
     /// it for the rest of this think.
     pub(crate) fn fire_at_cell(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
+        self.cell_shot(state, units, cell, FIRE_CELL);
+    }
+
+    pub(super) fn cell_shot(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell, kind: u8) {
         self.issue(
             state,
             units,
-            FIRE_CELL,
+            kind,
             cell_key(cell),
             None,
             |attacker_id| Command::ForceAttackCell {
