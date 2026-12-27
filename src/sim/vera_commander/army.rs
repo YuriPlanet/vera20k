@@ -1760,7 +1760,7 @@ pub(crate) fn think_keeping(
             guns.extend(naval.iter().copied().filter(|ship| !ship.docked && !orders.held(ship.id)));
         }
         blow_bridges(
-            sim, view, profiles, state, orders, dangers, home_reach, enemy_home, &guns, tuning.blow_bridges, log,
+            sim, view, profiles, state, orders, dangers, home_reach, enemy_home, &guns, tuning, log,
         );
         naval.retain(|ship| !orders.held(ship.id));
     } else {

@@ -83,6 +83,26 @@ fn a_channel_requires_two_separate_seas_including_the_ships_own() {
     assert_eq!(joins_water(1,1,ZONE_INVALID), None);
 }
 
+// Take the first commander turn after each 180-frame boundary. A shorter
+// fixed window can fall between every pair of turns for a slower commander.
+fn channel_scan_due(frame: u32, think_frames: i32) -> bool {
+    frame % 180 < think_frames.max(1) as u32
+}
+
+#[test]
+fn naval_scans_cannot_miss_the_window_between_turns() {
+    for interval in [1u32, 17, 30, 45, 60, 77, 180, 240] {
+        for offset in 0..interval {
+            for frame in (offset..1080).step_by(interval as usize) {
+                let crossed = frame < interval || (frame - interval) / 180 != frame / 180;
+                assert_eq!(channel_scan_due(frame, interval as i32), crossed);
+            }
+        }
+    }
+    let scans: Vec<_> = (32..540).step_by(60).filter(|&f| channel_scan_due(f, 60)).collect();
+    assert_eq!(scans, [32, 212, 392]);
+}
+
 // A naval passage is independent of shelling a crowded bridge deck.
 // Search once per nearby fleet, then verify only the chosen span on later thinks.
 fn channel(
@@ -238,10 +258,11 @@ pub(super) fn blow_bridges(
     home_reach: Option<Reach>,
     enemy_home: Option<(u16, u16)>,
     units: &[&Own],
-    loaded_decks: bool,
+    tuning: &BrainTuning,
     log: &mut Vec<String>,
 ) {
     let frame = view.frame;
+    let loaded_decks = tuning.blow_bridges;
     state
         .blown
         .retain(|&(_, at)| frame.saturating_sub(at) < BLOWN_FRAMES);
@@ -284,7 +305,7 @@ pub(super) fn blow_bridges(
         cease_fire(state, orders, units, &[]);
         return;
     };
-    let channel = if bridges.is_empty() && (state.blowing.is_some() || frame % 180 < 30) {
+    let channel = if bridges.is_empty() && (state.blowing.is_some() || channel_scan_due(frame, tuning.think_frames)) {
         channel(sim, profiles, units, view, to, state.blowing.map(|b| b.0))
     } else {
         None
