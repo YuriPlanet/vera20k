@@ -281,6 +281,9 @@ pub fn chat_key_with_command(
                 } else {
                     controller.set_text(dialog, CHAT, &invalid);
                 }
+                // A paste arrives one character at a time. Discard its tail
+                // so it cannot turn the invalid marker into another command.
+                break;
             } else if submitted {
                 controller.set_text(dialog, CHAT, "");
                 sent = Some(edit.units);
