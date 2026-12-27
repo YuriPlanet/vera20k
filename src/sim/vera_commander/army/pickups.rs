@@ -2,20 +2,7 @@
 use super::*;
 type Cell = (u16, u16);
 
-pub(super) fn collect<'a>(
-    sim: &Simulation,
-    rules: &RuleSet,
-    view: &View,
-    profiles: &Profiles,
-    state: &mut ArmyState,
-    orders: &mut Orders<'_>,
-    candidates: impl Iterator<Item = &'a Own>,
-) -> Vec<u64> {
-    let cells = live(sim, rules);
-    dispatch(sim, view, profiles, state, orders, candidates, &cells)
-}
-
-fn live(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
+pub(super) fn live(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
     let Some(grid) = sim.overlay_grid() else {
         return vec![];
     };
@@ -105,6 +92,7 @@ pub(super) fn dispatch<'a>(
     orders: &mut Orders<'_>,
     candidates: impl Iterator<Item = &'a Own>,
     cells: &[Cell],
+    local_only: bool,
 ) -> Vec<u64> {
     if cells.is_empty() {
         return vec![];
@@ -158,6 +146,15 @@ pub(super) fn dispatch<'a>(
                 .orders
                 .get(&u.id)
                 .is_some_and(|last| last.kind == MOVE && last.target == cell_key(cell));
+            let d = distance_sq(u.cell, cell);
+            let nearby = d <= 4 * 4;
+            if local_only && !nearby {
+                continue;
+            }
+            let routine = state
+                .orders
+                .get(&u.id)
+                .is_none_or(|last| last.kind == ATTACK_MOVE);
             if !matches!(
                 u.mission,
                 None | Some(
@@ -167,11 +164,10 @@ pub(super) fn dispatch<'a>(
                         | MissionType::None
                         | MissionType::Stop
                 )
-            ) && !(continuing && u.mission == Some(MissionType::Move))
+            ) && !((continuing || (nearby && routine)) && u.mission == Some(MissionType::Move))
             {
                 continue;
             }
-            let d = distance_sq(u.cell, cell);
             if d == 0
                 || d > 72 * 72
                 || !reaches(sim, reach, cell, 0)
@@ -179,7 +175,7 @@ pub(super) fn dispatch<'a>(
             {
                 continue;
             }
-            if !water && home && u.kind == Kind::Transport {
+            if !nearby && !water && home && u.kind == Kind::Transport {
                 continue;
             }
             let preferred = if water && view.frame >= 5400 {
@@ -191,6 +187,8 @@ pub(super) fn dispatch<'a>(
             };
             runs.push((
                 (
+                    // A short detour beats dispatching a specialist across the map.
+                    if nearby { d } else { i32::MAX },
                     !continuing,
                     !preferred,
                     d / p.speed.max(1),
@@ -205,7 +203,11 @@ pub(super) fn dispatch<'a>(
     runs.sort_unstable_by_key(|r| r.0);
     let mut sent = Vec::new();
     let mut claimed = Vec::new();
-    for ((_, _, _, _, _, cell), u) in runs {
+    for ((local_distance, _, _, _, _, _, cell), u) in runs {
+        // Only long trips need a dispatch limit.
+        if local_distance == i32::MAX && sent.len() >= 2 {
+            break;
+        }
         if sent.contains(&u.id) || claimed.contains(&cell) {
             continue;
         }
@@ -221,10 +223,6 @@ pub(super) fn dispatch<'a>(
         orders.hold(u.id);
         sent.push(u.id);
         claimed.push(cell);
-        // Leave the bulk of the army available even on crate-heavy maps.
-        if sent.len() == 2 {
-            break;
-        }
     }
     sent
 }

@@ -611,6 +611,7 @@ fn crate_runs_respect_water_islands_and_passengers() {
             &mut orders,
             [transport, &ship, &tank].into_iter(),
             &[cell],
+            false,
         );
         if let Some(&id) = sent.first() {
             assert!(
@@ -620,7 +621,7 @@ fn crate_runs_respect_water_islands_and_passengers() {
         sent
     };
     assert_eq!(run(100, &ferry, (40, 30)), vec![90]);
-    assert_eq!(run(9000, &ferry, (40, 30)), vec![91]);
+    assert_eq!(run(9000, &ferry, (40, 30)), vec![90]);
     assert_eq!(run(9000, &ferry, (58, 30)), vec![90]);
     assert_eq!(run(100, &ferry, (23, 30)), vec![92]);
     let loaded = Own {
@@ -631,7 +632,7 @@ fn crate_runs_respect_water_islands_and_passengers() {
 }
 
 #[test]
-fn crate_runs_use_live_overlay_flags_and_prefer_a_free_gunner_vehicle() {
+fn crate_runs_use_live_overlay_flags_and_take_the_nearest_free_unit() {
     let mut a = arena();
     let slot = a.sim.crate_authority_mut_for_test().slot_mut_for_test(0);
     slot.cell_x = 20;
@@ -639,18 +640,28 @@ fn crate_runs_use_live_overlay_flags_and_prefer_a_free_gunner_vehicle() {
     let view = a.view();
     let tank = a.own(92, "TANK", Kind::Vehicle, (21, 30));
     let scout = a.own(93, "SCOUT", Kind::Vehicle, (17, 30));
-    for (name, wanted) in [("PRIZE", vec![93]), ("EMPTY", vec![])] {
+    for (name, at, wanted) in [
+        ("PRIZE", (21, 30), vec![92]),
+        ("PRIZE", (26, 30), vec![93]),
+        ("EMPTY", (21, 30), vec![]),
+    ] {
+        let tank = Own {
+            cell: at,
+            mission: Some(crate::rules::mission_data::MissionType::Move),
+            ..tank.clone()
+        };
         a.sim.overlay_cell_mut_for_test(20, 30).overlay_id =
             a.rules.overlay_registry().id_for_name(name);
         let mut orders = Orders::new(view.owner, 100, 100);
-        let sent = crate::sim::vera_commander::army::pickups::collect(
+        let sent = crate::sim::vera_commander::army::pickups::dispatch(
             &a.sim,
-            &a.rules,
             &view,
             &a.profiles,
             &mut ArmyState::default(),
             &mut orders,
             [&tank, &scout].into_iter(),
+            &crate::sim::vera_commander::army::pickups::live(&a.sim, &a.rules),
+            true,
         );
         assert_eq!(sent, wanted);
     }
