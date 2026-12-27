@@ -9,8 +9,6 @@
 //! it kills is already gone when the main warhead dispatches.
 //!
 //! RESIDUALS:
-//! - Ordinary impacts still use the damage receiver order after shrapnel.
-//!   The air and cell filters can therefore differ from special impacts.
 //! - Special impacts use the default distance rules. The optional
 //!   `CellSpread.Cylinder` setting is still unsupported.
 //! - Of `PossibleCellSpreadDetonate`'s members VERA reads only the
@@ -36,7 +34,6 @@
 //!   pass here on the same targets with per-target dice and no prefix draws,
 //!   so the targets and the order against the receivers differ.
 
-use super::combat_aoe::AreaDamageReceiver;
 use super::effects::DeathEffects;
 use super::receiver_call::EntityDamageEvent;
 use super::world_receiver::{
@@ -139,11 +136,12 @@ pub(super) fn at_impact(rules: &RuleSet, warhead: &WarheadType) -> bool {
 /// (`Detonate.cpp:156..199`): `Crit_CurrentChance = GetCritChance(owner)`;
 /// when the warhead has a per-target effect or a chance, the crit and
 /// `ReturnWarhead` buffers and `Crit.ActiveChanceAnims`; then
-/// `DetonateOnOneUnit` on every collected receiver of a cell-spread warhead,
-/// or on `intended_target` (the bullet's target, or `DamageAreaTarget`) within
-/// 64 leptons of `impact`. `source_house` is the hook's house; a direct
-/// `DamageArea` without one takes the owner's (`0x489286`). Returns
-/// `Crit_Active`, which the damage-animation selection reads.
+/// `DetonateOnOneUnit` on every Techno in the CellSpread (collected in native
+/// UniqueID order, including the firer), or on `intended_target` (the bullet's
+/// target, or `DamageAreaTarget`) within 64 leptons of `impact`. `source_house`
+/// is the hook's house; a direct `DamageArea` without one takes the owner's
+/// (`0x489286`). Returns `Crit_Active`, which the damage-animation selection
+/// reads.
 pub(crate) fn detonate(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
@@ -155,7 +153,6 @@ pub(crate) fn detonate(
     source_house: Option<InternedId>,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
-    receivers: Option<&[AreaDamageReceiver]>,
     effects: &mut DeathEffects,
 ) -> bool {
     if !rules.phobos() {
@@ -216,9 +213,10 @@ pub(crate) fn detonate(
     }
     let invoker = (source_id != 0).then_some(source_id);
     let mut active = false;
-    // A special impact has no ordinary damage receivers. Collect its
-    // spread independently, keeping the ordinary hit order unchanged.
-    let targets = if receivers.is_none() && warhead.cell_spread_f64 > 0.0 {
+    // Phobos `WarheadTypeExt::Detonate` collects its own CellSpread set in
+    // `getCellSpreadItemsExt` order, independent of the native damage
+    // receivers (which exclude the firer when `AllowDamageOnSelf=no`).
+    let targets = if warhead.cell_spread_f64 > 0.0 {
         super::phobos_airburst::cell_spread_technos(
             &world.substrate.occupancy,
             &world.substrate.entities,
@@ -235,11 +233,8 @@ pub(crate) fn detonate(
         detonation_targets(
             &world.substrate.entities,
             world.map.resolved_terrain.as_ref(),
-            warhead,
             impact,
             intended_target,
-            source_id,
-            receivers.unwrap_or_default(),
         )
     };
     for target_id in targets {
@@ -1045,35 +1040,14 @@ fn spawn_anim_at_coord(
     }
 }
 
-/// Use the ordinary receiver order for spread damage. A direct hit
-/// requires the intended target to be within 64 leptons of the impact.
+/// A non-cell-spread detonation affects `intended_target` only when it lies
+/// within Phobos' 64-lepton direct-hit tolerance of the impact.
 fn detonation_targets(
     entities: &EntityStore,
     terrain: Option<&ResolvedTerrainGrid>,
-    warhead: &WarheadType,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
-    source_id: u64,
-    receivers: &[AreaDamageReceiver],
 ) -> Vec<u64> {
-    if warhead.cell_spread_f64 > 0.0 {
-        let mut targets: Vec<u64> = receivers
-            .iter()
-            .filter_map(|receiver| match receiver {
-                AreaDamageReceiver::Entity(event) => Some(event.target_id),
-                AreaDamageReceiver::Terrain(_) => None,
-            })
-            .collect();
-        // Phobos applies per-target effects (AttachEffect, crit, shields)
-        // over the whole CellSpread around the impact, independently of the
-        // native DamageArea source exclusion. A self-detonation whose direct
-        // target is the firer therefore still reaches the firer even when
-        // `AllowDamageOnSelf` is off and the damage receivers omit it.
-        if intended_target == Some(source_id) && source_id != 0 && !targets.contains(&source_id) {
-            targets.push(source_id);
-        }
-        return targets;
-    }
     intended_target
         .filter(|&id| {
             entities
