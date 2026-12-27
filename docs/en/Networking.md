@@ -1207,7 +1207,7 @@ Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
 [Dropships](dropship-loadout.md), Allow Automation, and `[VERA] WasmBudget=` (read from
 `VERA.INI`). The room switches
 open as the host's skirmish Game Options and Options page have them (except Dropships and
-Allow Automation, which open off in every new hosted room so a host opts in per room), and the
+Allow Automation, which open off so a host opts in per room), and the
 host can change them in the room's Game Options. The **VERA20K Pathfinding** checkbox applies to the whole room.
 Each room starts on VERA20K, independent of the last skirmish.
 These choices travel with the host's options, online as
@@ -1298,8 +1298,8 @@ Dropships came after that, as `host_rules.dropship_loadout` (`true`, left out wh
 gives two dropships where no mod, mode or map sets its own count, through
 `[General] DropshipDefaultCount=2` in the scenario root, so the network rules digest covers it. It opens off in every new hosted room; a room that
 comes back after a match keeps it for the player who hosted that match
-(`MatchSession::keep_network_dropships`), and a player who takes over as host starts with it
-off. It makes online custom rooms unranked and ineligible for survival scores. An older guest cannot read options
+(`MatchSession::keep_network_dropships`). In the game's own rooms, a player who takes over as
+host starts with it off. It makes online custom rooms unranked and ineligible for survival scores. An older guest cannot read options
 that carry it, and an older LAN guest is refused at the build check. A lobby from before it
 refuses the field; the host's game turns Dropships off before any other option, says so and
 sends its options again.
