@@ -15,7 +15,7 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::superweapon_type::SuperWeaponKind;
 
-mod allied;
+pub(in crate::sim::vera_commander) mod allied;
 
 /// Minimum vehicle cluster worth before launching Iron Curtain or Chronosphere.
 const MIN_CLUSTER_VALUE: i64 = 2400;
@@ -178,7 +178,7 @@ fn try_iron_curtain(
         return;
     };
 
-    if allied::shield_arrivals(sim,rules,view,profiles,state,orders,sw_type_id) {
+    if allied::reserve_curtain(sim, rules, view, state) {
         return;
     }
     // Priority 1: Shield an advancing armored spearhead closing on enemy fire.

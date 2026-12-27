@@ -234,6 +234,8 @@ pub fn run_vera_commanders(
     effects: &mut FrameEffects<'_>,
 ) -> bool {
     let frame = sim.session().battle_frame();
+    // Observe the actual warp, including frames between strategic thinks.
+    let shielded = army::superweapons::allied::cover_landings(sim, rules, effects);
     let due: Vec<_> = sim
         .houses()
         .order()
@@ -262,7 +264,7 @@ pub fn run_vera_commanders(
         })
         .collect();
     if due.is_empty() {
-        return mirage::respond(sim, rules, effects);
+        return shielded | mirage::respond(sim, rules, effects);
     }
     // Alliance-level team coordination runs before individual thinks so all
     // commanders due this frame read a consistent directive and every house's
@@ -450,7 +452,7 @@ pub fn run_vera_commanders(
     cache.keep(profiles);
     *sim.commander_profiles_mut()
         .get_or_insert_with(ProfilesCache::default) = cache;
-    spawned | mirage::respond(sim, rules, effects)
+    shielded | spawned | mirage::respond(sim, rules, effects)
 }
 
 /// `owner`'s fire and its enemies' (`HouseFire=`, [`model::Profiles::own_fire`]),

@@ -1,5 +1,6 @@
 //! Coordinate stock launches through ordinary player commands. Allies
 //! advertise readiness. Each commander scores targets from its own survey.
+use super::grid::inside;
 use super::*;
 use crate::sim::commander_bridge::strike_partners;
 type Cell = (u16, u16);
@@ -246,79 +247,122 @@ pub(super) fn bombard(
     }
 }
 
-pub(super) fn shield_arrivals(
+fn request(sim: &Simulation, owner: InternedId) -> Option<Cell> {
+    let state = sim.houses().get(&owner)?.vera_commander()?;
+    let (frame, cell) = state.team.report?.drop_request?;
+    (sim.session().battle_frame().saturating_sub(frame) <= 180).then_some(cell)
+}
+
+pub(super) fn reserve_curtain(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
-    profiles: &Profiles,
     state: &mut ArmyState,
-    orders: &mut Orders<'_>,
-    curtain: InternedId,
 ) -> bool {
     let partners = strike_partners(sim, rules, view.owner);
+    if partners.iter().any(|&id| request(sim, id).is_some()) {
+        return !urgent(view);
+    }
     let (charged, soon, _) = partner_timing(sim, rules, &partners, SuperWeaponKind::ChronoSphere);
-    let Some((_, landing)) = partners
-        .iter()
-        .filter_map(|id| {
-            sim.houses()
-                .get(id)?
-                .vera_commander()?
-                .team
-                .report?
-                .drop_request
-        })
-        .filter(|&(f, _)| view.frame.saturating_sub(f) <= 180)
-        .max()
-    else {
-        return reserve(
-            &mut state.pair_wait[0],
-            view.frame,
-            DROP_WAIT + 180,
-            (soon || charged) && !urgent(view) && state.mode != Mode::Retreat,
-        );
-    };
-    let armor: Vec<_> = view
-        .allies
-        .iter()
-        .filter(|u| {
-            u.category == EntityCategory::Unit
-                && profiles
-                    .get(u.type_id)
-                    .is_some_and(|p| p.kind == Kind::Vehicle && !p.organic && !p.flies)
-        })
-        .collect();
-    let mut choices = Vec::new();
-    for c in std::iter::once(landing).chain(
-        armor
-            .iter()
-            .map(|u| u.cell)
-            .filter(|&c| distance_sq(c, landing) <= 4),
-    ) {
-        let inside = |p: Cell| c.0.abs_diff(p.0) <= 1 && c.1.abs_diff(p.1) <= 1;
-        if friendly_infantry_in_3x3(view, profiles, c)
+    reserve(
+        &mut state.pair_wait[0],
+        view.frame,
+        DROP_WAIT + 180,
+        (soon || charged) && !urgent(view) && state.mode != Mode::Retreat,
+    )
+}
+
+// The engine skips latched units. Coordinates change before state 5
+// finishes PostWarpValidation, where an invulnerable occupant can kill
+// the incoming tank. A completed warp may already have been removed.
+fn landed(latched: bool, phase: Option<u8>) -> bool {
+    !latched && !matches!(phase, Some(1..=5))
+}
+
+// Warp travel time varies. Check coordinates on every command frame, without
+// advancing the strategic clock or issuing another movement order.
+pub(in crate::sim::vera_commander) fn cover_landings(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    effects: &mut crate::sim::world::FrameEffects<'_>,
+) -> bool {
+    let mut spawned = false;
+    for index in 0..sim.houses().order().len() {
+        let sender = sim.houses().order()[index];
+        let Some(center) = request(sim, sender) else {
+            continue;
+        };
+        let Some(state) = sim.houses().get(&sender).and_then(|h| h.vera_commander()) else {
+            continue;
+        };
+        let arrived = state
+            .army
+            .raiders
+            .keys()
+            .filter(|&&id| {
+                sim.entities().get(id).is_some_and(|u| {
+                    u.owner() == sender
+                        && u.category() == EntityCategory::Unit
+                        && landed(u.chrono_warp_latch(), u.chrono_warp().map(|w| w.state()))
+                        && inside(center, (u.position.rx(), u.position.ry()))
+                        && !crate::sim::superweapon::invulnerability::is_invulnerable(
+                            u.invulnerability(),
+                            sim.session().binary_frame(),
+                        )
+                })
+            })
+            .take(2)
+            .count();
+        if arrived < 2 {
+            continue;
+        }
+        let Some((owner, curtain)) =
+            strike_partners(sim, rules, sender)
+                .into_iter()
+                .find_map(|id| {
+                    find_ready_super(sim, rules, id, SuperWeaponKind::IronCurtain)
+                        .map(|(sw, _)| (id, sw))
+                })
+        else {
+            continue;
+        };
+        let profiles = Profiles::new(sim.interner(), rules);
+        let Some(view) = View::read(sim, rules, &profiles, owner, true, true) else {
+            continue;
+        };
+        if friendly_infantry_in_3x3(&view, &profiles, center)
             || view.contacts().any(|e| {
                 if e.kind.building() {
-                    building_overlaps_3x3(sim, rules, e.cell, e.type_id, c)
+                    building_overlaps_3x3(sim, rules, e.cell, e.type_id, center)
                 } else {
-                    inside(e.cell)
+                    inside(center, e.cell)
+                        && sim
+                            .entities()
+                            .get(e.id)
+                            .is_some_and(|u| u.category() == EntityCategory::Unit)
+                        && !profiles.get(e.type_id).is_some_and(|p| p.organic)
                 }
             })
-            || !view
-                .contacts()
-                .any(|e| e.kind.building() && distance_sq(c, e.cell) <= 11 * 11)
         {
             continue;
         }
-        let count = armor.iter().filter(|a| inside(a.cell)).count();
-        if count >= 2 {
-            choices.push((count as i64, c));
-        }
+        let mut orders = Orders::new(owner, sim.session().tick(), view.frame);
+        orders.launch_super_weapon(curtain, center);
+        spawned |= sim.apply_house_order_groups(orders.into_groups(), rules, effects);
     }
-    if let Some(c) = select(choices, false) {
-        orders.launch_super_weapon(curtain, c);
-        return true;
-    }
-    !urgent(view)
+    spawned
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn landing_uses_the_original_warp_footprint() {
+    assert!(!landed(true, Some(0)));
+    assert!(!landed(false, Some(5)));
+    assert!(landed(false, Some(6)));
+    assert!(landed(false, None));
+    assert!(inside((23, 105), (24, 106)));
+    assert!(!inside((23, 105), (25, 105)));
+    assert!(!inside((0, 0), (0, 2)));
 }
 
 #[cfg(all(test, tests_sim_commander))]
