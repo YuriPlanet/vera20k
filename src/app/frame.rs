@@ -354,6 +354,25 @@ impl App {
             };
         }
         let started = Instant::now();
+        if state
+            .match_state
+            .live_network
+            .as_ref()
+            .is_some_and(|live| live.uses_sequenced_lockstep())
+        {
+            let platform = &mut state.platform;
+            platform
+                .frame_pacer
+                .follow_screen(started, state.settings.vsync(), || {
+                    if let Some(screen) = state.external_launch.screen() {
+                        return Some(screen.millihertz());
+                    }
+                    if platform.focus.window_hidden() {
+                        return None;
+                    }
+                    platform.window.current_monitor()?.refresh_rate_millihertz()
+                });
+        }
         let mut result = RuntimeServiceResult::default();
         // A watcher catching up plays minutes of its match at once, muted,
         // with a longer budget a picture (`LocalFramePacer::permits_catch_up`).
@@ -419,11 +438,14 @@ impl App {
                     runtime.simulation.session().binary_frame(),
                 )
             });
-            result.last_frame_completed = pass.main_tick_admitted
-                && before.zip(after).is_some_and(|(before, after)| {
-                    after.0 == before.0.wrapping_add(1) && after.1 == before.1.wrapping_add(1)
+            let completed = before
+                .zip(after)
+                .filter(|_| pass.main_tick_admitted)
+                .map_or(0, |(before, after)| {
+                    crate::app::match_runtime::sim_tick::frames_completed(before, after)
                 });
-            result.completed_frames += u32::from(result.last_frame_completed);
+            result.last_frame_completed = completed > 0;
+            result.completed_frames += completed;
             attempts += 1;
             if result.quit_requested
                 || !simulation_allowed
@@ -1649,10 +1671,11 @@ impl App {
 
     /// The next canonical frame and the committed frontier while that frame
     /// is due now, so the draw may wait for it (`defer_online_render`).
-    /// The render continuation is allowed only outside every modal, focus
-    /// freeze, exact-step and terminal path. The sequencer remains frame
-    /// authority. A visible window without focus still catches up: it takes
-    /// no player input, and skipping its draws changes no simulation state.
+    /// The render continuation is allowed only outside every focus freeze,
+    /// exact-step and terminal path and every modal that holds the match; an
+    /// open in-game menu does not. The sequencer remains frame authority. A
+    /// visible window without focus still catches up: it takes no player
+    /// input, and skipping its draws changes no simulation state.
     pub(super) fn next_online_render_frame(
         platform: &PlatformState,
         frame_step: &DebugFrameStep,
@@ -1662,9 +1685,8 @@ impl App {
         if *frontend.chrome.screen() != GameScreen::InGame
             || platform.focus.window_hidden()
             || crate::app::state::focus_freeze_active(platform, match_state)
-            || match_state.paused()
+            || match_state.paused_besides_menus()
             || frame_step.requested()
-            || frontend.main_menu.keyboard_dialog().is_some()
             || frontend.main_menu.shell_message_box().is_some()
             || frontend.quit_cascade.is_some()
             || match_state.scenario_exit.is_some()

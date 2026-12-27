@@ -1374,7 +1374,7 @@ fn advance_in_game_runtime_mode(
         let now = crate::util::time::Instant::now();
         // Online, the relay's frontier and the online pacer admit the next
         // frame (the catch-up loop in `App::service_match_runtime`).
-        let another_pass_follows = match state
+        let (another_pass_follows, online_frame_first) = match state
             .match_state
             .live_network
             .as_ref()
@@ -1382,26 +1382,32 @@ fn advance_in_game_runtime_mode(
         {
             // A frame step has cleared its request above; it ticks inline
             // whatever this answers.
-            Some(live) => state.match_state.sim_runtime.runtime().is_some_and(|rt| {
-                let next_frame = rt.simulation.session().binary_frame().wrapping_add(1);
-                pacer.another_online_pass_follows(
-                    now,
-                    next_frame,
-                    live.committed_frontier(),
-                    online_pacing_inputs(
-                        &state.platform,
-                        &state.diag.frame_step,
-                        &state.match_state,
+            Some(live) => (
+                false,
+                state.match_state.sim_runtime.runtime().is_some_and(|rt| {
+                    let next_frame = rt.simulation.session().binary_frame().wrapping_add(1);
+                    pacer.another_online_frame_first(
+                        now,
                         next_frame,
-                        wall_ms,
-                    ),
-                )
-            }),
-            None => pacer.another_pass_follows(
-                now,
-                crate::app::match_runtime::frame_pacer::wall_clock_ms(),
-                game_speed,
-                network_fps,
+                        live.committed_frontier(),
+                        online_pacing_inputs(
+                            &state.platform,
+                            &state.diag.frame_step,
+                            &state.match_state,
+                            next_frame,
+                            wall_ms,
+                        ),
+                    )
+                }),
+            ),
+            None => (
+                pacer.another_pass_follows(
+                    now,
+                    crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+                    game_speed,
+                    network_fps,
+                ),
+                false,
             ),
         };
         let inline = frame_ticks_inline(
@@ -1411,6 +1417,7 @@ fn advance_in_game_runtime_mode(
             super::sim_host::sim_thread_always(),
             hashes_state,
             another_pass_follows,
+            online_frame_first,
             state.match_state.sim_runtime.lend_cost(),
             pacer.expected_frame_cost(),
         );
@@ -2116,7 +2123,7 @@ pub(crate) fn online_pacing_inputs(
 ) -> Option<super::frame_pacer::OnlinePacingInputs> {
     let live = match_state.live_network.as_ref()?;
     let session = match_state.sim_runtime.runtime()?.simulation.session();
-    if match_state.paused()
+    if match_state.paused_besides_menus()
         || crate::app::state::focus_freeze_active(platform, match_state)
         || session.scenario_paused()
         || match_state.match_diagnostics.is_replay_playback()
