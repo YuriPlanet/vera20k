@@ -157,6 +157,8 @@ Select Skywarden and drag **Hold** to aim. **Spin** keeps the array turning. **A
 
 **Air Track** searches for aircraft at up to 1.5 times the ground range. Skywarden can track three aircraft at once. Each beam follows a live contact, and the panel shows how many tracks are in use. Ground coverage and ground contacts stay hidden in this mode, even while searching.
 
+In a local skirmish, the lamp on top of your Skywarden’s antenna shows its tilt: green when low, as for ground coverage, and amber when raised, as for aircraft. The **Tilt** arrows change it too. It goes dark when the radar is off or the antenna is level.
+
 Click **Arc** to cycle through Auto, 120° (30 cells on the ground), 90° (36 cells) and 60° (45 cells). The corresponding air ranges are 45, 54 and 67.5 cells. Expand the panel to see range and returns. **Pin map** keeps combined coverage visible after deselection. EMP, transport and loss of the radar link interrupt scanning.
 
 Diamonds mark unidentified contacts. A unit you have seen keeps its class symbol while radar tracks it. Contacts give approximate positions. Ordering an attack on a contact targets the reported ground cell. The faint moving waves show coverage. Ground contacts refresh when the radar scans them.
