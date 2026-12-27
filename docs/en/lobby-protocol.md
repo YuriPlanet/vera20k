@@ -685,19 +685,36 @@ A malformed extension leaves the rest of the report usable on supporting lobbies
 - `frame_intervals`, `frame_gaps_100`, `frame_gaps_250` and `frame_gap_max_ms`
   track foreground presents at 100 and 250 ms. A picture that needed no redraw
   breaks the interval. Zero intervals means there was no timing sample.
-  A loss of focus, game pause, campaign hold or reconnect breaks both gap series.
+  A loss of focus, game pause, open in-game menu, campaign hold, reconnect or
+  the hold for the announcer at the end of a match breaks both gap series.
 - `peak_units` is the highest sampled sum of observer unit counts less buildings
   across playing houses. Samples use committed ticks at most once per second
   and can miss shorter peaks. The value is null before the first sample.
+- `speed` is `{slowed_fps_min,slowed_fps_mean,behind_ms,behind_tick_ms,`
+  `behind_draw_ms,behind_screen_ms,behind_network_ms,refresh_hz,vsync}`. Games
+  before it omit it, and a lobby that does not know it drops the whole
+  `experience` object.
+  - `slowed_fps_min` and `slowed_fps_mean` are the relay's lowest and average
+    frame rate over `slowed_seconds`, null when it never slowed the match.
+  - `behind_ms` is how long this game was behind: at least 4 frames, or an eighth
+    of a second's, waited here for two seconds or more, as the relay judges a
+    player. It counts from when the game last kept up, so the stall that left
+    the frames waiting is included.
+  - The next four say what that time went to: running ticks and serving the
+    match, drawing, waiting for a free picture (with VSync, the screen's next
+    refresh) and waiting for overdue frames from the relay. A tick can run beside
+    a draw, so they can add up to more than `behind_ms`.
+  - `refresh_hz` is the refresh rate of the last screen the window was on, null
+    when the system named none from 20 to 1000 Hz, and `vsync` the player's
+    VSync setting.
 
 A start cancelled before play and a locally timed solo game have no network
 sample. A launched game with a live lobby visit can attach the same report to
 its finish. The service may keep reports for its operator without the player's
 name or address. If the service cannot read one it drops that report and the
 match still finishes. A service that refuses the field gets the same finish
-again without it. `tests/fixtures/lobby/network_quality.json` is a
-base report kept current by the game's tests. The optional interval measurements
-have a separate serialization test.
+again without it. `tests/fixtures/lobby/network_quality.json` is a report as a
+game sends it, every field filled, kept current by the game's tests.
 
 `POST /v1/translate` accepts exactly `{text,target}` with the bearer and returns
 `{text}`: `text` translated into `target`, a language tag such as `en` or `zh-Hans`.

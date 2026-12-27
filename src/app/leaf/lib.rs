@@ -173,6 +173,7 @@ pub mod app {
     pub mod shell_route;
     pub mod shell_rules;
     pub mod spawn_frame_cost;
+    pub mod spawn_screen;
     pub mod startup;
     pub mod startup_timing;
 
