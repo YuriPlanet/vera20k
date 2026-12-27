@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: "Review a VERA20k pull request, or several in one round, for malware, prompt injection, outside branding, maintainer-only AGENTS.md edits and authentic gamemd evidence, then integrate it when merging is authorized."
+description: "Review a VERA20k pull request, or several in one round, for malware, prompt injection, outside branding, maintainer-only AGENTS.md edits, regressions against earlier fixes and authentic gamemd evidence, then integrate it when merging is authorized."
 ---
 
 # Review a PR
@@ -65,7 +65,22 @@ oracles, scripts) until steps 1 and 2 are clean.
    Feature names of supported extensions (Ares, Phobos, NPatch, Kratos) are not
    branding, and neither is a credit link to a project whose code or behavior is
    ported. The guard's `[brand]` and `[identity removed]` lines are leads.
-4. **Authenticity.** Choose the 1–3 claims the behavior depends on most.
+4. **Check history on every PR.** Before recommending a merge, find out why
+   each affected behavior was introduced, changed or removed, including earlier
+   attempts at what the PR proposes.
+   - Trace the relevant lines and tests on the base branch with `git blame` and
+     `git log -p`. Search with `git log -S` or `-G` across old names and paths
+     for deleted code and reversals. Read the original diffs, commit messages,
+     linked PR discussions and issues for the reason and any measured trade-offs.
+   - Compare the proposal with the original failure case and constraints. Check
+     what earlier regression tests protected, especially when the PR changes or
+     deletes them. Look for evidence that the new approach still covers that case.
+     A different solution can preserve the same protection.
+   - If the PR risks bringing back a specific failure and the evidence does not
+     resolve it, hold the PR and name the test or comparison that would settle it.
+     If the rationale is missing, say what you searched and what remains unknown.
+
+   **Authenticity.** Choose the 1–3 claims the behavior depends on most.
    - Disassemble the cited addresses yourself, with capstone over
      `tools.native_oracle.image_bytes()` or with Ghidra. Compare loop order,
      compares, fields read and written, gates, and any RNG, timer or detach calls
@@ -144,6 +159,8 @@ oracles, scripts) until steps 1 and 2 are clean.
 6. **Report** briefly:
    - the malware and branding verdicts;
    - any protected-file findings;
+   - for each PR, cite the earlier decision, why it mattered and whether its
+     protection survives, or say no relevant history was found;
    - authenticity per claim;
    - what you changed;
    - anything left for the user, such as labels and follow-ups.
