@@ -83,6 +83,19 @@ fn staging(
     Some(at)
 }
 
+fn lost_bomb_run(mission: Option<MissionType>, same_target: bool, age: u32) -> bool {
+    !same_target && matches!(mission, Some(MissionType::Move | MissionType::Attack)) && age >= 90
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn resume_a_bomb_run_after_a_move_erases_the_engine_target() {
+    assert!(lost_bomb_run(Some(MissionType::Move), false, 90));
+    assert!(!lost_bomb_run(Some(MissionType::Move), false, 30));
+    assert!(!lost_bomb_run(Some(MissionType::Attack), true, 300));
+    assert!(lost_bomb_run(Some(MissionType::Attack), false, 120));
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "combine the available branches on the current survey"
@@ -114,11 +127,11 @@ pub(super) fn coordinate(
         else {
             return true;
         };
-        // Automatic acquisition may have replaced the live engine target.
-        if u.mission == Some(MissionType::Attack)
-            && sim.entities().attack_target_of(u.id)
-                != Some(crate::sim::combat::TargetKind::Entity(target.id))
-        {
+        // A Move can erase the engine target without clearing our cached
+        // Attack. Give the engine time to accept it before retrying.
+        let same_target = sim.entities().attack_target_of(u.id)
+            == Some(crate::sim::combat::TargetKind::Entity(target.id));
+        if lost_bomb_run(u.mission, same_target, frame.saturating_sub(state.orders[&u.id].frame)) {
             state.orders.remove(&u.id);
         }
         orders.attack(state, &[*u], target);
