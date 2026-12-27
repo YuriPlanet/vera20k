@@ -1223,9 +1223,8 @@ fn berserk_is_owned_only_by_the_entity_store_column() {
 /// `LiveSlot::low_bridge_tube_state` is a delegate to the column. The
 /// pure `movement/state.rs` state methods and the `tube_movement`
 /// owner keep their own signatures; the store module is their only
-/// production caller. `tube_movement_entity.rs` still defines the
-/// legacy `active_tube` funnel until its consumers migrate to the
-/// store read; that transitional pin is removed with the funnel.
+/// production caller. The legacy `active_tube` funnel
+/// (`tube_movement_entity.rs`) has been deleted with its consumers.
 #[test]
 fn low_bridge_tube_state_is_owned_only_by_the_entity_store_column() {
     for file in source_files(src_root()) {
