@@ -1079,3 +1079,39 @@ fn vera_ai_sells_no_battle_bunker_from_under_its_crew() {
         );
     }
 }
+
+#[test]
+fn a_commander_waits_for_its_own_refinery_to_deliver_the_first_miner() {
+    for own in [true, false] {
+        let (mut sim, rules, owner) = fixture(0);
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &rules, 0, 0);
+        let other = sim.interner.intern("Other");
+        let country = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(other, 0, Some(country), false, 0, 10));
+        let theirs = spawn(&mut sim, &rules, "REFN", "Other", (24, 24));
+        spawn(&mut sim, &rules, "YARD", "AIHouse", (10, 10));
+        let ours = spawn(&mut sim, &rules, "REFN", "AIHouse", (14, 10));
+        sim.substrate
+            .mission_assign_exact(
+                if own { ours } else { theirs },
+                MissionId::from_known(MissionType::Construction),
+                sim.session.binary_frame(),
+            )
+            .unwrap();
+        assert_eq!(
+            check_build_need(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner,
+            ),
+            !own
+        );
+    }
+}

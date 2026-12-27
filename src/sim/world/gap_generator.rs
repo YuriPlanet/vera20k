@@ -24,7 +24,7 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::WorldMap;
 use crate::sim::world::building_working_sound::building_working_sound_edge;
 use crate::sim::world::building_working_sound::update_building_working_sound;
-use crate::sim::world::shroud_refresh::fog_viewers;
+use crate::sim::world::shroud_refresh::{computer_seat_map, fog_viewers};
 use crate::sim::{intern::InternedId, power_system, vision};
 
 pub(crate) use vera20k_sim_world::sim::world::gap_generator_state::GapGeneratorRuntime;
@@ -525,7 +525,9 @@ impl Simulation {
                 let viewers = &entity.building.gap_generator.viewers();
                 match deciding_client {
                     Some(house) => viewers.get(&house).is_some_and(|deposit| deposit.active()),
-                    None => viewers.values().any(|deposit| deposit.active()),
+                    None => viewers.iter().any(|(&viewer, deposit)| {
+                        deposit.active() && !computer_seat_map(&self.session, &self.houses, viewer)
+                    }),
                 }
             });
             let viewers = gap_viewers(&self.session, &self.fog, &self.houses, &self.reveal_viewers);
@@ -594,7 +596,8 @@ impl Simulation {
 /// client in play, so the copies differ only through the reveal and
 /// alliance brackets below. In a single-client game the running client is
 /// the current House, so its viewer's deposit decides. `None` asks
-/// whether any viewer holds a deposit.
+/// whether any viewer outside the module-only maps holds a deposit.
+/// A module's private sight must never change the shared power drain.
 ///
 /// Residual: `None` for a network game, where the current House is
 /// client-local (absent from the peer hash) and must not decide the

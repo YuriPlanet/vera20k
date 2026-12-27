@@ -814,6 +814,39 @@ pub(crate) fn wants_early_expansion_mcv(
     .is_some()
 }
 
+/// Grinders named by this vehicle, directly or in a prerequisite group.
+fn mcv_grinders<'a>(
+    rules: &'a RuleSet,
+    mcv: &'a ObjectType,
+    include_groups: bool,
+) -> impl Iterator<Item = &'a ObjectType> {
+    use crate::rules::prerequisite::Prerequisite;
+    super::super::mcv_prerequisite_lists(rules, mcv)
+        .flatten()
+        .filter(move |entry| include_groups || matches!(entry, Prerequisite::Building(_)))
+        .flat_map(|&entry| super::super::prerequisite_buildings(rules, entry))
+        .filter_map(|index| rules.building_type_at(index))
+        .filter(|building| building.grinding)
+}
+
+fn ready_for_inland_expansion(sim: &Simulation, rules: &RuleSet, view: &View) -> bool {
+    let Some(mcv) = super::super::house_mcv(sim, rules, view.owner) else {
+        return false;
+    };
+    let mut grinders = mcv_grinders(rules, mcv, true).peekable();
+    if grinders.peek().is_none() {
+        return false;
+    }
+    // Keep planning the other prerequisites once a matching grinder
+    // stands. An alternative can also unlock the vehicle without one.
+    grinders.any(|building| {
+        sim.interner().get(&building.id).is_some_and(|id| {
+            view.own.iter().any(|unit| unit.kind.building() && unit.type_id == id)
+        })
+    }) || crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, view.owner)
+        .can_build(sim, rules, mcv)
+}
+
 /// Whether the commander wants to train an extra MCV from its War Factory
 /// (either to reach water for a Naval Yard or to expand to a remote ore field).
 #[allow(
@@ -844,6 +877,16 @@ pub(crate) fn wants_expansion_mcv(
         return false;
     };
     let reach = reach_at(sim, MovementZone::Normal, view.base_center);
+
+    // Slave Miners can move, but they do not extend a crowded build area.
+    if tuning.next_gen && slave_miner_economy && money >= 6000 && own_army_value >= 4000
+        && view.own.iter().filter(|u| u.kind.building()).count() >= 10
+        && ready_for_inland_expansion(sim, rules, view)
+        && deployable_mcv_cell(sim, rules, reach, None, building_ty, view.base_center, 12, 20)
+            .is_some_and(|at| !view.contacts().any(|e| distance_sq(e.cell, at) < 12 * 12))
+    {
+        return true;
+    }
 
     // 1. Coastal MCV: enemy is across water, no Naval Yard yet, standing yard
     //    cannot reach water, and a reachable coastal deploy site exists
@@ -978,6 +1021,24 @@ pub(super) fn manage_mcv(
         let here_reaches_water = shipyard_footprint(sim, rules, view.owner)
             .is_some_and(|fp| shipyard_water_near(sim, rules, mcv.cell, fp).is_some());
         let mut ore_trip = false;
+        let inland = || {
+            if yards.is_empty() || !tuning.next_gen {
+                return None;
+            }
+            let vehicle = sim.interner().object_type(mcv.type_id, rules)?;
+            // A shared group can also contain a conventional lab. Only
+            // extend the mobile-refinery policy to groups in that economy.
+            let mobile = view.own.iter().any(|unit| {
+                profiles.get(unit.type_id).is_some_and(|p| {
+                    p.mobile_refinery || p.deploys_into_refinery
+                })
+            });
+            if mcv_grinders(rules, vehicle, mobile).next().is_none() {
+                return None;
+            }
+            deployable_mcv_cell(sim, rules, reach, Some(mcv.id), building_ty, view.base_center, 12, 20)
+                .filter(|&site| !view.contacts().any(|e| distance_sq(e.cell, site) < 12 * 12))
+        };
         let (dest, reason) = if needs_coastal_yard {
             if yards.is_empty() && !has_buildings && can_here && here_reaches_water {
                 (Some(mcv.cell), "coastal naval yard")
@@ -1027,11 +1088,15 @@ pub(super) fn manage_mcv(
                         "home base rebuild",
                     )
                 } else {
-                    (None, "")
+                    ore_trip = true;
+                    (inland(), "extend build area")
                 }
             }
         } else if !yards.is_empty() {
-            if let Some(site) = expansion_ore_site(
+            if let Some(site) = inland() {
+                ore_trip = true;
+                (Some(site), "extend build area")
+            } else if let Some(site) = expansion_ore_site(
                 sim,
                 view,
                 memory,

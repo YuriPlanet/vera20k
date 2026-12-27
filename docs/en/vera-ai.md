@@ -145,12 +145,10 @@ in RA2 Mode `TiberiumFarScan=`, or the harvester's Ares `Harvester.LongScan=`)
 of each of its refineries and harvesters, for ore a harvester could drive to
 and enter. This also works when it has no harvesters left. Once it finds
 some, for example after the ore grows back or a new refinery stands by a
-fresh field, it builds harvesters again, and its idle harvesters that have
-ore within their own long scan go back to it. A harvester still looks for ore
-only around itself, so one parked far from that ore stops again and the
-computer stops building harvesters until its next look. It does not destroy
-walls or expand to other islands to reach ore: ore behind a wall or across
-water counts once a way leads to it. Original AI keeps the original game's
+fresh field, it builds harvesters again. Its parked harvesters look for
+local ore first. If that fails, they can travel to a field near a refinery
+where they can unload. They still need a route to the field. They do not
+destroy walls or cross water to reach it. Original AI keeps the original game's
 behavior, unless [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
 is on. With that option every computer ignores the factory miss and looks
 for ore again in the same way.
@@ -756,6 +754,16 @@ plant also goes ahead of the refinery for an open ore field
 Floating Disc drains one of its plants.
 It only holds back power-hungry defenses still waiting in its plan; a
 defense already in its factory is not paused.
+With `FillBioReactors=yes` (`vera_ai_adaptive.ini`; the historical
+commanders keep it off) idle infantry at home goes into the free seats of
+its Bio Reactors before such a plant, the cheapest first: each adds the
+reactor's `ExtraPower=` at its health. Only infantry that costs no more than
+that power would cost as a new reactor goes in (an Initiate or a GI, not a
+Brute or a Yuri), and never spies, engineers or C4 carriers. Infantry on its
+way counts toward the spare power and leaves the army for up to 900 frames.
+With a free barracks and no urgent infantry task, it can train an Initiate
+for a cost-effective seat. A working Cloning Vat can supply a second seat.
+It still wants a plant when a single batch cannot cover the shortfall.
 
 ### VERA AI’s last stand
 
@@ -989,5 +997,7 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   House AI from dropping them too.
 - `src/sim/vera_commander/power_margin.rs`: the spare power VERA AI keeps
   (`PowerMargin=`); `need` says when a power plant goes first.
+  `army/bio_reactors.rs` covers that need with idle infantry in its Bio
+  Reactors first (`FillBioReactors=`).
 - `src/sim/vera_commander/team.rs`: alliance-level team coordinator above 2+
   mutually allied VERA AI commanders (`TeamCommand=`).

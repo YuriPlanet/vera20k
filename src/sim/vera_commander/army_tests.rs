@@ -732,8 +732,14 @@ fn multi_tactics_two_prong_splits_fast_flank_wing_to_secondary_target() {
         "flank wing must split 3..=6 cohesive fast units, got {}",
         taken.len()
     );
-    let wing = state.hunt.as_ref().expect("flank wing stored in state.hunt");
-    assert_eq!(wing.target, 901, "flank wing should target secondary outer refinery");
+    let wing = state
+        .hunt
+        .as_ref()
+        .expect("flank wing stored in state.hunt");
+    assert_eq!(
+        wing.target, 901,
+        "flank wing should target secondary outer refinery"
+    );
     assert!(
         state.wave.len() >= 5,
         "main wave must remain strong after splitting flank wing"
@@ -746,7 +752,11 @@ fn multi_tactics_two_prong_splits_fast_flank_wing_to_secondary_target() {
     let taken2 = tactics::manage_flank_wing(
         &sim,
         &rules,
-        &huts_view(1230, survivor.iter().copied().cloned().collect(), Vec::new()),
+        &huts_view(
+            1230,
+            survivor.iter().copied().cloned().collect(),
+            Vec::new(),
+        ),
         &memory,
         &profiles,
         &tuning,
@@ -772,41 +782,262 @@ fn multi_tactics_two_prong_splits_fast_flank_wing_to_secondary_target() {
         "ended flank wing must record cooldown entry in hunt_fails"
     );
     // The same arena with two widely separated economic targets.
-    let mut mass=tanks.clone();
+    let mut mass = tanks.clone();
     for id in 13..=48 {
-        let mut t=mass[0].clone();
-        t.id=id;
+        let mut t = mass[0].clone();
+        t.id = id;
         mass.push(t);
     }
-    let mut third=memory.objects[&901].clone();
-    third.cell=(15,50);
-    memory.objects.insert(902,third);
-    let mut sites=buildings.clone();
-    sites.push((902,(15,50),refn));
-    let mut large=ArmyState{mode:Mode::Advance,target:Some(900),target_cell:(50,10),
-        wave:(1..=48).collect(),..Default::default()};
-    let mut adaptive=tuning.clone();
-    adaptive.next_gen=true;
-    let v=huts_view(1200,mass.clone(),Vec::new());
-    let mut orders=Orders::new(v.owner,1200,1200);
-    let taken=tactics::manage_flank_wing(&sim,&rules,&v,&memory,&profiles,&adaptive,None,
-        &mut large,&mut orders,&mass.iter().collect::<Vec<_>>(),&sites,&mut log);
-    let a=large.hunt.take().unwrap();
-    let b=large.far_flank.as_ref().unwrap();
-    assert_ne!(a.target,b.target);
-    assert!(a.units.len()>6 && b.units.len()>6);
-    assert!(a.units.iter().all(|id|!b.units.contains(id)));
-    assert!(taken.len()<24);
-    let survivor=b.target;
-    large.wave.retain(|id| !taken.contains(id));
-    let mut later = v;
-    later.frame+=30;
-    let mut orders=Orders::new(later.owner,1230,1230);
-    tactics::manage_flank_wing(&sim,&rules,&later,&memory,&profiles,&adaptive,None,
-        &mut large,&mut orders,&mass.iter().collect::<Vec<_>>(),&sites,&mut log);
-    assert!(large.hunt.is_none());
-    assert_eq!(large.far_flank.unwrap().target,survivor);
+    let mut third = memory.objects[&901].clone();
+    third.cell = (15, 50);
+    memory.objects.insert(902, third);
+    let mut sites = buildings.clone();
+    sites.push((902, (15, 50), refn));
+    let mut adaptive = tuning.clone();
+    adaptive.next_gen = true;
 
+    let start = |count: u64, held: bool, docked: bool, front: bool| {
+        let mut state = ArmyState {
+            mode: Mode::Advance,
+            target: Some(900),
+            target_cell: (50, 10),
+            rally: (10, 10),
+            wave: (1..=count).collect(),
+            ..Default::default()
+        };
+        let mut v = huts_view(1200, mass[..count as usize].to_vec(), Vec::new());
+        let mut orders = Orders::new(v.owner, 1200, 1200);
+        if held {
+            orders.hold(1);
+        }
+        v.own[1].docked = docked;
+        if front {
+            state.fronts.push(crate::sim::commander_state::FrontOrder {
+                target: 901,
+                goal: (50, 40),
+                stage: (20, 25),
+                units: (101..=110).collect(),
+                since: 1100,
+                launch: Some(1150),
+            });
+        }
+        let taken = tactics::manage_flank_wing(
+            &sim,
+            &rules,
+            &v,
+            &memory,
+            &profiles,
+            &adaptive,
+            None,
+            &mut state,
+            &mut orders,
+            &v.army().collect::<Vec<_>>(),
+            &sites,
+            &mut Vec::new(),
+        );
+        assert!(state.hunt.is_some());
+        assert!(taken.len() * 2 < count as usize);
+        assert!(taken.iter().all(|id| !state.wave.contains(id)));
+        assert_eq!(taken.len() + state.wave.len(), count as usize);
+        (v, state)
+    };
+    assert!(start(23, false, false, false).1.far_flank.is_none());
+    assert!(start(24, false, false, false).1.far_flank.is_some());
+    for (held, docked, id) in [(true, false, 1), (false, true, 2)] {
+        let (_, reserved) = start(24, held, docked, false);
+        assert!(reserved.far_flank.is_none());
+        assert!(reserved.wave.contains(&id) && !on_flank(&reserved, id));
+    }
+    let (_, claimed) = start(48, false, false, true);
+    assert_eq!(claimed.hunt.unwrap().target, 902);
+    assert!(claimed.far_flank.is_none());
+    let (mut later, mut large) = start(48, false, false, false);
+    let a = large.hunt.as_ref().unwrap().clone();
+    let b = large.far_flank.as_ref().unwrap().clone();
+    assert_ne!(a.target, b.target);
+    assert!(a.units.len() > 6 && b.units.len() > 6);
+    assert!(a.units.iter().all(|id| !b.units.contains(id)));
+    assert!(
+        a.units
+            .iter()
+            .chain(&b.units)
+            .all(|&id| out_with_attack(&large, id))
+    );
+
+    // A mid-turn call to defend an ally releases both wings before hunts run.
+    let mut recalled = large.clone();
+    set_mode(&mut recalled, Mode::Gather, 1250);
+    prepare_flanks(&mut recalled, &adaptive);
+    assert!(recalled.hunt.is_none() && recalled.far_flank.is_none());
+    recalled.hunt = Some(a.clone());
+    set_mode(&mut recalled, Mode::Advance, a.frame);
+    prepare_flanks(&mut recalled, &adaptive);
+    assert!(recalled.hunt.is_none());
+    let mut previous = large.clone();
+    previous.hunt.as_mut().unwrap().units.reverse();
+    previous.mode = Mode::Retreat;
+    previous.mode_frame = 1220;
+    prepare_flanks(&mut previous, &adaptive);
+    assert!(
+        a.units
+            .iter()
+            .chain(&b.units)
+            .all(|&id| out_with_attack(&previous, id))
+    );
+    previous.mode = Mode::Advance;
+    previous.mode_frame = 1250;
+    prepare_flanks(&mut previous, &adaptive);
+    assert!(previous.hunt.is_none() && previous.far_flank.is_none());
+
+    // Only the first wing runs into a formation. Its outermost tank is
+    // the strategic representative, well away from the local fight.
+    for unit in &mut later.own {
+        if a.units.contains(&unit.id) {
+            unit.cell = a.cell;
+        }
+        if b.units.contains(&unit.id) {
+            unit.cell = b.cell;
+        }
+    }
+    assert_eq!(a.cell, (50, 40));
+    later.enemies = vec![enemy];
+    let lead = Seen {
+        id: 1000,
+        owner: enemy,
+        type_id: mtnk,
+        kind: Kind::Vehicle,
+        cell: (62, 25),
+        hp: 400,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    };
+    // Both buildings disappear while a single harvester is within reach of both.
+    let mut cleared = large.clone();
+    cleared.far_flank.as_mut().unwrap().cell = (30, 40);
+    let mut after = huts_view(1240, mass.clone(), vec![]);
+    after.seen.push(Seen {
+        id: 1201,
+        kind: Kind::Harvester,
+        cell: (40, 40),
+        ..lead.clone()
+    });
+    tactics::manage_flank_wing(
+        &sim,
+        &rules,
+        &after,
+        &Memory::default(),
+        &profiles,
+        &adaptive,
+        None,
+        &mut cleared,
+        &mut Orders::new(after.owner, 1240, 1240),
+        &after.army().collect::<Vec<_>>(),
+        &[],
+        &mut Vec::new(),
+    );
+    assert!(cleared.hunt.is_none());
+    assert_eq!(cleared.far_flank.as_ref().unwrap().target, 1201);
+    assert_eq!(cleared.far_flank.as_ref().unwrap().cell, (30, 40));
+    // Remembering the miner by ID must not lead the wing out of its sector.
+    for (cell, pursuing) in [((42, 40), true), ((50, 10), false)] {
+        after.frame += 30;
+        after.seen[0].cell = cell;
+        let mut live = Memory::default();
+        after.remember(&mut live);
+        let mut orders = Orders::new(after.owner, after.frame.into(), after.frame);
+        tactics::manage_flank_wing(
+            &sim,
+            &rules,
+            &after,
+            &live,
+            &profiles,
+            &adaptive,
+            None,
+            &mut cleared,
+            &mut orders,
+            &after.army().collect::<Vec<_>>(),
+            &[],
+            &mut Vec::new(),
+        );
+        assert_eq!(cleared.far_flank.is_some(), pursuing);
+        if !pursuing {
+            assert!(b.units.iter().all(|&id| orders.held(id)));
+        }
+    }
+    // A guarded flank is passed over before departure. A mass at the main
+    // objective must keep the wave together instead of peeling both wings off.
+    for (cell, expected) in [((50, 40), Some(902)), ((50, 10), None)] {
+        let mut guarded = huts_view(1200, mass.clone(), Vec::new());
+        guarded.enemies = vec![enemy];
+        guarded.seen.push(lead.clone());
+        for i in 0..96u64 {
+            guarded.add_grouped_contact(Seen {
+                id: 1001 + i,
+                cell: (cell.0 - 4 + (i % 10) as u16, cell.1 - 4 + (i / 10) as u16),
+                ..lead.clone()
+            });
+        }
+        let mut wave = ArmyState {
+            mode: Mode::Advance,
+            target: Some(900),
+            target_cell: (50, 10),
+            rally: (10, 10),
+            wave: (1..=48).collect(),
+            ..Default::default()
+        };
+        tactics::manage_flank_wing(
+            &sim,
+            &rules,
+            &guarded,
+            &memory,
+            &profiles,
+            &adaptive,
+            None,
+            &mut wave,
+            &mut Orders::new(guarded.owner, 1200, 1200),
+            &guarded.army().collect::<Vec<_>>(),
+            &sites,
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            wave.hunt.as_ref().map(|h| h.target),
+            expected,
+            "guards at {cell:?}"
+        );
+        assert!(wave.far_flank.is_none());
+    }
+    later.seen.push(lead.clone());
+    for i in 0..36u16 {
+        later.add_grouped_contact(Seen {
+            id: 1001 + u64::from(i),
+            cell: (48 + i % 6, 36 + i / 6),
+            ..lead.clone()
+        });
+    }
+    for frame in [1230, 1260] {
+        later.frame = frame;
+        let mut orders = Orders::new(later.owner, u64::from(frame), frame);
+        tactics::manage_flank_wing(
+            &sim,
+            &rules,
+            &later,
+            &memory,
+            &profiles,
+            &adaptive,
+            None,
+            &mut large,
+            &mut orders,
+            &later.army().collect::<Vec<_>>(),
+            &sites,
+            &mut log,
+        );
+        if frame == 1230 {
+            assert!(a.units.iter().all(|&id| orders.held(id)));
+        }
+        assert!(large.hunt.is_none());
+        assert_eq!(large.far_flank.as_ref().unwrap().target, b.target);
+    }
 }
 
 #[test]
@@ -1792,7 +2023,7 @@ fn multi_tactics_spy_falls_back_to_unguarded_target_when_top_target_has_dog() {
          [MakeupKit]\nDamage=1\nROF=100\nRange=-2\nWarhead=AP\nProjectile=SHELL\n\
          [Pistols]\nDamage=50\nROF=20\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
          [SHELL]\nAG=yes\n\
-         [InfantryTypes]\n0=SPY\n1=DOG\n\
+         [VehicleTypes]\n0=CAR\n[CAR]\nCrusher=yes\nStrength=300\nPrimary=Pistols\n         [InfantryTypes]\n0=SPY\n1=DOG\n\
          [SPY]\nStrength=100\nCost=1000\nSpeed=4\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nPermaDisguise=yes\nPrimary=MakeupKit\n\
          [DOG]\nStrength=100\nCost=200\nSpeed=8\nDetectDisguise=yes\nPrimary=Pistols\n\
          [BuildingTypes]\n0=GAPOWR\n1=GAREFN\n\
@@ -1864,6 +2095,26 @@ fn multi_tactics_spy_falls_back_to_unguarded_target_when_top_target_has_dog() {
         )),
         "Spy must fall back to unguarded Spyable refinery when top Power Plant has a dog"
     );
+    let mut adaptive=tuning.clone();
+    adaptive.next_gen=true;
+    // A detector eight cells from the objective blocks the last leg.
+    view.seen[0].cell = (33, 10);
+    state.orders.clear();
+    let mut orders = Orders::new(view.owner, 550, 550);
+    tactics::manage_spies(&sim, &rules, &view, &Memory::default(), &profiles, &adaptive,
+        &mut state, &mut orders, &buildings, &mut Vec::new());
+    assert!(orders.groups().iter().flatten().any(|env| matches!(
+        env.payload, Command::CaptureBuilding { engineer_id: 10, target_building_id: 301 }
+    )));
+    view.seen[0].cell=(17,16);
+    view.seen.push(Seen{id:202,kind:Kind::Vehicle,cell:(11,25),type_id:sim.interner().get("CAR").unwrap(),..view.seen[0].clone()});
+    let mut orders=Orders::new(view.owner,600,600);
+    tactics::manage_spies(&sim,&rules,&view,&Memory::default(),&profiles,&adaptive,&mut state,&mut orders,
+        &[(301,(33,20),refn_ty)],&mut Vec::new());
+    assert!(orders.groups().iter().flatten().any(|env|matches!(env.payload,
+        Command::Move{entity_id:10,target_rx:x,target_ry:y}
+        if distance_to_way_sq((11,25),(8,20),(x,y))>=9 && distance_sq((17,16),(x,y))>36)));
+
 }
 
 #[test]
@@ -4440,10 +4691,13 @@ impl FerryField {
         let rules = RuleSet::from_ini(&clear_ground_ini(
             "[Countries]\n0=Americans\n1=Russians\n\
              [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-             [VehicleTypes]\n0=LCRF\n1=MTNK\n[BuildingTypes]\n0=GAREFN\n\
+             [VehicleTypes]\n0=LCRF\n1=MTNK\n2=GUNNER\n[BuildingTypes]\n0=GAREFN\n\
              [LCRF]\nStrength=400\nCost=900\nSpeed=8\nPassengers=5\nSizeLimit=3\n\
              MovementZone=Amphibious\n\
              [MTNK]\nStrength=300\nCost=700\nSpeed=7\n\
+             [GUNNER]\nStrength=300\nSpeed=7\nPrimary=Cannon\n\
+             [Cannon]\nDamage=100\nROF=20\nRange=10\nProjectile=Shot\nWarhead=AP\n\
+             [Shot]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [GAREFN]\nStrength=900\nCost=2000\nRefinery=yes\n",
         ))
         .unwrap();
@@ -5264,4 +5518,96 @@ fn crossing_watch_uses_the_home_bank_or_the_middle_of_a_narrow_strip() {
         (42..=58).contains(&x) && y.abs_diff(50) >= 5
     }), Some((50, 50)));
     assert_eq!(crossing_post(&path, home, 15, |_| false, |_| false), None);
+}
+
+#[test]
+fn ferry_aborts_an_exposed_landing_and_selects_another_beach() {
+    let mut f=FerryField::new();
+    let mut state=f.crossing();
+    let tuning=BrainTuning{next_gen:true,..finishing()};
+    f.view.seen.push(Seen{id:80, owner:f.sim.interner().get("Russians").unwrap(),
+        type_id:f.sim.interner().get("GUNNER").unwrap(),kind:Kind::Vehicle,cell:(44,30),hp:300,
+        on_bridge:false,cargo:vec![],invulnerable:false});
+    let shore=[(50,(52,30),f.refinery)];
+    f.think(&tuning,&mut state,&shore);
+    assert_eq!(state.trips[0].leg,Leg::Returning);
+    assert!(state.landing.is_none());
+    f.think(&tuning,&mut state,&shore);
+    let at=state.landing.unwrap();
+    assert!(distance_sq(at,(44,30))>13*13);
+    assert!((40..=41).contains(&at.0));
+}
+
+#[test]
+fn a_grouped_gun_aborts_the_landing_and_the_passengers_return_home() {
+    let mut f = FerryField::new();
+    let mut state = f.crossing();
+    let tuning = BrainTuning { next_gen: true, finish_crossings: false, ..Default::default() };
+    f.view.own[0].cell = (42, 30);
+    let gun = Seen {
+        id: 80, owner: f.view.enemies[0], type_id: f.sim.interner().get("GUNNER").unwrap(),
+        kind: Kind::Vehicle, cell: (47, 47), hp: 300, on_bridge: false,
+        cargo: vec![], invulnerable: false,
+    };
+    f.view.add_grouped_contact(Seen { id: 81, cell: (44, 30), ..gun.clone() });
+    f.view.seen.push(gun);
+    let shore = [(50, (52, 30), f.refinery)];
+    let commands = f.think(&tuning, &mut state, &shore);
+    assert!(commands.iter().all(|c| !matches!(c, Command::UnloadPassengers { .. })));
+    assert_eq!(state.trips[0].leg, Leg::Returning);
+    f.view.own[0].cell = state.rally;
+    f.view.frame += 60;
+    let home = f.think(&tuning, &mut state, &[]);
+    assert!(home.iter().any(|c| matches!(c, Command::UnloadPassengers { transport_id: 10 })));
+}
+
+#[test]
+fn ferry_finishes_the_last_two_cells_after_an_idle_stop() {
+    let mut f = FerryField::new();
+    let mut state = f.crossing();
+    let tuning = BrainTuning { next_gen: true, ..finishing() };
+    let shore = [(50, (52, 30), f.refinery)];
+    f.view.own[0].cell = (40, 30);
+    f.view.own[0].mission = Some(MissionType::Guard);
+    for _ in 0..2 {
+        f.view.frame += 60;
+        let commands = f.think(&tuning, &mut state, &shore);
+        assert!(commands.iter().any(|c| matches!(c,
+            Command::Move { entity_id: 10, target_rx: 42, target_ry: 30 }
+        )), "{commands:?}");
+    }
+}
+
+#[test]
+fn cleanup_uses_the_current_survey_and_the_targets_own_losses() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::MatchStatistics;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[BuildingTypes]\n0=YARD\n[YARD]\nStrength=1000\nCost=3000\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 40);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let mut view = huts_view(20_000, Vec::new(), Vec::new());
+    view.seen.push(Seen {
+        id: 900, owner, type_id: sim.interner().get("YARD").unwrap(),
+        kind: Kind::Building, cell: (10, 10), hp: 1000, on_bridge: false,
+        cargo: Vec::new(), invulnerable: false,
+    });
+    let mut memory = Memory::default();
+    memory.destroyed = 1000;
+    view.remember(&mut memory);
+    let cleanup = |sim: &Simulation, memory: &Memory, frame| {
+        formation::exposed_remnant(sim, memory, &profiles, 900, frame)
+    };
+    assert!(!cleanup(&sim, &memory, view.frame));
+    sim.houses_mut_for_test().get_mut(&owner).unwrap()
+        .set_stats_for_test(MatchStatistics::from_totals_for_test(0, 0, 0, 1, 0));
+    assert!(cleanup(&sim, &memory, view.frame));
+    assert!(!cleanup(&sim, &memory, view.frame + 100));
+    view.frame = 100;
+    view.remember(&mut memory);
+    assert!(!cleanup(&sim, &memory, view.frame));
 }
