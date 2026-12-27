@@ -1370,6 +1370,7 @@ pub(crate) fn think_keeping(
 ) -> (reach::Outlook, Option<TeamReport>) {
     let frame = view.frame;
     let mut outlook = reach::Outlook::default();
+    prepare_flanks(state, tuning);
     // The army it started with, as each enemy is taken to have.
     if state.start_army == 0 && frame < START_ARMY_FRAMES {
         let army: Vec<&Own> = view.army().collect();
@@ -2162,6 +2163,8 @@ pub(crate) fn think_keeping(
                     brief.defend_cell
                 ));
                 set_mode(state, Mode::Gather, frame);
+                // A recall happens after the initial survey but before hunts.
+                prepare_flanks(state, tuning);
                 recalled_for_raid = true;
             }
         }
@@ -2232,23 +2235,12 @@ pub(crate) fn think_keeping(
         .filter(|unit| !defenders.iter().any(|defender| defender.id == unit.id))
         .filter(|unit| !air_guard.contains(&unit.id))
         .filter(|unit| Some(unit.id) != state.scout)
-        .filter(|unit| !fronts::committed(state, unit.id))
+        .filter(|unit| {
+            !fronts::committed(state, unit.id)
+                && (!tuning.multi_tactics || !on_flank(state, unit.id))
+        })
         .collect();
-    // Its fast vehicles hunt the enemy caught far from its army and
-    // defenses (`HuntExposed=`); they leave the army meanwhile. Under
-    // `MultiTactics=yes`, `manage_flank_wing` owns `state.hunt` during
-    // `Mode::Advance` and `Mode::Retreat`; drop any hunt started before the
-    // latest transition into `Mode::Gather` or `Mode::Advance` so neither
-    // phase inherits the other's detachment.
-    if tuning.multi_tactics
-        && state
-            .hunt
-            .as_ref()
-            .is_some_and(|h| h.frame < state.mode_frame)
-        && matches!(state.mode, Mode::Gather | Mode::Advance)
-    {
-        state.hunt = None;
-    }
+    // While gathering, fast vehicles can hunt exposed enemies.
     let hunting = if tuning.hunt_exposed
         && !tuning.turtle
         && !(tuning.multi_tactics && state.mode != Mode::Gather)
@@ -2451,6 +2443,7 @@ pub(crate) fn think_keeping(
         log,
     );
     if !flank_taken.is_empty() {
+        let flank_taken: BTreeSet<_> = flank_taken.into_iter().collect();
         main.retain(|unit| !flank_taken.contains(&unit.id));
         state.wave.retain(|id| !flank_taken.contains(id));
         state.relief.retain(|id| !flank_taken.contains(id));
@@ -4073,6 +4066,7 @@ fn post_pickets(
             .filter(|unit| {
                 !state.wave.contains(&unit.id)
                     && !fronts::committed(state, unit.id)
+                    && (!tuning.multi_tactics || !on_flank(state, unit.id))
                     && !state.pickets.iter().any(|(id, _)| *id == unit.id)
             })
             .filter(|unit| distance_sq(unit.cell, view.base_center) <= home_radius * home_radius)
@@ -4315,7 +4309,13 @@ fn reinforce<'a>(
         .chain(defenders.iter().map(|u| u.id))
         .chain(state.guard.iter().copied())
         .chain(state.fronts.iter().flat_map(|p| p.units.iter().copied()))
-        .chain(state.hunt.iter().flat_map(|hunt| hunt.units.iter().copied()))
+        .chain(
+            state
+                .hunt
+                .iter()
+                .chain(&state.far_flank)
+                .flat_map(|wing| wing.units.iter().copied()),
+        )
         .chain(state.trips.iter().flat_map(|trip| trip.passengers.iter().copied()))
         .chain(state.drops.iter().flat_map(|drop| drop.passengers.iter().copied()))
         .chain(state.boarding.values().map(|&(carrier, _)| carrier))
@@ -4419,9 +4419,50 @@ fn can_board(state: &ArmyState, unit: &Own) -> bool {
     !out_with_attack(state, unit.id)
 }
 
+// The first wing shares its slot with ordinary hunts. Drop stale orders
+// before other missions reserve their units. A retreat can keep both wings.
+fn prepare_flanks(state: &mut ArmyState, tuning: &BrainTuning) {
+    if tuning.multi_tactics && matches!(state.mode, Mode::Gather | Mode::Advance) {
+        // During an advance the first flank can only form on the next turn.
+        // A hunt issued on the launch frame still belongs to the gathering army.
+        if state.hunt.as_ref().is_some_and(|h| {
+            h.frame < state.mode_frame
+                || (state.mode == Mode::Advance && h.frame == state.mode_frame)
+        }) {
+            state.hunt = None;
+        }
+        if state
+            .far_flank
+            .as_ref()
+            .is_some_and(|h| h.frame < state.mode_frame)
+        {
+            state.far_flank = None;
+        }
+    }
+    if state.mode == Mode::Gather || !tuning.next_gen || !tuning.multi_tactics || tuning.turtle {
+        state.far_flank = None;
+    }
+    // Older games saved the first wing in selection order.
+    if state.mode != Mode::Gather {
+        for wing in state.hunt.iter_mut().chain(&mut state.far_flank) {
+            wing.units.sort_unstable();
+        }
+    }
+}
+
+fn on_flank(state: &ArmyState, unit: u64) -> bool {
+    state.mode != Mode::Gather
+        && state
+            .hunt
+            .iter()
+            .chain(&state.far_flank)
+            .any(|wing| wing.units.binary_search(&unit).is_ok())
+}
+
 /// Whether `unit` is out with the attack under way, or on its way to it.
 pub(super) fn out_with_attack(state: &ArmyState, unit: u64) -> bool {
     fronts::committed(state, unit)
+        || on_flank(state, unit)
         || (state.mode == Mode::Advance
             && (state.wave.contains(&unit) || state.relief.contains(&unit)))
 }
