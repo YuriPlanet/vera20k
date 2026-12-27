@@ -471,3 +471,153 @@ fn isolated_passable_regions_skip_the_outside_and_unrestricted_label() {
         check(&save_codec::deserialize(&save_codec::serialize(&base).unwrap()).unwrap());
     }
 }
+
+#[test]
+fn wall_run_projects_only_queried_rows_and_keeps_each_intermediate_result() {
+    use crate::map::resolved_terrain::zone_class;
+    use crate::sim::pathfinding::zone_incremental::{
+        PackedZoneCoord, ZoneRepairKind, ZoneRepairOutcome, repair_zone_cell,
+    };
+
+    let (mut terrain, mut zones) = fixture();
+    let mut adopted = false;
+    let mut rebuilt = false;
+    // First a separate wall, then a run, a gap, and a sale. Compare at every
+    // step, before the next segment can mask stale data from the last one.
+    for (x, build) in [
+        (4, true),
+        (5, true),
+        (6, true),
+        (8, true),
+        (7, true),
+        (5, false),
+    ] {
+        let _ = zones.map_for(MovementZone::Normal).unwrap();
+        terrain.cell_mut_for_test(x, 4).unwrap().zone_type = if build {
+            zone_class::WALL
+        } else {
+            zone_class::GROUND
+        };
+        assert!(zones.refresh_base_cell_attributes_at(&terrain, x, 4));
+        let path = PathGrid::from_resolved_terrain(&terrain);
+        let outcome = repair_zone_cell(
+            &mut zones,
+            PackedZoneCoord::new(x as i16, 4),
+            if build {
+                ZoneRepairKind::MergeAdjacent
+            } else {
+                ZoneRepairKind::AssignOrphaned
+            },
+            &path,
+            Some(bounds()),
+            &terrain,
+            &[],
+        );
+        match outcome {
+            ZoneRepairOutcome::Adopted { .. } => adopted = true,
+            ZoneRepairOutcome::FullRebuild => {
+                rebuilt = true;
+                assert!(zones.maps.values().all(|row| row.get().is_none()));
+            }
+            _ => panic!("a real wall cell must be repaired"),
+        }
+        let snapshot = save_codec::serialize(&zones).unwrap();
+        let revision = zones.map_revision();
+        let normal = zones.map_for(MovementZone::Normal).unwrap();
+        assert_eq!(
+            normal.zone_at(x, 4, MovementLayer::Ground) == ZONE_INVALID,
+            build
+        );
+        assert_eq!(zones.maps.values().filter(|m| m.get().is_some()).count(), 1);
+
+        let eager = zones.clone();
+        for (movement, map) in eager.maps_for_test() {
+            let expected = zone_build::build_zone_map_from_base_topology(
+                &eager.base_topology,
+                *movement,
+                16,
+                16,
+            );
+            assert_eq!(map.zone_ids, expected.zone_ids);
+        }
+        assert_eq!(
+            zones.clone().digest_regions(true),
+            eager.digest_regions(false)
+        );
+        assert_eq!(save_codec::serialize(&eager).unwrap(), snapshot);
+        assert_eq!(eager.map_revision(), revision);
+    }
+    assert!(adopted && rebuilt);
+}
+
+#[test]
+fn adoption_honors_a_retained_zero_cluster_label_on_an_unread_row() {
+    let (_, mut zones) = fixture();
+    let base = zones.base_topology_mut();
+    base.zone_ids[12] = 0;
+    base.raw_zone_ids_by_row[0][0] = 17;
+    zones.project_adopted_base_cell(12);
+    assert_eq!(
+        zones.map_for(MovementZone::Normal).unwrap().zone_ids[12],
+        17
+    );
+}
+
+#[test]
+fn wall_rebuild_reuses_only_current_bridge_destinations() {
+    use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+    use crate::sim::sim_geo::{BridgeEndpointRecord, BridgeRecordKind};
+    let (mut terrain, _) = fixture();
+    let record = BridgeEndpointRecord {
+        endpoint_a: (1, 4),
+        endpoint_b: (8, 4),
+        active: true,
+        bridge_kind: BridgeRecordKind::High,
+    };
+    for x in 2..8 {
+        terrain
+            .cell_mut_for_test(x, 4)
+            .unwrap()
+            .bridge_facts
+            .raw_flags = BRIDGE_FLAG_STRUCTURAL;
+    }
+    let path = PathGrid::from_resolved_terrain(&terrain);
+    let mut zones = ZoneGrid::build_with_terrain(&path, &terrain, &[record], 16, 16);
+    let original = zones.bridge_redirect.clone().unwrap();
+    let index = 4 * 16 + 3;
+    assert_eq!(original[index], Some((1, 4)));
+    zones.rebuild_base_connectivity_preserving_hierarchy(&path, &terrain, &[record]);
+    assert!(Arc::ptr_eq(
+        &original,
+        zones.bridge_redirect.as_ref().unwrap()
+    ));
+    let _ = zones.map_for(MovementZone::Normal).unwrap();
+
+    // The bridge record stayed intact but the deck cell changed underneath it.
+    terrain
+        .cell_mut_for_test(3, 4)
+        .unwrap()
+        .bridge_facts
+        .raw_flags = 0;
+    zones.rebuild_base_connectivity_preserving_hierarchy(&path, &terrain, &[record]);
+    for movement in [MovementZone::Normal, MovementZone::Infantry] {
+        let map = zones.map_for(movement).unwrap();
+        assert_eq!(map.bridge_redirect.as_ref().unwrap()[index], Some((3, 4)));
+    }
+    assert!(
+        zones
+            .map_for(MovementZone::Water)
+            .unwrap()
+            .bridge_redirect
+            .is_none()
+    );
+    for x in 2..8 {
+        terrain
+            .cell_mut_for_test(x, 4)
+            .unwrap()
+            .bridge_facts
+            .raw_flags = 0;
+    }
+    zones.rebuild_base_connectivity_preserving_hierarchy(&path, &terrain, &[record]);
+    assert!(zones.bridge_redirect.is_none());
+}
