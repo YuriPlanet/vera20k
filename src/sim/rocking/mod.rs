@@ -25,5 +25,3 @@ pub(crate) use vera20k_sim_world::sim::rocking::rocking_state::{
 };
 
 pub use vera20k_sim_world::sim::rocking::rocking_state::RockingState;
-pub(super) use vera20k_sim_world::sim::rocking::rocking_state::{absolute, double};
-pub(super) use vera20k_sim_world::sim::rocking::rocking_state::{load, store};

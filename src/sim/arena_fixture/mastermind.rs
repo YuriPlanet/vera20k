@@ -432,8 +432,7 @@ impl MindScene {
                     "direct overload store preserves the other three native words"
                 );
                 self.step();
-                let (controller, controller_core) =
-                    self.sim.entities().get_with_core(self.mind).unwrap();
+                let (_, controller_core) = self.sim.entities().get_with_core(self.mind).unwrap();
                 assert!(controller_core.status().is_object_alive() && controller_core.is_alive());
                 assert!(
                     self.sim
