@@ -2,7 +2,6 @@
 //! A loop follows body-frame changes too, including a stationary idle cycle.
 
 use super::{SimSoundEvent, Simulation};
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -58,7 +57,7 @@ impl PostMovePlan {
         body_before: Option<u32>,
     ) -> (Self, bool) {
         let state = entities.move_sound_at(slot);
-        if entity.category() == EntityCategory::Structure || entity.locomotor.is_none() {
+        if entity.category().is_structure() || entity.locomotor.is_none() {
             return (Self::STILL, state.is_active());
         }
         let moving =
@@ -256,7 +255,7 @@ impl crate::sim::world::ObjectSubstrate {
         if self
             .entities
             .category_of(id)
-            .is_some_and(|category| category != EntityCategory::Structure)
+            .is_some_and(|category| !category.is_structure())
             && let Some(move_sound) = self.entities.move_sound_mut(id)
         {
             *move_sound = MoveSoundState::default();

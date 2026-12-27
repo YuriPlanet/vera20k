@@ -33,7 +33,7 @@ use crate::render::voxel_gpu::{GpuImage, PagePass, VoxelGpu};
 use crate::render::vxl_raster::{VoxelImage, VxlLighting, VxlSprite};
 
 const PAGE_SIZE: u32 = 1024;
-/// Maximum GPU pages retained for stable-part masked unit shadows (2 MiB total).
+/// Maximum pages retained for stable-part masked unit shadows.
 const MAX_STABLE_SHADOW_PAGES: usize = 2;
 
 /// Where [`VxlPoseFrameCache::render_live`] keeps its image.
@@ -73,26 +73,11 @@ pub struct VxlPoseFrameCache {
     pub buffered_draws: BufferedDraws,
     /// The GPU raster that draws the images it admits.
     gpu: VoxelGpu,
-    /// This frame's HD voxel switches ([`Self::set_hd_switches`]).
-    hd: HdSwitches,
+    /// This frame samples double-resolution voxel pictures.
+    hd: bool,
     /// The voxel image cache's generation the retained pages were last
     /// checked against ([`Self::release_dropped`]).
     records_generation: Option<u64>,
-}
-
-/// VERA's HD voxels, VERA-only, experimental (`docs/en/hd-art.md`): what this
-/// frame's posed bodies make while the camera zooms in. Both off draws them
-/// as the original does.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct HdSwitches {
-    /// Voxel draws also make their [`crate::render::vxl_raster::VxlHd`]
-    /// picture: on once the camera has zoomed in during this run.
-    pub voxels: bool,
-    /// This frame's posed voxels (tilted, crashing, rocking, tumbling) are
-    /// rasterized on the CPU, which makes their HD picture, instead of by
-    /// the GPU raster, which makes none: on while the camera zooms in (a
-    /// zoom above 1).
-    pub poses: bool,
 }
 
 /// The native byte depth stays available for the next object's draw. With
@@ -163,10 +148,8 @@ struct PosePage {
     dirty: bool,
     kind: PageKind,
     texture: Option<BatchTexture>,
-    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the images'
-    /// [`crate::render::vxl_raster::VxlHd`] pictures at twice the resolution,
-    /// 0 where an image has none. Made with the first HD picture placed on
-    /// the page and bound beside it (`BatchRenderer::bind_unit_atlas_hd`).
+    /// Double-resolution indices with a presence channel. Allocated on
+    /// first close view so plain matches only use the native texture.
     hd_texture: Option<wgpu::TextureView>,
     /// The images on the page: this frame's, or a retained page's.
     images: Vec<PageImage>,
@@ -176,8 +159,8 @@ struct PageImage {
     corner: [u32; 2],
     size: [u32; 2],
     pixels: PagePixels,
-    /// The CPU image's HD picture, written with it.
-    hd: Option<std::sync::Arc<crate::render::vxl_raster::VxlHd>>,
+    /// HD indices only. No auxiliary depth is needed after composition.
+    hd: Option<Vec<u8>>,
 }
 
 enum PagePixels {
@@ -355,7 +338,7 @@ impl VxlPoseFrameCache {
         &self,
         atlas: &crate::render::unit_atlas::UnitAtlas,
         parts: impl IntoIterator<Item = UnitShadowPart>,
-        body: &mut [u8],
+        body: &mut crate::render::unit_atlas::ShadowBody,
     ) -> bool {
         let mut stamped = false;
         for part in parts {
@@ -370,9 +353,20 @@ impl VxlPoseFrameCache {
             let Some(pixels) = self.entry_pixels(&part.entry) else {
                 return false;
             };
-            crate::render::unit_atlas::composite_mask_part(
-                body, &pixels, width, height, part.point,
-            );
+            if !body.needs_coverage() {
+                body.stamp_pose(&pixels, None, [width, height], part.point);
+                continue;
+            }
+            let corner = part
+                .entry
+                .uv_origin
+                .map(|v| (v * PAGE_SIZE as f32).round() as u32);
+            let hd = self.pages[part.entry.page]
+                .images
+                .iter()
+                .find(|image| image.corner == corner && image.size == [width, height])
+                .and_then(|image| image.hd.as_deref());
+            body.stamp_pose(&pixels, hd, [width, height], part.point);
         }
         stamped
     }
@@ -413,8 +407,7 @@ impl VxlPoseFrameCache {
                 PagePixels::Gpu { pose, .. } => {
                     let (key, tilt, model) = pose.as_ref()?;
                     let vpl = self.vpl.as_ref().and_then(Option::as_deref);
-                    let (sprite, _) =
-                        model.render_pose(key, vpl, *tilt, false, None, self.hd.voxels)?;
+                    let (sprite, _) = model.render_pose(key, vpl, *tilt, false, None, self.hd)?;
                     if [sprite.width, sprite.height] != image.size {
                         return None;
                     }
@@ -464,7 +457,7 @@ impl VxlPoseFrameCache {
                 if let Some(&entry) = self.stable_shadows.get(&stable_key) {
                     return Some(entry);
                 }
-                let sprite = atlas.masked_shadow(key, body_offset, |body| {
+                let sprite = atlas.masked_shadow(key, body_offset, true, |body| {
                     self.stamp_shadow_parts(atlas, parts, body)
                 })?;
                 let bounds = Some([
@@ -522,7 +515,7 @@ impl VxlPoseFrameCache {
         {
             return Some(*entry);
         }
-        let sprite = atlas.masked_shadow(key, body_offset, |body| {
+        let sprite = atlas.masked_shadow(key, body_offset, self.hd, |body| {
             self.stamp_shadow_parts(atlas, parts, body)
         })?;
         let bounds = Some([
@@ -539,9 +532,10 @@ impl VxlPoseFrameCache {
         Some(entry)
     }
 
-    /// This frame's HD voxel switches, which every pose rasterized from now
-    /// on follows. `render_game` sets them before each frame's first draws.
-    pub fn set_hd_switches(&mut self, hd: HdSwitches) {
+    /// Transient poses need their CPU raster only above native zoom.
+    /// Retained pictures keep their HD data from first use, including ones
+    /// cached before this view got close enough to sample them.
+    pub fn set_hd_voxels(&mut self, hd: bool) {
         self.hd = hd;
     }
 
@@ -622,7 +616,7 @@ impl VxlPoseFrameCache {
         }
         let vpl = self.vpl.get_or_insert_with(|| source.palette()).as_deref();
         let model = source.model(key)?;
-        let (image, bounds) = model.pose_image(key, vpl, tilt, depth_tested, self.hd.voxels)?;
+        let (image, bounds) = model.pose_image(key, vpl, tilt, depth_tested, self.hd)?;
         let pose = Some((key, tilt, &model));
         let entry = place_image(
             &mut self.pages,
@@ -654,11 +648,10 @@ impl VxlPoseFrameCache {
             return *image;
         }
         let vpl = self.vpl.get_or_insert_with(|| source.palette()).as_deref();
-        let hd = self.hd.voxels;
         let image = source
             .model(key)
             .and_then(|model| {
-                model.render_styled(key, vpl, None, &mut None, depth_tested, None, hd)
+                model.render_styled(key, vpl, None, &mut None, depth_tested, None, true)
             })
             .and_then(|(sprite, bounds)| {
                 let bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
@@ -687,7 +680,7 @@ impl VxlPoseFrameCache {
         depth: &mut crate::render::vxl_raster::DepthMap,
         stale: bool,
     ) -> Option<UnitSpriteEntry> {
-        if !self.hd.poses && !self.hd.voxels {
+        if !self.hd {
             let prepared = self.buffered_bodies.get(key, || {
                 let vpl = self.vpl.get_or_insert_with(|| source.palette()).as_deref();
                 let model = source.model(key)?;
@@ -762,9 +755,10 @@ impl VxlPoseFrameCache {
     ) -> Option<(UnitSpriteEntry, u32)> {
         let vpl = self.vpl.get_or_insert_with(|| source.palette()).as_deref();
         let model = source.model(key)?;
+        let hd = page == LivePage::Retained || (page == LivePage::Frame && self.hd);
         let (sprite, bounds) = match tilt {
-            Some(tilt) => model.render_pose(key, vpl, tilt, true, Some(depth), self.hd.voxels)?,
-            None => model.render_depth_tested(key, vpl, Some(depth), self.hd.voxels)?,
+            Some(tilt) => model.render_pose(key, vpl, tilt, true, Some(depth), hd)?,
+            None => model.render_depth_tested(key, vpl, Some(depth), hd)?,
         };
         let kind = match page {
             LivePage::None => return None,
@@ -805,15 +799,8 @@ impl VxlPoseFrameCache {
             .as_deref();
         let hd = self.hd;
         if let Some(depth) = depth {
-            let (body, shadow) = UnitModel::render_tumble(
-                model,
-                section,
-                matrix,
-                vpl,
-                use_buffer,
-                Some(depth),
-                hd.voxels,
-            )?;
+            let (body, shadow) =
+                UnitModel::render_tumble(model, section, matrix, vpl, use_buffer, Some(depth), hd)?;
             let shadow = shadow
                 .and_then(|sprite| place_sprite(&mut self.pages, sprite, None, PageKind::Frame));
             return Some((
@@ -821,8 +808,7 @@ impl VxlPoseFrameCache {
                 shadow,
             ));
         }
-        let (body, shadow) =
-            UnitModel::tumble_images(model, section, matrix, vpl, use_buffer, hd.voxels)?;
+        let (body, shadow) = UnitModel::tumble_images(model, section, matrix, vpl, use_buffer, hd)?;
         let shadow = shadow.and_then(|shadow| {
             place_image(&mut self.pages, &mut self.gpu, vpl, shadow, None, None, hd)
         });
@@ -881,13 +867,13 @@ impl VxlPoseFrameCache {
                     vpl,
                     use_buffer,
                     Some(depth),
-                    hd.voxels,
+                    hd,
                 )?;
                 place_sprite(&mut self.pages, sprite, bounds, PageKind::Frame)?
             }
             None => {
-                let (picture, bounds) = model
-                    .matrix_image(matrix, frame, use_hva, lighting, vpl, use_buffer, hd.voxels)?;
+                let (picture, bounds) =
+                    model.matrix_image(matrix, frame, use_hva, lighting, vpl, use_buffer, hd)?;
                 place_image(
                     &mut self.pages,
                     &mut self.gpu,
@@ -917,7 +903,11 @@ impl VxlPoseFrameCache {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let scratch = &mut self.cpu_upload_scratch;
-        for page in self.pages.iter_mut().filter(|page| page.dirty) {
+        for page in &mut self.pages {
+            let first_hd = self.hd && page.hd_texture.is_none() && page.kind != PageKind::Frame;
+            if !page.dirty && !first_hd {
+                continue;
+            }
             let texture = page.texture.get_or_insert_with(|| {
                 batch.create_unit_page_texture(device, PAGE_SIZE, PAGE_SIZE)
             });
@@ -970,6 +960,9 @@ impl VxlPoseFrameCache {
                         &scratch[..len],
                     );
                 }
+                if !self.hd {
+                    continue;
+                }
                 for image in &page.images {
                     let had_hd = page.hd_texture.is_some();
                     write_hd(device, queue, &mut page.hd_texture, image);
@@ -995,7 +988,7 @@ impl VxlPoseFrameCache {
                         PagePixels::Cpu { .. } => false,
                         PagePixels::Gpu { .. } => true,
                     };
-                    if fresh {
+                    if first_hd || (fresh && (self.hd || page.hd_texture.is_some())) {
                         let had_hd = page.hd_texture.is_some();
                         write_hd(device, queue, &mut page.hd_texture, image);
                         if !had_hd && let Some(hd) = &page.hd_texture {
@@ -1122,7 +1115,7 @@ fn write_hd(
     let picture = image
         .hd
         .as_ref()
-        .filter(|hd| hd.palette_indices.len() == (4 * width * height) as usize);
+        .filter(|hd| hd.len() == (4 * width * height) as usize);
     if picture.is_none() && hd_texture.is_none() {
         return;
     }
@@ -1139,7 +1132,7 @@ fn write_hd(
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Uint,
+                format: wgpu::TextureFormat::Rg8Uint,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             })
@@ -1153,17 +1146,24 @@ fn write_hd(
     let mut texels = vec![0; (padded[0] * padded[1]) as usize];
     if let Some(hd) = picture {
         let row_len = 2 * width as usize;
-        for (row, pixels) in hd.palette_indices.chunks_exact(row_len.max(1)).enumerate() {
+        for (row, pixels) in hd.chunks_exact(row_len.max(1)).enumerate() {
             let at = row * padded[0] as usize;
             texels[at..at + row_len].copy_from_slice(pixels);
         }
     }
-    crate::render::atlas_growth::write_texels(queue, view.texture(), [x, y], padded, 1, &texels);
+    crate::render::unit_atlas::write_hd_indices(
+        queue,
+        view.texture(),
+        [x, y],
+        padded,
+        &texels,
+        picture.is_some(),
+    );
 }
 
 /// Put one voxel image on this frame's pages: for the GPU raster where it
 /// admits the image, else rasterized here. `pose` is a unit pose's key and
-/// tilt. While `hd`'s poses are on ([`HdSwitches::poses`]), every image is
+/// tilt. While zoomed in, every image is
 /// rasterized here, which also makes its HD picture.
 fn place_image(
     pages: &mut Vec<PosePage>,
@@ -1172,11 +1172,9 @@ fn place_image(
     image: VoxelImage<'_>,
     bounds: Option<[i32; 4]>,
     pose: Option<(&UnitSpriteKey, PoseTilt, &Arc<UnitModel>)>,
-    hd: HdSwitches,
+    hd: bool,
 ) -> Option<UnitSpriteEntry> {
-    if !hd.poses
-        && let Some(admitted) = gpu.admit(&image, vpl)
-    {
+    if !hd && let Some(admitted) = gpu.admit(&image, vpl) {
         let (size, offset) = image.frame();
         let pixels = PagePixels::Gpu {
             image: admitted,
@@ -1184,12 +1182,7 @@ fn place_image(
         };
         return place_on(pages, pixels, size, offset, bounds, PageKind::Frame, None);
     }
-    place_sprite(
-        pages,
-        image.render_cpu(vpl, hd.voxels)?,
-        bounds,
-        PageKind::Frame,
-    )
+    place_sprite(pages, image.render_cpu(vpl, hd)?, bounds, PageKind::Frame)
 }
 
 /// Put one rasterized sprite on a page of `kind` up to `max_pages` pages; returns
@@ -1235,7 +1228,7 @@ fn place_sprite_bounded(
             indices: sprite.palette_indices.clone(),
             written: false,
         },
-        hd: sprite.hd.clone(),
+        hd: sprite.hd.as_ref().map(|hd| hd.palette_indices.clone()),
     });
     page.dirty = true;
     Some(UnitSpriteEntry {
@@ -1322,7 +1315,10 @@ fn place_on(
         corner: [px, py],
         size: [width, height],
         pixels,
-        hd,
+        hd: hd.map(|data| match Arc::try_unwrap(data) {
+            Ok(image) => image.palette_indices,
+            Err(image) => image.palette_indices.clone(),
+        }),
     });
     page.dirty = true;
     Some(UnitSpriteEntry {
@@ -1931,6 +1927,38 @@ mod tests {
 
     fn pose_texels(cache: &VxlPoseFrameCache, entry: UnitSpriteEntry) -> Vec<u8> {
         cache.texels(entry)
+    }
+
+    #[test]
+    #[ignore = "requires GPU texture readback"]
+    fn hd_shadow_retained_pose_survives_first_zoom() {
+        let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+        let batch = BatchRenderer::new_with_device(
+            &gpu.device,
+            &gpu.queue,
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+        );
+        let mut cache = VxlPoseFrameCache::default();
+        let sprite = VxlSprite {
+            palette_indices: vec![1],
+            depth: Vec::new(),
+            width: 1,
+            height: 1,
+            offset_x: 0.,
+            offset_y: 0.,
+            hd: Some(Arc::new(crate::render::vxl_raster::VxlHd {
+                palette_indices: vec![0, 1, 1, 0],
+                depth: Vec::new(),
+            })),
+        };
+        let entry = place_sprite(&mut cache.pages, sprite, None, PageKind::StableShadow).unwrap();
+        cache.submit(&gpu.device, &gpu.queue, &batch);
+        assert!(cache.pages[entry.page].hd_texture.is_none());
+        cache.begin_frame();
+        cache.set_hd_voxels(true);
+        cache.submit(&gpu.device, &gpu.queue, &batch);
+        let view = cache.pages[entry.page].hd_texture.as_ref().unwrap();
+        assert_eq!(gpu.read_uint_texels(view, [0, 0], [2, 2]), [0, 1, 1, 0]);
     }
 
     #[test]

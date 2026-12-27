@@ -6,7 +6,6 @@
 //! or presentation change together with the required wake and dirty marks.
 
 use super::{EntitySlot, EntityStore};
-use crate::map::entities::EntityCategory;
 
 impl EntityStore {
     /// Advance the body animation once, resolving a stale hint by identity.
@@ -244,7 +243,7 @@ impl EntityStore {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
-        if self.cols.classes.live(idx) == EntityCategory::Structure
+        if self.cols.classes.live(idx).is_structure()
             || !self.cols.hot.stage(idx).advances(now)
         {
             return;
@@ -375,7 +374,7 @@ impl EntityStore {
         let Some((slot, entity)) = self.get_in_hot_slot(stable_id) else {
             return;
         };
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return;
         }
         let airstrike_tint = self.airstrike_tint_at(slot);

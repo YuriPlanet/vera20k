@@ -500,7 +500,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
                 .entities
                 .iter()
                 .find(|entity| {
-                    entity.category == crate::map::entities::EntityCategory::Structure
+                    entity.category.is_structure()
                         && entity.type_id.eq_ignore_ascii_case("CALAB")
                         && entity.trigger_tag.as_deref().is_some_and(|authored_tag| {
                             authored_tag.eq_ignore_ascii_case(tag_id)

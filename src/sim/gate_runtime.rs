@@ -4,6 +4,7 @@
 //! owns transitions and completes in the object's Techno AI turn. Only the
 //! separate Building +604 hold clock belongs to the Gate owner.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -51,7 +52,7 @@ pub(crate) fn request_gate_open_for_cell(
     // Only a Structure can be a Gate. With none among the others the walk
     // below skips every candidate, so its list is not built (VERA-only,
     // results unchanged).
-    if !others().any(|id| substrate.entities.category_of(id) == Some(EntityCategory::Structure)) {
+    if !others().any(|id| substrate.entities.category_of(id).is_some_and(|c| c.is_structure())) {
         return true;
     }
     let candidates: Vec<u64> = others().collect();
@@ -60,7 +61,7 @@ pub(crate) fn request_gate_open_for_cell(
             continue;
         };
         let candidate_mission = candidate_hot.mission();
-        if candidate.category() != EntityCategory::Structure
+        if !candidate.category().is_structure()
             || !interner
                 .object_type(candidate.type_ref(), rules)
                 .is_some_and(|obj| obj.gate)
@@ -777,12 +778,22 @@ mod tests {
             );
             let entity = sim.substrate.entities.get(GATE).unwrap();
             let hot = sim.substrate.entities.hot_of(GATE).unwrap();
+            let damage_fires = crate::util::sparse::Sparse::from_value(
+                *sim.substrate.entities.damage_fires(GATE),
+            );
             // GameSnapshot serializes this entity through EntityStore's
             // GameEntityWireRef/GameEntityWire adapter. This focused wire
             // check deliberately excludes load's process RNG reset/caches.
-            let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(entity, hot);
+            let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(
+                entity,
+                hot,
+                &damage_fires,
+                // A gate's type enables no recoil.
+                None,
+                sim.substrate.entities.rocking(GATE),
+            );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _, _, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()

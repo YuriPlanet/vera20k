@@ -4,6 +4,7 @@
 //! and surface A/Z owners. There is no bracket raster or retained state here.
 
 use crate::app::presentation::world::PresentationMatch;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::render::surface_line::{SurfaceLine, SurfaceLineBlend};
 use crate::util::lepton::absolute_leptons_to_screen;
@@ -155,7 +156,7 @@ pub(crate) fn build_selection_bracket_lines(
     parents
         .into_iter()
         .filter_map(|id| frame.object(id))
-        .filter(|e| e.category() == EntityCategory::Structure && e.selected)
+        .filter(|e| e.category().is_structure() && e.selected)
         .filter_map(|e| {
             let object = rules.object(sim.interner().resolve(e.type_ref()))?;
             // Phobos `HealthBar.Hide=` also suppresses the selected-building

@@ -17,7 +17,6 @@
 //! `GoOnline @ 0x00452260` ([`set_building_offline`],
 //! [`set_building_online`]), which invalidate the House power.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_power::set_building_offline;
 use crate::sim::building_power::set_building_online;
@@ -63,7 +62,7 @@ impl Simulation {
             .iter()
             .filter_map(|&id| {
                 let building = self.substrate.entities.get(id)?;
-                if building.category() != EntityCategory::Structure {
+                if !building.category().is_structure() {
                     return None;
                 }
                 let object = self.object_type(building.type_ref(), rules)?;

@@ -14,7 +14,6 @@ use super::tests::{
 };
 use super::{ModuleSource, cell_ref, house_ref};
 use crate::headless_scenario::HeadlessScenario;
-use crate::map::entities::EntityCategory;
 use crate::sim::world::terrain_cell_level;
 
 /// (the computer house's index, the player's house index).
@@ -42,7 +41,7 @@ fn structures(scene: &HeadlessScenario, index: usize) -> usize {
         .iter_sorted()
         .filter(|&(id, e)| {
             e.owner() == owner
-                && e.category() == EntityCategory::Structure
+                && e.category().is_structure()
                 && sim.entities().is_object_alive(id)
         })
         .count()

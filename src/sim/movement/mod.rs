@@ -34,17 +34,7 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::map::entities::EntityCategory;
-#[cfg(any(test, feature = "test-support"))]
-use crate::map::houses::HouseAllianceMap;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::entity_store::EntityStore;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::pathfinding::PathGrid;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::rng::SimRng;
 pub(super) use vera20k_sim_world::sim::movement::movement_state::PathfindingContext;
 
 // --- Internal submodules ---
@@ -271,63 +261,6 @@ impl MovementTickStats {
 // ---------------------------------------------------------------------------
 // Public utilities
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Tick entry points (thin wrappers)
-// ---------------------------------------------------------------------------
-
-/// Run one ground movement visit for every entity, in id order.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn tick_movement(
-    entities: &mut EntityStore,
-    interner: &mut crate::sim::intern::StringInterner,
-) {
-    let empty_alliances: HouseAllianceMap = HouseAllianceMap::new();
-    let mut rng: SimRng = SimRng::new(0);
-    let mut empty_occupancy = crate::sim::occupancy::OccupancyGrid::new();
-    let _ = tick_movement_with_grid(
-        entities,
-        None,
-        &empty_alliances,
-        &mut empty_occupancy,
-        &mut rng,
-        0, // sim_tick not available in test-only wrapper
-        interner,
-    );
-}
-
-/// Advance movement and perform deterministic blocked-cell recovery.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn tick_movement_with_grid(
-    entities: &mut EntityStore,
-    path_grid: Option<&PathGrid>,
-    alliances: &HouseAllianceMap,
-    occupancy: &mut crate::sim::occupancy::OccupancyGrid,
-    rng: &mut SimRng,
-    sim_tick: u64,
-    interner: &mut crate::sim::intern::StringInterner,
-) -> MovementTickStats {
-    let mut sound_events: Vec<crate::sim::world::SimSoundEvent> = Vec::new();
-    let mut raw_cell_occupation = crate::sim::occupancy::RawCellOccupationGrid::new();
-    tick_movement_with_grids(
-        entities,
-        None,
-        path_grid,
-        alliances,
-        occupancy,
-        &mut raw_cell_occupation,
-        rng,
-        sim_tick,
-        sim_tick as u32, // native-frame proxy (test-only wrapper: 1 frame/tick)
-        None,            // No zone grid in legacy wrapper
-        None,            // No resolved terrain in legacy wrapper
-        None,            // No playfield bounds in legacy wrapper
-        &TerrainSpeedConfig::default(),
-        interner,
-        None, // No RuleSet in legacy wrapper — crush sounds suppressed
-        &mut sound_events,
-    )
-}
 
 // ---------------------------------------------------------------------------
 // Internal helpers — shared across movement submodules

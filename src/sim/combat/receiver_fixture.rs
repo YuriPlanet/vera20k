@@ -935,7 +935,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                         .entities
                         .get_with_core(id)
                         .is_some_and(|(entity, core)| {
-                            entity.category() == EntityCategory::Structure
+                            entity.category().is_structure()
                                 && core.is_alive()
                                 && !core.status().in_limbo()
                         })

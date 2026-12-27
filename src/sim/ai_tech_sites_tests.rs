@@ -15,6 +15,10 @@ fn tech_rules() -> RuleSet {
 }
 
 fn tech_rules_with_mobile_base(mobile: bool) -> RuleSet {
+    tech_rules_with_extra(mobile, "")
+}
+
+fn tech_rules_with_extra(mobile: bool, extra: &str) -> RuleSet {
     let mut text = "[AI]\nBuildConst=YARD\nBuildRefinery=REFN\nBuildWeapons=WEAP\nBuildTech=LAB\n\
          ConcreteWalls=WALL\nAIBaseSpacing=1\n\
          [Countries]\n0=Americans\n1=Russians\n\
@@ -41,6 +45,7 @@ fn tech_rules_with_mobile_base(mobile: bool) -> RuleSet {
          [NUKEDEATH]\nDamage=600\nRange=1\nWarhead=NUKE\n[NUKE]\nCellSpread=10\n\
          [GUN]\nDamage=10\nRange=5\nWarhead=AP\n[AP]\nCellSpread=0\n"
         .to_string();
+    text.push_str(extra);
     if mobile {
         text = text.replacen("[VehicleTypes]\n", "[VehicleTypes]\n0=TANK\n", 1);
         text.push_str(
@@ -1723,4 +1728,111 @@ fn cover_a_forward_airport_only_after_guarding_home() {
     assert!(site.0 > 49 && site.0 <= 54);
     sim.spawn_object("PILL", "Russians", site.0 as u16, site.1 as u16, 0, &rules).unwrap();
     assert!(tech_site(&sim, &rules, owner, tower).is_none());
+}
+
+#[test]
+fn a_second_yard_does_not_pull_industry_to_the_front() {
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let front = sim
+        .spawn_object("YARD", "Russians", 49, 30, 0, &rules)
+        .unwrap();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .anchor_base_plan((50, 31));
+    let lab = rules.object("LAB").unwrap();
+    let scene = read_scene(&sim, &rules, owner, lab).unwrap();
+    assert_eq!(scene.center, (30, 30));
+    remember_enemy_base(&mut sim, owner, (61, 31));
+    let lab_at = build(&mut sim, &rules, "LAB", None).unwrap();
+    assert!(distance(lab_at, (30, 30)) < distance(lab_at, (49, 30)));
+    // The second yard becomes the core once its industry overtakes home.
+    sim.spawn_object("WEAP", "Russians", 49, 36, 0, &rules)
+        .unwrap();
+    sim.spawn_object("REFN", "Russians", 47, 22, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        read_scene(&sim, &rules, owner, lab).unwrap().center,
+        (49, 30)
+    );
+    sim.despawn_entity_for_test(front);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .anchor_base_plan((28, 28));
+    assert_eq!(
+        read_scene(&sim, &rules, owner, lab).unwrap().center,
+        (28, 28)
+    );
+}
+
+#[test]
+fn a_forward_yard_faces_a_recent_land_raider_with_a_matching_tower() {
+    let rules = tech_rules_with_extra(
+        false,
+        "[InfantryTypes]\n0=RAIDER\n1=SNIPER\n2=ATSEA\n[ATSEA]\nStrength=120\nSpeed=4\nPrimary=GUN\nLandTargeting=2\n[Warheads]\n0=AP\n\
+         [RAIDER]\nStrength=100\nSpeed=5\nPrimary=GUN\n\
+         [SNIPER]\nStrength=120\nSpeed=4\nPrimary=LONG\n[LONG]\nDamage=10\nRange=12\nWarhead=AP\n",
+    );
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    sim.spawn_object("YARD", "Russians", 49, 30, 0, &rules)
+        .unwrap();
+    let enemy = sim.interner.get("Americans").unwrap();
+    let tower = rules.object("PILL").unwrap();
+    let pick = |sim: &Simulation| tech_site(sim, &rules, owner, tower);
+    assert_eq!(pick(&sim), None);
+    let mut contact = Remembered {
+        owner: enemy,
+        type_id: sim.interner.get("SNIPER").unwrap(),
+        cell: (59, 31),
+        hp: 100,
+        seen: 0,
+        building: false,
+        lost: false,
+        cargo: vec![],
+    };
+    let remember = |sim: &mut Simulation, c: &Remembered| {
+        sim.vera_commander_mut(owner)
+            .unwrap()
+            .memory
+            .objects
+            .insert(900_002, c.clone());
+    };
+    remember(&mut sim, &contact);
+    assert_eq!(pick(&sim), None);
+    contact.type_id = sim.interner.get("ATSEA").unwrap();
+    remember(&mut sim, &contact);
+    assert_eq!(pick(&sim), None);
+    contact.type_id = sim.interner.get("RAIDER").unwrap();
+    contact.lost = true;
+    remember(&mut sim, &contact);
+    assert_eq!(pick(&sim), None);
+    contact.lost = false;
+    sim.session.set_binary_frame_for_test(RAID_FRAMES + 1);
+    remember(&mut sim, &contact);
+    assert_eq!(pick(&sim), None);
+    contact.seen = sim.session.battle_frame();
+    remember(&mut sim, &contact);
+    let site = pick(&sim).expect("a counter next to the outpost");
+    assert!(site.0 > 51 && site.0 <= 55, "{site:?}");
+    assert_eq!(
+        admits(
+            &sim,
+            &rules,
+            owner,
+            tower,
+            (i32::from(site.0), i32::from(site.1))
+        ),
+        Some(site)
+    );
+    assert!(tech_site(&sim, &rules, owner, rules.object("PROTECTED").unwrap()).is_none());
+    let guard = sim
+        .spawn_object("PILL", "Russians", site.0 as u16, site.1 as u16, 0, &rules)
+        .unwrap();
+    assert_eq!(pick(&sim), None);
+    sim.entity_mut_for_test(guard)
+        .unwrap()
+        .set_building_online_for_test(false);
+    assert!(pick(&sim).is_some());
 }

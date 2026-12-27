@@ -119,7 +119,7 @@ pub fn max_speed(entity: &crate::sim::game_entity_state::GameEntity, type_speed:
         return type_speed;
     }
     match entity.seldom.limpets.current_speed_factor() {
-        Some(factor) if entity.category() == crate::map::entities::EntityCategory::Unit => {
+        Some(factor) if entity.category().is_unit() => {
             X::ftol_i32_low_masked(X::mul(X::load_i32(type_speed), X::load_f32(factor)))
         }
         _ => type_speed,

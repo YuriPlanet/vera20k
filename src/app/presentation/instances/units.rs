@@ -416,7 +416,7 @@ fn unit_render_slope_state(
     if let Some(slope_state) = locomotor_render_slope_state(entity) {
         return slope_state;
     }
-    if entity.on_bridge() || entity.category() == EntityCategory::Aircraft {
+    if entity.on_bridge() || entity.category().is_aircraft() {
         return UnitRenderSlopeState::Stable(0);
     }
     let kind = entity.locomotor;
@@ -515,7 +515,7 @@ fn aircraft_body_offset_y(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     object: Option<&crate::rules::object_type::ObjectType>,
 ) -> f32 {
-    if entity.category() != EntityCategory::Aircraft {
+    if !entity.category().is_aircraft() {
         return 0.0;
     }
     let Some(Motion::Fly {
@@ -593,7 +593,7 @@ impl VehicleGeometry {
             (EntityCategory::Aircraft, Some(LocomotorKind::Fly))
                 | (EntityCategory::Unit, Some(LocomotorKind::Jumpjet))
         );
-        let surface_vehicle = entity.category() == EntityCategory::Unit
+        let surface_vehicle = entity.category().is_unit()
             && matches!(kind, Some(LocomotorKind::Ship | LocomotorKind::Hover));
         let native_air = AirPose {
             body_offset_y: aircraft_body_offset_y(frame, entity, rules, object),
@@ -985,7 +985,7 @@ pub(crate) fn unit_visitor<'a>(
                             carried: Option<CarriedDraw>,
                             pieces: &mut Vec<ObjectPieceInstance>|
              -> Option<DrawnBody> {
-                if entity.category() != EntityCategory::Unit && !entity.is_voxel() {
+                if !entity.category().is_unit() && !entity.is_voxel() {
                     return None;
                 }
                 let band = carried.map_or(member_band, |carried| carried.band);
@@ -998,7 +998,7 @@ pub(crate) fn unit_visitor<'a>(
                 // aircraft span also contains its ground shadow; the slack
                 // covers a complete compatible step even on a descending turn.
                 if carried.is_none() {
-                    let distant = if entity.category() == EntityCategory::Unit {
+                    let distant = if entity.category().is_unit() {
                         !admission.contains_world_point(entity.pose.screen)
                             && !motion
                                 .painted_anchor(entity.stable_id())
@@ -2021,7 +2021,7 @@ pub(crate) fn unit_visitor<'a>(
                     }
                 }
             }
-            same_rules && entity.category() == EntityCategory::Unit
+            same_rules && entity.category().is_unit()
         },
     )
 }
@@ -2228,7 +2228,7 @@ pub fn drawn_model_id<'a>(
     let drawn = entity.module_image().unwrap_or(entity.type_ref());
     let base_type = interner.resolve(drawn);
     let object = drawn_base_object(entity, interner, rules);
-    if entity.category() == EntityCategory::Unit
+    if entity.category().is_unit()
         && entity.is_fully_deployed()
         && let Some(unloading_type) = object.and_then(|object| object.unloading_class.as_deref())
     {
@@ -2276,7 +2276,7 @@ fn unit_body_draw<'a>(
     observer: crate::render::draw_state::ObserverDrawContext,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Option<(Cow<'a, str>, BodyDraw)> {
-    if entity.category() == EntityCategory::Unit && entity.unit_deploying() {
+    if entity.category().is_unit() && entity.unit_deploying() {
         return None;
     }
     let model = drawn_model_id(entity, interner, rules, binary_frame, observer);
@@ -2313,7 +2313,7 @@ pub(super) fn water_image_type<'a>(
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Option<&'a str> {
     let rules = rules.filter(|rules| rules.ares())?;
-    if entity.category() != EntityCategory::Unit || entity.on_bridge() {
+    if !entity.category().is_unit() || entity.on_bridge() {
         return None;
     }
     let type_ref = entity
@@ -2879,7 +2879,7 @@ fn unit_draw_anchor(
 ) -> Option<[f32; 2]> {
     // Unit draw admission precedes stateful +3CA capture. A smaller visual
     // cull delays that first capture and changes later visible clipping.
-    let admitted = if entity.category() == EntityCategory::Unit {
+    let admitted = if entity.category().is_unit() {
         admission.contains_world_point([x, y])
     } else {
         let [cam_x, cam_y, width, height] = render_view;
@@ -2982,7 +2982,7 @@ impl UnitScene<'_> {
         bounds: CompositeDrawBounds,
     ) -> DrawState {
         state.fx_params[3] = self.clip_height;
-        if entity.category() == EntityCategory::Unit {
+        if entity.category().is_unit() {
             let clip = self.presentation.unit_waterline(
                 entity.stable_id(),
                 entity.sinking,
@@ -3278,7 +3278,7 @@ const fn voxel_body_z_gradient(
     bit_blit: bool,
     bridge_split: bool,
 ) -> u32 {
-    if matches!(category, EntityCategory::Unit) || bit_blit {
+    if category.is_unit() || bit_blit {
         pack_voxel_z_gradient(ZGradient::Vertical, bridge_split)
     } else {
         VOXEL_Z_GRADIENT
@@ -3458,6 +3458,10 @@ mod tests {
                         0,
                         crate::render::locomotor_visual::HighTerrainLift::Native,
                         false,
+                        // No store behind this bare test entity; the test
+                        // reads only `.body`.
+                        ([0.0; 2], false),
+                        [0.0; 2],
                     )
                     .body
                 ) * 8,

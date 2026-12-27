@@ -665,11 +665,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
                         "7509E0 playback boundary precedes Cell480CB0"
                     );
                     assert_eq!(
-                        sim.entities()
-                            .get(1376)
-                            .unwrap()
-                            .rocking()
-                            .map_or(0, |r| r.native_bits()[3]),
+                        sim.entities().rocking(1376).map_or(0, |r| r.native_bits()[3]),
                         0,
                         "recoil follows sound/damage"
                     );
@@ -1388,7 +1384,7 @@ fn drive_over_fence(corridor: bool, cells: &[(u16, u16)]) {
         let sim = scene.sim();
         let actor = sim.entities().get(1376).unwrap();
         let grid = sim.test_parts().map.overlay_grid.as_ref().unwrap();
-        if let Some(rocking) = actor.rocking() {
+        if let Some(rocking) = sim.entities().rocking(1376) {
             tilted |= rocking.native_bits()[3] & 0x8000_0000 != 0;
         }
         for (index, &(x, y)) in cells.iter().enumerate() {

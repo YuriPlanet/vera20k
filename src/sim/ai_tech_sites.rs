@@ -248,6 +248,8 @@ impl Shore {
 pub(crate) struct Scene {
     /// The base's middle.
     pub center: (i32, i32),
+    /// The yard near industry when the owner has several.
+    industry: Option<(u16, u16)>,
     /// Where the enemy comes from: the middles of the enemy bases it knows
     /// and the start places it has not seen.
     pub threats: Vec<(i32, i32)>,
@@ -395,81 +397,128 @@ fn provides_paradrop(rules: &RuleSet, building: &ObjectType) -> bool {
             .any(|name| crate::sim::commander_bridge::commander_takes_paradrop(rules, name))
 }
 
-/// Cover a captured forward airport once the base has a tower of its own.
-fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
+/// Defend an attacked outpost first. A captured airport still waits
+/// until the main base is guarded and no raider is near it.
+fn forward_defense(test: &OpenSiteTest) -> Option<(i16, i16)> {
     let ty = test.ty;
-    if !ty.is_base_defense || ty.wall || ty.gate || ty.naval
-        || ty.refinery || ty.construction_yard
-        || crate::sim::superweapon::type_super_weapons(ty).next().is_some()
+    if !ty.is_base_defense
+        || ty.wall
+        || ty.gate
+        || ty.naval
+        || ty.refinery
+        || ty.construction_yard
+        || crate::sim::superweapon::type_super_weapons(ty)
+            .next()
+            .is_some()
         || (ty.anti_armor_value <= 0 && ty.anti_infantry_value <= 0)
-        || !tuning(test.houses, test.rules, test.owner)?.next_gen {
+        || !tuning(test.houses, test.rules, test.owner)?.next_gen
+    {
         return None;
     }
     let scene = read_scene(test)?;
-    let guarded = scene.ground_defenses.iter().any(|&cell| distance(cell, scene.center) <= 12);
+    let guarded = scene
+        .ground_defenses
+        .iter()
+        .any(|&cell| distance(cell, scene.center) <= 12);
     let (w, h) = foundation_size(ty);
     let mut candidates = Vec::new();
     for (id, entity) in test.substrate.entities.iter_sorted() {
-        if entity.owner() != test.owner || entity.category() != EntityCategory::Structure
-            || !test.substrate.entities.status(id).is_some_and(|s| !s.in_limbo() && !s.is_dying()) {
+        if entity.owner() != test.owner
+            || !entity.category().is_structure()
+            || !test
+                .substrate
+                .entities
+                .status(id)
+                .is_some_and(|s| s.is_object_alive() && !s.in_limbo() && !s.is_dying())
+        {
             continue;
         }
-        let Some(airport) = test.interner.object_type(entity.type_ref(), test.rules) else { continue };
-        if !airport.construction_yard && (!guarded || !provides_paradrop(test.rules, airport)) {
+        let Some(site) = test.interner.object_type_in_category(
+            entity.type_ref(),
+            ObjectCategory::Building,
+            test.rules,
+        ) else {
+            continue;
+        };
+        if !site.construction_yard && (!guarded || !provides_paradrop(test.rules, site)) {
             continue;
         }
-        let (aw, ah) = foundation_size(airport);
-        let at = (i32::from(entity.position.rx()) + aw / 2, i32::from(entity.position.ry()) + ah / 2);
-        if distance(at, scene.center) <= 14 || scene.ground_defenses.iter().any(|&d| distance(at, d) <= 10) {
-            continue;
-        }
-        let attacker = if airport.construction_yard {
-            test.houses.get(&test.owner)?.vera_commander()?.memory.objects.values()
-                .filter(|e| !e.building && !e.lost && e.owner != test.owner
-                    && !test.alliances.is_allied(test.interner, test.owner, e.owner)
-                    && test.session.battle_frame().saturating_sub(e.seen) <= RAID_FRAMES)
-                .filter(|e| test.interner.object_type(e.type_id, test.rules)
-                    .is_some_and(|t| !t.naval && t.primary().is_some()))
-                .map(|e| (i32::from(e.cell.0), i32::from(e.cell.1)))
-                .filter(|&cell| distance(at, cell) <= 24 && distance(at, cell) < distance(scene.center, cell))
-                .min_by_key(|&cell| distance(at, cell))
-        } else { None };
-        if attacker.is_none() && (!scene.raids.is_empty() || airport.construction_yard) {
-            continue;
-        }
-        let Some(front) = attacker.or_else(|| scene.threats.iter().copied().min_by_key(|&t| distance(at, t))) else { continue };
-        if distance(at, front) >= distance(scene.center, front) {
-            continue;
-        }
+        let (aw, ah) = foundation_size(site);
+        let at = (
+            i32::from(entity.position.rx()) + aw / 2,
+            i32::from(entity.position.ry()) + ah / 2,
+        );
+        let front = if site.construction_yard {
+            let Some(core) = scene.industry else { continue };
+            let enemies = test
+                .houses
+                .get(&test.owner)?
+                .vera_commander()?
+                .memory
+                .objects
+                .values()
+                .filter(|e| {
+                    !e.building
+                        && !e.lost
+                        && e.hp > 0
+                        && !test.alliances.is_allied(test.interner, test.owner, e.owner)
+                        && test.session.battle_frame().saturating_sub(e.seen) <= RAID_FRAMES
+                })
+                .map(|e| (e.type_id, e.cell));
+            let Some((_, cell)) = crate::sim::ai_tower_caps::yard_raiders(
+                &test.substrate.entities,
+                test.interner,
+                test.rules,
+                test.owner,
+                core,
+                entity,
+                enemies,
+            )
+            .into_iter()
+            .find(|&(id, _)| {
+                test.interner
+                    .object_type(id, test.rules)
+                    .is_some_and(|attacker| {
+                        crate::sim::ai_tower_caps::yard_gun(test.rules, ty, attacker)
+                    })
+            }) else {
+                continue;
+            };
+            (i32::from(cell.0), i32::from(cell.1))
+        } else {
+            if !scene.raids.is_empty()
+                || distance(at, scene.center) <= 14
+                || scene.ground_defenses.iter().any(|&d| distance(at, d) <= 7)
+            {
+                continue;
+            }
+            let Some(&front) = scene.threats.iter().min_by_key(|&&t| distance(at, t)) else {
+                continue;
+            };
+            if distance(at, front) >= distance(scene.center, front) {
+                continue;
+            }
+            front
+        };
         let level = test.level(at.0, at.1);
         for dy in -5..=5 {
             for dx in -5..=5 {
                 let cell = (at.0 + dx, at.1 + dy);
                 if distance(cell, at) <= 5 && distance(cell, front) < distance(at, front) {
-                    candidates.push(((attacker.is_none(), distance(cell, front)), cell.0 - w / 2, cell.1 - h / 2, level));
+                    candidates.push((
+                        (!site.construction_yard, distance(cell, front)),
+                        cell.0 - w / 2,
+                        cell.1 - h / 2,
+                        level,
+                    ));
                 }
             }
         }
     }
     candidates.sort_unstable();
-    candidates.into_iter().find_map(|(_, x, y, level)| test.admits(x, y, level))
-}
-
-fn industrial_center(yards: &[(i32,i32)], industry: &[(i32,i32)], fallback: (i32,i32)) -> (i32,i32) {
-    if yards.len() < 2 { return fallback; }
-    yards.iter().copied().min_by_key(|&yard| {
-        std::cmp::Reverse(industry.iter().filter(|&&p| distance(yard, p) <= 16).count())
-    }).unwrap_or(fallback)
-}
-
-#[cfg(test)]
-#[test]
-fn a_second_yard_does_not_pull_industry_to_the_front() {
-    let home = (44,127);
-    let front = (82,100);
-    let factories = [(40,124), (50,130), (84,101)];
-    assert_eq!(industrial_center(&[home, front], &factories, front), home);
-    assert_eq!(industrial_center(&[front], &factories, front), front);
+    candidates
+        .into_iter()
+        .find_map(|(_, x, y, level)| test.admits(x, y, level))
 }
 
 /// The middle of `owner`'s base: its plan centre, else its base origin.
@@ -551,33 +600,26 @@ fn ship_reach(rules: &RuleSet, ty: &ObjectType) -> i32 {
 /// ([`Scene`]); `None` without a base middle.
 pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
     let (rules, owner, ty) = (test.rules, test.owner, test.ty);
-    let planned = base_middle(test.houses, owner)?;
-    // A second construction yard can move the plan centre. Anchor the
-    // search on a live yard with the most nearby production and economy.
-    let center = if tuning(test.houses, rules, owner).is_some_and(|t| t.next_gen) {
-        let mut yards = Vec::new();
-        let mut industry = Vec::new();
-        for (id, e) in test.substrate.entities.iter_sorted() {
-            if e.owner() != owner || e.category() != EntityCategory::Structure
-                || !test.substrate.entities.status(id).is_some_and(|s| !s.in_limbo() && !s.is_dying()) {
-                continue;
-            }
-            let Some(b) = test.interner.object_type(e.type_ref(), rules) else { continue };
-            let pos = (i32::from(e.position.rx()), i32::from(e.position.ry()));
-            if b.construction_yard { yards.push(pos); }
-            else if b.refinery || b.factory_type().is_some() { industry.push(pos); }
-        }
-        industrial_center(&yards, &industry, planned)
-    } else { planned };
+    let industry = tuning(test.houses, rules, owner)
+        .filter(|t| t.next_gen)
+        .and_then(|_| {
+            crate::sim::ai_tower_caps::industrial_center(
+                &test.substrate.entities, test.interner, rules, owner,
+            )
+        });
+    let center = industry
+        .map(|(x, y)| (i32::from(x), i32::from(y)))
+        .or_else(|| base_middle(test.houses, owner))?;
     let house = test.houses.get(&owner)?;
     let own_gap = blast_gap(rules, ty);
     let explosive = explodes(ty);
     let mut scene = Scene {
         center,
+        industry,
         ..Scene::default()
     };
     for (id, entity) in test.substrate.entities.iter_sorted() {
-        if entity.owner() != owner || entity.category() != EntityCategory::Structure {
+        if entity.owner() != owner || !entity.category().is_structure() {
             continue;
         }
         let Some(status) = test.substrate.entities.status(id) else {
@@ -751,7 +793,6 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
     let expansion = adjacent.saturating_add(1);
     let pad_min_x = size.0.saturating_sub(1).saturating_add(expansion);
     let pad_min_y = size.1.saturating_sub(1).saturating_add(expansion);
-    let owner_name = test.interner.resolve(test.owner);
     let has_mobile = test.rules.has_mobile_base_normal();
     let mut boxes = Vec::new();
     for category in [
@@ -759,7 +800,7 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
         EntityCategory::Unit,
         EntityCategory::Infantry,
     ] {
-        if category != EntityCategory::Structure && !has_mobile {
+        if !category.is_structure() && !has_mobile {
             continue;
         }
         for (entity, status) in test
@@ -780,7 +821,7 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
                 test.session,
                 &test.alliances,
                 test.rules,
-                owner_name,
+                test.owner,
             ) {
                 continue;
             }
@@ -788,7 +829,7 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
             let mut pmax_x = i32::MIN;
             let mut pmin_y = i32::MAX;
             let mut pmax_y = i32::MIN;
-            if category != EntityCategory::Structure {
+            if !category.is_structure() {
                 let (cx, cy) = (
                     i32::from(entity.position.rx()),
                     i32::from(entity.position.ry()),
@@ -857,7 +898,7 @@ pub(crate) fn tech_site(
     };
     let test = &test;
     if !is_tech_building(ty) {
-        return airport_cover(test);
+        return forward_defense(test);
     }
     let tuning = tuning(test.houses, test.rules, test.owner)?;
     if !tuning.tech_siting {

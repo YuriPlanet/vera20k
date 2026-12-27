@@ -482,10 +482,14 @@ fn grand_cannon_recoil_state_cannot_change_simulation_hash_or_rng() {
     let cannon = duel.spawn("GTGCAN", "Americans", 20, 20, 64);
     let hash = duel.sim.state_hash();
     let rng = duel.sim.scenario_rng.logical_state();
-    let entity = duel.sim.substrate.entities.get_mut(cannon).unwrap();
-    entity.fire_voxel_recoil(true);
-    entity.update_voxel_recoil();
-    assert!(entity.voxel_recoil().1);
+    duel.sim.substrate.entities.fire_voxel_recoil(cannon, true);
+    assert!(
+        duel.sim
+            .substrate
+            .entities
+            .update_voxel_recoil_if_moving(cannon)
+    );
+    assert!(duel.sim.substrate.entities.voxel_recoil(cannon).1);
     assert_eq!(duel.sim.state_hash(), hash);
     assert_eq!(duel.sim.scenario_rng.logical_state(), rng);
 }

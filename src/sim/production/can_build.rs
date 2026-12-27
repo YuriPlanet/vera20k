@@ -1390,7 +1390,7 @@ fn captured_vehicle_thief_count(
                 entities
                     .values()
                     .filter(|entity| {
-                        entity.category() == EntityCategory::Unit
+                        entity.category().is_unit()
                             && entity.owner() == owner
                             && entity.seldom.capture_infantry_type_index.get() == index
                     })
@@ -2264,7 +2264,7 @@ pub(crate) fn initialize_factory_primary(
     let Some((building, status)) = entities.get_with_status(id) else {
         return;
     };
-    if building.category() != EntityCategory::Structure || status.in_limbo() {
+    if !building.category().is_structure() || status.in_limbo() {
         return;
     }
     let Some(ty) = entity_object_type(interner, building, rules) else {
@@ -2321,7 +2321,7 @@ pub fn can_select_factory_primary(
     id: u64,
 ) -> bool {
     entities.get(id).is_some_and(|building| {
-        building.category() == EntityCategory::Structure
+        building.category().is_structure()
             && !production.is_primary_factory(id)
             && entity_object_type(interner, building, rules)
                 .is_some_and(|ty| !ty.invisible_in_game && ty.has_factory())
@@ -2349,7 +2349,7 @@ pub(crate) fn toggle_factory_primary(
 ) -> bool {
     // 0x00448170..0x00448178: a raw Factory of 0 changes nothing.
     let Some((owner, ty)) = entities.get(id).and_then(|building| {
-        if building.category() != EntityCategory::Structure {
+        if !building.category().is_structure() {
             return None;
         }
         let ty = entity_object_type(interner, building, rules)?;

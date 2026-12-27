@@ -2,7 +2,6 @@
 
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo_state::TechnoAmmo;
-use crate::sim::anim_class::damage_fire_state::DamageFires;
 use crate::sim::cloak_disguise_state::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::combat::parasite_state::{FootParasite, ParasiteState};
@@ -19,7 +18,6 @@ use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::object_fall::ObjectFallState;
 use crate::sim::passenger_state::PassengerRole;
 use crate::sim::radio::Contacts;
-use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
 use crate::sim::temporal_state::TemporalState;
 use crate::sim::world::sinking_state::SinkingState;
@@ -443,8 +441,6 @@ pub struct Attachments {
     /// `None` represents `FootAirState::new(self.stable_id)`.
     #[serde(default)]
     foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
-    /// Optional presentation-only native recoil, owned by voxel_recoil.
-    voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
     /// Rare Ares attached superweapon / target and Behind indicator Anim links.
     #[serde(default)]
     rare_links: Sparse<RareEntityLinks>,
@@ -510,16 +506,6 @@ pub struct Attachments {
     /// written only by `temporal`.
     #[serde(default)]
     temporal: Sparse<TemporalState>,
-    /// The damage-fire transition cache and its eight animation slots, a
-    /// [`DamageFires`] that `sim::anim_class` owns. Kept only once written,
-    /// which only a Building does.
-    #[serde(default)]
-    damage_fires: Sparse<DamageFires>,
-    /// Optional body-rocking state only. Drive/Ship slope transitions belong
-    /// to their typed locomotor payloads. This defaults to `None` and becomes
-    /// present only when an explicit body-rocking producer activates it.
-    #[serde(default)]
-    rocking: Option<Box<RockingState>>,
     /// Kratos `AircraftAttitude` pitch/target/location for voxel Fly aircraft.
     #[serde(default)]
     kratos_aircraft_attitude:
@@ -1433,7 +1419,7 @@ impl GameEntity {
     /// code calls it, so in a game Ares doesn't play in every building keeps
     /// its base space.
     pub fn set_unit_delivery_base_normal(&mut self, base_normal: bool) {
-        self.unit_delivery_no_base = self.category() == EntityCategory::Structure && !base_normal;
+        self.unit_delivery_no_base = self.category().is_structure() && !base_normal;
     }
 
     pub fn ares_super_weapon(&self) -> Option<crate::sim::hunter_seeker_state::AttachedSuper> {
@@ -1785,7 +1771,7 @@ impl GameEntity {
             progress,
             cloaking_stages,
             invisible,
-            self.category == EntityCategory::Structure,
+            self.category.is_structure(),
             owned_by_current_house,
             true,
             query,
@@ -2254,6 +2240,18 @@ impl GameEntity {
 
     pub fn production_start_price(&self) -> i32 {
         self.seldom.production_start_price
+    }
+
+    /// The retained price wire already survives owner changes, hashing and
+    /// snapshots. Reserve the otherwise non-payable i32::MIN quote for
+    /// approved free land-vehicle copies, without a new save field.
+    pub fn is_match_free_clone(&self)->bool {
+        self.seldom.production_start_price==i32::MIN
+    }
+
+    /// Trusted native completion code only, before the copy leaves limbo.
+    pub fn record_match_free_clone(&mut self) {
+        self.seldom.production_start_price=i32::MIN;
     }
 
     /// Factory StartProduction4C9DED writes this once on a newly created
@@ -2759,7 +2757,7 @@ impl GameEntity {
     /// Infantry522510's Doing27..30 deployment predicate. Undeploy31 already
     /// accepts destinations; Units retain their distinct deployment controller.
     pub fn is_deployed(&self) -> bool {
-        if self.category == EntityCategory::Infantry {
+        if self.category.is_infantry() {
             self.infantry_deploy_doing()
         } else {
             self.mission_leaf.as_unit().is_some_and(|leaf| {
@@ -2773,7 +2771,7 @@ impl GameEntity {
     /// Native deployed state. Unit6E0 remains set during reverse animation;
     /// consumers needing the transition exclusion also read unit_deploying().
     pub fn is_fully_deployed(&self) -> bool {
-        if self.category == EntityCategory::Infantry {
+        if self.category.is_infantry() {
             self.mission_leaf
                 .as_infantry()
                 .is_some_and(|leaf| (28..=30).contains(&leaf.doing()))
@@ -2787,7 +2785,7 @@ impl GameEntity {
     /// Infantry522510's deployment family, used by its weapon/mission and
     /// destination consumers. Undeploy31 is outside this native predicate.
     pub fn infantry_deploy_doing(&self) -> bool {
-        self.category == EntityCategory::Infantry
+        self.category.is_infantry()
             && self
                 .mission_leaf
                 .as_infantry()
@@ -2820,7 +2818,7 @@ impl GameEntity {
 
     /// Whether [`Self::sample_building_health_for_power`] changes the sample.
     pub fn building_health_sample_changes(&self, health: Health) -> bool {
-        self.category == EntityCategory::Structure
+        self.category.is_structure()
             && self
                 .building
                 .building_power_health_sample
@@ -2830,7 +2828,7 @@ impl GameEntity {
     /// Compare actual health, publish the new sample and tell the host to
     /// invalidate the owning House's derived state.
     pub fn sample_building_health_for_power(&mut self, health: Health) -> bool {
-        self.category == EntityCategory::Structure
+        self.category.is_structure()
             && self
                 .building
                 .building_power_health_sample
@@ -2839,13 +2837,13 @@ impl GameEntity {
 
     /// A Building's reset at a successful ordinary Unlimbo (`0x00440D2D`).
     pub fn reset_building_health_sample_at_unlimbo(&mut self) {
-        if self.category == EntityCategory::Structure {
+        if self.category.is_structure() {
             self.building.building_power_health_sample.reset();
         }
     }
 
     pub fn building_power_health_sample(&self) -> Option<i32> {
-        (self.category == EntityCategory::Structure)
+        (self.category.is_structure())
             .then_some(self.building.building_power_health_sample.get())
     }
 
@@ -3064,8 +3062,6 @@ mod legacy_spawn_wire;
 mod save_order;
 #[path = "game_entity/simple_deploy.rs"]
 mod simple_deploy;
-#[path = "game_entity/voxel_recoil.rs"]
-mod voxel_recoil;
 #[path = "game_entity/wire.rs"]
 mod wire;
 

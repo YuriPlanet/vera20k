@@ -289,7 +289,7 @@ pub(super) fn guard_area_admitted(
         // The ally test (`Is_Ally_ByObject @ 0x004F9A90`) has no identity
         // check: in a group, Ctrl+Alt on a member guards that member.
         Some(target_id) => {
-            actor.category() != EntityCategory::Aircraft
+            !actor.category().is_aircraft()
                 && sim.entities().get(target_id).is_some_and(|target| {
                     crate::map::houses::is_allied_with(
                         sim.house_alliances().as_map(),
@@ -342,7 +342,7 @@ pub(super) fn cell_guard_area_action_with(
     let Some(actor) = sim.entities().get(actor_id) else {
         return false;
     };
-    let rewritten = if actor.category() == EntityCategory::Structure {
+    let rewritten = if actor.category().is_structure() {
         sim.interner()
             .object_type(actor.type_ref(), rules)
             .is_some_and(|object| object.has_rally_line())
@@ -422,7 +422,7 @@ pub(super) fn object_click_payload(
     // the resulting Attack5 asks IsActive7010D0 before ClickedMission.
     // Infantry capture/sabotage return before this owner; Cell Attack4D80B1
     // and Building44343C do not have this Foot gate. Never recheck on receipt.
-    if actor.category() != EntityCategory::Structure
+    if !actor.category().is_structure()
         && !sim.local_techno_is_active(attacker_id, rules)
     {
         return None;

@@ -1314,6 +1314,17 @@ pub struct RuleSet {
     /// gate diagnostic-log/snapshot playback against a mismatched rules set. Lives on
     /// `RuleSet` (in `rules/`) so `sim/` can read it without an app-layer dep.
     pub source_ini_hash: u64,
+    /// Only installed by the trusted scenario Rules owner after processing,
+    /// or by the saved resource projection. Not an INI gameplay key.
+    pub(crate) match_cheat: Option<crate::rules::personal_rules::MatchCheatProfile>,
+}
+impl RuleSet {
+    pub fn match_cheat(&self)->Option<&crate::rules::personal_rules::MatchCheatProfile> {
+        self.match_cheat.as_ref()
+    }
+    pub fn match_cheat_for_owner(&self,owner:&str)->Option<&crate::rules::personal_rules::MatchCheatProfile> {
+        self.match_cheat.as_ref().filter(|profile|profile.owner()==owner)
+    }
 }
 
 /// Source for the shared sound binder. Production uses the retained process

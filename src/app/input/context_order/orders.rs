@@ -18,7 +18,6 @@ use crate::app::match_runtime::tactical_queries::TargetLineState;
 use crate::app::strings::Strings;
 use crate::app::types::{HoverTargetKind, OrderMode};
 use crate::app::ui_sound::UiSounds;
-use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
@@ -57,7 +56,7 @@ pub(super) fn unit_repair_branch_orders(
         && sim
             .entities()
             .get(target.stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+            .is_some_and(|entity| entity.category().is_unit())
         && super::self_detonates(sim, rules, current_objects, target.stable_id)
     {
         let control = sim.control_projection();
@@ -197,7 +196,7 @@ pub(super) fn attack_branch_orders(
         let is_structure = sim
             .entities()
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure);
+            .is_some_and(|entity| entity.category().is_structure());
         if !(force_fire || is_structure || terrain) {
             continue;
         }
