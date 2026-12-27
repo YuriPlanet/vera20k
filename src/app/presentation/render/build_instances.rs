@@ -1705,7 +1705,9 @@ pub(super) fn build_ui_instances(
         }
     };
     let build_area_line = build_area_lines::build(
-        match_state.as_view(),
+        match_state.input,
+        match_state.sim_runtime,
+        match_state.match_presentation,
         active_rules,
         settings.effective_build_perimeter(),
         view,
