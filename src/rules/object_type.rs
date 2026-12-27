@@ -28,8 +28,8 @@
 use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::ini_parser::ini_value::PartialIntPair;
 pub use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
+use crate::rules::ini_parser::ini_value::{PartialDoublePair, PartialIntPair};
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::terrain_rules::LandType;
@@ -44,6 +44,18 @@ pub use phobos_drop_pod::PhobosDropPod;
 pub use phobos_drop_pod::ResolvedDropPod;
 
 use crate::rules::threat_coefficients;
+
+/// Phobos `Math::clamp(value, 1, maximum)` (`YRMath.h:76..85`): compares in
+/// order, so a maximum below one still follows the native branches.
+pub fn clamp_initial_strength(value: i32, maximum: i32) -> i32 {
+    if value < 1 {
+        1
+    } else if maximum < value {
+        maximum
+    } else {
+        value
+    }
+}
 
 /// ObjectTypeClass::ReadINI5F95DC..5F9616 reads fixed ART under its retained
 /// ImageFile. Missing/invalid values preserve each current constructor/read byte.
@@ -686,6 +698,10 @@ pub struct ObjectType {
     pub not_human: bool,
     /// Hit points (health). 0 = invincible or not applicable.
     pub strength: i32,
+    /// Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`): the
+    /// constructor's starting health, clamped to the current `Strength` after
+    /// every reached rules pass. `None` keeps the stock type `Strength`.
+    pub initial_strength: Option<i32>,
     /// `DontScore=` — this object's destruction is invisible to the end-of-match
     /// score. gamemd's kill-record step returns on this byte before ANY
     /// bookkeeping, so the victim contributes no kill, no loss and no points.
@@ -1631,6 +1647,11 @@ pub struct ObjectType {
     /// operational before `BuildingExt::KickOutClone` produces a copy. False
     /// keeps only the source's alive/limbo/warped-out checks.
     pub cloning_powered: bool,
+    /// Phobos `BuildingTypeExt::InitialStrength_Cloning` (Building only,
+    /// default `{1.0}`): range of percentages applied to an infantry's
+    /// starting health when it exits a `Cloning=yes` building at
+    /// `BuildingClass_ExitObject` (`0x443C81`).
+    pub initial_strength_cloning: PartialDoublePair,
     /// TechnoTypeExt Experience.* and Promote.* (TypeExt+17B..+1B0,
     /// +503..+540), projected from the retained rules reader
     /// (`rules::ares_veterancy`).

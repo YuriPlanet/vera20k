@@ -1275,6 +1275,13 @@ const HISTORY: &[Writer] = &[
         after: &[0x8FD1_415D],
         adds: &[Fields("ArmyState", &["fronts", "front_retry"])],
     },
+    // Phobos InitialStrength retained per reached Rules pass, including its
+    // per-pass clamp against Strength. Older saves keep the flat projection.
+    Writer {
+        layout: 0xCDAE_60BC,
+        after: &[0x8BDD_67F2],
+        adds: &[Fields("ProcessedType", &["phobos_initial_strength"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

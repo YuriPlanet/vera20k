@@ -99,6 +99,7 @@ use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::spotlight::set_spotlight_behavior;
 use crate::sim::world::world_spawn::construction::construct_resolved_runtime_techno;
 use crate::sim::world::world_spawn::construction::construct_runtime_techno;
+use crate::sim::world::world_spawn::construction::initial_health;
 use crate::util::fixed_math::SimFixed;
 pub use construction::entity_object_type;
 pub(crate) use construction::{is_evacuation_civilian, structure_start_facing_applies};
@@ -462,7 +463,7 @@ impl Simulation {
                         .map_or(0, |cell| cell.level)
                 });
 
-                let health = Health::new(object.strength);
+                let health = Health::new(initial_health(object, rules));
                 let uses_voxel = GameEntity::object_uses_voxel(&map_ent.type_id, object, rules);
                 let sight_range = sight_radius(object.sight, rules.ares());
                 let stable_id = self.substrate.allocate_stable_id();

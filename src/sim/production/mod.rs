@@ -215,3 +215,6 @@ mod native_event_tests;
 
 #[cfg(all(test, tests_sim_production))]
 mod typed_identity_tests;
+
+#[cfg(all(test, tests_sim_production))]
+mod phobos_initial_strength_tests;

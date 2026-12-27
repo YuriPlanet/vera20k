@@ -6,7 +6,7 @@
 use crate::sim::world::FrameEffects;
 
 use crate::map::entities::EntityCategory;
-use crate::rules::object_type::{ObjectCategory, ObjectType};
+use crate::rules::object_type::{ObjectCategory, ObjectType, clamp_initial_strength};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
@@ -219,6 +219,49 @@ pub(in crate::sim) fn npatch_holds_unfinished_factory(
         })
 }
 
+/// Phobos `BuildingClass_ExitObject_InitialClonedHealth` (`0x443C81`,
+/// `Ext/Building/Hooks.cpp:87..104` and `Utilities/GeneralUtils.cpp:66..72`):
+/// a `Cloning=yes` building's exiting infantry starts with a random percentage
+/// of its type `Strength`. Only Phobos games and InfantryClass targets apply
+/// it; the percentage draw precedes the exit's later RNG users.
+fn apply_phobos_cloned_initial_strength(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    producer_type: &ObjectType,
+    product_type: &ObjectType,
+    stable_id: u64,
+) {
+    if !rules.phobos()
+        || producer_type.category != ObjectCategory::Building
+        || !producer_type.cloning
+        || product_type.category != ObjectCategory::Infantry
+    {
+        return;
+    }
+    let range = producer_type.initial_strength_cloning;
+    let percentage = if range.is_single() {
+        range.low
+    } else {
+        // Phobos truncates both percentages toward zero with C++ double->int,
+        // draws inclusively, then divides the integer by 100.0.
+        let min = (range.low * 100.0) as i32;
+        let max = (range.high * 100.0) as i32;
+        f64::from(sim.scenario_rng.next_range_i32_inclusive(min, max)) / 100.0
+    };
+    let health = product_type.strength;
+    // Phobos: Math::clamp(static_cast<int>(health * percentage), 1, health).
+    // Rust's float-to-int cast truncates in range and saturates out of range
+    // instead of invoking native UB on custom values.
+    let scaled = (f64::from(health) * percentage) as i32;
+    let strength = clamp_initial_strength(scaled, health);
+    if let Some((_, health)) = sim.substrate.entities.get_mut_with_health(stable_id) {
+        health.set(strength);
+    }
+    if let Some(estimated) = sim.substrate.entities.estimated_health_mut(stable_id) {
+        estimated.reset(strength);
+    }
+}
+
 /// BuildingClass::ExitObject_Main443C60 for one retained object.
 /// Human House PLACE and AI Building::Factory_AI use this same exit owner;
 /// their refund/retry/release policies remain with their respective callers.
@@ -277,6 +320,10 @@ pub fn exit_produced_object(
     else {
         return BuildingExit::Failed;
     };
+    // Phobos `BuildingClass_ExitObject_InitialClonedHealth` (`0x443C81`,
+    // `Ext/Building/Hooks.cpp:87..104`): runs at this point of the exit,
+    // before the Factory/AI accounting that follows.
+    apply_phobos_cloned_initial_strength(sim, rules, producer_type, product_type, stable_id);
     // NPSE 2.0 Exit_Object C33940..C33998 reads the producer's Naval,
     // unlike capped starts and abandonment, which read the product's type.
     let Some(kind) = UnitChoiceKind::of(product_type.category, producer_type.naval, rules.npatch())

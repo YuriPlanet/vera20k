@@ -67,6 +67,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Gebäudetypauswahl](phobos-building-type-selectable.md)
 - [IFV-Typauswahl nach Modus](phobos-ifv-type-select.md) (`TypeSelectUseIFVMode` global und im Client sowie `WeaponGroupAsN` je Fahrzeug)
 - [Infanterie-Auto-Deploy](phobos-infantry-auto-deploy.md)
+- [Startleben und Klon-Leben](phobos-initial-strength.md) (`InitialStrength` an TechnoTypes und `InitialStrength.Cloning` an BuildingTypes)
 - [Munition beim Entfalten und Einfalten eines SimpleDeployer-Fahrzeugs](phobos-ammo-add-on-deploy.md)
 - [Fallschirme pro Typ](phobos-drop-pod.md)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` und `MissileSpawnAttackCell`)

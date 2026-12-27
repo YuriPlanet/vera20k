@@ -1138,6 +1138,60 @@ impl RuleSet {
                 b"phobos-cloning-powered-off-v1".hash(&mut hasher);
                 unpowered_clones.hash(&mut hasher);
             }
+            // InitialStrength changes every constructed object's starting
+            // health; InitialStrength.Cloning changes infantry exiting a
+            // Cloning=yes building.
+            // Hash only values that differ from stock so Phobos games that do
+            // not change them keep their earlier digest.
+            let initial_strengths: BTreeMap<
+                (crate::rules::object_type::ObjectCategory, String),
+                i32,
+            > = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let strength = object.initial_strength?;
+                    if strength == object.strength {
+                        return None;
+                    }
+                    Some(((object.category, object.id.to_ascii_uppercase()), strength))
+                })
+                .collect();
+            if !initial_strengths.is_empty() {
+                b"phobos-initial-strength-v1".hash(&mut hasher);
+                initial_strengths.hash(&mut hasher);
+            }
+            let cloning_initial_strengths: BTreeMap<
+                (crate::rules::object_type::ObjectCategory, String),
+                (u64, u64),
+            > = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    if object.category != ObjectCategory::Building || !object.cloning {
+                        return None;
+                    }
+                    let range = object.initial_strength_cloning;
+                    if range.is_single() && range.low.to_bits() == 1.0_f64.to_bits() {
+                        return None;
+                    }
+                    Some((
+                        (object.category, object.id.to_ascii_uppercase()),
+                        (
+                            range.low.to_bits(),
+                            if range.is_single() {
+                                0
+                            } else {
+                                range.high.to_bits()
+                            },
+                        ),
+                    ))
+                })
+                .collect();
+            if !cloning_initial_strengths.is_empty() {
+                b"phobos-initial-strength-cloning-v1".hash(&mut hasher);
+                cloning_initial_strengths.hash(&mut hasher);
+            }
             // KeepTargetOnMove changes whether a mover keeps firing at what it
             // already had; hash only types that author it.
             let keep_targets: BTreeMap<(crate::rules::object_type::ObjectCategory, String), _> =
