@@ -25,12 +25,12 @@ top-level `spatial_oracle` producers, `input_oracle/`, `rmg_oracle/` and
 and published vectors; run the importers' `--check` and list affected corpora
 in the PR.
 
-Keep the existing module paths stable: this packet's `receipt.json` and
-sidecars record runner module paths, replay commands invoke
-`python -m tools.spatial_oracle.shrapnel_repair...`, and other packets hash
-`shrapnel_repair.json.gz`. If shared code is ever extracted, keep the old
-module paths working as replay-compatible entry points and preserve the
-published path strings.
+Keep the existing module paths stable: this packet's `receipt.json` records
+runner modules under `tools.spatial_oracle.shrapnel_repair.*`, the
+reproduction commands use `python -m tools.spatial_oracle.shrapnel_repair...`,
+and other packets hash `shrapnel_repair.json.gz`. If shared code is ever
+extracted, keep the old module paths working as replay-compatible entry points
+and preserve the published path strings.
 
 ## Inputs and limits
 
