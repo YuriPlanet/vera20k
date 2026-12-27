@@ -15,7 +15,7 @@
 //
 // Bind groups:
 //   group 0: camera uniform
-//   group 1: atlas (R8Uint), and VERA's HD page beside it (RG8Uint, 1x1 when
+//   group 1: atlas (R8Uint), and VERA's HD page beside it (R8Uint, 1x1 when
 //   the page has none)
 //   group 2: palette (Rgba8UnormSrgb) + house_ramp (Rgba8UnormSrgb) + sampler
 //   (sRGB format → sampler returns linear RGB; the tint is applied after
@@ -37,7 +37,7 @@ struct Camera {
 @group(0) @binding(0) var<uniform> camera: Camera;
 
 @group(1) @binding(0) var atlas: texture_2d<u32>;
-// Double-resolution index and presence, or a 1x1 placeholder.
+// Double-resolution indices, or a 1x1 placeholder on a native-only page.
 @group(1) @binding(1) var atlas_hd: texture_2d<u32>;
 
 @group(2) @binding(0) var palette: texture_2d<f32>;
@@ -308,35 +308,23 @@ fn voxel_source_rgb(index: u32, remap_row: u32, source_palette: u32) -> vec3f {
     return textureLoad(palette, vec2i(i32(index), i32(source_palette)), 0).rgb;
 }
 
-// Stable HD pages grow vertically. The native UVs always address the
-// original page, so compute texels from its full size even on a short page.
-// Red is the index, green says whether the sprite has an HD image. A zero
-// index inside that image is transparent, including on the outer contour.
-fn voxel_hd_sample(uv: vec2f) -> vec2u {
-    let size = textureDimensions(atlas_hd);
-    if size.x <= 1u {
-        return vec2u(0u);
-    }
-    let full = vec2f(textureDimensions(atlas)) * 2.0;
-    let coord = vec2u(clamp(uv * full, vec2f(0.0), full - 1.0));
-    if any(coord >= size) {
-        return vec2u(0u);
-    }
-    return textureLoad(atlas_hd, vec2i(coord), 0).rg;
+// The page binding distinguishes native-only sprites from HD sprites.
+// Every sample on an HD page is authoritative, including transparent zero.
+// UVs cover the full logical page even when only the top rows are allocated.
+fn voxel_has_hd() -> bool {
+    return textureDimensions(atlas_hd).x > 1u;
 }
 
 fn voxel_byte_at(uv: vec2f) -> u32 {
-    if camera.zoom > 1.0 {
-        let hd = voxel_hd_sample(uv);
-        if hd.g != 0u {
-            return hd.r;
+    let native_size = vec2f(textureDimensions(atlas));
+    if camera.zoom > 1.0 && voxel_has_hd() {
+        let full = native_size * 2.0;
+        let coord = vec2i(clamp(uv * full, vec2f(0.0), full - 1.0));
+        if coord.y < i32(textureDimensions(atlas_hd).y) {
+            return textureLoad(atlas_hd, coord, 0).r;
         }
     }
-    return textureLoad(atlas, vec2i(uv * vec2f(textureDimensions(atlas))), 0).r;
-}
-
-fn voxel_has_hd(uv: vec2f) -> bool {
-    return voxel_hd_sample(uv).g != 0u;
+    return textureLoad(atlas, vec2i(uv * native_size), 0).r;
 }
 
 // Slack below 100% zoom so wheel notches in and back out that land a rounding
@@ -464,7 +452,7 @@ fn voxel_mip_lit(
         return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
     }
     if is_fractional_zoom_in(camera.zoom)
-        && !voxel_has_hd(uv)
+        && !voxel_has_hd()
         && max(span_xy.x, span_xy.y) < 1.0 - 1e-3
     {
         return voxel_sharp_bilinear_lit(

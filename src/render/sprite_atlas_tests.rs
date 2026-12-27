@@ -2648,3 +2648,70 @@ fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
         "stock/no-rules atlas key collection does not add AltPalette variants"
     );
 }
+
+#[test]
+fn new_sprite_pages_use_short_bands_until_demand_grows() {
+    assert_eq!(growth_page_rows(60, 4096), 256);
+    assert_eq!(growth_page_rows(256, 4096), 256);
+    assert_eq!(growth_page_rows(257, 4096), 512);
+    assert_eq!(growth_page_rows(513, 4096), 1024);
+    assert_eq!(growth_page_rows(4015, 4096), 4096);
+    assert_eq!(growth_page_rows(10, 3000), 3000);
+    assert_eq!(growth_page_rows(6000, 6000), 6000);
+}
+
+#[test]
+#[ignore = "requires GPU texture readback"]
+fn small_sprite_refresh_preserves_pixels_and_aliases_across_sustained_growth() {
+    use crate::render::batch::BatchRenderer;
+    let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+    let batch = BatchRenderer::new_with_device(
+        &gpu.device,
+        &gpu.queue,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+    );
+    let mut atlas = SpriteAtlas::from_test_entries(HashMap::new());
+    let palette = Palette::from_rgb(|i| [i, i, i]);
+    let add = |atlas: &mut SpriteAtlas, name: &str, value| {
+        let key = make_shp_key(name, 0);
+        let bytes = raw_shp(&[([64, 250], value)]);
+        let source = ShpSource::decode(
+            std::sync::Arc::<[u8]>::from(bytes).into(),
+            format!("{name}.SHP"),
+            (0, 0),
+        )
+        .unwrap();
+        let mut palettes = atlas.palettes.clone();
+        let sprite = render_shp_key(&source, &palette, false, &key, None, &mut palettes).unwrap();
+        atlas.append_sprites(&gpu.device, &gpu.queue, &batch, vec![sprite], palettes);
+        key
+    };
+    let first = add(&mut atlas, "FIRST", 1);
+    assert_eq!(atlas.pages[0].height, 256);
+    let second = add(&mut atlas, "SECOND", 2);
+    assert_eq!(atlas.pages[0].height, 512);
+    let alias = add(&mut atlas, "ALIAS", 2);
+    for value in 3..=16 {
+        add(&mut atlas, &format!("FRAME{value}"), value);
+    }
+    assert_eq!(atlas.pages.len(), 1);
+    assert_eq!(atlas.pages[0].height, GROWTH_PAGE_SIZE);
+    let late = add(&mut atlas, "LATE", 2);
+    let view = &atlas.pages[0].source_indices;
+    for (key, y, value) in [
+        (&first, 0, 1),
+        (&second, 251, 2),
+        (&alias, 251, 2),
+        (&late, 251, 2),
+    ] {
+        let e = atlas.get(key).unwrap();
+        assert_eq!(e.page, 0);
+        assert_eq!(e.uv_origin[1], y as f32 / 4096.);
+        assert_eq!(e.uv_size[1], 250. / 4096.);
+        assert_eq!(gpu.read_uint_texels(view, [0, y], [4, 1]), [value; 4]);
+    }
+    assert_eq!(gpu.read_uint_texels(view, [0, 4014], [4, 1]), [16; 4]);
+    let overflow = add(&mut atlas, "NEXT", 17);
+    assert_eq!(atlas.get(&overflow).unwrap().page, 1);
+    assert_eq!(atlas.pages[1].height, 256);
+}

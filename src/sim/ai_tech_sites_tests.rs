@@ -1960,10 +1960,14 @@ fn an_outpost_gun_must_clear_the_minimum_range_of_a_usable_weapon() {
     let rules = tech_rules_with_extra(
         false,
         "[InfantryTypes]\n0=RAIDER\n[RAIDER]\nStrength=100\nSpeed=5\nPrimary=LongGun\n\
-         [Warheads]\n0=AP\n[LongGun]\nDamage=10\nRange=7\nWarhead=AP\n\
-         [BuildingTypes]\n16=MORTAR\n17=MIXED\n\
+         [Warheads]\n0=AP\n1=NoEffect\n[LongGun]\nDamage=10\nRange=7\nWarhead=AP\n\
+         [BuildingTypes]\n16=MORTAR\n17=MIXED\n18=FORCED\n19=SWITCH\n\
          [MORTAR]\nStrength=300\nIsBaseDefense=yes\nAntiInfantryValue=10\nPrimary=SiegeGun\nAdjacent=4\n\
          [MIXED]\nStrength=300\nIsBaseDefense=yes\nAntiInfantryValue=10\nPrimary=SiegeGun\nSecondary=GUN\nAdjacent=4\n\
+         [FORCED]\nStrength=300\nIsBaseDefense=yes\nAntiInfantryValue=10\nLandTargeting=2\nPrimary=SiegeGun\nSecondary=GUN\nAdjacent=4\n\
+         [SWITCH]\nStrength=300\nIsBaseDefense=yes\nAntiInfantryValue=10\nPrimary=OtherGun\nSecondary=GUN\nAdjacent=4\n\
+         [OtherGun]\nDamage=10\nMinimumRange=10\nRange=12\nWarhead=NoEffect\n\
+         [NoEffect]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n\
          [SiegeGun]\nDamage=10\nMinimumRange=10\nRange=12\nWarhead=AP\n",
     );
     let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
@@ -1990,8 +1994,51 @@ fn an_outpost_gun_must_clear_the_minimum_range_of_a_usable_weapon() {
     sim.spawn_object("MORTAR", "Russians", 54, 31, 0, &rules)
         .unwrap();
     assert_eq!(raids(&sim).len(), 1);
-    let at = sim.yard_tower_site(&rules, owner, mixed, &raid).unwrap();
-    sim.spawn_object("MIXED", "Russians", at.0 as u16, at.1 as u16, 0, &rules)
+    // Range alone never switches an ordinary two-weapon building.
+    assert_eq!(sim.yard_tower_site(&rules, owner, mixed, &raid), None);
+    let mixed_id = sim
+        .spawn_object("MIXED", "Russians", 54, 30, 0, &rules)
+        .unwrap();
+    assert_eq!(raids(&sim).len(), 1);
+    let forced = rules.object("FORCED").unwrap();
+    let at = sim.yard_tower_site(&rules, owner, forced, &raid).unwrap();
+    let switch = rules.object("SWITCH").unwrap();
+    assert_eq!(sim.yard_tower_site(&rules, owner, switch, &raid), Some(at));
+    let forced_id = sim
+        .spawn_object("FORCED", "Russians", at.0 as u16, at.1 as u16, 0, &rules)
         .unwrap();
     assert!(raids(&sim).is_empty());
+    // Cross-check the prediction with the combat choices on this ground.
+    let other_id = sim
+        .spawn_object("SWITCH", "Russians", 53, 31, 0, &rules)
+        .unwrap();
+    let enemy_id = sim
+        .spawn_object("RAIDER", "Americans", 58, 31, 0, &rules)
+        .unwrap();
+    let entities = &sim.substrate.entities;
+    for (id, ty, expected) in [
+        (mixed_id, mixed, 0),
+        (forced_id, forced, 1),
+        (other_id, switch, 1),
+    ] {
+        use crate::sim::combat::{TargetKind, combat_weapon};
+        let (slot, gun) = entities.get_in_hot_slot(id).unwrap();
+        let target = TargetKind::Entity(enemy_id);
+        let (index, _) = combat_weapon::select_weapon_against(
+            &rules,
+            gun,
+            ty,
+            &combat_weapon::attacker_facts(gun, entities.mission_at(slot), ty),
+            Some(&target),
+            entities,
+            &sim.terrain_objects,
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            &sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            Some(&sim.house_alliances),
+        )
+        .unwrap();
+        assert_eq!(index, expected, "{}", ty.id);
+    }
 }

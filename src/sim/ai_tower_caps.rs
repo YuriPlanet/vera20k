@@ -261,43 +261,59 @@ pub fn industrial_center(
         .map(|(_, pos)| pos)
 }
 
-/// The secondary is the only land weapon with LandTargeting=2.
-fn land_weapons<'a>(
+/// The normal opening shot against a land contact. A primary that
+/// cannot reach the target does not by itself select the secondary.
+fn land_weapon<'a>(
     rules: &'a RuleSet,
-    unit: &'a ObjectType,
-) -> impl Iterator<Item = &'a crate::rules::weapon_type::WeaponType> + 'a {
-    let secondary = unit.weapon_at(crate::rules::object_type::WEAPON_SLOT_SECONDARY);
-    weapons(rules, unit).filter_map(move |(weapon, projectile)| {
-        let usable = match unit.land_targeting {
-            1 => false,
-            2 => secondary.is_some_and(|name| name.eq_ignore_ascii_case(&weapon.id)),
-            _ => true,
-        };
-        (usable
-            && cells(weapon) > 0
-            && projectile.is_none_or(|p| p.ag && !(rules.kratos() && p.aa && p.aa_only)))
-        .then_some(weapon)
-    })
+    unit: &ObjectType,
+    target: Option<&ObjectType>,
+) -> Option<&'a crate::rules::weapon_type::WeaponType> {
+    if unit.land_targeting == 1 {
+        return None;
+    }
+    let primary = rules.weapon(unit.primary()?)?;
+    let secondary = unit
+        .weapon_at(crate::rules::object_type::WEAPON_SLOT_SECONDARY)
+        .and_then(|name| rules.weapon(name))
+        .filter(|w| !w.never_use);
+    if unit.land_targeting == 2 && secondary.is_none() {
+        return None;
+    }
+    let immune = |weapon| {
+        target.is_some_and(|t| {
+            crate::sim::combat::combat_weapon::verses_is_zero(
+                rules.weapon_warhead(weapon),
+                t.armor_id(),
+            )
+        })
+    };
+    let gun = secondary
+        .filter(|w| {
+            !unit.is_gattling && !immune(w) && (unit.land_targeting == 2 || immune(primary))
+        })
+        .unwrap_or(primary);
+    let projectile = gun
+        .projectile
+        .as_deref()
+        .and_then(|name| rules.projectile(name));
+    (!gun.never_use
+        && cells(gun) > 0
+        && projectile.is_none_or(|p| p.ag && !(rules.kratos() && p.aa && p.aa_only)))
+    .then_some(gun)
 }
 
-fn damaging_land_weapons<'a>(
+fn damaging_land_weapon<'a>(
     rules: &'a RuleSet,
-    unit: &'a ObjectType,
-    target: &'a ObjectType,
-) -> impl Iterator<Item = &'a crate::rules::weapon_type::WeaponType> + 'a {
-    land_weapons(rules, unit).filter(move |w| {
-        w.damage > 0
-            && w.warhead
-                .as_deref()
-                .and_then(|name| rules.warhead(name))
-                .is_some_and(|wh| {
-                    let armor = wh.interaction(target.armor_id());
-                    armor.can_fire()
-                        && (unit.category != ObjectCategory::Building
-                            || armor.can_passively_acquire())
-                        && f64::from_bits(armor.multiplier().bits()) > 0.0
-                })
-    })
+    unit: &ObjectType,
+    target: &ObjectType,
+) -> Option<&'a crate::rules::weapon_type::WeaponType> {
+    let gun = land_weapon(rules, unit, Some(target))?;
+    let armor = rules.weapon_warhead(gun)?.interaction(target.armor_id());
+    (gun.damage > 0
+        && armor.can_fire()
+        && (unit.category != ObjectCategory::Building || armor.can_passively_acquire())
+        && f64::from_bits(armor.multiplier().bits()) > 0.0)
+        .then_some(gun)
 }
 
 /// Estimate the cell where the raider can start shooting. A tower on
@@ -391,9 +407,8 @@ pub fn yard_raiders(
             {
                 return None;
             }
-            let reach = damaging_land_weapons(rules, unit, building)
+            let reach = damaging_land_weapon(rules, unit, building)
                 .map(cells)
-                .max()
                 .filter(|&r| r <= 7)?;
             let guns: Vec<_> = entities
                 .owned_ids(owner, EntityCategory::Structure)
@@ -420,10 +435,10 @@ pub fn yard_raiders(
                         ObjectCategory::Building,
                         rules,
                     )?;
-                    let ranges = yard_gun_ranges(rules, ty, unit)?;
+                    let range = yard_gun_range(rules, ty, unit)?;
                     let (w, h) = ty.foundation.dimensions();
                     let center = (at.0.saturating_add(w / 2), at.1.saturating_add(h / 2));
-                    Some((center, ranges))
+                    Some((center, range))
                 })
                 .collect();
             Some((reach, guns))
@@ -431,10 +446,10 @@ pub fn yard_raiders(
             continue;
         };
         let approach = yard_approach(site, building.foundation.dimensions(), cell, *reach);
-        if guns.iter().any(|(center, ranges)| {
-            let distance = distance_sq(*center, approach);
-            ranges.iter().any(|r| r.contains(&distance))
-        }) {
+        if guns
+            .iter()
+            .any(|(center, range)| range.contains(&distance_sq(*center, approach)))
+        {
             continue;
         }
         // A covered contact must not hide an uncovered one of its type.
@@ -458,16 +473,15 @@ pub fn yard_raiders(
 
 /// Both the advertised role and the weapon must fit the attacker.
 pub fn yard_gun(rules: &RuleSet, tower: &ObjectType, attacker: &ObjectType) -> bool {
-    yard_gun_ranges(rules, tower, attacker).is_some()
+    yard_gun_range(rules, tower, attacker).is_some()
 }
 
-/// Squared distances in cells. Keep each weapon's interval separate.
-/// The minimum of one and the maximum of another can conceal a gap.
-pub(crate) fn yard_gun_ranges(
+/// Legal squared distances in cells for the selected gun.
+pub(crate) fn yard_gun_range(
     rules: &RuleSet,
     tower: &ObjectType,
     attacker: &ObjectType,
-) -> Option<Vec<std::ops::RangeInclusive<i64>>> {
+) -> Option<std::ops::RangeInclusive<i64>> {
     let fits = match attacker.category {
         ObjectCategory::Infantry => tower.anti_infantry_value > 0,
         ObjectCategory::Vehicle => tower.anti_armor_value > 0,
@@ -492,20 +506,16 @@ pub(crate) fn yard_gun_ranges(
         return None;
     }
     const CELL_SQUARED: i64 = 256 * 256;
-    let ranges: Vec<_> = damaging_land_weapons(rules, tower, attacker)
-        .filter_map(|w| {
-            let near = i64::from(w.minimum_range_leptons.max(0));
-            let far = if w.range_leptons < 0 {
-                i64::from(cells(w)) * 256
-            } else {
-                i64::from(w.range_leptons)
-            };
-            let inner = (near * near + CELL_SQUARED - 1) / CELL_SQUARED;
-            let outer = far * far / CELL_SQUARED;
-            (inner <= outer).then_some(inner..=outer)
-        })
-        .collect();
-    (!ranges.is_empty()).then_some(ranges)
+    let w = damaging_land_weapon(rules, tower, attacker)?;
+    let near = i64::from(w.minimum_range_leptons.max(0));
+    let far = if w.range_leptons < 0 {
+        i64::from(cells(w)) * 256
+    } else {
+        i64::from(w.range_leptons)
+    };
+    let inner = (near * near + CELL_SQUARED - 1) / CELL_SQUARED;
+    let outer = far * far / CELL_SQUARED;
+    (inner <= outer).then_some(inner..=outer)
 }
 
 /// The enemy fliers its commander knows that threaten its buildings.
