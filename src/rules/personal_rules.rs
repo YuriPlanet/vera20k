@@ -191,6 +191,9 @@ impl std::hash::Hash for MatchCheatProfile {
 /// resources. Fresh map/mod/extension Rules may never supply this section.
 pub(crate) const MATCH_CHEAT_SECTION:&str="VERA20K.MatchCheat.v1";
 
+/// The dropships each player fills with the Dropships box on: ten units.
+const DROPSHIP_LOADOUT_SHIPS: u8 = 2;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PersonalRules {
@@ -267,6 +270,16 @@ pub struct PersonalRules {
     /// Left out while off, so stock replays and digests stay unchanged.
     #[serde(default, skip_serializing_if = "clone_off")]
     unit_rebalance: bool,
+    /// VERA: the skirmish Game Options' Dropships box (`[VERA]
+    /// DropshipLoadout=` in VERA.INI). It sets `[General] DropshipDefaultCount=`
+    /// ([`DROPSHIP_LOADOUT_SHIPS`]) in the scenario root, so each player buys
+    /// units before the battle (docs/en/dropship-loadout.md). A network room
+    /// plays its host's own choice for the room
+    /// ([`HostRules`](crate::skirmish_launch::HostRules)); a campaign plays
+    /// without it. Left out while off, so a replay recorded without it reads
+    /// in an older build.
+    #[serde(default, skip_serializing_if = "clone_off")]
+    dropship_loadout: bool,
     /// A room records both choices, including an explicit VERA20K default.
     /// Old recordings and ordinary offline play retain authored map rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -367,6 +380,14 @@ impl PersonalRules {
         self.unit_rebalance
     }
 
+    pub fn set_dropship_loadout(&mut self, on: bool) {
+        self.dropship_loadout = on;
+    }
+
+    pub fn dropship_loadout(&self) -> bool {
+        self.dropship_loadout
+    }
+
     pub fn set_retail_pathfinding(&mut self, on: bool) {
         self.retail_pathfinding = on.then_some(true);
     }
@@ -411,6 +432,7 @@ impl PersonalRules {
             || self.legacy_original_ai
             || self.fix_original_bugs
             || self.unit_rebalance
+            || self.dropship_loadout
             || self.retail_pathfinding()
             || self.per_factory_queues
     }
@@ -436,7 +458,7 @@ impl PersonalRules {
     /// corrected values. The `[General]` keys share one `[General]`: a merge
     /// reads only a section's first copy. Map and mode rules still read after
     /// it and can turn any of them off.
-    pub(crate) fn scenario_root<'a>(&self, root: &'a IniFile) -> Cow<'a, IniFile> {
+    pub fn scenario_root<'a>(&self, root: &'a IniFile) -> Cow<'a, IniFile> {
         if !self.changes_rules() {
             return Cow::Borrowed(root);
         }
@@ -483,6 +505,10 @@ impl PersonalRules {
         }
         if self.per_factory_queues {
             general.push_str("PerFactoryQueues=yes\n");
+        }
+        // Below every count a mod, a mode or a map sets, 0 included.
+        if self.dropship_loadout {
+            general.push_str(&format!("DropshipDefaultCount={DROPSHIP_LOADOUT_SHIPS}\n"));
         }
         if !general.is_empty() {
             options.push_str("[General]\n");
@@ -535,6 +561,9 @@ impl PersonalRules {
         }
         if self.unit_rebalance {
             header.push_str("UnitRebalance=yes\n");
+        }
+        if self.dropship_loadout {
+            header.push_str("DropshipLoadout=yes\n");
         }
         if self.retail_pathfinding() {
             header.push_str("RetailPathfinding=yes\n");
@@ -1378,6 +1407,45 @@ mod tests {
         let ultra_ape = rules.warhead("UltraAPE").unwrap();
         assert_eq!((ultra_ape.verses_f64[4] * 100.0).round() as i32, 50);
         assert_eq!((ultra_ape.verses_f64[9] * 100.0).round() as i32, 100);
+    }
+
+    /// Dropships gives every player two ships by default and leaves a mod's
+    /// own count as it is; `sim::dropship_loadout`'s tests layer a mode and a
+    /// map over it. Left out while off, so an older replay reads as off.
+    #[test]
+    fn dropship_loadout_sets_the_default_count_and_leaves_a_mods_own() {
+        let counts = |root: &str, on: bool| {
+            let mut personal = PersonalRules::default();
+            personal.set_dropship_loadout(on);
+            let root = IniFile::from_str(root);
+            let root = personal.scenario_root(&root);
+            let read = |key| {
+                root.section("General")
+                    .map_or(-1, |general| general.read_int(key, -1))
+            };
+            (read("DropshipDefaultCount"), read("DropshipCount"))
+        };
+        assert_eq!(counts("[General]\nBuildSpeed=.7\n", false), (-1, -1));
+        assert_eq!(counts("[General]\nBuildSpeed=.7\n", true), (2, -1));
+        assert_eq!(counts("[E1]\nCost=200\n", true), (2, -1));
+        assert_eq!(counts("[General]\nDropshipCount=0\n", true), (2, 0));
+
+        let mut personal = PersonalRules::default();
+        let old = serde_json::to_value(&personal).unwrap();
+        assert!(old.get("dropship_loadout").is_none());
+        assert_eq!(
+            serde_json::from_value::<PersonalRules>(old).unwrap(),
+            personal
+        );
+        assert!(personal.compatibility_crc().is_none());
+        personal.set_dropship_loadout(true);
+        assert!(personal.compatibility_crc().is_some());
+        let encoded = serde_json::to_value(&personal).unwrap();
+        assert_eq!(encoded["dropship_loadout"], true);
+        assert_eq!(
+            serde_json::from_value::<PersonalRules>(encoded).unwrap(),
+            personal
+        );
     }
 
     #[test]

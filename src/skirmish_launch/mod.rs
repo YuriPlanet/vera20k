@@ -710,6 +710,12 @@ pub struct HostRules {
     /// without it sends the exact rules it sent before the setting.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unit_rebalance: bool,
+    /// The room's Dropships box (docs/en/dropship-loadout.md): every player
+    /// buys units before the battle. Left out while off, so a room without
+    /// it sends the rules it sent before the setting; a lobby or LAN guest
+    /// from before it cannot read options that carry it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dropship_loadout: bool,
     /// The room host can opt into original movement for this match.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retail_pathfinding: bool,
@@ -735,6 +741,7 @@ impl HostRules {
             && !self.building_production_queue
             && !self.fix_original_bugs
             && !self.unit_rebalance
+            && !self.dropship_loadout
             && !self.retail_pathfinding
             && self.wasm_budget == 0
             && !self.automation_allowed
@@ -752,6 +759,9 @@ impl HostRules {
             building_production_queue: own.building_production_queue(),
             fix_original_bugs: own.fix_original_bugs(),
             unit_rebalance: own.unit_rebalance(),
+            // The host's skirmish choice never carries into a room: it makes
+            // an online game unranked, so the host ticks it there.
+            dropship_loadout: false,
             // Every room starts on VERA20K, independent of the host's
             // last skirmish. Retail makes an online game unranked.
             retail_pathfinding: false,
@@ -773,6 +783,7 @@ impl HostRules {
         rules.set_building_production_queue(self.building_production_queue);
         rules.set_fix_original_bugs(self.fix_original_bugs);
         rules.set_unit_rebalance(self.unit_rebalance);
+        rules.set_dropship_loadout(self.dropship_loadout);
         rules.set_wasm_budget(self.wasm_budget);
         rules.set_automation_allowed(self.automation_allowed);
         Ok(rules)
@@ -2374,6 +2385,31 @@ mod tests {
         let older: HostRules =
             serde_json::from_value(serde_json::json!({"terrain_deformation": true})).unwrap();
         assert!(!older.personal_rules().unwrap().unit_rebalance());
+    }
+
+    /// A room opens without its host's skirmish Dropships and plays the box
+    /// the host ticks there.
+    #[test]
+    fn a_room_plays_dropships_only_when_its_host_ticks_them_there() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_dropship_loadout(true);
+        let mut shared = HostRules::from_own(&own);
+        assert!(shared.is_empty());
+        assert!(!shared.personal_rules().unwrap().dropship_loadout());
+        shared.dropship_loadout = true;
+        assert!(!shared.is_empty());
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({"dropship_loadout": true})
+        );
+        let read: HostRules =
+            serde_json::from_value(serde_json::to_value(&shared).unwrap()).unwrap();
+        let played = read.personal_rules().unwrap();
+        assert!(played.dropship_loadout());
+        assert_eq!(played.compatibility_crc(), own.compatibility_crc());
+        let older: HostRules =
+            serde_json::from_value(serde_json::json!({"unit_rebalance": true})).unwrap();
+        assert!(!older.personal_rules().unwrap().dropship_loadout());
     }
 
     /// The per-factory queues are offline only: a room built from its host's
