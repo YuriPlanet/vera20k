@@ -6,7 +6,7 @@ use crate::sim::cloak_disguise_state::{CloakRuntime, DisguiseRuntime, StealthAbi
 use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::combat::parasite_state::{FootParasite, ParasiteState};
 use crate::sim::combat::state::BaseDefenseResponseState;
-use crate::sim::combat::{BerserkState, Health};
+use crate::sim::combat::Health;
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::HotStatus;
 use crate::sim::intern::InternedId;
@@ -473,10 +473,6 @@ pub struct Attachments {
     /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
     #[serde(default)]
     invulnerability: Option<InvulnerabilityState>,
-    /// Psychedelic/chaos runtime, separate from reversible mind control: a
-    /// [`BerserkState`] that `combat::receiver_health` owns.
-    #[serde(default)]
-    berserk: BerserkState,
     /// The approach pitch: zero at construction, written by the Fly approach
     /// and consumed by landing and Aircraft unload. Independent of body
     /// rocking and of the active or suspended locomotor.

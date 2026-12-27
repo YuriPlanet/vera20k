@@ -149,14 +149,15 @@ pub(super) fn psychedelic_onset(
         return (None, false);
     };
     let target = entities.get(event.target_id);
+    let berserk = entities.berserk(event.target_id);
     let transition = receiver_health::psychedelic_transition(
         rules,
         rules.warhead(interner.resolve(event.warhead_ref)),
-        target.map_or(0, |target| target.berserk().timer()),
+        berserk.timer(),
         raw_value,
     );
     let starts_berserk =
-        transition.activates && target.is_some_and(|target| !target.berserk().is_active());
+        transition.activates && target.is_some_and(|_| !berserk.is_active());
     (Some(transition), starts_berserk)
 }
 

@@ -535,6 +535,7 @@ pub(super) fn finish_sleep_check(
             damage_fires,
             voxel_recoil,
             rocking,
+            vera20k_sim_world::sim::combat::BerserkState::CALM,
         ))
         .expect("an entity serializes")
     };
@@ -553,6 +554,7 @@ pub(super) fn finish_sleep_check(
             damage_fires,
             voxel_recoil,
             rocking,
+            vera20k_sim_world::sim::combat::BerserkState::CALM,
         ))
         .expect("an entity serializes")
     };
@@ -827,7 +829,7 @@ fn building_sleep(
         && entities.rocking_at(slot).is_none()
         && entity.passenger_role().occupants().is_empty()
         && entity.passenger_role().passenger_count() == 0
-        && !entity.berserk().is_active()
+        && !entities.berserk_is_active_at(slot)
         && !status.is_offline()
         && entity.building.tesla_charge.chargers().is_empty()
         && entity.drain.draining_me().is_none()
@@ -996,7 +998,7 @@ pub(crate) fn infantry_sleep_at_slot(
         && entities.flashing_at(slot).frames() == 0
         && entity.emp_remaining() == 0
         && !entity.temporal().is_warping_someone()
-        && !entity.berserk().is_active()
+        && !entities.berserk_is_active_at(slot)
         && !entities.status_at(slot).is_offline()
         && entity.airstrike_link().is_none()
         && entity.invulnerability().is_none()

@@ -210,10 +210,8 @@ fn the_deploy_key_skips_a_berserk_object() {
         deploy_key_commands(&sim, Some(&rules), &[heli], sim.session().current_house()),
         [Command::DeployMcv { entity_id: heli }]
     );
-    sim.entity_mut_for_test(heli)
-        .unwrap()
-        .berserk_mut()
-        .set_active_for_test(true);
+    sim.entities_mut_for_test()
+        .set_berserk_for_test(heli, crate::sim::combat::BerserkState::for_test(true, 0));
     assert!(
         deploy_key_commands(&sim, Some(&rules), &[heli], sim.session().current_house()).is_empty()
     );
@@ -273,10 +271,8 @@ fn a_mixed_selection_deploys_only_its_undeployed_deployers() {
         .mission_leaf
         .set_infantry_doing_verified(28)
         .unwrap();
-    sim.entity_mut_for_test(gassed)
-        .unwrap()
-        .berserk_mut()
-        .set_active_for_test(true);
+    sim.entities_mut_for_test()
+        .set_berserk_for_test(gassed, crate::sim::combat::BerserkState::for_test(true, 0));
     let toggle = |entity_id| Command::ToggleInfantryDeploy { entity_id };
     let commands = |selection: &[u64]| {
         deploy_key_commands(&sim, Some(&rules), selection, sim.session().current_house())

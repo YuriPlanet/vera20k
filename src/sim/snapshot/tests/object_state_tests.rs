@@ -1444,8 +1444,6 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .set_armor_multiplier_for_test(crate::util::native_x87::NativeF64Bits::from_bits(
             1.5_f64.to_bits(),
         ));
-    aircraft.berserk_mut().set_active_for_test(true);
-    aircraft.berserk_mut().set_timer_for_test(-17);
     aircraft
         .seldom
         .ai_sell_repair
@@ -1461,6 +1459,10 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         ),
     ));
     sim.substrate.entities.insert(aircraft);
+    sim.substrate.entities.set_berserk_for_test(
+        entity_id,
+        crate::sim::combat::BerserkState::for_test(true, -17),
+    );
     sim.substrate
         .entities
         .insert(crate::sim::game_entity::GameEntity::test_default(
@@ -1551,29 +1553,24 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .set_armor_multiplier_for_test(crate::util::native_x87::NativeF64Bits::from_bits(
             1.5_f64.to_bits(),
         ));
-    sim.substrate
-        .entities
-        .get_mut(entity_id)
-        .unwrap()
-        .berserk_mut()
-        .set_timer_for_test(-18);
+    sim.substrate.entities.set_berserk_for_test(
+        entity_id,
+        crate::sim::combat::BerserkState::for_test(true, -18),
+    );
     assert_ne!(sim.state_hash(), expected_hash, "berserk timer is hashed");
-    {
-        let entity = sim.substrate.entities.get_mut(entity_id).unwrap();
-        entity.berserk_mut().set_timer_for_test(-17);
-        entity.berserk_mut().set_active_for_test(false);
-    }
+    sim.substrate.entities.set_berserk_for_test(
+        entity_id,
+        crate::sim::combat::BerserkState::for_test(false, -17),
+    );
     assert_ne!(
         sim.state_hash(),
         expected_hash,
         "berserk active byte is hashed"
     );
-    sim.substrate
-        .entities
-        .get_mut(entity_id)
-        .unwrap()
-        .berserk_mut()
-        .set_active_for_test(true);
+    sim.substrate.entities.set_berserk_for_test(
+        entity_id,
+        crate::sim::combat::BerserkState::for_test(true, -17),
+    );
     sim.substrate
         .entities
         .get_mut(entity_id)
@@ -1671,8 +1668,8 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
     assert_eq!(entity.air_spatial_bucket(), Some(143));
     assert_eq!(entity.air_spatial_enter_order(), 91);
     assert_eq!(entity.armor_multiplier().bits(), 1.5_f64.to_bits());
-    assert!(entity.berserk().is_active());
-    assert_eq!(entity.berserk().timer(), -17);
+    assert!(restored.substrate.entities.berserk_is_active(entity_id));
+    assert_eq!(restored.substrate.entities.berserk(entity_id).timer(), -17);
     assert!(entity.seldom.ai_sell_repair.was_attacked_by_enemy());
     assert_eq!(entity.seldom.damage_smoke_system_id.system(), Some(2));
     assert_eq!(

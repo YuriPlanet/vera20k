@@ -444,7 +444,7 @@ pub(crate) fn should_retaliate(
         Some(alliances),
         rules,
         victim.owner(),
-        victim.berserk().is_active(),
+        entities.berserk_is_active(victim_id),
         source,
         session.binary_frame() as i32,
     ) {
@@ -879,7 +879,7 @@ pub(crate) fn maybe_queue_slave_miner_return_fire(
                 Some(alliances),
                 rules,
                 retaliator.owner(),
-                retaliator.berserk().is_active(),
+                substrate.entities.berserk_is_active(target_id),
                 controlled,
                 session.binary_frame() as i32,
             )

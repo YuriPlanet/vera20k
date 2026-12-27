@@ -98,6 +98,7 @@ pub(super) fn hash_entity(
     hot: crate::sim::entity_store::HotRow,
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
+    berserk: vera20k_sim_world::sim::combat::BerserkState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -595,7 +596,7 @@ pub(super) fn hash_entity(
         entity.seldom.crate_multipliers.levels().hash(hasher);
         entity.seldom.crate_multipliers.extra_levels().hash(hasher);
     }
-    entity.berserk().hash(hasher);
+    berserk.hash(hasher);
     entity
         .seldom
         .ai_sell_repair

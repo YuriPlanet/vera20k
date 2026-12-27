@@ -301,10 +301,16 @@ fn commit_psychedelic(
         duration: value,
         activates: true,
     });
-    let target = entities.get_mut(event.target_id)?;
-    target
-        .berserk_mut()
-        .apply_psychedelic(transition.duration, transition.activates);
+    if !entities.apply_psychedelic(
+        event.target_id,
+        transition.duration,
+        transition.activates,
+    ) {
+        return None;
+    }
+    let Some(target) = entities.get(event.target_id) else {
+        return None;
+    };
     let hostile = hostile_source(alliances, interner, event, target.owner(), source_owner);
     Some(ReceiverHealthCommit {
         positive_postlude: Some((value, true, hostile)),

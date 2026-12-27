@@ -632,7 +632,7 @@ impl Resting<'_> {
             || status.is_offline()
             || !entity.drain.is_idle()
             || entity.needs_warp_ai(status)
-            || entity.berserk().is_active()
+            || entities.berserk_is_active_at(slot)
             || entity.veterancy.rank_changed()
             || entity.behind_anim().is_some()
             || entity.is_falling_down()

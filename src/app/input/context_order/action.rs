@@ -623,7 +623,7 @@ fn base_action(
     // gamemd.exe TechnoClass::What_Action_OnCell @0x00700600 (700609)
     // and What_Action_OnObject @0x006FFEC0 (6FFEC9) refuse berserk before
     // modifier and weapon checks. The class wrappers own action 0's fallback.
-    if actor.berserk().is_active() {
+    if sim.entities().berserk_is_active(actor_id) {
         return AttackAction::None;
     }
     let Some(kind) = sim.interner().object_type(actor.type_ref(), rules) else {

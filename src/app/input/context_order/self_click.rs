@@ -63,9 +63,9 @@ pub(in crate::app::input) fn self_detonates(
     selected_ids: &[u64],
     target: u64,
 ) -> bool {
-    let exits = |entity: &crate::sim::game_entity::GameEntity,
-                 status: crate::sim::entity_store::HotStatus| {
-        !rules.ares() && (entity.berserk().is_active() || status.is_warped_out())
+    let exits = |status: crate::sim::entity_store::HotStatus| {
+        !rules.ares()
+            && (sim.entities().berserk_is_active(target) || status.is_warped_out())
     };
     selected_ids == [target]
         && sim.entities().get_with_status(target).is_some_and(|(entity, status)| {
@@ -81,7 +81,7 @@ pub(in crate::app::input) fn self_detonates(
                     | EntityCategory::Aircraft
                     | EntityCategory::Structure
             ) && !invisible_building
-                && !exits(entity, status)
+                && !exits(status)
         })
         && sim.bomb_detonate_action(target, rules)
 }

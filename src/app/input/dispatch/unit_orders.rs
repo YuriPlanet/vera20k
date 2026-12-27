@@ -89,11 +89,7 @@ pub fn stop_qualifies(
 ) -> bool {
     (sim.local_techno_controllable_with(control, id, rules)
         || sim.local_techno_is_active_with(control, id, rules))
-        && !(rules.stop_skips_berserk()
-            && sim
-                .entities()
-                .get(id)
-                .is_some_and(|entity| entity.berserk().is_active()))
+        && !(rules.stop_skips_berserk() && sim.entities().berserk_is_active(id))
 }
 
 /// The Stop walk, then its cue `PlayGlobal(Rules+720, 0x2000, 1.0)`
@@ -470,10 +466,8 @@ pub(super) fn deploy_key_commands(
                 (sim.local_techno_controllable_with(&control, id, rules)
                     || sim.local_techno_is_active_with(&control, id, rules))
                     && sim.can_deploy_slash_unload(id, rules)
-            }) && sim
-                .entities()
-                .get(id)
-                .is_some_and(|entity| !entity.berserk().is_active())
+            }) && sim.entities().get(id).is_some()
+                && !sim.entities().berserk_is_active(id)
                 && !(mixed && deployed(id) == Some(true))
         })
         .filter_map(|id| deploy_key_command_with(sim, &control, rules, id, local_owner))
@@ -560,7 +554,7 @@ pub fn panel_deployment(
     {
         return None;
     }
-    if entity.berserk().is_active()
+    if sim.entities().berserk_is_active(id)
         || !(sim.local_techno_controllable_with(control, id, rules)
             || sim.local_techno_is_active_with(control, id, rules))
         || !sim.can_deploy_slash_unload(id, rules)

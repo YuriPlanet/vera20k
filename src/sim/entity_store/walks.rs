@@ -94,6 +94,12 @@ impl<'a> LiveSlot<'a> {
     pub fn rocking(&self) -> Option<&crate::sim::rocking::rocking_state::RockingState> {
         self.store.rocking_at(self.slot)
     }
+
+    /// The object's berserk status and countdown.
+    #[inline]
+    pub fn berserk(&self) -> crate::sim::combat::BerserkState {
+        self.store.berserk_at(self.slot)
+    }
 }
 
 impl EntityStore {

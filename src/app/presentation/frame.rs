@@ -968,7 +968,7 @@ impl ObjectRecord {
             }),
             capture_manager: entity.capture_manager().map(|_| ()),
             warped: entity.temporal().is_warped(),
-            berserk: entity.berserk().is_active(),
+            berserk: at.sim.entities().berserk_is_active(entity.stable_id()),
             crashing: entity.crash.is_crashing(),
             sinking: entity.sinking().is_active(),
             inside_transport: entity.passenger_role().is_inside_transport(),
@@ -1855,6 +1855,75 @@ impl ObjectRecord {
             None,
             crate::rules::ruleset::RuleSet::empty_for_test(),
             rocking,
+        )
+    }
+
+    /// [`Self::of_test_in_with_hot`] with `berserk` installed in the store
+    /// column (insert-first, then `set_berserk_for_test`) before
+    /// presentation capture freezes it.
+    pub(crate) fn of_test_in_with_hot_and_berserk(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        berserk: bool,
+    ) -> Self {
+        let mut sim = Simulation::new();
+        *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
+        let needed = entity.type_ref().index().max(entity.owner().index()) as usize + 1;
+        let interner = sim.interner_mut_for_test();
+        while interner.len() < needed {
+            let filler = interner.len();
+            interner.intern(&format!("TEST-FILLER-{filler}"));
+        }
+        *sim.resolved_terrain_mut_for_test() = terrain.cloned();
+        sim.entities_mut_for_test().insert(entity.clone());
+        assert!(
+            sim.entities_mut_for_test().set_berserk_for_test(
+                entity.stable_id(),
+                crate::sim::combat::BerserkState::for_test(berserk, 0),
+            ),
+            "inserted test entity must accept a berserk row"
+        );
+        *sim.entities_mut_for_test()
+            .body_facing_mut_for_test(entity.stable_id())
+            .unwrap() = body_facing;
+        *sim.entities_mut_for_test()
+            .status_mut_for_test(entity.stable_id())
+            .unwrap() = status;
+        PresentationFrame::of_test(&sim, rules)
+            .object(entity.stable_id())
+            .cloned()
+            .expect("the inserted entity has a record")
+    }
+
+    /// [`Self::of_test_in`] with `berserk` installed in the store column
+    /// before presentation capture.
+    pub(crate) fn of_test_in_with_berserk(
+        entity: &GameEntity,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        berserk: bool,
+    ) -> Self {
+        Self::of_test_in_with_hot_and_berserk(
+            entity,
+            crate::sim::movement::FacingClass::default(),
+            crate::sim::entity_store::HotStatus::default(),
+            terrain,
+            rules,
+            berserk,
+        )
+    }
+
+    /// [`Self::of_test`] with `berserk` installed in the store column
+    /// before presentation capture.
+    pub(crate) fn of_test_with_berserk(entity: &GameEntity, berserk: bool) -> Self {
+        Self::of_test_in_with_berserk(
+            entity,
+            None,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            berserk,
         )
     }
 

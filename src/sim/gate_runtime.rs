@@ -790,9 +790,10 @@ mod tests {
                 // A gate's type enables no recoil.
                 None,
                 sim.substrate.entities.rocking(GATE),
+                crate::sim::combat::BerserkState::CALM,
             );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot, _, _, _) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _, _, _, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()

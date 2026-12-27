@@ -36,6 +36,7 @@
 pub use vera20k_sim_storage::sim::slots::EntitySlot;
 use vera20k_sim_storage::sim::slots::Slots;
 
+mod berserk;
 mod blocker_changes;
 mod classes;
 mod components;
@@ -71,6 +72,7 @@ pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::anim_class::damage_fire_state::DamageFires;
+use crate::sim::combat::BerserkState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
@@ -166,6 +168,11 @@ struct Columns {
     /// real saved/hash state, distinct from `None`. `insert` installs
     /// `None` and a load transfers the wire's value by move.
     rocking: Vec<Option<Box<RockingState>>>,
+    /// Berserk status and countdown, slot-aligned with `slots.ids()`. A
+    /// dense value column: `CALM` is a real value, and an inactive state
+    /// with a nonzero timer is distinct from `CALM`. `insert` installs
+    /// `CALM` and a load transfers the wire's value by move.
+    berserk: Vec<BerserkState>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

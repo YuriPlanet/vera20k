@@ -672,6 +672,7 @@ pub(super) fn schedule_rearm_and_last_fire(
     // other writer).
     // The remainder (`0x006FF2C5`) divides by the Burst of the weapon fired,
     // where GetROF's mid-burst test read the (next) weapon GetWeapon answers.
+    let berserk = substrate.entities.berserk_is_active(snap.stable_id);
     shot_phases::rearm_firer(
         &mut substrate.entities,
         rules,
@@ -680,7 +681,7 @@ pub(super) fn schedule_rearm_and_last_fire(
         binary_frame,
         next_index,
         alternate_single_burst,
-        |firer| shot_phases::berserk_rearm(rules, obj, firer, rof),
+        |_| shot_phases::berserk_rearm(rules, obj, berserk, rof),
     );
     if let Some(last_fire) = substrate.entities.last_fire_frame_mut(snap.stable_id) {
         last_fire.record(binary_frame);
