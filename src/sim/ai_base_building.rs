@@ -2182,6 +2182,7 @@ fn power_plant_to_splice(
                             use crate::sim::ai_buildable::{CountryBuildMasks, candidate_allowed};
                             let country = interner.resolve(house.house_type_id());
                             advanced.power <= 0
+                                || (advanced.naval && !house.ai_production().naval_allowed())
                                 || !candidate_allowed(
                                     advanced,
                                     CountryBuildMasks::for_country(rules, country),
@@ -3027,7 +3028,6 @@ fn open_site(
         provider_bounds,
     );
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
-    let name = interner.resolve(owner);
     let search = |anchor: (u16, u16), max_reach: i32| {
         if anchor == (0, 0) {
             return None;
@@ -3081,7 +3081,7 @@ fn open_site(
             session,
             alliances,
             rules,
-            name,
+            owner,
         ) {
             return None;
         }

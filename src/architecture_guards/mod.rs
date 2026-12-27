@@ -257,7 +257,7 @@ fn raw_ini_walks_have_pinned_production_callers() {
             "registry_ids",
             &[
                 ("rules/ini_parser.rs", 1), // the definition
-                ("rules/ruleset/general.rs", 1),
+                ("rules/ruleset/general/from_ini.rs", 1),
                 // Includes parse_registry copying already resolved stored IDs.
                 ("rules/ruleset/loading.rs", 2),
                 // Finds registered SuperWeaponType sections for NPatch Action=.

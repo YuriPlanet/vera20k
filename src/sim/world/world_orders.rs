@@ -2916,14 +2916,7 @@ impl Simulation {
         let object = self.object_type(target.type_ref(), rules)?;
         // Ares 3.0 10014850 (hook 0x51E4ED): `EngineerRepairable`, default
         // `Repairable=`.
-        let repairable = if rules.ares() {
-            object
-                .building_type_ext()
-                .engineer_repairable(object.repairable)
-        } else {
-            object.repairable
-        };
-        if object.is_1x1_with_undeploy() || !repairable {
+        if object.is_1x1_with_undeploy() || !object.is_engineer_repairable(rules.ares()) {
             return None;
         }
         if !object.bridge_repair_hut {
@@ -3234,13 +3227,7 @@ impl Simulation {
             return true;
         }
         if infantry.engineer {
-            let repairable = if rules.ares() {
-                building
-                    .building_type_ext()
-                    .engineer_repairable(building.repairable)
-            } else {
-                building.repairable
-            };
+            let repairable = building.is_engineer_repairable(rules.ares());
             let passive_occupation = self
                 .houses
                 .get(&target.owner())

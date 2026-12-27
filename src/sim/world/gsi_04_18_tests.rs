@@ -241,11 +241,21 @@ fn spy_sat_passes_share_one_orbit_and_drop_with_the_last_working_uplink() {
         .house_mut(owner)
         .set_total_output_for_test(100);
     assert_eq!(refresh(&mut sim), Some(scan));
-    vision::apply_gap_generators(
+    vision::publish_gap_generator_event(
         &mut sim.fog,
         &sim.house_alliances,
-        &[(other, 12, 12, 3)],
+        owner,
+        vision::GapGeneratorSource {
+            stable_id: 0,
+            owner: other,
+            rx: 12,
+            ry: 12,
+            radius: 3,
+        },
+        true,
+        false,
         &sim.interner,
+        &Default::default(),
     );
     assert_eq!(sim.fog.unit_fog_light(owner, 12, 12), 0);
     for id in [1, 2] {
@@ -278,11 +288,21 @@ fn gsi_04_18_spy_sat_latch_and_persisted_fog_are_hash_authority() {
     sim.fog.reveal_all_for_owner(owner);
     let revealed_hash = sim.state_hash();
     let gapper = sim.interner.intern("Soviet");
-    crate::sim::vision::apply_gap_generators(
+    crate::sim::vision::publish_gap_generator_event(
         &mut sim.fog,
         &sim.house_alliances,
-        &[(gapper, 12, 12, 3)],
+        owner,
+        crate::sim::vision::GapGeneratorSource {
+            stable_id: 0,
+            owner: gapper,
+            rx: 12,
+            ry: 12,
+            radius: 3,
+        },
+        true,
+        false,
         &sim.interner,
+        &Default::default(),
     );
     assert_ne!(sim.state_hash(), revealed_hash);
 }

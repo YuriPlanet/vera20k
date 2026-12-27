@@ -729,12 +729,9 @@ pub(super) fn engineers(
                     .interner()
                     .object_type(b.type_id, rules)
                     .is_some_and(|obj| {
-                        let eng_repairable = if rules.ares() {
-                            obj.building_type_ext().engineer_repairable(obj.repairable)
-                        } else {
-                            obj.repairable
-                        };
-                        !obj.naval && !obj.is_1x1_with_undeploy() && eng_repairable
+                        !obj.naval
+                            && !obj.is_1x1_with_undeploy()
+                            && obj.is_engineer_repairable(rules.ares())
                     });
                 repairable.then_some((profile.cost, b.id, b.cell))
             })

@@ -328,16 +328,21 @@ fn an_advanced_plant_without_room_does_not_block_power_recovery() {
     let reactor = rules.building_type_index("NANRCT").unwrap();
     let (mut sim, owner) = soviet_house(&rules, 1, AiProfile::Adaptive, &["NACNST", "NATECH"]);
     let limit = crate::sim::commander_state::FAILED_SITES;
-    for (retry_count, side, expected) in [
-        (limit - 1, 1, "NANRCT"),
-        (limit, 1, "NAPOWR"),
-        (0, 1, "NANRCT"),
-        (0, 0, "NAPOWR"),
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .ai_production_mut()
+        .forbid_naval();
+    for (retry_count, side, naval, expected) in [
+        (limit - 1, 1, false, "NANRCT"),
+        (limit, 1, false, "NAPOWR"),
+        (0, 1, false, "NANRCT"),
+        (0, 0, false, "NAPOWR"),
+        (0, 1, true, "NAPOWR"),
     ] {
-        rules
-            .object_mut_for_test("NANRCT")
-            .unwrap()
-            .ai_base_planning_side = side;
+        let plant = rules.object_mut_for_test("NANRCT").unwrap();
+        plant.ai_base_planning_side = side;
+        plant.naval = naval;
         sim.houses
             .get_mut(&owner)
             .unwrap()
