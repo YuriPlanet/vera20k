@@ -432,14 +432,21 @@ pub(crate) fn manage(
                     })
                 })
                 .filter(|&c| valid(c))
-                .take(96)
+                .take(192)
                 // Prefer breathing room when choosing a new site. An
                 // approaching launcher should not move it one cell per think.
-                .max_by_key(|&c| (
-                    open_cells(area, sim, &avoid, c).count(),
-                    !danger_near(view, profiles, c, 6),
-                    std::cmp::Reverse(distance_sq(home, c)),
-                ))
+                .max_by_key(|&c| {
+                    let cells = open_cells(area, sim, &avoid, c).count();
+                    let margin = [12, 8, 4].into_iter()
+                        .find(|&m| !danger_near(view, profiles, c, m))
+                        .unwrap_or(0);
+                    (
+                        cells * 10 >= area.places.len() * 9,
+                        margin,
+                        cells,
+                        std::cmp::Reverse(distance_sq(home, c)),
+                    )
+                })
         });
     if let Some(c) = center {
         if collecting.is_none() {
