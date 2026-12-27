@@ -730,7 +730,7 @@ fn phobos_multi_weapon_warp_weapons_detonate_at_self_with_distance_damage() {
 }
 
 #[test]
-fn lethal_warp_out_stops_before_relocation_and_arrival() {
+fn lethal_warp_out_weapon_ends_the_warp_at_departure() {
     let rules = rules_with_extras(
         true,
         "Phobos=yes\n",

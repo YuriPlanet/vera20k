@@ -713,12 +713,6 @@ impl Simulation {
         });
         let teleport_relocating = teleport_armed && !teleport_reached;
         let mut warp_distance: Option<i32> = None;
-        // Damage callbacks can leave a dead row in the store until frame end.
-        let can_warp = |entities: &EntityStore| {
-            entities.get_with_core(stable_id).is_some_and(|(_, core)| {
-                core.status().is_active() && !core.status().in_limbo() && core.health().is_alive()
-            })
-        };
         if teleport_relocating {
             // `0x007193C7`: the detach sweep (`0x0070D4A0`) with the owner,
             // so every Techno aiming at it restores its mission and takes the
@@ -796,10 +790,6 @@ impl Simulation {
                         &[hit],
                         &mut ctx.effects,
                     );
-                    if !can_warp(&sim.substrate.entities) {
-                        process.ended = true;
-                        return Ok(process);
-                    }
                 }
             }
             if rules.phobos() {
@@ -887,10 +877,6 @@ impl Simulation {
                 &mut ctx.effects,
             )?;
             process.per_cell_ran = true;
-            if rules.phobos() && !can_warp(&sim.substrate.entities) {
-                process.ended = true;
-                return Ok(process);
-            }
             // 0x00719725: Process's own Stop_Moving, after the arrival
             // Per_Cell_Process, which still read Is_Moving set.
             if let Some(locomotor) = sim
@@ -912,19 +898,11 @@ impl Simulation {
                 let _ =
                     sim.pickup_crate_at(stable_id, cell, rules, overlay_registry, &mut ctx.effects);
             }
-            if rules.phobos() && !can_warp(&sim.substrate.entities) {
-                process.ended = true;
-                return Ok(process);
-            }
             // 0x0071973C: vt+0x480(NULL, 1). A Teleporter still in radio
             // contact gets a Drive here, which the FootClass::AI tail ends
             // again.
             sim.assign_null_destination(stable_id, rules);
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
-            if rules.phobos() && !can_warp(&sim.substrate.entities) {
-                process.ended = true;
-                return Ok(process);
-            }
             // 0x00719742..0x00719791: the arrival WarpOut at the Location.
             teleport_warp_anim(
                 sim.object_placement_scope_depth(),
@@ -999,10 +977,6 @@ impl Simulation {
                             &[hit],
                             &mut ctx.effects,
                         );
-                        if !can_warp(&sim.substrate.entities) {
-                            process.ended = true;
-                            return Ok(process);
-                        }
                     }
                 }
             }
