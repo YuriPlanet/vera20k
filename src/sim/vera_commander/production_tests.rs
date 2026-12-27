@@ -481,6 +481,32 @@ fn save_for_best_disables_without_active_income_and_relaxes_after_bounded_wait()
 }
 
 #[test]
+fn a_bombardment_ship_and_a_picket_do_not_replace_surface_hunters() {
+    let (rules, mut sim, owner) = arena_with(10000,
+        "[VehicleTypes]\n6=CLOSE\n7=PICKET\n[CLOSE]\nStrength=500\nCost=650\nSpeed=8\nNaval=yes\nMovementZone=Water\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\nPrimary=Bite\n[Bite]\nDamage=20\nROF=30\nRange=1\nWarhead=AP\nProjectile=SHELL\n[PICKET]\nStrength=500\nCost=500\nSpeed=6\nNaval=yes\nMovementZone=Water\nPrimary=PeaGun\nSecondary=Flak\n[Flak]\nDamage=20\nROF=30\nRange=8\nWarhead=AP\nProjectile=AA\n[AA]\nAG=no\nAA=yes\n");
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules).unwrap();
+    sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
+    sim.spawn_object("PICKET", "Russians", 14, 12, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let tuning = BrainTuning {next_gen:true,..Default::default()};
+    let decide = |sim:&mut Simulation| {
+        crate::sim::arena_fixture::flood(sim,&rules,32,(0..32).flat_map(|y|(10..32).map(move |x|(x,y))));
+        let mut view = view::View::read(sim,&rules,&profiles,owner,false,false).unwrap();
+        view.seen.push(view::Seen{id:100,owner:sim.interner().get("Americans").unwrap(),
+            type_id:sim.interner().get("SHELLER").unwrap(),kind:Kind::Naval,cell:(19,8),
+            hp:600,on_bridge:false,cargo:vec![],invulnerable:false});
+        let factories = Factories::of(&view,&profiles,&rules,sim);
+        let situation = Situation {naval_reach:true, ..Default::default()};
+        plan(sim,&rules,&view,&profiles,&factories,&situation,&tuning).0.naval[0]
+    };
+    assert_eq!(decide(&mut sim),index(&rules,ObjectCategory::Vehicle,"BOAT"));
+    crate::sim::arena_fixture::flat_ground(&mut sim,&rules);
+    sim.spawn_object("BOAT","Russians",17,14,0,&rules).unwrap();
+    assert_eq!(decide(&mut sim),index(&rules,ObjectCategory::Vehicle,"CLOSE"));
+}
+
+#[test]
 fn a_land_route_does_not_starve_the_first_bombardment_ship() {
     let (rules, mut sim, owner) = arena(10000);
     sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
@@ -542,30 +568,4 @@ fn a_replacement_mcv_keeps_the_shared_queue_ahead_of_a_bombardment_ship() {
     let rebuild = decide(true);
     assert!(!rebuild.naval_first);
     assert_eq!(rebuild.unit[0], index(&rules, ObjectCategory::Vehicle, "MCV"));
-}
-
-#[test]
-fn a_bombardment_ship_and_a_picket_do_not_replace_surface_hunters() {
-    let (rules, mut sim, owner) = arena_with(10000,
-        "[VehicleTypes]\n6=CLOSE\n7=PICKET\n[CLOSE]\nStrength=500\nCost=650\nSpeed=8\nNaval=yes\nMovementZone=Water\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\nPrimary=Bite\n[Bite]\nDamage=20\nROF=30\nRange=1\nWarhead=AP\nProjectile=SHELL\n[PICKET]\nStrength=500\nCost=500\nSpeed=6\nNaval=yes\nMovementZone=Water\nPrimary=PeaGun\nSecondary=Flak\n[Flak]\nDamage=20\nROF=30\nRange=8\nWarhead=AP\nProjectile=AA\n[AA]\nAG=no\nAA=yes\n");
-    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
-    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules).unwrap();
-    sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
-    sim.spawn_object("PICKET", "Russians", 14, 12, 0, &rules).unwrap();
-    let profiles = model::Profiles::new(sim.interner(), &rules);
-    let tuning = BrainTuning {next_gen:true,..Default::default()};
-    let decide = |sim:&mut Simulation| {
-        crate::sim::arena_fixture::flood(sim,&rules,32,(0..32).flat_map(|y|(10..32).map(move |x|(x,y))));
-        let mut view = view::View::read(sim,&rules,&profiles,owner,false,false).unwrap();
-        view.seen.push(view::Seen{id:100,owner:sim.interner().get("Americans").unwrap(),
-            type_id:sim.interner().get("SHELLER").unwrap(),kind:Kind::Naval,cell:(19,8),
-            hp:600,on_bridge:false,cargo:vec![],invulnerable:false});
-        let factories = Factories::of(&view,&profiles,&rules,sim);
-        let situation = Situation {naval_reach:true, ..Default::default()};
-        plan(sim,&rules,&view,&profiles,&factories,&situation,&tuning).0.naval[0]
-    };
-    assert_eq!(decide(&mut sim),index(&rules,ObjectCategory::Vehicle,"BOAT"));
-    crate::sim::arena_fixture::flat_ground(&mut sim,&rules);
-    sim.spawn_object("BOAT","Russians",17,14,0,&rules).unwrap();
-    assert_eq!(decide(&mut sim),index(&rules,ObjectCategory::Vehicle,"CLOSE"));
 }
