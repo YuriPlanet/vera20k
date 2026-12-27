@@ -1097,6 +1097,8 @@ struct ProfilesTable {
     offensive_sw_plan_indices: Vec<i32>,
     airfield_plan_indices: Vec<i32>,
     mcv_prereq_plan_indices: Vec<i32>,
+    /// Building and vehicle indices linked by PowersUnit.
+    powered_vehicles: Vec<(i32, i32)>,
     /// Pre-interned production candidates per `UnitChoiceKind`:
     /// `(type_array_index, type_id, profile_idx)`.
     unit_candidates: Vec<(usize, InternedId, u32)>,
@@ -1281,11 +1283,17 @@ impl Profiles {
         let mut tactical_sw_plan_indices = Vec::new();
         let mut offensive_sw_plan_indices = Vec::new();
         let mut airfield_plan_indices = Vec::new();
+        let mut powered_vehicles = Vec::new();
         for id in rules.type_array_ids(ObjectCategory::Building) {
             let Some(building) = rules.object_in_category(ObjectCategory::Building, id) else {
                 continue;
             };
             let plan_idx = building.base_plan_type_index;
+            if let Some(name) = building.powers_unit.as_deref()
+                && let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, name)
+            {
+                powered_vehicles.push((plan_idx, index));
+            }
             if building.is_base_defense && !building.wall && !building.gate
                 && let Some(type_id) = interner.get(&building.id)
             {
@@ -1393,6 +1401,7 @@ impl Profiles {
                 offensive_sw_plan_indices,
                 airfield_plan_indices,
                 mcv_prereq_plan_indices,
+                powered_vehicles,
                 unit_candidates,
                 naval_candidates,
                 infantry_candidates,
@@ -1547,6 +1556,11 @@ impl Profiles {
     #[inline]
     pub(crate) fn mcv_prereq_plan_indices(&self) -> &[i32] {
         &self.table.mcv_prereq_plan_indices
+    }
+
+    #[inline]
+    pub(crate) fn powered_vehicles(&self) -> &[(i32, i32)] {
+        &self.table.powered_vehicles
     }
 
     #[inline]

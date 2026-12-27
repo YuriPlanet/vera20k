@@ -93,6 +93,66 @@ fn infantry_outranks_only_with_a_best_worth_as_much_as_both_factories() {
 }
 
 #[test]
+fn an_island_plan_pairs_the_control_center_with_a_buildable_amphibious_tank() {
+    let (rules, mut sim, owner) = arena_with(1100,
+        "[BuildingTypes]\n3=YARD\n4=GAROBO\n5=LOCK\n6=CONTROL\n7=LAB\n8=BAD\n9=UNPLANNED\n\
+         [YARD]\nStrength=900\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nOwner=Russians\n\
+         [GAROBO]\nStrength=600\nCost=1\nTechLevel=1\nOwner=Russians\nPowersUnit=ROBO\n\
+         [LOCK]\nStrength=600\nCost=1\nTechLevel=1\nOwner=Russians\nPowersUnit=LOCKED\n\
+         [BAD]\nStrength=600\nCost=1\nTechLevel=1\nOwner=Russians\nPowersUnit=OTHER\n\
+         [UNPLANNED]\nStrength=600\nCost=1\nTechLevel=1\nOwner=Russians\nPowersUnit=RESERVE\nAIBuildThis=no\n\
+         [RESERVE]\nStrength=180\nSpeed=5\nPoweredUnit=yes\nMovementZone=Amphibious\nPrimary=BigGun\nCost=1\nTechLevel=1\nOwner=Russians\nPrerequisite=UNPLANNED\n\
+         [CONTROL]\nStrength=600\nCost=600\nTechLevel=1\nOwner=Russians\nPowersUnit=skimmer\n\
+         [VehicleTypes]\n6=ROBO\n7=LOCKED\n8=SKIMMER\n9=OTHER\n10=RESERVE\n\
+         [ROBO]\nStrength=180\nSpeed=5\nPoweredUnit=yes\nPrimary=BigGun\nCost=1\nTechLevel=1\nOwner=Russians\nPrerequisite=GAROBO\n\
+         [LOCKED]\nStrength=180\nSpeed=5\nPoweredUnit=yes\nMovementZone=Amphibious\nPrimary=BigGun\nCost=1\nTechLevel=1\nOwner=Russians\nPrerequisite=LOCK,LAB\n\
+         [OTHER]\nStrength=180\nSpeed=5\nPoweredUnit=yes\nMovementZone=Amphibious\nPrimary=BigGun\nCost=1\nTechLevel=1\nOwner=Russians\nForbiddenHouses=Russians\nPrerequisite=BAD\n\
+         [SKIMMER]\nStrength=180\nSpeed=10\nPoweredUnit=yes\nMovementZone=AmphibiousDestroyer\nPrimary=PeaGun\nCost=600\nTechLevel=1\nOwner=Russians\nPrerequisite=GAWEAP,CONTROL\n",
+    );
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let vehicle = |name| index(&rules, ObjectCategory::Vehicle, name);
+    let skimmer = vehicle("SKIMMER");
+    let purchase = |sim: &Simulation, land_reach, reserve| {
+        let view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        let situation = Situation {
+            enemy_static: enemy(sim, &profiles, "GAWEAP", 1),
+            land_reach, building_reserve: reserve, ..Default::default()
+        };
+        let tuning = BrainTuning { next_gen: true, ..Default::default() };
+        let plan = plan(sim, &rules, &view, &profiles, &factories, &situation, &tuning).0;
+        for decoy in ["ROBO", "LOCKED", "OTHER", "RESERVE"] {
+            assert!(!plan.unit.contains(&vehicle(decoy)), "{decoy}");
+        }
+        plan
+    };
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("YARD", "Russians", 10, 6, 0, &rules).unwrap();
+    for name in ["GAROBO", "LOCK", "BAD", "CONTROL"] {
+        crate::sim::commander_bridge::fixtures::insert_base_plan_node(
+            sim.houses_mut_for_test().get_mut(&owner).unwrap(), 0,
+            crate::sim::base_plan::BasePlanNode {
+                type_or_control: rules.building_type_index(name).unwrap(),
+                packed_cell: 0, filled: false, retry_count: 0,
+            },
+        );
+    }
+    assert!(!purchase(&sim, false, 0).unit.contains(&skimmer));
+    sim.houses_mut_for_test().get_mut(&owner).unwrap().economy_mut().add_credits(100);
+    assert!(!purchase(&sim, true, 0).unit.contains(&skimmer));
+    let waiting = purchase(&sim, false, 0);
+    assert_eq!(waiting.unit.last(), Some(&skimmer));
+    assert_eq!(waiting.lead[0], 0);
+    sim.spawn_object("CONTROL", "Russians", 15, 6, 0, &rules).unwrap();
+    assert_eq!(purchase(&sim, false, 1000).lead[0], 0);
+    let ready = purchase(&sim, false, 0);
+    assert_eq!(ready.unit.first(), Some(&skimmer));
+    assert_eq!(ready.lead[0], 1);
+    sim.spawn_object("SKIMMER", "Russians", 17, 6, 0, &rules).unwrap();
+    assert_eq!(purchase(&sim, false, 0).lead[0], 0);
+}
+
+#[test]
 fn waits_for_ferry_leaves_out_only_swimmers_and_only_when_on() {
     let (rules, sim, _) = arena(0);
     let profiles = model::Profiles::new(sim.interner(), &rules);
