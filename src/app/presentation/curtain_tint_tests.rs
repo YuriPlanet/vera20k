@@ -799,7 +799,7 @@ fn infantry_shp_material_matches_original_gi_draws() {
     let rows = native["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 8);
     for row in rows {
-        let mut gi = GameEntity::test_default_of_category(
+        let gi = GameEntity::test_default_of_category(
             1,
             "E1",
             "Computer1",
