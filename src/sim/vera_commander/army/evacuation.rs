@@ -76,10 +76,12 @@ pub(crate) fn prepare(
         if !building && !infantry && u.category != EntityCategory::Unit {
             continue;
         }
-        if let Some(o) = state.orders.get(&u.id)
-            && o.kind == EVACUATE
-            && view.frame.saturating_sub(o.frame) <= 90
-            && outside(decode_cell_key(o.target), &blasts)
+        let trip = state.orders.get(&u.id).filter(|o| {
+            o.kind == EVACUATE
+                && view.frame.saturating_sub(o.frame) <= 90
+                && outside(decode_cell_key(o.target), &blasts)
+        });
+        if let Some(o) = trip
             && (outside(u.cell, &blasts) || u.mission == Some(MissionType::Move))
         {
             used.insert(decode_cell_key(o.target));
@@ -93,21 +95,24 @@ pub(crate) fn prepare(
             ));
             continue;
         }
-        let danger = blasts.iter().any(|b| {
-            if !building && distance_sq(u.cell, b.cell) > (b.radius + 1).pow(2) {
-                return false;
-            }
-            if building {
-                // Only the actual descending payload can justify a sale.
-                return production
-                    && b.descending
-                    && !bridges::deck_at(sim, b.cell)
-                    && b.forecast(sim, rules, u.id).is_some_and(|d| d >= u.hp);
-            }
-            infantry
-                || b.forecast(sim, rules, u.id)
-                    .is_some_and(|d| d >= u.hp - u.hp / 3)
-        });
+        // Movement can stop one cell short. Finish the escape even if
+        // the tank has already crossed the damage threshold on its way out.
+        let danger = trip.is_some()
+            || blasts.iter().any(|b| {
+                if !building && distance_sq(u.cell, b.cell) > (b.radius + 1).pow(2) {
+                    return false;
+                }
+                if building {
+                    // Only the actual descending payload can justify a sale.
+                    return production
+                        && b.descending
+                        && !bridges::deck_at(sim, b.cell)
+                        && b.forecast(sim, rules, u.id).is_some_and(|d| d >= u.hp);
+                }
+                infantry
+                    || b.forecast(sim, rules, u.id)
+                        .is_some_and(|d| d >= u.hp - u.hp / 3)
+            });
         if !danger {
             continue;
         }
@@ -275,6 +280,15 @@ fn only_launched_missiles_preempt_orders_and_only_lethal_payloads_sell() {
     }
 
     let saved = state.orders[&light];
+    view.own.iter_mut().find(|u| u.id == light).unwrap().hp = 5000;
+    let retry = prepare(&sim, &rules, &profiles, &view, &state, true);
+    assert!(
+        retry
+            .emergency
+            .iter()
+            .any(|e| e.payload.ordered_object() == Some(light))
+    );
+
     view.own.iter_mut().find(|u| u.id == light).unwrap().cell = decode_cell_key(saved.target);
     let held = prepare(&sim, &rules, &profiles, &view, &state, true);
     assert!(held.assigned.contains(&light));
