@@ -266,6 +266,8 @@ pub struct OnlinePacingStatus {
     pub max_underrun_wait_micros: u64,
     /// Non-overlapping observed stalls from the first blocked decision until receipt.
     pub blocked_micros: u64,
+    /// The next frame is overdue and has not arrived.
+    pub frame_late: bool,
     pub catching_up: bool,
 }
 
@@ -1221,6 +1223,7 @@ impl LocalFramePacer {
             underrun_wait_micros: online.underrun_wait.as_micros() as u64,
             max_underrun_wait_micros: online.max_underrun_wait.as_micros() as u64,
             blocked_micros: online.blocked.as_micros() as u64,
+            frame_late: online.blocked_since.is_some(),
             catching_up: online.catching_up,
         })
     }

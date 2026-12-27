@@ -3216,6 +3216,10 @@ fn finish_threaded_output(
         .platform
         .frame_pacer
         .record_frame_cost(tick_cost, true);
+    state
+        .match_state
+        .network_quality
+        .record_lent_tick(tick_cost);
     state.external_launch.count_cost(Sample::Tick {
         took: tick_cost,
         lent: true,

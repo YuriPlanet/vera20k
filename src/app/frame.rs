@@ -581,6 +581,8 @@ impl App {
             &state.match_state.sim_runtime,
             state.match_state.live_network.as_ref(),
             state.match_state.paused(),
+            state.settings.vsync(),
+            started,
             &mut state.match_state.network_quality,
         );
         result
@@ -4611,10 +4613,10 @@ impl App {
             screen_wait,
         );
         if battlefield {
-            state
-                .match_state
-                .network_quality
-                .record_present(presented_at);
+            let quality = &mut state.match_state.network_quality;
+            quality.record_present(presented_at);
+            let drawn_in = presented_at.saturating_duration_since(draw_started);
+            quality.record_draw(drawn_in.saturating_sub(screen_wait), screen_wait);
         }
         if let Some(completed) = state
             .match_state
