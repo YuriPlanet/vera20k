@@ -69,33 +69,58 @@ pub(super) struct FaceSource {
 }
 
 impl FaceSource {
-    pub(super) fn face(&self, width: f32) -> Vec<u8> {
-        let baseline_row = self.baseline_row;
-        let latin_px = units_per_pixel(0x41);
-        let ascent = baseline_row as i32 * latin_px;
-        let descent = (self.bitmap_rows as i32 - baseline_row as i32) * latin_px;
-        let line_gap = (self.cell_height as i32 - self.bitmap_rows as i32).max(0) * latin_px;
-        let mut glyphs = Vec::with_capacity(self.pixels.len() + 1);
-        glyphs.push(match &self.missing {
-            Some(glyph) => glyph.outline(baseline_row, width),
+    fn missing_outline(&self, width: f32) -> GlyphOutline {
+        match &self.missing {
+            Some(glyph) => glyph.outline(self.baseline_row, width, false),
             None => {
                 GlyphOutline::empty((5.0 * units_per_pixel(0x58) as f32 * width).round() as i32)
             }
-        });
-        glyphs.extend(
-            self.pixels
-                .iter()
-                .map(|glyph| glyph.outline(baseline_row, width)),
-        );
+        }
+    }
+
+    fn write(&self, glyphs: &[GlyphOutline], groups: &[[u32; 3]], width: f32) -> Vec<u8> {
+        let latin_px = units_per_pixel(0x41);
+        let ascent = self.baseline_row as i32 * latin_px;
+        let descent = (self.bitmap_rows as i32 - self.baseline_row as i32) * latin_px;
+        let line_gap = (self.cell_height as i32 - self.bitmap_rows as i32).max(0) * latin_px;
         Writer::new(
-            &glyphs,
-            &self.groups,
+            glyphs,
+            groups,
             ascent,
             descent,
             line_gap,
             &family_name(width),
         )
         .finish()
+    }
+
+    /// A narrow label can request two widths in a single frame. Shaping
+    /// needs the original character map, advances, bearings and ink bounds.
+    /// A single rectangle per nonempty glyph gives it all four without
+    /// encoding the contours of every ideograph in the file.
+    pub(super) fn face(&self, width: f32, metrics_only: bool) -> Vec<u8> {
+        let mut glyphs = Vec::with_capacity(self.pixels.len() + 1);
+        glyphs.push(self.missing_outline(width));
+        glyphs.extend(
+            self.pixels
+                .iter()
+                .map(|glyph| glyph.outline(self.baseline_row, width, metrics_only)),
+        );
+        self.write(&glyphs, &self.groups, width)
+    }
+
+    /// The glyph atlas already caches the finished raster. On a miss
+    /// give the normal scaler the original contours at glyph zero of a
+    /// one-glyph face, with the same metrics, grid and coordinate rounding.
+    pub(super) fn raster_face(&self, width: f32, id: u16) -> Option<Vec<u8>> {
+        let glyph = if id == 0 {
+            self.missing_outline(width)
+        } else {
+            self.pixels
+                .get(usize::from(id) - 1)?
+                .outline(self.baseline_row, width, false)
+        };
+        Some(self.write(&[glyph], &[], width))
     }
 }
 
@@ -167,6 +192,7 @@ struct PixelGlyph {
     /// `[x0, x1, top row, row below]` in pixels, in the order they close.
     // A bitmap glyph is at most 256 columns and 255 rows.
     rects: Box<[[u16; 4]]>,
+    bounds: Option<[u16; 4]>,
 }
 
 /// [`PixelGlyph::merge`]'s row buffers, kept from glyph to glyph.
@@ -224,20 +250,33 @@ impl PixelGlyph {
             next_open.extend(runs.iter().map(|&(x0, x1)| (x0, x1, y)));
             std::mem::swap(open, next_open);
         }
+        let bounds = rects.iter().copied().reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].max(b[1]),
+                a[2].min(b[2]),
+                a[3].max(b[3]),
+            ]
+        });
         Self {
             px,
             width,
+            bounds,
             rects: rects.into_boxed_slice(),
         }
     }
 
     /// The glyph in font units, columns `narrow` times as wide.
-    fn outline(&self, baseline_row: u32, narrow: f32) -> GlyphOutline {
+    fn outline(&self, baseline_row: u32, narrow: f32, metrics_only: bool) -> GlyphOutline {
         let px = self.px;
         let column = |x: usize| (x as f32 * px as f32 * narrow).round() as i32;
         let row = |y: usize| (baseline_row as i32 - y as i32) * px;
-        let rects = self
-            .rects
+        let source = if metrics_only {
+            self.bounds.as_slice()
+        } else {
+            &self.rects
+        };
+        let rects = source
             .iter()
             .map(|&[x0, x1, top, bottom]| {
                 [

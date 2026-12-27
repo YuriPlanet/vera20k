@@ -3745,6 +3745,11 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         ("util/synced.rs", "deref_mut", SHARED),
         ("util/synced.rs", "get_mut", SHARED),
+        (
+            "util/synced.rs",
+            "writable",
+            "only the block owner holds the vector. A terrain block detaches before a write",
+        ),
         ("util/synced.rs", "iter_mut", SHARED),
         ("util/synced.rs", "index_mut", SHARED),
         (

@@ -77,6 +77,7 @@ pub struct OverlayPresentationAssets {
 /// damage/connectivity bytes unchanged. Neither registry readers nor wall
 /// topology writers run at this asset-only boundary.
 pub fn build_overlay_presentation(
+    bridge_tiles: bool,
     overlays: &[OverlayEntry],
     terrain_objects: &[TerrainObject],
     asset_manager: &AssetManager,
@@ -209,15 +210,27 @@ pub fn build_overlay_presentation(
         )
     });
 
-    // Warm the color page while loading a map with high bridges, even if
-    // its first camera is elsewhere. Runtime-created bodies can still
-    // request it on their first draw.
-    if let Some(atlas) = &bridge_atlas
-        && overlays.iter().any(|overlay| {
-            overlay_names.get(&overlay.overlay_id).is_some_and(|name| {
-                bridge_atlas::is_high_bridge_body_identity(overlay.overlay_id, name)
-            })
+    // A repair or a crate can introduce the first high bridge after load.
+    // Warm any such map before its first frame, independent of the camera.
+    let is_high = |id| {
+        overlay_names.get(&id).is_some_and(|name| {
+            bridge_atlas::is_high_bridge_body_identity(id, name)
         })
+    };
+    let crates = &rules.crate_rules;
+    let crate_can_draw_bridge = [
+        crates.wood_crate_img.as_deref(),
+        crates.crate_img.as_deref(),
+        crates.water_crate_img.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|name| overlay_registry.id_for_name(name))
+    .any(is_high);
+    if let Some(atlas) = &bridge_atlas
+        && (bridge_tiles
+            || crate_can_draw_bridge
+            || overlays.iter().any(|entry| is_high(entry.overlay_id)))
     {
         atlas.texture.for_draw();
     }

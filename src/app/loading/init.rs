@@ -3828,6 +3828,9 @@ fn load_map_first_step(
                                                                     });
                                                                     let overlay_assets =
                                                             build_overlay_presentation(
+                                                                terrain_template.as_ref()
+                                                                    .or_else(|| simulation.as_ref()?.resolved_terrain())
+                                                                    .is_some_and(ResolvedTerrainGrid::has_high_bridge_tiles),
                                                                 &overlays_connected,
                                                                 &map_data.terrain_objects,
                                                                 services.asset_manager,
