@@ -728,3 +728,26 @@ fn mixed_home_guard_and_short_local_relief() {
     );
     assert!(quiet.into_groups().is_empty());
 }
+
+#[test]
+fn a_wounded_tank_can_finish_a_tower_before_a_routine_recall() {
+    let f = Field::new();
+    for (hp, tower_hp, x, age, mode, finish) in [
+        (200, 80, 14, 60, Mode::Advance, true),
+        (200, 500, 14, 60, Mode::Advance, false),
+        (200, 80, 18, 60, Mode::Advance, false),
+        (110, 80, 14, 60, Mode::Advance, false),
+        (200, 80, 14, 150, Mode::Advance, false),
+        (200, 80, 14, 60, Mode::Retreat, false),
+    ] {
+        let tank = Own { hp, mission: Some(MissionType::Attack), ..f.tank(1) };
+        let mut view = huts_view(1000, vec![tank], vec![]);
+        view.seen.push(f.enemy(50, "TOWER", (x, 10), tower_hp));
+        let mut state = ArmyState { mode, ..Default::default() };
+        state.orders.insert(1, LastOrder { kind: ATTACK, target: 50, frame: 1000 - age });
+        let mut orders = Orders::new(view.owner, 1, 1000);
+        recovery::pull_back(&f.sim, &f.rules, &view, &f.profiles, &mut state, &mut orders);
+        orders.attack_move(&mut state, &[&view.own[0]], (3, 3));
+        assert_eq!(state.orders[&1].kind == ATTACK, finish, "hp {hp}, target {tower_hp}, age {age}, x {x}");
+    }
+}
