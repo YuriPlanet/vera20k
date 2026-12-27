@@ -605,10 +605,11 @@ pub(super) fn foot_target_weapon<'r>(
         rules,
         actor,
         object,
-        &combat::combat_weapon::attacker_facts(
+        &combat::combat_weapon::attacker_facts_with_gattling_stage(
             actor,
             entities.mission(actor.stable_id()).unwrap_or_default(),
             object,
+            entities.gattling(actor.stable_id()).stage(),
         ),
         Some(&target),
         entities,

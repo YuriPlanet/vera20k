@@ -1999,7 +1999,10 @@ fn foot_search_key(
             combat_weapon::what_weapon_should_i_use(
                 rules,
                 entry,
-                &combat_weapon::attacker_facts(actor, hot.mission(), entry),
+                &combat_weapon::attacker_facts_with_gattling_stage(
+                    actor, hot.mission(), entry,
+                    entities.gattling(actor.stable_id()).stage(),
+                ),
                 Some(&combat_weapon::TargetFacts::Terrain),
                 |index| combat_weapon::get_weapon(actor, entry, index, entities, rules, interner),
             )
