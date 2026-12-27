@@ -3196,18 +3196,22 @@ impl App {
                             PresentedShell::MovieList
                         })
                     }
-                    ScreenPage::Mods => {
-                        let exit_wave = shell_transition::shell_exit_wave(
-                            &state.frontend.shell_exit,
-                            ShellSlideKind::Mods,
-                        )
-                        .cloned();
+                    ScreenPage::Mods | ScreenPage::GetMods => {
+                        let (kind, presented) = if screen_page == ScreenPage::GetMods {
+                            (ShellSlideKind::GetMods, PresentedShell::Other)
+                        } else {
+                            (ShellSlideKind::Mods, PresentedShell::Mods)
+                        };
+                        let exit_wave =
+                            shell_transition::shell_exit_wave(&state.frontend.shell_exit, kind)
+                                .cloned();
                         mods_render::render_mods_page(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
                             &mut state.frontend.chrome,
                             &state.frontend.mods,
+                            kind,
                             exit_wave.as_ref(),
                             &mut state.dialogs,
                             &state.shell_layout,
@@ -3221,7 +3225,7 @@ impl App {
                             encoder,
                             texture,
                         )?
-                        .then_some(PresentedShell::Mods)
+                        .then_some(presented)
                     }
                     ScreenPage::PlayProfiles => {
                         let exit_wave = shell_transition::shell_exit_wave(

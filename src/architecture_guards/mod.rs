@@ -550,7 +550,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // The browser file system's modification times.
                 "util/file_system.rs",
                 // A mod append checks directory modification times to detect
-                // an edit while it stages the new files.
+                // an edit while it stages the new files, and a download clears
+                // what an install left a day ago.
                 "util/mod_package.rs",
                 // Opt-in frame timing that no hash reads; path budgets count
                 // search steps, not time.
