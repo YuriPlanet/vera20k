@@ -1,7 +1,7 @@
 //! Aim damaging waves through occupied cells. The engine determines actual hits.
 use super::*;
 // Bridge demolition cancels its own cell shots on the next think.
-const WAVE_SHOT: u8 = 22;
+const WAVE_SHOT: u8 = 31;
 type Cell = (u16, u16);
 
 pub(crate) fn wave(
