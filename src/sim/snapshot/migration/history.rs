@@ -1294,6 +1294,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x8BDD_67F2, 0xA26B_8549],
         adds: &[],
     },
+    // Allied travel estimates and the bot-policy branch share the assault state.
+    Writer {
+        layout: 0xDE37_F0BB,
+        after: &[0xAD06_FA87, 0xC2A9_75C3],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

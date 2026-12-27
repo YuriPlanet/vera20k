@@ -247,16 +247,20 @@ fn a_merge_holds_what_both_of_its_branches_added() {
 fn bot_policy_and_coordinated_assault_saves_converge() {
     use crate::sim::snapshot::frozen_saves;
 
-    const MERGED: u32 = 0xC2A9_75C3;
     const ASSAULTS: u32 = 0x8BDD_67F2;
     const BOT_POLICY: u32 = 0xA26B_8549;
-    assert_eq!(added_between(ASSAULTS, MERGED), ["HouseClaim.bot_policy"]);
+    const BOTH: u32 = 0xC2A9_75C3;
+    const TRAVEL: u32 = 0xAD06_FA87;
+    const MERGED: u32 = 0xDE37_F0BB;
+    assert_eq!(added_between(ASSAULTS, BOTH), ["HouseClaim.bot_policy"]);
     assert_eq!(
-        added_between(BOT_POLICY, MERGED),
+        added_between(BOT_POLICY, BOTH),
         ["ArmyState.front_retry", "ArmyState.fronts"]
     );
+    assert_eq!(added_between(TRAVEL, MERGED), ["HouseClaim.bot_policy"]);
+    assert_eq!(added_between(BOTH, MERGED), ["TeamReport.approach_time"]);
 
-    // Both branches froze the same authored world. Convert each through
+    // These writers froze the same authored world. Convert each through
     // the player-save migrator and compare every byte with the merged save.
     crate::test_fixture::on_game_stack(|| {
         let name = format!("{MERGED:08X}");
@@ -269,7 +273,7 @@ fn bot_policy_and_coordinated_assault_saves_converge() {
             }
         };
         let merged = convert(MERGED);
-        for parent in [ASSAULTS, BOT_POLICY] {
+        for parent in [ASSAULTS, BOT_POLICY, BOTH, TRAVEL] {
             assert!(convert(parent) == merged, "conversion from {parent:08X}");
         }
     });
