@@ -201,10 +201,21 @@ impl super::LanService {
     /// Second Start is permitted only on the exact reviewed revision.
     pub fn confirm_automation_review(&self,session:&MatchSession)->anyhow::Result<()> {
         anyhow::ensure!(self.queued_setup_count()==0,"Final room publication still pending");
+        self.validate_automation_start(session)
+    }
+
+    /// Readiness and consent remain live while a reviewed GO is waiting for
+    /// transport. Outstanding publications alone do not invalidate votes.
+    pub fn validate_automation_start(&self, session: &MatchSession) -> anyhow::Result<()> {
         let launch = session.network_setup().ok_or_else(|| anyhow::anyhow!("No admitted room"))?;
         anyhow::ensure!(
             (0..launch.humans.len()).all(|index| session.network_player_ready(index)),
             "Waiting for every player to be ready"
+        );
+        anyhow::ensure!(
+            (0..launch.humans.len()).all(|index| index == launch.local_player_index
+                || session.network_map_status(index).unwrap_or(0) != 0),
+            "A peer lost its verified map"
         );
         self.validate_automation_votes(session)
     }
@@ -467,6 +478,7 @@ mod tests {
         let mut session=super::super::tests::session(true,remote);
         session.set_network_player_ready(0, true).unwrap();
         session.set_network_player_ready(1, true).unwrap();
+        session.set_network_map_status(1, 1).unwrap();
         let row=session.network_setup().unwrap().local_player().raw_slot_index.unwrap();
         let offer=Offer {row,digest:[0xab;32]};
         let peer=PeerAdmission {join_nonce:[11;16],admission_nonce:[12;16]};
@@ -550,6 +562,7 @@ mod tests {
         let mut session=super::super::tests::session(true,remote);
         session.set_network_player_ready(0, true).unwrap();
         session.set_network_player_ready(1, true).unwrap();
+        session.set_network_map_status(1, 1).unwrap();
         session.set_network_start_seed(77).unwrap();
         let scope=host.setup_scope().unwrap();
         let offer=Offer {row:session.network_setup().unwrap().local_player().raw_slot_index.unwrap(),digest:[1;32]};
@@ -631,6 +644,7 @@ mod tests {
         let mut host_session=super::super::tests::session(true,guest_addr);
         host_session.set_network_player_ready(0, true).unwrap();
         host_session.set_network_player_ready(1, true).unwrap();
+        host_session.set_network_map_status(1, 1).unwrap();
         let mut guest_session=super::super::tests::session(false,host_addr);
         host_session.set_network_start_seed(77).unwrap();
         guest_session.set_network_start_seed(77).unwrap();
@@ -683,6 +697,10 @@ mod tests {
         assert!(host.validate_automation_votes(&host_session).is_ok());
         assert!(host.confirm_automation_review(&host_session).is_err());
         host_session.set_network_player_ready(1, true).unwrap();
+        host.confirm_automation_review(&host_session).unwrap();
+        host_session.set_network_map_status(1, 0).unwrap();
+        assert!(host.confirm_automation_review(&host_session).is_err());
+        host_session.set_network_map_status(1, 1).unwrap();
         host.confirm_automation_review(&host_session).unwrap();
         guest.clear_automation_review(&guest_session).unwrap();
         let deadline=Instant::now()+Duration::from_secs(5);
