@@ -20,10 +20,11 @@ by the rest of `tools/` (listed in the
   general retail reader.
 
 Consumers include `anytown_damage/`, `shrapnel_damage/`, `fv_cell_attack/`,
-top-level `spatial_oracle` producers, `input_oracle/`, `rmg_oracle/` and
-`procedural_drawing_oracle/`. An edit here can change every importer's inputs
-and published vectors; run the importers' `--check` and list affected corpora
-in the PR.
+top-level `spatial_oracle` producers, `rmg_oracle/` and
+`procedural_drawing_oracle/`. Some `input_oracle/` tools depend on this
+package through other tools. Follow the
+[shared fixture validation instructions](../README.md#shared-fixture-owners)
+before publishing.
 
 Keep the existing module paths stable: this packet's `receipt.json` records
 runner modules under `tools.spatial_oracle.shrapnel_repair.*`, the
