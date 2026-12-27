@@ -112,25 +112,12 @@ impl Schedule {
         accepted
     }
 
-    /// A patient that reached its waiting cell needs no new click. Retain
-    /// the reservation only as long as recovery still holds the unit.
-    pub(super) fn confirm_wait(&mut self, id: u64) {
-        if self.context != Some(Service) {
-            return;
+    pub(super) fn renew(&mut self, id: u64, duty: Duty) {
+        if let Some(t) = self.active.get_mut(&id)
+            && t.duty == self.context.unwrap_or(duty)
+        {
+            t.confirmed = self.frame;
         }
-        let old = self.active.get(&id).copied();
-        let resume_wave = self.launch.filter(|_| self.wave.contains(&id));
-        self.active.insert(
-            id,
-            UnitTask {
-                duty: Service,
-                since: old
-                    .filter(|t| t.duty == Service)
-                    .map_or(self.frame, |t| t.since),
-                confirmed: self.frame,
-                resume_wave,
-            },
-        );
     }
 
     pub(super) fn finish(self, state: &mut ArmyState, log: &mut Vec<String>) {
@@ -296,5 +283,28 @@ fn a_relief_column_finishes_its_leg_before_a_new_rally_or_a_shifted_detour() {
         }
         o.finish_tasks(&mut s, &mut vec![]);
         u.cell = (104, 99);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_confirmed_defense_remains_assigned_without_extra_clicks() {
+    use super::tests::{engineer_at, huts_view};
+    let u = Own {
+        kind: Kind::Vehicle,
+        hp: 250,
+        mission: Some(MissionType::Move),
+        ..engineer_at(4, (90, 99))
+    };
+    let mut s = ArmyState::default();
+    for frame in [10, 100, 190, 280] {
+        let v = huts_view(frame, vec![u.clone()], vec![]);
+        let mut o = Orders::new(v.owner, 0, frame);
+        o.start_tasks(&mut s, &v, false);
+        o.defend(&mut s, &[&u], (120, 100));
+        o.finish_tasks(&mut s, &mut vec![]);
+        assert_eq!(s.tasks[&4].confirmed, frame);
+        assert_eq!(s.tasks[&4].since, 10);
+        assert_eq!(o.groups().is_empty(), frame != 10);
     }
 }

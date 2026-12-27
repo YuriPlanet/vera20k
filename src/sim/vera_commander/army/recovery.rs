@@ -159,12 +159,12 @@ pub(super) fn pull_back(
                 orders.enter(state, &[u], bay);
             }
             resting.insert(u.id);
-            orders.hold_patient(u.id);
+            orders.hold(u.id);
             continue;
         }
         if u.docked || u.deploy_transitioning {
             resting.insert(u.id);
-            orders.hold_patient(u.id);
+            orders.hold(u.id);
             continue;
         }
         let incoming = fire(u.cell, p);
@@ -295,7 +295,7 @@ pub(super) fn pull_back(
                     state.orders.remove(&m.id);
                 }
                 for id in [m.id, u.id] {
-                    orders.hold_patient(id);
+                    orders.hold(id);
                     resting.insert(id);
                 }
                 continue;
@@ -394,7 +394,7 @@ pub(super) fn pull_back(
             continue;
         }
         resting.insert(u.id);
-        orders.hold_patient(u.id);
+        orders.hold(u.id);
     }
     resting
 }

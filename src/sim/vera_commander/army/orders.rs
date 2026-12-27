@@ -198,6 +198,7 @@ impl<'a> Orders<'a> {
                     && last.target == target
                     && !self.repeat(unit, last, destination)
                 {
+                    if let Some(s) = &mut self.schedule { s.renew(unit.id, lifecycle::duty(state,unit.id,kind)); }
                     continue;
                 }
                 let payload=command(unit.id);
@@ -280,6 +281,7 @@ impl<'a> Orders<'a> {
                 // a single missed observation after expiry sends the
                 // responder back to rally even with the same alarm active.
                 last.frame = self.frame;
+                if let Some(s) = &mut self.schedule { s.renew(unit.id, Duty::Intercept); }
             } else if !self.covering(state, unit) {
                 free.push(unit);
             }
@@ -300,6 +302,7 @@ impl<'a> Orders<'a> {
                 && !self.repeat(u, last, Some(cell))
             {
                 last.frame = self.frame;
+                if let Some(s) = &mut self.schedule { s.renew(u.id, Duty::Defend); }
             } else {
                 free.push(u);
             }
@@ -403,12 +406,13 @@ impl<'a> Orders<'a> {
 
     /// Renew the unit's leg if `next` confirms it: the assignment, not the
     /// engine order.
-    fn renew_leg(&self, state: &mut ArmyState, unit: &Own, kind: u8, next: Cell) -> bool {
+    fn renew_leg(&mut self, state: &mut ArmyState, unit: &Own, kind: u8, next: Cell) -> bool {
         if self.current_leg(state, unit, kind, next).is_none() {
             return false;
         }
         if let Some(last) = state.orders.get_mut(&unit.id) {
             last.frame = self.frame;
+            if let Some(s) = &mut self.schedule { s.renew(unit.id, lifecycle::duty(state,unit.id,kind)); }
         }
         true
     }
@@ -628,10 +632,6 @@ impl<'a> Orders<'a> {
     }
 
     /// `unit` holds where it stands this think.
-    pub(super) fn hold_patient(&mut self, unit: u64) {
-        if let Some(schedule) = &mut self.schedule { schedule.confirm_wait(unit); }
-        self.hold(unit);
-    }
 
     pub(super) fn hold(&mut self, unit: u64) {
         self.hold.insert(unit);
