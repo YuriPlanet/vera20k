@@ -1139,6 +1139,7 @@ fn build_shell_message_box_overlay(
         }
         ShellMessageBoxPurpose::Notice
         | ShellMessageBoxPurpose::ModRestart(_)
+        | ShellMessageBoxPurpose::MultiModRestart(_)
         | ShellMessageBoxPurpose::ModFiles(_) => atlas.ra2_dialog_background,
         _ => None,
     }

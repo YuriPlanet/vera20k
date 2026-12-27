@@ -549,6 +549,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                 &mut frontend.mods,
                 dialogs,
                 shell_layout,
+                settings.effective_multi_mod_mode(),
             );
         }
         LauncherParentResult::Profiles => {

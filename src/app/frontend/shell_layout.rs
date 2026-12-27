@@ -518,9 +518,22 @@ pub fn replays_layout(
 /// the pointer alike. `wide` is [`ShellLayout::wide`]; the page goes
 /// wide with Options.
 pub fn mods_layout(gpu: &GpuContext, wide: bool) -> crate::ui::mods_shell::ModsLayout {
-    use crate::ui::mods_shell::{compute_layout, compute_wide_layout};
+    mods_layout_for(gpu, wide, false)
+}
+
+pub fn mods_layout_for(
+    gpu: &GpuContext,
+    wide: bool,
+    multi_mod: bool,
+) -> crate::ui::mods_shell::ModsLayout {
+    use crate::ui::mods_shell::{compute_layout_for, compute_wide_layout_for};
     let wide = wide && options_go_wide(shell_screen_size(gpu));
-    pick_wide(gpu, wide, compute_wide_layout, compute_layout)
+    pick_wide(
+        gpu,
+        wide,
+        |w, h| compute_wide_layout_for(w, h, multi_mod),
+        |w, h| compute_layout_for(w, h, multi_mod),
+    )
 }
 
 /// VERA's Play Profiles page, opened from Options → Profiles.

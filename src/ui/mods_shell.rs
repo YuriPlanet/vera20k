@@ -35,6 +35,14 @@ pub const PIN: u16 = 0x7E38;
 /// Android: rename the selected mod's folder.
 #[cfg(target_os = "android")]
 pub const RENAME: u16 = 0x7E39;
+/// Multi-Mod Mode: enable or disable the selected mod without deleting files.
+pub const MULTI_TOGGLE: u16 = 0x7E3A;
+/// Multi-Mod Mode: move the selected enabled mod earlier in load order.
+pub const MULTI_UP: u16 = 0x7E3B;
+/// Multi-Mod Mode: move the selected enabled mod later in load order.
+pub const MULTI_DOWN: u16 = 0x7E3C;
+/// Multi-Mod Mode: disable all mods (original game).
+pub const MULTI_CLEAR: u16 = 0x7E3D;
 
 /// The Options button's caption and the page's heading.
 pub const TITLE_KEY: &str = "VERA:Mods";
@@ -66,12 +74,18 @@ pub const NAME_CLOSE: u16 = 0x7E64;
 
 /// The page's buttons, then its statics in the order they paint.
 pub fn nodes() -> NodeSpec {
+    nodes_for(false)
+}
+
+/// The page's buttons and statics for single-mod (`false`) or Multi-Mod (`true`).
+pub fn nodes_for(multi_mod: bool) -> NodeSpec {
     let text = |id: u16, align: ShellAlign| {
         NodeSpec::new(NodeKind::Text)
             .id(id.into())
             .with(Prop::Align, Value::Int(align.0.into()))
     };
-    let page = PAGE
+    let spec = if multi_mod { &MULTI_PAGE } else { &PAGE };
+    let page = spec
         .nodes()
         .child(text(HINT_TEXT, ShellAlign::NONE))
         .children(DETAIL_TEXTS.map(|id| text(id, ShellAlign::NONE)))
@@ -185,6 +199,44 @@ pub const PAGE: MenuPageSpec = MenuPageSpec {
     back: MenuPageButtonSpec::new(BACK, 346, "GUI:Back", "STT:MsnDltButtonBack").returning(-1),
 };
 
+/// Multi-Mod Mode actions: deliberately omits [`ADD`] so players do not mix
+/// destructive on-disk part merging with non-destructive multi-mod composition.
+#[cfg(target_os = "android")]
+pub const MULTI_ACTIONS: &[MenuPageButtonSpec] = &[
+    MenuPageButtonSpec::new(USE, 122, "VERA:ModApplyOrder", "VERA:ModApplyOrderHelp"),
+    MenuPageButtonSpec::new(MULTI_TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
+    MenuPageButtonSpec::new(MULTI_UP, 176, "VERA:ModMoveUp", "VERA:ModMoveUpHelp"),
+    MenuPageButtonSpec::new(MULTI_DOWN, 203, "VERA:ModMoveDown", "VERA:ModMoveDownHelp"),
+    MenuPageButtonSpec::new(MULTI_CLEAR, 230, "VERA:ModDisableAll", "VERA:ModDisableAllHelp"),
+    MenuPageButtonSpec::new(CHECK, 257, "VERA:ModCheck", "VERA:ModCheckHelp"),
+    MenuPageButtonSpec::new(NEW, 284, "VERA:ModNew", "VERA:ModNewHelp"),
+    MenuPageButtonSpec::new(OPEN_FOLDER, 311, "VERA:ModExport", "VERA:ModExportHelp"),
+];
+
+#[cfg(not(target_os = "android"))]
+pub const MULTI_ACTIONS: &[MenuPageButtonSpec] = &[
+    MenuPageButtonSpec::new(USE, 122, "VERA:ModApplyOrder", "VERA:ModApplyOrderHelp"),
+    MenuPageButtonSpec::new(MULTI_TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
+    MenuPageButtonSpec::new(MULTI_UP, 176, "VERA:ModMoveUp", "VERA:ModMoveUpHelp"),
+    MenuPageButtonSpec::new(MULTI_DOWN, 203, "VERA:ModMoveDown", "VERA:ModMoveDownHelp"),
+    MenuPageButtonSpec::new(MULTI_CLEAR, 230, "VERA:ModDisableAll", "VERA:ModDisableAllHelp"),
+    MenuPageButtonSpec::new(CHECK, 257, "VERA:ModCheck", "VERA:ModCheckHelp"),
+    MenuPageButtonSpec::new(NEW, 284, "VERA:ModNew", "VERA:ModNewHelp"),
+    MenuPageButtonSpec::new(
+        OPEN_FOLDER,
+        311,
+        "VERA:ModsOpenFolder",
+        "VERA:ModsOpenFolderHelp",
+    ),
+];
+
+pub const MULTI_PAGE: MenuPageSpec = MenuPageSpec {
+    dialog: DIALOG,
+    title_key: TITLE_KEY,
+    stacked: MULTI_ACTIONS,
+    back: MenuPageButtonSpec::new(BACK, 346, "GUI:Back", "STT:MsnDltButtonBack").returning(-1),
+};
+
 /// Where the page's own parts go, left of the right panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModsLayout {
@@ -211,7 +263,12 @@ const LINE: i32 = ROW_HEIGHT;
 const ROW_SLACK: i32 = 10;
 
 pub fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
-    let page = menu_page::compute_layout(&PAGE, screen_w, screen_h);
+    compute_layout_for(screen_w, screen_h, false)
+}
+
+pub fn compute_layout_for(screen_w: u32, screen_h: u32, multi_mod: bool) -> ModsLayout {
+    let spec = if multi_mod { &MULTI_PAGE } else { &PAGE };
+    let page = menu_page::compute_layout(spec, screen_w, screen_h);
     // The page left of the right panel and above the lower strip: 632x568 at
     // 800x600 and 472x448 at 640x480, the two sizes the retail layout runs at.
     let width = page.right_panel.top.x;
@@ -254,8 +311,17 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
 /// [`menu_page::compute_wide_layout`] docks it, the rest moved to the middle
 /// of the space left of it. None in a window no wider than 4:3.
 pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ModsLayout> {
-    let page = menu_page::compute_wide_layout(&PAGE, screen_w, screen_h)?;
-    let authored = compute_layout(800, 600);
+    compute_wide_layout_for(screen_w, screen_h, false)
+}
+
+pub fn compute_wide_layout_for(
+    screen_w: u32,
+    screen_h: u32,
+    multi_mod: bool,
+) -> Option<ModsLayout> {
+    let spec = if multi_mod { &MULTI_PAGE } else { &PAGE };
+    let page = menu_page::compute_wide_layout(spec, screen_w, screen_h)?;
+    let authored = compute_layout_for(800, 600, multi_mod);
     let placed = |rect| page.wide_content(rect);
     Some(ModsLayout {
         prompt: placed(authored.prompt),
@@ -412,6 +478,36 @@ mod tests {
         }
         for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
             assert!(compute_wide_layout(w, h).is_none(), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn multi_mod_page_fits_without_overlap_and_omits_add() {
+        for layout in [
+            compute_layout_for(800, 600, true),
+            fit_window(640, 480, |w, h| compute_layout_for(w, h, true)),
+            fit_window(1280, 720, |w, h| compute_layout_for(w, h, true)),
+            fit_window(1920, 1080, |w, h| compute_layout_for(w, h, true)),
+        ] {
+            #[cfg(any(
+                windows,
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "android"
+            ))]
+            assert!(layout.page.button_rect(ADD).is_none());
+            let mut prev_bottom = 0;
+            for spec in MULTI_ACTIONS {
+                let rect = layout.page.button_rect(spec.id).unwrap();
+                assert!(rect.y >= prev_bottom, "{rect:?} prev_bottom={prev_bottom}");
+                prev_bottom = rect.y + rect.h;
+            }
+            let back = layout.page.button_rect(BACK).unwrap();
+            assert!(
+                prev_bottom <= back.y,
+                "prev_bottom={prev_bottom} back={back:?} warning={:?}",
+                layout.page.warning_monitor
+            );
         }
     }
 }

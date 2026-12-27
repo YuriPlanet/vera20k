@@ -1580,6 +1580,26 @@ impl App {
                     ShellExitThen::ConfirmQuit.run(state);
                 }
             }
+            Purpose::MultiModRestart(folders) => {
+                if super::shell_mods::answer_multi_mod_restart(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.settings,
+                    &mut state.exit,
+                    folders,
+                    yes,
+                ) {
+                    ShellExitThen::ConfirmQuit.run(state);
+                }
+            }
             Purpose::ModFiles(which) => super::shell_mods::answer_mod_files(
                 &state.platform.window,
                 &state.renderer,
@@ -1655,27 +1675,31 @@ impl App {
                 target_os = "linux",
                 target_os = "android"
             ))]
-            Purpose::ModAddChoice(folder) => match answer {
-                0 => super::shell_mod_import::open_add_mod(
-                    &state.platform.window,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.settings,
-                ),
-                2 => super::shell_mod_import::open_append_import(
-                    &state.platform.window,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.settings,
-                    folder,
-                ),
-                _ => {}
+            Purpose::ModAddChoice(folder) => {
+                if !state.settings.effective_multi_mod_mode() {
+                    match answer {
+                        0 => super::shell_mod_import::open_add_mod(
+                            &state.platform.window,
+                            &state.renderer,
+                            &mut state.shell_art,
+                            &mut state.frontend.main_menu,
+                            &mut state.dialogs,
+                            &state.process_assets,
+                            &state.settings,
+                        ),
+                        2 => super::shell_mod_import::open_append_import(
+                            &state.platform.window,
+                            &state.renderer,
+                            &mut state.shell_art,
+                            &mut state.frontend.main_menu,
+                            &mut state.dialogs,
+                            &state.process_assets,
+                            &state.settings,
+                            folder,
+                        ),
+                        _ => {}
+                    }
+                }
             },
             #[cfg(target_os = "android")]
             Purpose::ModExportChoice(folder) => match answer {

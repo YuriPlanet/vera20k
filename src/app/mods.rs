@@ -200,6 +200,9 @@ pub struct Mods {
     kept_multi: Vec<String>,
     /// Ordered mod list composed for this run when Multi-Mod Mode is active.
     active_multi: Vec<String>,
+    /// In-progress ordered list of enabled mod folders while the Mods page is
+    /// open in Multi-Mod Mode.
+    multi_draft: Option<Vec<String>>,
     /// The Mods page's rows while it is open (`App::open_mods_page`): what
     /// `Mods` held when it opened. Its list holds the row picked.
     page: Option<Vec<Listed>>,
@@ -230,6 +233,102 @@ impl Mods {
 
     pub fn kept_multi(&self) -> &[String] {
         &self.kept_multi
+    }
+
+    /// Initialize the Mods page's Multi-Mod draft from `kept_multi` (or
+    /// `active_multi`), dropping any folder names no longer installed on disk.
+    pub fn open_multi_draft(&mut self, rows: &[Listed]) {
+        let seed = if !self.kept_multi.is_empty() || self.active_multi.is_empty() {
+            &self.kept_multi
+        } else {
+            &self.active_multi
+        };
+        let mut draft = Vec::new();
+        for wanted in seed {
+            if let Some(actual) = rows.iter().find_map(|row| {
+                row.folder
+                    .as_deref()
+                    .filter(|f| f.eq_ignore_ascii_case(wanted))
+            }) && !draft.iter().any(|d: &String| d.eq_ignore_ascii_case(actual))
+            {
+                draft.push(actual.to_owned());
+            }
+        }
+        self.multi_draft = Some(draft);
+    }
+
+    pub fn clear_multi_draft(&mut self) {
+        self.multi_draft = None;
+    }
+
+    pub fn multi_draft(&self) -> Option<&[String]> {
+        self.multi_draft.as_deref()
+    }
+
+    /// 0-based position of `folder` in the Multi-Mod draft, if enabled.
+    pub fn multi_order_of(&self, folder: &str) -> Option<usize> {
+        self.multi_draft
+            .as_deref()?
+            .iter()
+            .position(|entry| entry.eq_ignore_ascii_case(folder))
+    }
+
+    /// Toggle `folder` enabled/disabled in the Multi-Mod draft. Returns the new
+    /// enabled state (`false` if refused because the mod needs a newer engine).
+    pub fn multi_toggle(&mut self, folder: &str) -> bool {
+        let needs_newer = self.page.as_deref().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row.folder
+                    .as_deref()
+                    .is_some_and(|f| f.eq_ignore_ascii_case(folder))
+                    && row.needs.is_some()
+            })
+        });
+        let draft = self.multi_draft.get_or_insert_with(Vec::new);
+        if let Some(idx) = draft.iter().position(|f| f.eq_ignore_ascii_case(folder)) {
+            draft.remove(idx);
+            return false;
+        }
+        if needs_newer || draft.len() >= crate::util::multi_mod_manifest::MAX_MOD_LAYERS {
+            return false;
+        }
+        draft.push(folder.to_owned());
+        true
+    }
+
+    /// Move an enabled mod by `delta` (`-1` up, `+1` down) within the draft.
+    pub fn multi_move(&mut self, folder: &str, delta: isize) -> bool {
+        let Some(draft) = self.multi_draft.as_mut() else {
+            return false;
+        };
+        let Some(pos) = draft.iter().position(|f| f.eq_ignore_ascii_case(folder)) else {
+            return false;
+        };
+        let target = pos as isize + delta;
+        if target < 0 || target >= draft.len() as isize {
+            return false;
+        }
+        draft.swap(pos, target as usize);
+        true
+    }
+
+    /// Disable all mods in the Multi-Mod draft (returning to the original game).
+    pub fn multi_clear(&mut self) {
+        self.multi_draft = Some(Vec::new());
+    }
+
+    /// Whether the Multi-Mod draft differs from the running stack or saved `[MultiMod]`.
+    pub fn multi_has_changes(&self) -> bool {
+        let Some(draft) = self.multi_draft.as_deref() else {
+            return false;
+        };
+        let eq = |a: &[String], b: &[String]| {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b.iter())
+                    .all(|(x, y)| x.eq_ignore_ascii_case(y))
+        };
+        !eq(draft, &self.active_multi) || !eq(draft, &self.kept_multi)
     }
 
     /// Only a successfully selected mod can supply defaults. Keep explicit
@@ -711,6 +810,33 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
         needs: None,
     };
     std::iter::once(original).chain(mods).collect()
+}
+
+/// Order installed mods for Multi-Mod Mode: drops the synthetic "No mod" row
+/// and lists enabled mods first in exact `draft` order, followed by disabled
+/// mods in alphabetical title order.
+pub fn ordered_rows_for_multi(installed: &[Listed], draft: &[String]) -> Vec<Listed> {
+    let mut enabled = Vec::with_capacity(draft.len());
+    for wanted in draft {
+        if let Some(row) = installed.iter().find(|row| {
+            row.folder
+                .as_deref()
+                .is_some_and(|f| f.eq_ignore_ascii_case(wanted))
+        }) {
+            enabled.push(row.clone());
+        }
+    }
+    let mut disabled: Vec<Listed> = installed
+        .iter()
+        .filter(|row| {
+            row.folder.as_deref().is_some_and(|f| {
+                !draft.iter().any(|wanted| wanted.eq_ignore_ascii_case(f))
+            })
+        })
+        .cloned()
+        .collect();
+    disabled.sort_by_cached_key(|row| row.title.to_lowercase());
+    enabled.into_iter().chain(disabled).collect()
 }
 
 /// What the Mods page says under its one row while `Mods` holds no mod: where
@@ -1537,5 +1663,61 @@ mod tests {
         let skipped = begin(&cfg.paths, None, false);
         assert!(skipped.active().is_none());
         assert!(skipped.notice.is_some());
+    }
+
+    #[test]
+    fn multi_draft_toggle_reorder_clear_and_row_ordering() {
+        let mk = |folder: &str, title: &str, needs: Option<&str>| Listed {
+            folder: Some(folder.into()),
+            title: title.into(),
+            author: None,
+            about: None,
+            terms: None,
+            needs: needs.map(str::to_owned),
+        };
+        let installed = vec![
+            Listed {
+                folder: None,
+                title: String::new(),
+                author: None,
+                about: None,
+                terms: None,
+                needs: None,
+            },
+            mk("Zulu", "Zulu Mod", None),
+            mk("Alpha", "Alpha Mod", None),
+            mk("Future", "Future Mod", Some("99.0.0")),
+        ];
+        let mut mods = Mods {
+            kept_multi: vec!["Alpha".into(), "Missing".into()],
+            active_multi: vec!["Alpha".into()],
+            page: Some(installed.clone()),
+            ..Mods::default()
+        };
+        mods.open_multi_draft(&installed);
+        assert_eq!(mods.multi_draft(), Some(&["Alpha".to_owned()][..]));
+        assert!(mods.multi_has_changes()); // Missing was dropped vs kept_multi
+
+        // Needs-newer mod refuses enable.
+        assert!(!mods.multi_toggle("Future"));
+        assert_eq!(mods.multi_order_of("Future"), None);
+
+        // Enable Zulu, move up ahead of Alpha, check ordering.
+        assert!(mods.multi_toggle("Zulu"));
+        assert_eq!(mods.multi_order_of("Zulu"), Some(1));
+        assert!(mods.multi_move("Zulu", -1));
+        assert_eq!(mods.multi_draft(), Some(&["Zulu".to_owned(), "Alpha".to_owned()][..]));
+        let ordered = ordered_rows_for_multi(&installed, mods.multi_draft().unwrap());
+        let folders: Vec<&str> = ordered
+            .iter()
+            .map(|r| r.folder.as_deref().unwrap())
+            .collect();
+        assert_eq!(folders, vec!["Zulu", "Alpha", "Future"]);
+
+        // Disable one and clear all.
+        assert!(!mods.multi_toggle("Zulu"));
+        assert_eq!(mods.multi_draft(), Some(&["Alpha".to_owned()][..]));
+        mods.multi_clear();
+        assert_eq!(mods.multi_draft(), Some(&[][..]));
     }
 }
