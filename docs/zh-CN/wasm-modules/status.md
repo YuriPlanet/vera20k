@@ -169,6 +169,8 @@ RFC 0001 第 6i 节的读取面（声明和命令是单独的工作）：
 - 标准玩家身份的机器人席位还能读以下属性，其他模块没有这些属性（`abi::standard_only_property`）：科技类型的 `BuildCost`；对象的 `VisibleBombAttachment`；以己方单位为视点的 `find` 里的 `CanEnter`，即它可以用 25 号命令进入的己方载具；阵营的 `PerFactoryQueues`、`UsesPerFactoryQueues`；己方阵营的 `Factory.<Kind>.Exists`、`.Generation`、`.BalanceOwed`、`.Suspended`、`.OnHold`。己方建筑对所有 `Factory.<Kind>` 属性返回该建筑自己的队列，`.Waiting` 是只指定这座建筑的排队数，`NativeFactory.*` 是它的原生工厂，另有 `IsPrimaryFactory`。
 - `rules.wasm`、`ui.wasm`、地图模块和普通机器人看不到这个接口：它们的模块若导入它就无法加载，它们的导入表也没有变化。
 - 操作预算与其他模块相同。异步工作线程的一次调用最多使用 100 份机器人帧预算（`offline_async::CALL_BUDGET`），超过即停止。
+- 离线时，玩家的 Copilot 可以下 0 至 3、6 和 21 号命令（部队）、9 和 11 号（生产）、12 号（放置）和 19 号（特殊能力），各自受玩家授予的权限限制。6 号命令等于替一个步兵或车辆按部署键，检查也与部署键相同：基地车会展开为建造厂。它不能让建筑或飞机里的单位出来。局域网里只有 0 号命令能通过。
+- 异步工作线程的 `log` 写入日志文件（目标 `copilot`），每次调用最多 8 行、每行 160 个字符，不会出现在玩家的消息列表里。
 - 离线时，玩家的 Copilot 和外部桥接需要玩家 `VERA.INI` 里的 `[VERA] AutomationAllowed=yes`。局域网改为由房间里每个玩家按 SHA-256 同意房主的模块，房间的“允许自动操作”以及其他所有模块都不受影响。第一次点开始后如果又改了房间选项，再点开始会重新发布审阅。
 - 局域网对局中有其他玩家离开时，Copilot 在本局剩余时间内停用。已排队的一条移动命令仍会像普通玩家命令一样执行。
 - 测试：`sandbox_tests.rs`（`only_a_copilot_guest_may_import_the_copilot_interface`）、`standard_reads_tests.rs`、`startup_handshake_tests.rs`、`lan_service/automation.rs`。

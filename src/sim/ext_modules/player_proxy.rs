@@ -57,7 +57,7 @@ fn subject(command: &Command) -> Result<Subject, Refusal> {
     use Domain::*;
     let (domain, actor) = match command {
         Command::Move { entity_id, .. } | Command::MoveToObject { entity_id, .. }
-        | Command::Stop { entity_id } => (Forces, Some(*entity_id)),
+        | Command::Stop { entity_id } | Command::DeployMcv { entity_id } => (Forces, Some(*entity_id)),
         Command::Attack { attacker_id, .. } | Command::ForceAttackCell { attacker_id, .. } =>
             (Forces, Some(*attacker_id)),
         Command::QueueProduction { .. } | Command::CancelProductionByType { .. } => (Production, None),
@@ -213,6 +213,17 @@ impl PlayerAuthority {
         if let Command::Attack { target_id, .. } | Command::MoveToObject { target_id, .. } = command {
             if !self.visible_entity(sim, rules, *target_id) { return Err(Refusal::GoneOrForeign); }
         }
+        // The deploy key's own test of a unit (`deploy_key_commands`), which
+        // the receiver does not repeat.
+        if let Command::DeployMcv { entity_id } = command {
+            let (id, control) = (*entity_id, sim.control_projection());
+            if !(sim.local_techno_controllable_with(&control, id, rules) || sim.local_techno_is_active_with(&control, id, rules))
+                || !sim.can_deploy_slash_unload(id, rules)
+                || sim.entities().get(id).is_some_and(|entity| entity.berserk().is_active())
+            {
+                return Err(Refusal::NativeRefused);
+            }
+        }
         // Use the same local receiver admission as UI. Hidden and absent
         // object targets get the same refusal before the native encoder.
         if !sim.can_issue_local_command(command, rules) { return Err(Refusal::NativeRefused); }
@@ -221,6 +232,7 @@ impl PlayerAuthority {
             | Command::Attack { .. } | Command::ForceAttackCell { .. } =>
                 sim.encode_megamission_record(self.owner, command),
             Command::Stop { entity_id } => sim.encode_stop_record(self.owner, *entity_id),
+            Command::DeployMcv { entity_id } => sim.encode_deploy_record(self.owner, *entity_id),
             Command::QueueProduction { type_id } => sim.encode_production_record(
                 self.owner, ProductionEvent::Produce, *type_id, rules),
             Command::CancelProductionByType { type_id, all } => sim.encode_production_record(

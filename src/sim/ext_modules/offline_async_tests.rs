@@ -46,6 +46,11 @@ pub(super) fn mover(actor: u64, seat: usize, target: i64, terminal_code: i64) ->
     mover_count(actor,seat,target,terminal_code,1)
 }
 pub(super) fn mover_count(actor:u64,seat:usize,target:i64,terminal_code:i64,count:u32)->Vec<u8> {
+    order_guest(0,actor,seat,target,terminal_code,count)
+}
+/// Gives `actor` the order `kind` `count` times, each once the one before has
+/// ended with the receipt `terminal_code`.
+pub(super) fn order_guest(kind:i32,actor:u64,seat:usize,target:i64,terminal_code:i64,count:u32)->Vec<u8> {
     let expected_seat = house_ref(seat);
     wat::parse_str(format!(r#"(module
       (import "vera:sim@1.0" "frame" (func $frame (result i32)))
@@ -63,7 +68,7 @@ pub(super) fn mover_count(actor:u64,seat:usize,target:i64,terminal_code:i64,coun
         (if (i64.ne (i64.load (i32.const 1032)) (i64.const {expected_seat})) (then unreachable))
         (if (i64.eqz (global.get $ticket))
           (then
-            (i32.store (i32.const 256) (i32.const 0))
+            (i32.store (i32.const 256) (i32.const {kind}))
             (i32.store (i32.const 260) (i32.const 1))
             (i64.store (i32.const 264) (i64.const {target}))
             (i64.store (i32.const 272) (i64.const 0))

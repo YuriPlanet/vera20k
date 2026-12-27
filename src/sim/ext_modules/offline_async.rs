@@ -701,10 +701,11 @@ fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: Ing
         let start = Instant::now();
         observed_frame = Some(image.frame());
         let mut host = WorkerHost { image, rng: &mut rng, shared, producer: &producer,
-            next_sequence: &mut next_sequence };
+            next_sequence: &mut next_sequence, seat, log_lines: 0 };
         if !started {
             for export in [Export::Init, Export::ScenarioStart] {
                 module.call(export, CALL_BUDGET, &mut host).map_err(|e| e.to_string())?;
+                host.log_lines = 0;
             }
             started = true;
         }
@@ -716,6 +717,11 @@ fn worker_main(bytes: &[u8], seat: u8, seed: u64, shared: &Shared, producer: Ing
     Ok(())
 }
 
+/// A module's line as one line of the log file.
+fn log_text(line: &str) -> String {
+    line.chars().take(super::SHOWN_LOG_CHARS).map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
 // All inherited optional imports refuse as Unsupported. No simulation,
 // rules, world pointers, triggers, live kind/name lookups or direct writes.
 struct WorkerHost<'a> {
@@ -724,11 +730,23 @@ struct WorkerHost<'a> {
     shared: &'a Shared,
     producer: &'a IngressProducer,
     next_sequence: &'a mut u64,
+    seat: u8,
+    /// Lines logged in this call of an export.
+    log_lines: u32,
 }
 impl SimHost for WorkerHost<'_> {
     fn frame(&mut self) -> i32 { self.image.frame() as i32 }
     fn random(&mut self, lo: i32, hi: i32) -> i32 { super::random::module_random(self.rng, lo, hi) }
-    fn log(&mut self, _: &str) { self.shared.logs.fetch_add(1, Ordering::Relaxed); }
+    /// To this machine's log file only, never the players' message list. On a
+    /// LAN the module is another player's, so what one call writes is
+    /// bounded like a shown line: the rest is only counted.
+    fn log(&mut self, line: &str) {
+        self.shared.logs.fetch_add(1, Ordering::Relaxed);
+        if self.log_lines < super::MAX_SHOWN_LOG_LINES {
+            self.log_lines += 1;
+            log::info!(target: "copilot", "module (seat {}): {}", u16::from(self.seat) + 1, log_text(line));
+        }
+    }
     fn has_kind(&mut self, _: i32, _: i32) -> bool { false }
     fn lookup(&mut self, _: i32, _: &str) -> Result<(i32, Status), Invalid> { Ok((0, Status::Unsupported)) }
     fn name_of(&mut self, _: i32, _: i32) -> Result<(String, Status), Invalid> { Ok((String::new(), Status::Unsupported)) }

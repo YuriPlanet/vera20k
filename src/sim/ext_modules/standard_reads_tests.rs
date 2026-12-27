@@ -24,8 +24,10 @@ fn rules_ini() -> IniFile {
     let drive = "Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
     clear_ground_ini(&format!(
         "[Countries]\n0=Russians\n1=Americans\n\
-         [VehicleTypes]\n0=MTNK\n\
-         [MTNK]\nStrength=300\nSpeed=4\n{drive}"
+         [VehicleTypes]\n0=MTNK\n1=MCV\n[BuildingTypes]\n0=YARD\n\
+         [MTNK]\nStrength=300\nSpeed=4\n{drive}\
+         [MCV]\nStrength=300\nSpeed=4\nDeploysInto=YARD\n{drive}\
+         [YARD]\nStrength=300\nConstructionYard=yes\n"
     ))
 }
 

@@ -1054,6 +1054,13 @@ each other while people watch.
   module of theirs that imports it does not load, and their import tables are unchanged.
 - The operation budgets are the same as everywhere else. One call of an asynchronous
   worker may use 100 bot frame budgets (`offline_async::CALL_BUDGET`), then it stops.
+- Offline, the player's Copilot may give orders 0 to 3, 6 and 21 (Forces), 9 and 11
+  (Production), 12 (Placement) and 19 (Abilities), each within the permission the player
+  granted. Order 6 presses the deploy key for one infantryman or vehicle, with the key's
+  own checks: an MCV becomes its yard. It empties no building or aircraft. On a LAN only
+  order 0 passes.
+- `log` of an asynchronous worker goes to the log file (target `copilot`), 8 lines of 160
+  characters per call, and never to the players' message list.
 - Offline, the player's Copilot and the external bridge need `[VERA]
   AutomationAllowed=yes` in the player's `VERA.INI`. On a LAN every player of the room
   accepts the host's module by its SHA-256 instead, which leaves the room's Allow

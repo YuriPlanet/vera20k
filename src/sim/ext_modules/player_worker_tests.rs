@@ -102,6 +102,51 @@ fn player_worker_fault_reaches_the_player_once() {
     assert_eq!(session.take_fault(), None, "a new start leaves the old reason behind");
     session.stop();
 }
+/// Order 6 is the deploy key: an MCV of the player's own becomes its yard,
+/// while a tank, the yard itself and another player's MCV are refused.
+#[test]
+fn player_worker_deploys_the_players_own_mcv_and_nothing_else() {
+    let mut scene = local_scene(false);
+    let mut spawn = |kind: &str, house: &str, x| scene.sim.spawn_object(kind, house, x, 14, 0, &scene.rules).unwrap();
+    let (mcv, foreign) = (spawn("MCV", "Americans", 14), spawn("MCV", "Russians", 20));
+    scene.sim.resolve_type_handles(&scene.rules);
+    let deploy = |scene: &mut Arena, actor: u64, result: i64| {
+        let bytes = super::super::offline_async_tests::order_guest(6, actor, 1, 0, result, 1);
+        let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
+        drive(scene, &mut worker, Default::default());
+        worker
+    };
+    let kind = |scene: &Arena, id| scene.sim.entities().get(id)
+        .map(|e| scene.sim.interner().resolve(e.type_ref()).to_owned());
+    for actor in [scene.hidden_enemy, foreign] {
+        let before = kind(&scene, actor);
+        let d = deploy(&mut scene, actor, 5).diagnostics();
+        assert_eq!((d.admitted, d.refused, d.acknowledged), (0, 1, 1), "{before:?}");
+        assert_eq!(kind(&scene, actor), before);
+    }
+    // The deploy key does nothing for a unit a Chrono Legionnaire holds.
+    let authority = PlayerAuthority::bind(&scene.sim, Policy::OfflineOnly).unwrap();
+    let warp = |scene: &mut Arena, warped| scene.sim.entities_mut_for_test().status_mut(mcv).unwrap()
+        .set_warped_out_for_test(warped);
+    warp(&mut scene, true);
+    assert!(matches!(authority.issue(&mut scene.sim, &scene.rules, &Command::DeployMcv { entity_id: mcv }),
+        Err(Refusal::NativeRefused)));
+    warp(&mut scene, false);
+    let mut worker = deploy(&mut scene, mcv, 4);
+    let d = worker.diagnostics();
+    assert_eq!((d.admitted, d.applied, d.refused, d.acknowledged), (1, 1, 0, 1));
+    let owner = scene.sim.houses().order()[1];
+    let yard = |scene: &Arena| scene.sim.entities().iter_sorted().map(|(id, e)| (id, e.owner()))
+        .find(|&(id, house)| house == owner && kind(scene, id).as_deref() == Some("YARD"));
+    for _ in 0..256 {
+        if yard(&scene).is_some() { break; }
+        step(&mut scene, &mut worker, Default::default(), false);
+    }
+    let (yard, _) = yard(&scene).expect("the MCV became its yard");
+    assert_eq!(kind(&scene, mcv).filter(|kind| kind == "MCV"), None);
+    let d = deploy(&mut scene, yard, 5).diagnostics();
+    assert_eq!((d.admitted, d.refused, d.acknowledged), (0, 1, 1), "a yard does not pack up from the deploy key");
+}
 #[test]
 fn player_worker_foreign_actor_receives_refusal() {
     let mut scene = local_scene(false);
