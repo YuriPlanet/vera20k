@@ -298,6 +298,12 @@ pub(crate) fn manage(
     {
         return None;
     }
+    let reserve = sim
+        .houses()
+        .get(&owner)
+        .and_then(|h| rules.building_type_at(h.ai_production().building_choice()))
+        .map_or(0, |t| sim.cost_of(owner, t, rules).max(t.cost).max(0));
+    let money = money.saturating_sub(reserve);
     let started = old.map_or(frame, |(_, o)| o.frame);
     if frame.saturating_sub(started) >= MUTATION_TIMEOUT {
         return None;
