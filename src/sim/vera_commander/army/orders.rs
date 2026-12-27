@@ -208,7 +208,24 @@ impl<'a> Orders<'a> {
     }
 
     pub(super) fn intercept(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
-        let free: Vec<_> = units.iter().copied().filter(|u| !self.covering(state, u)).collect();
+        let mut free = Vec::new();
+        for &unit in units {
+            if unit.docked || self.held(unit.id) {
+                continue;
+            }
+            if let Some(last) = state.orders.get_mut(&unit.id)
+                && last.kind == INTERCEPT
+                && distance_sq(decode_cell_key(last.target), cell) <= 9
+                && !self.repeat(unit, last, Some(cell))
+            {
+                // Renew the assignment, not the engine order. Otherwise
+                // a single missed observation after expiry sends the
+                // responder back to rally even with the same alarm active.
+                last.frame = self.frame;
+            } else if !self.covering(state, unit) {
+                free.push(unit);
+            }
+        }
         self.move_with_kind(state, &free, INTERCEPT, cell);
     }
 
@@ -732,7 +749,13 @@ fn an_approach_survives_a_rally_and_a_competing_prediction_but_not_a_raid() {
         assert_eq!(state.orders[&9].target, cell_key((40,40)));
         turn(210).intercept(&mut state, &[&unit], (20, 40));
         assert_eq!(state.orders[&9].frame, 210);
-        turn(240).attack_move(&mut state, &[&unit], (50, 40));
+        unit.mission = Some(MissionType::Move);
+        let mut renewed = turn(420);
+        renewed.intercept(&mut state, &[&unit], (21, 40));
+        assert!(renewed.groups().is_empty());
+        turn(450).march(&mut state, &[&unit], (50, 40), true);
+        assert_eq!(state.orders[&9].frame, 420);
+        turn(480).attack_move(&mut state, &[&unit], (50, 40));
         assert_eq!(state.orders[&9].kind, ATTACK_MOVE);
     }
 }
