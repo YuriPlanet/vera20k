@@ -28,6 +28,20 @@ pub use triggers::{EventRecord, TriggerDef};
 /// The import module name for API 1.0 (`vera:sim@<major>.<minor>`).
 pub const SIM_IMPORT_MODULE: &str = "vera:sim@1.0";
 
+/// The import module name of the Copilot API. Only a module the host loads as
+/// a Copilot guest (`SimModule::load_copilot`) may import from it, beside
+/// [`SIM_IMPORT_MODULE`]; `rules.wasm`, map modules and ordinary bots may not.
+pub const COPILOT_IMPORT_MODULE: &str = "vera:copilot@1.0";
+
+/// The provisional imports of [`COPILOT_IMPORT_MODULE`].
+pub const COPILOT_IMPORTS: &[(&str, &str)] = &[
+    ("snapshot_capture", "(out: ptr, cap: i32, len_out: ptr) -> status"),
+    ("copilot_intents", "(out: ptr, cap: i32, len_out: ptr) -> status"),
+    ("async_submit", "(ptr: ptr, len: i32, out: ptr) -> status"),
+    ("async_receipt", "(ticket: i64, ack: i32, out: ptr) -> status"),
+    ("order_at", "(frame: i32, ordinal: i32, ptr, len: i32, out: ptr) -> status"),
+];
+
 /// The simulation imports this engine provides, with their core Wasm
 /// signatures as text (`params -> results`).
 pub const IMPORTS: &[(&str, &str)] = &[
@@ -297,7 +311,39 @@ pub const PROPERTIES: &[&str] = &[
     // Client node input and image sizing.
     "Draggable",
     "ArtFit",
+    // Provisional standard player observation (append only).
+    "BuildCost",
+    "VisibleBombAttachment",
+    // The carrier a query's viewpoint object may enter; exact factories of a
+    // house or building, which `Factory.<Kind>.Type/Progress/Ready/Queued`
+    // also read of a building; `NativeFactory` is a building's own native one.
+    "CanEnter", "IsPrimaryFactory", "PerFactoryQueues", "UsesPerFactoryQueues",
+    "Factory.Building.Exists", "Factory.Building.Generation", "Factory.Building.BalanceOwed",
+    "Factory.Building.Suspended", "Factory.Building.OnHold", "Factory.Building.Waiting",
+    "Factory.Defense.Exists", "Factory.Defense.Generation", "Factory.Defense.BalanceOwed",
+    "Factory.Defense.Suspended", "Factory.Defense.OnHold", "Factory.Defense.Waiting",
+    "Factory.Infantry.Exists", "Factory.Infantry.Generation", "Factory.Infantry.BalanceOwed",
+    "Factory.Infantry.Suspended", "Factory.Infantry.OnHold", "Factory.Infantry.Waiting",
+    "Factory.Vehicle.Exists", "Factory.Vehicle.Generation", "Factory.Vehicle.BalanceOwed",
+    "Factory.Vehicle.Suspended", "Factory.Vehicle.OnHold", "Factory.Vehicle.Waiting",
+    "Factory.Naval.Exists", "Factory.Naval.Generation", "Factory.Naval.BalanceOwed",
+    "Factory.Naval.Suspended", "Factory.Naval.OnHold", "Factory.Naval.Waiting",
+    "Factory.Aircraft.Exists", "Factory.Aircraft.Generation", "Factory.Aircraft.BalanceOwed",
+    "Factory.Aircraft.Suspended", "Factory.Aircraft.OnHold", "Factory.Aircraft.Waiting",
+    "NativeFactory.Exists", "NativeFactory.Generation", "NativeFactory.BalanceOwed",
+    "NativeFactory.Suspended", "NativeFactory.OnHold", "NativeFactory.Type",
+    "NativeFactory.Progress", "NativeFactory.Ready", "NativeFactory.Queued",
 ];
+
+/// The properties only a standard player's seat reads; for every other
+/// module they do not exist.
+pub fn standard_only_property(name: &str) -> bool {
+    matches!(name, "BuildCost" | "VisibleBombAttachment" | "CanEnter" | "IsPrimaryFactory"
+        | "PerFactoryQueues" | "UsesPerFactoryQueues")
+        || name.starts_with("NativeFactory.")
+        || name.starts_with("Factory.") && [".Exists", ".Generation", ".BalanceOwed",
+            ".Suspended", ".OnHold", ".Waiting"].iter().any(|field| name.ends_with(field))
+}
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.
 pub const DOMAIN_PRODUCTION: i64 = 1 << 0;
@@ -356,6 +402,77 @@ pub mod routine_kind {
 pub const FACTORY_KINDS: [&str; 6] = [
     "Building", "Defense", "Infantry", "Vehicle", "Naval", "Aircraft",
 ];
+
+/// Detached observation wire v1. Header: version:u32, frame:u32,
+/// seat:i64, object_count:u32, reserved:u32, then five house values.
+/// Each value is i64 plus i32 status (little endian, non-Ok value zero).
+/// Object rows are reference:i64 then eleven values, in increasing ref order.
+/// Not a world/save dump. Only listed objects and gate-approved scalars.
+/// Optional detached Copilot-only observation; distinct from snapshot_v1.
+/// Header: version:u32, frame:u32, generation:u64, active:u32,
+/// beacon_count:u32, eligible_count:u32, reserved:u32.
+/// Beacon row: id:u64, kind:u32 (1..3), priority:u32 (0..100),
+/// target_kind:u32 (0=unavailable,1=entity,2=cell,3=region),
+/// reserved:u32, payload:u64 (unavailable=0, cell=standard Cell ref,
+/// region= x,y,width,height in four low-to-high u16 fields).
+/// Tail: strictly increasing eligible owned unit references, u64 each.
+/// This is local intent, not a synchronized game-state component.
+pub mod copilot_intents_v1 {
+    pub const VERSION:u32=1;
+    pub const HEADER_BYTES:usize=32;
+    pub const ROW_BYTES:usize=32;
+    pub const MAX_BEACONS:usize=64;
+    /// At most one eligible actor per visible object. A valid snapshot
+    /// always fits in the corresponding intent message.
+    pub const MAX_ACTORS: usize = super::snapshot_v1::MAX_VISIBLE_ROWS;
+    pub const MAX_BYTES:usize=HEADER_BYTES+MAX_BEACONS*ROW_BYTES+MAX_ACTORS*8;
+}
+
+pub mod snapshot_v1 {
+    pub const VERSION: u32 = 1;
+    pub const HOUSE_FIELDS: [&str; 5] =
+        ["Money", "PowerOutput", "PowerDrain", "LowPower", "IsDefeated"];
+    pub const OBJECT_FIELDS: [&str; 11] = [
+        "Owner", "Type", "Cell", "OnMap", "Visible", "Relation", "HealthPercent",
+        "Mission", "Storage", "Kills", "VisibleBombAttachment",
+    ];
+    pub const VALUE_BYTES: usize = 12;
+    pub const HEADER_BYTES: usize = 24 + HOUSE_FIELDS.len() * VALUE_BYTES;
+    pub const ROW_BYTES: usize = 8 + OBJECT_FIELDS.len() * VALUE_BYTES;
+    /// Image allocation/wire bound, not a scan/APM quota. Oversize is
+    /// explicit Refused (no partial image or leaked hidden count).
+    pub const MAX_VISIBLE_ROWS: usize = 32_768;
+    pub const MAX_BYTES: usize = HEADER_BYTES + ROW_BYTES * MAX_VISIBLE_ROWS;
+}
+
+/// Standard synchronous ingress admission codes, written with Status::Ok.
+    /// They describe submission only, never native execution.
+pub mod ingress_v1 {
+    pub const QUEUED: i64 = 1;
+    pub const DUPLICATE: i64 = 2;
+    pub const BACKPRESSURE: i64 = 3;
+    pub const STALE_FRAME: i64 = 4;
+    pub const SEQUENCE_GAP: i64 = 5;
+    pub const CONFLICT: i64 = 6;
+}
+
+/// Experimental offline worker transport. Positive submit value is a
+/// worker-local ticket (sequence + 1). A negative value is a retry/refusal,
+/// never an accepted native command. Receipt codes describe transport and
+/// actual native receiver outcomes, not eventual world effects.
+pub mod async_v1 {
+    pub const BUSY: i64 = -1;
+    pub const BACKPRESSURE: i64 = -2;
+    pub const STALE: i64 = -3;
+    pub const REVOKED: i64 = -4;
+    pub const QUEUED: i64 = 1;
+    pub const SEALED: i64 = 2;
+    pub const EXECUTING: i64 = 3;
+    pub const APPLIED: i64 = 4;
+    pub const REFUSED: i64 = 5;
+    pub const CANCELLED: i64 = 6;
+    pub const INDETERMINATE: i64 = 7;
+}
 
 /// A property's ID by name, ASCII case-insensitive.
 pub fn property_id(name: &str) -> Option<i32> {
@@ -787,6 +904,16 @@ pub trait SimHost {
     fn name_of(&mut self, kind: i32, id: i32) -> Result<(String, Status), Invalid>;
     /// A property's effective value; `prop` is a [`PROPERTIES`] ID.
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid>;
+    /// A detached standard observation v1, encoded in snapshot_v1 format.
+    /// The sandbox copies this only if the guest buffer fits the entire image.
+    fn snapshot_capture(&mut self) -> Result<(std::sync::Arc<[u8]>, Status), Invalid> {
+        Ok((std::sync::Arc::from([]), Status::Unsupported))
+    }
+    /// Optional Copilot intent image from the same immutable callback
+    /// observation. Ordinary Bot/client/live-world hosts do not expose it.
+    fn copilot_intents(&mut self) -> Result<(Vec<u8>, Status), Invalid> {
+        Ok((Vec::new(), Status::Unsupported))
+    }
     /// Writes a property through its owner; `prop` is a [`PROPERTIES`] ID.
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid>;
     /// Up to `cap` (at least 1) matches of `query`, from sort key
@@ -873,6 +1000,21 @@ pub trait SimHost {
     /// Queues `order` for computer house `house` (RFC 6g).
     fn order(&mut self, _house: i64, _order: &Order) -> Result<Status, Invalid> {
         Ok(Status::Unsupported)
+    }
+    /// Offline worker-only mailbox. The authenticated observation frame and
+    /// seat are implicit. Synchronous and non-worker hosts refuse by default.
+    fn async_submit(&mut self, _order: &Order) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
+    }
+    /// Query a worker-local ticket, optionally retire a terminal receipt.
+    fn async_receipt(&mut self, _ticket: i64, _ack: bool) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
+    }
+    /// Current-frame, zero-based queue ordinal tied to the authenticated
+    /// standard seat. Non-Ok statuses retain native admission semantics.
+    /// An old frame is never accepted as a fresh order.
+    fn order_at(&mut self, _frame: u32, _ordinal: u32, _order: &Order) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
     }
     /// Registers an INI name (`ini_register`, only from `vera_init`, which
     /// the sandbox checks along with the name's form): returns the event

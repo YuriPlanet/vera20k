@@ -10,6 +10,19 @@ type Cell = (u16, u16);
 // footprint can still be filled, but a blocked site cannot lower the floor.
 const MIN_BATCH: usize = 48;
 
+fn train_only(eta: i32, collecting: bool) -> bool {
+    eta > 2700 || (collecting && eta > 0)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn recruitment_overlaps_collection_without_delaying_a_ready_charge() {
+    assert!(train_only(4500, false));
+    assert!(train_only(2400, true));
+    assert!(!train_only(2400, false));
+    assert!(!train_only(0, true));
+}
+
 fn cash_out(arrived: usize, total: usize, capacity: usize, floor: usize, elapsed: u32, can_train: bool) -> bool {
     if arrived < floor || floor == 0 {
         return false;
@@ -245,10 +258,10 @@ pub(crate) fn manage(
         })?;
     let (id, home) = (plant.id, plant.cell);
     let frame = view.frame;
-    if let Some((_, o)) = old.filter(|(_, o)| o.kind == COLLECT_MUTANTS) {
-        if frame.saturating_sub(o.frame) > 900 {
-            return None;
-        }
+    let collecting = old.filter(|(_, o)| o.kind == COLLECT_MUTANTS
+        && frame.saturating_sub(o.frame) <= 900);
+    let old = old.filter(|(_, o)| o.kind == STAGE_MUTATION);
+    if let Some((_, o)) = collecting {
         let center = decode_cell_key(o.target);
         state.orders.insert(id, o);
         for u in &mut view.own {
@@ -267,7 +280,6 @@ pub(crate) fn manage(
                 u.in_team = true;
             }
         }
-        return None;
     }
     let eta = charge.map_or(1200, |r| r.1);
     let rival = sim
@@ -299,8 +311,7 @@ pub(crate) fn manage(
     }
     let (weapon, eta) = charge?;
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
-    if eta > 2700
-        || state.strategy.approach == Approach::LastStand
+    if state.strategy.approach == Approach::LastStand
     {
         return None;
     }
@@ -418,6 +429,33 @@ pub(crate) fn manage(
                 .is_some_and(|r| reaches(sim, r, c, 0))
         });
         group.sort_by_key(|&uid| view.unit(uid).map(|u| distance_sq(u.cell, c)));
+    }
+    // Train for the next charge during collection. Keep recruits out of
+    // the blast area until the final minute, and start the assembly timeout
+    // only when they actually receive movement orders.
+    if train_only(eta, collecting.is_some()) {
+        let capacity = open_cells(area, sim, &avoid, center?).count() * 3;
+        // Reserve only idle candidates, without packing them together early.
+        // Recent recruits still walking out of the barracks count towards
+        // the budget but keep their existing rally or defense assignment.
+        let mut available = group.len();
+        let training = recruit.map(|(index, _)| index);
+        for u in &mut view.own {
+            if group.contains(&u.id) {
+                if group.iter().take(capacity).any(|&id| id == u.id) {
+                    orders.hold(u.id);
+                    u.in_team = true;
+                }
+            } else if !u.docked && u.mission == Some(MissionType::Move)
+                && distance_sq(home, u.cell) <= 32 * 32
+                && let Some(t) = sim.interner().object_type(u.type_id, rules)
+                && training.is_some_and(|i| rules.type_array_index(
+                    crate::rules::object_type::ObjectCategory::Infantry, &t.id) == Some(i))
+            {
+                available += 1;
+            }
+        }
+        return (available < capacity).then_some(recruit).flatten();
     }
     let ready = eta == 0;
     let can_train = recruit.is_some_and(|(_,cost)| cost <= money);
@@ -727,6 +765,24 @@ RechargeTime=5
             .unwrap();
         }
         let profiles = Profiles::new(sim.interner(), &rules);
+        if !workers && burst {
+            let mut charging = SuperWeaponInstance::new(sw, owner, 0);
+            charging.set_is_active_for_test(true);
+            charging.set_charge_start_tick_for_test(0);
+            charging.set_charge_duration_for_test(4500);
+            crate::sim::commander_bridge::fixtures::insert_super_weapon(&mut sim, owner, sw, charging);
+            assert!(converter(&sim,&rules,owner).unwrap().1>2700);
+            let mut v=View::read(&sim,&rules,&profiles,owner,false,true).unwrap();
+            let mut orders=Orders::new(owner,0,0);
+            let mut s=ArmyState::default();
+            let next=manage(&sim,&rules,&mut v,&profiles,&mut s,&mut orders,
+                &PlayerBuildRoster::of(&sim,&rules,owner));
+            assert!(next.is_none());
+            assert!(v.own.iter().any(|u|u.in_team && orders.held(u.id)));
+            assert!(orders.groups().is_empty());
+            assert!(!s.orders.contains_key(&plant));
+            arm(&mut sim,owner);
+        }
         let run = |sim: &Simulation, state: &mut ArmyState| {
             let mut v = View::read(sim, &rules, &profiles, owner, false, true).unwrap();
             let mut orders = Orders::new(owner, 0, 0);

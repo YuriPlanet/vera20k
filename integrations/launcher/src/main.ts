@@ -32,7 +32,6 @@ import {
   sendLobbyCommand,
   takePendingDeepLinks,
   type DeepLinkAction,
-  type RetailArchiveStatus,
 } from './backend/tauriBridge';
 import { createAudioAndPresenceController } from './controllers/audioAndPresenceController';
 import { createEngineController } from './controllers/engineController';
@@ -72,13 +71,13 @@ import type { SettingsTab } from './features/settingsModal';
 import { updateLiveDownloadProgressDom } from './features/updateModal';
 import { detectSystemUiLang, normalizeUiLang, type UiLang } from './i18n/translations';
 import type { ChatMessage, HostMapDraft } from './state/catalog';
+import { applyManualInstallDetection, programSelection, selectGameProgram } from './state/gameProgram';
 import { hydrateSkirmishSetup, persistConfig, recordRecentMap } from './state/persistence';
 import { hydratePreferences, isPage, pages } from './state/playPreferences';
 import { L, hasActiveRoom, isLiveOnline, state } from './state/store';
 import {
   applyUiScale,
   normalizeBackdropMode,
-  normalizePathForCompare,
   preserveFocusedInputSelection,
   restoreScrollPositions,
   setStageDelegation,
@@ -161,6 +160,7 @@ function syncEarthBackdropState(): void {
 function getPreflightSnapshot(): PreflightEngineSnapshot {
   return {
     veraBin: state.engine.veraBin,
+    rejectedVeraBin: state.engine.rejectedVeraBin,
     ra2Dir: state.engine.ra2Dir,
     ra2Valid: state.engine.ra2Valid,
     versionStr: state.engine.versionStr,
@@ -170,35 +170,6 @@ function getPreflightSnapshot(): PreflightEngineSnapshot {
     backdropMode: state.engine.backdropMode,
     backdropPaused: earthCtrl?.isPaused() ?? false,
   };
-}
-
-function applyManualInstallDetection(
-  det: {
-    ra2Dir: string | null;
-    ra2Valid: boolean;
-    isAppBundle: boolean;
-    veraDataDir: string | null;
-    retailArchives?: RetailArchiveStatus[];
-  } | null
-): void {
-  if (!det) return;
-  state.engine.isAppBundle = Boolean(state.engine.veraBin && det.isAppBundle);
-  state.engine.veraDataDir = det.veraDataDir;
-  if (!state.engine.ra2Dir) {
-    state.engine.ra2Valid = false;
-    state.engine.retailArchives = [];
-    return;
-  }
-  const sameRa2 =
-    Boolean(det.ra2Dir) &&
-    normalizePathForCompare(det.ra2Dir) === normalizePathForCompare(state.engine.ra2Dir);
-  if (sameRa2) {
-    state.engine.ra2Valid = det.ra2Valid;
-    state.engine.retailArchives = det.retailArchives ?? [];
-  } else {
-    state.engine.ra2Valid = false;
-    state.engine.retailArchives = [];
-  }
 }
 
 function hostRoomWithMap(draft: HostMapDraft): void {
@@ -605,7 +576,6 @@ const dropAndStartupCtrl = createFileDropAndStartupController({
 const updatesCtrl = createUpdatesController({
   renderChrome: () => renderChrome(),
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
-  resetLastVersionProbedBin: () => engineCtrl.resetLastVersionProbedBin(),
 });
 
 const onlineCtrl = createOnlineController({
@@ -702,7 +672,6 @@ const commandModals = createCommandAndSettingsModals({
   setUiLang: (lang) => setUiLang(lang),
   toggleUiLang: () => toggleUiLang(),
   togglePlanetView: () => togglePlanetView(),
-  applyManualInstallDetection,
   importDroppedOrPickedMaps: (paths) => dropAndStartupCtrl.importDroppedOrPickedMaps(paths),
   handleDeepLinkAction,
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
@@ -748,9 +717,13 @@ function getPreflightBannerHandlers(): PreflightBannerHandlers {
   return {
     onAutoDetect: () => {
       const { veraBin, ra2Dir } = state.engine;
-      void detectInstall(veraBin, ra2Dir).then((det) => {
-        if (!det || veraBin !== state.engine.veraBin || ra2Dir !== state.engine.ra2Dir) return;
-        state.engine.veraBin = det.veraBin;
+      const selection = programSelection();
+      void detectInstall(veraBin, ra2Dir).then(async (det) => {
+        if (!det || selection !== programSelection() || ra2Dir !== state.engine.ra2Dir) return;
+        if (!await selectGameProgram(det.veraBin, () => ra2Dir === state.engine.ra2Dir)) {
+          renderAll();
+          return;
+        }
         state.engine.ra2Dir = det.ra2Dir;
         applyManualInstallDetection(det);
         state.hdPreviewFailed.clear();
@@ -786,9 +759,14 @@ function getPreflightBannerHandlers(): PreflightBannerHandlers {
     onPickBin: () => {
       void pickVeraBinaryDialog().then(async (picked) => {
         if (!picked) return;
-        state.engine.veraBin = picked;
+        if (!await selectGameProgram(picked)) {
+          renderAll();
+          return;
+        }
+        const { ra2Dir } = state.engine;
         await persistConfig();
-        const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+        const det = await detectInstall(picked, ra2Dir).catch(() => null);
+        if (state.engine.veraBin !== picked || state.engine.ra2Dir !== ra2Dir) return;
         applyManualInstallDetection(det);
         renderAll();
         void engineCtrl.refreshEngineProbe(true);
@@ -1602,7 +1580,7 @@ async function boot(): Promise<void> {
   }
 
   if (cfg) {
-    state.engine.veraBin = cfg.veraBin;
+    state.engine.restoringVeraBin = cfg.veraBin;
     state.engine.ra2Dir = cfg.ra2Dir;
     state.engine.customMapsDir = cfg.customMapsDir ?? null;
     state.engine.hideOnLaunch = cfg.hideOnLaunch ?? false;
@@ -1706,8 +1684,10 @@ async function boot(): Promise<void> {
     audioCtrl.creditsRollController.syncMusicDisplay();
   }
 
-  const { veraBin, ra2Dir } = state.engine;
-  const detecting = detectInstall(veraBin, ra2Dir).catch(() => null);
+  const { ra2Dir } = state.engine;
+  const selection = programSelection();
+  const savedBin = cfg ? cfg.veraBin : state.engine.veraBin;
+  const detecting = detectInstall(savedBin, ra2Dir).catch(() => null);
   let installKnown = false;
   window.setTimeout(() => {
     if (installKnown) return;
@@ -1715,14 +1695,17 @@ async function boot(): Promise<void> {
     void dropAndStartupCtrl.revealWhenReady();
   }, APP_REVEAL_INSTALL_WAIT_MS);
   const det = await detecting;
-  installKnown = true;
-  // Detection can finish after the window opens. Never replace a newer manual choice,
-  // or label a stale saved path as ready based on a different detected folder.
-  if (det && veraBin === state.engine.veraBin && ra2Dir === state.engine.ra2Dir) {
-    state.engine.veraBin = det.veraBin;
-    state.engine.ra2Dir = det.ra2Dir;
-    applyManualInstallDetection(det);
+  // The player can change the retail folder while the program is being
+  // verified. Only a newer program selection supersedes the version check.
+  if (selection === programSelection()) {
+    const candidate = det ? det.veraBin : savedBin;
+    const result = await selectGameProgram(candidate);
+    if (det && result !== undefined && ra2Dir === state.engine.ra2Dir) {
+      state.engine.ra2Dir = det.ra2Dir;
+      applyManualInstallDetection(det);
+    }
   }
+  installKnown = true;
   engineCtrl.syncAchievementsNow({ notify: false });
   renderAll();
   void dropAndStartupCtrl.revealWhenReady();

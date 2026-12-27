@@ -895,26 +895,192 @@ fn key_to_rgb(key: LightRgbKey) -> [f32; 3] {
     ]
 }
 
+/// Combined `[Lighting]` output derived from a single INI pass: both the
+/// presentation [`LightingConfig`] (`f32`) and the scenario-unit
+/// [`ParsedLightingProfiles`] (`i32`).
+#[derive(Debug, Clone, Default)]
+pub struct ParsedMapLighting {
+    pub config: LightingConfig,
+    pub profiles: ParsedLightingProfiles,
+}
+
+#[derive(Clone, Copy)]
+struct LightingKeySet {
+    ambient: &'static str,
+    red: &'static str,
+    green: &'static str,
+    blue: &'static str,
+    ground: &'static str,
+    level: &'static str,
+}
+
+#[derive(Clone, Copy)]
+struct RawLightingProfile {
+    ambient: f64,
+    red: f64,
+    green: f64,
+    blue: f64,
+    ground: f64,
+    level: f64,
+}
+
+const NORMAL_LIGHTING_KEYS: LightingKeySet = LightingKeySet {
+    ambient: "Ambient",
+    red: "Red",
+    green: "Green",
+    blue: "Blue",
+    ground: "Ground",
+    level: "Level",
+};
+
+const NORMAL_LIGHTING_DEFAULTS: RawLightingProfile = RawLightingProfile {
+    ambient: 1.0,
+    red: 1.0,
+    green: 1.0,
+    blue: 1.0,
+    ground: 0.05,
+    level: 0.008,
+};
+
+const ION_LIGHTING_KEYS: LightingKeySet = LightingKeySet {
+    ambient: "IonAmbient",
+    red: "IonRed",
+    green: "IonGreen",
+    blue: "IonBlue",
+    ground: "IonGround",
+    level: "IonLevel",
+};
+
+const ION_LIGHTING_DEFAULTS: RawLightingProfile = RawLightingProfile {
+    ambient: 0.87,
+    red: 0.30,
+    green: 0.40,
+    blue: 0.75,
+    ground: 0.0,
+    level: 0.0,
+};
+
+const DOMINATOR_LIGHTING_KEYS: LightingKeySet = LightingKeySet {
+    ambient: "DominatorAmbient",
+    red: "DominatorRed",
+    green: "DominatorGreen",
+    blue: "DominatorBlue",
+    ground: "DominatorGround",
+    level: "DominatorLevel",
+};
+
+const DOMINATOR_LIGHTING_DEFAULTS: RawLightingProfile = RawLightingProfile {
+    ambient: 1.5,
+    red: 0.85,
+    green: 0.2,
+    blue: 0.3,
+    ground: 0.0,
+    level: 0.0,
+};
+
+impl RawLightingProfile {
+    fn read(
+        section: &crate::rules::ini_parser::IniSection,
+        keys: LightingKeySet,
+        defaults: Self,
+    ) -> Self {
+        Self {
+            ambient: section.read_double(keys.ambient, defaults.ambient),
+            red: section.read_double(keys.red, defaults.red),
+            green: section.read_double(keys.green, defaults.green),
+            blue: section.read_double(keys.blue, defaults.blue),
+            ground: section.read_double(keys.ground, defaults.ground),
+            level: section.read_double(keys.level, defaults.level),
+        }
+    }
+
+    /// 006838F7/00683901 reset internal Ground/Level to 50/8. Missing keys
+    /// retain those values; map-authored .20/.032 instead parse to 200/32.
+    fn to_scenario_units(self) -> LightingProfileUnits {
+        LightingProfileUnits {
+            ambient_percent: quantize_scenario_light(self.ambient, 100),
+            red_percent: quantize_scenario_light(self.red, 100),
+            green_percent: quantize_scenario_light(self.green, 100),
+            blue_percent: quantize_scenario_light(self.blue, 100),
+            ground_units: quantize_scenario_light(self.ground, GROUND_LEVEL_UNIT_SCALE),
+            level_units: quantize_scenario_light(self.level, GROUND_LEVEL_UNIT_SCALE),
+        }
+    }
+}
+
+fn lighting_config_from_raw(
+    normal: RawLightingProfile,
+    ion: RawLightingProfile,
+) -> LightingConfig {
+    LightingConfig {
+        ambient: normal.ambient as f32,
+        red: normal.red as f32,
+        green: normal.green as f32,
+        blue: normal.blue as f32,
+        ground: normal.ground as f32,
+        level: normal.level as f32,
+        ion_ambient: ion.ambient as f32,
+        ion_red: ion.red as f32,
+        ion_green: ion.green as f32,
+        ion_blue: ion.blue as f32,
+        ion_ground: ion.ground as f32,
+        ion_level: ion.level as f32,
+    }
+}
+
+/// Parse `[Lighting]` once into both the presentation [`LightingConfig`] and
+/// the scenario-unit [`ParsedLightingProfiles`].
+pub fn parse_map_lighting(ini: &IniFile) -> ParsedMapLighting {
+    let Some(section) = ini.section("Lighting") else {
+        return ParsedMapLighting::default();
+    };
+    let normal = RawLightingProfile::read(section, NORMAL_LIGHTING_KEYS, NORMAL_LIGHTING_DEFAULTS);
+    let ion = RawLightingProfile::read(section, ION_LIGHTING_KEYS, ION_LIGHTING_DEFAULTS);
+    // `ScenarioClass::Read_INI_Basic @ 0x00689E90` (`0x0068AAFD..
+    // 0x0068AC9A`): each default is the Set_Defaults value (`0x00683915..
+    // 0x006839B7`) times 0.01 (double) or 0.001f, and each read
+    // converts like the Ion keys.
+    let dominator =
+        RawLightingProfile::read(section, DOMINATOR_LIGHTING_KEYS, DOMINATOR_LIGHTING_DEFAULTS);
+    let dominator_change_rate = quantize_scenario_light(
+        section.read_double(
+            "DominatorAmbientChangeRate",
+            f64::from(DOMINATOR_CHANGE_RATE_DEFAULT as f32 * 0.001_f32),
+        ),
+        GROUND_LEVEL_UNIT_SCALE,
+    );
+    // `0x0068AAD5..0x0068AAFD`, before the Dominator keys: the stored
+    // Set_Defaults value is the default, and the answer goes straight to
+    // `Math::ftol` (no scale or bias).
+    let nuke_change_rate = crate::util::native_x87::MaskedX87Chop53::ftol_i32_low_masked(
+        crate::util::native_x87::MaskedX87Chop53::load_f64(
+            crate::util::native_x87::NativeF64Bits::from_bits(
+                section
+                    .read_double("NukeAmbientChangeRate", f64::from(NUKE_CHANGE_RATE_DEFAULT))
+                    .to_bits(),
+            ),
+        ),
+    );
+    ParsedMapLighting {
+        config: lighting_config_from_raw(normal, ion),
+        profiles: ParsedLightingProfiles {
+            normal: normal.to_scenario_units(),
+            ion: ion.to_scenario_units(),
+            dominator: dominator.to_scenario_units(),
+            dominator_change_rate,
+            nuke_change_rate,
+        },
+    }
+}
+
 /// Parse [Lighting] section from a map INI file.
 pub fn parse_lighting(ini: &IniFile) -> LightingConfig {
-    let section = match ini.section("Lighting") {
-        Some(s) => s,
-        None => return LightingConfig::default(),
+    let Some(section) = ini.section("Lighting") else {
+        return LightingConfig::default();
     };
-    LightingConfig {
-        ambient: section.read_double("Ambient", 1.0) as f32,
-        red: section.read_double("Red", 1.0) as f32,
-        green: section.read_double("Green", 1.0) as f32,
-        blue: section.read_double("Blue", 1.0) as f32,
-        ground: section.read_double("Ground", 0.05) as f32,
-        level: section.read_double("Level", 0.008) as f32,
-        ion_ambient: section.read_double("IonAmbient", 0.87) as f32,
-        ion_red: section.read_double("IonRed", 0.30) as f32,
-        ion_green: section.read_double("IonGreen", 0.40) as f32,
-        ion_blue: section.read_double("IonBlue", 0.75) as f32,
-        ion_ground: section.read_double("IonGround", 0.0) as f32,
-        ion_level: section.read_double("IonLevel", 0.0) as f32,
-    }
+    let normal = RawLightingProfile::read(section, NORMAL_LIGHTING_KEYS, NORMAL_LIGHTING_DEFAULTS);
+    let ion = RawLightingProfile::read(section, ION_LIGHTING_KEYS, ION_LIGHTING_DEFAULTS);
+    lighting_config_from_raw(normal, ion)
 }
 
 /// Parse the fixed integer ScenarioClass lighting fields without a second
@@ -922,62 +1088,7 @@ pub fn parse_lighting(ini: &IniFile) -> LightingConfig {
 /// single-precision scan widened to double; each consumer then applies its
 /// own scale, +0.01 bias, and truncate-toward-zero conversion.
 pub fn parse_lighting_profiles(ini: &IniFile) -> ParsedLightingProfiles {
-    let Some(section) = ini.section("Lighting") else {
-        return ParsedLightingProfiles::default();
-    };
-    let percent =
-        |key: &str, default: f64| quantize_scenario_light(section.read_double(key, default), 100);
-    // 006838F7/00683901 reset internal Ground/Level to 50/8. Missing keys
-    // retain those values; map-authored .20/.032 instead parse to 200/32.
-    let ground_level = |key: &str, default: f64| {
-        quantize_scenario_light(section.read_double(key, default), GROUND_LEVEL_UNIT_SCALE)
-    };
-    ParsedLightingProfiles {
-        normal: LightingProfileUnits {
-            ambient_percent: percent("Ambient", 1.0),
-            red_percent: percent("Red", 1.0),
-            green_percent: percent("Green", 1.0),
-            blue_percent: percent("Blue", 1.0),
-            ground_units: ground_level("Ground", 0.05),
-            level_units: ground_level("Level", 0.008),
-        },
-        ion: LightingProfileUnits {
-            ambient_percent: percent("IonAmbient", 0.87),
-            red_percent: percent("IonRed", 0.30),
-            green_percent: percent("IonGreen", 0.40),
-            blue_percent: percent("IonBlue", 0.75),
-            ground_units: ground_level("IonGround", 0.0),
-            level_units: ground_level("IonLevel", 0.0),
-        },
-        // `ScenarioClass::Read_INI_Basic @ 0x00689E90` (`0x0068AAFD..
-        // 0x0068AC9A`): each default is the Set_Defaults value (`0x00683915..
-        // 0x006839B7`) times 0.01 (double) or 0.001f, and each read
-        // converts like the Ion keys.
-        dominator: LightingProfileUnits {
-            ambient_percent: percent("DominatorAmbient", 1.5),
-            red_percent: percent("DominatorRed", 0.85),
-            green_percent: percent("DominatorGreen", 0.2),
-            blue_percent: percent("DominatorBlue", 0.3),
-            ground_units: ground_level("DominatorGround", 0.0),
-            level_units: ground_level("DominatorLevel", 0.0),
-        },
-        dominator_change_rate: ground_level(
-            "DominatorAmbientChangeRate",
-            f64::from(DOMINATOR_CHANGE_RATE_DEFAULT as f32 * 0.001_f32),
-        ),
-        // `0x0068AAD5..0x0068AAFD`, before the Dominator keys: the stored
-        // Set_Defaults value is the default, and the answer goes straight to
-        // `Math::ftol` (no scale or bias).
-        nuke_change_rate: crate::util::native_x87::MaskedX87Chop53::ftol_i32_low_masked(
-            crate::util::native_x87::MaskedX87Chop53::load_f64(
-                crate::util::native_x87::NativeF64Bits::from_bits(
-                    section
-                        .read_double("NukeAmbientChangeRate", f64::from(NUKE_CHANGE_RATE_DEFAULT))
-                        .to_bits(),
-                ),
-            ),
-        ),
-    }
+    parse_map_lighting(ini).profiles
 }
 
 /// `DominatorAmbientChangeRate=`'s Set_Defaults value (`0x00683941`).
@@ -1806,6 +1917,51 @@ mod tests {
                     "INI {text:?} height {height}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn parse_map_lighting_matches_individual_config_and_profile_parsers() {
+        for text in [
+            "",
+            "[Lighting]\n",
+            "[Lighting]\nAmbient=0.85\nRed=1.1\nGreen=0.9\nBlue=0.8\nGround=0.20\nLevel=0.032\n\
+             IonAmbient=0.72\nIonRed=0.45\nIonGreen=0.55\nIonBlue=0.95\nIonGround=0.10\nIonLevel=0.015\n\
+             DominatorAmbient=1.25\nDominatorRed=0.9\nDominatorGreen=0.3\nDominatorBlue=0.4\n\
+             DominatorAmbientChangeRate=0.004\nNukeAmbientChangeRate=3\n",
+        ] {
+            let ini = IniFile::from_str(text);
+            let combined = parse_map_lighting(&ini);
+            let config = parse_lighting(&ini);
+            let profiles = parse_lighting_profiles(&ini);
+            assert_eq!(combined.config.ambient.to_bits(), config.ambient.to_bits());
+            assert_eq!(combined.config.red.to_bits(), config.red.to_bits());
+            assert_eq!(combined.config.green.to_bits(), config.green.to_bits());
+            assert_eq!(combined.config.blue.to_bits(), config.blue.to_bits());
+            assert_eq!(combined.config.ground.to_bits(), config.ground.to_bits());
+            assert_eq!(combined.config.level.to_bits(), config.level.to_bits());
+            assert_eq!(
+                combined.config.ion_ambient.to_bits(),
+                config.ion_ambient.to_bits()
+            );
+            assert_eq!(combined.config.ion_red.to_bits(), config.ion_red.to_bits());
+            assert_eq!(
+                combined.config.ion_green.to_bits(),
+                config.ion_green.to_bits()
+            );
+            assert_eq!(
+                combined.config.ion_blue.to_bits(),
+                config.ion_blue.to_bits()
+            );
+            assert_eq!(
+                combined.config.ion_ground.to_bits(),
+                config.ion_ground.to_bits()
+            );
+            assert_eq!(
+                combined.config.ion_level.to_bits(),
+                config.ion_level.to_bits()
+            );
+            assert_eq!(combined.profiles, profiles);
         }
     }
 

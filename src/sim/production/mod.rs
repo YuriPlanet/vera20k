@@ -148,6 +148,8 @@ pub(crate) use self::factory_ai::{
     detach_all as detach_building_factory, factory_ai, npatch_ai_limit_reached,
 };
 #[cfg(any(test, feature = "test-support"))]
+pub use self::factory_ai::{start_one_stock_ai_vehicle_for_test,start_one_stock_ai_mobile_for_test};
+#[cfg(any(test, feature = "test-support"))]
 pub use self::factory_lifecycle::complete_held_building_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::factory_lifecycle::construct_active_factory_fixture;

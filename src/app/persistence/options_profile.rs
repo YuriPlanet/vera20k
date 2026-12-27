@@ -340,6 +340,9 @@ pub struct RetailOptionsProfile {
     /// Unit Rebalance box (`PersonalRules::set_unit_rebalance`). Off by
     /// default.
     unit_rebalance: bool,
+    /// `[VERA] DropshipLoadout=`: the skirmish Game Options' Dropships box
+    /// (`PersonalRules::set_dropship_loadout`). Off by default.
+    dropship_loadout: bool,
     /// [VERA] RetailPathfinding remembers the skirmish choice only.
     retail_pathfinding: bool,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
@@ -679,6 +682,7 @@ impl Default for RetailOptionsProfile {
             terrain_deformation: false,
             fix_original_bugs: false,
             unit_rebalance: false,
+            dropship_loadout: false,
             retail_pathfinding: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
@@ -750,7 +754,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 91 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 92 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1079,6 +1083,7 @@ impl RetailOptionsProfile {
             );
             self.fix_original_bugs = vera.read_bool("FixOriginalBugs", self.fix_original_bugs);
             self.unit_rebalance = vera.read_bool("UnitRebalance", self.unit_rebalance);
+            self.dropship_loadout = vera.read_bool("DropshipLoadout", self.dropship_loadout);
             self.set_production_queue_limit(
                 vera.read_int("ProductionQueueLimit", self.production_queue_limit),
             );
@@ -1541,6 +1546,10 @@ impl RetailOptionsProfile {
                     format_bool(self.unit_rebalance).to_string(),
                 ),
                 (
+                    "DropshipLoadout",
+                    format_bool(self.dropship_loadout).to_string(),
+                ),
+                (
                     "RetailPathfinding",
                     format_bool(self.retail_pathfinding).to_string(),
                 ),
@@ -1944,6 +1953,7 @@ impl RetailOptionsProfile {
         }
         rules.set_fix_original_bugs(self.fix_original_bugs());
         rules.set_unit_rebalance(self.unit_rebalance());
+        rules.set_dropship_loadout(self.dropship_loadout());
         rules.set_production_queue_limit(self.production_queue_limit());
         rules.set_retail_pathfinding(self.retail_pathfinding());
         rules.set_building_production_queue(self.building_production_queue());
@@ -1992,6 +2002,13 @@ impl RetailOptionsProfile {
     }
     pub fn set_unit_rebalance(&mut self, on: bool) {
         self.unit_rebalance = on;
+    }
+
+    pub fn dropship_loadout(&self) -> bool {
+        self.dropship_loadout
+    }
+    pub fn set_dropship_loadout(&mut self, on: bool) {
+        self.dropship_loadout = on;
     }
 
     pub fn retail_pathfinding(&self) -> bool {
@@ -4066,12 +4083,14 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(!defaults.terrain_deformation && !defaults.skirmish_cheats);
         assert!(!defaults.fix_original_bugs);
         assert!(!defaults.unit_rebalance);
+        assert!(!defaults.dropship_loadout);
         assert!(!defaults.retail_pathfinding);
         let mut profile = read(
-            b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\nUnitRebalance=yes\nRetailPathfinding=yes\n",
+            b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\nUnitRebalance=yes\nDropshipLoadout=yes\nRetailPathfinding=yes\n",
         );
         assert!(profile.personal_rules().retail_pathfinding());
         assert!(profile.personal_rules().unit_rebalance());
+        assert!(profile.personal_rules().dropship_loadout());
         assert!(profile.terrain_deformation && profile.fix_original_bugs && profile.unit_rebalance);
         assert!(!profile.skirmish_cheats);
         profile.skirmish_cheats = true;
@@ -4080,16 +4099,19 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(enabled.terrain_deformation && enabled.skirmish_cheats);
         assert!(enabled.fix_original_bugs);
         assert!(enabled.unit_rebalance);
+        assert!(enabled.dropship_loadout);
         assert!(enabled.retail_pathfinding);
         profile.terrain_deformation = false;
         profile.fix_original_bugs = false;
         profile.unit_rebalance = false;
+        profile.dropship_loadout = false;
         profile.retail_pathfinding = false;
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
         assert!(!disabled.fix_original_bugs);
         assert!(!disabled.unit_rebalance);
+        assert!(!disabled.dropship_loadout);
         assert!(!disabled.retail_pathfinding);
     }
 

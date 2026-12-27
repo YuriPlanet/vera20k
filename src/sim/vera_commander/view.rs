@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use vera20k_util::util::lookup_hash::{LookupMap, LookupSet};
 
-use super::model::{Force, Kind, Profile, Profiles, distance_sq};
+use super::model::{Force, Kind, Profile, Profiles, TechSite, distance_sq};
 use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
 use crate::sim::intern::InternedId;
@@ -670,7 +670,7 @@ impl View {
             let site = (contact.id, contact.cell);
             if row.tech && !relations.allied(contact.owner)
                 && !(relations.enemy(contact.owner)
-                    && interner.resolve(contact.type_id).eq_ignore_ascii_case("CAOUTP")
+                    && profiles.get(contact.type_id).is_some_and(|p| p.tech_site == Some(TechSite::Outpost))
                     && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen))
             {
                 tech.push(site);

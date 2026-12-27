@@ -71,7 +71,10 @@ fn refused_newest_option(session: &mut MatchSession) -> Option<&'static str> {
         return None;
     }
     let mut options = session.network_setup()?.options.clone();
-    let line = if !options.seat_credits.is_empty() {
+    let line = if options.host_rules.dropship_loadout {
+        options.host_rules.dropship_loadout = false;
+        "VERA:DropshipLoadoutNotTaken"
+    } else if !options.seat_credits.is_empty() {
         options.seat_credits.clear();
         "VERA:SeatCreditsNotTaken"
     } else if options.host_rules.automation_allowed {
@@ -542,6 +545,7 @@ mod tests {
         launch.options.host_rules.superweapon_limit = 7;
         launch.options.host_rules.fix_original_bugs = true;
         launch.options.host_rules.unit_rebalance = true;
+        launch.options.host_rules.dropship_loadout = true;
         launch.options.host_rules.retail_pathfinding = true;
         launch.options.host_rules.automation_allowed = true;
         launch.options.seat_credits = vec![crate::skirmish_launch::SeatCredits {
@@ -552,7 +556,15 @@ mod tests {
         let mut room = MatchSession::default();
         room.enter_network(NetworkReturnContext::Wol);
         room.accept_network_setup(launch, true, None, true).unwrap();
-        // The seats' own credits are the newest option, so they go first.
+        // Dropships are the newest option, so they go first, then the
+        // seats' own credits.
+        assert_eq!(
+            refused_newest_option(&mut room),
+            Some("VERA:DropshipLoadoutNotTaken")
+        );
+        let options = &room.network_setup().unwrap().options;
+        assert!(!options.host_rules.dropship_loadout);
+        assert!(!options.seat_credits.is_empty());
         assert_eq!(
             refused_newest_option(&mut room),
             Some("VERA:SeatCreditsNotTaken")

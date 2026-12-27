@@ -195,6 +195,11 @@ pub fn techno_refund(
     let object = interner.object_type(entity.type_ref(), rules)?;
     let owner = entity.owner();
     let house = houses.get(&owner)?;
+    // A free copy has no paid principal. This also covers the native
+    // grinder/repair sale receiver, even after an ownership change.
+    if rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) && entity.is_match_free_clone() {
+        return Some(0);
+    }
     Some(prospective_refund(rules, object, house, session.rule_policy()))
 }
 
