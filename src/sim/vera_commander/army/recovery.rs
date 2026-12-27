@@ -267,11 +267,12 @@ pub(super) fn pull_back(
                 continue;
             }
         }
-        let mechanic = mechanics.iter().copied()
+        let mut candidates: Vec<_> = mechanics.iter().copied()
             .filter(|&(m, kit)| !naval && m.id != u.id && !orders.held(m.id)
                 && kit.repair[p.armor] > 0 && reachable(m.cell))
-            .min_by_key(|&(m, _)| (distance_sq(u.cell, m.cell), m.id));
-        let meeting = mechanic.and_then(|(m, kit)| {
+            .collect();
+        candidates.sort_unstable_by_key(|&(m, _)| (distance_sq(u.cell, m.cell), m.id));
+        let meeting = candidates.into_iter().find_map(|(m, kit)| {
             let distance = distance_sq(m.cell, u.cell);
             if !prefer_mobile(distance, bay.map(|(b, _, _)| distance_sq(b.cell, u.cell)),
                 quiet, crate::sim::credit_income::available_money(sim.houses(), view.owner))
@@ -510,4 +511,17 @@ fn a_retreating_tank_leaves_fire_before_calling_the_mechanic() {
         }
     }
     assert!(moved);
+
+    // The nearer mechanic is immune, but all of its neighboring cells
+    // expose the tank. The original meeting point is still usable.
+    let near = sim.spawn_object("FIX", "Russians", 26, 22, 0, &rules).unwrap();
+    let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let mut state = ArmyState { mode: Mode::Retreat, ..Default::default() };
+    let mut orders = Orders::new(owner, 120, 120);
+    let resting = pull_back(&sim, &rules, &view, &profiles, &mut state, &mut orders);
+    assert!(resting.contains(&mechanic) && !resting.contains(&near));
+    assert!(orders.groups().iter().flatten().any(|order| matches!(order.payload,
+        Command::Move { entity_id, target_rx, target_ry } if entity_id == tank
+            && distance_sq((target_rx, target_ry), repairer.cell) == 1
+    )));
 }
