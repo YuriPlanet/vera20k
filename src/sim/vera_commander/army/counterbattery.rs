@@ -25,27 +25,43 @@ fn a_nearby_boomer_across_a_strip_of_land_is_unreachable() {
 }
 
 pub(crate) fn threatens(e: &Seen, view: &View, profiles: &Profiles) -> bool {
+    urgency(e, view, profiles) > 0
+}
+
+// Leave time for a surface intercept. Distinguish approaching ships from
+// launchers already in range of a yard, instead of sorting only by HP.
+pub(super) fn urgency(e: &Seen, view: &View, profiles: &Profiles) -> u8 {
     if e.invulnerable || !matches!(e.kind, Kind::Naval | Kind::Vehicle) {
-        return false;
+        return 0;
     }
-    let Some(p) = profiles.get(e.type_id) else {
-        return false;
-    };
+    let Some(p) = profiles.get(e.type_id) else { return 0 };
     if p.flies || p.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE {
-        return false;
+        return 0;
     }
-    let reach = p.ground_range.min(64) + 5;
-    view.own.iter().any(|u| {
-        (u.kind.building() || u.kind == Kind::Harvester)
-            && distance_sq(u.cell, e.cell) <= reach * reach
-            && profiles
-                .get(u.type_id)
-                .is_some_and(|asset| p.rate_vs(asset) > 0)
-    })
+    let range = p.ground_range.min(64);
+    let warning = range + if e.kind == Kind::Naval { 12 } else { 5 };
+    view.own.iter().filter_map(|u| {
+        if !u.kind.building() && u.kind != Kind::Harvester { return None; }
+        let d = distance_sq(u.cell, e.cell);
+        if d > warning * warning { return None; }
+        let asset = profiles.get(u.type_id)?;
+        if p.rate_vs(asset) <= 0 { return None; }
+        Some(if d > (range + 2).pow(2) { 1 }
+            else if asset.construction_yard { 3 } else { 2 })
+    }).max().unwrap_or(0)
+}
+
+// Keep the ordinary kill tier intact for sortie size and readiness checks.
+pub(super) fn air_rank(
+    e: &Seen, view: &View, profiles: &Profiles, rank: (u8, i64), enabled: bool,
+) -> (u8, (u8, i64)) {
+    let urgent = enabled && rank.1 > 0 && e.kind == Kind::Naval;
+    (if urgent { urgency(e, view, profiles).saturating_sub(1) } else { 0 }, rank)
 }
 
 pub(super) fn respond(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
@@ -63,6 +79,7 @@ pub(super) fn respond(
         profile.hits_air().then_some((unit.cell, profile))
     }).collect();
     let mut targets = Vec::new();
+    let mut sheltered = BTreeSet::new();
     for e in view
         .contacts()
         .filter(|e| !e.invulnerable && matches!(e.kind, Kind::Naval | Kind::Vehicle))
@@ -70,7 +87,12 @@ pub(super) fn respond(
         let Some(p) = profiles.get(e.type_id) else {
             continue;
         };
-        let siege = threatens(e, view, profiles);
+        if crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id) {
+            sheltered.insert(e.id);
+            continue;
+        }
+        let danger = urgency(e, view, profiles);
+        let siege = danger > 0;
         if !siege
             && !(p.hits_ships
                 && screens.iter().any(|&(cell, aa)| {
@@ -80,10 +102,14 @@ pub(super) fn respond(
         {
             continue;
         }
-        targets.push((!siege, e.hp, e.id, e, p));
+        let committed = fleet.iter().any(|ship| state.orders.get(&ship.id)
+            .is_some_and(|o| o.kind == ATTACK && o.target == e.id
+                && view.frame.saturating_sub(o.frame) < 180));
+        targets.push(((std::cmp::Reverse(danger), !committed, e.hp, e.id), e, p));
     }
-    targets.sort_by_key(|t| (t.0, t.1, t.2));
-    for (support, _, _, e, p) in targets {
+    targets.sort_by_key(|t| t.0);
+    for ((std::cmp::Reverse(danger), _, _, _), e, p) in targets {
+        let support = danger == 0;
         let mut ships: Vec<_> = fleet
             .iter()
             .copied()
@@ -103,6 +129,8 @@ pub(super) fn respond(
             })
             .collect();
         ships.sort_by_key(|s| (
+            !state.orders.get(&s.id).is_some_and(|o| o.kind == ATTACK && o.target == e.id
+                && view.frame.saturating_sub(o.frame) < 180),
             !profiles.get(s.type_id).is_some_and(specialist),
             distance_sq(s.cell, e.cell), s.id));
         ships.truncate(3);
@@ -112,8 +140,17 @@ pub(super) fn respond(
         orders.attack(state, &ships, e);
         fleet.retain(|s| !ships.iter().any(|u| u.id == s.id));
     }
+    // Cancel an approach if the victim entered a protected yard en route.
+    // Do not touch a ship already reassigned to a reachable threat above.
+    for ship in fleet.iter().filter(|ship| !ship.docked && !orders.held(ship.id)).copied().collect::<Vec<_>>() {
+        if let Some(crate::sim::combat::TargetKind::Entity(id)) = sim.entities().attack_target_of(ship.id)
+            && sheltered.contains(&id)
+        {
+            orders.push([Command::Stop { entity_id: ship.id }]);
+            state.orders.remove(&ship.id);
+        }
+    }
 }
-
 
 /// Prefer a dedicated ship killer over an AA picket or another bomber.
 pub(crate) fn hunter(p: &Profile, target: &Profile) -> bool {
@@ -142,4 +179,47 @@ fn retail_interceptors_are_distinct_from_bombardment_and_air_cover() {
     for name in ["HYD","DRED","CARRIER"] {assert!(!specialist(get(name)));}
     assert!(!hunter(get("HYD"),get("BSUB")));
     assert!(hunter(get("DEST"),get("BSUB")));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn keep_the_intercept_until_the_ship_is_sheltered() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    crate::sim::arena_fixture::flood(&mut sim, rules, 96, (32..64).flat_map(|x| (32..64).map(move |y| (x, y))));
+    let pier = sim.spawn_object("NAYARD", "Russians", 40, 40, 0, rules).unwrap();
+    let launcher = sim.spawn_object("DRED", "Russians", 48, 40, 0, rules).unwrap();
+    sim.entities_mut_for_test().get_mut(launcher).unwrap().position.set_rx_for_test(40);
+    let profiles = Profiles::new(sim.interner(), rules);
+    let key = |name| sim.interner().get(name).unwrap();
+    let yard = Own { type_id: key("GACNST"), kind: Kind::Building, ..engineer_at(101, (25,40)) };
+    let ship = Own { type_id: key("DEST"), kind: Kind::Naval, ..engineer_at(102, (39,40)) };
+    let mut view = huts_view(1000, vec![yard], vec![]);
+    let enemy = Seen {
+        id: launcher, type_id: key("DRED"), kind: Kind::Naval, owner: key("Russians"),
+        hp: 800, cell: (40,40), cargo: vec![], invulnerable: false, on_bridge: false,
+    };
+    assert_eq!(urgency(&enemy, &view, &profiles), 3);
+    let mut far = enemy.clone();
+    far.cell.0 = 25 + profiles.get(enemy.type_id).unwrap().ground_range as u16 + 10;
+    assert_eq!(urgency(&far, &view, &profiles), 1);
+    assert!(air_rank(&enemy, &view, &profiles, (1, 3), true)
+        > air_rank(&far, &view, &profiles, (3, 90), true));
+    let other = Seen { id: 5000, hp: 500, cell: (41,40), ..enemy.clone() };
+    view.seen = vec![other, enemy];
+    let run = |sim: &Simulation| {
+        let mut state = ArmyState::default();
+        state.orders.insert(ship.id, LastOrder { kind: ATTACK, frame: 970, target: launcher });
+        let mut orders = Orders::new(view.owner, 0, view.frame);
+        respond(sim, rules, &view, &profiles, &mut state, &mut orders, &mut vec![&ship]);
+        state.orders[&ship.id].target
+    };
+    assert_eq!(run(&sim), launcher);
+    sim.entities_mut_for_test().get_mut(launcher).unwrap().mark_live_contact_with(pier);
+    assert!(crate::sim::commander_bridge::strike_sheltered(&sim, rules, launcher));
+    assert_eq!(run(&sim), 5000);
 }

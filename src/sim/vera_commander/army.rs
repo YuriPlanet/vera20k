@@ -2592,7 +2592,7 @@ pub(crate) fn think_keeping(
             strikes::screen_air(sim, view, profiles, state, orders, &mut naval);
         }
         if tuning.next_gen && !tuning.turtle {
-            counterbattery::respond(sim,view,profiles,state,orders,&mut naval);
+            counterbattery::respond(sim,rules,view,profiles,state,orders,&mut naval);
         }
         // Ships that hit aircraft keep to the water by the base while it
         // remembers enemy aircraft (`AirGuardShips=`); the navy goes on

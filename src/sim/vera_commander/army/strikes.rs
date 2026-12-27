@@ -171,7 +171,7 @@ pub(super) fn strike_air(
             .max()
             .unwrap_or(0)
             + SPLASH_MARGIN;
-        let mut best: Option<((u8, i64), &Seen, bool)> = None;
+        let mut best: Option<((u8, (u8, i64)), &Seen, bool)> = None;
         for object in &view.seen {
             let id = object.id;
             if claimed.contains(&id)
@@ -244,11 +244,12 @@ pub(super) fn strike_air(
                 hp,
                 score,
             );
+            let score = counterbattery::air_rank(object, view, profiles, score, tuning.next_gen);
             if best.is_none_or(|(s, other, _)| score > s || score == s && id < other.id) {
                 best = Some((score, object, anti_air == 0));
             }
         }
-        let Some(((tier, _), target, safe)) = best else {
+        let Some(((_, (tier, _)), target, safe)) = best else {
             break;
         };
         if below_quota(ready.len()) && (!safe || tier < 2) {

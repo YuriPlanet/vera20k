@@ -126,6 +126,7 @@ pub(super) fn plan<'a>(
             hp,
             whole * 100 / (60 + distance),
         );
+        let rank = counterbattery::air_rank(object, view, profiles, rank, tuning.next_gen);
         options.push((rank, object, worth, sortie, profile));
     }
     options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
@@ -141,7 +142,7 @@ pub(super) fn plan<'a>(
                 .then_some((other.cell, other.type_id, profile, other.hp))
         })
         .collect();
-    let mut best: Option<((u8, i64), StrikePlan<'a>)> = None;
+    let mut best: Option<((u8, (u8, i64)), StrikePlan<'a>)> = None;
     let mut support_strike: Option<StrikePlan<'a>> = None;
     let push = support::Push::current(view,state,profiles,tuning);
     for &(_, object, worth, sortie, profile) in options.iter().take(PLAN_TARGETS) {
@@ -210,6 +211,7 @@ pub(super) fn plan<'a>(
             hp,
             net,
         );
+        let net = counterbattery::air_rank(object, view, profiles, net, tuning.next_gen);
         if best
             .as_ref()
             .is_none_or(|(top, plan)| net > *top || net == *top && object.id < plan.target.id)
