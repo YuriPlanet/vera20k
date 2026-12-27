@@ -2214,12 +2214,9 @@ impl App {
         state.platform.frame_pacer.clear_render_continuation();
         // A slow PC's planned picture cost is paid every pass, drawn or not: a
         // hidden spawn window's passes seldom draw, and a slow GPU never
-        // skips. The fixed switch's is paid by drawn pictures only.
+        // skips. The fixed switch's is paid by drawn pictures only (below).
         let slow = crate::app::spawn_launch::SpawnSlowPc::of(&state.external_launch);
         crate::app::spawn_launch::SpawnSlowPc::spend(slow.draw);
-        if matches!(pass, FramePass::Draw) {
-            crate::app::spawn_launch::SpawnSlowPc::spend(slow.drawn);
-        }
         #[cfg(feature = "telemetry-dashboard")]
         crate::app::telemetry_capture::synchronize_observer(
             &mut state.diag,
@@ -2579,6 +2576,7 @@ impl App {
         let picture_cpu = crate::app::diagnostics::perf_recorder::CpuStart::now();
         let draw_started = Instant::now();
         state.diag.frame_timer.sample(draw_started);
+        crate::app::spawn_launch::SpawnSlowPc::spend(slow.drawn);
         let picture_cost = state.external_launch.cost_span();
 
         // A finished teardown slide destroys its dialog and runs the result
@@ -2692,6 +2690,9 @@ impl App {
         // With VSync the acquire waits for a free picture, for most of a
         // refresh once two are queued: the draw's wait, not its work.
         let acquire_started = Instant::now();
+        if let Some(screen) = state.external_launch.screen() {
+            screen.wait_for_picture();
+        }
         let Some(output) = state
             .renderer
             .gpu
@@ -4446,6 +4447,9 @@ impl App {
         let submission = state.renderer.gpu.hand_off_frame(encoder, output);
         crate::app::startup_timing::first_frame_submitted();
         let presented_at = Instant::now();
+        if let Some(screen) = state.external_launch.screen() {
+            screen.present(presented_at);
+        }
         // Startup is logged before the window exists. For update diagnostics,
         // distinguish that from presenting the first usable main menu.
         if presented_shell == PresentedShell::MainMenu
@@ -4670,7 +4674,8 @@ impl App {
             shell_capture.is_some() || hidden_run.is_some(),
             runtime_pass.screen_shake_offset,
             picture_clock,
-        );
+        )
+        .filter(|_| state.external_launch.screen().is_none());
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.chrome.shell_route(),

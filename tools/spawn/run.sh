@@ -25,6 +25,9 @@
 #                    frame pass and per simulation tick (and per tick outside
 #                    its reported cost), linear between points from the
 #                    match's start; tick delays of both add up
+#   SCREEN_HZ=N      every client draws an always changing picture for a screen
+#                    that refreshes N times a second, with VSync
+#                    (VERA20K_SPAWN_SCREEN_HZ); a hidden window waits for none
 #   AI=N             N computer houses after the humans (relay: PLAYERS=1 allowed)
 #   BOTS=A,B         bot module files that play the first computers ([HouseBots])
 #   STARTS=A,B,...   each source's start (-2 none); humans on one start share its House
@@ -147,6 +150,9 @@ while [ "$source" -lt "$players" ]; do
   fi
   if [ "$source" = "${SLOW:-none}" ]; then
     hooks="$hooks VERA20K_SPAWN_SLOW_DRAW_MS=${SLOW_DRAW_MS:-0} VERA20K_SPAWN_SLOW_TICK_MS=${SLOW_TICK_MS:-0} VERA20K_SPAWN_SLOW_PLAN=${SLOW_PLAN:-0:0:0}"
+  fi
+  if [ -n "${SCREEN_HZ:-}" ]; then
+    hooks="$hooks VERA20K_SPAWN_SCREEN_HZ=$SCREEN_HZ"
   fi
   rm -f "$out/p$source/spawn_result.json"
   # VERA20K_SPAWN_HIDDEN_WINDOW=1: invisible window, no Dock/menu bar entry.
