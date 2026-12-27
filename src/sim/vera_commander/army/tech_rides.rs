@@ -259,7 +259,24 @@ pub(super) fn dispatch(
             orders.hold(car.id);
             return;
         }
-        if goal.is_none() || car.passengers > 0 || view.frame.saturating_sub(ride.since) > 450 {
+        let boarding = eng.mission == Some(MissionType::Enter)
+            && state.orders.get(&eng.id).is_some_and(|o| o.kind == ENTER && o.target == car.id);
+        if car.passengers > 0 || view.frame.saturating_sub(ride.since) > 450 {
+            if boarding {
+                orders.push([Command::Stop { entity_id: eng.id }]);
+                state.orders.remove(&eng.id);
+                orders.hold(eng.id);
+            }
+            return;
+        }
+        if goal.is_none() {
+            // The enter order can finish after the destination disappears.
+            // Keep the pair reserved until the passenger list catches up.
+            if boarding {
+                orders.hold(eng.id);
+                orders.hold(car.id);
+                state.tech_ride = Some(ride);
+            }
             return;
         }
         if distance_sq(eng.cell, car.cell) > 25 || !ground_connected(sim, car.cell, eng.cell) {
@@ -338,6 +355,13 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
             ))
         );
         assert_eq!(state.orders[&eng].target, car);
+        let planned = std::mem::take(&mut view.tech);
+        view.own.iter_mut().find(|u| u.id == eng).unwrap().mission = Some(MissionType::Enter);
+        let mut entering = Orders::new(owner, 100, 100);
+        dispatch(&sim, &rules, &view, &profiles, &mut state, &mut entering);
+        assert!(entering.held(eng) && entering.held(car));
+        assert!(state.tech_ride.is_some_and(|r| !r.loaded));
+        view.tech = planned;
         sim.entities_mut_for_test()
             .get_mut(car)
             .unwrap()
