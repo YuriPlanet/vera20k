@@ -3583,8 +3583,8 @@ fn advance_with_team(
     // Long-range ground siege units focus visible defenses/power plants at
     // standoff range while the main screen advances in front.
     let firing = tactics::focus_siege_standoff(sim, view, profiles, tuning, state, orders, &group);
-    if tuning.next_gen && !firing.is_empty() {
-        escorts::cover(sim, view, profiles, state, orders, &group, &firing);
+    if tuning.next_gen && tuning.multi_tactics {
+        escorts::advance(sim, view, profiles, state, orders, &group, &firing, state.step);
     }
     let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
     if tuning.next_gen {

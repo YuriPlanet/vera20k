@@ -736,10 +736,12 @@ pub(super) fn focus_siege_standoff(
                 (!tuning.next_gen || orders.needs_fire(e))
                     && distance_sq(e.cell, unit.cell) <= reach * reach
                     && profiles.get(e.type_id).is_some_and(|their| {
-                        (e.kind == Kind::Defense || their.power > 0) && profile.rate_vs(their) > 0
+                        (e.kind == Kind::Defense || their.power > 0
+                            || tuning.next_gen && their.occupy_fire && !e.cargo.is_empty())
+                            && profile.rate_vs(their) > 0
                     })
             })
-            .min_by_key(|e| (e.kind != Kind::Defense, distance_sq(e.cell, unit.cell), e.id));
+            .min_by_key(|e| (e.kind != Kind::Defense && !(tuning.next_gen && !e.cargo.is_empty()), distance_sq(e.cell, unit.cell), e.id));
         if let Some(target) = target {
             orders.attack(state, &[unit], target);
             if tuning.next_gen {

@@ -728,3 +728,37 @@ fn mixed_home_guard_and_short_local_relief() {
     );
     assert!(quiet.into_groups().is_empty());
 }
+
+#[test]
+fn an_occupied_post_keeps_the_column_behind_its_battery() {
+    let f = Field::new();
+    let truck = Own { type_id: f.key("ARTYTRUCK"), ..f.tank(1) };
+    let mut view = huts_view(1000, vec![truck, f.tank(2), f.tank(3), f.tank(4)], vec![]);
+    let mut post = f.enemy(55, "POST", (21,10), 500);
+    post.cargo.push(f.key("RIFLE"));
+    view.seen.push(post);
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, 1000);
+    let group: Vec<_> = view.army().collect();
+    let firing = tactics::focus_siege_standoff(&f.sim, &view, &f.profiles, &f.tuning,
+        &mut state, &mut orders, &group);
+    assert_eq!(firing, vec![1]);
+    escorts::advance(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &firing, (21,10));
+    orders.attack_move(&mut state, &group, (21,10));
+    assert_eq!(state.orders[&1].target,55);
+    assert!((2..=4).all(|id| orders.held(id) && !state.orders.contains_key(&id)));
+}
+
+#[test]
+fn a_lone_escort_stays_close_before_the_first_shot() {
+    let f = Field::new();
+    let truck = Own { type_id: f.key("ARTYTRUCK"), ..f.tank(1) };
+    let view = huts_view(1000, vec![truck, f.tank(2)], vec![]);
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, 1000);
+    let group: Vec<_> = view.army().collect();
+    escorts::advance(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &[], (25,10));
+    orders.attack_move(&mut state, &group, (25,10));
+    assert_eq!(state.orders[&1].kind,ATTACK_MOVE);
+    assert!(orders.held(2));
+}
