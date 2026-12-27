@@ -583,11 +583,6 @@ export function createEngineController(deps: EngineControllerDeps) {
   let activeEngineProbeSeq = 0;
   let activeEngineProbePromise: Promise<void> | null = null;
   let skirmishRulesNeedRefresh = false;
-  let lastVersionProbedBin: string | null = null;
-
-  function resetLastVersionProbedBin(): void {
-    lastVersionProbedBin = null;
-  }
 
   async function ensureQuickMatchProbeReady(): Promise<void> {
     if (state.engine.liveProbeJson || !state.engine.veraBin || !isTauriRuntime() || state.user.activeMod) {
@@ -626,7 +621,6 @@ export function createEngineController(deps: EngineControllerDeps) {
       activeEngineProbePromise = null;
       const wasProbing = state.engine.probing;
       state.engine.probing = false;
-      lastVersionProbedBin = null;
       if (wasProbing) {
         renderAll();
       }
@@ -650,22 +644,15 @@ export function createEngineController(deps: EngineControllerDeps) {
     const probeLang = state.lang;
     const defaultsRead = loadMatchDefaults(!silent);
     const run = (async () => {
-      const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
-      if (binChanged) {
-        state.engine.versionStr = null;
-      }
       state.engine.probing = true;
       renderAll();
       try {
-        if (!silent || !state.engine.versionStr || binChanged) {
+        if (!silent || !state.engine.versionStr) {
           const ver = await queryVeraVersion(probeBin).catch(() => null);
           if (seq !== activeEngineProbeSeq || !target.isCurrent()) return;
           if (ver && typeof ver.version === 'string') {
             state.engine.versionStr = ver.version;
-            lastVersionProbedBin = probeBin;
           }
-        } else if (lastVersionProbedBin === null) {
-          lastVersionProbedBin = probeBin;
         }
         const probe = await runVeraProbe(
           probeBin,
@@ -679,7 +666,6 @@ export function createEngineController(deps: EngineControllerDeps) {
         skirmishRulesNeedRefresh = false;
         if (typeof probe.version === 'string') {
           state.engine.versionStr = probe.version;
-          lastVersionProbedBin = probeBin;
         }
         const camps = getProbeCampaigns();
         const groups = buildCampaignUiGroups(camps, {
@@ -1355,7 +1341,6 @@ export function createEngineController(deps: EngineControllerDeps) {
     ensureQuickMatchProbeReady,
     ensureSkirmishRulesReady,
     refreshEngineProbe,
-    resetLastVersionProbedBin,
     buildAchievementEvalContext,
     getEvaluatedAchievements,
     notifyUnlockedAchievements,

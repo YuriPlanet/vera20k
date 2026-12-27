@@ -1,9 +1,14 @@
 //! Planning Mode house orders (appendix 8.3 commands 28..30): the issue-time
 //! check, the records each order becomes and how events read them.
 
+use super::super::SimExtModulesExt;
 use super::*;
 use crate::sim::ext_modules::cell_ref;
 use crate::sim::world::intern_rule_type_ids;
+use vera20k_wasm_ext::triggers::{
+    ACTION_MODULE, ActionDef, ActionTarget, EventDef, EventRecord, Repeat, TriggerDef,
+};
+use vera20k_wasm_ext::{ActionParams, SimHost};
 
 fn rules() -> RuleSet {
     let drive = "Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
@@ -576,6 +581,310 @@ fn commanded_issuer_distinguishes_player_and_house_order_senders() {
     );
     assert_eq!(field_i32(&outbox.sim_events[2].record, 88), -1);
 }
+
+/// A global/module-action recorder for one event kind.
+fn outcome_recorder(kind: i32, key: i32) -> TriggerDef {
+    TriggerDef {
+        house: 0,
+        repeat: Repeat::Repeating,
+        difficulty: 7,
+        flags: 0,
+        decide_key: -1,
+        events: vec![EventDef {
+            kind,
+            op: 0,
+            interval: 0,
+            id: 0,
+            value: 0,
+            clauses: Vec::new(),
+        }],
+        actions: vec![ActionDef {
+            kind: ACTION_MODULE,
+            target: ActionTarget::Subject,
+            params: ActionParams {
+                id: key,
+                ..ActionParams::default()
+            },
+            text: String::new(),
+        }],
+    }
+}
+
+/// `OrderSucceeded` goes to a StandardPlayer seat only.
+const OUTCOME_SEAT: ModuleSource = ModuleSource::Bot(0);
+
+fn outcome_arena(rules: &RuleSet) -> (Simulation, [u64; 3]) {
+    let (mut sim, units) = arena(rules);
+    let policy = crate::skirmish_launch::BotSeatPolicy::StandardPlayer;
+    let claims = sim.ext_modules_mut().claims_mut_for_test();
+    assert!(claims.seat_bot_with_policy_for_test(0, 0, policy));
+    (sim, units)
+}
+
+#[test]
+fn order_succeeded_is_unknown_to_ordinary_modules() {
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let table = vera20k_wasm_ext::triggers::TABLE_EVENT;
+    let (known, status) = sim.with_module_host(&rules, ModuleSource::Map, |host| {
+        let def = outcome_recorder(EVENT_ORDER_SUCCEEDED, 0x100);
+        let (_, status) = host.create_trigger(&def).expect("a valid trigger");
+        (host.has_kind(table, EVENT_ORDER_SUCCEEDED), status)
+    });
+    assert_eq!((known, status), (false, Status::Unsupported));
+}
+
+/// Adds an outcome recorder for `kind`; `bind` is the actor for a `Commanded`
+/// subscription (its event scope is object).
+fn add_outcome_recorder(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    kind: i32,
+    key: i32,
+    bind: Option<u64>,
+) -> i64 {
+    let source = OUTCOME_SEAT;
+    let (handle, status) = sim.with_module_host(rules, source, |host| {
+        let (handle, status) = host
+            .create_trigger(&outcome_recorder(kind, key))
+            .expect("valid outcome trigger");
+        if status == Status::Ok
+            && let Some(actor) = bind
+        {
+            assert_eq!(
+                host.trigger_bind(handle, actor as i64)
+                    .expect("valid actor binding"),
+                Status::Ok,
+                "bind outcome subscription"
+            );
+        }
+        (handle, status)
+    });
+    assert_eq!(status, Status::Ok, "create event {kind} trigger");
+    handle
+}
+
+/// The records the map module received since the last drain.
+fn outcome_records(sim: &mut Simulation) -> Vec<EventRecord> {
+    let source = OUTCOME_SEAT;
+    let count = sim.module_triggers_mut().prepare_delivery(source);
+    sim.module_triggers_mut().take(source, count)
+}
+
+fn field(record: &EventRecord) -> (i32, i64, i64, i64, i64, i64, i64, i32) {
+    (
+        record.kind,
+        record.subject,
+        record.other,
+        record.house,
+        record.cell,
+        record.value,
+        record.value2,
+        record.id,
+    )
+}
+
+#[test]
+fn house_wide_successes_emit_order_succeeded_once_with_command_fields() {
+    let rules = rules();
+    let (mut sim, _) = outcome_arena(&rules);
+    let owner = sim.houses().order()[0];
+    let mtnk = sim.interner().get("MTNK").expect("MTNK interned");
+    // Only the new event is listened to: the outer outcome early-return must
+    // admit it without a Commanded or OrderRefused subscriber.
+    let succeeded = add_outcome_recorder(&mut sim, &rules, EVENT_ORDER_SUCCEEDED, 0x110, None);
+    let frame = sim.session().binary_frame();
+    let serial = |group: i64| (i64::from(frame) << 24) | group;
+    let mut effects = FrameEffects::default();
+    let house = super::super::house_ref(0);
+
+    let queue = CommandEnvelope::new(owner, 0, Command::QueueProduction { type_id: mtnk });
+    sim.raise_module_command_outcome_impl(
+        &rules,
+        &mut effects,
+        CommandSender::Player(None),
+        &queue,
+        Ok(()),
+    );
+    let got = outcome_records(&mut sim);
+    assert_eq!(got.len(), 1, "one success receipt for queue");
+    assert_eq!(
+        field(&got[0]),
+        (
+            EVENT_ORDER_SUCCEEDED,
+            0,
+            0,
+            house,
+            0,
+            9,
+            serial(1),
+            command_issuer::PLAYER
+        )
+    );
+    assert_eq!(got[0].trigger, succeeded);
+    assert_eq!(got[0].holder, 0);
+
+    let (rx, ry) = (7, 9);
+    let place = CommandEnvelope::new(
+        owner,
+        0,
+        Command::PlaceReadyBuilding {
+            type_id: mtnk,
+            rx,
+            ry,
+        },
+    );
+    sim.raise_module_command_outcome_impl(
+        &rules,
+        &mut effects,
+        CommandSender::HouseOrder,
+        &place,
+        Ok(()),
+    );
+    let got = outcome_records(&mut sim);
+    assert_eq!(got.len(), 1, "one success receipt for place");
+    assert_eq!(
+        field(&got[0]),
+        (
+            EVENT_ORDER_SUCCEEDED,
+            0,
+            0,
+            house,
+            cell_ref(rx, ry),
+            12,
+            serial(2),
+            command_issuer::SIM_MODULE
+        )
+    );
+
+    let take = CommandEnvelope::new(
+        owner,
+        0,
+        Command::PlaceProducedMobile {
+            category: ProductionCategory::Infantry,
+        },
+    );
+    sim.raise_module_command_outcome_impl(
+        &rules,
+        &mut effects,
+        CommandSender::ModuleOrder,
+        &take,
+        Ok(()),
+    );
+    let got = outcome_records(&mut sim);
+    assert_eq!(got.len(), 1, "one success receipt for take");
+    assert_eq!(
+        field(&got[0]),
+        (
+            EVENT_ORDER_SUCCEEDED,
+            0,
+            0,
+            house,
+            0,
+            27,
+            serial(3),
+            command_issuer::SIM_MODULE
+        )
+    );
+}
+
+#[test]
+fn actor_successes_keep_commanded_only() {
+    let rules = rules();
+    let (mut sim, [tank, ..]) = outcome_arena(&rules);
+    let owner = sim.houses().order()[0];
+    let _succeeded = add_outcome_recorder(&mut sim, &rules, EVENT_ORDER_SUCCEEDED, 0x120, None);
+    let _commanded = add_outcome_recorder(&mut sim, &rules, EVENT_COMMANDED, 0x121, Some(tank));
+    let mut effects = FrameEffects::default();
+
+    let deploy = CommandEnvelope::new(owner, 0, Command::DeployMcv { entity_id: tank });
+    sim.raise_module_command_outcome_impl(
+        &rules,
+        &mut effects,
+        CommandSender::Player(None),
+        &deploy,
+        Ok(()),
+    );
+    let got = outcome_records(&mut sim);
+    assert_eq!(got.len(), 1, "actor deploy gets one Commanded: {got:?}");
+    assert_eq!(
+        (got[0].kind, got[0].subject, got[0].value, got[0].id),
+        (EVENT_COMMANDED, tank as i64, 6, command_issuer::PLAYER)
+    );
+
+    let move_order = CommandEnvelope::new(
+        owner,
+        0,
+        Command::Move {
+            entity_id: tank,
+            target_rx: 10,
+            target_ry: 12,
+        },
+    );
+    sim.raise_module_command_outcome_impl(
+        &rules,
+        &mut effects,
+        CommandSender::HouseOrder,
+        &move_order,
+        Ok(()),
+    );
+    let got = outcome_records(&mut sim);
+    assert_eq!(got.len(), 1, "actor move gets one Commanded: {got:?}");
+    assert_eq!(
+        (got[0].kind, got[0].subject, got[0].value, got[0].id),
+        (EVENT_COMMANDED, tank as i64, 0, command_issuer::SIM_MODULE)
+    );
+    assert!(
+        !got.iter()
+            .any(|record| record.kind == EVENT_ORDER_SUCCEEDED),
+        "actor commands have no global success receipt"
+    );
+}
+
+#[test]
+fn refused_house_wide_command_emits_only_order_refused() {
+    let rules = rules();
+    let (mut sim, _) = outcome_arena(&rules);
+    let owner = sim.houses().order()[0];
+    let mtnk = sim.interner().get("MTNK").expect("MTNK interned");
+    let _succeeded = add_outcome_recorder(&mut sim, &rules, EVENT_ORDER_SUCCEEDED, 0x130, None);
+    let refused = add_outcome_recorder(&mut sim, &rules, EVENT_ORDER_REFUSED, 0x131, None);
+    let mut effects = FrameEffects::default();
+    let (rx, ry) = (7, 9);
+    let place = CommandEnvelope::new(
+        owner,
+        0,
+        Command::PlaceReadyBuilding {
+            type_id: mtnk,
+            rx,
+            ry,
+        },
+    );
+    sim.raise_module_command_outcome_impl(
+        &rules,
+        &mut effects,
+        CommandSender::HouseOrder,
+        &place,
+        Err(CommandRefusal::NotReady),
+    );
+    let got = outcome_records(&mut sim);
+    assert_eq!(got.len(), 1, "a refusal raises no success event: {got:?}");
+    assert_eq!(
+        field(&got[0]),
+        (
+            EVENT_ORDER_REFUSED,
+            0,
+            0,
+            super::super::house_ref(0),
+            cell_ref(rx, ry),
+            12,
+            i64::from(CommandRefusal::NotReady as i32),
+            -1
+        )
+    );
+    assert_eq!(got[0].trigger, refused as i64);
+}
+
 
 /// Bots can act out of seat order in one frame, as their triggers fire in the
 /// order they were raised. Their orders still go out seat by seat.

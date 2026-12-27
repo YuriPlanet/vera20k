@@ -1227,6 +1227,41 @@ pub struct BotSeat {
     pub file: String,
     /// 64 lowercase hex digits.
     pub sha256: String,
+    /// Host-selected read/write contract. Absent in older launches, which
+    /// therefore keep the original open module behavior.
+    #[serde(default, skip_serializing_if = "BotSeatPolicy::is_compatibility")]
+    pub policy: BotSeatPolicy,
+}
+
+/// How the host treats a bot seat (host-selected; never guest-selectable).
+/// `Compatibility` is the historical open simulation-module contract.
+/// `StandardPlayer` narrows reads, writes, orders and event subscriptions to
+/// the seat's ordinary-player view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum BotSeatPolicy {
+    #[default]
+    Compatibility,
+    StandardPlayer,
+}
+
+impl BotSeatPolicy {
+    /// Also the serde predicate that keeps old bot-seat JSON byte-identical.
+    pub const fn is_compatibility(&self) -> bool {
+        matches!(self, Self::Compatibility)
+    }
+
+    pub const fn is_standard_player(self) -> bool {
+        matches!(self, Self::StandardPlayer)
+    }
+
+    /// The extra checksum byte; compatible seats add none, so historical
+    /// checksums stay unchanged.
+    pub const fn checksum_tag(self) -> Option<u8> {
+        match self {
+            Self::Compatibility => None,
+            Self::StandardPlayer => Some(1),
+        }
+    }
 }
 
 /// The longest bot file name a launch admits, in bytes.

@@ -754,8 +754,117 @@ fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
         })
 }
 
-/// GAROBO is in the generic base plan even without a use for Robot
-/// Tanks. Require a planned purchase or an existing robot even on islands.
+/// The commander may already have replaced a destroyed lab or radar
+/// through a second plan node. Keep both slots available after another loss.
+pub(crate) fn redundant_tech(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    house: &crate::sim::house_state::HouseState,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> bool {
+    if !house.plays_commander()
+        || !house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|t| t.next_gen)
+        || !(rules.is_build_tech(&ty.id)
+            || rules
+                .build_radar_types
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&ty.id)))
+        || !crate::sim::ai_tech_sites::is_tech_building(ty)
+        || ty.helipad
+        || ty.number_of_docks > 1
+        || ty.power > 0
+        || ty.cloning
+        || ty.ore_purifier
+        || ty.factory_plant
+        || ty.secret_lab().enabled()
+        || ty.infantry_gain_self_heal != 0
+        || ty.units_gain_self_heal != 0
+        || ty.infantry_absorb
+        || ty.unit_absorb
+        || ty.sensors
+        || ty.produce_cash_amount > 0
+        || ty.super_weapon_per_building
+        || ty.sensor_array
+        || ty.psychic_detection_radius > 0
+    {
+        return false;
+    }
+    let Some(key) = interner.get(&ty.id) else {
+        return false;
+    };
+    substrate
+        .entities
+        .owned_ids(owner, EntityCategory::Structure)
+        .iter()
+        .any(|&id| {
+            substrate
+                .entities
+                .get_with_core(id)
+                .is_some_and(|(e, core)| {
+                    e.type_ref() == key && core.is_alive() && !core.status().in_limbo()
+                })
+        })
+}
+
+fn supplies_prerequisite(
+    rules: &RuleSet,
+    site: i32,
+    entry: crate::rules::prerequisite::Prerequisite,
+) -> bool {
+    use crate::rules::prerequisite::Prerequisite;
+    let center = Prerequisite::Building(site);
+    if rules.ares_form() && let Some(group) = rules.ares_prerequisite_group(entry) {
+        return group.members().contains(&center);
+    }
+    match entry {
+        Prerequisite::Group(group) => rules.prerequisite_list(group).contains(&center),
+        _ => entry == center,
+    }
+}
+
+impl crate::sim::house_state::HouseState {
+    /// Both planners see the same vehicle index. Match it to a center
+    /// the yard actually intends to build, including an order in progress.
+    pub fn planned_robot_center(
+        &self,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        vehicle: &ObjectType,
+    ) -> Option<i32> {
+        let current = self.ai_production().building_choice();
+        let planned = self.base_plan().nodes().iter()
+            .filter(|node| node.retry_count < crate::sim::commander_state::FAILED_SITES)
+            .map(|node| node.type_or_control);
+        std::iter::once(current).chain(planned)
+            .filter_map(|index| rules.building_type_at(index))
+            .filter(|ty| ty.powers_unit.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(&vehicle.id)))
+            .filter(|ty| crate::sim::production::owns_prerequisites(entities, interner, rules, self, ty))
+            .min_by_key(|ty| {
+                // Prefer a site that unlocks production. A captured or
+                // independently built vehicle can need power without it.
+                let site = ty.base_plan_type_index;
+                let unlocks = vehicle.ares_prerequisite_lists().any(|list| {
+                    let provides = |entry| supplies_prerequisite(rules, site, entry);
+                    list.iter().copied().any(provides) && list.iter().all(|&entry| {
+                        provides(entry) || crate::sim::production::prerequisite_on_map(
+                            entities, interner, rules, self, entry,
+                        )
+                    })
+                });
+                (site != current, !unlocks, rules.cost_of_with(ty, Some(self)), site)
+            })
+            .map(|ty| ty.base_plan_type_index)
+    }
+}
+
+/// A dedicated control center waits until its amphibious tank is
+/// planned, in production or already owned. Keep other base roles open.
 fn defer_robot_center(
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
@@ -764,24 +873,51 @@ fn defer_robot_center(
     owner: InternedId,
     ty: &ObjectType,
 ) -> bool {
-    if !ty.id.eq_ignore_ascii_case("GAROBO")
-        || !ty.powers_unit.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("ROBO"))
-        || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+    use crate::rules::locomotor_type::MovementZone;
+    let Some(name) = ty.powers_unit.as_deref() else { return false };
+    if !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        || !crate::sim::ai_tech_sites::is_tech_building(ty)
+        || ty.power > 0 || ty.radar || ty.spy_sat || ty.cloning || ty.factory_plant
+        || ty.ore_purifier || ty.produce_cash_amount > 0 || rules.is_build_tech(&ty.id)
+        || crate::sim::superweapon::type_super_weapons(ty).next().is_some()
     {
         return false;
     }
     let Some(commander) = house.vera_commander() else { return false };
-    let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, "ROBO") else { return false };
-    if commander.plan().unit.contains(&index)
-        || house.ai_unit_choices().get(UnitChoiceKind::Unit) == index
+    let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, name) else { return false };
+    let Some(vehicle) = rules.type_array_at(ObjectCategory::Vehicle, index) else { return false };
+    if !vehicle.powered_unit || vehicle.naval || vehicle.harvester || vehicle.speed <= 0
+        || vehicle.land_targeting == 1 || ground_reach(rules, vehicle) == 0
+        || !matches!(vehicle.movement_zone, MovementZone::Amphibious
+            | MovementZone::AmphibiousCrusher | MovementZone::AmphibiousDestroyer)
     {
         return false;
     }
-    !substrate.entities.owned_ids(owner, EntityCategory::Unit).iter().any(|&id| {
-        substrate.entities.get(id).is_some_and(|unit| {
-            interner.resolve(unit.type_ref()).eq_ignore_ascii_case("ROBO")
-        })
-    })
+    // A lab needed by the tank may itself depend on the center.
+    // Waiting for the tank order here would block both indefinitely.
+    let supplies = |entry| supplies_prerequisite(rules, ty.base_plan_type_index, entry);
+    if house.base_plan().nodes().iter().any(|node| {
+        if node.type_or_control == ty.base_plan_type_index {
+            return false;
+        }
+        let Some(other) = rules.building_type_at(node.type_or_control) else { return false };
+        other.ares_prerequisite_lists().any(|list| list.iter().copied().any(supplies))
+            && node_building(substrate, owner, node).is_none()
+            && !crate::sim::production::owns_prerequisites(
+                &substrate.entities, interner, rules, house, other,
+            )
+    }) {
+        return false;
+    }
+    let needed = commander.plan().unit.contains(&index)
+        || house.ai_unit_choices().get(UnitChoiceKind::Unit) == index
+        || substrate.entities.owned_ids(owner, EntityCategory::Unit).iter().any(|&id| {
+            substrate.entities.get(id).is_some_and(|unit| {
+                interner.resolve(unit.type_ref()).eq_ignore_ascii_case(&vehicle.id)
+            })
+        });
+    !needed || house.planned_robot_center(&substrate.entities, interner, rules, vehicle)
+        != Some(ty.base_plan_type_index)
 }
 
 /// A fixed upgrade order keeps its host address while the building is
@@ -918,6 +1054,13 @@ fn node_is_open_in_plan(
     node: &BasePlanNode,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
+    if let Some(ty) = rules.building_type_at(node.type_or_control)
+        && houses.get(&owner).is_some_and(|house| {
+            redundant_tech(substrate, interner, house, rules, owner, ty)
+        })
+    {
+        return false;
+    }
     if let Some(ready) =
         planned_upgrade_ready(substrate, interner, houses, rules, owner, index, node)
     {
@@ -2399,6 +2542,18 @@ fn exit_building_placement(
     let player_rules = house.commander_uses_player_rules(policy);
     // A replay of recorded actions takes the site its commander chose.
     let Some(site) = sim.computer_site(rules, owner, product, |sim| {
+        // A capture or another yard can finish the same technology after
+        // production started. Record the refusal like any other failed site.
+        if !module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+        ) && redundant_tech(
+            &sim.substrate, &sim.interner, &sim.houses[&owner], rules, owner, ty,
+        ) {
+            return None;
+        }
         // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall built by a
         // `TechWalls=` house locks strictly to its planned ring cell beside a live
         // building of its own; otherwise it is abandoned instead of falling back to
@@ -4018,6 +4173,12 @@ pub(crate) fn find_node_with(
                 ))
         {
             remove_node(houses, owner, index);
+            continue;
+        }
+        if let Some(ty) = rules.building_type_at(node.type_or_control)
+            && redundant_tech(substrate, interner, houses.get(&owner)?, rules, owner, ty)
+        {
+            index += 1;
             continue;
         }
         if wanted == -1 {
