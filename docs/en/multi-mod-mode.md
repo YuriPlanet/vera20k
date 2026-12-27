@@ -157,10 +157,13 @@ untouched:
   `mod.<name>` (and engine lookups such as `sim::world::fuel`'s `FuelUsed`)
   across `Mod` and all `ModLayer(_)` entries so a mod declaring engine-read
   variables works at any position in the load order, not only slot 0.
-- **Save and hash invariance:** `HouseClaim` stores layer claims in an
-  optional `by_mod_layer: BTreeMap<u8, u8>` omitted from serialization and
-  hashing when empty; `snapshot/migration/history.rs` records the schema
-  addition so older saves migrate cleanly and single-mod saves stay identical.
+- **Save and hash invariance:** `HouseClaim` stores layer claims in
+  `by_mod_layer: BTreeMap<u8, u8>` omitted from hashing when empty (binary
+  saves always write it, matching `bot_policy`); `ModuleSource::ModLayer` sits
+  last in declaration order with an explicit `Ord` impl
+  (`Mod < ModLayer(k) < Map < Bot(s)`) so existing save discriminants never
+  shift, and `snapshot/migration/history.rs` records the schema addition so
+  older saves migrate cleanly.
 - **Client-to-sim messages:** `Command::ModuleMessage` (`ModuleMessageRecord`)
   keeps wire source `0` for `Mod` (layer 0) and `1` for `Map`, and opens a
   reserved wire band `128..160` mapping `128 + k` ↔ `ModuleSource::ModLayer(k)`.

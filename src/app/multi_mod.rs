@@ -1053,9 +1053,17 @@ fn stage_stack(
         }
     }
 
-    // Preserve `declares_loading() == false` for a single ClientInstall mod
-    // when no loading overrides are needed so `AssetManager` still discovers
-    // `Resources/ClientDefinitions.ini`.
+    // Preserve `declares_loading() == false` for a single ClientInstall mod so
+    // `AssetManager` still discovers `Resources/ClientDefinitions.ini`. If any
+    // mod in the stack also requires synthesized `[Files]` or `[Archives]`
+    // declarations, refuse explicitly rather than silently dropping them.
+    if has_single_client_install && (emit_files_section || has_archive_overrides) {
+        return Err(
+            "Cannot combine an external client catalog mod (Resources/ClientDefinitions.ini) \
+             with a mod requiring custom [Files] or [Archives] overrides in Multi-Mod Mode."
+                .to_owned(),
+        );
+    }
     let write_loading = !has_single_client_install
         && (emit_files_section || has_archive_overrides || has_extension_overrides);
     if write_loading {
@@ -1306,5 +1314,30 @@ mod tests {
             .found
             .digest();
         assert_ne!(digest_ab, digest_ba);
+    }
+
+    #[test]
+    fn client_install_combined_with_files_override_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        write(
+            root.path(),
+            "ClientMod/Resources/ClientDefinitions.ini",
+            b"[Settings]\n",
+        );
+        write(root.path(), "ClientMod/INI/MPMaps.ini", b"[MultiMaps]\n");
+        write(
+            root.path(),
+            "CustomRules/mod.ini",
+            b"[Mod]\nName=Custom\n[Files]\nRules=custom-rules.ini\n",
+        );
+        write(root.path(), "CustomRules/custom-rules.ini", b"[General]\n");
+
+        let err = compose_in(
+            root.path(),
+            &["ClientMod".into(), "CustomRules".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap_err();
+        assert!(err.contains("ClientDefinitions.ini"), "{err}");
     }
 }
