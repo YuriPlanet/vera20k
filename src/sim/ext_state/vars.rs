@@ -130,10 +130,27 @@ impl VarStore {
             (_, Some(rest)) => (ModuleSource::Map, rest),
             _ => (own?, name),
         };
-        let index = self
-            .decls
-            .iter()
-            .position(|(source, decl)| *source == origin && decl.name.eq_ignore_ascii_case(name))?;
+        let index = if origin == ModuleSource::Mod {
+            // If the caller itself is a stacked mod layer and didn't use `mod.`,
+            // prefer its own declaration first, then search all mod layers in
+            // reverse load order so later mods win while engine callers
+            // (`lookup(ModuleSource::Mod, ...)`) find variables at any layer.
+            own.filter(|s| matches!(s, ModuleSource::ModLayer(_)))
+                .and_then(|exact| {
+                    self.decls.iter().position(|(source, decl)| {
+                        *source == exact && decl.name.eq_ignore_ascii_case(name)
+                    })
+                })
+                .or_else(|| {
+                    self.decls.iter().rposition(|(source, decl)| {
+                        source.is_mod() && decl.name.eq_ignore_ascii_case(name)
+                    })
+                })?
+        } else {
+            self.decls.iter().position(|(source, decl)| {
+                *source == origin && decl.name.eq_ignore_ascii_case(name)
+            })?
+        };
         i32::try_from(index).ok()?.checked_add(FIRST_DECLARED_VAR)
     }
 

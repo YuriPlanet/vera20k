@@ -108,6 +108,7 @@ pub(crate) fn keep_log_line(log: &mut Vec<String>, line: &str) {
 /// What one module call reaches: the parts, the view it reads with, and
 /// where its effects and log lines go.
 pub(crate) struct FrameHost<'a, 'v> {
+    pub origin: super::SlotOrigin,
     pub source: Source,
     pub map_ui: MapUi,
     pub view: &'a ClientView<'v>,
@@ -163,7 +164,7 @@ impl ClientHost for FrameHost<'_, '_> {
                     None => (-1, Status::NotFound),
                 },
             ),
-            LookupRoute::Hotkey => Ok(self.local.hotkey_id(self.source, name)),
+            LookupRoute::Hotkey => Ok(self.local.hotkey_id_for_origin(self.origin, name)),
             LookupRoute::Reads => reads::lookup(self.view, kind, name),
         }
     }
@@ -174,9 +175,9 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         match ref_route(reference) {
-            RefRoute::Tree => self.tree.get_with(
+            RefRoute::Tree => self.tree.get_with_origin(
                 self.gui,
-                self.source,
+                self.origin,
                 reference,
                 prop,
                 Some(self.pictures),
@@ -200,9 +201,9 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
         match ref_route(reference) {
-            RefRoute::Tree => self.tree.set_with(
+            RefRoute::Tree => self.tree.set_with_origin(
                 self.gui,
-                self.source,
+                self.origin,
                 self.map_ui,
                 reference,
                 prop,
@@ -237,7 +238,7 @@ impl ClientHost for FrameHost<'_, '_> {
         init: &[NodeInit],
     ) -> Result<(i64, Status), Invalid> {
         self.tree
-            .create(self.gui, self.source, self.map_ui, kind, parent, init)
+            .create_for_origin(self.gui, self.origin, self.map_ui, kind, parent, init)
     }
 
     fn node_remove(&mut self, node: i64) -> Result<Status, Invalid> {
@@ -256,10 +257,10 @@ impl ClientHost for FrameHost<'_, '_> {
         text: &str,
         extra: &[u8],
     ) -> Result<Status, Invalid> {
-        self.local.action(
+        self.local.action_for_origin(
             self.effects,
             self.view,
-            self.source,
+            self.origin,
             kind,
             target,
             params,
@@ -270,20 +271,20 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn send_order(&mut self, order: &Order) -> Result<Status, Invalid> {
         let automation_allowed = self.automation_allowed();
-        self.local.send_order(
+        self.local.send_order_for_origin(
             self.effects,
             self.view,
-            self.source,
+            self.origin,
             automation_allowed,
             order,
         )
     }
 
     fn send_message(&mut self, data: &[u8]) -> Result<Status, Invalid> {
-        self.local.send_message(
+        self.local.send_message_for_origin(
             self.effects,
             self.view,
-            self.source,
+            self.origin,
             self.inputs.message_frame,
             data,
         )

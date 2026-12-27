@@ -1125,7 +1125,7 @@ fn module_action_key(
         .iter()
         .find(|slot| slot.source == source)
         .ok_or_else(|| match source {
-            ModuleSource::Mod => "the mod has no rules.wasm".to_owned(),
+            ModuleSource::Mod | ModuleSource::ModLayer(_) => "the mod has no rules.wasm".to_owned(),
             ModuleSource::Map => "the map has no rules module".to_owned(),
             ModuleSource::Bot(_) => "a bot answers no INI name".to_owned(),
         })?;
