@@ -1057,7 +1057,9 @@ impl Simulation {
             None
         };
         if let Some((rate, force)) = unit_tilt {
-            self.substrate.entities.tilt_after_unit_crush(id, rate, force);
+            self.substrate
+                .entities
+                .tilt_after_unit_crush(id, rate, force);
         }
         if ran_crush_kill {
             alive_after_crush = per_cell_owner_alive(&self.substrate.entities, id);

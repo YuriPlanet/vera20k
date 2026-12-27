@@ -776,9 +776,7 @@ impl FootVisit {
             {
                 crate::sim::animation::tick_unit_firing_counter(counter);
             }
-            if local_ticks & LOCAL_TICK_ROCKING != 0
-                && entities.rocking_updates_at(actual_slot)
-            {
+            if local_ticks & LOCAL_TICK_ROCKING != 0 && entities.rocking_updates_at(actual_slot) {
                 let body_facing = entities.body_facing_at(actual_slot).current(binary_frame);
                 if let Some(object) = entities
                     .get(stable_id)

@@ -147,6 +147,6 @@ pub fn apply(
     true
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_world))]
 #[path = "ion_blast_tests.rs"]
 mod tests;

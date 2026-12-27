@@ -1266,7 +1266,13 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         assert_eq!(json!(u8::from(status.in_limbo())), expected["limbo"]);
         assert_eq!(json!([point.x, point.y, point.z]), expected["location"]);
         assert_eq!(
-            json!(world.substrate.entities.rocking(id).map_or([0; 4], |state| state.native_bits())),
+            json!(
+                world
+                    .substrate
+                    .entities
+                    .rocking(id)
+                    .map_or([0; 4], |state| state.native_bits())
+            ),
             expected["rocking_bits"]
         );
         assert_eq!(json!(manager.count()), expected["count"]);

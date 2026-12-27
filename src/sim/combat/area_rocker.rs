@@ -881,7 +881,10 @@ mod tests {
                 }
                 None => {
                     assert!(calls.is_empty(), "{warhead}");
-                    assert!(world.substrate.entities.rocking(target).is_none(), "{warhead}");
+                    assert!(
+                        world.substrate.entities.rocking(target).is_none(),
+                        "{warhead}"
+                    );
                 }
             }
         }

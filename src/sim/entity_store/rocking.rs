@@ -44,20 +44,12 @@ impl EntityStore {
         self.cols.rocking[slot.index()].as_deref()
     }
 
-    /// The rocking row at a live `slot`, for the wire.
-    /// `GameEntityWireRef::from_parts` takes the column value, not a
-    /// dereferenced `RockingState`.
-    #[inline]
-    pub(super) fn rocking_slot_at(&self, slot: EntitySlot) -> &Option<Box<RockingState>> {
-        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
-        &self.cols.rocking[slot.index()]
-    }
-
     /// `stable_id`'s native rocking angles, `[0.0; 2]` when absent or
     /// `None`. Never wakes, allocates or touches the logs.
     #[inline]
     pub fn rocking_angles_native(&self, id: u64) -> [f32; 2] {
-        self.rocking(id).map_or([0.0; 2], RockingState::angles_native)
+        self.rocking(id)
+            .map_or([0.0; 2], RockingState::angles_native)
     }
 
     /// The native rocking angles at a live `slot`, `[0.0; 2]` when the
@@ -92,8 +84,7 @@ impl EntityStore {
             return false;
         };
         entity.sinking().is_active()
-            || cols
-                .rocking[index]
+            || cols.rocking[index]
                 .as_deref()
                 .is_some_and(|state| entity.crash.is_crashing() || !state.at_rest())
     }
@@ -170,20 +161,13 @@ impl EntityStore {
         let Some(slot) = self.slot(id) else {
             return false;
         };
+        if !Self::updates_at_index(&self.cols, slot) {
+            return false;
+        }
         let Some(entity) = self.cols.entities[slot].as_ref() else {
             return false;
         };
         let sinking = entity.sinking().is_active();
-        let crashing = entity.crash.is_crashing();
-        let admitted = sinking
-            || self
-                .cols
-                .rocking[slot]
-                .as_deref()
-                .is_some_and(|state| crashing || !state.at_rest());
-        if !admitted {
-            return false;
-        }
         let inputs = RockingUpdateInputs {
             direct_rocker_linked: false,
             is_foot: matches!(
@@ -192,7 +176,7 @@ impl EntityStore {
             ),
             crush_slowdown: entity.foot_speed.crush_slowdown(),
             sinking,
-            crashing,
+            crashing: entity.crash.is_crashing(),
             balloon_hover: object.balloon_hover,
             body_facing,
             fallback: NativeF32Bits::from_bits(fallback.to_num::<f32>().to_bits()),

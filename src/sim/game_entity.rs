@@ -525,13 +525,8 @@ mod mission_shadow_tests {
                 ai_counter: 99,
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
-        let wire = GameEntityWireRef::from_parts(
-            &e,
-            hot,
-            &crate::util::sparse::Sparse::EMPTY,
-            None,
-            None,
-        );
+        let wire =
+            GameEntityWireRef::from_parts(&e, hot, &crate::util::sparse::Sparse::EMPTY, None, None);
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
             json.contains("mission"),

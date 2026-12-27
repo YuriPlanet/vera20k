@@ -789,7 +789,7 @@ mod tests {
                 &damage_fires,
                 // A gate's type enables no recoil.
                 None,
-                None,
+                sim.substrate.entities.rocking(GATE),
             );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
             let (restored, restored_hot, _, _, _) = crate::util::save_codec::deserialize::<

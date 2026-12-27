@@ -267,7 +267,10 @@ fn retail_loaded_tank_uses_the_shared_numeric_kernel_and_frame_table() {
         .iter()
         .map(|v| v.as_u64().unwrap() as u32)
         .collect();
-    assert_eq!(&sim.entities().rocking(id).unwrap().native_bits()[..2], expected);
+    assert_eq!(
+        &sim.entities().rocking(id).unwrap().native_bits()[..2],
+        expected
+    );
     assert_eq!(
         sim.entities().ion_blast_lift_pixels(e.stable_id()),
         native["lift"].as_i64().unwrap() as i8

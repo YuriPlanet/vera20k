@@ -1168,7 +1168,6 @@ fn drive_crush_fixture_with(
     let mut rocking = crate::sim::rocking::RockingState::default();
     rocking.set_angles_native_for_test([0.0, f32::from_bits(0x3e99_999a)]);
     rocking.set_vel_forwards_native(NativeF32Bits::from_bits(0x3d23_d70a));
-    drop(actor);
     assert!(sim.substrate.entities.set_rocking_for_test(1, Some(rocking)));
     let loco = sim
         .substrate

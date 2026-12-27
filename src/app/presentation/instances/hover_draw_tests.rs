@@ -238,11 +238,7 @@ fn a_rocking_hover_tilts_its_level_facing_matrix_through_the_ground_pose() {
         let slope = body_slope(&terrain, &hover, angles);
         let pose = ground_pose_with_angles(&record, slope, 0, angles);
         assert_eq!(pose.is_some(), tilted, "{angles:?}");
-        assert_eq!(
-            turret_images_cached(&record, slope),
-            !tilted,
-            "{angles:?}"
-        );
+        assert_eq!(turret_images_cached(&record, slope), !tilted, "{angles:?}");
         assert_eq!(shadow_slope(&terrain, &hover), RAMP);
         if let Some(pose) = pose {
             assert_eq!(slope, UnitRenderSlopeState::Stable(0), "{angles:?}");
