@@ -1020,7 +1020,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 15),
+                ("sim/game_entity/attachments.rs", 14),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
@@ -1158,6 +1158,52 @@ fn rocking_is_owned_only_by_the_entity_store_column() {
                 "fn update_rocking(",
                 "fn rocking_updates(",
                 "fn rocking_angles_native(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Berserk lives only in the `Columns` column
+/// (`sim/entity_store/berserk.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a berserk accessor:
+/// readers and writers go through the store. The pure `BerserkState`
+/// state methods in `combat/state.rs` keep their own signatures; the
+/// store module is their only production caller.
+#[test]
+fn berserk_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("berserk:") && !production.contains(".berserk"),
+                "{} still references Attachments.berserk",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::berserk` is a delegate to the column.
+        // `combat/state.rs` owns the pure `BerserkState` transitions.
+        if file.rel.as_str() != "sim/entity_store/berserk.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/combat/state.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn berserk(",
+                "fn berserk_mut(",
+                "fn berserk_if_stored_mut(",
+                "fn count_down_berserk(",
             ] {
                 assert!(
                     !production.contains(accessor),

@@ -169,7 +169,7 @@ fn stationary_move(
         || entity.capture_manager().is_some()
         || world.spawn_managers.get(entity.stable_id()).is_some()
         || entity.invulnerability().is_some()
-        || entity.berserk().is_active()
+        || entities.berserk_is_active_at(slot)
         || entity.veterancy.rank_changed()
         || entity.parasite().is_infested()
         || entities.voxel_recoil_moves_at(slot)

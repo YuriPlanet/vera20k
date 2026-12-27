@@ -526,15 +526,21 @@ mod mission_shadow_tests {
                 ai_counter: 99,
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
-        let wire =
-            GameEntityWireRef::from_parts(&e, hot, &crate::util::sparse::Sparse::EMPTY, None, None);
+        let wire = GameEntityWireRef::from_parts(
+            &e,
+            hot,
+            &crate::util::sparse::Sparse::EMPTY,
+            None,
+            None,
+            crate::sim::combat::BerserkState::CALM,
+        );
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
             json.contains("mission"),
             "mission must round-trip — present in serialized form"
         );
         let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
-        let (_, restored_hot, _, _, _) = restored.into_parts();
+        let (_, restored_hot, _, _, _, _) = restored.into_parts();
         assert_eq!(
             restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)

@@ -692,13 +692,7 @@ fn a_chaos_drone_gasses_its_own_cell() {
             target_id: target,
         },
     );
-    let berserk = |duel: &Duel, id: u64| {
-        duel.sim
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.berserk().is_active())
-    };
+    let berserk = |duel: &Duel, id: u64| duel.sim.substrate.entities.berserk_is_active(id);
     for _ in 0..120 {
         duel.tick();
         let Some(shot) = duel
