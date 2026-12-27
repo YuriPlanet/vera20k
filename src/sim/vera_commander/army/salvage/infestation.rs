@@ -55,7 +55,7 @@ pub(super) fn respond(
             if p.organic
                 || p.naval
                 || p.flies
-                || u.hp >= p.hp && !matches!(u.kind, Kind::Harvester)
+                || u.hp >= p.hp && !rescue::valuable(sim, u, p.cost)
                 || u.hp <= 0
             {
                 return None;

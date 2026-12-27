@@ -9,48 +9,38 @@ use std::collections::{BTreeMap, BTreeSet};
 const INFIGHT: u8 = 22;
 const ASSIST: u8 = 23;
 
-fn can_hit(
+fn shot_spread_sq(
     sim: &Simulation,
     rules: &RuleSet,
     profiles: &Profiles,
     a: &Own,
     b: &Own,
     pursue: bool,
-    protected: &BTreeSet<(u16, u16)>,
-) -> bool {
+) -> Option<i32> {
     if a.id == b.id || b.airborne {
-        return false;
+        return None;
     }
     let (Some(p), Some(t)) = (
         super::super::fighting_profile(profiles, a),
         profiles.get(b.type_id),
     ) else {
-        return false;
+        return None;
     };
     if p.rate_vs(t) <= 0 {
-        return false;
+        return None;
     }
     // A captive on another island may still shoot across the channel.
     let range = p.ground_range;
     if distance_sq(a.cell, b.cell) > range.saturating_mul(range)
         && (!pursue || p.speed <= 0 || !super::super::unit_reaches(sim, profiles, a, b.cell, range))
     {
-        return false;
+        return None;
     }
-    crate::sim::commander_bridge::friendly_shot(sim, rules, a.id, b.cell, t.armor).is_some_and(
-        |shot| {
-            let d = i64::from(distance_sq(a.cell, b.cell)) * 256 * 256;
-            if shot.spread_sq > 0
-                && protected
-                    .iter()
-                    .any(|&cell| cell != b.cell && distance_sq(cell, b.cell) <= shot.spread_sq)
-            {
-                return false;
-            }
-            d >= i64::from(shot.min_range.max(0)).pow(2)
-                && (pursue || shot.range < 0 || d <= i64::from(shot.range).pow(2))
-        },
-    )
+    let shot = crate::sim::commander_bridge::friendly_shot(sim, rules, a.id, b.cell, t.armor)?;
+    let d = i64::from(distance_sq(a.cell, b.cell)) * 256 * 256;
+    (d >= i64::from(shot.min_range.max(0)).pow(2)
+        && (pursue || shot.range < 0 || d <= i64::from(shot.range).pow(2)))
+    .then_some(shot.spread_sq)
 }
 
 pub(super) fn resolve(
@@ -150,16 +140,24 @@ pub(super) fn resolve(
             let Some(target) = targets
                 .iter()
                 .copied()
-                .filter(|b| can_hit(sim, rules, profiles, actor, b, captive, &occupied))
+                .filter_map(|b| Some((b, shot_spread_sq(sim, rules, profiles, actor, b, captive)?)))
                 // Remember viable pairs through temporary shields or a
                 // friendly crossing the target cell, even if fire pauses.
-                .inspect(|b| {
+                .inspect(|(b, _)| {
                     if captive {
                         active.insert(actor.id);
                     }
                     active.insert(b.id);
                 })
-                .filter(|b| !occupied.contains(&b.cell) && !b.invulnerable)
+                .filter(|&(b, spread)| {
+                    !occupied.contains(&b.cell)
+                        && !b.invulnerable
+                        && (spread == 0
+                            || !occupied
+                                .iter()
+                                .any(|&cell| distance_sq(cell, b.cell) <= spread))
+                })
+                .map(|(b, _)| b)
                 .min_by_key(|b| (distance_sq(actor.cell, b.cell), b.id))
             else {
                 continue;

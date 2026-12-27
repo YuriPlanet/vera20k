@@ -643,6 +643,7 @@ fn overload_remembers_a_pair_through_a_shield_below_the_threshold() {
     use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
     use crate::sim::vera_commander::army::{Orders, salvage};
     let mut rules = rules();
+    rules.warhead_mut("AP").unwrap().cell_spread_f64 = 1.0;
     rules.mind_control.overload_count = vec![1, 2];
     rules.mind_control.overload_damage = vec![0, 5];
     let mut a = arena(&rules, AiProfile::Adaptive);
@@ -661,12 +662,22 @@ fn overload_remembers_a_pair_through_a_shield_below_the_threshold() {
         .install_capture_manager(Box::new(manager));
     let profiles = Profiles::new(a.sim.interner(), &rules);
     let mut state = Default::default();
-    for (limit, shield, shots) in [(2, false, 0), (1, false, 2), (2, true, 0), (2, false, 2)] {
+    for (limit, shield, blocked, shots) in [
+        (2, false, false, 0),
+        (1, false, false, 2),
+        (2, true, false, 0),
+        (2, false, true, 0),
+        (2, false, false, 2),
+    ] {
         rules.mind_control.overload_count[0] = limit;
         let mut v = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
         for u in &mut v.own {
             if a.tanks.contains(&u.id) {
                 u.invulnerable = shield;
+            } else if blocked && u.id == a.grinder {
+                u.cell = (10, 25);
+            } else if blocked && u.id == a.reactor {
+                u.cell = (14, 25);
             }
         }
         let mut orders = Orders::new(a.owner, 0, 0);
@@ -963,6 +974,13 @@ fn drone_scenario(unit: &str) {
     }
     if unit == "HARV" {
         let index = state.wanted_building.expect("request a repair bay");
+        sim.entities_mut_for_test()
+            .health_mut(host)
+            .unwrap()
+            .set_for_test(rules.object(unit).unwrap().strength);
+        let mut early = Default::default();
+        think_once(&sim, rules, owner, AiProfile::Adaptive, &mut early);
+        assert_eq!(early.wanted_building, Some(index));
         assert!(
             rules.building_type_at(index).is_some_and(|t| t.unit_repair),
             "{index} {cmds:?} {:?}",

@@ -214,7 +214,11 @@ pub(super) fn transfer<'a>(
             };
             let (crew, start, speed, unload) = if let Some(id) = aboard {
                 let ty = sim.entities().get(id)?.type_ref();
-                if !ready(ty) {
+                let exit = crate::sim::commander_bridge::passenger_exit(sim, u.id)?;
+                if !ready(ty)
+                    || super::super::reachable_near(sim, profiles.get(ty)?.zone, exit, car.cell, 1)
+                        .is_none()
+                {
                     return None;
                 }
                 (None, u.cell, profiles.get(ty)?.speed, 15)
