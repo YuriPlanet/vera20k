@@ -31,8 +31,10 @@ use crate::sim::pathfinding::passability::LandType;
 use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, UninitContext};
 
 /// Whether `building_id` is a building whose type enables
-/// `NoQueueUpToEnter`. Ares tunnels are excluded, matching Phobos's
-/// `BuildingEnterExtension` hook that only applies to non-tunnel buildings.
+/// `NoQueueUpToEnter`. Ares tunnels are excluded, matching the feature's
+/// documented scope. The per-cell and mouse-over hooks additionally require
+/// `Passengers > 0`; the bio-reactor seek (`0x4DFC83`) does not, so capacity is
+/// checked by the callers that need it.
 pub(crate) fn building_no_queue_up_to_enter(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
@@ -43,14 +45,14 @@ pub(crate) fn building_no_queue_up_to_enter(
         return false;
     }
     object_type_of(entities, interner, building_id, rules).is_some_and(|object| {
-        object.category == ObjectCategory::Building
-            && object.passengers > 0
-            && object.phobos_no_queue_up_to_enter(rules)
+        object.category == ObjectCategory::Building && object.phobos_no_queue_up_to_enter(rules)
     })
 }
 
 /// Whether `building_id` is a building whose type enables
 /// `NoQueueUpToUnload`. Ares tunnels keep their vanilla unload queue.
+/// `0x44DCB1` checks only this switch before zeroing the unload delay, so the
+/// helper does not require a `Passengers > 0` capacity on its own.
 pub(crate) fn building_no_queue_up_to_unload(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
@@ -61,9 +63,7 @@ pub(crate) fn building_no_queue_up_to_unload(
         return false;
     }
     object_type_of(entities, interner, building_id, rules).is_some_and(|object| {
-        object.category == ObjectCategory::Building
-            && object.passengers > 0
-            && object.phobos_no_queue_up_to_unload(rules)
+        object.category == ObjectCategory::Building && object.phobos_no_queue_up_to_unload(rules)
     })
 }
 
@@ -437,6 +437,11 @@ impl Simulation {
     /// when a foot on its way to `transport_id` has its priority link
     /// cancelled, send it back to Move instead of leaving it stuck in Enter
     /// or overlapping the transport.
+    ///
+    /// `CanEnterNow` always clears the link's destination and unlinks the pair;
+    /// only the converted Move depends on the receiver hook's conditions
+    /// (non-limbo non-aircraft foot, `Enter`, destination still this transport,
+    /// transport type `Passengers > 0`).
     fn cancel_priority_radio_link(
         &mut self,
         link_id: u64,
@@ -444,37 +449,35 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let eligible = {
+        let receiver_hook_converts = {
             let Some((link, hot)) = self.substrate.entities.get_with_hot(link_id) else {
                 return;
             };
             let Some(transport) = self.substrate.entities.get(transport_id) else {
                 return;
             };
-            let is_foot = matches!(
+            matches!(
                 link.category(),
                 EntityCategory::Infantry | EntityCategory::Unit
-            );
-            let current_mission = hot.mission().current().known();
-            let destination = link.navigation.nav_com();
-            let transport_has_passengers = transport.passenger_role().passenger_count() > 0;
-            is_foot
+            ) && transport.category() == EntityCategory::Unit
                 && !self.substrate.entities.in_limbo(link_id)
-                && current_mission == Some(MissionType::Enter)
-                && destination == Some(NavTargetRef::object(transport_id))
-                && transport_has_passengers
+                && hot.mission().current().known() == Some(MissionType::Enter)
+                && link.navigation.nav_com() == Some(NavTargetRef::object(transport_id))
+                && object_type_of_entity(self, transport_id, rules)
+                    .is_some_and(|object| object.passengers > 0)
         };
-        if !eligible {
-            return;
+        // `CanEnterNow` clears the link's destination before sending
+        // NotifyUnlink. `NotifyUnlink` itself clears the radio contact on both
+        // ends; `QueueMission(Mission::None, false)` writes no queued mission.
+        self.assign_null_destination(link_id, rules);
+        if let Some(link) = self.substrate.entities.get_mut(link_id) {
+            link.clear_live_contact_with(transport_id);
         }
-        let Some(transport) = self.substrate.entities.get_with_status(transport_id) else {
-            return;
-        };
-        if transport.1.in_limbo()
-            || transport.0.category() != EntityCategory::Unit
-            || !object_type_of_entity(self, transport_id, rules)
-                .is_some_and(|object| object.passengers > 0)
-        {
+        if let Some(transport) = self.substrate.entities.get_mut(transport_id) {
+            transport.clear_live_contact_with(link_id);
+        }
+        self.apply_call_follow_ups(rules, effects);
+        if !receiver_hook_converts {
             return;
         }
         let Some((cell_x, cell_y)) = self

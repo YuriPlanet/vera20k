@@ -50,12 +50,18 @@ NoQueueUpToEnter.BoardDistance= ; 整数，默认继承 [General].NoQueueUpToEnt
 同时保留炮塔乘员/保留乘员计数规则；在水域上会切回 pick-exit 状态并在
 后续帧重试。悬停点击动作、每次卸载仅一次的 `LeaveTransportSound`、
 出口受阻时的散布、`EnteredBy` 事件，以及点击免排队吸收建筑时的
-`VoiceEnter` 语音选择均按 Phobos 还原。
+`VoiceEnter` 语音选择均按 Phobos 还原。若运输载具已有优先链接导致
+`CanEnterNow` 拒绝登车，会清除该链接的目的地与双向无线电联系，并按
+`0x6F4C50` 的条件令其改为前往运输载具所在格执行 `Move`；带有
+`Grinding=yes` 的吸收建筑仍走正常研磨分支，不会把 `Eaten` 载具直接
+登乘。
 
 已知残差：VERA 没有 `FrozenStill`、`SetSpeedPercentage(0)` 和
 `ResetLocomotor` 的等价字段，因此登车乘客的持久速度不会清零；
 `AmphibiousEnter`/`AmphibiousUnload` 尚未移植，按 false 处理。
-`[General] Phobos=no` 或玩家端 Phobos 关闭时保持原版行为。
+成功快速登车后，VERA 会直接结束该对象本帧的 post-move 尾段，避免对刚
+进入 Limbo 的对象执行边缘音效、散开、背负和武器尾段；Phobos 会返回原版
+Foot 尾段。`[General] Phobos=no` 或玩家端 Phobos 关闭时保持原版行为。
 
 原生钩子：`0x4DA8A0`（快速进入）、`0x6F4C50`（取消链接目的地）、
 `0x73DC1E`/`0x73DC9C`（卸载循环与散布）、`0x51EE36`/`0x740375`（点击

@@ -1427,6 +1427,33 @@ fn arm_enter_passenger_to_transport(fx: &mut Fixture, passenger: u64, transport:
     entity.seldom.radio_contacts.set_slot(0, transport);
 }
 
+fn arm_priority_link(fx: &mut Fixture, link: u64, transport: u64) {
+    let frame = fx.frame();
+    {
+        let entity = fx.sim.substrate.entities.get_mut(link).unwrap();
+        entity
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(
+                transport,
+            )));
+        entity.seldom.radio_contacts.set_capacity(1);
+        entity.seldom.radio_contacts.set_slot(0, transport);
+    }
+    {
+        let transport_entity = fx.sim.substrate.entities.get_mut(transport).unwrap();
+        transport_entity.seldom.radio_contacts.set_capacity(1);
+        transport_entity.seldom.radio_contacts.set_slot(0, link);
+    }
+    let (_, mut hot) = fx
+        .sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(link)
+        .unwrap();
+    hot.mission_mut()
+        .set_current_for_test(MissionId::from_known(MissionType::Enter), frame);
+}
+
 #[test]
 fn no_queue_enter_boards_a_nearby_passenger_in_the_same_dispatch() {
     let mut fx = Fixture::new(|_, _| false);
@@ -1486,4 +1513,78 @@ fn no_queue_enter_negative_board_distance_never_boards() {
         &mut crate::sim::world::FrameEffects::default(),
     ));
     assert!(fx.cargo_ids(transport).is_empty());
+}
+
+#[test]
+fn no_queue_enter_cancels_distant_priority_link_and_unlinks_it() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("");
+    let transport = fx.spawn("BFRT", 20, 20, 0);
+    let boarded = fx.board(transport, 4);
+    let link = fx.spawn("E1", 24, 20, 0);
+    let passenger = fx.spawn("E1", 20, 21, 0);
+    arm_priority_link(&mut fx, link, transport);
+    arm_enter_passenger_to_transport(&mut fx, passenger, transport);
+    assert!(fx.sim.no_queue_after_locomotor_enter(
+        passenger,
+        &fx.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    let cargo = fx.cargo_ids(transport);
+    assert!(boarded.iter().all(|id| cargo.contains(id)));
+    assert!(
+        cargo.contains(&passenger),
+        "the caller boards once the competing priority link is cancelled"
+    );
+    assert!(
+        !fx.sim
+            .substrate
+            .entities
+            .get(transport)
+            .unwrap()
+            .has_live_contact_with(link),
+        "transport's priority radio contact is removed"
+    );
+    let link_entity = fx.sim.substrate.entities.get(link).unwrap();
+    assert!(!link_entity.has_live_contact_with(transport));
+    assert_eq!(fx.mission(link), MissionId::from_known(MissionType::Move));
+    assert_eq!(
+        link_entity.navigation.nav_com(),
+        Some(crate::sim::components::NavTargetRef::cell(20, 20)),
+        "the former priority link moves to the transport's cell"
+    );
+    assert!(!fx.sim.substrate.entities.in_limbo(link));
+}
+
+#[test]
+fn no_queue_enter_empty_transport_cancels_oversize_priority_link_by_type_capacity() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("[BFRT]\nSizeLimit=10\nPassengers.BySize=yes\n[FV]\nSize=6\n");
+    let transport = fx.spawn("BFRT", 20, 20, 0);
+    let link = fx.spawn("E1", 24, 20, 0);
+    let passenger = fx.spawn("FV", 20, 21, 0);
+    arm_priority_link(&mut fx, link, transport);
+    arm_enter_passenger_to_transport(&mut fx, passenger, transport);
+    assert!(!fx.sim.no_queue_after_locomotor_enter(
+        passenger,
+        &fx.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert!(fx.cargo_ids(transport).is_empty());
+    assert!(
+        !fx.sim
+            .substrate
+            .entities
+            .get(transport)
+            .unwrap()
+            .has_live_contact_with(link),
+        "an empty transport's type capacity still cancels the priority link"
+    );
+    let link_entity = fx.sim.substrate.entities.get(link).unwrap();
+    assert!(!link_entity.has_live_contact_with(transport));
+    assert_eq!(fx.mission(link), MissionId::from_known(MissionType::Move));
+    assert_eq!(
+        link_entity.navigation.nav_com(),
+        Some(crate::sim::components::NavTargetRef::cell(20, 20))
+    );
 }

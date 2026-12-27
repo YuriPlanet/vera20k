@@ -178,6 +178,81 @@ fn no_queue_absorber_boards_an_eaten_vehicle_instead_of_destroying_it() {
     );
 }
 
+#[test]
+fn no_queue_eaten_grinding_building_still_grinds_instead_of_boarding() {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "{}\n[General]\nPhobos=yes\nNoQueueUpToEnter=yes\n",
+        RULES.replace(
+            "[UABSORB]\nStrength=700\nUnitAbsorb=yes\nPassengers=5\nSizeLimit=15\n",
+            "[UABSORB]\nStrength=700\nUnitAbsorb=yes\nPassengers=5\nSizeLimit=15\nGrinding=yes\n",
+        )
+    ));
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str(ART))
+        .expect("no-queue grinding rules");
+    let (mut sim, _) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "UABSORB", "YuriCountry", 16, 10);
+    let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 14, 10);
+    sim.foot_set_location_marked(
+        tank,
+        crate::sim::components::DriveCoord::cell(16, 10, 0),
+        &rules,
+        None,
+    );
+    {
+        let (_, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(tank)
+            .expect("tank");
+        hot.mission_mut().set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Eaten),
+            0,
+        );
+    }
+    sim.substrate
+        .entities
+        .get_mut(tank)
+        .expect("tank")
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(building)));
+    assert!(
+        sim.foot_per_cell_eaten(
+            tank,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap()
+    );
+    assert!(
+        !entity(&sim, building)
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| cargo.passengers().contains(&tank)),
+        "a Grinding building must not board the Eaten vehicle as a passenger"
+    );
+    assert!(
+        !sim.substrate.entities.is_object_alive(tank),
+        "the normal grinding path consumes the victim"
+    );
+}
+
+#[test]
+fn no_queue_building_flag_is_reported_without_passenger_capacity() {
+    let rules = no_queue_rules();
+    let (mut sim, _) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "GAPOWR", "YuriCountry", 16, 10);
+    assert!(
+        crate::sim::no_queue::building_no_queue_up_to_enter(
+            &sim.substrate.entities,
+            &sim.interner,
+            building,
+            &rules,
+        ),
+        "the building NoQueue hook itself does not require Passengers > 0"
+    );
+}
+
 /// The flat arena with the computer YuriCountry and the human Americans.
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = Simulation::with_seed(0x4DFB70);

@@ -53,12 +53,19 @@ passengers in one dispatch while keeping the turret/keep count rules; on
 water the transport resets to the pick-exit state and retries. Hover, the
 `LeaveTransportSound` one-per-unload rule, scatter on a blocked exit, the
 `EnteredBy` event and the `VoiceEnter` selection when clicking a no-queue
-absorber are also reproduced.
+absorber are also reproduced. When an existing priority link makes
+`CanEnterNow` refuse the boarding, the link's destination and both radio
+contacts are cleared and, under the `0x6F4C50` conditions, the former link is
+sent with `Move` to the transport's cell; a `Grinding=yes` absorber still
+takes the normal grinding path instead of boarding an `Eaten` vehicle.
 
 Known residuals: `FrozenStill`, `SetSpeedPercentage(0)` and `ResetLocomotor`
 have no VERA equivalent field, so the boarded passenger's persistent speed is
 not zeroed; `AmphibiousEnter`/`AmphibiousUnload` are not ported and treated as
-false. `[General] Phobos=no` or a disabled player Phobos setting keeps vanilla
+false. After a successful fast board, VERA ends that object's post-move tail
+for the tick so edge-sound, scatter, piggyback and weapon tails do not run
+against a newly limboed entity; Phobos returns to the native Foot tail.
+`[General] Phobos=no` or a disabled player Phobos setting keeps vanilla
 behavior.
 
 Native hooks: `0x4DA8A0` (fast enter), `0x6F4C50` (unlink destination),

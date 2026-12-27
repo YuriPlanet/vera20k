@@ -55,14 +55,22 @@ Reserviertpassagiere; auf Wasser wechselt der Transporter in den
 Pick-Exit-Zustand und versucht es später erneut. Hover-Aktion,
 `LeaveTransportSound` einmal je Aussteigen, Streuen bei blockiertem Ausgang,
 das `EnteredBy`-Ereignis und die `VoiceEnter`-Stimme beim Anklicken eines
-entsprechenden Absorbers werden wie in Phobos abgebildet.
+entsprechenden Absorbers werden wie in Phobos abgebildet. Lehnt `CanEnterNow`
+wegen einer bestehenden Prioritätsverknüpfung ab, werden Ziel und beidseitige
+Funkkontakte dieser Verknüpfung gelöscht und sie wird unter den Bedingungen von
+`0x6F4C50` mit `Move` zur Transporterzelle geschickt; ein Absorber mit
+`Grinding=yes` durchläuft weiterhin den normalen Mahlen-Zweig, statt ein
+`Eaten`-Fahrzeug einzusteigen.
 
 Bekannte Restpunkte: `FrozenStill`, `SetSpeedPercentage(0)` und
 `ResetLocomotor` haben keine VERA-Entsprechung; die dauerhafte Geschwindigkeit
 des eingestiegenen Passagiers wird daher nicht auf null gesetzt.
 `AmphibiousEnter`/`AmphibiousUnload` sind nicht portiert und gelten als
-false. `[General] Phobos=no` oder eine deaktivierte Phobos-Einstellung des
-Spielers behält das Originalverhalten.
+false. Nach erfolgreichem schnellem Einsteigen beendet VERA den Post-Move-Tail
+des Objekts für diesen Tick, damit Rand-Sound, Streuen, Piggyback und
+Waffen-Tails nicht auf einem frisch in Limbo gesetzten Objekt laufen; Phobos
+kehrt in den nativen Foot-Tail zurück. `[General] Phobos=no` oder eine
+deaktivierte Phobos-Einstellung des Spielers behält das Originalverhalten.
 
 Native Hooks: `0x4DA8A0` (schnelles Einsteigen), `0x6F4C50` (Ziel beim
 Unlink), `0x73DC1E`/`0x73DC9C` (Aussteigeschleife und Streuen),
