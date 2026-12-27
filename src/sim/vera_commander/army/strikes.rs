@@ -86,6 +86,17 @@ pub(super) fn strike_air(
         );
         return;
     }
+    if tuning.next_gen {
+        for &jet in strike.iter().filter(|u| u.airborne && u.ammo_full) {
+            if let Some(last) = state.orders.get(&jet.id)
+                && matches!(last.kind, ATTACK | STRIKE_ATTACK)
+                && view.contact(last.target).is_some()
+                && crate::sim::commander_bridge::strike_sheltered(sim, rules, last.target)
+            {
+                orders.move_to_exact(state, jet, sorties::airfield(sim, view, jet));
+            }
+        }
+    }
     // Ready: armed and on the ground.
     let ready: Vec<&Own> = strike
         .iter()
@@ -163,7 +174,9 @@ pub(super) fn strike_air(
         let mut best: Option<((u8, i64), &Seen, bool)> = None;
         for object in &view.seen {
             let id = object.id;
-            if claimed.contains(&id) {
+            if claimed.contains(&id)
+                || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, id))
+            {
                 continue;
             }
             let Some(profile) = profiles.get(object.type_id) else {
@@ -393,7 +406,7 @@ fn strike_by_ways(
     log: &mut Vec<String>,
 ) {
     sorties::fly(
-        sim, dangers, profiles, view, memory, tuning, state, orders, strike,
+        sim, rules, dangers, profiles, view, memory, tuning, state, orders, strike,
     );
     // Only one detour destination fits the saved route state.
     if tuning.next_gen
@@ -920,10 +933,29 @@ pub(super) fn screen_air(
     });
 }
 
+/// An undefended building a single destroyer can hit from connected water.
+pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,ship:&Profile,origin:Option<(u16,u16)>)->Option<(u64,(u16,u16))> {
+    if ship.kind != Kind::Naval || ship.underwater || !ship.hits_land
+        || ship.rate_vs_buildings() <= 0 || !(4..14).contains(&ship.ground_range) {return None;}
+    let from=origin.or_else(||view.own.iter().filter(|u|profiles.get(u.type_id).is_some_and(|p|p.naval_factory))
+        .find_map(|u|zone_cell(sim,MovementZone::Water,u.cell)))?;
+    let sea=reach_at(sim,MovementZone::Water,from)?;
+    let map=sim.zone_grid()?.map_for(MovementZone::Water)?;
+    view.seen.iter().filter_map(|target|{
+        let ty=profiles.get(target.type_id)?;
+        if !target.kind.building() || target.invulnerable || ty.capturable_tech || ty.is_wall
+            || ty.is_insignificant || ship.rate_vs(ty)<=0 {return None;}
+        let at=firing_water(from,target.cell,ship.ground_range,|(x,y)|map.zone_at(x,y,MovementLayer::Ground)==sea.component())?;
+        if view.contacts().any(|e|profiles.get(e.type_id).is_some_and(|p|
+            (p.rate_vs(ship)>0 || !e.cargo.is_empty()) && distance_to_way_sq(e.cell,from,at)<=(p.ground_range.clamp(7,64)+2).pow(2))) {return None;}
+        Some((building_worth(profiles,target.type_id)*100/(30+i64::from(isqrt(distance_sq(from,at)))),target.id,at))
+    }).max_by_key(|(score,id,_)|(*score,std::cmp::Reverse(*id))).map(|(_,id,at)|(id,at))
+}
+
 /// Pick a point in the fleet's own water where a ship can reach the
 /// objective. A square search includes corners outside the true radius.
 /// Prefer the shortest move and then the most separation from shore.
-fn firing_water(
+pub(super) fn firing_water(
     from: (u16, u16),
     target: (u16, u16),
     range: i32,
@@ -1034,11 +1066,28 @@ pub(super) fn lead_navy(
         return;
     }
     let force = force_of(naval, profiles);
+    if tuning.next_gen
+        && naval.len() == 1
+        && let Some(ship) = profiles.get(naval[0].type_id)
+        && !orders.held(naval[0].id)
+        && let Some((id,at))=coastal_raid(sim,view,profiles,ship,Some(naval[0].cell))
+        && let Some(target)=view.contact(id)
+    {
+        state.naval_target=Some(id);
+        if at==naval[0].cell {orders.attack(state,naval,target);}
+        else {orders.move_to_exact(state,naval[0],at);}
+        return;
+    }
     let Some(from) = naval.first().map(|unit| unit.cell) else {
         return;
     };
     // Targets the ships reach: enemy buildings and ships near water.
     let mut best: Option<(i64, u64, (u16, u16))> = None;
+    let mut supporting = None;
+    let push = support::Push::current(view, state, profiles, tuning);
+    let fleet_center = centroid(naval).unwrap_or(from);
+    let fleet_speed = naval.iter().filter_map(|u| profiles.get(u.type_id))
+        .map(|p|p.speed.max(1)).min().unwrap_or(1);
     let water_map = sim
         .zone_grid()
         .and_then(|grid| grid.map_for(MovementZone::Water));
@@ -1119,6 +1168,42 @@ pub(super) fn lead_navy(
         let defense = enemy_near(memory, profiles, water, tuning.guard_radius, true);
         let odds = ratio(&force, &defense, profiles);
         if odds < i64::from(tuning.attack_percent) {
+            // Only reconsider a rejected coastal attack when the army
+            // reaches this front with us and can actually hit its guards.
+            let Some(push) = &push else {continue};
+            let eta = i64::from(isqrt(distance_sq(fleet_center, water))) * 128 / i64::from(fleet_speed);
+            if view.contact(id).is_none_or(|e| e.invulnerable) || !push.overlaps(cell, eta) || odds < 65
+                || !naval.iter().any(|u| profiles.get(u.type_id).is_some_and(|p|
+                    p.ground_range >= 12 && profiles.get(type_id).is_some_and(|t|p.rate_vs(t)>0))) {
+                continue;
+            }
+            // A column on shore cannot absorb fire from ships beyond its guns.
+            let guards: Vec<_> = view.seen.iter().filter_map(|enemy| {
+                let p = profiles.get(enemy.type_id)?;
+                (!enemy.invulnerable && (enemy.kind.fights() || enemy.kind == Kind::Defense)
+                    && distance_sq(enemy.cell, water) <= tuning.guard_radius.saturating_pow(2))
+                    .then_some((enemy.cell, p))
+            }).collect();
+            let nearby: Vec<_> = push.troops.iter().filter_map(|&id| view.unit(id))
+                .filter(|u| distance_sq(u.cell, push.center) <= 12 * 12)
+                .filter(|u| profiles.get(u.type_id).is_some_and(|gun| {
+                    guards.iter().any(|&(at, guard)| {
+                        let range = if guard.flies { gun.air_range } else { gun.ground_range };
+                        range > 0 && gun.rate_vs(guard) > 0
+                            && distance_sq(u.cell, at) <= range.saturating_pow(2)
+                    })
+                })).collect();
+            if nearby.is_empty() {
+                continue;
+            }
+            let mut combined = force.clone();
+            combined.merge(&force_of(&nearby, profiles));
+            if ratio(&combined, &defense, profiles) >= i64::from(tuning.attack_percent) {
+                let score = building_worth(profiles,type_id);
+                if supporting.is_none_or(|(s,b,_)|score>s || (score==s && id<b)){
+                    supporting=Some((score,id,water));
+                }
+            }
             continue;
         }
         let worth = building_worth(profiles, type_id);
@@ -1133,8 +1218,11 @@ pub(super) fn lead_navy(
             best = Some((score, id, water));
         }
     }
-    match best {
-        Some((_, id, water)) if force.value >= i64::from(tuning.min_attack_value) / 2 => {
+    match best.or(supporting) {
+        Some((_, id, water)) if force.value >= i64::from(tuning.min_attack_value) / 2
+            || (tuning.next_gen && view.contact(id).is_some_and(|e| !e.invulnerable)
+                && formation::exposed_remnant(sim, memory, profiles, id, view.frame)
+                && enemy_near(memory, profiles, water, tuning.guard_radius, true).value == 0) => {
             if state.naval_target != Some(id) {
                 log.push(format!(
                     "navy {} ({} ships) attacks {} from {:?}",

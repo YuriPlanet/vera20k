@@ -165,12 +165,15 @@ pub(super) fn reserve(
     let ship = available
         .iter()
         .copied()
-        .filter(|s| s.passengers == 0 && !state.trips.iter().any(|t| t.transport == s.id))
+        .filter(|s| s.passengers == 0
+            && state.tech_ride.is_none_or(|ride| ride.carrier != s.id)
+            && !state.trips.iter().any(|t| t.transport == s.id))
         .filter(|s| mcv.is_none_or(|unit| sim.can_enter_transport(rules, unit.id, s.id)))
         .min_by_key(|s| (distance_sq(s.cell, pickup), s.id));
     let Some(ship) = ship else {
         if let Some(unit) = mcv
             && available.iter().any(|s| s.passengers > 0
+                || state.tech_ride.is_some_and(|ride| ride.carrier == s.id)
                 || state.trips.iter().any(|trip| trip.transport == s.id))
         {
             orders.hold(unit.id);

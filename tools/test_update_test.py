@@ -182,6 +182,45 @@ class UpdateTestRunTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
+    def test_linux_repack_keeps_bundled_mods_and_supports_older_images_without_them(self):
+        for bundled in (False, True):
+            with self.subTest(bundled=bundled), tempfile.TemporaryDirectory() as base:
+                work = Path(base)
+                release = work / "game.AppImage"
+                release.touch()
+                program = work / "older"
+                program.write_bytes(b"test program")
+                image = work / "Applications/Test.AppImage"
+                archive = Path("BundledMods/VERA20kExtended.zip")
+
+                def run(*command, **options):
+                    if command == (release, "--appimage-extract"):
+                        share = options["cwd"] / "squashfs-root/usr/share"
+                        docs = share / "doc/vera20k"
+                        docs.mkdir(parents=True)
+                        for name in ("README.txt", "LICENSE-GPL", "THIRD_PARTY_LICENSES.html"):
+                            (docs / name).touch()
+                        if bundled:
+                            mod = share / "vera20k" / archive
+                            mod.parent.mkdir(parents=True)
+                            mod.write_bytes(b"bundled mod")
+
+                with (mock.patch.object(update_test, "platform", return_value="linux"),
+                      mock.patch.object(update_test, "LINUX_IMAGE", image),
+                      mock.patch.object(update_test, "run", side_effect=run) as commands):
+                    update_test.install(work, release, program, work / "game", quarantine=False)
+
+                package = work / "old-package"
+                commands.assert_called_with("bash", update_test.ROOT / ".github/release/linux/appimage.sh",
+                                            package, image)
+                self.assertEqual((package / "vera20k").read_bytes(), b"test program")
+                for name in ("BundledMods", "Maps", "Terrain", "languages"):
+                    self.assertTrue((package / name).is_dir(), name)
+                if bundled:
+                    self.assertEqual((package / archive).read_bytes(), b"bundled mod")
+                else:
+                    self.assertEqual(list((package / "BundledMods").iterdir()), [])
+
     def test_each_machine_takes_its_own_installer_from_the_manifest(self):
         cases = [("win32", None, "windows"), ("darwin", "arm64", "macos"), ("darwin", "x86_64", "macos-x64"),
                  ("linux", "x86_64", "linux"), ("linux", "aarch64", "linux-arm64")]

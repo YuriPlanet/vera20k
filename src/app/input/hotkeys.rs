@@ -28,7 +28,7 @@ const VK_DELETE: u16 = 0x2e;
 /// Alt+T.
 /// Retail `KEYBOARDMD.INI` binds none of these keys but F, which is its
 /// Follow; [`HotkeyBindings::move_follow_off_formation_key`] moves that.
-const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 19] = [
+const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 26] = [
     (HotkeyCommand::PerformanceStats, CTRL_BIT | ALT_BIT | 0x46),
     (HotkeyCommand::ThreadStats, CTRL_BIT | ALT_BIT | 0x47),
     (HotkeyCommand::LockCursor, CTRL_BIT | ALT_BIT | 0x4c),
@@ -38,6 +38,13 @@ const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 19] = [
     (HotkeyCommand::SuperweaponTimers, CTRL_BIT | ALT_BIT | 0x54),
     (HotkeyCommand::ConvenienceHelp, CTRL_BIT | ALT_BIT | 0x48),
     (HotkeyCommand::CheatPanel, CTRL_BIT | ALT_BIT | 0x43),
+    (HotkeyCommand::Copilot, CTRL_BIT | ALT_BIT | 0x50),
+    (HotkeyCommand::CopilotBeacon, CTRL_BIT | ALT_BIT | 0x42),
+    (HotkeyCommand::CopilotClearBeacon, CTRL_BIT | ALT_BIT | 0x4e),
+    (HotkeyCommand::CopilotBeaconPriority, CTRL_BIT | ALT_BIT | 0x4a),
+    (HotkeyCommand::CopilotPause, CTRL_BIT | ALT_BIT | 0x55),
+    (HotkeyCommand::CopilotDelegateAll, CTRL_BIT | ALT_BIT | 0x59),
+    (HotkeyCommand::CopilotDelegateSelected, CTRL_BIT | ALT_BIT | 0x4d),
     (HotkeyCommand::FormationLine, FORMATION_LINE_KEY),
     (HotkeyCommand::FormationLock, 0x4f),
     (HotkeyCommand::MoveTogether, 0xbc),
@@ -200,6 +207,14 @@ pub enum HotkeyCommand {
     /// VERA: open or close the floating offline Cheat Panel (requires Allow
     /// cheat codes in offline Skirmish or Campaign). Ctrl+Alt+C by default.
     CheatPanel,
+    /// Explicit local offline Wasm Copilot delegation toggle.
+    Copilot,
+    CopilotBeacon,
+    CopilotClearBeacon,
+    CopilotBeaconPriority,
+    CopilotPause,
+    CopilotDelegateAll,
+    CopilotDelegateSelected,
     /// VERA: toggle "relation colours" — recolour every house by its diplomatic
     /// relation to the local observer (self = blue, ally = green, enemy = red,
     /// neutral unchanged) to tell players apart in large melee matches. Pure
@@ -1127,6 +1142,19 @@ fn command_from_name(name: &str) -> Option<HotkeyCommand> {
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copilot_hotkey_default_is_explicit_and_registered() {
+        let bindings = HotkeyBindings::from_ini_bytes(None);
+        assert_eq!(bindings.first_key(HotkeyCommand::Copilot), Some(CTRL_BIT | ALT_BIT | 0x50));
+        assert_eq!(bindings.command_at(CTRL_BIT | ALT_BIT | 0x50), Some(HotkeyCommand::Copilot));
+        for (command,key) in [(HotkeyCommand::CopilotBeacon,0x42),(HotkeyCommand::CopilotClearBeacon,0x4e),
+            (HotkeyCommand::CopilotBeaconPriority,0x4a),(HotkeyCommand::CopilotPause,0x55),
+            (HotkeyCommand::CopilotDelegateAll,0x59),(HotkeyCommand::CopilotDelegateSelected,0x4d)] {
+            assert_eq!(bindings.first_key(command),Some(CTRL_BIT|ALT_BIT|key));
+            assert_eq!(bindings.command_at(CTRL_BIT|ALT_BIT|key),Some(command));
+        }
+    }
 
     #[test]
     fn move_together_has_a_separate_remappable_key() {

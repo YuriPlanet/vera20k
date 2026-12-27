@@ -562,6 +562,11 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // Player save-file timestamps and conversion backup ids; never
                 // read by simulation state, hashes or multiplayer checksums.
                 "sim/snapshot/repository.rs",
+                // An off-thread guest's timings for its log line, and how long
+                // the bridge waits on its program. An answer reaches the
+                // match only as an order the game thread checks and queues.
+                "sim/ext_modules/offline_async.rs",
+                "sim/ext_modules/offline_async/external_bridge.rs",
             ],
         ),
         (
