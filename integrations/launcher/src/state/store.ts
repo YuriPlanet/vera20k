@@ -171,6 +171,8 @@ export interface LauncherOnlineRoomState {
   /** The host's map file whose upload failed and can be retried. */
   mapUploadFailed: string | null;
   activeMatchId: string | null;
+  /** A Quick Match start the lobby took back while its game may still be open. */
+  rejectedMatchId: string | null;
   startPending: boolean;
   isQuickMatch: boolean;
   tournament: number | null;
@@ -694,6 +696,7 @@ export function createInitialLauncherState(): LauncherState {
         mapUploading: false,
         mapUploadFailed: null,
         activeMatchId: null,
+        rejectedMatchId: null,
         startPending: false,
         isQuickMatch: false,
         tournament: null,

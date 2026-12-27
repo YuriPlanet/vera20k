@@ -633,6 +633,7 @@ export function clearLiveRoomState(): void {
   rm.visitingLobby = false;
   rm.visitLobbyPending = false;
   rm.startPending = false;
+  rm.rejectedMatchId = null;
   rm.isQuickMatch = false;
   rm.tournament = null;
   rm.qmAutoStarted = false;

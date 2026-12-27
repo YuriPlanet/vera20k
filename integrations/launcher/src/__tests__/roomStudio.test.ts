@@ -434,6 +434,31 @@ describe('Host room settings', () => {
       expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
     });
 
+    it.each([
+      ['the other player cancelled while this game was loading', async () => {
+        event('start_rejected', { message: 'A player cancelled the game start.' });
+      }, 'failed'],
+      ['this game lost a match it had a record of', async () => {
+        mocks.fetchRejoinOffer.mockResolvedValueOnce({ matchId, mapName: 'Ice', expiresEpochMs: Date.now() + 60_000 });
+      }, 'disconnected'],
+    ])('leaves the Quick Match room when %s', async (_why, arrange, result) => {
+      const rm = app.state.online.room;
+      rm.isQuickMatch = true;
+      event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+      await flushAsync();
+      app.state.engine.running = { pid: 7778, mode: 'online', label: 'Online', startedEpochMs: Date.now() - 5000 } as never;
+      await arrange();
+      expect(rm.inRoom).toBe(true);
+      app.handleEngineExit({
+        pid: 7778, mode: 'online', label: 'Online', exitCode: 1, result, reason: null, failure: null,
+        rulesParts: null, durationSeconds: 0, frames: 0, watch: false, logTail: null, runDir: '/tmp/run',
+      });
+      await flushAsync();
+      expect(rm.inRoom).toBe(false);
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('finish', expect.anything());
+    });
+
     it('leaves a Quick Match whose cancellation arrived although the reply was lost', async () => {
       const rm = app.state.online.room;
       rm.isQuickMatch = true;

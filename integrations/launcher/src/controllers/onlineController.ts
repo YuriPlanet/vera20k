@@ -1567,6 +1567,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     // A repeated start fails because this match's own game is already open.
     const alreadyOpen = Boolean(state.engine.running) && state.online.resumableMatch?.matchId === matchId;
     unreturnedStart = null;
+    rm.rejectedMatchId = null;
     rm.activeMatchId = matchId;
     rm.compatibility.clear();
     triggerLobbyCue(
@@ -2800,7 +2801,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         state.online.resumableMatch = null;
         if (returningStart) returningStart.rejected = true;
         if (unreturnedStart) dropStart(unreturnedStart.matchId, unreturnedStart.channelId);
-        else if (!rm.isQuickMatch) rm.activeMatchId = null;
+        else if (rm.isQuickMatch) rm.rejectedMatchId = rm.activeMatchId;
+        else rm.activeMatchId = null;
         unreturnedStart = null;
         if (!returningStart) {
           const reason = String(p.message || 'Match start was rejected.');

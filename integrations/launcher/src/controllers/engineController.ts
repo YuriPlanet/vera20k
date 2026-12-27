@@ -971,7 +971,8 @@ export function createEngineController(deps: EngineControllerDeps) {
     const isOnlinePlayerExit = ev.mode === 'online' && !ev.watch;
     if (isOnlinePlayerExit) {
       const hadActiveMatch = Boolean(state.online.room.activeMatchId);
-      state.online.room.activeMatchId = null;
+      const startRejected = hadActiveMatch && state.online.room.rejectedMatchId === state.online.room.activeMatchId;
+      state.online.room.activeMatchId = state.online.room.rejectedMatchId = null;
       if (hadActiveMatch) {
         const cleanlyFinished =
           ev.result === 'won' ||
@@ -981,7 +982,7 @@ export function createEngineController(deps: EngineControllerDeps) {
         // A restart restores the match type without opening a room.
         const qmFinishedOrDisconnected =
           state.online.room.isQuickMatch &&
-          (cleanlyFinished || ev.result === 'disconnected');
+          (cleanlyFinished || startRejected || ev.result === 'disconnected');
         const prevResumable = state.online.resumableMatch;
         const offerReconnect = () =>
           showToast(
@@ -994,22 +995,7 @@ export function createEngineController(deps: EngineControllerDeps) {
             ),
             'warning'
           );
-        // A game that closed before play began leaves the others waiting for it.
-        // A crash reports no frames or play time, so go by the clock.
-        const ranSeconds = startedEpochMs ? (Date.now() - startedEpochMs) / 1000 : Infinity;
-        const unstarted =
-          !cleanlyFinished && Boolean(prevResumable) && !prevResumable?.pingsConfirmed &&
-          !ev.frames && ranSeconds >= 0 && ranSeconds <= CONNECTION_WINDOW_SECONDS;
-        if (cleanlyFinished) {
-          state.online.resumableMatch = null;
-        } else if (prevResumable && unstarted) {
-          void abandonUnstartedMatch(prevResumable.matchId).then((abandoned) => {
-            if (!abandoned && state.online.resumableMatch === prevResumable) offerReconnect();
-          });
-        } else if (prevResumable) {
-          offerReconnect();
-        }
-        if (qmFinishedOrDisconnected && !unstarted) {
+        const leaveQuickMatch = () => {
           clearLiveRoomState();
           renderAll();
           if (state.online.connected) {
@@ -1039,7 +1025,25 @@ export function createEngineController(deps: EngineControllerDeps) {
                 }
               });
           }
+        };
+        // A game that closed before play began leaves the others waiting for it.
+        // A crash reports no frames or play time, so go by the clock.
+        const ranSeconds = startedEpochMs ? (Date.now() - startedEpochMs) / 1000 : Infinity;
+        const unstarted =
+          !cleanlyFinished && Boolean(prevResumable) && !prevResumable?.pingsConfirmed &&
+          !ev.frames && ranSeconds >= 0 && ranSeconds <= CONNECTION_WINDOW_SECONDS;
+        if (cleanlyFinished) {
+          state.online.resumableMatch = null;
+        } else if (prevResumable && unstarted) {
+          void abandonUnstartedMatch(prevResumable.matchId).then((abandoned) => {
+            if (abandoned || state.online.resumableMatch !== prevResumable) return;
+            offerReconnect();
+            if (qmFinishedOrDisconnected) leaveQuickMatch();
+          });
+        } else if (prevResumable) {
+          offerReconnect();
         }
+        if (qmFinishedOrDisconnected && !unstarted) leaveQuickMatch();
       }
       if (state.online.connected) {
         if (!state.user.isGuest) {
