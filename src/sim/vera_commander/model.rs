@@ -975,9 +975,11 @@ impl Profile {
 
     /// A gunship kept in flight cannot supply its deployed artillery range.
     pub(crate) fn stays_mobile(&self, tuning: &crate::rules::vera_ai::BrainTuning) -> bool {
-        tuning.next_gen
-            && tuning.kite_air
-            && self.simple_deployer
+        tuning.next_gen && tuning.kite_air && self.mobile_gunship()
+    }
+
+    pub(crate) fn mobile_gunship(&self) -> bool {
+        self.simple_deployer
             && self.deployed_range > 0
             && self.flies
             && self.walking_vs.iter().any(|&rate| rate > 0)

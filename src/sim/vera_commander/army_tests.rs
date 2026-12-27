@@ -4424,10 +4424,13 @@ impl FerryField {
         let rules = RuleSet::from_ini(&clear_ground_ini(
             "[Countries]\n0=Americans\n1=Russians\n\
              [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-             [VehicleTypes]\n0=LCRF\n1=MTNK\n[BuildingTypes]\n0=GAREFN\n\
+             [VehicleTypes]\n0=LCRF\n1=MTNK\n2=GUNNER\n[BuildingTypes]\n0=GAREFN\n\
              [LCRF]\nStrength=400\nCost=900\nSpeed=8\nPassengers=5\nSizeLimit=3\n\
              MovementZone=Amphibious\n\
              [MTNK]\nStrength=300\nCost=700\nSpeed=7\n\
+             [GUNNER]\nStrength=300\nSpeed=7\nPrimary=Cannon\n\
+             [Cannon]\nDamage=100\nROF=20\nRange=10\nProjectile=Shot\nWarhead=AP\n\
+             [Shot]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [GAREFN]\nStrength=900\nCost=2000\nRefinery=yes\n",
         ))
         .unwrap();
@@ -5248,6 +5251,64 @@ fn crossing_watch_uses_the_home_bank_or_the_middle_of_a_narrow_strip() {
         (42..=58).contains(&x) && y.abs_diff(50) >= 5
     }), Some((50, 50)));
     assert_eq!(crossing_post(&path, home, 15, |_| false, |_| false), None);
+}
+
+#[test]
+fn ferry_aborts_an_exposed_landing_and_selects_another_beach() {
+    let mut f=FerryField::new();
+    let mut state=f.crossing();
+    let tuning=BrainTuning{next_gen:true,..finishing()};
+    f.view.seen.push(Seen{id:80, owner:f.sim.interner().get("Russians").unwrap(),
+        type_id:f.sim.interner().get("GUNNER").unwrap(),kind:Kind::Vehicle,cell:(44,30),hp:300,
+        on_bridge:false,cargo:vec![],invulnerable:false});
+    let shore=[(50,(52,30),f.refinery)];
+    f.think(&tuning,&mut state,&shore);
+    assert_eq!(state.trips[0].leg,Leg::Returning);
+    assert!(state.landing.is_none());
+    f.think(&tuning,&mut state,&shore);
+    let at=state.landing.unwrap();
+    assert!(distance_sq(at,(44,30))>13*13);
+    assert!((40..=41).contains(&at.0));
+}
+
+#[test]
+fn a_grouped_gun_aborts_the_landing_and_the_passengers_return_home() {
+    let mut f = FerryField::new();
+    let mut state = f.crossing();
+    let tuning = BrainTuning { next_gen: true, finish_crossings: false, ..Default::default() };
+    f.view.own[0].cell = (42, 30);
+    let gun = Seen {
+        id: 80, owner: f.view.enemies[0], type_id: f.sim.interner().get("GUNNER").unwrap(),
+        kind: Kind::Vehicle, cell: (47, 47), hp: 300, on_bridge: false,
+        cargo: vec![], invulnerable: false,
+    };
+    f.view.add_grouped_contact(Seen { id: 81, cell: (44, 30), ..gun.clone() });
+    f.view.seen.push(gun);
+    let shore = [(50, (52, 30), f.refinery)];
+    let commands = f.think(&tuning, &mut state, &shore);
+    assert!(commands.iter().all(|c| !matches!(c, Command::UnloadPassengers { .. })));
+    assert_eq!(state.trips[0].leg, Leg::Returning);
+    f.view.own[0].cell = state.rally;
+    f.view.frame += 60;
+    let home = f.think(&tuning, &mut state, &[]);
+    assert!(home.iter().any(|c| matches!(c, Command::UnloadPassengers { transport_id: 10 })));
+}
+
+#[test]
+fn ferry_finishes_the_last_two_cells_after_an_idle_stop() {
+    let mut f = FerryField::new();
+    let mut state = f.crossing();
+    let tuning = BrainTuning { next_gen: true, ..finishing() };
+    let shore = [(50, (52, 30), f.refinery)];
+    f.view.own[0].cell = (40, 30);
+    f.view.own[0].mission = Some(MissionType::Guard);
+    for _ in 0..2 {
+        f.view.frame += 60;
+        let commands = f.think(&tuning, &mut state, &shore);
+        assert!(commands.iter().any(|c| matches!(c,
+            Command::Move { entity_id: 10, target_rx: 42, target_ry: 30 }
+        )), "{commands:?}");
+    }
 }
 
 #[test]

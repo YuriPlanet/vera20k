@@ -781,8 +781,8 @@ pub(crate) fn map_rect(
     playfield_size_height: Option<i32>,
 ) -> Option<[i32; 4]> {
     let (width, height) = map_size_diamond(playfield_bounds, playfield_size_height)?;
-    let extent = width.wrapping_add(height).wrapping_sub(1);
-    Some([1, 1, extent, extent])
+    crate::sim::cell_rect::NativeStartBounds::from_diamond_size(width, height)
+        .map(crate::sim::cell_rect::NativeStartBounds::as_map_rect)
 }
 
 impl Simulation {

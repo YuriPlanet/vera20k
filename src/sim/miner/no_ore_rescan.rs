@@ -29,11 +29,9 @@
 //! world: its cell queries stamp a Dummy of their own
 //! ([`NativeCellQuery::isolated`]), never the shared one.
 //!
-//! A harvester still looks for ore only around itself. Ore in reach of a
-//! refinery but not of a parked or new harvester clears the latch, the house
-//! builds harvesters up to `HarvestersPerRefinery=` and the one that misses
-//! sets the latch again; the next rescan clears it again. Walls and other
-//! islands are left alone: such ore counts once a way leads to it.
+//! When a parked harvester resumes and its own scan still misses, it
+//! can use a field near a compatible refinery. Its own zone must reach
+//! the field too. An existing destination or a module decision wins.
 //!
 //! [`HouseState::harvester_no_ore`]: crate::sim::house_state::HouseState::harvester_no_ore
 
@@ -52,7 +50,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::Simulation;
+use crate::sim::world::{Simulation, WorldMap};
 
 use super::ore_scan::{
     HarvesterKey, cell_is_structural_bridge, cell_is_tiberium_land, harvester_value, scan_cells,
@@ -111,7 +109,7 @@ struct Centre<'r> {
 }
 
 /// The world the scan reads.
-struct OreReach<'a> {
+pub(super) struct OreReach<'a> {
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     entities: &'a EntityStore,
@@ -126,39 +124,55 @@ struct OreReach<'a> {
 }
 
 impl OreReach<'_> {
-    /// Whether a harvester of `owner` (`house`) has ore in reach, around one of
-    /// its refineries or harvesters (see the module doc).
-    fn house_has_ore_in_reach(&self, owner: InternedId, house: &HouseState) -> bool {
+    /// The house looks around its refineries and harvesters. An idle miner
+    /// retrying a miss looks only around refineries where it can unload.
+    fn find_ore(
+        &self,
+        owner: InternedId,
+        house: &HouseState,
+        retry: Option<Centre<'_>>,
+    ) -> Option<(u16, u16)> {
         let (Some(terrain), Some(zones), Some(bounds), Some(size_height)) = (
             self.terrain,
             self.zone_grid,
             self.playfield_bounds,
             self.playfield_size_height,
         ) else {
-            return false;
+            return None;
         };
         let cells = NativeCellQuery::isolated(terrain);
-        let house_harvester = crate::sim::ai_buildable::first_owner_compatible_harvester(
-            self.rules,
-            self.rules
-                .country_owner_mask(self.interner.resolve(house.house_type_id())),
-        );
+        let house_harvester = retry.as_ref().map(|c| c.harvester).or_else(|| {
+            crate::sim::ai_buildable::first_owner_compatible_harvester(
+                self.rules,
+                self.rules
+                    .country_owner_mask(self.interner.resolve(house.house_type_id())),
+            )
+        });
         let live = |core: crate::sim::entity_store::HotCore| {
             let status = core.status();
             !status.in_limbo() && !status.is_dying() && core.is_alive()
         };
-        let refineries = house_harvester.into_iter().flat_map(|harvester| {
+        let retrying = retry.is_some();
+        let mut refineries = house_harvester.into_iter().flat_map(|harvester| {
             house
                 .base_projection()
                 .buildings()
                 .iter()
                 .filter_map(|&id| self.entities.get_with_core(id))
-                .filter(|&(building, core)| {
+                .filter(move |&(building, core)| {
                     live(core)
                         && self
                             .interner
                             .object_type(building.type_ref(), self.rules)
-                            .is_some_and(|kind| kind.refinery)
+                            .is_some_and(|kind| {
+                                kind.refinery
+                                    && (!retrying
+                                        || kind.dock_unload
+                                            && harvester
+                                                .dock
+                                                .iter()
+                                                .any(|dock| dock.eq_ignore_ascii_case(&kind.id)))
+                            })
                 })
                 .map(move |(building, _)| {
                     // The cell of `BuildingClass::GetCoords @ 0x00447AC0`, the
@@ -174,7 +188,13 @@ impl OreReach<'_> {
                     }
                 })
         });
-        let harvesters = self
+        let ore = refineries.find_map(|centre| {
+            self.ore_near(&cells, zones, bounds, size_height, &centre, retry.as_ref())
+        });
+        if ore.is_some() || retrying {
+            return ore;
+        }
+        let mut harvesters = self
             .entities
             .iter_with_core()
             .filter_map(|(_, unit, core)| {
@@ -191,9 +211,8 @@ impl OreReach<'_> {
                     harvester: kind,
                 })
             });
-        refineries
-            .chain(harvesters)
-            .any(|centre| self.ore_near(&cells, zones, bounds, size_height, &centre))
+        harvesters
+            .find_map(|centre| self.ore_near(&cells, zones, bounds, size_height, &centre, None))
     }
 
     /// Whether a building or a terrain object (a tree, say) stands on `cell`:
@@ -207,10 +226,8 @@ impl OreReach<'_> {
                 .is_some()
     }
 
-    /// Whether a Tiberium-land cell within `centre`'s long scan (the cells
-    /// Scan_For_Tiberium's rings and its own cell cover) lies in the
-    /// playfield and in the zone of `centre` for its harvester's
-    /// MovementZone.
+    /// The first playable ore cell in the long scan reachable by the
+    /// harvester from this centre and, on retry, from its parked position.
     fn ore_near(
         &self,
         cells: &NativeCellQuery<'_>,
@@ -218,7 +235,8 @@ impl OreReach<'_> {
         bounds: PlayfieldBounds,
         size_height: i32,
         centre: &Centre<'_>,
-    ) -> bool {
+        retry: Option<&Centre<'_>>,
+    ) -> Option<(u16, u16)> {
         let terrain = cells.terrain();
         let range = scan_cells(harvester_value(
             Some(centre.harvester),
@@ -261,12 +279,103 @@ impl OreReach<'_> {
                     bounds,
                     (bounds.base, size_height),
                 );
-                if reached == Some(true) {
-                    return true;
+                if reached != Some(true) {
+                    continue;
                 }
+                if let Some(miner) = retry {
+                    // Never overrule the ordinary scan inside its own rings.
+                    let (mx, my) = miner.cell;
+                    if (x - i32::from(mx)).abs().max((y - i32::from(my)).abs()) <= reach
+                        || zones.can_reach_native(
+                            cells,
+                            ZoneQueryCell::Copied((mx as i16, my as i16)),
+                            ZoneQueryCell::Copied((x as i16, y as i16)),
+                            miner.harvester.movement_zone,
+                            miner.on_bridge,
+                            false,
+                            false,
+                            bounds,
+                            (bounds.base, size_height),
+                        ) != Some(true)
+                    {
+                        continue;
+                    }
+                }
+                return Some(cell);
             }
         }
-        false
+        None
+    }
+}
+
+impl<'a> OreReach<'a> {
+    pub(super) fn new(
+        playfield_bounds: Option<PlayfieldBounds>,
+        playfield_size_height: Option<i32>,
+        entities: &'a EntityStore,
+        interner: &'a StringInterner,
+        occupancy: &'a OccupancyGrid,
+        terrain_objects: &'a TerrainObjectStore,
+        map: &'a WorldMap,
+        rules: &'a RuleSet,
+        overlay_registry: Option<&'a OverlayTypeRegistry>,
+    ) -> Self {
+        Self {
+            playfield_bounds,
+            playfield_size_height,
+            entities,
+            interner,
+            zone_grid: map.zone_grid.as_ref(),
+            terrain: map.resolved_terrain.as_ref(),
+            overlays: map.overlay_grid.as_ref(),
+            overlay_registry,
+            occupancy,
+            terrain_objects,
+            rules,
+        }
+    }
+
+    /// A local search just missed without a destination. Only a miner
+    /// parked by an earlier miss can use the house's wider search.
+    /// Guard already admitted this retry. Another miner's miss can set
+    /// the house latch again while this miner is looking.
+    pub(super) fn refinery_ore_after_miss(
+        &self,
+        houses: &crate::sim::houses::Houses,
+        policy: RulePolicy,
+        teams: &dyn crate::sim::teams::TeamRoster,
+        modules: &crate::sim::ext_modules::ExtModules,
+        id: u64,
+    ) -> Option<(u16, u16)> {
+        let (unit, status) = self.entities.get_with_status(id)?;
+        let owner = unit.owner();
+        let house = houses.get(&owner)?;
+        if !unit.is_useless()
+            || unit.archive_target().is_some()
+            || !unit.seldom.radio_contacts.is_empty()
+            || teams.team_of(id).is_some()
+            || house.is_defeated()
+            || house.is_controlled_by_human(policy)
+            || !takes_no_ore_fixes(house, self.rules, policy)
+            || crate::sim::ext_modules::module_claims(
+                houses,
+                modules,
+                owner,
+                vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+            )
+        {
+            return None;
+        }
+        let harvester = self.interner.object_type(unit.type_ref(), self.rules)?;
+        if !harvester.harvester || harvester.weeder {
+            return None;
+        }
+        let miner = Centre {
+            cell: (unit.position.rx(), unit.position.ry()),
+            on_bridge: status.on_bridge(),
+            harvester,
+        };
+        self.find_ore(owner, house, Some(miner))
     }
 }
 
@@ -287,20 +396,19 @@ impl Simulation {
         if !rescan_due(house, index, frame, rules, self.session.rule_policy()) {
             return;
         }
-        let found = OreReach {
-            playfield_bounds: self.playfield_bounds(),
-            playfield_size_height: self.playfield_size_height(),
-            entities: &self.substrate.entities,
-            interner: &self.interner,
-            zone_grid: self.map.zone_grid.as_ref(),
-            terrain: self.map.resolved_terrain.as_ref(),
-            overlays: self.map.overlay_grid.as_ref(),
-            overlay_registry,
-            occupancy: &self.substrate.occupancy,
-            terrain_objects: &self.terrain_objects,
+        let found = OreReach::new(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            &self.map,
             rules,
-        }
-        .house_has_ore_in_reach(owner, house);
+            overlay_registry,
+        )
+        .find_ore(owner, house, None)
+        .is_some();
         if found && let Some(house) = self.houses.get_mut(&owner) {
             house.clear_harvester_no_ore();
             log::info!(
