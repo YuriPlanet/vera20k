@@ -974,3 +974,113 @@ fn two_fronts_count_grouped_defenders_before_assembly_and_launch() {
         "a reinforced target cancels assembly"
     );
 }
+
+#[test]
+fn team_approach_requires_a_route_and_keeps_the_staged_time_when_attacking() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let mut field = Field::new();
+    let owner = field.key("Americans");
+    let house = field.sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.set_is_human_for_test(false);
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &field.rules, 0, 0);
+
+    let target = (50, 20);
+    // Four slower infantry can change the pace of a thirteen-unit march.
+    let infantry = (1..=4).map(|id| Own {
+        type_id: field.key("RIFLE"),
+        kind: Kind::Infantry,
+        hp: 100,
+        ..engineer_at(id, (10, 10))
+    });
+    let force = infantry.chain((5..=13).map(|id| field.tank(id))).collect();
+    let mut view = huts_view(1800, force, vec![]);
+    view.owner = owner;
+    view.map_size = (64, 64);
+    view.enemies = vec![field.key("Russians")];
+    view.seen = vec![field.enemy(100, "FACTORY", target, 1000)];
+    let memory = field.memory(&view.seen);
+    let report = |field: &Field, posture, routes, sector, guard| {
+        let tuning = BrainTuning {
+            team_command: true,
+            guard,
+            home_guard_percent: 33,
+            routes,
+            ..field.tuning.clone()
+        };
+        let brief = TeamBrief {
+            posture,
+            role: TeamRole::Spearhead,
+            since: view.frame,
+            sector: Some(sector),
+            defend_ally: None,
+            defend_cell: (0, 0),
+            defend_need: 0,
+            combined_value: 14400,
+            attackers: 2,
+            launch_delay: 60,
+            partner_advancing: false,
+            relaxed: false,
+        };
+        think_keeping(
+            &field.sim,
+            &field.rules,
+            &view,
+            &memory,
+            &field.profiles,
+            &tuning,
+            &mut ArmyState::default(),
+            &mut Orders::new(owner, u64::from(view.frame), view.frame),
+            &[],
+            &mut Dice::new(1),
+            &mut reach::Memo::default(),
+            &mut Dangers::default(),
+            Some(brief),
+            &mut Vec::new(),
+        )
+        .1
+        .unwrap()
+    };
+
+    assert_eq!(
+        report(&field, TeamPosture::Stage, false, target, true).approach_time,
+        None
+    );
+    let staged = report(&field, TeamPosture::Stage, true, target, true);
+    assert!(
+        staged
+            .approach_time
+            .is_some_and(|(goal, frames)| goal == target && frames > 0)
+    );
+    // The infantry stay behind when guarding. The remaining tanks
+    // reach the same sector sooner than the full column would.
+    let all = report(&field, TeamPosture::Stage, true, target, false);
+    // Guard selection can move the rally point. Price each actual route
+    // independently on this undefended field.
+    let grid = Dangers::new(&view, &memory, &field.profiles, &[]);
+    let tank = field.tank(5);
+    for (column, speed) in [(all, 5), (staged, 7)] {
+        let path = army_way(
+            &field.sim,
+            &field.profiles,
+            &grid,
+            &[&tank],
+            column.rally,
+            target,
+        )
+        .unwrap();
+        let frames = approach_frames(column.rally, target, &path.turns, speed);
+        assert_eq!(column.approach_time, Some((target, frames)));
+    }
+    field.sim.vera_commander_mut(owner).unwrap().team.report = Some(staged);
+    assert_eq!(
+        report(&field, TeamPosture::Assault, false, target, true).approach_time,
+        staged.approach_time
+    );
+    assert_eq!(
+        report(&field, TeamPosture::Assault, false, (20, 50), true).approach_time,
+        None
+    );
+}

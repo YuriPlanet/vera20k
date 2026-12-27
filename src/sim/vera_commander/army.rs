@@ -2750,6 +2750,46 @@ pub(crate) fn think_keeping(
             front_defense: proposal.defense,
             front_raw_odds: proposal.raw_odds,
             front_score: proposal.score,
+            approach_time: team_brief.and_then(|brief| {
+                let sector = brief.sector?;
+                if !matches!(brief.role, TeamRole::Spearhead | TeamRole::Flank) {
+                    return None;
+                }
+                if brief.posture == TeamPosture::Assault {
+                    // Keep the last assembly estimate as the first column moves.
+                    let prior = sim.houses().get(&view.owner)?.vera_commander()?.team.report?;
+                    return prior.approach_time.filter(|&(goal, _)| goal == sector);
+                }
+                if brief.posture != TeamPosture::Stage {
+                    return None;
+                }
+                // Without a ground route the whole front falls back to distance.
+                let grid = dangers?;
+                // Use the same reachable bands and home guard as the launch.
+                let mut column = assault(sim, &bands, &main_fliers, sector);
+                let guard: BTreeSet<_> = keep_guard(view, profiles, tuning, state, &column)
+                    .into_iter()
+                    .collect();
+                column.retain(|unit| !guard.contains(&unit.id));
+                let reach = group_reach(sim, profiles, &column)?;
+                let mut speeds: Vec<_> = column
+                    .iter()
+                    .filter_map(|u| profiles.get(u.type_id))
+                    .filter(|p| !p.flies && p.speed > 0)
+                    .map(|p| p.speed)
+                    .collect();
+                if speeds.is_empty() {
+                    return None;
+                }
+                let quartile = speeds.len() / 4;
+                let speed = *speeds.select_nth_unstable(quartile).1;
+                let force = force_of(&column, profiles);
+                let fire = grid.defense_fire_at(profiles, &force);
+                let way = army_way_with_fire(
+                    sim, grid, &fire, force.hp, Some(reach), state.rally, sector,
+                )?;
+                Some((sector, approach_frames(state.rally, sector, &way.turns, speed)))
+            }),
             mode: state.mode,
             mode_frame: state.mode_frame,
             army_centroid: centroid(&land).unwrap_or(state.rally),
@@ -2758,6 +2798,30 @@ pub(crate) fn think_keeping(
         }
     });
     (outlook, team_report)
+}
+
+// Use the slow quartile of the assembled ground force. A single trailing
+// specialist should not determine the departure of an entire allied army.
+fn approach_frames(from: (u16, u16), goal: (u16, u16), turns: &[(u16, u16)], speed: i32) -> u32 {
+    let mut prev = from;
+    let mut length = 0u32;
+    for &cell in turns.iter().chain([&goal]) {
+        length = length.saturating_add(isqrt(distance_sq(prev, cell)) as u32);
+        prev = cell;
+    }
+    length.saturating_mul(128) / (speed.max(1) as u32)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn approach_frames_include_detours_and_column_speed() {
+    let direct = approach_frames((10, 10), (40, 10), &[], 8);
+    assert_eq!(direct, 480);
+    assert_eq!(
+        approach_frames((10, 10), (40, 10), &[(10, 30), (40, 30)], 8),
+        1120
+    );
+    assert_eq!(approach_frames((10, 10), (40, 10), &[], 4), direct * 2);
 }
 
 /// Cells the rally point keeps beyond the base's front.

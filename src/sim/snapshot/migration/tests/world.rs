@@ -1778,3 +1778,29 @@ fn an_anim_converts_with_phobos_attach_defaults() {
         );
     });
 }
+
+#[test]
+fn older_reports_keep_their_orders_without_a_staged_approach_time() {
+    use crate::sim::commander_state::{Mode, TeamCoordState, TeamReport};
+
+    let mut team = TeamCoordState {
+        report: Some(TeamReport {
+            frame: 4280,
+            front_score: 350,
+            mode: Mode::Advance,
+            mode_frame: 4200,
+            advancing: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let previous = previous_layout(0x8BDD_67F2).unwrap();
+    let old = save_codec::serialize_previous(&team, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<TeamCoordState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, team);
+    team.report.as_mut().unwrap().approach_time = Some(((42, 31), 900));
+    let active = save_codec::serialize(&team).unwrap();
+    assert_eq!(save_codec::deserialize::<TeamCoordState>(&active).unwrap(), team);
+}
