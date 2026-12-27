@@ -317,6 +317,37 @@ impl<'a> PlayerBuildRoster<'a> {
         }
     }
 
+    /// Can missing buildings alone unlock this product? Check the same
+    /// tech, ownership, room bans, limits and live producer as a new order.
+    pub fn prerequisites_can_unlock(
+        &self,
+        sim: &Simulation,
+        rules: &RuleSet,
+        object: &ObjectType,
+    ) -> bool {
+        use crate::sim::production::{self, CanBuild, RequirementStatus};
+        let (Some(roster), Some(house)) = (self.roster.as_ref(), sim.houses().get(&self.owner)) else {
+            return false;
+        };
+        if production::requirements_met(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.session(),
+            sim.debug_tools(), sim.houses(), rules, self.owner, house, object,
+        ) != RequirementStatus::Complete {
+            return false;
+        }
+        // With the other requirements checked, ask for just the limit
+        // and bans. The commander is still planning the prerequisites.
+        production::can_build(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.production(),
+            sim.session(), sim.debug_tools(), sim.houses(), sim.trigger_runtime(),
+            sim.ext_modules(), rules, self.owner, object, true, false,
+        ) == CanBuild::Yes && production::find_factory_among(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.production(),
+            sim.session(), sim.debug_tools(), sim.houses(), sim.trigger_runtime(),
+            sim.ext_modules(), rules, self.owner, roster, object, false, true, false,
+        ).is_some()
+    }
+
     pub fn can_build(&self, sim: &Simulation, rules: &RuleSet, object: &ObjectType) -> bool {
         let Some(roster) = self.roster.as_ref() else {
             return false;
