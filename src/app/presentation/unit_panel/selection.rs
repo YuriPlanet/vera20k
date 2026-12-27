@@ -77,6 +77,17 @@ impl Command {
         }
     }
 
+    pub(super) fn short_label(self) -> &'static str {
+        match self {
+            Self::Load(FlightLoad::Air) => "AA",
+            Self::Load(FlightLoad::Ground) => "A/G",
+            Self::Advance => "Atk move",
+            Self::Zone => "Zone",
+            Self::ForceFire => "Force",
+            _ => self.label(),
+        }
+    }
+
     pub(super) fn tip(self) -> &'static str {
         match self {
             Self::Load(FlightLoad::Air) => "Air targets",
