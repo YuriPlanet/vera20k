@@ -39,6 +39,12 @@ struct Crossing<'a> {
     bases: Vec<(u16, u16)>,
 }
 
+// A water waypoint can be eight cells from home on each axis. Once
+// inside that square, routing back to water can undo the last shore leg.
+fn home_approach(cell: (u16, u16), rally: (u16, u16)) -> bool {
+    cell.0.abs_diff(rally.0) <= 11 && cell.1.abs_diff(rally.1) <= 11
+}
+
 impl Crossing<'_> {
     fn exposed(&self, at: (u16, u16)) -> bool {
         if self.grouped.iter().any(|&(cell, radius_sq)| distance_sq(at, cell) <= radius_sq) {
@@ -67,7 +73,8 @@ impl Crossing<'_> {
             .and_then(|sea| reach_cell(self.sim, sea, goal, if returning { 8 } else { 2 })
                 .map(|end| (sea, end)));
         let (reach, end) = match water {
-            Some((sea, end)) if distance_sq(ship.cell, end) > 9 => (sea, end),
+            Some((sea, end)) if distance_sq(ship.cell, end) > 9
+                && !(returning && home_approach(ship.cell, goal)) => (sea, end),
             _ => (reach, goal),
         };
         let shun: Vec<_> = self.bases.iter().copied()
@@ -2369,6 +2376,17 @@ mod departure_tests {
         assert!(reserved.is_empty());
         assert_eq!(state.landing, None);
         assert_eq!(state.landing_target, None);
+    }
+
+    #[test]
+    fn returning_transport_stays_on_the_shore_leg_after_leaving_the_water_waypoint() {
+        let home = (20, 20);
+        assert!(!home_approach((40, 40), home));
+        // At the edge of the routing search, a diagonal water waypoint
+        // is still outside the eight-cell circular unloading radius.
+        for at in [(31, 28), (28, 28), (26, 26), (25, 25)] {
+            assert!(home_approach(at, home));
+        }
     }
 
     #[test]
