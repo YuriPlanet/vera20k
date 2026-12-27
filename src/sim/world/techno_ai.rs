@@ -1805,6 +1805,7 @@ fn structure_ai_body(
         sim.session.binary_frame(),
         id,
         rules,
+        sim.session.is_offline_skirmish(),
     );
     // UpdateAnimation's depot raise (`0x00450A86..0x00450B34`) runs
     // just before its InfantryAbsorb block (`0x00450B34`).

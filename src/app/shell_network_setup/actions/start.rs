@@ -53,6 +53,50 @@ pub(super) fn request_start(
     if super::super::start_phase(protocol.as_ref()).in_progress() {
         return Ok(());
     }
+    if let Some(service)=lan_service.as_mut().filter(|_|!is_wol) {
+        service.drop_stale_automation_review(session);
+    }
+    if !is_wol && lan_service.as_ref().is_some_and(|service|service.automation_prepared()) {
+        anyhow::ensure!(crate::app::shell_wol::host_start_rules_ready(wol.as_ref(),session,process_assets),
+            "Room rules are no longer ready");
+        // An AI vote survives a normal Ready withdrawal. Ask again through
+        // the ordinary lobby path before locking the room for GO.
+        if !all_ready(
+            renderer,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
+            dialogs,
+            shell_layout,
+            session,
+            session_mode,
+            strings,
+        ) {
+            return Ok(());
+        }
+        let service=lan_service.as_ref().expect("checked");
+        if let Err(error)=service.confirm_automation_review(session) {
+            log::warn!(target:"copilot","Start held: {error:#}");
+            // A send still on its way holds the Start too, with every vote in.
+            let notice=if service.queued_setup_count()!=0 {
+                format!("{}: {error}",crate::i18n::tr("VERA:LanAiRefused"))
+            } else {
+                format!("{}\n{}",crate::i18n::tr("VERA:LanAiStartHeld"),service.automation_review_text(session))
+            };
+            super::super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,&notice);
+            return Ok(());
+        }
+        anyhow::ensure!(protocol.as_ref().is_some_and(|p| !p.requests.iter().any(|request|
+            matches!(request,NetworkSetupRequest::PublishOptions | NetworkSetupRequest::PublishRoster))),
+            "Final LAN settings publication still queued");
+        let launch=session.network_setup().ok_or_else(||anyhow::anyhow!("No reviewed launch"))?;
+        let seed=session.network_start_seed().ok_or_else(||anyhow::anyhow!("No reviewed seed"))?;
+        let max_ahead=session.network_max_ahead_frames().ok_or_else(||anyhow::anyhow!("No reviewed timing"))?;
+        queue_lan_go(protocol.as_mut().expect("setup"), launch, seed, max_ahead, true);
+        shell_art.clear_map_preview();
+        return Ok(());
+    }
     if !crate::app::shell_wol::host_start_rules_ready(wol.as_ref(), session, process_assets) {
         return Ok(());
     }
@@ -424,6 +468,12 @@ pub(super) fn request_start(
     // 5C1CB0 flag for its later 5C2680 save step: not ported.
     let launch = session.network_setup().expect("resolved setup");
     multiplayer_shell_runtime.complete_network_mode_assignments(launch)?;
+    if !is_wol && lan_service.as_ref().is_some_and(|service|service.automation_offered()) {
+        lan_service.as_mut().expect("checked").prepare_automation_review(session)?;
+        let notice=crate::i18n::tr("VERA:LanAiFinalReview");
+        super::super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,&notice);
+        return Ok(());
+    }
     let users: Vec<String> = launch
         .humans
         .iter()
@@ -442,7 +492,7 @@ pub(super) fn request_start(
         .network_setup()
         .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     if let Some(protocol) = protocol.as_mut() {
-        queue_lan_go(protocol, launch, agreed_seed, max_ahead_frames);
+        queue_lan_go(protocol, launch, agreed_seed, max_ahead_frames, false);
     }
     shell_art.clear_map_preview();
     Ok(())
@@ -605,7 +655,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             .network_max_ahead_frames()
             .ok_or_else(|| anyhow::anyhow!("host campaign has no timing"))?;
         if let Some(protocol) = protocol.as_mut() {
-            queue_lan_go(protocol, &launch, seed, max_ahead);
+            queue_lan_go(protocol, &launch, seed, max_ahead, false);
         }
     }
     shell_art.clear_map_preview();
@@ -633,6 +683,7 @@ fn queue_lan_go(
     launch: &SkirmishLaunchSession,
     agreed_seed: u32,
     max_ahead_frames: i32,
+    reviewed: bool,
 ) {
     let pending = (0..launch.humans.len())
         .filter(|source| *source != launch.local_player_index)
@@ -644,7 +695,7 @@ fn queue_lan_go(
     protocol.locked = true;
     // The transport starts the native drain only after all GO packets
     // have entered its existing global send queue.
-    protocol.lan_go = Some(super::super::LanGoWait::HostSending { pending });
+    protocol.lan_go = Some(super::super::LanGoWait::HostSending { pending, reviewed });
 }
 
 /// A direct spawn host's start (docs/en/spawn.md): the launcher already
@@ -683,7 +734,7 @@ pub fn begin_external_lan_go(
         "Direct spawn: every guest answered; GO with MaxAhead {max_ahead_frames}, seed {agreed_seed}"
     );
     let protocol = protocol.as_mut().expect("checked setup");
-    queue_lan_go(protocol, launch, agreed_seed, max_ahead_frames);
+    queue_lan_go(protocol, launch, agreed_seed, max_ahead_frames, false);
     Ok(())
 }
 

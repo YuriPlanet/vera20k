@@ -674,9 +674,9 @@ fn powered_tower_must_reach_incoming_siege_but_aa_is_still_available() {
 
 #[test]
 fn france_can_build_a_second_cannon_and_keep_power_in_reserve(){
-    let b=base_with_rules(&RULES.replace("PRISM","GTGCAN").replace("Power=-75","Power=-100"));
+    let b=base_with_rules(&RULES.replace("PRISM","GTGCAN").replace("Power=-75","Power=-100\nRequiredHouses=French").replace("Range=6","Range=15"));
     let mut cap=b.towers(0);
-    cap.french=true;
+    cap.siege_reserve=true;
     cap.powered=1;
     cap.cannons=1;
     cap.spare_power=199;

@@ -70,23 +70,6 @@ pub(crate) use leave_map::remove_aircraft_off_map;
 use std::ops::ControlFlow;
 pub(crate) use trailer::emit_aircraft_trailer;
 
-/// Batch driver for fixtures that dispatch every aircraft without the live
-/// object pass, returning the aircraft whose visit was a strike. Production
-/// dispatches each aircraft in its own LogicVector slot through
-/// [`dispatch_mission`].
-#[cfg(any(test, feature = "test-support"))]
-pub fn tick_aircraft_missions(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-) -> std::collections::BTreeSet<u64> {
-    let order = sim.substrate.logic.snapshot();
-    order
-        .into_iter()
-        // This batch fixture has no resident overlay table.
-        .filter(|&id| dispatch_mission(sim, id, rules, &mut ObjectAiCtx::default()).is_some())
-        .collect()
-}
-
 /// Mission+0xBC as Mission_Move's and Mission_Attack's switches read it; a
 /// value past a byte reads as a state past each of their cases.
 pub fn handler_state(mission: crate::sim::mission::MissionCom) -> u8 {

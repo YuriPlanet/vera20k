@@ -676,7 +676,6 @@ fn ready_snapshot() -> MainMenuCaptureSnapshot {
         shell_failed: false,
         single_player_active: false,
         skirmish_active: false,
-        legacy_skirmish_setup_active: false,
         modal_open: false,
         quit_active: false,
         first_paint_slide_active: false,
