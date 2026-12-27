@@ -1048,7 +1048,10 @@ impl RulesPassProcessor {
                 raw.read_phobos_bool("MultiWeapon", slots.multi_weapon)
             });
             slots.multi_weapon_select_count = crate::rules::phobos_switch::phobos_read(|| {
-                raw.read_phobos_nullable_int("MultiWeapon.SelectCount", slots.multi_weapon_select_count)
+                raw.read_phobos_nullable_int(
+                    "MultiWeapon.SelectCount",
+                    slots.multi_weapon_select_count,
+                )
             });
             if let Some(indices) = crate::rules::phobos_switch::phobos_read(|| {
                 raw.read_phobos_int_list("MultiWeapon.IsSecondary")
@@ -1059,6 +1062,65 @@ impl RulesPassProcessor {
             slots.multi_weapon = false;
             slots.multi_weapon_select_count = None;
             slots.multi_weapon_is_secondary.clear();
+        }
+        if self.phobos_art_image_swap {
+            let (current_auto, current_self) = self
+                .families
+                .get(&family)
+                .and_then(|members| members.get(index))
+                .map(|member| {
+                    (
+                        member.techno_references.auto_target_own_position,
+                        member.techno_references.auto_target_own_position_self,
+                    )
+                })
+                .unwrap_or((false, false));
+            let auto = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_bool("AutoFire", current_auto)
+            });
+            let auto = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_bool("AutoTargetOwnPosition", auto)
+            });
+            let auto_self = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_bool("AutoFire.TargetSelf", current_self)
+            });
+            let auto_self = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_bool("AutoTargetOwnPosition.Self", auto_self)
+            });
+            let revenge_weapon = crate::rules::phobos_switch::phobos_read(|| {
+                self.resolve_scalar_from(raw, "RevengeWeapon", RulesTypeFamily::Weapon, 0x80)
+            });
+            let reference = &mut self.family_mut(family)[index].techno_references;
+            reference.auto_target_own_position = auto;
+            reference.auto_target_own_position_self = auto_self;
+            if let Some(weapon) = revenge_weapon {
+                reference.revenge_weapon = weapon;
+            }
+            let mut affects = reference
+                .revenge_weapon_affects_house
+                .unwrap_or(crate::rules::phobos_shields::AffectedHouse::ALL);
+            affects = crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_shields::read_affected_house(
+                    raw,
+                    "RevengeWeapon.AffectsHouses",
+                    affects,
+                )
+            });
+            affects = crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_shields::read_affected_house(
+                    raw,
+                    "RevengeWeapon.AffectsHouse",
+                    affects,
+                )
+            });
+            reference.revenge_weapon_affects_house =
+                (affects != crate::rules::phobos_shields::AffectedHouse::ALL).then_some(affects);
+        } else {
+            let reference = &mut self.family_mut(family)[index].techno_references;
+            reference.auto_target_own_position = false;
+            reference.auto_target_own_position_self = false;
+            reference.revenge_weapon = None;
+            reference.revenge_weapon_affects_house = None;
         }
         let uses_numbered = slots.uses_numbered_weapons();
         let mut read_slot = |processor: &mut Self, key: &str, capacity, primary: bool| {

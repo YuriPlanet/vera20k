@@ -56,6 +56,7 @@ lang: zh-CN
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（武器上的 `TurretRecoil.Suppress`）
 - [武器战斗参数](phobos-weapon-keys.md)（`ROF.RandomDelay`、`DiskLaser.Radius`、`Bolt.Disable1..3`、`Bolt.Arcs` 与 `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`）
 - [弹头闪光规则与战斗光照](phobos-warhead-combat-light.md)（`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` 与按弹头的 `CombatLightDetailLevel`、`CombatLightDetailLevel.CheckColored`、`CombatLightChance` 和 `CLIsBlack`）
+- [向自身位置自动开火与复仇武器](phobos-autofire-revenge.md)（`AutoTargetOwnPosition`/`.Self`、`RevengeWeapon` 与 `SuppressRevengeWeapons`）
 
 <a id="supported-extensions"></a>
 ## 扩展页面索引
@@ -193,6 +194,7 @@ lang: zh-CN
 - [动画色盘与光照增强](phobos-anim-palette.md)（`AltPalette` 所属方/默认配色、`NO_REMAP` 与迷雾层级、格子抽屉判定优先于 `AltPalette`、`AltPalette.ApplyLighting=`、`[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`、建筑槽与 `TheaterPalette=`）
 - [Tiled 动画间距与对齐](phobos-tiled-anim.md)（`Tiled.Interval=`、`Tiled.AlignToCenter=` 与 Tiled `CustomPalette=` 色盘钩子）
 - [隐形附着动画透明度与关键帧](phobos-cloaked-translucency.md)（`Translucency.Cloaked=`、`Translucency`/`Translucency.Cloaked` 关键帧、`Absolute=` 延迟解析、建筑槽帧与插值）
+- [向自身位置自动开火与复仇武器](phobos-autofire-revenge.md)（`AutoTargetOwnPosition=`、`AutoTargetOwnPosition.Self=`、`RevengeWeapon=`、`RevengeWeapon.AffectsHouse=` 与 `SuppressRevengeWeapons*=`）
 
 <a id="reference-only"></a>
 ## 仅供参考

@@ -181,6 +181,14 @@ impl Simulation {
             rules,
         )
         .expect("retained conversion actor");
+        // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:888-890`): a
+        // conversion away from `AutoTargetOwnPosition=` clears the target, as
+        // the `SetTarget(nullptr)` call does.
+        if source.auto_target_own_position_enabled(rules.phobos())
+            && !destination.auto_target_own_position_enabled(rules.phobos())
+        {
+            let _ = self.assign_target_represented(id, None, rules, effects);
+        }
         // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:219-221`,
         // called from `TechnoClass::ChangeType` at `Ext/Techno/Body.cpp:366`):
         // a running countdown is dropped when the new type has no timed

@@ -87,6 +87,22 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_multi_weapon,
     },
+    DigestPart {
+        tag: "phobos-autofire-revenge-v1",
+        under: 0x8FB3_A132,
+        keys: &[
+            "AutoFire",
+            "AutoTargetOwnPosition",
+            "AutoFire.TargetSelf",
+            "AutoTargetOwnPosition.Self",
+            "RevengeWeapon",
+            "RevengeWeapon.AffectsHouses",
+            "RevengeWeapon.AffectsHouse",
+            "SuppressRevengeWeapons",
+            "SuppressRevengeWeapons.Types",
+        ],
+        fold: fold_phobos_autofire_revenge,
+    },
 ];
 
 /// How many hits one radiation site may land on a building in one pass: the
@@ -152,6 +168,57 @@ fn fold_phobos_multi_weapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     if !entries.is_empty() {
         entries.hash(hasher);
+    }
+}
+
+/// Phobos `AutoTargetOwnPosition=` / `RevengeWeapon=` techno rules and
+/// `SuppressRevengeWeapons=` warhead rules.
+fn fold_phobos_autofire_revenge(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let all = crate::rules::phobos_shields::AffectedHouse::ALL;
+    let mut techno = Vec::new();
+    for object in &rules.object_list {
+        if object.auto_target_own_position
+            || object.auto_target_own_position_self
+            || object.revenge_weapon.is_some()
+            || object.revenge_weapon_affects_house != all
+        {
+            techno.push((
+                object.id.to_ascii_uppercase(),
+                object.auto_target_own_position,
+                object.auto_target_own_position_self,
+                object
+                    .revenge_weapon
+                    .as_deref()
+                    .map(str::to_ascii_uppercase),
+                object.revenge_weapon_affects_house,
+            ));
+        }
+    }
+    techno.sort_by(|a, b| a.0.cmp(&b.0));
+    if !techno.is_empty() {
+        b"phobos-autofire-revenge-techno".hash(hasher);
+        techno.hash(hasher);
+    }
+    let mut warheads = Vec::new();
+    for warhead in &rules.warhead_types {
+        if warhead.suppress_revenge_weapons {
+            warheads.push((
+                warhead.id.to_ascii_uppercase(),
+                warhead
+                    .suppress_revenge_weapon_types
+                    .iter()
+                    .map(|name| name.to_ascii_uppercase())
+                    .collect::<Vec<_>>(),
+            ));
+        }
+    }
+    warheads.sort_by(|a, b| a.0.cmp(&b.0));
+    if !warheads.is_empty() {
+        b"phobos-autofire-revenge-warhead".hash(hasher);
+        warheads.hash(hasher);
     }
 }
 

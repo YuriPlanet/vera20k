@@ -1268,6 +1268,21 @@ const HISTORY: &[Writer] = &[
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
     },
+    // Phobos AutoTargetOwnPosition and RevengeWeapon type keys. Older saves
+    // had none of the fields.
+    Writer {
+        layout: 0x8FB3_A132,
+        after: &[0x8FD1_415D],
+        adds: &[Fields(
+            "TechnoTypeReferences",
+            &[
+                "auto_target_own_position",
+                "auto_target_own_position_self",
+                "revenge_weapon",
+                "revenge_weapon_affects_house",
+            ],
+        )],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
