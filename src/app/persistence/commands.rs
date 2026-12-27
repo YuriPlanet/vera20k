@@ -377,7 +377,7 @@ fn prepare_save<'a>(
             .as_ref()
             .map(crate::audio::sfx::SfxPlayer::saved_static_sounds)
             .unwrap_or_default(),
-)
+    )
     .with_replay_start(match_state.match_diagnostics.replay_start_for_save());
     let saved_laser_trails = presentation.effects().saved_laser_trails();
     let resources = crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef::capture(
