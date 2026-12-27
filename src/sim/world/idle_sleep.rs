@@ -134,6 +134,8 @@ pub(super) struct SleepCheck {
     expected_damage_fires: vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     /// The object's voxel-recoil column value the turn must leave.
     expected_voxel_recoil: Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>>,
+    /// The object's rocking column value the turn must leave.
+    expected_rocking: Option<crate::sim::rocking::RockingState>,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -447,6 +449,7 @@ impl Simulation {
             .entities
             .get_in_hot_slot(id)
             .and_then(|(slot, _)| self.substrate.entities.voxel_recoil_slot_at(slot).clone());
+        let expected_rocking = self.substrate.entities.rocking(id).copied();
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
             let hash = self.state_hash_owners();
@@ -459,6 +462,7 @@ impl Simulation {
             expected_hot,
             expected_damage_fires,
             expected_voxel_recoil,
+            expected_rocking,
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -517,17 +521,20 @@ pub(super) fn finish_sleep_check(
         "{what}: {name:?} {id} changed the object lists on frame {frame}"
     );
     let after_damage_fires = substrate.entities.damage_fires(id);
+    let after_rocking = substrate.entities.rocking(id);
     let saved = |entity: &GameEntity,
                  hot: crate::sim::entity_store::HotRow,
                  damage_fires: &crate::util::sparse::Sparse<
         vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     >,
-                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>| {
+                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>,
+                 rocking: Option<&crate::sim::rocking::RockingState>| {
         serde_json::to_vec(&crate::sim::game_entity::GameEntityWireRef::from_parts(
             entity,
             hot,
             damage_fires,
             voxel_recoil,
+            rocking,
         ))
         .expect("an entity serializes")
     };
@@ -538,12 +545,14 @@ pub(super) fn finish_sleep_check(
                  damage_fires: &crate::util::sparse::Sparse<
         vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     >,
-                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>| {
+                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>,
+                 rocking: Option<&crate::sim::rocking::RockingState>| {
         serde_json::to_value(crate::sim::game_entity::GameEntityWireRef::from_parts(
             entity,
             hot,
             damage_fires,
             voxel_recoil,
+            rocking,
         ))
         .expect("an entity serializes")
     };
@@ -553,21 +562,25 @@ pub(super) fn finish_sleep_check(
             *hot,
             &crate::util::sparse::Sparse::from_value(*after_damage_fires),
             recoil.as_deref(),
+            after_rocking,
         ) == saved(
             &check.expected,
             check.expected_hot,
             &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
             check.expected_voxel_recoil.as_deref(),
+            check.expected_rocking.as_ref(),
         ) || value(
             after,
             *hot,
             &crate::util::sparse::Sparse::from_value(*after_damage_fires),
             recoil.as_deref(),
+            after_rocking,
         ) == value(
             &check.expected,
             check.expected_hot,
             &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
             check.expected_voxel_recoil.as_deref(),
+            check.expected_rocking.as_ref(),
         )
     });
     if !same {
@@ -578,6 +591,7 @@ pub(super) fn finish_sleep_check(
                     *hot,
                     &crate::util::sparse::Sparse::from_value(*after_damage_fires),
                     recoil.as_deref(),
+                    after_rocking,
                 )
             }),
             value(
@@ -585,6 +599,7 @@ pub(super) fn finish_sleep_check(
                 check.expected_hot,
                 &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
                 check.expected_voxel_recoil.as_deref(),
+                check.expected_rocking.as_ref(),
             ),
         ) {
             (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => before
@@ -809,7 +824,7 @@ fn building_sleep(
         && world.spawn_managers.get(id).is_none()
         && view.slave_managers.get(id).is_none()
         && entity.cloak().is_none()
-        && entity.rocking().is_none()
+        && entities.rocking_at(slot).is_none()
         && entity.passenger_role().occupants().is_empty()
         && entity.passenger_role().passenger_count() == 0
         && !entity.berserk().is_active()
@@ -1061,7 +1076,7 @@ fn infantry_rests(
         && entity.active_tube().is_none()
         && entity.drain.is_idle()
         && !entity.veterancy.rank_changed()
-        && !crate::sim::rocking::updates(entity)
+        && !entities.rocking_updates_at(slot)
         && entity.behind_anim().is_none()
         && !entity.is_falling_down()
         && !entity.falling_edge_pending()

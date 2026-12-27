@@ -1020,7 +1020,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 18),
+                ("sim/game_entity/attachments.rs", 15),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
@@ -1107,6 +1107,57 @@ fn voxel_recoil_is_owned_only_by_the_entity_store_column() {
                 "fn record_phobos_voxel_recoil",
                 "fn update_voxel_recoil",
                 "fn initialize_voxel_recoil",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Rocking lives only in the `Columns` column
+/// (`sim/entity_store/rocking.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a rocking accessor:
+/// readers and writers go through the store. The pure
+/// `impulse`/`ion_blast` owners and the `rocking_state` state methods
+/// keep their own signatures; the store module is their only
+/// production caller.
+#[test]
+fn rocking_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("rocking:")
+                    && !production.contains(".rocking")
+                    && !production.contains("rocking::"),
+                "{} still references Attachments.rocking",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::rocking` is a delegate to the column.
+        if file.rel.as_str() != "sim/entity_store/rocking.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn rocking(",
+                "fn rocking_mut(",
+                "fn rocking_if_stored_mut(",
+                "fn set_rocking(",
+                "fn with_rocking_slot(",
+                "fn update_rocking(",
+                "fn rocking_updates(",
+                "fn rocking_angles_native(",
             ] {
                 assert!(
                     !production.contains(accessor),

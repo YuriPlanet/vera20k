@@ -50,6 +50,7 @@ mod layout;
 mod mut_views;
 mod records;
 mod rest;
+mod rocking;
 mod turn;
 mod views;
 mod voxel_recoil;
@@ -73,6 +74,7 @@ use crate::sim::anim_class::damage_fire_state::DamageFires;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::sparse::Sparse;
 
@@ -159,6 +161,11 @@ struct Columns {
     /// `Some` only for types enabling `TurretRecoil` at construction; the
     /// payload is boxed so ordinary actors carry only the 8-byte pointer.
     voxel_recoil: Vec<Option<Box<VoxelRecoil>>>,
+    /// Body rocking, slot-aligned with `slots.ids()`. `None` until a
+    /// producer's first write materialises a `Box`; `Some(default)` is a
+    /// real saved/hash state, distinct from `None`. `insert` installs
+    /// `None` and a load transfers the wire's value by move.
+    rocking: Vec<Option<Box<RockingState>>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

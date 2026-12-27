@@ -648,6 +648,7 @@ fn fly_locomotor_basis(
     secondary: &crate::sim::movement::FacingClass,
     frame: u32,
     kratos_enabled: bool,
+    rocking_angles: [f32; 2],
 ) -> glam::Mat4 {
     use crate::map::voxel_pose::{
         crash_fly_locomotor_matrix, fly_aircraft_attitude_matrix, normal_fly_locomotor_matrix,
@@ -669,7 +670,7 @@ fn fly_locomotor_basis(
         .and_then(|loco| loco.current_fly_speed())
         .is_some_and(|speed| f64::from_bits(speed.bits()) > obj.fly_pitch_speed());
     if entity.crash.is_crashing() {
-        let mut angles = entity.rocking().map_or([0.; 2], |r| r.angles_native());
+        let mut angles = rocking_angles;
         if pitching {
             use crate::util::native_x87::{NativeF32Bits, X87Chop53 as X};
             let single =
@@ -774,6 +775,7 @@ fn fire_coordinate_base<'r>(
     // pivot also serves the presentation's target lines: a miss, which needs a
     // Location outside every allocated cell, stamps that query's Dummy, not
     // the simulation's as GetFLH's lookups would natively.
+    let rocking_angles = entities.rocking_angles_native(snap.stable_id);
     let locomotor_basis = source_entry.and_then(|(entity, status)| {
         use crate::rules::locomotor_type::LocomotorKind;
         let on_bridge = status.on_bridge();
@@ -787,6 +789,7 @@ fn fire_coordinate_base<'r>(
                 snap.barrel_facing.as_ref().unwrap_or(&snap.hull_facing),
                 binary_frame,
                 rules.kratos(),
+                rocking_angles,
             ));
         }
         use crate::map::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix};
@@ -798,9 +801,7 @@ fn fire_coordinate_base<'r>(
             return None;
         }
         let half_sizes = rules.object_voxel_half_sizes(&obj.id)?;
-        let angles = entity
-            .rocking()
-            .map_or([0.; 2], |state| state.angles_native());
+        let angles = rocking_angles;
         let (slope, blend) = if kind == LocomotorKind::Hover {
             let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
             (

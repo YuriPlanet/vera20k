@@ -514,12 +514,12 @@ fn rocking_local_tick_safe(
     {
         return false;
     }
-    let Some(&state) = entity.rocking() else {
+    let Some(&state) = entities.rocking_at(slot) else {
         return false;
     };
     let mut copy = state;
     let body_facing = entities.body_facing_at(slot).current(frame);
-    let inputs = crate::sim::rocking::rocking_system::RockingUpdateInputs {
+    let inputs = crate::sim::rocking::RockingUpdateInputs {
         direct_rocker_linked: false,
         is_foot: matches!(
             entity.category(),
@@ -534,7 +534,7 @@ fn rocking_local_tick_safe(
             rules.general.fallback_coefficient.to_num::<f32>().to_bits(),
         ),
     };
-    !crate::sim::rocking::rocking_system::advance_state(&mut copy, inputs)
+    !crate::sim::rocking::advance_state(&mut copy, inputs)
 }
 
 /// Called for a unit or infantryman without a cached decision. A zero
@@ -703,7 +703,7 @@ impl Resting<'_> {
         if entities.voxel_recoil_moves_at(slot) {
             ticks |= LOCAL_TICK_VOXEL_RECOIL;
         }
-        if crate::sim::rocking::updates(entity) {
+        if entities.rocking_updates_at(slot) {
             ticks |= LOCAL_TICK_ROCKING;
         }
         Rest::Ready(ticks)

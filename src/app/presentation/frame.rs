@@ -141,7 +141,7 @@ pub struct ObjectRecord {
     pub(crate) crashing: bool,
     pub(crate) sinking: bool,
     pub(crate) inside_transport: bool,
-    /// Whether it rocks (`GameEntity::rocking`); its angles are the pose's.
+    /// Whether it rocks (`EntityStore::rocking`); its angles are the pose's.
     pub(crate) rocking: Option<()>,
     pub(crate) mission: Mission,
     pub(crate) tethered: bool,
@@ -857,6 +857,7 @@ impl ObjectRecord {
             at.options.high_terrain_lift,
             at.rules.kratos(),
             at.sim.entities().voxel_recoil(entity.stable_id()),
+            at.sim.entities().rocking_angles_native(entity.stable_id()),
         );
         let answers = Answers::of(
             entity,
@@ -971,7 +972,7 @@ impl ObjectRecord {
             crashing: entity.crash.is_crashing(),
             sinking: entity.sinking().is_active(),
             inside_transport: entity.passenger_role().is_inside_transport(),
-            rocking: entity.rocking().map(|_| ()),
+            rocking: at.sim.entities().rocking(entity.stable_id()).map(|_| ()),
             mission: Mission::of(&hot.mission()),
             tethered: entity.is_tethered(),
             selected: hot.is_selected(),
@@ -1800,6 +1801,61 @@ impl ObjectRecord {
             .object(entity.stable_id())
             .cloned()
             .expect("the inserted entity has a record")
+    }
+
+    /// [`Self::of_test_in_with_hot`] with `rocking` installed in the
+    /// store column (insert-first, then `set_rocking_for_test`) before
+    /// presentation capture freezes its angles and presence.
+    pub(crate) fn of_test_in_with_hot_and_rocking(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        rocking: crate::sim::rocking::RockingState,
+    ) -> Self {
+        let mut sim = Simulation::new();
+        *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
+        let needed = entity.type_ref().index().max(entity.owner().index()) as usize + 1;
+        let interner = sim.interner_mut_for_test();
+        while interner.len() < needed {
+            let filler = interner.len();
+            interner.intern(&format!("TEST-FILLER-{filler}"));
+        }
+        *sim.resolved_terrain_mut_for_test() = terrain.cloned();
+        sim.entities_mut_for_test().insert(entity.clone());
+        assert!(
+            sim.entities_mut_for_test()
+                .set_rocking_for_test(entity.stable_id(), Some(rocking)),
+            "inserted test entity must accept a rocking row"
+        );
+        *sim.entities_mut_for_test()
+            .body_facing_mut_for_test(entity.stable_id())
+            .unwrap() = body_facing;
+        *sim.entities_mut_for_test()
+            .status_mut_for_test(entity.stable_id())
+            .unwrap() = status;
+        PresentationFrame::of_test(&sim, rules)
+            .object(entity.stable_id())
+            .cloned()
+            .expect("the inserted entity has a record")
+    }
+
+    /// [`Self::of_test`] with `rocking` installed in the store column
+    /// before presentation capture, as in
+    /// [`Self::of_test_in_with_hot_and_rocking`].
+    pub(crate) fn of_test_with_rocking(
+        entity: &GameEntity,
+        rocking: crate::sim::rocking::RockingState,
+    ) -> Self {
+        Self::of_test_in_with_hot_and_rocking(
+            entity,
+            crate::sim::movement::FacingClass::default(),
+            crate::sim::entity_store::HotStatus::default(),
+            None,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            rocking,
+        )
     }
 
     /// [`Self::of_test_in`] with an explicit [`crate::sim::entity_store::HotRow`]

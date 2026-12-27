@@ -340,7 +340,7 @@ impl TacticalCaptureSession {
                                 .map(|weapon| weapon.id.as_str()),
                             "turret_offset": crate::sim::combat::fire_coord::firer_art(rules, object)
                                 .map_or(0, |art| art.turret_offset[0]),
-                            "rocking_angles_fixed_bits": entity.rocking().map(|rocking| [
+                            "rocking_angles_fixed_bits": sim.entities().rocking(id).map(|rocking| [
                                 rocking.angle_sideways().to_bits(), rocking.angle_forwards().to_bits()]),
                         })
                     };

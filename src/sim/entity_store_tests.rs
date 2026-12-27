@@ -386,6 +386,8 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed voxel recoil.
                     None,
+                    // This store never installed rocking.
+                    None,
                 ),
             )
         })
@@ -1327,24 +1329,41 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
     use crate::map::tube_facts::TubeId;
     use crate::sim::components::DriveCoord;
     use crate::sim::movement::state::LowBridgeTubeMovementState;
+    use crate::sim::rocking::rocking_state::RockingState;
+    use crate::util::native_x87::NativeF32Bits;
 
     let mut store = EntityStore::new();
     let mut entity = GameEntity::test_default(42, "MTNK", "Americans", 3, 4);
     entity.open_door(10, 50);
-    entity.rocking_mut().set_angles_native_for_test([0.25, -0.5]);
     entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
         TubeId(2),
         3,
         DriveCoord::cell(5, 6, 0),
     )));
     store.insert(entity);
+    // Rocking lives in the store column, not on the record.
+    assert!(store.set_rocking_for_test(
+        42,
+        Some(RockingState::from_native_for_test(
+            NativeF32Bits::from_bits(0.25f32.to_bits()),
+            NativeF32Bits::from_bits((-0.5f32).to_bits()),
+            NativeF32Bits::POSITIVE_ZERO,
+            NativeF32Bits::POSITIVE_ZERO,
+        )),
+    ));
+    // Door and low-bridge-tube state legitimately materialise
+    // `Attachments`; the point is that rocking itself does not.
 
     let bytes = save(&store);
     let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
     let orig = store.get(42).unwrap();
     let got = restored.get(42).unwrap();
     assert_eq!(got.door_timer_fields(), orig.door_timer_fields());
-    assert_eq!(got.rocking(), orig.rocking());
+    assert_eq!(restored.rocking(42), store.rocking(42));
+    assert_eq!(
+        restored.rocking_angles_native(42),
+        store.rocking_angles_native(42)
+    );
     assert_eq!(got.low_bridge_tube_state(), orig.low_bridge_tube_state());
     assert_eq!(save(&restored), bytes);
 }
@@ -1821,4 +1840,277 @@ fn voxel_recoil_phobos_zeroes_then_arms_and_stock_refire_preserves_travel() {
     // `!has_turret` Phobos wakes but neither zeroes nor arms.
     store.record_phobos_voxel_recoil(2, false);
     assert_eq!(store.voxel_recoil(2), ([2.0; 2], true));
+}
+
+fn rocking_state_for_test(
+    angle_sideways: f32,
+    angle_forwards: f32,
+    vel_sideways: f32,
+    vel_forwards: f32,
+) -> crate::sim::rocking::rocking_state::RockingState {
+    use crate::util::native_x87::NativeF32Bits;
+    crate::sim::rocking::rocking_state::RockingState::from_native_for_test(
+        NativeF32Bits::from_bits(angle_sideways.to_bits()),
+        NativeF32Bits::from_bits(angle_forwards.to_bits()),
+        NativeF32Bits::from_bits(vel_sideways.to_bits()),
+        NativeF32Bits::from_bits(vel_forwards.to_bits()),
+    )
+}
+
+fn rocking_object_type() -> crate::rules::object_type::ObjectType {
+    let ini = crate::rules::ini_parser::IniFile::from_str("[TEST]\n");
+    let mut object = crate::rules::object_type::ObjectType::from_ini_section(
+        "TEST",
+        ini.section_or_empty("TEST"),
+        crate::rules::object_type::ObjectCategory::Vehicle,
+    );
+    object.balloon_hover = false;
+    object
+}
+
+#[test]
+fn rocking_interleaved_some_and_none_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert!(store.rocking(1).is_none());
+    assert!(store.rocking(5).is_none());
+    assert!(store.rocking(42).is_none());
+    assert_eq!(store.rocking_angles_native(42), [0.0; 2]);
+    assert!(!store.rocking_updates(1));
+    assert!(store.set_rocking_for_test(1, Some(rocking_state_for_test(0.25, 0.0, 0.0, 0.0))));
+    assert_eq!(store.rocking_angles_native(1), [0.25, 0.0]);
+    assert_eq!(store.rocking_angles_native(5), [0.0; 2]);
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    assert!(store.set_rocking_for_test(3, Some(rocking_state_for_test(0.0, -0.5, 0.0, 0.0))));
+    assert_eq!(store.rocking_angles_native(1), [0.25, 0.0]);
+    assert_eq!(store.rocking_angles_native(3), [0.0, -0.5]);
+    assert_eq!(store.rocking_angles_native(5), [0.0; 2]);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.rocking_at(slot).unwrap().angles_native(), [0.0, -0.5]);
+    assert_eq!(store.rocking_angles_native_at(slot), [0.0, -0.5]);
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(live.rocking().unwrap().angles_native(), [0.0, -0.5]);
+}
+
+#[test]
+fn rocking_replace_resets_and_remove_deferred_compaction() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    assert!(store.set_rocking_for_test(2, Some(rocking_state_for_test(0.25, 0.0, 0.0, 0.0))));
+    assert!(store.set_rocking_for_test(4, Some(rocking_state_for_test(0.0, 0.5, 0.0, 0.0))));
+    assert!(store.rocking(2).is_some());
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(store.rocking(2).is_none(), "replace resets rocking to None");
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert!(store.rocking(4).is_none());
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+    assert!(store.rocking(1).is_none());
+    assert!(store.rocking(3).is_none());
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert!(store.rocking(4).is_none());
+
+    // Re-inserting a removed id starts from `None`, not the hole.
+    store.insert(make_entity(4));
+    assert!(store.rocking(4).is_none());
+}
+
+#[test]
+fn rocking_follows_live_rows_through_holes_and_compaction() {
+    let third = rocking_state_for_test(0.25, -0.125, 0.0, 0.5);
+    let fifth = rocking_state_for_test(0.0, 0.5, -0.25, 0.0);
+    let mut store = store_of([1, 2, 3, 4, 5]);
+    assert!(store.set_rocking_for_test(3, Some(third)));
+    assert!(store.set_rocking_for_test(5, Some(fifth)));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.rocking(3), Some(&third), "holes keep live rows aligned");
+    assert_eq!(store.rocking(5), Some(&fifth));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.rocking(1).is_none());
+    assert_eq!(store.rocking(3), Some(&third), "compaction moves the column with its row");
+    assert_eq!(store.rocking(5), Some(&fifth));
+}
+
+#[test]
+fn rocking_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    assert!(store.set_rocking_for_test(1, Some(rocking_state_for_test(0.25, 0.0, 0.0, 0.0))));
+    let mut clone = store.clone();
+    clone.set_vel_sideways_native(
+        1,
+        crate::util::native_x87::NativeF32Bits::from_bits(0.5f32.to_bits()),
+    );
+    assert_eq!(store.rocking(1).unwrap().angles_native(), [0.25, 0.0]);
+    assert_ne!(clone.rocking(1), store.rocking(1));
+    assert!(clone.rocking(1).is_some());
+    assert!(store.rocking(2).is_none());
+    assert!(clone.rocking(2).is_none());
+}
+
+#[test]
+fn rocking_round_trip_some_default_some_active_and_none_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    assert!(store.set_rocking_for_test(1, Some(crate::sim::rocking::rocking_state::RockingState::default())));
+    assert!(store.set_rocking_for_test(
+        2,
+        Some(rocking_state_for_test(0.25, -0.5, 0.1, -0.2)),
+    ));
+    // 3 stays None.
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.rocking(1), Some(&crate::sim::rocking::rocking_state::RockingState::default()));
+    assert_eq!(restored.rocking_angles_native(1), [0.0, 0.0]);
+    assert_eq!(restored.rocking_angles_native(2), [0.25, -0.5]);
+    assert!(restored.rocking(3).is_none());
+    // A rocking-only load materialises no Attachments box.
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn rocking_rejected_impulse_and_ion_allocate_nothing_but_wake() {
+    use crate::sim::rocking::impulse::RockerImpulse;
+    use crate::util::fixed_math::SimFixed;
+    use crate::util::native_x87::NativeF32Bits;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    // Pre-existing state on 2 must survive a rejected impulse.
+    assert!(store.set_rocking_for_test(2, Some(rocking_state_for_test(0.25, 0.0, 0.1, 0.0))));
+    let hand_outs = store.hand_outs();
+    let rejected = RockerImpulse {
+        position: [0, 0, 0],
+        origin: [0, 0, 0],
+        body_facing: 0,
+        force: NativeF32Bits::from_bits(0x3fc0_0000),
+        weight: SimFixed::ONE,
+        no_dampen: false,
+        has_loaded_voxel: false,
+    };
+    assert!(!store.apply_rocker_impulse(1, rejected));
+    assert!(store.rocking(1).is_none(), "rejected impulse allocates nothing");
+    assert_eq!(store.hand_outs(), hand_outs + 1, "rejected impulse wakes first");
+    assert!(!store.apply_rocker_impulse(2, rejected));
+    assert_eq!(store.rocking_angles_native(2), [0.25, 0.0]);
+
+    // Distance gate: identical origin/position.
+    let zero_distance = RockerImpulse {
+        has_loaded_voxel: true,
+        ..rejected
+    };
+    assert!(!store.apply_rocker_impulse(1, zero_distance));
+    assert!(store.rocking(1).is_none());
+
+    // Ion distance gate: origin == position.
+    let hand_outs = store.hand_outs();
+    assert!(!store.apply_ion_blast_rocking(1, [0, 0, 0], [0, 0, 0], 0, 0));
+    assert!(store.rocking(1).is_none(), "rejected ion allocates nothing");
+    assert_eq!(store.hand_outs(), hand_outs + 1, "rejected ion wakes first");
+    assert!(!store.apply_rocker_impulse(42, rejected), "absent id: no wake, no panic");
+}
+
+#[test]
+fn rocking_update_no_wake_at_rest_and_wake_when_moving() {
+    use crate::util::fixed_math::SimFixed;
+    use crate::util::native_x87::NativeF32Bits;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    assert!(store.set_rocking_for_test(1, Some(crate::sim::rocking::rocking_state::RockingState::default())));
+    let object = rocking_object_type();
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(!store.update_rocking(1, &object, SimFixed::ONE, 0), "Some(default) at rest");
+    assert!(!store.update_rocking(2, &object, SimFixed::ONE, 0), "None row");
+    assert!(!store.update_rocking(42, &object, SimFixed::ONE, 0), "absent");
+    assert_eq!(store.hand_outs(), hand_outs, "refused updates hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "at-rest update does not wake");
+    assert_eq!(store.sleeps_until(2), Some((50, 0)));
+
+    store.set_vel_sideways_native(1, NativeF32Bits::from_bits(0.1f32.to_bits()));
+    assert!(store.rocking_updates(1));
+    store.sleep_until(1, 50, 0);
+    // Admitted (wakes), but the small angle requests no damage.
+    assert!(!store.update_rocking(1, &object, SimFixed::ONE, 0));
+    assert!(store.sleeps_until(1).is_none(), "moving update wakes");
+    assert!(store.rocking(1).is_some());
+}
+
+#[test]
+fn rocking_update_sinking_materialises_and_returns_no_damage() {
+    use crate::util::fixed_math::SimFixed;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    {
+        let entity = store.get_mut_for_test(1).unwrap();
+        *entity.sinking_mut() = crate::sim::world::sinking_state::SinkingState::active_for_test();
+    }
+    assert!(store.rocking(1).is_none());
+    assert!(store.rocking_updates(1), "sinking admits a visit");
+    store.sleep_until(1, 50, 0);
+    let object = rocking_object_type();
+    assert!(!store.update_rocking(1, &object, SimFixed::ONE, 0));
+    assert!(store.rocking(1).is_some(), "sinking materialises the zero state");
+    assert!(store.sleeps_until(1).is_none(), "sinking visit wakes");
+}
+
+#[test]
+fn rocking_materialising_writers_and_stored_only_angle() {
+    use crate::util::fixed_math::SimFixed;
+    use crate::util::native_x87::NativeF32Bits;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    // tilt_after_unit_crush creates the state, and a new one takes the rate.
+    store.tilt_after_unit_crush(1, NativeF32Bits::from_bits((-0.05f32).to_bits()), false);
+    assert!(store.rocking(1).is_some());
+    assert_eq!(store.rocking(1).unwrap().native_bits()[3], (-0.05f32).to_bits());
+    // Stored-only writer leaves a None row unwritten.
+    store.set_angle_sideways_if_stored(2, SimFixed::from_num(0.5));
+    assert!(store.rocking(2).is_none());
+    store.set_angle_sideways(2, SimFixed::from_num(0.5));
+    assert_eq!(store.rocking_angles_native(2), [0.5, 0.0]);
+    store.set_angle_sideways_if_stored(2, SimFixed::ZERO);
+    assert_eq!(store.rocking_angles_native(2), [0.0, 0.0]);
+    // spin_for_crash always materialises (exact I16F16 rates).
+    store.spin_for_crash(1, SimFixed::from_num(0.25), SimFixed::from_num(-0.5));
+    assert_eq!(store.rocking(1).unwrap().native_bits()[2], 0.25f32.to_bits());
+    assert_eq!(store.rocking(1).unwrap().native_bits()[3], (-0.5f32).to_bits());
+    // Absent ids do nothing.
+    store.set_vel_forwards_native(42, NativeF32Bits::POSITIVE_ZERO);
+    assert!(!store.contains(42));
 }

@@ -1056,10 +1056,10 @@ impl Simulation {
         } else {
             None
         };
-        if let Some((rate, force)) = unit_tilt
-            && let Some(crusher) = self.substrate.entities.get_mut(id)
-        {
-            crusher.rocking_mut().tilt_after_unit_crush(rate, force);
+        if let Some((rate, force)) = unit_tilt {
+            self.substrate
+                .entities
+                .tilt_after_unit_crush(id, rate, force);
         }
         if ran_crush_kill {
             alive_after_crush = per_cell_owner_alive(&self.substrate.entities, id);
@@ -1224,12 +1224,10 @@ fn unit_per_cell_overlay_crush(
     let overlay_extra = crate::util::native_x87::NativeF32Bits::from_bits(
         object.crush_overlay_extra_forward_tilt(rules).to_bits(),
     );
+    if overlay_extra_enabled {
+        entities.recoil_after_overlay_crush(id, overlay_extra);
+    }
     if let Some(actor) = entities.get_mut(id) {
-        if overlay_extra_enabled {
-            actor
-                .rocking_mut()
-                .recoil_after_overlay_crush(overlay_extra);
-        }
         //73B067 clears Foot+6B5 after the damage call, even when the
         //Cell refuses a non-Wall overlay. TiltsWhenCrushes is not a gate.
         actor.foot_speed.clear_crush_slowdown();

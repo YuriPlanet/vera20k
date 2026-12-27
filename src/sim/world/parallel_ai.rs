@@ -776,13 +776,14 @@ impl FootVisit {
             {
                 crate::sim::animation::tick_unit_firing_counter(counter);
             }
-            if local_ticks & LOCAL_TICK_ROCKING != 0 {
+            if local_ticks & LOCAL_TICK_ROCKING != 0 && entities.rocking_updates_at(actual_slot) {
                 let body_facing = entities.body_facing_at(actual_slot).current(binary_frame);
-                if let Some(entity) = entities.get_mut_if(stable_id, crate::sim::rocking::updates)
-                    && let Some(object) = interner.object_type(entity.type_ref(), rules)
+                if let Some(object) = entities
+                    .get(stable_id)
+                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
                 {
-                    let needs_damage = crate::sim::rocking::update(
-                        entity,
+                    let needs_damage = entities.update_rocking(
+                        stable_id,
                         object,
                         rules.general.fallback_coefficient,
                         body_facing,

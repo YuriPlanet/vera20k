@@ -3461,6 +3461,7 @@ mod tests {
                         // No store behind this bare test entity; the test
                         // reads only `.body`.
                         ([0.0; 2], false),
+                        [0.0; 2],
                     )
                     .body
                 ) * 8,

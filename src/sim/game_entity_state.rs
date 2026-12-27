@@ -18,7 +18,6 @@ use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::object_fall::ObjectFallState;
 use crate::sim::passenger_state::PassengerRole;
 use crate::sim::radio::Contacts;
-use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
 use crate::sim::temporal_state::TemporalState;
 use crate::sim::world::sinking_state::SinkingState;
@@ -507,11 +506,6 @@ pub struct Attachments {
     /// written only by `temporal`.
     #[serde(default)]
     temporal: Sparse<TemporalState>,
-    /// Optional body-rocking state only. Drive/Ship slope transitions belong
-    /// to their typed locomotor payloads. This defaults to `None` and becomes
-    /// present only when an explicit body-rocking producer activates it.
-    #[serde(default)]
-    rocking: Option<Box<RockingState>>,
     /// Kratos `AircraftAttitude` pitch/target/location for voxel Fly aircraft.
     #[serde(default)]
     kratos_aircraft_attitude:

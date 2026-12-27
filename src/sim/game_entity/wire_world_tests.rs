@@ -9,11 +9,18 @@ use crate::util::sparse::Sparse;
 fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
     let hot = HotRow::constructed(0, 100);
     let encode = |e: &GameEntity| {
-        save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, &Sparse::EMPTY, None)).unwrap()
+        save_codec::serialize(&GameEntityWireRef::from_parts(
+            e,
+            hot,
+            &Sparse::EMPTY,
+            None,
+            None,
+        ))
+        .unwrap()
     };
     let bytes = encode(entity);
     let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-    let (loaded, _, _, _) = restored.into_parts();
+    let (loaded, _, _, _, _) = restored.into_parts();
     assert_eq!(encode(&loaded), bytes);
     (bytes, loaded)
 }
@@ -107,7 +114,10 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
                 !entities.damage_fires_is_stored(entity.stable_id()),
                 "{label}: damage_fires unstored"
             );
-            assert!(entity.rocking().is_none(), "{label}: rocking none");
+            assert!(
+                entities.rocking(entity.stable_id()).is_none(),
+                "{label}: rocking none"
+            );
         };
 
     // Immediately after construction: non-transport ground units allocate no Attachments.
