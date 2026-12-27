@@ -1281,6 +1281,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x8BDD_67F2],
         adds: &[Fields("TeamReport", &["approach_time"])],
     },
+    // Older armies resume without a second flanking group.
+    Writer {
+        layout: 0x8C18_31BE,
+        after: &[0xAD06_FA87],
+        adds: &[Fields("ArmyState", &["far_flank"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

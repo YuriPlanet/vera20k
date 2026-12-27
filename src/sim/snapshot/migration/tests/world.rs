@@ -1804,3 +1804,23 @@ fn older_reports_keep_their_orders_without_a_staged_approach_time() {
     let active = save_codec::serialize(&team).unwrap();
     assert_eq!(save_codec::deserialize::<TeamCoordState>(&active).unwrap(), team);
 }
+
+#[test]
+fn older_armies_keep_the_first_hunt_and_start_without_a_second_flank() {
+    use crate::sim::commander_state::{ArmyState, Hunt};
+
+    let mut army = ArmyState {
+        hunt: Some(Hunt { units: vec![17, 21], target: 41, cell: (20, 32), frame: 1050 }),
+        hunt_fails: vec![((22, 11), 900)],
+        ..Default::default()
+    };
+    let previous = previous_layout(0xAD06_FA87).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, army);
+    army.far_flank = Some(Hunt { units: vec![25, 27], target: 66, cell: (62, 52), frame: 1050 });
+    let active = save_codec::serialize(&army).unwrap();
+    assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}

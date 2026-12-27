@@ -489,6 +489,9 @@ pub struct ArmyState {
     /// Its fast units' hunt under way (`HuntExposed=`).
     #[serde(default)]
     pub hunt: Option<Hunt>,
+    /// A second independent flank during a sufficiently large advance.
+    #[serde(default)]
+    pub far_flank: Option<Hunt>,
     /// Where its hunts were called off lately, with when: the place the
     /// hunters met the enemy, and their prey's.
     #[serde(default)]
