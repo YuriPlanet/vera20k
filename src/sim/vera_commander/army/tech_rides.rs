@@ -227,6 +227,11 @@ pub(super) fn dispatch(
         if dest.is_none() && view.frame.saturating_sub(ride.since) < 300
             && safe(view, car.cell)
         {
+            // Holding a reservation alone does not cancel an outbound move.
+            if car.mission == Some(MissionType::Move) {
+                orders.push([Command::Stop { entity_id: car.id }]);
+                state.orders.remove(&car.id);
+            }
             orders.hold(car.id);
             state.tech_ride = Some(ride);
             return;
@@ -365,6 +370,14 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
             panic!("{next:?}")
         };
         assert!(target_rx > 32);
+        let sites = std::mem::take(&mut view.tech);
+        view.own.iter_mut().find(|u| u.id == car).unwrap().mission = Some(MissionType::Move);
+        assert!(matches!(step(&sim, &view, &mut state)[0],
+            Command::Stop { entity_id } if entity_id == car));
+        assert!(!state.orders.contains_key(&car));
+        view.tech = sites;
+        assert!(matches!(step(&sim, &view, &mut state)[0], Command::Move { .. }));
+
         view.own.iter_mut().find(|u| u.id == car).unwrap().cell = (target_rx, target_ry);
         assert!(matches!(
             step(&sim, &view, &mut state)[0],
