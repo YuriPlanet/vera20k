@@ -237,6 +237,59 @@ pub(crate) fn can_grind_techno(
     true
 }
 
+/// Phobos `FootClass_FindGrinder_CheckValid` (`0x4DFB28`): a candidate whose
+/// type asks for `NoQueueUpToEnter` is skipped when it has `Passengers > 0`
+/// or is an Ares tunnel. The stock candidate walk still includes it first; the
+/// hook only drops it before the best-candidate update.
+fn no_queue_grinder_skipped(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !crate::sim::no_queue::building_no_queue_up_to_enter_requested(
+        entities,
+        interner,
+        building_id,
+        rules,
+    ) {
+        return false;
+    }
+    if crate::sim::ares_tunnel::is_ares_tunnel(entities, interner, building_id, rules) {
+        return true;
+    }
+    entities
+        .get(building_id)
+        .and_then(|building| interner.object_type(building.type_ref(), rules))
+        .is_some_and(|object| object.passengers > 0)
+}
+
+/// Phobos `FootClass_FindBioReactor_CheckValid` (`0x4DFC39`): a candidate whose
+/// type asks for `NoQueueUpToEnter` is skipped when it is `Grinding=` or an
+/// Ares tunnel. The hook runs after CAN_LOAD and the distance calculation.
+fn no_queue_absorber_skipped(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !crate::sim::no_queue::building_no_queue_up_to_enter_requested(
+        entities,
+        interner,
+        building_id,
+        rules,
+    ) {
+        return false;
+    }
+    if crate::sim::ares_tunnel::is_ares_tunnel(entities, interner, building_id, rules) {
+        return true;
+    }
+    entities
+        .get(building_id)
+        .and_then(|building| interner.object_type(building.type_ref(), rules))
+        .is_some_and(|object| object.grinding)
+}
+
 /// Foot PutInGrinder4DFA70..4DFB6D, original Steam gamemd.
 /// No radio admission, latch or reissue gate:
 /// walk House+98 backwards, keep the first strict nearest, set its
@@ -266,7 +319,8 @@ pub(crate) fn foot_enter_grinder(
         house_grinders(entities, interner, houses, foot.owner(), rules),
     );
     let Some(best) = pick_nearest_admitted(walk, |candidate| {
-        can_grind_techno(entities, interner, alliances, candidate, id, rules)
+        !no_queue_grinder_skipped(entities, interner, candidate, rules)
+            && can_grind_techno(entities, interner, alliances, candidate, id, rules)
     }) else {
         return false;
     };
@@ -823,7 +877,7 @@ pub(crate) fn foot_enter_bio_reactor(
     let absorbers = house_absorbers(&substrate.entities, interner, houses, owner, rules);
     let mut candidates = Vec::with_capacity(absorbers.len());
     for &absorber in absorbers.iter().rev() {
-        let roger = crate::sim::radio::transmit_object_message(
+        let admitted = crate::sim::radio::transmit_object_message(
             &mut *substrate,
             interner,
             alliances,
@@ -839,11 +893,13 @@ pub(crate) fn foot_enter_bio_reactor(
             crate::sim::radio::RadioPayload::default(),
             rules,
         ) == RadioResponse::Roger;
+        let roger =
+            admitted && !no_queue_absorber_skipped(&substrate.entities, interner, absorber, rules);
         let distance = match (
             substrate.entities.get_with_status(id),
             substrate.entities.get_with_status(absorber),
         ) {
-            (Some((foot, foot_status)), Some((building, building_status))) if roger => {
+            (Some((foot, foot_status)), Some((building, building_status))) if admitted => {
                 // Distance's arithmetic between the two GetCoords (vt+0x48),
                 // inlined without its building trim (`0x004DFBC4..0x004DFC30`).
                 let terrain = resolved_terrain;

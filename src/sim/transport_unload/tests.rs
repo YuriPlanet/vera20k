@@ -1659,3 +1659,126 @@ fn no_queue_enter_empty_transport_cancels_oversize_priority_link_by_type_capacit
         Some(crate::sim::components::NavTargetRef::cell(20, 20))
     );
 }
+
+#[test]
+fn no_queue_enter_do_enter_now_limbos_before_clearing_contacts() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("");
+    let transport = fx.spawn("BFRT", 20, 20, 0);
+    let passenger = fx.spawn("E1", 21, 21, 0);
+    arm_enter_passenger_to_transport(&mut fx, passenger, transport);
+    fx.sim.clear_lifecycle_test_events_for_test();
+    assert!(fx.sim.no_queue_after_locomotor_enter(
+        passenger,
+        &fx.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert!(
+        fx.sim
+            .lifecycle_test_events_for_test()
+            .iter()
+            .any(|event| matches!(
+                event,
+                crate::sim::world::LifecycleTestEvent::BreakReceiverClassEffect { target }
+                    if *target == transport
+            )),
+        "Phobos DoEnterNow Limboes before SetDestination/contact cleanup, so Limbo broadcasts BREAK"
+    );
+}
+
+#[test]
+fn phobos_unload_without_no_queue_on_water_plays_sound_and_returns_to_pick_exit() {
+    let mut fx = Fixture::new(|x, y| x == 20 && y == 20);
+    fx.rules =
+        phobos_no_queue_rules("NoQueueUpToUnload=no\n[LCRF]\nLeaveTransportSound=ExitTransport\n");
+    let carrier = fx.spawn("LCRF", 20, 20, 0);
+    let passengers = fx.board(carrier, 2);
+    set_eject_state(&mut fx, carrier);
+    fx.sim.take_sound_events_for_test();
+    let delay = super::unit_mission_unload(
+        &mut fx.sim,
+        &fx.rules,
+        carrier,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        delay, 1,
+        "Phobos 0x73DC1E with NoQueueUpToUnload=no and a passenger left on water returns 1"
+    );
+    assert_eq!(
+        fx.sim
+            .substrate
+            .entities
+            .mission(carrier)
+            .unwrap()
+            .handler_state(),
+        super::STATE_PICK_EXIT
+    );
+    assert_eq!(
+        passengers.iter().filter(|&&id| fx.revealed(id)).count(),
+        1,
+        "the ordinary hook does not loop; it ejects one passenger per dispatch"
+    );
+    assert_eq!(fx.cargo_ids(carrier).len(), 1);
+    let exit_sounds = fx
+        .sim
+        .take_sound_events_for_test()
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event,
+                crate::sim::world::SimSoundEvent::VocAtCoord { sound_id, .. }
+                    if sound_id.name_in(&fx.rules) == "ExitTransport"
+            )
+        })
+        .count();
+    assert_eq!(
+        exit_sounds, 1,
+        "Phobos 0x73DC1E still plays LeaveTransportSound once without NoQueueUpToUnload"
+    );
+}
+
+#[test]
+fn phobos_unload_failed_ejection_without_no_queue_clears_discovery() {
+    let mut fx = Fixture::new(|_, _| true);
+    fx.rules = phobos_no_queue_rules("NoQueueUpToUnload=no\n");
+    let owner = fx.sim.intern(OWNER);
+    fx.sim
+        .houses_mut_for_test()
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, false, 0, 10,
+        ));
+    let carrier = fx.spawn("LCRF", 20, 20, 0);
+    let passengers = fx.board(carrier, 2);
+    for &id in &passengers {
+        fx.sim
+            .substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .seldom
+            .discovery
+            .set_discovered_by_current_house_for_test(true);
+    }
+    set_eject_state(&mut fx, carrier);
+    let delay = super::unit_mission_unload(
+        &mut fx.sim,
+        &fx.rules,
+        carrier,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert!(delay > 1);
+    assert_eq!(fx.cargo_ids(carrier).len(), 2);
+    let head = fx.cargo_ids(carrier)[0];
+    assert!(
+        !fx.sim
+            .substrate
+            .entities
+            .get(head)
+            .unwrap()
+            .seldom
+            .discovery
+            .discovered_by_current_house(),
+        "Phobos 0x73DC9C Undiscover runs on failed ejection even with NoQueueUpToUnload=no"
+    );
+}

@@ -59,24 +59,50 @@ das `EnteredBy`-Ereignis und die `VoiceEnter`-Stimme beim Anklicken eines
 entsprechenden Absorbers werden wie in Phobos abgebildet. Lehnt `CanEnterNow`
 wegen einer bestehenden Prioritätsverknüpfung ab, werden Ziel und beidseitige
 Funkkontakte dieser Verknüpfung gelöscht und sie wird unter den Bedingungen von
-`0x6F4C50` mit `Move` zur Transporterzelle geschickt. Ein Absorber mit
-`Grinding=yes` wird nicht vom Einsteigen ohne Warteschlange ausgeschlossen: Wenn
-sein `CAN_LOAD` ein `Eaten`-Fahrzeug zulässt, steigt es ein, statt gemahlen zu
-werden. Solange der Passagier noch Planungsknoten hat, lässt das Einsteigen sein
-Ziel unverändert, wie `DoEnterNow`.
+`0x6F4C50` mit `Move` zur Transporterzelle geschickt. Ein Gebäude mit `Grinding=yes` behält
+den zellweisen Pfad für das Einsteigen ohne Warteschlange: Wenn ein
+`Eaten`-Fahrzeug ankommt und sein `CAN_LOAD` es zulässt, steigt es ein, statt
+gemahlen zu werden; die automatische `FindBioReactor`-Suche überspringt diesen
+Kandidaten wie Phobos, siehe unten. Solange der Passagier noch Planungsknoten hat, lässt das Einsteigen sein
+Ziel unverändert, wie `DoEnterNow`. Die tatsächliche `DoEnterNow`-Reihenfolge
+ist: zuerst Limbo und OnBridge-Bereinigung beim Einsteigen, dann das Löschen
+des Ziels ohne verbleibende Planungsknoten und von pending entry, danach
+`AddPassenger`; daher sendet Limbo den BREAK zuerst an den Transporter. Ein
+Klick auf einen Ares-Tunnel behält das ursprüngliche Betreten/Aktionsergebnis;
+der Klick einer Einheit wird nicht fälschlich zu Mahlen.
+
+Die Gebäudesuche in Phobos filtert Kandidaten ohne Warteschlange über
+`0x4DFB28` (FindGrinder) und `0x4DFC39` (FindBioReactor): Ein
+`NoQueueUpToEnter`-Kandidat wird von FindGrinder übersprungen, wenn sein Typ
+`Passengers > 0` hat oder ein Ares-Tunnel ist, und von FindBioReactor, wenn
+sein Typ `Grinding=yes` hat oder ein Ares-Tunnel ist. `CAN_LOAD` und die
+Entfernungsberechnung laufen weiterhin für jeden Kandidaten; der Filter
+entscheidet nur, ob der Kandidat an der endgültigen Auswahl teilnimmt.
+
+Mit aktivem Phobos nutzt auch das gewöhnliche Aussteigen (ohne
+`NoQueueUpToUnload`) die Hooks `0x73DC1E`/`0x73DC9C`: Nach erfolgreichem
+Auswerfen spielt einmal `LeaveTransportSound`; sind noch Passagiere an Bord und
+liegt der Transporter auf Wasser, kehrt er mit Verzögerung 1 in Pick-Exit
+zurück. Bei einem Fehlschlag erhält der wieder an den Kopf gestellte Passagier
+unabhängig von `NoQueueUpToUnload` das native `Undiscover`, und verbündete
+Objekte auf den acht Nachbarzellen werden gestreut; der Ausstiegssound spielt
+nur, wenn zuvor im selben Aufruf bereits ein Auswerfen gelungen ist.
 
 Bekannte Restpunkte: `FrozenStill`, `SetSpeedPercentage(0)` und
 `ResetLocomotor` haben keine VERA-Entsprechung; die dauerhafte Geschwindigkeit
 des eingestiegenen Passagiers wird daher nicht auf null gesetzt.
 `AmphibiousEnter`/`AmphibiousUnload` sind nicht portiert und gelten als
-false. Nach erfolgreichem schnellem Einsteigen beendet VERA den Post-Move-Tail
-des Objekts für diesen Tick, damit Rand-Sound, Streuen, Piggyback und
-Waffen-Tails nicht auf einem frisch in Limbo gesetzten Objekt laufen; Phobos
-kehrt in den nativen Foot-Tail zurück. `[General] Phobos=no` oder eine
-deaktivierte Phobos-Einstellung des Spielers behält das Originalverhalten.
+false, daher ist `CanUnloadNow` auf Wasser false und beide Ausstiegszweige
+behandeln Wasser gleich. Nach erfolgreichem schnellem Einsteigen beendet VERA
+den Post-Move-Tail des Objekts für diesen Tick, damit Rand-Sound, Streuen,
+Piggyback und Waffen-Tails nicht auf einem frisch in Limbo gesetzten Objekt
+laufen; Phobos kehrt in den nativen Foot-Tail zurück. `[General] Phobos=no`
+oder eine deaktivierte Phobos-Einstellung des Spielers behält das
+Originalverhalten.
 
 Native Hooks: `0x4DA8A0` (schnelles Einsteigen), `0x6F4C50` (Ziel beim
-Unlink), `0x73DC1E`/`0x73DC9C` (Aussteigeschleife und Streuen),
-`0x51EE36`/`0x740375` (Klickaktion), `0x4DFC83` (Bioreaktor-Suche),
-`0x44DCB1` (Gebäude-Aussteigeverzögerung), `0x519776`/`0x739FA2`
-(Zelleinsteigen), `0x73F63F` (Zellbelegung) und `0x6FFD4C` (Einsteigestimme).
+Unlink), `0x73DC1E`/`0x73DC9C` (Aussteigeschleife, Sound und Streuen),
+`0x51EE36`/`0x740375` (Klickaktion), `0x4DFB28`/`0x4DFC39`
+(Gebäudekandidatenfilter), `0x4DFC83` (Bioreaktor-Suche), `0x44DCB1`
+(Gebäude-Aussteigeverzögerung), `0x519776`/`0x739FA2` (Zelleinsteigen),
+`0x73F63F` (Zellbelegung) und `0x6FFD4C` (Einsteigestimme).

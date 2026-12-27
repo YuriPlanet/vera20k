@@ -11,7 +11,7 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
-use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::ares_tunnel::is_ares_tunnel;
 use crate::sim::building_power::set_building_online;
 use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -1879,8 +1879,9 @@ pub fn entry_click_action_with_modifiers(
 ///   [`can_load_query`]): ROGER is Enter, NEGATORY NoEnter, any other
 ///   answer leaves the base action (`None`).
 ///
-/// Ares refuses a `NoManualEnter` target with the Passengers test; its
-/// Infantry hook also admits Ares tunnels, which VERA does not port.
+/// Ares refuses a `NoManualEnter` target with the Passengers test. Its
+/// Infantry and Unit hooks also admit Ares tunnels; the NoQueueUpToEnter
+/// override never applies to Ares tunnels.
 ///
 /// [`can_load_query`]: crate::sim::radio::receive::can_load_query
 fn passenger_click_action(
@@ -1910,9 +1911,8 @@ fn passenger_click_action(
     };
     // Ares 3.0 Infantry 100176E0 (hook 0x51ED8E) also lets him enter a
     // `Tunnel=` building, whatever its Passengers= (`sim::ares_tunnel`).
-    let tunnel = rules.ares()
-        && infantry
-        && ares_tunnel_type(entities, interner, target_id, rules).is_some();
+    let ares_tunnel = is_ares_tunnel(entities, interner, target_id, rules);
+    let tunnel = infantry && ares_tunnel;
     let target_obj = interner.object_type(target.type_ref(), rules)?;
     if !combat::combat_weapon::is_ally_by_object(
         Some(alliances),
@@ -1967,7 +1967,7 @@ fn passenger_click_action(
         && target.category() == EntityCategory::Structure
         && target_obj.passengers > 0
         && target_obj.phobos_no_queue_up_to_enter(rules)
-        && !tunnel
+        && !ares_tunnel
     {
         // Phobos hooks 0x51EE36 / 0x740375: a NoQueueUpToEnter building
         // answers Repair (0xB, VERA's Grind action) instead of the

@@ -57,23 +57,46 @@ the `LeaveTransportSound` one-per-unload rule, scatter on a blocked exit, the
 absorber are also reproduced. When an existing priority link makes
 `CanEnterNow` refuse the boarding, the link's destination and both radio
 contacts are cleared and, under the `0x6F4C50` conditions, the former link is
-sent with `Move` to the transport's cell. A `Grinding=yes` absorber is not
-excluded from no-queue entry: when its `CAN_LOAD` admits an `Eaten` vehicle,
-it boards the vehicle instead of grinding it. Boarding leaves the passenger's
+sent with `Move` to the transport's cell. A `Grinding=yes` building still keeps the per-cell no-queue entry path: when
+an `Eaten` vehicle arrives and its `CAN_LOAD` admits it, it boards the vehicle
+instead of grinding it; automatic `FindBioReactor` seeking skips that
+candidate as Phobos does, see below. Boarding leaves the passenger's
 destination untouched while it still has remaining planning nodes, matching
-`DoEnterNow`.
+`DoEnterNow`. `DoEnterNow` runs in this order: boarding Limbo and OnBridge
+cleanup first, then clearing the destination when no planning nodes remain and
+clearing pending entry, then `AddPassenger`; Limbo therefore sends its BREAK
+to the transport first. Clicking an Ares tunnel keeps the tunnel's stock
+enter/action result; a Unit's click is not mistaken for Grind.
+
+Phobos structure finding uses `0x4DFB28` (FindGrinder) and `0x4DFC39`
+(FindBioReactor) to filter no-queue candidates: a `NoQueueUpToEnter` candidate
+is skipped by FindGrinder when its type has `Passengers > 0` or is an Ares
+tunnel, and by FindBioReactor when its type has `Grinding=yes` or is an Ares
+tunnel. `CAN_LOAD` and the distance calculation still run for every candidate;
+the filter only decides whether that candidate takes part in the final pick.
+
+With Phobos enabled, ordinary unloading (without `NoQueueUpToUnload`) also uses
+the `0x73DC1E`/`0x73DC9C` hooks: a successful ejection plays
+`LeaveTransportSound` once, and if passengers remain on water the transport
+returns to pick-exit with dispatch delay 1. On a failed ejection, whether or not
+`NoQueueUpToUnload` is set, the passenger restored to the cargo head receives
+native `Undiscover` and allied objects on the eight neighbouring cells are
+scattered; the leave sound plays only when an earlier ejection in the dispatch
+already succeeded.
 
 Known residuals: `FrozenStill`, `SetSpeedPercentage(0)` and `ResetLocomotor`
 have no VERA equivalent field, so the boarded passenger's persistent speed is
 not zeroed; `AmphibiousEnter`/`AmphibiousUnload` are not ported and treated as
-false. After a successful fast board, VERA ends that object's post-move tail
-for the tick so edge-sound, scatter, piggyback and weapon tails do not run
-against a newly limboed entity; Phobos returns to the native Foot tail.
+false, so `CanUnloadNow` is false on water and both unload branches take the
+water path. After a successful fast board, VERA ends that object's post-move
+tail for the tick so edge-sound, scatter, piggyback and weapon tails do not
+run against a newly limboed entity; Phobos returns to the native Foot tail.
 `[General] Phobos=no` or a disabled player Phobos setting keeps vanilla
 behavior.
 
 Native hooks: `0x4DA8A0` (fast enter), `0x6F4C50` (unlink destination),
-`0x73DC1E`/`0x73DC9C` (unload loop and scatter), `0x51EE36`/`0x740375`
-(click action), `0x4DFC83` (bio reactor seek), `0x44DCB1` (building unload
+`0x73DC1E`/`0x73DC9C` (unload loop, sound and scatter),
+`0x51EE36`/`0x740375` (click action), `0x4DFB28`/`0x4DFC39` (structure
+candidate filter), `0x4DFC83` (bio reactor seek), `0x44DCB1` (building unload
 delay), `0x519776`/`0x739FA2` (per-cell enter), `0x73F63F` (cell occupancy)
 and `0x6FFD4C` (enter voice).

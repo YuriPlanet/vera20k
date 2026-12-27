@@ -275,6 +275,46 @@ fn no_queue_building_flag_is_reported_without_passenger_capacity() {
     );
 }
 
+fn no_queue_rules_with_building(kind: &str, building_ini: &str) -> RuleSet {
+    let rules = RULES.replace("[BuildingTypes]\n", &format!("[BuildingTypes]\n6={kind}\n"));
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "{rules}\n[General]\nPhobos=yes\nNoQueueUpToEnter=yes\n{building_ini}"
+    ));
+    let art = format!("{ART}\n[{kind}]\nFoundation=2x2\n");
+    RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str(&art))
+        .expect("no-queue building rules")
+}
+
+#[test]
+fn no_queue_grinder_with_passengers_is_skipped_by_find_grinder() {
+    let rules = no_queue_rules_with_building(
+        "GGRIND",
+        "[GGRIND]\nStrength=600\nGrinding=yes\nPassengers=1\n",
+    );
+    let (mut sim, _) = arena(&rules);
+    let _grinder = spawn(&mut sim, &rules, "GGRIND", "YuriCountry", 16, 10);
+    let foot = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    assert!(
+        !sim.foot_enter_grinder(foot, &rules),
+        "Phobos 0x4DFB28 skips a NoQueueUpToEnter grinder with Passengers > 0"
+    );
+}
+
+#[test]
+fn no_queue_grinding_bio_absorber_is_skipped_by_find_bio_reactor() {
+    let rules = no_queue_rules_with_building(
+        "GBIO",
+        "[GBIO]\nStrength=600\nInfantryAbsorb=yes\nGrinding=yes\nPassengers=5\nSizeLimit=15\n",
+    );
+    let (mut sim, _) = arena(&rules);
+    let _reactor = spawn(&mut sim, &rules, "GBIO", "YuriCountry", 16, 10);
+    let foot = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    assert!(
+        !seek(&mut sim, &rules, foot),
+        "Phobos 0x4DFC39 skips a NoQueueUpToEnter Grinding=yes bio absorber"
+    );
+}
+
 /// The flat arena with the computer YuriCountry and the human Americans.
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = Simulation::with_seed(0x4DFB70);

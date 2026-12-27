@@ -230,9 +230,7 @@ pub fn order_voice_request<'a>(
             && !target_object.grinding
             && target_object.passengers > 0
             && target_object.phobos_no_queue_up_to_enter(rules)
-            && !(rules.ares()
-                && crate::sim::ares_tunnel::ares_tunnel_type(entities, interner, target_id, rules)
-                    .is_some())
+            && !crate::sim::ares_tunnel::is_ares_tunnel(entities, interner, target_id, rules)
             && match actor.category() {
                 crate::map::entities::EntityCategory::Infantry => target_object.infantry_absorb,
                 crate::map::entities::EntityCategory::Unit => target_object.unit_absorb,

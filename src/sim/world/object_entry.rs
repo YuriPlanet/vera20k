@@ -2141,14 +2141,12 @@ fn full_foot_entry_inner<'a>(
                 let no_queue_eater = bt.unit_absorb
                     && bt.passengers > 0
                     && bt.phobos_no_queue_up_to_enter(live.rules)
-                    && !(live.rules.ares_form()
-                        && crate::sim::ares_tunnel::ares_tunnel_type(
-                            live.entities,
-                            live.interner,
-                            blocker_id,
-                            live.rules,
-                        )
-                        .is_some());
+                    && !crate::sim::ares_tunnel::is_ares_tunnel(
+                        live.entities,
+                        live.interner,
+                        blocker_id,
+                        live.rules,
+                    );
                 if mover.object_target_is(blocker_id)
                     && ((mission == Some(MissionType::Enter) && absorber)
                         || (mission == Some(MissionType::Eaten)

@@ -18,7 +18,7 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::ares_tunnel::is_ares_tunnel;
 use crate::sim::combat::combat_weapon::is_ally_by_object;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::find_nearby_cell::techno_nearby_location;
@@ -26,9 +26,27 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::object_location;
-use crate::sim::passenger::{BoardingArm, board_passenger};
+use crate::sim::passenger::BoardingArm;
 use crate::sim::pathfinding::passability::LandType;
 use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, UninitContext};
+
+/// Whether `building_id` requests Phobos `NoQueueUpToEnter`, before the
+/// feature's Ares-tunnel exclusion. The Phobos structure-finding hooks
+/// (`0x4DFB28` FindGrinder and `0x4DFC39` FindBioReactor) test this raw key to
+/// skip buildings that are also Ares tunnels, so they need this narrower query.
+pub(crate) fn building_no_queue_up_to_enter_requested(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    building_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
+    object_type_of(entities, interner, building_id, rules).is_some_and(|object| {
+        object.category == ObjectCategory::Building && object.phobos_no_queue_up_to_enter(rules)
+    })
+}
 
 /// Whether `building_id` is a building whose type enables
 /// `NoQueueUpToEnter`. Ares tunnels are excluded, matching the feature's
@@ -41,12 +59,8 @@ pub(crate) fn building_no_queue_up_to_enter(
     building_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    if !rules.phobos() || is_ares_tunnel(entities, interner, building_id, rules) {
-        return false;
-    }
-    object_type_of(entities, interner, building_id, rules).is_some_and(|object| {
-        object.category == ObjectCategory::Building && object.phobos_no_queue_up_to_enter(rules)
-    })
+    building_no_queue_up_to_enter_requested(entities, interner, building_id, rules)
+        && !is_ares_tunnel(entities, interner, building_id, rules)
 }
 
 /// Whether `building_id` is a building whose type enables
@@ -65,15 +79,6 @@ pub(crate) fn building_no_queue_up_to_unload(
     object_type_of(entities, interner, building_id, rules).is_some_and(|object| {
         object.category == ObjectCategory::Building && object.phobos_no_queue_up_to_unload(rules)
     })
-}
-
-fn is_ares_tunnel(
-    entities: &crate::sim::entity_store::EntityStore,
-    interner: &StringInterner,
-    building_id: u64,
-    rules: &RuleSet,
-) -> bool {
-    rules.ares_form() && ares_tunnel_type(entities, interner, building_id, rules).is_some()
 }
 
 fn object_type_of<'a>(
@@ -394,8 +399,8 @@ impl Simulation {
     }
 
     /// Phobos `DoEnterNow` clears the passenger's destination unless its
-    /// planning token still has nodes. Split from the transfer so the guard
-    /// is checked before boarding's own Limbo cleanup.
+    /// planning token still has nodes. The transfer calls this after boarding
+    /// Limbo and before `AddPassenger`.
     pub(crate) fn clear_destination_for_no_queue_enter(
         &mut self,
         passenger_id: u64,
@@ -430,20 +435,21 @@ impl Simulation {
             None,
             context.reborrow(),
         );
-        self.clear_destination_for_no_queue_enter(passenger_id, rules);
-        if let Some(entity) = self.substrate.entities.get_mut(passenger_id) {
-            entity.clear_pending_entry();
-            entity.clear_live_contact_with(transport_id);
-        }
-        if let Some(entity) = self.substrate.entities.get_mut(transport_id) {
-            entity.clear_live_contact_with(passenger_id);
-        }
-        self.apply_call_follow_ups(rules, effects);
         let arm = match passenger_category {
             EntityCategory::Infantry => BoardingArm::InfantryTransport,
             _ => BoardingArm::UnitTransport,
         };
-        board_passenger(self, rules, passenger_id, transport_id, arm, None, effects)
+        // Phobos DoEnterNow: Limbo/OnBridge cleanup, then SetDestination if no
+        // planning nodes and QueueUpToEnter=null, then AddPassenger.
+        crate::sim::passenger::board_passenger_for_no_queue_enter(
+            self,
+            rules,
+            passenger_id,
+            transport_id,
+            arm,
+            None,
+            effects,
+        )
     }
 
     /// Phobos `NotifyUnlink` bug-fix hook (`0x6F4C50`, `Hooks.BugFixes.cpp`):
