@@ -1446,8 +1446,10 @@ pub(crate) fn plan_with_roster(
                     if money < situation.building_reserve.saturating_add(cost) {return None;}
                     let rate = p.rate_vs(target);
                     let close = p.ground_range <= 2;
-                    let peers = fleet.iter().filter(|q| (q.ground_range <= 2)==close).count();
-                    let diversity = if close {fleet.len() > 0 && peers*2 < fleet.len()} else {peers==0};
+                    let escorts = fleet.iter().filter(|q| specialist(q));
+                    let total = escorts.clone().count();
+                    let peers = escorts.filter(|q| (q.ground_range <= 2)==close).count();
+                    let diversity = if close {peers*2 < total} else {peers==0};
                     let rank = (specialist(p), !target.underwater || ty.sensors,
                         diversity, rate.saturating_mul(1000)/i64::from(cost),std::cmp::Reverse(index));
                     Some((rank, p, index))
