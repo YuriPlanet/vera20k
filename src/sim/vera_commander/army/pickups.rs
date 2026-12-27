@@ -231,6 +231,10 @@ pub(super) fn dispatch<'a>(
         }) {
             continue;
         }
+        if u.kind == Kind::Harvester && u.mission == Some(MissionType::Harvest) {
+            // A resumed Harvest means the previous detour was interrupted.
+            state.orders.remove(&u.id);
+        }
         orders.move_to_exact(state, u, cell);
         orders.hold(u.id);
         sent.push(u.id);
