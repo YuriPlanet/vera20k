@@ -1,7 +1,6 @@
 //! Small raids use ordinary boarding, movement, unloading and capture commands.
 use super::*;
 use crate::sim::commander_state::Insertion;
-use crate::sim::production::can_sell_building;
 type Cell = (u16, u16);
 
 fn prize(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, e: &Seen) -> bool {
@@ -227,13 +226,7 @@ pub(super) fn run(
         let rider = v.unit(r.passenger);
         if let Some(t) = r.released {
             if !r.spy && v.unit(r.target).is_some_and(|b| b.kind.building()) {
-                if can_sell_building(sim, rules, r.target) {
-                    o.push([Command::SellBuilding {
-                        entity_id: r.target,
-                    }]);
-                } else if frame.saturating_sub(t) < 300 {
-                    s.insertions.push(r);
-                }
+                // Ownership and sale retries belong to captured_sites.
                 continue;
             }
             if frame.saturating_sub(t) < 600 && !r.spy && v.contact(r.target).is_some() {

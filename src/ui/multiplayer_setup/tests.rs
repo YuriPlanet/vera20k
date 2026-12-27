@@ -1234,8 +1234,24 @@ fn lan_chat_row_matches_the_online_room_at_every_size() {
             let lan_dialog = dialog(host, SetupFlavor::Lan, true);
             let lan = MultiplayerSetupLayout::new(lan_dialog, w, h, true);
             let at = format!("{w}x{h} host={host}");
-            assert_eq!(lan.chat_log, online.chat_log, "{at}: log");
-            assert_eq!(lan.chat_text(lan_dialog), online.chat, "{at}: input");
+            let review = lan.lan_ai_rect(lan_dialog, LAN_AI_REVIEW);
+            let input = lan.chat_text(lan_dialog);
+            if let Some(review) = review.filter(|review| review.y != online.chat.y) {
+                // Their own row, off the foot of the log and over the edit.
+                assert_eq!(input, online.chat, "{at}: input");
+                let (log, whole) = (lan.chat_log, online.chat_log);
+                assert_eq!((log.x, log.y, log.w), (whole.x, whole.y, whole.w), "{at}: log");
+                assert!(log.y + log.h < review.y, "{at}: AI row clears the log");
+                assert!(review.y + review.h <= input.y, "{at}: AI row clears the input");
+                assert!(lan.chat_visible_rows() >= 3, "{at}: the log stays readable");
+            } else if let Some(review) = review {
+                assert_eq!(lan.chat_log, online.chat_log, "{at}: log");
+                assert_eq!(input.x,online.chat.x);
+                assert_eq!(input.y,online.chat.y);
+                assert!(input.x+input.w<=review.x,"{at}: AI controls clear input");
+            } else {
+                assert_eq!(lan.chat_text(lan_dialog),online.chat,"{at}: input");
+            }
             assert_eq!(lan.chat_send(lan_dialog), online.emote, "{at}: send key");
             let input = lan.chat_text(lan_dialog);
             let key = lan.chat_send(lan_dialog).expect("the LAN send key");
@@ -1320,7 +1336,7 @@ fn vera_room_view() -> SetupView {
         trackbars: Vec::new(),
         checks: [false; 5],
         session_checks: [false; 5],
-        room_checks: [false; 10],
+        room_checks: [false; ROOM_CHECKBOXES.len()],
         vera_pathfinding: true,
         row_icons: std::array::from_fn(|_| None),
         headers: std::array::from_fn(|_| None),
@@ -1432,45 +1448,63 @@ fn pathfinder_checkbox_shows_the_host_choice_and_only_the_host_can_toggle_it() {
 
 #[test]
 fn unit_rebalance_checkbox_shows_help_and_only_the_host_can_toggle_it() {
+    room_checkbox_shows_help_and_only_the_host_can_toggle_it(
+        UNIT_REBALANCE,
+        game_options::UNIT_REBALANCE_HELP,
+    );
+}
+
+#[test]
+fn dropships_checkbox_shows_help_and_only_the_host_can_toggle_it() {
+    room_checkbox_shows_help_and_only_the_host_can_toggle_it(
+        DROPSHIP_LOADOUT,
+        game_options::DROPSHIP_LOADOUT_HELP,
+    );
+}
+
+/// No two boxes of the room's Game Options share a control or a place.
+#[test]
+fn room_checkboxes_have_their_own_ids_and_places() {
+    let layout = MultiplayerSetupLayout::new(dialog(true, SetupFlavor::Lan, true), 800, 600, false);
+    for (index, a) in layout.room_checkboxes.iter().enumerate() {
+        for (other, b) in layout.room_checkboxes.iter().enumerate().skip(index + 1) {
+            assert_ne!(ROOM_CHECKBOXES[index], ROOM_CHECKBOXES[other]);
+            assert_ne!((a.x, a.y), (b.x, b.y), "{index} and {other}");
+        }
+    }
+}
+
+fn room_checkbox_shows_help_and_only_the_host_can_toggle_it(control: u16, help: &str) {
     let index = ROOM_CHECKBOXES
         .iter()
-        .position(|&id| id == UNIT_REBALANCE)
+        .position(|&id| id == control)
         .unwrap();
     for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
         let mut view = vera_room_view();
         let page = RoomBox::MoreOptions;
-        let toggle =
-            |view: &SetupView, on| action(view, page, PageEvent::Toggled(UNIT_REBALANCE, on));
+        let toggle = |view: &SetupView, on| action(view, page, PageEvent::Toggled(control, on));
         let mut ui = MultiplayerSetupState::default();
         ui.show_game_options(Some(RoomBox::MoreOptions));
         for enabled in [false, true] {
             view.room_checks[index] = enabled;
             view.dialog = dialog(true, flavor, true);
-            assert!(view.enabled(UNIT_REBALANCE));
-            assert_eq!(
-                tooltip_key(view.dialog, UNIT_REBALANCE).as_deref(),
-                Some(game_options::UNIT_REBALANCE_HELP)
-            );
+            assert!(view.enabled(control));
+            assert_eq!(tooltip_key(view.dialog, control).as_deref(), Some(help));
             assert_eq!(
                 toggle(&view, !enabled),
-                Some(SetupAction::Toggle {
-                    control: UNIT_REBALANCE
-                })
+                Some(SetupAction::Toggle { control })
             );
             view.locked = true;
-            assert!(!view.enabled(UNIT_REBALANCE));
+            assert!(!view.enabled(control));
             view.locked = false;
             view.dialog = dialog(false, flavor, true);
-            assert!(!view.enabled(UNIT_REBALANCE));
-            assert_eq!(
-                tooltip_key(view.dialog, UNIT_REBALANCE).as_deref(),
-                Some(game_options::UNIT_REBALANCE_HELP)
-            );
+            assert!(!view.enabled(control));
+            assert_eq!(tooltip_key(view.dialog, control).as_deref(), Some(help));
             let layout = MultiplayerSetupLayout::new(view.dialog, 800, 600, false);
             let controller = widgets(&ui, &view, &layout);
             let root = controller.root_in(GAME_OPTIONS_BOX).unwrap();
             let gui = controller.gui();
-            let node = gui.find_id(root, i32::from(UNIT_REBALANCE)).unwrap();
+            let node = gui.find_id(root, i32::from(control)).unwrap();
             assert_eq!(
                 gui.get(node, Prop::Visible).unwrap(),
                 Some(&Value::Bool(true))
@@ -1843,4 +1877,43 @@ fn setup_retains_native_row_identity_across_columns() {
         }
     }
     assert_eq!(SetupColumn::decode(0x6A9), None);
+}
+
+
+#[test]
+fn lobby_automation_ui_controls_are_separate_from_ready_and_nonoverlapping() {
+    if !cfg!(any(target_os="windows",target_os="linux",target_os="macos")) {return;}
+    for (host,(w,h)) in [true,false].into_iter()
+        .flat_map(|host|[(800,600),(1024,768),(1280,720),(1920,1080)].map(|size|(host,size))) {
+        let mut view=vera_room_view();
+        view.dialog=dialog(host,SetupFlavor::Lan,true);
+        let layout=MultiplayerSetupLayout::new(view.dialog,w,h,true);
+        let mut opening=layout.clone();
+        assert!(!opening.chat_log_expanded());
+        opening.chat_log.y-=1;
+        opening.chat_log.h+=1;
+        assert!(opening.chat_log_expanded(),"the drawer covers the roster from its first pixel");
+        let input=layout.chat_text(view.dialog);
+        let review=layout.lan_ai_rect(view.dialog,LAN_AI_REVIEW).expect("shown at every size");
+        let mut previous=if review.y==input.y {input.x+input.w} else {layout.chat_log.x};
+        for id in LAN_AI_CONTROLS {
+            if id==LAN_AI_FILE && !host {
+                assert!(layout.lan_ai_rect(view.dialog,id).is_none());
+                assert!(!view.enabled(id));
+                continue;
+            }
+            let rect=layout.lan_ai_rect(view.dialog,id).expect("desktop modern LAN AI control");
+            assert!(rect.x>=previous && rect.w>0);
+            previous=rect.x+rect.w;
+            assert!(view.enabled(id));
+            assert!(matches!(action(&view,RoomBox::GameOptions,PageEvent::Activated(id)),
+                Some(SetupAction::LanAutomation(found)) if found==id));
+        }
+        view.locked=true;
+        assert!(!view.enabled(LAN_AI_ACCEPT));
+        view.locked=false;
+        view.dialog=dialog(host,SetupFlavor::Wol,true);
+        assert!(!view.enabled(LAN_AI_ACCEPT));
+        assert!(layout.lan_ai_rect(view.dialog,LAN_AI_REVIEW).is_none());
+    }
 }

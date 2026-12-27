@@ -3,11 +3,13 @@
 
 use super::*;
 use crate::map::entities::EntityCategory;
+use crate::map::houses::HouseAllianceMap;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::test_interner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::{SIM_ONE, SimFixed};
@@ -64,7 +66,29 @@ fn test_drive_arrival_clears_navcom_same_tick() {
 
     // A track that ends at the owner destination stops immediately: the owner
     // destination pair clears on the SAME movement tick, not a deferred pass.
-    tick_movement(&mut entities, &mut test_interner());
+    let mut interner = test_interner();
+    let mut occupancy = crate::sim::occupancy::OccupancyGrid::new();
+    let mut raw_cell_occupation = crate::sim::occupancy::RawCellOccupationGrid::new();
+    let mut rng = SimRng::new(0);
+    let mut sound_events = Vec::new();
+    let _ = tick_movement_with_grids(
+        &mut entities,
+        None,
+        None,
+        &HouseAllianceMap::new(),
+        &mut occupancy,
+        &mut raw_cell_occupation,
+        &mut rng,
+        0,
+        0,
+        None,
+        None,
+        None,
+        &TerrainSpeedConfig::default(),
+        &mut interner,
+        None,
+        &mut sound_events,
+    );
     let entity = entities.get(1).expect("entity exists");
     assert!(crate::sim::movement::motion_query::is_moving(&entity) != Some(true));
     assert_eq!(entity.navigation.nav_com(), None);

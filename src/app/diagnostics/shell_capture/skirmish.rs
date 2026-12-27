@@ -2421,10 +2421,13 @@ impl SkirmishCapture {
                 );
                 lost?
             }
-            (Phase::Scoring, PresentedShell::Score)
+            (Phase::Scoring | Phase::Quitting, PresentedShell::Score)
                 if Self::score_settled(&host.owners().frontend) =>
             {
-                if self.loading == Some(LoadingTarget::DefeatContinue) {
+                if matches!(
+                    self.loading,
+                    Some(LoadingTarget::DefeatContinue | LoadingTarget::AfterQuit)
+                ) {
                     // Continue through the page's production handlers.
                     host.owners_mut()
                         .match_state
@@ -2982,7 +2985,7 @@ impl SkirmishCapture {
                 && revealed);
         }
         if self.loading == Some(LoadingTarget::AfterQuit) {
-            return Ok(self.phase == Phase::Quitting
+            return Ok(matches!(self.phase, Phase::Quitting | Phase::Continuing)
                 && *frontend.chrome.screen() == GameScreen::MainMenu
                 && (match_state.input.cursor_x(), match_state.input.cursor_y())
                     == (EXPECTED_CURSOR_X as f32, EXPECTED_CURSOR_Y as f32)

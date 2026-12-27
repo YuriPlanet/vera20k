@@ -35,6 +35,12 @@ pub(super) fn arm_deadline(_: &mut Store<Ctx>, _: std::time::Duration) -> Deadli
     DeadlineGuard
 }
 
+/// Wasmi has no Wasmtime-style captured backtrace here; its traps keep the
+/// shared [`TrapKind`] text.
+pub(super) fn trap_detail(_error: &Error) -> Option<String> {
+    None
+}
+
 pub(super) fn trap_kind(error: &Error) -> TrapKind {
     match error.as_trap_code() {
         Some(TrapCode::UnreachableCodeReached) => TrapKind::Unreachable,

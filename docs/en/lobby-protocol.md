@@ -219,9 +219,10 @@ for a seat, first first, each once and at most 30; the game leaves it out while 
 waits, and the host's game seats the first when a seat frees. A lobby from before it
 refuses it in the same way; the host's game then stops queueing in that room, says so
 and sends its options again, before it turns Teams Off if the lobby still refuses. `launch.options.host_rules`, the rules a VERA room plays, is
-`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, unit_rebalance?:true, retail_pathfinding?:true, wasm_budget?:1..4294967295, automation_allowed?:true, personal_rules?:<base64>}`: the host's
+`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, unit_rebalance?:true, dropship_loadout?:true, retail_pathfinding?:true, wasm_budget?:1..4294967295, automation_allowed?:true, personal_rules?:<base64>}`: the host's
 Terrain Deformation, Superweapon Limit, Building Production Queue,
-[Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance, Retail pathfinding,
+[Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance,
+[Dropships](dropship-loadout.md), Retail pathfinding,
 `[VERA] WasmBudget=` (positive `u32`, omitted when `0`) and Allow Automation. `personal_rules`, the host's `VERARULES.INI`
 in standard base64 of at most 8,192 bytes (10,924 characters), came from games before the
 file was retired; current games never send it and refuse a room that has it. The game leaves each part out while it is off or zero, and
@@ -232,13 +233,14 @@ lobby that explicitly rejects the game mode or a Quick Match rule gives the host
 a reason to show and leaves the settings intact.
 
 For a generic 400 `invalid_options` response, the host checks that the publication
-is current before retrying. Lobbies advertising `auto_ready_option` already support
+is current before retrying. It retries without `dropship_loadout` first, on any lobby,
+as that is the newest switch. Lobbies advertising `auto_ready_option` already support
 the following six switches, so the host keeps them. On older lobbies the host
-retries without `automation_allowed` first, then without `unit_rebalance`,
+then retries without `automation_allowed`, then without `unit_rebalance`,
 `fix_original_bugs`, `retail_pathfinding`, No Harvester Auto-Attack and finally
 the Building Production Queue. Each retry tells the host which switch changed.
 Omitting `retail_pathfinding` selects VERA20K. Games with `retail_pathfinding`,
-`unit_rebalance`, or `automation_allowed` are unranked and ineligible
+`unit_rebalance`, `dropship_loadout`, or `automation_allowed` are unranked and ineligible
 for survival scores; turning them back off before starting restores
 normal eligibility. `fix_original_bugs` and `wasm_budget` keep normal eligibility.
 `launch.options.no_harvester_auto_attack`, VERA's
@@ -1312,7 +1314,7 @@ The survival leaderboard is separate from seasons and OS. It uses existing
 `finish` reports from public online rooms where the host left **Ranked game**
 enabled. These games do not set `timing_confirmed.ranked`. Players sign in
 to accounts and play Battle or Team Game with the official Yuri's Revenge rules,
-without personal rules, Retail pathfinding, Unit Rebalance, or Allow Automation. The lobby matches the map's `source_sha256` to a reviewed
+without personal rules, Retail pathfinding, Unit Rebalance, Dropships, or Allow Automation. The lobby matches the map's `source_sha256` to a reviewed
 library file. The defenders play on one team without shared starts, against a
 single AI in the map's designated starting position. Some maps require additional
 settings, such as Team D for the AI and zero starting units on Rubeno Tower.

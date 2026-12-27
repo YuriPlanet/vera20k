@@ -377,7 +377,27 @@ impl Simulation {
     /// per-category AI position (see `Simulation::mission_host_promote`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn object_ai_stage(&mut self, rules: Option<&RuleSet>) {
-        self.object_ai_stage_with(rules, &mut ObjectAiCtx::default());
+        let mut ctx = ObjectAiCtx::default();
+        let mut visited: Vec<u64> = Vec::new();
+        self.for_each_live_object(|sim, id| {
+            if sim.object_ai_visit_one(id, rules, &mut ctx) && cfg!(debug_assertions) {
+                visited.push(id);
+            }
+        });
+
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            visited
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            visited.len(),
+            "object_ai_stage visited one live object more than once",
+        );
+
+        #[cfg(not(debug_assertions))]
+        let _ = visited;
     }
 }
 
@@ -1337,53 +1357,6 @@ impl Simulation {
         )
         .visited
     }
-
-    /// [`Simulation::object_ai_stage`] with the world context the dispatched
-    /// mission handler bodies need (the production spine entry).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ai_stage_with(
-        &mut self,
-        rules: Option<&RuleSet>,
-        ctx: &mut ObjectAiCtx<'_>,
-    ) {
-        let visited = self.object_ai_walk(cfg!(debug_assertions), rules, ctx);
-
-        #[cfg(debug_assertions)]
-        debug_assert_eq!(
-            visited
-                .iter()
-                .copied()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len(),
-            visited.len(),
-            "object_ai_stage visited one live object more than once",
-        );
-
-        #[cfg(not(debug_assertions))]
-        let _ = visited;
-    }
-
-    /// The walk: visit every live, present object slot once in live order.
-    /// Objects on the SHP death sequence (the dying mark) retain their slot
-    /// while it runs but do not enter the ordinary per-category shell; an
-    /// infantry corpse does. When `record`, return the
-    /// visited ids in order (debug/test observation); otherwise the returned
-    /// `Vec` is empty and unallocated.
-    #[cfg(any(test, feature = "test-support"))]
-    fn object_ai_walk(
-        &mut self,
-        record: bool,
-        rules: Option<&RuleSet>,
-        ctx: &mut ObjectAiCtx<'_>,
-    ) -> Vec<u64> {
-        let mut visited: Vec<u64> = Vec::new();
-        self.for_each_live_object(|sim, id| {
-            if sim.object_ai_visit_one(id, rules, ctx) && record {
-                visited.push(id);
-            }
-        });
-        visited
-    }
 }
 
 impl crate::sim::world::ObjectSubstrate {
@@ -1832,6 +1805,7 @@ fn structure_ai_body(
         sim.session.binary_frame(),
         id,
         rules,
+        sim.session.is_offline_skirmish(),
     );
     // UpdateAnimation's depot raise (`0x00450A86..0x00450B34`) runs
     // just before its InfantryAbsorb block (`0x00450B34`).

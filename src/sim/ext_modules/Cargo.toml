@@ -76,6 +76,9 @@ vera20k-wasm-ext-abi = { path = "../../../crates/wasm-ext/abi" }
 log = { workspace = true }
 serde = { workspace = true }
 
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
+vera20k-net = { path = "../../net" }
+
 [dev-dependencies]
 vera20k-util = { path = "../../util", features = ["test-support"] }
 vera20k-assets = { path = "../../assets", features = ["test-support"] }
@@ -87,6 +90,7 @@ vera20k-sim-bridge = { path = "../bridge_state", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../../skirmish_launch", features = ["test-support"] }
 vera20k-sim = { path = "..", features = ["test-support"] }
 wat = "1"
+serde_json = { workspace = true }
 
 [lints]
 workspace = true
