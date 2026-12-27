@@ -8,6 +8,21 @@ fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool) -> bool {
     hp > 0 && hp < max && (resting || hp * 100 <= ((55 * max).saturating_add(incoming.saturating_mul(75) / 10)).min(80 * max))
 }
 
+// Free field repairs are worth a detour in a lull. Under fire choose
+// the closer safe option, and never redirect a confirmed bay trip.
+fn prefer_mobile(distance: i32, bay: Option<i32>, quiet: bool, cash: i32) -> bool {
+    bay.is_none_or(|d| distance < d || quiet && distance <= if cash < 3000 { 24*24 } else { 12*12 })
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn free_repairs_can_justify_a_detour_when_short_of_cash() {
+    assert!(prefer_mobile(18*18, Some(25), true, 350));
+    assert!(!prefer_mobile(18*18, Some(25), false, 350));
+    assert!(!prefer_mobile(18*18, Some(25), true, 5000));
+    assert!(prefer_mobile(9, None, false, 350));
+}
+
 pub(super) fn pull_back(
     sim: &Simulation,
     rules: &RuleSet,
@@ -226,9 +241,11 @@ pub(super) fn pull_back(
                 && reachable(m.cell)).then_some(m)
         }).min_by_key(|m| (distance_sq(u.cell, m.cell), m.id));
         if let Some(m) = mechanic.filter(|m| {
-            bay.is_none_or(|(b, _, _)| distance_sq(m.cell, u.cell) < distance_sq(b.cell, u.cell))
+            prefer_mobile(distance_sq(m.cell, u.cell), bay.map(|(b, _, _)| distance_sq(b.cell, u.cell)),
+                quiet, crate::sim::credit_income::available_money(sim.houses(), view.owner))
         }) {
-            if distance_sq(u.cell, m.cell) > 9 || incoming > 0 {
+            let range = fighting_profile(profiles, m).map_or(1, |kit| kit.repair_range.max(1));
+            if distance_sq(u.cell, m.cell) > range.saturating_pow(2) || incoming > 0 {
                 orders.move_to(state, &[u], toward(m.cell, u.cell, 1));
             } else {
                 if !u.deployed && matches!(u.mission, Some(MissionType::Attack | MissionType::Move))
