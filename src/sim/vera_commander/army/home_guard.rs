@@ -310,7 +310,8 @@ pub(super) fn post_air_guard_ships(
                 post,
                 AIR_GUARD_SHIPS_WATER,
             )?;
-            Some((ship, water))
+            (!tuning.next_gen || super::strikes::safe_post(view, profiles, ship, water))
+                .then_some((ship, water))
         })
         .collect();
     candidates.sort_by_key(|&(ship, water)| (distance_sq(ship.cell, water), ship.id));

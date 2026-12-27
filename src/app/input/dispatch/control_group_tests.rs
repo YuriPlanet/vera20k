@@ -666,11 +666,21 @@ fn building_group_badges_follow_registered_slots_visibility_and_removal() {
 
     let (alliances, interner) = (sim.house_alliances().clone(), sim.interner().clone());
 
-    crate::sim::vision::apply_gap_generators(
+    crate::sim::vision::publish_gap_generator_event(
         sim.fog_mut_for_test(),
         &alliances,
-        &[(gap_house, 12, 10, 5)],
+        current_house,
+        crate::sim::vision::GapGeneratorSource {
+            stable_id: 0,
+            owner: gap_house,
+            rx: 12,
+            ry: 10,
+            radius: 5,
+        },
+        true,
+        false,
         &interner,
+        &Default::default(),
     );
     assert!(labels(&sim, &groups, current_house, Some(27), false).is_empty());
     assert_eq!(

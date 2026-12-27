@@ -2516,11 +2516,6 @@ impl PathGrid {
             .get(y as usize * self.width as usize + x as usize)
     }
 
-    #[inline]
-    pub fn bridge_deck_level(&self, x: u16, y: u16) -> Option<u8> {
-        self.cell(x, y).and_then(PathCell::bridge_deck_level_if_any)
-    }
-
     /// Build from resolved terrain without a live overlay surface: a bridge
     /// deck without bit0x100 projects as collapsed.
     pub fn from_resolved_terrain(terrain: &ResolvedTerrainGrid) -> Self {

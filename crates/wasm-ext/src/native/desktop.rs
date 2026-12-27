@@ -1,10 +1,11 @@
+use std::fmt::Write as _;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub(super) use wasmtime::{
     Caller, Engine, Error, Extern, Instance, Linker, Memory, Module, Store, Val, ValType,
 };
-use wasmtime::{Config, Trap};
+use wasmtime::{Config, Trap, WasmBacktrace};
 
 use super::{Ctx, TrapKind};
 
@@ -287,6 +288,64 @@ pub(super) fn trap_kind(error: &wasmtime::Error) -> TrapKind {
         Some(Trap::Interrupt) => TrapKind::Deadline,
         _ => TrapKind::Other,
     }
+}
+
+/// Longest diagnostic kept in a stop reason: the raw error, then leading Wasm
+/// frames. It bounds saves and player-visible stop reasons.
+const MAX_TRAP_DETAIL_CHARS: usize = 2048;
+
+/// Wasmtime's raw error chain and captured Wasm backtrace as one bounded line.
+///
+/// Wasmtime's own `Display` puts the backtrace before the trap text; this
+/// puts the root cause first so truncation cannot drop the error itself. Each
+/// frame carries its function index, function and module offsets, and name
+/// when Wasmtime knows one. Wasmtime captures at most 20 frames by default.
+/// The diagnostic names the runtime that stopped the module; the stop itself
+/// stays the same on every runtime.
+pub(super) fn trap_detail(error: &Error) -> Option<String> {
+    let backtrace = error.downcast_ref::<WasmBacktrace>();
+    let backtrace_text = backtrace.map(ToString::to_string);
+    let mut causes: Vec<String> = error
+        .chain()
+        .map(ToString::to_string)
+        .filter(|cause| backtrace_text.as_deref() != Some(cause.as_str()))
+        .collect();
+    if causes.is_empty() {
+        return None;
+    }
+    causes.reverse();
+
+    let mut detail = String::from("wasmtime error: ");
+    for (index, cause) in causes.iter().enumerate() {
+        if index > 0 {
+            detail.push_str(": ");
+        }
+        detail.extend(
+            cause
+                .chars()
+                .map(|c| if c == '\n' || c == '\r' { ' ' } else { c }),
+        );
+    }
+    if let Some(backtrace) = backtrace {
+        detail.push_str("; wasm backtrace:");
+        for (index, frame) in backtrace.frames().iter().enumerate() {
+            let _ = write!(detail, "; #{index} func_index={}", frame.func_index());
+            if let Some(offset) = frame.func_offset() {
+                let _ = write!(detail, " func_offset={offset:#x}");
+            }
+            if let Some(offset) = frame.module_offset() {
+                let _ = write!(detail, " module_offset={offset:#x}");
+            }
+            if let Some(name) = frame.func_name() {
+                let _ = write!(detail, " name={name:?}");
+            }
+        }
+    }
+    if detail.chars().count() > MAX_TRAP_DETAIL_CHARS {
+        detail = detail.chars().take(MAX_TRAP_DETAIL_CHARS - 1).collect();
+        detail.push('…');
+    }
+    Some(detail)
 }
 
 pub(super) fn instantiate(

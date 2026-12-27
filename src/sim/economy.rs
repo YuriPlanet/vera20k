@@ -280,6 +280,21 @@ impl Economy {
         ));
     }
 
+    /// Recorded match rule on the actual stock refinery settlement only.
+    /// The native deposit still owns ore score and country pricing. Scale
+    /// its positive realized credit delta, never a generic credit write.
+    pub(crate) fn add_stock_harvest_credits(
+        &mut self,value:i32,amount:NativeF32Bits,income:NativeF32Bits,multiplier:u8,
+    ) {
+        let before=self.credits;
+        self.add_tiberium_credits(value,amount,income);
+        if multiplier>1 && self.credits>before {
+            let realized=i64::from(self.credits)-i64::from(before);
+            self.credits=(i64::from(self.credits)+realized*i64::from(multiplier-1))
+                .min(i64::from(i32::MAX)) as i32;
+        }
+    }
+
     /// A captured or authored balance for a test.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_credits_for_test(&mut self, credits: i32) {

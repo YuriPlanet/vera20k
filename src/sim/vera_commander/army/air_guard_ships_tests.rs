@@ -566,3 +566,21 @@ fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {
         cell:(45,40),hp:800,on_bridge:false,cargo:vec![],invulnerable:false});
     assert!(raid(&view).is_none());
 }
+
+#[test]
+fn a_routine_post_must_not_undo_the_surface_escape() {
+    use crate::sim::vera_commander::view::Seen;
+    let a = arena();
+    let mut v = a.view();
+    let ship = a.own(4, "HYD", Kind::Naval, (45, 16));
+    let safe = |v: &View, dest| super::super::strikes::safe_post(v, &a.profiles, &ship, dest);
+    assert!(safe(&v, (45, 48)));
+    v.seen.push(Seen {
+        id: 61, owner: a.enemy, type_id: a.key("DEST"), kind: Kind::Naval,
+        cell: (45, 32), hp: 800, on_bridge: false, cargo: Vec::new(), invulnerable: false,
+    });
+    assert!(!safe(&v, (45, 48)));
+    assert!(safe(&v, (45, 10)));
+    v.seen.clear();
+    assert!(safe(&v, (45, 48)));
+}

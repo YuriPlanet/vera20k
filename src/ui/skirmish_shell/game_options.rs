@@ -73,6 +73,9 @@ pub const BUILDING_PRODUCTION_QUEUE_LABEL: &str = "VERA:BuildingProductionQueue"
 pub const BUILDING_PRODUCTION_QUEUE_HELP: &str = "VERA:BuildingProductionQueueHelp";
 pub const AUTO_REPAIR_LABEL: &str = "VERA:AutoRepair";
 pub const AUTO_REPAIR_HELP: &str = "VERA:AutoRepairHelp";
+/// `docs/en/dropship-loadout.md`.
+pub const DROPSHIP_LOADOUT_LABEL: &str = "VERA:DropshipLoadoutOption";
+pub const DROPSHIP_LOADOUT_HELP: &str = "VERA:DropshipLoadoutOptionHelp";
 pub const PAGE_NAV_HELP: &str = "VERA:ProfilesPageHelp";
 /// Static text showing `"Page X/Y"` when pinned controls span multiple pages.
 pub const PAGE_INDICATOR_ID: i32 = 25;
@@ -192,6 +195,7 @@ pub struct MatchRules {
     pub skirmish_cheats: bool,
     pub building_production_queue: bool,
     pub auto_repair: bool,
+    pub dropship_loadout: bool,
     /// `SkirmishShellState::session`.
     pub session: SessionOptions,
     /// The page's Short Game, which unticking Bases unticks.
@@ -218,6 +222,7 @@ impl MatchRules {
                 Some(&mut self.building_production_queue)
             }
             GameOptionsControl::AutoRepair => Some(&mut self.auto_repair),
+            GameOptionsControl::DropshipLoadout => Some(&mut self.dropship_loadout),
             GameOptionsControl::SuperweaponsReset
             | GameOptionsControl::PrevPage
             | GameOptionsControl::NextPage
@@ -284,6 +289,7 @@ pub enum GameOptionsControl {
     Pathfinding,
     BuildingProductionQueue,
     AutoRepair,
+    DropshipLoadout,
     /// Pager buttons shown when more than one page of controls is pinned.
     PrevPage,
     NextPage,
@@ -292,7 +298,7 @@ pub enum GameOptionsControl {
 }
 
 /// Every control in paint order.
-const CONTROLS: [GameOptionsControl; 21] = [
+const CONTROLS: [GameOptionsControl; 22] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -310,6 +316,7 @@ const CONTROLS: [GameOptionsControl; 21] = [
     GameOptionsControl::UnitRebalance,
     GameOptionsControl::BuildingProductionQueue,
     GameOptionsControl::AutoRepair,
+    GameOptionsControl::DropshipLoadout,
     GameOptionsControl::PrevPage,
     GameOptionsControl::NextPage,
     GameOptionsControl::SuperweaponsReset,
@@ -353,6 +360,7 @@ impl GameOptionsControl {
             SkirmishControlKey::Pathfinding => Self::Pathfinding,
             SkirmishControlKey::BuildingProductionQueue => Self::BuildingProductionQueue,
             SkirmishControlKey::AutoRepair => Self::AutoRepair,
+            SkirmishControlKey::DropshipLoadout => Self::DropshipLoadout,
         }
     }
 
@@ -379,6 +387,7 @@ impl GameOptionsControl {
             Self::UnitRebalance => 22,
             Self::PrevPage => 23,
             Self::NextPage => 24,
+            Self::DropshipLoadout => 29,
             Self::SuperweaponsReset => 31,
         }
     }
@@ -413,7 +422,7 @@ impl GameOptionsControl {
     ];
 
     /// Every checkbox control Skirmish Game Options can display across pages.
-    pub const ALL_CHECKBOXES: [Self; 13] = [
+    pub const ALL_CHECKBOXES: [Self; 14] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -427,6 +436,7 @@ impl GameOptionsControl {
         Self::UnitRebalance,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
+        Self::DropshipLoadout,
     ];
 
     /// The control's caption.
@@ -452,6 +462,7 @@ impl GameOptionsControl {
             Self::Pathfinding => PATHFINDING_LABEL,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_LABEL,
             Self::AutoRepair => AUTO_REPAIR_LABEL,
+            Self::DropshipLoadout => DROPSHIP_LOADOUT_LABEL,
             Self::PrevPage => "VERA:Previous",
             Self::NextPage => "VERA:Next",
             Self::Ok => "TXT_OK",
@@ -481,6 +492,7 @@ impl GameOptionsControl {
             Self::Pathfinding => PATHFINDING_HELP,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_HELP,
             Self::AutoRepair => AUTO_REPAIR_HELP,
+            Self::DropshipLoadout => DROPSHIP_LOADOUT_HELP,
             Self::PrevPage | Self::NextPage => PAGE_NAV_HELP,
             Self::Ok => return None,
         })
@@ -1811,7 +1823,7 @@ mod tests {
         open.mouse_up(sw_bar.x + sw_bar.w - 51, sw_row);
         assert_eq!(open.rules().superweapon_limit, SUPERWEAPON_LIMIT_MAX);
 
-        // Click Next to reach page 2 of 3 (UnitRebalance, BuildingProductionQueue, AutoRepair).
+        // Click Next to reach page 2 of 3 (UnitRebalance, BuildingProductionQueue, AutoRepair, Dropships).
         open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);
         open.mouse_up(layout.next_page.x + 5, layout.next_page.y + 5);
         assert_eq!(open.1.game_options().unwrap().page(), 1);
@@ -1838,6 +1850,7 @@ mod tests {
             GameOptionsControl::UnitRebalance,
             GameOptionsControl::BuildingProductionQueue,
             GameOptionsControl::AutoRepair,
+            GameOptionsControl::DropshipLoadout,
         ] {
             let rect = placement.checkbox_rect(control).unwrap();
             let check = checkbox_icon_rect(rect, layout.scale);
@@ -1847,6 +1860,7 @@ mod tests {
         assert!(open.rules().unit_rebalance);
         assert!(open.rules().building_production_queue);
         assert!(open.rules().auto_repair);
+        assert!(open.rules().dropship_loadout);
 
         // Click Next again to reach page 3 of 3 (Superweapons).
         open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);

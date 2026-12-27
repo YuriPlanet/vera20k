@@ -377,14 +377,30 @@ fn an_unpowered_gap_generator_unload_keeps_the_normal_radius_and_no_charge() {
 /// super-charge reset: the charge and its drain survive.
 #[test]
 fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage() {
+    allied_outage(
+        crate::sim::scenario_session::ScenarioGameMode::Skirmish,
+        false,
+    );
+}
+
+#[test]
+fn a_module_only_map_cannot_change_a_network_generators_power_drain() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    allied_outage(ScenarioGameMode::Lan, false);
+    allied_outage(ScenarioGameMode::Lan, true);
+}
+
+fn allied_outage(mode: crate::sim::scenario_session::ScenarioGameMode, seat: bool) {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
     let rules = &retail.rules;
     assert!(rules.general.ally_reveal, "retail AllyReveal=yes");
     let mut sim = Simulation::with_seed(0x454B9B);
-    sim.session
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    sim.session.set_game_mode(mode);
+    if mode.is_network() {
+        sim.session.install_network_timing(10);
+    }
     for (name, human) in [("Russians", false), ("Americans", true), ("British", false)] {
         let id = sim.interner.intern(name);
         sim.houses
@@ -400,6 +416,12 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
         sim.spawn_object_at_height(kind, "Russians", rx, ry, 0, 0, rules)
             .unwrap_or_else(|| panic!("{kind} spawns"))
     };
+    let british = sim.interner.get("British").unwrap();
+    if mode.is_network() {
+        for (name, x) in [("Americans", 2), ("British", 24)] {
+            sim.spawn_object("GAPOWR", name, x, 12, 0, rules).unwrap();
+        }
+    }
     let gap = spawn(&mut sim, "GAGAP", 16, 26);
     for x in [1, 6, 11, 16, 21] {
         spawn(&mut sim, "NANRCT", x, 2);
@@ -472,6 +494,19 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
     sim.house_maps().set_explored(player, true, rules);
     assert!(!viewers(&sim)[&player].active());
     assert!(!sim.fog.is_cell_gap_fog(player, 16, 26));
+    // Admit a computer seat after the player has allied with the owner.
+    if seat {
+        use vera20k_wasm_ext_abi::{DOMAIN_PRODUCTION, Status};
+        assert_eq!(
+            sim.claim_for_test("British", DOMAIN_PRODUCTION as u8, rules),
+            Status::Ok
+        );
+        sim.admit_module_seat_sight(british, rules);
+    }
+    assert_eq!(
+        viewers(&sim).get(&british).is_some_and(|d| d.active()),
+        seat
+    );
 
     for x in 0..10 {
         spawn(&mut sim, "GAGAP", 2 + 2 * x, 20);
@@ -480,14 +515,12 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
         run(&mut sim, rules, &grid, &[]);
     }
     let entity = sim.substrate.entities.get(gap).unwrap();
-    assert!(
-        entity.gap_supercharged(),
-        "native skirmish keeps the charge"
-    );
+    assert_eq!(sim.houses.is_module_seat(british), seat);
+    assert_eq!(totals(&sim, owner), (10000, 10100), "{mode:?}, seat={seat}");
+    assert!(entity.gap_supercharged());
     // The kept 9000 drain holds the House in low power.
     assert!(
         !entity.building.building_last_operational.is_operational(),
         "the outage ran the off edge"
     );
-    assert_eq!(totals(&sim, owner), (10000, 10100));
 }

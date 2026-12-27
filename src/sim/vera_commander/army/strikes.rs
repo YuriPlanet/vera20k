@@ -780,6 +780,24 @@ pub(super) fn hunt_with_drones(
     sent.into_iter().map(|(drone, _)| drone).collect()
 }
 
+/// A routine post must not draw an air screen back across the very
+/// anti-ship fire it just escaped. Combat orders can still take risks.
+pub(super) fn safe_post(view: &View, profiles: &Profiles, ship: &Own, goal: (u16,u16)) -> bool {
+    let Some(hull) = profiles.get(ship.type_id).filter(|p| p.hits_air() && p.air_range > 0) else {
+        return true;
+    };
+    !view.contacts().any(|e| {
+        profiles.get(e.type_id).is_some_and(|p| {
+            if p.ground_range <= 0 || !p.hits_ships || p.rate_vs(hull) <= 0 {
+                return false;
+            }
+            let radius = p.ground_range.min(64) + 2;
+            distance_to_way_sq(e.cell, ship.cell, goal)
+                < distance_sq(e.cell, ship.cell).min(radius * radius)
+        })
+    })
+}
+
 /// Check each cell on the intended course. A ship already under fire can
 /// leave a gun's arc, but cannot approach it or enter a different arc.
 fn safe_course(
@@ -1317,6 +1335,7 @@ pub(super) fn lead_navy(
                 .iter()
                 .copied()
                 .filter(|unit| distance_sq(unit.cell, home) > 64)
+                .filter(|unit| !tuning.next_gen || safe_post(view, profiles, unit, home))
                 .collect();
             orders.attack_move(state, &away, home);
         }
