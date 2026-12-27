@@ -1470,6 +1470,11 @@ impl ScenarioSession {
         matches!(self.game_mode, ScenarioGameMode::Skirmish)
     }
 
+    /// A local network room's match.
+    pub const fn is_lan_match(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Lan)
+    }
+
     /// A match between lobby seats, offline or over a network. Campaign
     /// missions keep their triggers and teams outside an action recording.
     pub const fn is_battle(&self) -> bool {

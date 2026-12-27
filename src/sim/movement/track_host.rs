@@ -549,7 +549,16 @@ impl Simulation {
                         }
                     }
                 }
+                // DockNow queued Sleep during PerCell. An idle guard would
+                // immediately send the patient back to its archived post.
                 if track_navigation_idles(&self.substrate.entities, id)
+                    && !(rules.general.fix_original_bugs
+                        && crate::sim::docking::building_dock::waiting_for_repair(
+                            &self.substrate.entities,
+                            &self.interner,
+                            rules,
+                            id,
+                        ))
                     && crate::sim::world::enter_idle_mode(
                         self,
                         id,
