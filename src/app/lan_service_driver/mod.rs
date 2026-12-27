@@ -17,7 +17,7 @@ use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
-use crate::net::lan_messages::{LanMessage, LanMessageKind, LanNamedMessage, LanPayload};
+use crate::net::lan_messages::{LanMessage, LanMessageKind, LanPayload};
 use crate::net::reliable::LAN_PRODUCT_ID;
 
 pub(crate) mod cooperative;
@@ -1224,23 +1224,7 @@ fn receive(
                 .lan_service
                 .as_mut()
                 .ok_or_else(closed_visit)?;
-            if !service.accepts_join_reply(incoming.source, &proof) {
-                return Ok(());
-            }
-            anyhow::ensure!(
-                proof.version == service.build_version() && proof.admission_nonce != [0; 16],
-                "invalid LAN admission challenge"
-            );
-            let confirmation = LanMessage::named(LanNamedMessage::JoinConfirm, &name)?
-                .with_session_proof(&proof)?;
-            anyhow::ensure!(
-                service.queue_setup(std::iter::once((
-                    confirmation.as_bytes().to_vec(),
-                    direct(incoming.source)
-                )))?,
-                "LAN confirmation queue is full"
-            );
-            service.record_join_challenge(proof.scope, proof.admission_nonce);
+            service.answer_join_challenge(incoming.source, &name, &proof)?;
         }
         LanPayload::JoinConfirmed(fields) => {
             // A VERA room's observer may sit on any row.

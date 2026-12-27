@@ -1268,6 +1268,19 @@ const HISTORY: &[Writer] = &[
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
     },
+    // Coordinated assaults. Older armies have no groups in assembly and
+    // can consider their first pair of objectives immediately.
+    Writer {
+        layout: 0x8BDD_67F2,
+        after: &[0x8FD1_415D],
+        adds: &[Fields("ArmyState", &["fronts", "front_retry"])],
+    },
+    // Allied reports without travel times use the existing distance estimate.
+    Writer {
+        layout: 0xAD06_FA87,
+        after: &[0x8BDD_67F2],
+        adds: &[Fields("TeamReport", &["approach_time"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

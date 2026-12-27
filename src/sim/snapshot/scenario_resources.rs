@@ -16,28 +16,43 @@ use crate::sim::runtime::SimResources;
 // `vera20k-sim-world` so it does not depend on the simulation runtime.
 pub use vera20k_sim_world::sim::snapshot::static_sound::SavedStaticSound;
 
-/// Frozen inputs for rebuilding a saved world's resident resources. Caches,
-/// process identities, RNG streams and GPU objects are deliberately absent,
-/// and so are the map's trigger records: the saved Simulation's trigger
-/// runtime is their only owner.
-#[derive(Serialize, Deserialize)]
-pub struct SavedScenarioResources {
-    processed_rules: ProcessedRulesLayers,
-    fixed_art_hash: u64,
-    scheduler_anim_roots: Vec<String>,
-    terrain: SavedTerrainTemplate,
-    map: SavedMapMetadata,
+/// Declares [`SavedScenarioResources`] and [`SavedScenarioResourcesRef`] from
+/// one ordered field list so owned deserialization and borrowed serialization
+/// cannot drift.
+macro_rules! define_saved_scenario_resources {
+    (
+        $(
+            $field:ident : $owned:ty => $borrowed:ty
+        ),* $(,)?
+    ) => {
+        /// Frozen inputs for rebuilding a saved world's resident resources. Caches,
+        /// process identities, RNG streams and GPU objects are deliberately absent,
+        /// and so are the map's trigger records: the saved Simulation's trigger
+        /// runtime is their only owner.
+        #[derive(Serialize, Deserialize)]
+        pub struct SavedScenarioResources {
+            $(
+                $field: $owned,
+            )*
+        }
+
+        /// Serialization borrows the sole retained Rules authority. In particular it
+        /// cannot clone or replay the move-only constructor chronology.
+        #[derive(Serialize)]
+        pub struct SavedScenarioResourcesRef<'a> {
+            $(
+                $field: $borrowed,
+            )*
+        }
+    };
 }
 
-/// Serialization borrows the sole retained Rules authority. In particular it
-/// cannot clone or replay the move-only constructor chronology.
-#[derive(Serialize)]
-pub struct SavedScenarioResourcesRef<'a> {
-    processed_rules: &'a ProcessedRulesLayers,
-    fixed_art_hash: u64,
-    scheduler_anim_roots: Vec<String>,
-    terrain: SavedTerrainTemplate,
-    map: SavedMapMetadata,
+define_saved_scenario_resources! {
+    processed_rules: ProcessedRulesLayers => &'a ProcessedRulesLayers,
+    fixed_art_hash: u64 => u64,
+    scheduler_anim_roots: Vec<String> => Vec<String>,
+    terrain: SavedTerrainTemplate => SavedTerrainTemplate,
+    map: SavedMapMetadata => SavedMapMetadata,
 }
 
 impl<'a> SavedScenarioResourcesRef<'a> {

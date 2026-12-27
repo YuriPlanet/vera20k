@@ -13,6 +13,46 @@ use crate::sim::attach_effect::{
 use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
 use crate::sim::world::begin_ship_sinking;
 
+pub(crate) struct DeathCue<'r> {
+    choices: &'r [String],
+    replacement: Option<Option<&'r str>>,
+}
+
+impl<'r> DeathCue<'r> {
+    /// Warhead overrides replace or silence the selected cue after its draw.
+    pub(crate) fn select(self, rng: &mut SimRng) -> Option<&'r str> {
+        let selected = select_death_sound(self.choices, rng)?;
+        self.replacement.unwrap_or(Some(selected))
+    }
+}
+
+impl DeathEffects {
+    /// Play each cue before selecting the next so playback keeps its RNG order.
+    pub(crate) fn sound_cues<'r>(
+        session: &ScenarioSession,
+        houses: &Houses,
+        owner: InternedId,
+        obj: &'r ObjectType,
+        warhead: Option<&'r WarheadType>,
+    ) -> [DeathCue<'r>; 2] {
+        let combat = warhead.and_then(WarheadType::ares_combat);
+        [
+            DeathCue {
+                choices: if house_is_human_player(session, houses, owner) {
+                    &obj.voice_die
+                } else {
+                    &[]
+                },
+                replacement: combat.and_then(|c| c.voice_die_override()),
+            },
+            DeathCue {
+                choices: &obj.die_sounds,
+                replacement: combat.and_then(|c| c.die_sound_override()),
+            },
+        ]
+    }
+}
+
 pub(crate) fn handle_death(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -118,58 +158,28 @@ pub(crate) fn handle_death(
                 world.free_all_captures(dead_id, rules, overlay_registry, run.effects());
             }
             if let Some(obj) = world.interner.object_type(type_id, rules) {
-                // TechnoClass::ReceiveDamage70218B/7021FB: each selection is
-                // followed by direct7509E0 admission before the next choice,
-                // Stun and nested DeathWeapon receivers. House50B6F0 gates
-                // VoiceDie; DieSound has no owner gate.
-                let voice = if house_is_human_player(&world.session, &world.houses, owner) {
-                    obj.voice_die.as_slice()
-                } else {
-                    &[]
-                };
-                // The killing hit's warhead: what Techno's death arm reads
-                // from its own ReceiveDamage arguments (stack +0xD0).
-                let killing_combat = if rules.ares() {
+                let warhead = if rules.ares() {
                     damage_events
                         .iter()
                         .rfind(|event| event.target_id == dead_id)
                         .and_then(|event| world.interner.warhead_type(event.warhead_ref, rules))
-                        .and_then(WarheadType::ares_combat)
                 } else {
                     None
                 };
-                // Ares TechnoClass_ReceiveDamage_OverrideVoiceDie (1004ADA0,
-                // hook 0x702185) and _OverrideDieSound (1004AD60, hook
-                // 0x7021F5) replace the cue at its PlayAt, after the draw:
-                // a set override plays instead, its -1 index plays nothing.
-                let overrides: [Option<Option<&str>>; 2] = [
-                    killing_combat.and_then(|combat| combat.voice_die_override()),
-                    killing_combat.and_then(|combat| combat.die_sound_override()),
-                ];
-                for (choices, sound_override) in [voice, obj.die_sounds.as_slice()]
-                    .into_iter()
-                    .zip(overrides)
+                for cue in
+                    DeathEffects::sound_cues(&world.session, &world.houses, owner, obj, warhead)
                 {
-                    if let Some(sound) =
-                        select_death_sound(choices, &mut world.main_rng).and_then(|sound| {
-                            match sound_override {
-                                Some(cue) => cue,
-                                None => Some(sound),
-                            }
-                        })
-                    {
-                        let sound = rules.sound_name(sound);
-                        if callbacks_enabled(&world.receiver_fixture) {
-                            if sound_enabled_in(&world.receiver_fixture) {
-                                world.sound_events.emit(SimSoundEvent::voc_at_world_coord(
-                                    sound,
-                                    location.into(),
-                                ));
-                                run.effects().flush_sound(|| world.client_world(), rules);
-                            }
-                        } else {
-                            death_sounds.push((sound, location.into()));
-                        }
+                    let Some(sound) = cue.select(&mut world.main_rng) else {
+                        continue;
+                    };
+                    let sound = rules.sound_name(sound);
+                    if !callbacks_enabled(&world.receiver_fixture) {
+                        death_sounds.push((sound, location.into()));
+                    } else if sound_enabled_in(&world.receiver_fixture) {
+                        world
+                            .sound_events
+                            .emit(SimSoundEvent::voc_at_world_coord(sound, location.into()));
+                        run.effects().flush_sound(|| world.client_world(), rules);
                     }
                 }
                 // Numeric receiver fixtures retain their explicit packet

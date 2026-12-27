@@ -1,4 +1,4 @@
-//! Pure LAN lobby wire helpers (`Layer::Services`): chat packets,
+//! LAN lobby wire helpers (`Layer::Services`): chat packets,
 //! game-name resolution, and join denial/offer/confirmation message builders.
 
 use std::net::SocketAddrV4;
@@ -6,10 +6,70 @@ use std::net::SocketAddrV4;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::process_assets::ProcessAssets;
 use crate::net::lan_messages::{
-    LanAcceptance, LanJoinRequest, LanMessage, LanSessionProof, SessionScope,
+    LanAcceptance, LanJoinRequest, LanMessage, LanNamedMessage, LanSessionProof, SessionScope,
 };
 
 use super::{LanService, PeerAdmission, compatibility, direct, local_name_or};
+
+impl LanService {
+    /// Direct and discovered games use the same request and reply correlation.
+    pub fn queue_join_request(
+        &mut self,
+        name: &str,
+        peer: SocketAddrV4,
+        request: LanJoinRequest,
+    ) -> anyhow::Result<()> {
+        let nonce = super::fresh_nonce()?;
+        let proof = LanSessionProof {
+            scope: SessionScope {
+                epoch: [0; 16],
+                revision: 0,
+            },
+            join_nonce: nonce,
+            admission_nonce: [0; 16],
+            version: self.build_version().to_owned(),
+            rules_digest: String::new(),
+        };
+        let join = LanMessage::join_request(name, &[], request)?.with_session_proof(&proof)?;
+        if self.queue_setup(std::iter::once((join.as_bytes().to_vec(), direct(peer))))? {
+            self.begin_join_attempt(peer, nonce);
+        }
+        Ok(())
+    }
+
+    /// Only answer a challenge from the host of the current join attempt.
+    pub fn answer_join_challenge(
+        &mut self,
+        peer: SocketAddrV4,
+        name: &str,
+        proof: &LanSessionProof,
+    ) -> anyhow::Result<()> {
+        if !self.accepts_join_reply(peer, proof) {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            proof.version == self.build_version() && proof.admission_nonce != [0; 16],
+            "invalid LAN admission challenge"
+        );
+        let confirmation =
+            LanMessage::named(LanNamedMessage::JoinConfirm, name)?.with_session_proof(proof)?;
+        anyhow::ensure!(
+            self.queue_setup(std::iter::once((
+                confirmation.as_bytes().to_vec(),
+                direct(peer)
+            )))?,
+            "LAN confirmation queue is full"
+        );
+        self.record_join_challenge(proof.scope, proof.admission_nonce);
+        Ok(())
+    }
+
+    /// Manually service the sockets of a test client without starting an I/O thread.
+    #[cfg(feature = "test-support")]
+    pub fn test_transport(&mut self) -> &mut super::LanUdpTransport {
+        self.transport.as_mut().expect("test LAN transport")
+    }
+}
 
 /// The chat packet `0x005DE360` sends to every other node. The lobby
 /// (`0x005DDEB9`) and both setup rooms (host `0x005DE800`, guest `0x005E1FD5`)
