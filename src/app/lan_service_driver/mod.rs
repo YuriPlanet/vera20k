@@ -17,7 +17,7 @@ use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
-use crate::net::lan_messages::{LanMessage, LanMessageKind, LanNamedMessage, LanPayload};
+use crate::net::lan_messages::{LanMessage, LanMessageKind, LanPayload};
 use crate::net::reliable::LAN_PRODUCT_ID;
 
 pub(crate) mod cooperative;
@@ -437,6 +437,13 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"));
     }
     setup_room::drain_setup_requests(state, now);
+    if lease_active {
+        if let Some(service)=state.match_state.lan_service.as_mut() {
+            if let Err(error)=service.publish_automation_review(&state.match_state.session) {
+                log::debug!(target:"copilot","I5 review not published: {error:#}");
+            }
+        }
+    }
     drain_match_requests(state);
     advance_go(state, now, true);
 }
@@ -584,6 +591,22 @@ fn receive(
             .map(u32::from_le_bytes)
             != Some(LanMessageKind::JoinCanceled.raw())
     {
+        return Ok(());
+    }
+    if lan_service::is_automation_control(&incoming.payload) {
+        if state.match_state.session_mode()==SessionMode::Lan
+            && state.frontend.multiplayer_setup.is_some()
+            && state.frontend.network_setup_protocol.is_some()
+            && state.match_state.live_network.is_none()
+            && state.match_state.session.network_setup_capacity().is_some()
+        {
+            if let Some(service)=state.match_state.lan_service.as_mut() {
+                if service.receive_automation_control(&state.match_state.session,incoming.source,
+                    &incoming.payload,incoming.delivery)? {
+                    state.platform.window.request_redraw();
+                }
+            }
+        }
         return Ok(());
     }
     if incoming.payload.starts_with(lan_service::maps::MAGIC) {
@@ -1224,23 +1247,7 @@ fn receive(
                 .lan_service
                 .as_mut()
                 .ok_or_else(closed_visit)?;
-            if !service.accepts_join_reply(incoming.source, &proof) {
-                return Ok(());
-            }
-            anyhow::ensure!(
-                proof.version == service.build_version() && proof.admission_nonce != [0; 16],
-                "invalid LAN admission challenge"
-            );
-            let confirmation = LanMessage::named(LanNamedMessage::JoinConfirm, &name)?
-                .with_session_proof(&proof)?;
-            anyhow::ensure!(
-                service.queue_setup(std::iter::once((
-                    confirmation.as_bytes().to_vec(),
-                    direct(incoming.source)
-                )))?,
-                "LAN confirmation queue is full"
-            );
-            service.record_join_challenge(proof.scope, proof.admission_nonce);
+            service.answer_join_challenge(incoming.source, &name, &proof)?;
         }
         LanPayload::JoinConfirmed(fields) => {
             // A VERA room's observer may sit on any row.

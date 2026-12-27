@@ -150,10 +150,10 @@ fn switching_trucks_cancels_aim_but_consumes_the_release() {
 fn compact_controls_use_the_full_width_and_the_gaps_ignore_clicks() {
     let mut v = panel(100);
     let dock = v.panel.layout.unwrap();
-    assert_eq!((dock.width(), dock.height()), (334., 110.));
+    assert_eq!((dock.width(), dock.height()), (384., 116.));
     click(&mut v, center(dock, dock.toggle_rect()));
     let window = v.panel.layout.unwrap();
-    assert_eq!((window.width(), window.height()), (352., 156.));
+    assert_eq!((window.width(), window.height()), (404., 164.));
     for l in [dock, window] {
         let first = l.action_rect(0);
         let last = l.action_rect(3);
@@ -379,7 +379,7 @@ fn an_extended_button_list_and_collapsed_thumb_stay_clickable() {
             slots[5] = None;
             view.panel.reserve_strip(frame, Some(&(bar, slots)));
             let layout = view.panel.place(frame).unwrap();
-            assert!(layout.scale >= 1. && layout.width() >= docking::WIDTH - 1.);
+            assert!(layout.scale >= 1. && layout.width() >= docking::MIN_DOCK_WIDTH - 1.);
             if width == 1024 {
                 assert!(!layout.docked);
             }

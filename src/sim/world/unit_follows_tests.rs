@@ -326,3 +326,82 @@ fn a_follower_cycle_does_not_stop_the_frame() {
     }
     assert!(routed, "the head still takes its order");
 }
+
+#[test]
+fn mind_control_requires_the_follower_chain_to_transfer() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+
+    for ra2 in [false, true] {
+        let mut rules = RuleSet::from_ini(&clear_ground_ini(
+            "[InfantryTypes]\n0=CTRL\n[VehicleTypes]\n0=CAR\n[Warheads]\n0=Capture\n\
+             [CTRL]\nStrength=120\nSpeed=4\nPrimary=Psi\nImmuneToPsionics=yes\n\
+             [Psi]\nDamage=1\nRange=7\nROF=60\nProjectile=Shot\nWarhead=Capture\n\
+             [Shot]\nInviso=yes\n[Capture]\nMindControl=yes\n\
+             [CAR]\nStrength=300\nSpeed=5\n",
+        ))
+        .unwrap();
+        rules.set_ra2_for_test(ra2);
+        for (cycle, peer_house) in [(false, "Russians"), (true, "Russians"), (true, "Americans")] {
+            let mut sim = rival_arena(&rules, 53);
+            let back = if cycle { 0 } else { -1 };
+            let map = map(&format!(
+                "[Units]\n\
+                 0=Russians,CAR,256,8,8,0,Sleep,None,0,-1,0,1,1,1\n\
+                 1={peer_house},CAR,256,10,8,0,Sleep,None,0,-1,0,{back},1,1\n"
+            ));
+            assert_eq!(sim.spawn_from_map(&map.entities, Some(&rules)), 2);
+            let head = at_x(&sim, 8);
+            let peer = at_x(&sim, 10);
+            let controller = sim
+                .spawn_object("CTRL", "Americans", 6, 8, 0, &rules)
+                .unwrap();
+            let original = sim.interner.get("Russians").unwrap();
+            let captor = sim.interner.get("Americans").unwrap();
+            let accepted =
+                sim.capture_unit(controller, head, &rules, None, &mut FrameEffects::default());
+            assert_eq!(
+                accepted, !cycle,
+                "ra2={ra2}, cycle={cycle}, peer={peer_house}"
+            );
+            let manager = sim
+                .entities()
+                .get(controller)
+                .unwrap()
+                .capture_manager()
+                .unwrap();
+            assert_eq!(
+                manager.victims().collect::<Vec<_>>(),
+                if cycle { vec![] } else { vec![head] }
+            );
+            let target = sim.entities().get(head).unwrap();
+            let follower = sim.entities().get(peer).unwrap();
+            assert_eq!(
+                target.seldom.mind_control.controller(),
+                (!cycle).then_some(controller)
+            );
+            assert_eq!(target.owner(), if cycle { original } else { captor });
+            let peer_owner = sim.interner.get(peer_house).unwrap();
+            assert_eq!(follower.owner(), if cycle { peer_owner } else { captor });
+            assert_eq!(target.unit_follower(), Some(peer));
+            assert_eq!(follower.unit_follower(), cycle.then_some(head));
+            assert_eq!(target.is_unit_follower(), cycle);
+            assert!(follower.is_unit_follower());
+            if cycle {
+                sim.perma_capture(head, captor, &rules, None, &mut FrameEffects::default());
+                let target = sim.entities().get(head).unwrap();
+                assert!(!target.seldom.mind_control.permanent());
+                assert_eq!(target.owner(), original);
+            } else {
+                assert!(sim.free_unit(
+                    controller,
+                    head,
+                    &rules,
+                    None,
+                    &mut FrameEffects::default()
+                ));
+                assert_eq!(sim.entities().get(head).unwrap().owner(), original);
+                assert_eq!(sim.entities().get(peer).unwrap().owner(), original);
+            }
+        }
+    }
+}

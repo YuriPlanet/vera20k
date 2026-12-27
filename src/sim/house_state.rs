@@ -2824,6 +2824,15 @@ impl HouseState {
         self.request_tech_recheck();
     }
 
+    /// The planning side of a lab determines which technology it grants.
+    pub fn has_lab_technology(&self, side: i32) -> bool {
+        match side {
+            0 => self.spy_gains.allied_tech,
+            1 => self.spy_gains.soviet_tech,
+            _ => self.spy_gains.third_tech,
+        }
+    }
+
     /// `HouseClass::CanBuild`'s `RequiresStolen*Tech=` gates
     /// (`0x004F7976..0x004F79E2`): whether this house has stolen what
     /// `obj` requires.

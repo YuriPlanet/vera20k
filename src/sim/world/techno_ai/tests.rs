@@ -216,7 +216,7 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
         );
         let session = &mut sim.session;
         session.set_binary_frame_for_test(session.binary_frame() + 1);
-        sim.object_ai_stage_with(Some(&rules), &mut ObjectAiCtx::default());
+        sim.object_ai_stage(Some(&rules));
         let rocking = *sim
             .substrate
             .entities
@@ -291,7 +291,7 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
         // Tube owns its separate Process; this component test stops at
         // the AI shell, without fabricating a Tube map or calling it twice.
         if gate == "tube" {
-            sim.object_ai_stage_with(Some(&rules), &mut ObjectAiCtx::default());
+            sim.object_ai_stage(Some(&rules));
         } else {
             assert!(
                 sim.advance_tick(&[], Some(&rules), None, None, 33)

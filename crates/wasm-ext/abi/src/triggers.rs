@@ -67,6 +67,14 @@ pub const EVENT_PROMOTED: i32 = 1052;
 pub const EVENT_EXPERIENCE_GAINED: i32 = 1053;
 pub const EVENT_CLOAKED: i32 = 1054;
 pub const EVENT_DECLOAKED: i32 = 1055;
+/// Local provisional extension after the RFC 0001 0.0.22 delivered events:
+/// global success receipt for a successfully applied command with no actor
+/// subjects (house-wide queue, place, take, and the like), emitted once.
+/// `subject` is 0, `house` the issuing house, `value` the command number,
+/// `value2` its serial, `id` its issuer (`CommandIssuer`), and `other`/`cell`
+/// its target. Actor commands keep `Commanded` per actor and never raise
+/// this event. Not a frozen RFC-assigned number.
+pub const EVENT_ORDER_SUCCEEDED: i32 = 1056;
 
 /// The stock event kinds (appendix 4.1).
 pub const STOCK_EVENTS: std::ops::RangeInclusive<i32> = 0..=61;

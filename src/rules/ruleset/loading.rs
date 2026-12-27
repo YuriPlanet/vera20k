@@ -2264,6 +2264,7 @@ impl RuleSet {
             mission_control,
             // The boundary-sensitive RulesLayerStack hash.
             source_ini_hash: processed.content_hash(),
+            match_cheat: None,
         };
         rules.rebuild_animation_sequences();
         rules.bind_dropship_sides();

@@ -14,7 +14,7 @@ use crate::host::Ctx;
 use crate::instrument::{self, DEPTH, METER, STOP, STOP_BUDGET, STOP_DEPTH};
 use crate::sections::{self, Delivery, Sections};
 use crate::{
-    EventRecord, Export, Fault, IMPORTS, Limits, LoadError, MAX_MESSAGE_BYTES, ModuleState,
+    COPILOT_IMPORT_MODULE, COPILOT_IMPORTS, EventRecord, Export, Fault, IMPORTS, Limits, LoadError, MAX_MESSAGE_BYTES, ModuleState,
     PAGE_BYTES, SIM_IMPORT_MODULE, SimHost, VarDecl,
 };
 
@@ -24,6 +24,9 @@ use crate::{
 pub(crate) enum World {
     /// `rules.wasm`, `vera:sim@1.0` ([`crate::host`]).
     Sim,
+    /// A Copilot guest: everything of [`World::Sim`], and
+    /// `vera:copilot@1.0` ([`crate::copilot_host`]).
+    Copilot,
     /// `ui.wasm`, `vera:client@1.0` ([`crate::client_host`]).
     Client,
     /// The launcher's content decoder, `vera:decoder@1.0` ([`crate::decoder_host`]).
@@ -33,25 +36,30 @@ pub(crate) enum World {
 impl World {
     pub(crate) const fn import_module(self) -> &'static str {
         match self {
-            Self::Sim => SIM_IMPORT_MODULE,
+            Self::Sim | Self::Copilot => SIM_IMPORT_MODULE,
             Self::Client => CLIENT_IMPORT_MODULE,
             Self::Decoder => DECODER_IMPORT_MODULE,
         }
     }
 
-    const fn imports(self) -> &'static [(&'static str, &'static str)] {
-        match self {
-            Self::Sim => IMPORTS,
+    /// The imports `module` offers this world; `None` when the world may not
+    /// import from it.
+    fn imports(self, module: &str) -> Option<&'static [(&'static str, &'static str)]> {
+        if self == Self::Copilot && module == COPILOT_IMPORT_MODULE {
+            return Some(COPILOT_IMPORTS);
+        }
+        (module == self.import_module()).then_some(match self {
+            Self::Sim | Self::Copilot => IMPORTS,
             Self::Client => CLIENT_IMPORTS,
             Self::Decoder => DECODER_IMPORTS,
-        }
+        })
     }
 
     /// The SDK-generated initialization export that replaces `start`; a
     /// decoder has none and needs none.
     const fn init_export(self) -> &'static str {
         match self {
-            Self::Sim => "vera_init",
+            Self::Sim | Self::Copilot => "vera_init",
             Self::Client => "client_init",
             Self::Decoder => "nothing",
         }
@@ -80,7 +88,8 @@ const MAX_BODY_BYTES: usize = 1 << 20;
 const MAX_MODULE_BYTES: usize = 8 << 20;
 
 /// Why a call trapped, named the same on every runtime: the text becomes
-/// part of the module's stop reason, which every machine must agree on.
+/// part of the module's stop reason, which every machine must agree on. Only
+/// a Copilot guest's reason carries the runtime's own detail instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrapKind {
     Unreachable,
@@ -154,6 +163,7 @@ pub(crate) trait Runtime: Sized {
 
 /// One loaded simulation module.
 pub struct SimModuleOn<R> {
+    world: World,
     /// The module as supplied, before load-time rewriting; saves carry it.
     bytes: Vec<u8>,
     rt: R,
@@ -176,10 +186,26 @@ pub struct SimModuleOn<R> {
 
 #[allow(private_bounds)]
 impl<R: Runtime> SimModuleOn<R> {
+    /// Available during initialization, before a launch assigns houses.
+    pub fn is_copilot(&self) -> bool {
+        self.world == World::Copilot
+    }
+
     /// Checks, rewrites and instantiates the module. No module code runs:
     /// modules with a `start` section are rejected.
     pub fn load(bytes: &[u8], limits: Limits) -> Result<Self, LoadError> {
-        check(bytes, World::Sim)?;
+        Self::load_in(bytes, limits, World::Sim)
+    }
+
+    /// [`SimModuleOn::load`] for a guest the host runs as a Copilot: it may
+    /// also import `vera:copilot@1.0`, and its traps keep the runtime's own
+    /// error text and backtrace.
+    pub fn load_copilot(bytes: &[u8], limits: Limits) -> Result<Self, LoadError> {
+        Self::load_in(bytes, limits, World::Copilot)
+    }
+
+    fn load_in(bytes: &[u8], limits: Limits, world: World) -> Result<Self, LoadError> {
+        check(bytes, world)?;
         let sections = Arc::new(Sections::read(bytes).map_err(LoadError::Invalid)?);
         let delivery = sections.delivery;
         let max_pages = (limits.memory_bytes / PAGE_BYTES) as u64;
@@ -206,7 +232,7 @@ impl<R: Runtime> SimModuleOn<R> {
         let rt = R::instantiate(
             &rewritten.bytes,
             Ctx::new(Arc::clone(&sections)),
-            World::Sim,
+            world,
         )
         .map_err(LoadError::Invalid)?;
         // A message is written into the delivery area; any valid area holds
@@ -234,6 +260,7 @@ impl<R: Runtime> SimModuleOn<R> {
             )));
         }
         let mut module = Self {
+            world,
             bytes: bytes.to_vec(),
             rt,
             sections,
@@ -252,8 +279,21 @@ impl<R: Runtime> SimModuleOn<R> {
     /// Loads `bytes` and puts back a state taken with [`SimModuleOn::state`].
     /// No module code runs: initialization ran before the save.
     pub fn restore(bytes: &[u8], limits: Limits, state: &ModuleState) -> Result<Self, LoadError> {
+        Self::load(bytes, limits)?.with_state(state)
+    }
+
+    /// [`SimModuleOn::restore`] for a [`SimModuleOn::load_copilot`] guest.
+    pub fn restore_copilot(
+        bytes: &[u8],
+        limits: Limits,
+        state: &ModuleState,
+    ) -> Result<Self, LoadError> {
+        Self::load_copilot(bytes, limits)?.with_state(state)
+    }
+
+    fn with_state(self, state: &ModuleState) -> Result<Self, LoadError> {
         let invalid = |why: String| LoadError::Invalid(format!("saved module state: {why}"));
-        let mut module = Self::load(bytes, limits)?;
+        let mut module = self;
         if state.globals.len() != module.globals.len() {
             return Err(invalid(format!(
                 "{} globals saved, module has {}",
@@ -581,6 +621,7 @@ fn run<R: Runtime, T>(
 ) -> Result<(u64, T), Fault> {
     rt.with_ctx(|ctx| {
         ctx.fault = None;
+        ctx.trap_detail = None;
         ctx.budget = budget;
     });
     let started = [(METER, budget), (DEPTH, 0), (STOP, 0)]
@@ -590,7 +631,7 @@ fn run<R: Runtime, T>(
         Ok(()) => call(rt),
         Err(_) => Err(TrapKind::Other),
     };
-    let fault = rt.with_ctx(|ctx| ctx.fault.take());
+    let (fault, detail) = rt.with_ctx(|ctx| (ctx.fault.take(), ctx.trap_detail.take()));
     let used = budget.saturating_sub(rt.global(METER));
     let stop = rt.global(STOP) as u32 as i32;
     match result {
@@ -598,7 +639,7 @@ fn run<R: Runtime, T>(
         Err(trap) => Err(fault.unwrap_or_else(|| match stop {
             STOP_BUDGET => Fault::Budget,
             STOP_DEPTH => Fault::Trap(TrapKind::StackOverflow.text().into()),
-            _ => Fault::Trap(trap.text().into()),
+            _ => Fault::Trap(detail.unwrap_or_else(|| trap.text().into())),
         })),
     }
 }
@@ -690,16 +731,16 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
                 let module = world.import_module();
                 for import in imports.into_imports() {
                     let import = import.map_err(|e| invalid(e.to_string()))?;
-                    if import.module != module {
+                    let Some(available) = world.imports(import.module) else {
                         return Err(invalid(format!(
                             "imports {}::{}; only {module} is available",
                             import.module, import.name
                         )));
-                    }
+                    };
                     if !matches!(import.ty, TypeRef::Func(_)) {
                         return Err(invalid(format!("imports non-function {}", import.name)));
                     }
-                    if !world.imports().iter().any(|(name, _)| *name == import.name) {
+                    if !available.iter().any(|(name, _)| *name == import.name) {
                         return Err(invalid(format!("imports unknown function {}", import.name)));
                     }
                 }
