@@ -580,6 +580,9 @@ fn a_routine_post_must_not_undo_the_surface_escape() {
         cell: (45, 32), hp: 800, on_bridge: false, cargo: Vec::new(), invulnerable: false,
     });
     assert!(!safe(&v, (45, 48)));
+    let fleet = [&ship];
+    assert!(super::super::strikes::safe_advance(&v, &a.profiles, &fleet, (45,48), true).is_empty());
+    assert_eq!(super::super::strikes::safe_advance(&v, &a.profiles, &fleet, (45,48), false).len(), 1);
     assert!(safe(&v, (45, 10)));
     v.seen.last_mut().unwrap().type_id = a.key("ZEP");
     assert!(safe(&v, (45, 48)));

@@ -794,6 +794,14 @@ pub(super) fn safe_post(view: &View, profiles: &Profiles, ship: &Own, goal: (u16
     safe_course(ship.cell, goal, &threats, |_| true)
 }
 
+// A routine fleet waypoint can also send a picket straight back into
+// the surface fire it just escaped. Direct attacks have their own checks.
+pub(super) fn safe_advance<'a>(
+    view: &View, profiles: &Profiles, ships: &[&'a Own], water: (u16,u16), screen: bool,
+) -> Vec<&'a Own> {
+    ships.iter().copied().filter(|ship| !screen || safe_post(view, profiles, ship, water)).collect()
+}
+
 /// Check each cell on the intended course. A ship already under fire can
 /// leave a gun's arc, but cannot approach it or enter a different arc.
 fn safe_course(
@@ -1308,9 +1316,11 @@ pub(super) fn lead_navy(
                         })
                     });
                 orders.attack(state, &sieging, contact);
-                orders.attack_move(state, &others, water);
+                let sailing = safe_advance(view, profiles, &others, water, tuning.next_gen && tuning.air_guard_ships);
+                orders.attack_move(state, &sailing, water);
             } else {
-                orders.attack_move(state, naval, water);
+                let sailing = safe_advance(view, profiles, naval, water, tuning.next_gen && tuning.air_guard_ships);
+                orders.attack_move(state, &sailing, water);
             }
         }
         _ => {
