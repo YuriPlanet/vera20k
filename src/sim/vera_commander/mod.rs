@@ -1028,13 +1028,15 @@ fn think_with_cache(
     };
     army::spy_watch::mark(&mut view, &watch);
     let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
-        .with_commander_control(tuning.commander_control)
-        .with_structure_avoidance(army::StructureAvoidance::new(
-            sim,
-            rules,
-            &view,
-            profiles,
-        ));
+        .with_commander_control(tuning.commander_control);
+    let batch = if plans_strategy && tuning.multi_tactics {
+        army::mutation::manage(sim, rules, &mut view, profiles, &mut state.army, &mut orders, &roster)
+    } else {
+        None
+    };
+    let mut orders = orders.with_structure_avoidance(army::StructureAvoidance::new(
+        sim, rules, &view, profiles,
+    ));
     let mut outlook = army::reach::Outlook::default();
     if controls_forces {
         let (army_outlook, team_report) = army::think_keeping(
@@ -2006,7 +2008,12 @@ fn think_with_cache(
             plan.aircraft.first().copied(),
         )
     };
-    if let Some(index) = reactor_recruit {
+    let batch_recruit = batch.and_then(|(index, cost)| {
+        (factories.barracks > 0 && !situation.wants_engineer && !situation.repair_engineer
+            && !situation.wants_spy && situation.detector.is_none()
+            && can_train_for_power(money, construction_reserve, cost)).then_some(index)
+    });
+    if let Some(index) = reactor_recruit.or(batch_recruit) {
         plan.infantry.retain(|&i|i!=index);
         plan.infantry.insert(0,index);
         plan.lead[2]=1;

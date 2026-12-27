@@ -160,7 +160,7 @@ pub(crate) fn on_the_way(
 /// Whether `unit` stands idle at home: standing (not on its way, not
 /// fighting), its last order none or one that keeps it within `home_radius`
 /// of the base center, and no enemy that fights near it.
-fn idle_at_home(view: &View, state: &ArmyState, unit: &Own, home_radius: i32) -> bool {
+pub(super) fn idle_at_home(view: &View, state: &ArmyState, unit: &Own, home_radius: i32) -> bool {
     let home = |cell: (u16, u16)| distance_sq(cell, view.base_center) <= home_radius * home_radius;
     home(unit.cell)
         && !unit.deployed
