@@ -285,6 +285,29 @@ catch-up frame ends it the same way, and the tick's end wakes the pass that
 runs the next frame due.
 Debug speed's extra frames follow the same rule.
 
+Online, a frame also ticks inline when the next one is overdue already and
+the picture on the screen may still stand once this one has ticked
+(`LocalFramePacer::another_online_frame_first`), however cheap lending is
+and whatever is left of the budget. A lent frame has a draw beside it, and
+with VSync that draw waits for the screen, so lending every overdue frame
+runs one frame a refresh. That never makes up a stall in a 60 FPS match on
+a 60 Hz screen, and falls further behind in a faster one; the relay then
+slows the match for everyone. The last frame before the draw is still lent.
+The picture may stand for 16 ms, or longer where one of these takes longer:
+
+- with VSync, two refreshes (50 ms while the screen's rate is unknown): the
+  draw then finds the screen ready, and the match keeps showing while it
+  catches up;
+- the frame beside the draw and one after it: a frame that outlasts two
+  refreshes of a fast screen still gets its turn. This counts only up to the
+  time a due frame may hold the draw (`defer_online_render`: 50 ms, or four
+  times a draw's whole time where that is longer);
+- four times the work of a draw, without its wait for the screen.
+
+On a screen below 40 Hz the held draw can come first; it then has no frame
+beside it. Behind an open in-game menu the match runs on and every frame ticks
+inline, so there the held draw alone lets a player catch up.
+
 A lent tick frees the main thread from the tick and costs it the frame's
 copy when the tick leaves, any wait for it, and the frame's drop
 (`SimHost::lend_cost`). A frame whose
@@ -338,6 +361,7 @@ These frames always stay inline:
 - a network restore, which replays many frames per pass, each waiting for
   the last;
 - resumed frames: outcome, network and checksum waits;
+- the frames of a LAN or online match behind an open in-game menu;
 - `ExactOneStep` diagnostics and debug frame steps, which must end inside
   the call. A tick already in flight finishes before an exact step is
   counted.

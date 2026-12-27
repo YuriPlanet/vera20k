@@ -251,7 +251,7 @@ mod tests {
         let (id, _) = sim
             .entities()
             .iter_sorted()
-            .find(|(_, actor)| actor.category() == EntityCategory::Infantry)
+            .find(|(_, actor)| actor.category().is_infantry())
             .unwrap();
         run_mission_retreat(sim, id, rules, &mut FrameEffects::default());
         assert_eq!(

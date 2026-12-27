@@ -80,7 +80,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -546,7 +545,7 @@ pub(crate) fn bomb_attach(
     let Some((planter_entity, _)) = live(planter) else {
         return;
     };
-    if !ares && planter_entity.category() != EntityCategory::Infantry {
+    if !ares && !planter_entity.category().is_infantry() {
         return;
     }
     let planter_house = planter_entity.owner();
@@ -980,7 +979,7 @@ impl Simulation {
             session.binary_frame(),
             bomb.planter(),
         );
-        let bridge_hut = entity.category() == EntityCategory::Structure
+        let bridge_hut = entity.category().is_structure()
             && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.bridge_repair_hut);

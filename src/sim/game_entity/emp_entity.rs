@@ -18,7 +18,7 @@ impl GameEntity {
     ) -> bool {
         Self::under_emp(
             self.attachments().emp.remaining(),
-            (self.category() == crate::map::entities::EntityCategory::Unit)
+            (self.category().is_unit())
                 .then_some(unit_death_counter.get()),
         )
     }

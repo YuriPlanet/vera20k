@@ -870,7 +870,7 @@ pub(super) fn debit_ammo_and_reveal(
     // FireAt6FF65A: shared DecreaseAmmo70D670 (+390) debits only signed>0.
     // Aircraft's override is RET41B900; release/dock retain their own writes.
     if let Some(entity) = substrate.entities.get_mut_if_object_alive(snap.stable_id)
-        && entity.category() != EntityCategory::Aircraft
+        && !entity.category().is_aircraft()
         && let Some(ammo) = entity.ammo_mut()
     {
         ammo.decrease_by(weapon.ammo_cost());
@@ -933,7 +933,7 @@ pub(super) fn settle_after_shot(
     // (UnitType+0xD32) starts its disguise blink for the weapon's
     // DisguiseFakeBlinkTime= (+0x13C), read by IsClearlyVisibleTo and the
     // computer's disguise detection.
-    if snap.category == EntityCategory::Unit
+    if snap.category.is_unit()
         && obj.disguise_when_still
         && let Some(disguise) = entities
             .get_mut_if_object_alive(snap.stable_id)

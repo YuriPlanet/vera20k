@@ -842,7 +842,7 @@ impl PairReads<'_> {
             return false;
         };
         let invisible = obj.invisible
-            || target.category() == EntityCategory::Structure && obj.invisible_in_game;
+            || target.category().is_structure() && obj.invisible_in_game;
         let owned = crate::sim::world::shared_owned_by_current_house(self.session, target);
         ![false, true].into_iter().any(|sensed| {
             target.visual_character(

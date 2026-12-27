@@ -722,13 +722,55 @@ fn mcv_prerequisite_with_roster(
     roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
     priority: McvPriority,
 ) -> Option<i32> {
-    use crate::rules::prerequisite::Prerequisite;
-    let owner = view.owner;
-    let house = sim.houses().get(&owner)?;
-    let mcv = house_mcv(sim, rules, owner)?;
+    let mcv = house_mcv(sim, rules, view.owner)?;
     if roster.can_build(sim, rules, mcv) {
         return None;
     }
+    missing_mcv_building(sim, rules, view, roster, mcv, priority)
+}
+
+/// A captured or alternate factory may already offer a replacement.
+/// Do not spend money unlocking a second choice or a disallowed one.
+fn replacement_prerequisite(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &view::View,
+    profiles: &model::Profiles,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+) -> Option<i32> {
+    use crate::rules::object_type::ObjectCategory;
+    use crate::sim::ai_unit_choice::UnitChoiceKind;
+    let mut missing = None;
+    for &(_, id, slot) in profiles.production_candidates(UnitChoiceKind::Unit) {
+        if profiles.profile_at(slot).kind != model::Kind::Mcv {
+            continue;
+        }
+        let Some(mcv) = sim
+            .interner()
+            .object_type_in_category(id, ObjectCategory::Vehicle, rules)
+        else {
+            continue;
+        };
+        if roster.can_build(sim, rules, mcv) {
+            return None;
+        }
+        if missing.is_none() && roster.prerequisites_can_unlock(sim, rules, mcv) {
+            missing = missing_mcv_building(sim, rules, view, roster, mcv, McvPriority::First);
+        }
+    }
+    missing
+}
+
+fn missing_mcv_building(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &view::View,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+    mcv: &crate::rules::object_type::ObjectType,
+    priority: McvPriority,
+) -> Option<i32> {
+    use crate::rules::prerequisite::Prerequisite;
+    let house = sim.houses().get(&view.owner)?;
     let on_map = |entry: Prerequisite| {
         crate::sim::production::prerequisite_on_map(
             sim.entities(),
@@ -1209,7 +1251,7 @@ fn think_with_cache(
                 if let Some(p) = profile
                     && !p.flies
                 {
-                    if tuning.early_expansion_enabled() && army::island_ore::aboard(sim, profiles, object) {
+                    if (tuning.early_expansion_enabled() || tuning.next_gen) && army::island_ore::aboard(sim, profiles, object) {
                         has_mcv = true;
                     }
                     transports += 1;
@@ -1370,7 +1412,8 @@ fn think_with_cache(
     // expansion. Another factory must not order the same replacement MCV.
     let mut vehicle_busy = false;
     let mut ship_busy = false;
-    let mut mcv_coming = false;
+    let replace_yard = tuning.next_gen && !has_yard && !has_mcv && factories.war_factories > 0;
+    let mut mcv_owed = None;
     for (_, factory) in sim.production().factories().holders_insertion_ordered() {
         if factory.owner() != owner {
             continue;
@@ -1384,16 +1427,22 @@ fn think_with_cache(
             }
             _ => continue,
         }
-        if expand_early && !has_mcv && !mcv_coming {
-            mcv_coming = factory
-                .object()
-                .map(|object| object.type_id)
-                .into_iter()
-                .chain(factory.queue().iter().map(|queued| queued.type_id))
-                .any(|id| profiles.get(id).is_some_and(|p| p.kind == model::Kind::Mcv));
+        if (expand_early || (tuning.next_gen && yard_count <= 1))
+            && !has_mcv && mcv_owed.is_none()
+        {
+            let is_mcv = |id| profiles.get(id).is_some_and(|p| p.kind == model::Kind::Mcv);
+            mcv_owed = if factory.object().is_some_and(|o| is_mcv(o.type_id)) {
+                Some(factory.balance().max(0))
+            } else {
+                factory.queue().iter().find(|o| is_mcv(o.type_id)).and_then(|o| {
+                    sim.interner().object_type_in_category(
+                        o.type_id, crate::rules::object_type::ObjectCategory::Vehicle, rules,
+                    )
+                }).map(|mcv| crate::sim::world::cost_of(sim.interner(), sim.houses(), owner, mcv, rules))
+            };
         }
     }
-    let committed_mcv = has_mcv || mcv_coming;
+    let committed_mcv = has_mcv || mcv_owed.is_some();
     let expansion_ready = expand_early
         && army::expand::early_expansion(
             frame,
@@ -1458,7 +1507,15 @@ fn think_with_cache(
     // An MCV its player may not build yet: the building it lacks, such as
     // the service depot the retail MCVs need and the original AI's base plan
     // leaves out (`AIBuildThis=no`, `McvPrerequisites=`).
-    let mcv_prerequisite = if tuning.mcv_prerequisites && wants_mcv && has_yard {
+    // Get the missing prerequisite before the last yard can be lost,
+    // including on islands where no new outpost calls for an MCV.
+    let protect_yard = tuning.next_gen && yard_count == 1 && !committed_mcv
+        && factories.war_factories > 0 && refineries >= REFINERIES_FIRST;
+    let mcv_prerequisite = if !tuning.mcv_prerequisites || !has_yard {
+        None
+    } else if protect_yard {
+        replacement_prerequisite(sim, rules, &view, profiles, &roster)
+    } else if wants_mcv {
         mcv_prerequisite_with_roster(sim, rules, &view, &roster, McvPriority::First)
     } else {
         None
@@ -1579,7 +1636,8 @@ fn think_with_cache(
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
-        save_for_mcv: early_mcv,
+        save_for_mcv: early_mcv || (replace_yard && !committed_mcv),
+        replacing_yard: replace_yard,
         income_inactive: !army::strategy::income_active(
             &view,
             sim,
@@ -2156,6 +2214,25 @@ fn think_with_cache(
         Some(&roster),
     );
     plan.reserve = situation.building_reserve;
+    // A house without a yard cannot spend a stale building reserve.
+    // Use the vehicle the factory can actually build. A captured factory
+    // can offer a different MCV, and a started one only needs its balance.
+    if tuning.next_gen && !has_yard {
+        plan.reserve = 0;
+    }
+    if replace_yard {
+        let replacement = mcv_owed.or_else(|| {
+            let first = *plan.unit.first()?;
+            let mcv = rules.type_array_at(crate::rules::object_type::ObjectCategory::Vehicle, first)?;
+            let profile = profiles.get(sim.interner().get(&mcv.id)?)?;
+            if profile.kind != model::Kind::Mcv {
+                return None;
+            }
+            let price = crate::sim::world::cost_of(sim.interner(), sim.houses(), owner, mcv, rules);
+            (!situation.income_inactive || money >= price).then_some(price)
+        });
+        plan.reserve = replacement.unwrap_or(0).max(0);
+    }
     let tops = |plan: &Plan| {
         (
             plan.unit.first().copied(),

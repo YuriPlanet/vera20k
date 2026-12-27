@@ -2,7 +2,6 @@
 //! per-viewer discovery bits, `discover_by_player`, and the VERA watcher's
 //! followed-house view.
 
-use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
@@ -58,7 +57,7 @@ pub(crate) fn discover_building_owner_after_unlimbo(
 ) {
     let Some(owner) = entities
         .get(id)
-        .filter(|entity| entity.category() == EntityCategory::Structure)
+        .filter(|entity| entity.category().is_structure())
         .map(|entity| entity.owner())
     else {
         return;
@@ -487,7 +486,7 @@ fn finish_techno_discovery_body(
     //1F4 notification; repeated discovery returned before either site.
     if rules.ares()
         && let Some(owner) = entities.get(id).and_then(|entity| {
-            (entity.category() != EntityCategory::Structure
+            (!entity.category().is_structure()
                 && rules.is_ares_prerequisite_alternate(
                     entity.category().into(),
                     interner.resolve(entity.type_ref()),
@@ -523,7 +522,7 @@ fn building_discovery_tail(
 ) -> Option<DiscoveryFollowUp> {
     let entity = entities
         .get(id)
-        .filter(|entity| entity.category() == EntityCategory::Structure)?;
+        .filter(|entity| entity.category().is_structure())?;
     let owner = entity.owner();
     let no_radio = entity.seldom.radio_contacts.is_empty();
     //44D5ED..44D60D records the owner's last BuildingType after shared

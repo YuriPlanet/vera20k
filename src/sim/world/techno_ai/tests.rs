@@ -962,7 +962,7 @@ fn host_promotes_before_the_shared_native_mission_counter() {
     for category in [EntityCategory::Unit, EntityCategory::Infantry] {
         let rules = promotion_rules();
         let mut sim = Simulation::new();
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             insert_interned(
                 &mut sim.substrate.entities,
                 &mut sim.interner,

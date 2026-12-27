@@ -1003,7 +1003,7 @@ impl Fixture {
             .substrate
             .entities
             .iter_with_hot()
-            .filter(|(_, e, _)| e.category() == EntityCategory::Infantry)
+            .filter(|(_, e, _)| e.category().is_infantry())
             .collect();
         assert_eq!(
             crew.len(),

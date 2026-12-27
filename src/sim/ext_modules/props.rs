@@ -264,7 +264,7 @@ impl Reader<'_> {
                     .map(|cargo| i64::from(cargo.capacity()) - i64::from(cargo.total_size()));
                 let garrison = || {
                     let occupants = object()
-                        .filter(|_| entity.category() == EntityCategory::Structure)
+                        .filter(|_| entity.category().is_structure())
                         .map_or(0, |o| o.max_number_occupants);
                     i64::from(occupants) - i64::from(role.occupants().count().max(0))
                 };
@@ -343,7 +343,7 @@ impl Reader<'_> {
             // The deck layer of a high bridge; a low bridge is ground.
             "OnBridge" => i64::from(status.on_bridge()),
             "UnderConstruction" => i64::from(
-                entity.category() == EntityCategory::Structure && entity.in_construction_bstate(),
+                entity.category().is_structure() && entity.in_construction_bstate(),
             ),
             "Parasite" => entity.parasite().eater().map_or(0, |eater| eater as i64),
             "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
@@ -389,7 +389,7 @@ impl Reader<'_> {
                 }
                 i64::from(entity.door_phase() != crate::sim::door::DoorPhase::ClosedStable)
             }
-            "Animating" if entity.category() == EntityCategory::Structure => {
+            "Animating" if entity.category().is_structure() => {
                 i64::from(entity.in_active_bstate())
             }
             "Animating" => return (0, Status::Unsupported),

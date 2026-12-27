@@ -1097,7 +1097,7 @@ pub(crate) fn owned_object_counts(
         .values()
         .filter(|entity| entity.owner() == owner && !entity.seldom.kill_record.is_recorded())
         .fold((0, 0), |(buildings, others), entity| {
-            if entity.category() == crate::map::entities::EntityCategory::Structure {
+            if entity.category().is_structure() {
                 (buildings + 1, others)
             } else {
                 (buildings, others + 1)

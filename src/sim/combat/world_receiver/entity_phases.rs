@@ -21,7 +21,7 @@ pub(super) fn remember_selected_unit(
     if !selected_units.is_empty() {
         selected_units.retain(|&id| id != target_id);
     }
-    if entities.category_of(target_id) == Some(EntityCategory::Unit)
+    if entities.category_of(target_id).is_some_and(|c| c.is_unit())
         && entities.is_selected(target_id)
         && entities
             .owner_of(target_id)
@@ -68,7 +68,7 @@ pub(super) fn sheltered_in_war_factory(
     rules: &RuleSet,
 ) -> bool {
     !event.receiver_flags.ignore_defenses
-        && entities.category_of(event.target_id) == Some(EntityCategory::Unit)
+        && entities.category_of(event.target_id).is_some_and(|c| c.is_unit())
         && entities
             .get(event.target_id)
             .is_some_and(|unit| unit.seldom.radio_contacts.slot(0).is_some())
@@ -370,7 +370,7 @@ pub(super) fn dying_unit_bunker(entities: &EntityStore, unit_id: u64) -> Option<
     let bunker = entities.get(unit_id)?.bunker.link().installed_in()?;
     entities
         .get(bunker)
-        .is_some_and(|building| building.category() == EntityCategory::Structure)
+        .is_some_and(|building| building.category().is_structure())
         .then_some(bunker)
 }
 
@@ -396,7 +396,7 @@ pub(super) fn is_live_building(entities: &EntityStore, target_id: u64) -> bool {
     entities
         .get_with_status(target_id)
         .is_some_and(|(target, status)| {
-            target.category() == EntityCategory::Structure && status.is_object_alive()
+            target.category().is_structure() && status.is_object_alive()
         })
 }
 
@@ -493,7 +493,7 @@ pub(super) fn ore_miner_warning(
 ) -> Option<UnderAttackEvent> {
     let target = entities
         .get_if_object_alive(target_id)
-        .filter(|target| target.category() == EntityCategory::Unit)?;
+        .filter(|target| target.category().is_unit())?;
     interner
         .object_type(target.type_ref(), rules)?
         .harvester

@@ -223,7 +223,7 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
             // Building455D50 only archives the pointer; it never asks the
             // destination for a coordinate or otherwise dereferences it.
             && entities.get(receiver).is_some_and(|actor| {
-                actor.category() != crate::map::entities::EntityCategory::Structure
+                !actor.category().is_structure()
             })
         {
             return false;
@@ -243,9 +243,9 @@ impl<'r> RepresentedConcreteMissionEffects<'r> {
         }
         // The Aircraft setter reads the same +4C (`0x0041AA80` ends in Foot
         // `0x004D94B0`), and its port expects the coordinate.
-        if (actor.category() == crate::map::entities::EntityCategory::Unit
+        if (actor.category().is_unit()
             && unit_setter_receiver(entities, interner, receiver, rules)
-            || actor.category() == crate::map::entities::EntityCategory::Aircraft)
+            || actor.category().is_aircraft())
             && !matches!(destination, NavTargetRef::Cell { .. })
             && crate::sim::movement::nav_target_coordinate(
                 destination,
@@ -521,7 +521,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             .entities
             .get(prepared.receiver)
             .expect("target-change action retains its receiver");
-        let infantry = entity.category() == crate::map::entities::EntityCategory::Infantry;
+        let infantry = entity.category().is_infantry();
         //51B273..51B299: even an unchanged target or a Health<=0 receiver
         // takes this gate, using Doing AFTER the requested idle action.
         if infantry
@@ -695,7 +695,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             .entities
             .get(prepared.receiver)
             .is_some_and(|actor| {
-                actor.category() == crate::map::entities::EntityCategory::Structure
+                actor.category().is_structure()
             })
         {
             Simulation::set_building_destination(
@@ -879,7 +879,7 @@ pub fn assign_target_commits(
                 core.status().is_object_alive()
                     && core.health().current() != 0
                     && !target.sinking().is_active()
-                    && !(target.category() == crate::map::entities::EntityCategory::Infantry
+                    && !(target.category().is_infantry()
                         && target.mission_leaf.as_infantry().is_some_and(|leaf| {
                             crate::sim::movement::infantry_action::in_death_sequence(leaf.doing())
                         }))
@@ -920,7 +920,7 @@ pub(crate) fn assign_target_stored(
     let mut target = requested;
     if let Some(TargetKind::Entity(id)) = target
         && let Some(object) = entities.get(id)
-        && object.category() != crate::map::entities::EntityCategory::Structure
+        && !object.category().is_structure()
         && let Some(bunker) = object.bunker.link().installed_in()
         && let Some(actor) = entities.get(receiver)
         && (actor.temporal().has_link()

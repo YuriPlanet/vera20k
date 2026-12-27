@@ -359,7 +359,7 @@ impl Simulation {
                 // do not run this authored Unit reader a second time.
                 if generated.is_none()
                     && !unit_reader_finished
-                    && map_ent.category != EntityCategory::Unit
+                    && !map_ent.category.is_unit()
                 {
                     link_authored_unit_followers(&mut self.substrate.entities, &follows);
                     unit_reader_finished = true;
@@ -392,7 +392,7 @@ impl Simulation {
                 // FindIndexByName (`0x0045E7B0`) into its slot after the House
                 // and Type admission and before the constructor
                 // (`0x0044FA82..0x0044FAAB`); an unknown name or `None` is -1.
-                if map_ent.category == EntityCategory::Structure {
+                if map_ent.category.is_structure() {
                     for (slot, token) in upgrade_slots
                         .iter_mut()
                         .zip(&map_ent.structure_columns.upgrade_tokens)
@@ -410,7 +410,7 @@ impl Simulation {
                 // 7434FB..743510 supplies Map578080 ground plus B1D0AC in stock.
                 // Use the live span elevation for a corrected Cell. HIGH still
                 // admits the reader-owned pose independently of bridge flags.
-                let unit_high = map_ent.category == EntityCategory::Unit && map_ent.high;
+                let unit_high = map_ent.category.is_unit() && map_ent.high;
                 let authored_terrain = resolved_terrain.or(self.map.resolved_terrain.as_ref());
                 let corrected_deck = if map_ent.high
                     && matches!(
@@ -498,7 +498,7 @@ impl Simulation {
                     is_voxel: uses_voxel,
                     frame: self.session.binary_frame(),
                 });
-                if map_ent.category == EntityCategory::Unit {
+                if map_ent.category.is_unit() {
                     let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&ge.position);
                     let mut requested = crate::sim::components::DriveCoord { x, y, z: 0 };
                     if unit_high {
@@ -533,7 +533,7 @@ impl Simulation {
                 // placement deletes its Unit but retains this vector entry,
                 // shifting later Unit-array pairings in the final pass.
                 if generated.is_none()
-                    && map_ent.category == EntityCategory::Unit
+                    && map_ent.category.is_unit()
                     && let Some(index) = map_ent.follows
                 {
                     follows.push(index);
@@ -554,7 +554,7 @@ impl Simulation {
                         bridge_deck: bridge_spawn,
                     },
                 );
-                if map_ent.category == EntityCategory::Infantry
+                if map_ent.category.is_infantry()
                     && bridge_spawn.is_some()
                     && corrected_deck.is_some()
                     && let Some(terrain) = resolved_terrain.or(self.map.resolved_terrain.as_ref())
@@ -575,7 +575,7 @@ impl Simulation {
                 // The line's AI Sellable and AI Repairable, written after the
                 // constructor and before the Unlimbo (`BuildingClass::ReadFromINI`
                 // `0x0044FB5B`, `0x0044FB70`).
-                if map_ent.category == EntityCategory::Structure {
+                if map_ent.category.is_structure() {
                     ge.seldom.ai_sell_repair.read_map_line(
                         map_ent.structure_ai_sellable,
                         map_ent.structure_ai_repairable,
@@ -605,7 +605,7 @@ impl Simulation {
                     hot,
                     voxel_recoil,
                     map_ent.health,
-                    init.is_none() && map_ent.category == EntityCategory::Infantry,
+                    init.is_none() && map_ent.category.is_infantry(),
                     resolved_terrain,
                     rules,
                     overlay_registry,
@@ -639,7 +639,7 @@ impl Simulation {
                 );
                 // ReadINI44FC1B..44FD23: the factory callback is inside
                 // an admitted transition, not unconditional after Unlimbo.
-                if map_ent.category == EntityCategory::Structure {
+                if map_ent.category.is_structure() {
                     // `0x0044FC07..0x0044FC16`: field 11 goes to the light
                     // Unlimbo gave a HasSpotlight building, through
                     // BuildingLightClass::SetBehaviour (`0x00436BE0`).
@@ -719,7 +719,7 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, &mut FrameEffects::default());
                 count += 1;
 
-                if map_ent.category == EntityCategory::Structure {
+                if map_ent.category.is_structure() {
                     // ReadBuildings44FC31 retains the row's resolved House for
                     // upgrade constructors (`owner_id`) even if a shared
                     // callback changed the parent owner. The raw authored
@@ -780,7 +780,7 @@ impl Simulation {
 /// initialized operands with the surviving Unit array, not with map keys
 /// or successful rows. There are no callbacks inside this post-read pass.
 fn link_authored_unit_followers(entities: &mut EntityStore, follows: &[i32]) {
-    let units = entities.ids_of_categories(|category| category == EntityCategory::Unit);
+    let units = entities.ids_of_categories(|category| category.is_unit());
     for (&id, &index) in units.iter().zip(follows) {
         let peer = usize::try_from(index)
             .ok()
@@ -822,7 +822,7 @@ fn resolve_map_placement<'a>(
         // keeps it on every peer, answering as if there were no local
         // player, as HasOccurred53 does. No retail map gives a human one.
         let owner = Simulation::scenario_house_named(houses, &map_ent.owner)?;
-        if map_ent.category == EntityCategory::Structure
+        if map_ent.category.is_structure()
             && session
                 .rule_policy()
                 .skips_local_player_authored_buildings()
@@ -877,7 +877,7 @@ pub(crate) fn building_upgrade_host_at(
     nearest_cell_object(occupancy, entities, cell, MovementLayer::Ground, None).filter(|&id| {
         entities
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            .is_some_and(|entity| entity.category().is_structure())
     })
 }
 
@@ -911,7 +911,7 @@ fn constructed_upgrade_host(
     game_active: bool,
 ) -> Option<Option<u64>> {
     let entity = entities.get(temporary)?;
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || entity_object_type(interner, entity, rules)?
             .building_upgrade()
             .host()
@@ -1045,7 +1045,7 @@ fn commit_map_placement_mission(
     let Some(category) = substrate.entities.get(stable_id).map(GameEntity::category) else {
         return;
     };
-    if category == EntityCategory::Structure {
+    if category.is_structure() {
         return;
     }
     let now = binary_frame;
@@ -1068,7 +1068,7 @@ fn commit_map_placement_mission(
         now,
         &readiness,
     );
-    if category == EntityCategory::Unit
+    if category.is_unit()
         && !mission_ready_to_commence(
             &substrate.occupancy,
             &substrate.entities,
@@ -1361,7 +1361,7 @@ impl Simulation {
                     .entities
                     .get_in_hot_slot(stable_id)
                     .is_some_and(|(slot, entity)| {
-                        entity.category() == EntityCategory::Structure
+                        entity.category().is_structure()
                             && !entity.building_up(sim.substrate.entities.mission_at(slot))
                             && sim.houses.get(&entity.owner()).is_some_and(|house| {
                                 house.is_controlled_by_human(sim.session.rule_policy())
@@ -1805,7 +1805,7 @@ impl Simulation {
         let Some((owner, building)) = self.substrate.entities.get(result).map(|entity| {
             (
                 entity.owner(),
-                entity.category() == EntityCategory::Structure,
+                entity.category().is_structure(),
             )
         }) else {
             return Some(result);
@@ -1849,7 +1849,7 @@ impl Simulation {
     ) -> Option<u64> {
         use crate::map::cell_index::NativeCellIdentity;
         let building = self.substrate.entities.get(stable_id)?;
-        if building.category() != EntityCategory::Structure {
+        if !building.category().is_structure() {
             return None;
         }
         //458A92 reads Object5F5B90 -> Type45EC20's sentinel list once. The
@@ -2617,7 +2617,7 @@ impl Simulation {
                 .entities
                 .get_in_hot_slot(stable_id)
                 .is_some_and(|(slot, entity)| {
-                    entity.category() == EntityCategory::Structure
+                    entity.category().is_structure()
                         && !entity.building_up(self.substrate.entities.mission_at(slot))
                 })
             {
@@ -2679,7 +2679,7 @@ pub(crate) fn unlimbo_class_entry(
 ) -> Option<(RevealPosition, PlacementEvidence)> {
     let infantry = entities
         .get(stable_id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
+        .is_some_and(|entity| entity.category().is_infantry());
     let position = if infantry {
         infantry_unlimbo_position(
             playfield_bounds,
@@ -2768,7 +2768,7 @@ fn constructor_unlimbo_placement(
     };
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&position);
-    if entity.category() == EntityCategory::Aircraft {
+    if entity.category().is_aircraft() {
         // An Aircraft's +1AC is AircraftClass::Can_Enter_Cell (vtable
         // slot 0x007E2450 -> 0x004196B0), the only admission its Unlimbo
         // chain makes: the admitted Aircraft takes no playfield gate.
@@ -2789,13 +2789,13 @@ fn constructor_unlimbo_placement(
             PlacementEvidence::RejectedEarly
         };
     }
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         && object_placement_scope_active(object_placement_scope_depth)
     {
         return PlacementEvidence::FootEntryAdmitted;
     }
     let cell = cells.lookup_world(x, y);
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         // Building4405A5 performs its own449440 before Techno/Object,
         // even with A8E7AC raised.47C632 supplies the inner scope bypass.
         // Object5F4F22 performs a second +1AC when the scope is clear;
@@ -3013,7 +3013,7 @@ impl Simulation {
         let frame = session.binary_frame() as i32;
         // Only UnitClass owns the direct Unlimbo state write, and it tests the
         // copied runtime Cloakable byte rather than rank-granted CLOAK.
-        let fully_cloaked = category == EntityCategory::Unit && intrinsic_cloak && !in_playfield;
+        let fully_cloaked = category.is_unit() && intrinsic_cloak && !in_playfield;
         substrate
             .entities
             .install_cloak_state(stable_id, frame, fully_cloaked);
@@ -3721,7 +3721,7 @@ impl Simulation {
             })
             .map(|(id, entity, _)| {
                 let drops = hijacker_drops
-                    && entity.category() == EntityCategory::Infantry
+                    && entity.category().is_infantry()
                     && self
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|obj| obj.vehicle_thief);
@@ -4414,7 +4414,7 @@ pub(crate) fn can_undeploy_building_runtime(
         return false;
     };
     let mission = entities.mission_at(slot);
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || entity.building_up(mission)
         || entity.building_down(mission)
     {
@@ -4476,7 +4476,7 @@ impl crate::sim::world::ObjectSubstrate {
         if let Some(entity) = self
             .entities
             .get_mut(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
         {
             entity.mission_leaf.set_building_ready_latch(1);
         }

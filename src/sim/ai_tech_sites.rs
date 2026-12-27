@@ -413,7 +413,7 @@ fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
     let (w, h) = foundation_size(ty);
     let mut candidates = Vec::new();
     for (id, entity) in test.substrate.entities.iter_sorted() {
-        if entity.owner() != test.owner || entity.category() != EntityCategory::Structure
+        if entity.owner() != test.owner || !entity.category().is_structure()
             || !test.substrate.entities.status(id).is_some_and(|s| !s.in_limbo() && !s.is_dying()) {
             continue;
         }
@@ -532,7 +532,7 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
         ..Scene::default()
     };
     for (id, entity) in test.substrate.entities.iter_sorted() {
-        if entity.owner() != owner || entity.category() != EntityCategory::Structure {
+        if entity.owner() != owner || !entity.category().is_structure() {
             continue;
         }
         let Some(status) = test.substrate.entities.status(id) else {
@@ -713,7 +713,7 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
         EntityCategory::Unit,
         EntityCategory::Infantry,
     ] {
-        if category != EntityCategory::Structure && !has_mobile {
+        if !category.is_structure() && !has_mobile {
             continue;
         }
         for (entity, status) in test
@@ -742,7 +742,7 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
             let mut pmax_x = i32::MIN;
             let mut pmin_y = i32::MAX;
             let mut pmax_y = i32::MIN;
-            if category != EntityCategory::Structure {
+            if !category.is_structure() {
                 let (cx, cy) = (
                     i32::from(entity.position.rx()),
                     i32::from(entity.position.ry()),

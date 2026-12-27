@@ -15,7 +15,6 @@ use super::factory::{
 };
 use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::production_types::ProductionCategory;
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
@@ -74,7 +73,7 @@ impl HouseFactoryAbandonment {
                 |&stable_id| {
                     entities
                         .get(stable_id)
-                        .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                        .is_some_and(|entity| entity.category().is_structure())
                 },
             ),
         })
@@ -1728,7 +1727,7 @@ pub(in crate::sim) fn delete_building_factory_at_destruction(
 ) {
     if entities
         .get(stable_id)
-        .is_some_and(|entity| entity.category() == crate::map::entities::EntityCategory::Structure)
+        .is_some_and(|entity| entity.category().is_structure())
     {
         delete_building_factory(
             call_follow_ups,

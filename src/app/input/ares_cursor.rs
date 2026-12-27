@@ -519,7 +519,7 @@ pub fn what_action_entry(
         let bunker = sim
             .entities()
             .get(actor_id)
-            .filter(|entity| entity.category() == crate::map::entities::EntityCategory::Unit)
+            .filter(|entity| entity.category().is_unit())
             .and_then(|entity| entity.bunker.link().installed_in());
         if let Some(bunker) = bunker.and_then(cursors_of) {
             overrides.set_cursor(bunker.deploy, action::SELF_DEPLOY);

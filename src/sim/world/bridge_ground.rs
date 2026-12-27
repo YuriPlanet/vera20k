@@ -55,7 +55,7 @@ pub(super) fn apply(
                 if let Some((unit, core)) = sim.substrate.entities.get_with_core(stable_id)
                     && !core.status().is_object_alive()
                     && core.health().current() == 0
-                    && unit.category() == crate::map::entities::EntityCategory::Infantry
+                    && unit.category().is_infantry()
                     && let Some(obj) = sim.interner.object_type(unit.type_ref(), rules)
                 {
                     let location = crate::sim::movement::ground_pose::object_location(

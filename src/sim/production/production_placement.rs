@@ -1252,7 +1252,7 @@ fn evaluate_resolved_building_placement(
                 .any(|member| {
                     matches!(member, crate::sim::occupancy::CellObjectMember::Entity(id)
                     if entities.get(id).is_some_and(|e| {
-                        e.category() == EntityCategory::Structure
+                        e.category().is_structure()
                     }))
                 })
             });
@@ -1380,7 +1380,7 @@ impl Simulation {
             EntityCategory::Unit,
             EntityCategory::Infantry,
         ] {
-            if category != EntityCategory::Structure && !has_mobile {
+            if !category.is_structure() && !has_mobile {
                 continue;
             }
             for (entity, status) in self
@@ -1405,7 +1405,7 @@ impl Simulation {
                 ) {
                     continue;
                 }
-                if category != EntityCategory::Structure {
+                if !category.is_structure() {
                     cells.insert((entity.position.rx(), entity.position.ry()));
                     continue;
                 }
@@ -1549,7 +1549,7 @@ fn mobile_entity_provides_build_area(
     if !rules.kratos() || !existing.base_normal {
         return false;
     }
-    if entity.category() == EntityCategory::Aircraft {
+    if entity.category().is_aircraft() {
         return false;
     }
     let is_jumpjet = existing.jumpjet
@@ -1581,7 +1581,7 @@ pub(crate) fn entity_provides_build_area_for_relation(
     if status.is_dying() || status.in_limbo() {
         return false;
     }
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return mobile_entity_provides_build_area(entity, existing, rules, own, allied);
     }
     let ares = rules.ares_form();
@@ -1702,7 +1702,7 @@ impl BuildAreaProviders {
         let mut cells = Vec::new();
         for slot in entities.live_slots() {
             let category = slot.category();
-            if category != EntityCategory::Structure && !has_mobile {
+            if !category.is_structure() && !has_mobile {
                 continue;
             }
             let status = slot.status();
@@ -1751,7 +1751,7 @@ impl BuildAreaProviders {
             }
             let rx = e.position.rx();
             let ry = e.position.ry();
-            if category != EntityCategory::Structure {
+            if !category.is_structure() {
                 if let Some((b_min_x, b_min_y, b_max_x, b_max_y)) = provider_bounds {
                     let (rxi, ryi) = (i32::from(rx), i32::from(ry));
                     if rxi < b_min_x || rxi > b_max_x || ryi < b_min_y || ryi > b_max_y {
@@ -1846,7 +1846,7 @@ pub fn is_within_build_area(
     let has_mobile = rules.has_mobile_base_normal();
     for slot in entities.live_slots() {
         let category = slot.category();
-        if category != EntityCategory::Structure && !has_mobile {
+        if !category.is_structure() && !has_mobile {
             continue;
         }
         let status = slot.status();
@@ -1857,7 +1857,7 @@ pub fn is_within_build_area(
             continue;
         };
         let own = owner_id.is_some_and(|id| slot.owner() == id);
-        if category == EntityCategory::Structure && !own && !build_off_ally {
+        if category.is_structure() && !own && !build_off_ally {
             continue;
         }
         let allied = !own
@@ -1873,7 +1873,7 @@ pub fn is_within_build_area(
         ) {
             continue;
         }
-        if category != EntityCategory::Structure {
+        if !category.is_structure() {
             // Kratos `CanBeBase` uses the object's coordinate cell directly;
             // a mobile provider has no building-layer occupancy marker.
             if cell_in_build_area_ring(

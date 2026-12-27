@@ -10,7 +10,6 @@
 
 use super::object::anim_owner_world_coords;
 use super::{AnimId, AnimStore, AnimWorldCoord};
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_weapon::is_occupied;
@@ -130,7 +129,7 @@ pub(super) fn update_as_firing_anim(
         interner.object_type(owner.type_ref(), rules).map(|obj| {
             let mut source =
                 FireSource::of_entity(owner, row.body_facing(), row.attack_target().target());
-            if owner.category() == EntityCategory::Structure && is_occupied(owner, obj) {
+            if owner.category().is_structure() && is_occupied(owner, obj) {
                 // `BuildingClass::GetFLH` (`0x00453840`) reads the live
                 // firing port (`+0x69C`) on the occupied arm.
                 source.garrison_fire_index = Some(owner.passenger_role().occupants().fire_index());

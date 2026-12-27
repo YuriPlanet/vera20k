@@ -490,7 +490,7 @@ impl ReloadHost for WorldReload<'_> {
             .entities
             .get(contact)
             .is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Aircraft
+                entity.category().is_aircraft()
                     && self
                         .sim
                         .object_type(entity.type_ref(), self.rules)

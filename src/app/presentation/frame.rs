@@ -241,8 +241,8 @@ impl ObjectDetails {
         // attack line of a `TargetLaser=` Unit, selected or not, are drawn
         // (`target_lines`, `target_laser_draws`).
         let draws_action_line = psychically_detected
-            || (hot.is_selected() && entity.category() != EntityCategory::Structure)
-            || (entity.category() == EntityCategory::Unit
+            || (hot.is_selected() && !entity.category().is_structure())
+            || (entity.category().is_unit()
                 && hot.attack_target().target().is_some()
                 && object.is_some_and(|object| object.target_laser));
         // The first write allocates the record. Check each decoration before
@@ -258,7 +258,7 @@ impl ObjectDetails {
         if let Some(motion) = Motion::read(entity, at) {
             details.motion = Some(motion);
         }
-        if entity.category() == EntityCategory::Aircraft
+        if entity.category().is_aircraft()
             && let Some(id) = sim.carryall_drawn_cargo(entity.stable_id(), at.rules)
         {
             details.drawn_cargo = Some(id);
@@ -601,7 +601,7 @@ impl StructureArt {
         at: &Capture<'_>,
     ) -> Option<Self> {
         use crate::sim::building_art;
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return None;
         }
         let rules = at.rules;
@@ -684,7 +684,7 @@ impl Place {
         // non-building target too. The marker is authoritative when Phobos is
         // on; a converted old Structure keeps its native Techno+294 link. A
         // nonnull link itself is the native marker, not a manager-target query.
-        let airstrike_owner = if entity.category() == EntityCategory::Structure {
+        let airstrike_owner = if entity.category().is_structure() {
             if at.rules.phobos() {
                 entity
                     .airstrike_marker()
@@ -703,7 +703,7 @@ impl Place {
                 status.on_bridge(),
                 at.cells.as_ref(),
             ),
-            on_drop_pod: entity.category() == EntityCategory::Infantry
+            on_drop_pod: entity.category().is_infantry()
                 && entity.ares_drop_pod().is_some(),
             landing_base: crate::sim::movement::air_movement::aircraft_landing_base(
                 entity,
@@ -728,7 +728,7 @@ impl Place {
             ),
             jumpjet_target_facing: attack_target
                 .filter(|_| {
-                    entity.category() == EntityCategory::Infantry
+                    entity.category().is_infantry()
                         && locomotor == Some(LocomotorKind::Jumpjet)
                 })
                 .and_then(|target| {
@@ -887,7 +887,7 @@ impl ObjectRecord {
         };
         // Ground units already have their height in this frame. Aircraft
         // can have a flight override even before clearing the height limit.
-        let high_flying = (entity.category() == EntityCategory::Aircraft
+        let high_flying = (entity.category().is_aircraft()
             || place.flight_height >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32)
             && at.cells.as_ref().is_some_and(|cells| {
                 crate::sim::movement::air_movement::is_high_flying_in_query(
