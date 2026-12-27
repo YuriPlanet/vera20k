@@ -1431,9 +1431,9 @@ pub(crate) fn plan_with_roster(
             checked.push((e.cell,e.type_id));
             let demand = threats.iter().filter(|other| same_sea(sim, other.cell,e.cell)).take(4).count();
             let needed = if urgent { 2*demand } else { demand.min(2) };
-            let fleet: Vec<_> = view.own.iter().filter(|u| u.kind==Kind::Naval && !u.docked
+            let fleet: Vec<_> = view.army().filter(|u| u.kind==Kind::Naval && !u.docked
                 && (!urgent || distance_sq(u.cell,e.cell)<=64*64)
-                && same_sea(sim,u.cell,e.cell)).filter_map(|u| profiles.get(u.type_id))
+                && same_sea(sim,u.cell,e.cell)).filter_map(|u| profiles.get(u.type_id).filter(|p| u.hp > p.hp/3))
                 .filter(|p| hunter(p,target)).collect();
             let best = profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
                 .filter_map(|&(_,id,_)|sim.interner().object_type(id,rules))
@@ -1443,18 +1443,19 @@ pub(crate) fn plan_with_roster(
                     if !hunter(p,target) {return None;}
                     let cost=cost_of(sim.interner(),sim.houses(),owner,ty,rules).max(1);
                     let index=rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle,&ty.id)?;
+                    if money < situation.building_reserve.saturating_add(cost) {return None;}
                     let rate = p.rate_vs(target);
                     let close = p.ground_range <= 2;
                     let peers = fleet.iter().filter(|q| (q.ground_range <= 2)==close).count();
                     let diversity = if close {fleet.len() > 0 && peers*2 < fleet.len()} else {peers==0};
                     let rank = (specialist(p), !target.underwater || ty.sensors,
                         diversity, rate.saturating_mul(1000)/i64::from(cost),std::cmp::Reverse(index));
-                    Some((rank, cost, p, index))
+                    Some((rank, p, index))
                 }).max_by_key(|r|r.0);
-            if let Some((_,cost,p,index))=best {
+            if let Some((_,p,index))=best {
                 let ready = fleet.iter().filter(|q| (!specialist(p) || specialist(q))
                     && q.rate_vs(target).saturating_mul(4) >= p.rate_vs(target)).count();
-                if ready >= needed || money < situation.building_reserve.saturating_add(cost) {continue;}
+                if ready >= needed {continue;}
                 plan.naval.retain(|&id| id != index);
                 plan.naval.insert(0, index);
                 plan.lead[1] = 1;
