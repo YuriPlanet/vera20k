@@ -1350,6 +1350,10 @@ fn think_with_cache(
                 army::reaches(sim, r, goal, 0) && army::reaches(sim, r, view.base_center, 4)
             })
     }));
+    let crate_lift = tuning.next_gen && !tuning.turtle && factories.naval_yards > 0
+        && money >= 2500 && has_yard && !committed_mcv
+        && transports < tuning.ferry_transports.max(1).saturating_add(1)
+        && army::pickups::wants_boat(sim, rules, &view, profiles, &state.army);
     let need_lift = island && !have_lift && factories.naval_yards > 0
         && transports < tuning.ferry_transports.max(1);
     let wants_mcv = early_mcv || have_lift
@@ -1468,7 +1472,7 @@ fn think_with_cache(
         } else {
             0
         }
-        .max(i32::from(need_lift || flank_lift)),
+        .max(i32::from(need_lift || flank_lift || crate_lift)),
         ferry_full: ferry && waiting > capacity.max(12) * 2,
         wants_mcv,
         gunner_seats: seats.gunners,

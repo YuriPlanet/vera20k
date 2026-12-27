@@ -1,0 +1,219 @@
+//! Opportunistic runs to live bonus crates, after defense and ferry assignments.
+use super::*;
+type Cell = (u16, u16);
+
+pub(super) fn collect<'a>(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    candidates: impl Iterator<Item = &'a Own>,
+) -> Vec<u64> {
+    let cells = live(sim, rules);
+    dispatch(sim, view, profiles, state, orders, candidates, &cells)
+}
+
+fn live(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
+    let Some(grid) = sim.overlay_grid() else {
+        return vec![];
+    };
+    let cells: Vec<_> = sim
+        .crate_authority()
+        .slots()
+        .iter()
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| {
+            let cell = (u16::try_from(s.cell_x).ok()?, u16::try_from(s.cell_y).ok()?);
+            let id = grid.cell(cell.0, cell.1).overlay_id?;
+            rules
+                .overlay_registry()
+                .flags(id)?
+                .crate_type
+                .then_some(cell)
+        })
+        .collect();
+    cells
+}
+
+pub(crate) fn wants_boat(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &ArmyState,
+) -> bool {
+    let cells = live(sim, rules);
+    if cells.is_empty() {
+        return false;
+    }
+    let available = |u: &Own| {
+        u.kind == Kind::Transport
+            && !u.in_team
+            && profiles.get(u.type_id).is_some_and(|p| {
+                matches!(
+                    p.zone,
+                    MovementZone::Amphibious
+                        | MovementZone::AmphibiousCrusher
+                        | MovementZone::AmphibiousDestroyer
+                )
+            })
+    };
+    // At most one extra craft beyond the active ferry fleet.
+    if view
+        .own
+        .iter()
+        .any(|u| available(u) && !state.trips.iter().any(|t| t.transport == u.id))
+    {
+        return false;
+    }
+    cells.into_iter().any(|cell| {
+        distance_sq(cell, view.base_center) <= 72 * 72
+            && !ground_connected(sim, view.base_center, cell)
+            && view.own.iter().any(|u| {
+                profiles.get(u.type_id).is_some_and(|p| p.naval_factory)
+                    && [
+                        MovementZone::Amphibious,
+                        MovementZone::AmphibiousCrusher,
+                        MovementZone::AmphibiousDestroyer,
+                    ]
+                    .into_iter()
+                    .any(|z| reach_at(sim, z, cell).is_some_and(|r| reaches(sim, r, u.cell, 6)))
+            })
+            && !(view.frame >= 5400
+                && view.own.iter().any(|u| {
+                    u.kind == Kind::Naval
+                        && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, cell, 0))
+                }))
+    })
+}
+
+pub(super) fn dispatch<'a>(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    candidates: impl Iterator<Item = &'a Own>,
+    cells: &[Cell],
+) -> Vec<u64> {
+    if cells.is_empty() {
+        return vec![];
+    }
+    let mut runs = Vec::new();
+    for u in candidates {
+        let Some(p) = profiles.get(u.type_id) else {
+            continue;
+        };
+        if u.in_team
+            || u.deployed
+            || u.docked
+            || u.airborne
+            || u.passengers != 0
+            || u.deploy_transitioning
+            || u.hp <= p.hp / 2
+            || p.speed <= 0
+            || p.repairs
+            || p.spy
+            || p.c4
+            || orders.held(u.id)
+            || state.boarding.contains_key(&u.id)
+            || state.raiders.contains_key(&u.id)
+            || state.trips.iter().any(|t| t.passengers.contains(&u.id))
+            || state.wave.contains(&u.id)
+            || state.relief.contains(&u.id)
+            || state.trips.iter().any(|trip| trip.transport == u.id)
+            || !matches!(
+                u.kind,
+                Kind::Vehicle | Kind::Infantry | Kind::Transport | Kind::Naval
+            )
+        {
+            continue;
+        }
+        let Some(reach) = reach_of(sim, profiles, u) else {
+            continue;
+        };
+        for &cell in cells {
+            let continuing = state
+                .orders
+                .get(&u.id)
+                .is_some_and(|last| last.kind == MOVE && last.target == cell_key(cell));
+            if !matches!(
+                u.mission,
+                None | Some(
+                    MissionType::Guard
+                        | MissionType::AreaGuard
+                        | MissionType::Sleep
+                        | MissionType::None
+                        | MissionType::Stop
+                )
+            ) && !(continuing && u.mission == Some(MissionType::Move))
+            {
+                continue;
+            }
+            let d = distance_sq(u.cell, cell);
+            if d == 0
+                || d > 72 * 72
+                || !reaches(sim, reach, cell, 0)
+                || orders.blocks_ground_cell(cell, u.kind == Kind::Infantry)
+            {
+                continue;
+            }
+            let water = reach_at(sim, MovementZone::Water, cell).is_some();
+            if !water && u.kind == Kind::Transport && ground_connected(sim, view.base_center, cell)
+            {
+                continue;
+            }
+            let preferred = if water {
+                if view.frame >= 5400 {
+                    u.kind == Kind::Naval
+                } else {
+                    u.kind == Kind::Transport
+                }
+            } else {
+                if ground_connected(sim, view.base_center, cell) {
+                    p.gunner || p.parasite
+                } else {
+                    u.kind == Kind::Transport
+                }
+            };
+            runs.push((
+                (
+                    !continuing,
+                    !preferred,
+                    d / p.speed.max(1),
+                    p.cost,
+                    u.id,
+                    cell,
+                ),
+                u,
+            ));
+        }
+    }
+    runs.sort_unstable_by_key(|r| r.0);
+    let mut sent = Vec::new();
+    let mut claimed = Vec::new();
+    for ((_, _, _, _, _, cell), u) in runs {
+        if sent.contains(&u.id) || claimed.contains(&cell) {
+            continue;
+        }
+        if view.seen.iter().any(|e| {
+            profiles.get(e.type_id).is_some_and(|p| {
+                let radius = p.ground_range.clamp(0, 100) + 4;
+                p.hits_ground && distance_to_way_sq(e.cell, u.cell, cell) <= radius * radius
+            })
+        }) {
+            continue;
+        }
+        orders.move_to_exact(state, u, cell);
+        orders.hold(u.id);
+        sent.push(u.id);
+        claimed.push(cell);
+        // Leave the bulk of the army available even on crate-heavy maps.
+        if sent.len() == 2 {
+            break;
+        }
+    }
+    sent
+}

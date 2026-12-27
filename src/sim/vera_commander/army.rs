@@ -45,6 +45,7 @@ pub(crate) mod counterbattery;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod claims;
+pub(crate) mod pickups;
 mod cooperation;
 mod formation;
 #[cfg(all(test, tests_sim_commander))]
@@ -2188,6 +2189,27 @@ pub(crate) fn think_keeping(
         sim, view, memory, profiles, tuning, state, orders, &land, &defenders, log,
     );
 
+    if !tuning.turtle && tuning.early_expansion_enabled()
+        && let Some(ship) = island_ore::reserve(
+            sim, rules, view, memory, profiles, state, orders, &transports,
+        )
+    {
+        transports.retain(|unit| unit.id != ship);
+    }
+    // Reserve an empty collector before assigning new ferry trips. Existing
+    // trips, island expansion and home defense always keep their units.
+    if tuning.next_gen && !tuning.turtle && alarms.is_empty() && state.mode != Mode::Retreat {
+        let collectors = pickups::collect(
+            sim, rules, view, profiles, state, orders,
+            walkers.iter().chain(&transports).chain(&naval).copied()
+                .filter(|u| !defenders.iter().any(|d| d.id == u.id))
+                .filter(|u| !air_guard.contains(&u.id)),
+        );
+        naval.retain(|ship| !collectors.contains(&ship.id));
+        transports.retain(|ship| !collectors.contains(&ship.id));
+        defenders.extend(walkers.iter().copied().filter(|u| collectors.contains(&u.id)));
+    }
+
     // Terror drones go after enemy vehicles.
     let drones: Vec<&Own> = walkers
         .iter()
@@ -2261,13 +2283,6 @@ pub(crate) fn think_keeping(
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
     // A turtle (`Turtle=`) keeps every unit home.
-    if !tuning.turtle && tuning.early_expansion_enabled()
-        && let Some(ship) = island_ore::reserve(
-            sim, rules, view, memory, profiles, state, orders, &transports,
-        )
-    {
-        transports.retain(|unit| unit.id != ship);
-    }
     let boarding = if tuning.turtle {
         Vec::new()
     } else {
