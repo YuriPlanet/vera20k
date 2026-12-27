@@ -770,6 +770,7 @@
           "host_rules": {
             "automation_allowed": true,
             "building_production_queue": true,
+            "dropship_loadout": true,
             "fix_original_bugs": true,
             "retail_pathfinding": true,
             "superweapon_limit": 20,

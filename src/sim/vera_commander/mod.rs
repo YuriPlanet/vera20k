@@ -558,10 +558,20 @@ fn forgive_failed_sites_with_profiles(
     }
     // Its power plants, which `PowerMargin=` moves ahead.
     if tuning.power_margin {
-        for name in &rules.build_power_types {
-            if let Some(ty) = rules.object(name) {
-                wanted.push(ty.base_plan_type_index);
+        for name in rules
+            .build_power_types
+            .iter()
+            .chain(rules.general.building_types.nod_advanced_power.iter())
+        {
+            if let Some(index) = rules.building_type_index(name) {
+                wanted.push(index);
             }
+        }
+        if rules.ares_form() && let Some(house) = sim.houses().get(&owner) {
+            wanted.extend(rules.ares_power_plants(
+                sim.interner().resolve(house.house_type_id()),
+                house.side_index(),
+            ));
         }
     }
     if tuning.multi_tactics {
@@ -872,6 +882,41 @@ fn think_and_route(
     groups
 }
 
+/// Use the same guards when training an engineer and sending one out.
+fn safe_for_engineer(view: &view::View, next_gen: bool, cell: (u16, u16)) -> bool {
+    let threat = |enemy: &view::Seen| {
+        let distance = model::distance_sq(enemy.cell, cell);
+        (enemy.kind.fights() && distance <= 64)
+            || ((enemy.kind == model::Kind::Defense || !enemy.cargo.is_empty()) && distance <= 100)
+    };
+    !view.seen.iter().any(threat) && (!next_gen || !view.formation_members().any(threat))
+}
+
+/// A tech site must grant a defined power to justify the longer walk.
+fn prefers_tech_power(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    id: u64,
+    distance_sq: i32,
+) -> bool {
+    if distance_sq > 96 * 96 {
+        return false;
+    }
+    let Some(building) = sim.entities().get(id).and_then(|entity| {
+        sim.interner().object_type_in_category(
+            entity.type_ref(),
+            crate::rules::object_type::ObjectCategory::Building,
+            rules,
+        )
+    }) else {
+        return false;
+    };
+    building.capturable
+        && building.needs_engineer
+        && crate::sim::superweapon::capture_grants_power(sim, rules, owner, building, |_| true)
+}
+
 fn can_train_for_power(money:i32,reserve:i32,cost:i32)->bool{
     money.saturating_sub(reserve)>=cost
 }
@@ -987,6 +1032,9 @@ fn think_with_cache(
         {
             state.army.strategy.last_alarm = frame;
         }
+    }
+    if !plans_strategy || state.army.strategy.approach == Approach::LastStand {
+        state.outpost_refinery = None;
     }
     if plans_strategy && state.army.strategy.approach == Approach::LastStand {
         let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
@@ -1143,7 +1191,9 @@ fn think_with_cache(
                 has_engineer = true;
                 if !object.in_team {
                     engineers += 1;
-                    if !state.army.boarding.contains_key(&object.id) {
+                    if !state.army.boarding.contains_key(&object.id)
+                        && state.army.tech_ride.is_none_or(|r| r.engineer != object.id)
+                    {
                         free_engineers += 1;
                     }
                 }
@@ -1187,16 +1237,10 @@ fn think_with_cache(
     let enemy_way =
         (state.army.land_reach.is_some() && tuning.mend_ways).then_some(state.army.reach_cell);
     let home_infantry_reach = army::infantry_reach_near(sim, view.base_center);
-    let safe_tech = |cell: (u16, u16)| {
-        !view.seen.iter().any(|enemy| {
-            (enemy.kind.fights() && model::distance_sq(enemy.cell, cell) <= 64)
-                || ((enemy.kind == model::Kind::Defense || !enemy.cargo.is_empty())
-                    && model::distance_sq(enemy.cell, cell) <= 100)
-        })
-    };
     let reachable_tech = |&(id, cell): &(u64, (u16, u16))| {
         !army::hut_given_up(&state.army, id, view.frame)
-            && safe_tech(cell)
+            && state.army.tech_ride.is_none_or(|r| r.returning || r.target != id)
+            && safe_for_engineer(&view, tuning.next_gen, cell)
             && home_infantry_reach.is_none_or(|reach| army::reaches(sim, reach, cell, 3))
     };
     let wants_tech_engineer = if tuning.smart_macro {
@@ -1204,7 +1248,9 @@ fn think_with_cache(
             .tech
             .iter()
             .filter(|tech| {
-                model::distance_sq(tech.1, view.base_center) <= 65 * 65 && reachable_tech(tech)
+                let d = model::distance_sq(tech.1, view.base_center);
+                (d <= 65 * 65 || (tuning.next_gen && prefers_tech_power(sim, rules, owner, tech.0, d)))
+                    && reachable_tech(tech)
             })
             .count();
         free_engineers < nearby_tech.min(2)
@@ -1502,6 +1548,7 @@ fn think_with_cache(
         repair_engineer,
         repair_carrier,
         lift_wanted: state.army.lift_wanted,
+        tech_shuttle: None,
         lift_seats: army::lift_seats_needed(&view, &state.memory, profiles, tuning, &state.army),
         balance: tuning.balance_fronts,
         incoming_siege: tuning.next_gen && groups::siege_inbound(&view, profiles, &state.army.groups),
@@ -1544,6 +1591,15 @@ fn think_with_cache(
                     || frame.saturating_sub(state.army.strategy.last_receipt) >= 600)
         },
     };
+    let remote_tech = plans_strategy
+        && !tuning.turtle
+        && (factories.war_factories > 0 || factories.naval_yards > 0 || factories.airfields > 0)
+        && state.army.tech_ride.is_none()
+        && army::tech_rides::needs_crossing(sim, rules, &view, &state.army);
+    let needs_shuttle_yard = remote_tech
+        && army::tech_rides::request_shuttle(
+            sim, rules, &view, profiles, &roster, &state.army, &factories, &mut situation,
+        );
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
     // first refineries and war factory (`RadarFrames=`, `LabFrames=`).
@@ -1581,13 +1637,25 @@ fn think_with_cache(
                 })
         })
     };
+    // Only the commander steering this MCV and building its refinery can reserve it.
+    let arriving = (per_field
+        && plans_strategy
+        && tuning.expand_bases
+        && has_yard
+        && (REFINERIES_FIRST..FIELD_REFINERIES_MOST).contains(&refineries)
+        && wanted_refinery
+            .and_then(|i| rules.building_type_at(i))
+            .is_some_and(crate::sim::commander_bridge::stationary_refinery))
+        .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
+        .flatten();
     let field_target = || {
         if refineries < REFINERIES_FIRST {
             REFINERIES_FIRST
         } else if refineries >= FIELD_REFINERIES_MOST {
             refineries
         } else {
-            refineries + u32::from(best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE))
+            let open = best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE);
+            refineries + u32::from(open || arriving.is_some())
         }
     };
     let ore_open = || best_ore_value().is_some();
@@ -1735,7 +1803,7 @@ fn think_with_cache(
                 &view,
                 profiles,
                 Some(&roster),
-                !land_reach || island,
+                !land_reach || island || needs_shuttle_yard,
                 wants_lab,
                 tuning.smart_macro,
                 wants_tactical_buildings,
@@ -1846,7 +1914,11 @@ fn think_with_cache(
     let wanted_power_cell: std::cell::OnceCell<Option<i32>> = std::cell::OnceCell::new();
     let wanted_power = || {
         *wanted_power_cell.get_or_init(|| {
-            wanted_from_roster(sim, rules, &view, Some(&roster), &rules.build_power_types)
+            if tuning.power_margin {
+                power_margin::available_plant(sim, rules, &view, &roster, true)
+            } else {
+                wanted_from_roster(sim, rules, &view, Some(&roster), &rules.build_power_types)
+            }
         })
     };
     let power_plant = |low: bool| power.filter(|need| need.low == low).and_then(|_| wanted_power());
@@ -1905,15 +1977,20 @@ fn think_with_cache(
         {
             return None;
         }
-        let powered = view.own.iter().any(|unit| {
-            profiles.get(unit.type_id).is_some_and(|p| p.is_power_plant)
-        });
+        let powered = power_margin::owns_plant(sim, rules, &view, profiles, tuning);
         let pick = |list: &[String]| {
             wanted_from_roster(sim, rules, &view, Some(&roster), list)
                 .filter(|&idx| !site_failed(&sim.houses()[&owner], idx))
         };
-        if !powered && let Some(idx) = pick(&rules.build_power_types) {
-            return Some(idx);
+        if !powered {
+            let plant = if tuning.power_margin && rules.ares_form() {
+                wanted_power()
+            } else {
+                pick(&rules.build_power_types)
+            };
+            if plant.is_some() {
+                return plant;
+            }
         }
         if factories.barracks == 0 && let Some(idx) = pick(&rules.build_barracks_types) {
             return Some(idx);
@@ -1957,6 +2034,43 @@ fn think_with_cache(
             refinery().or(mcv_prerequisite).or_else(tech)
         }
     });
+    if arriving.is_some() || state.outpost_refinery.is_some() {
+        let active = sim
+            .production()
+            .factories()
+            .holders_insertion_ordered()
+            .filter(|(_, f)| {
+                f.owner() == owner
+                    && f.category() == crate::sim::production::ProductionCategory::Building
+            })
+            .filter_map(|(_, f)| f.object())
+            .find(|o| {
+                sim.interner()
+                    .object_type(o.type_id, rules)
+                    .is_some_and(crate::sim::commander_bridge::stationary_refinery)
+            })
+            .and_then(|o| o.entity_id);
+        let requesting = wanted_refinery.is_some() && state.wanted_building == wanted_refinery;
+        state.outpost_refinery = match (state.outpost_refinery, active) {
+            (Some(mut trip), Some(id)) if trip.product.is_none_or(|p| p == id) => {
+                trip.product = Some(id);
+                Some(trip)
+            }
+            (prior, None) if requesting && best_ore_value().is_none_or(|v| v < FIELD_MIN_VALUE) => {
+                arriving.map(|goal| {
+                    // Repeated requests while the yard is busy must not reset the deadline.
+                    prior.filter(|r| r.goal == goal && r.product.is_none()).unwrap_or(
+                        crate::sim::commander_state::OutpostRefinery {
+                            goal,
+                            product: None,
+                            since: frame,
+                        },
+                    )
+                })
+            }
+            _ => None,
+        };
+    }
     if log_on {
         if let Some(index) = mcv_prerequisite
             && state.wanted_building == Some(index)

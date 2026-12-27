@@ -45,6 +45,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -379,6 +380,72 @@ impl<'a> OreReach<'a> {
     }
 }
 
+/// Let every parked miner run Guard on the same pass. Otherwise the first
+/// miner to wake can miss across water and set the house flag again before
+/// the others even check it. Guard still owns the decision to queue Harvest.
+fn wake_parked_miners(
+    entities: &mut EntityStore,
+    miners: &super::MinerStore,
+    teams: &dyn crate::sim::teams::TeamRoster,
+    triggers: &crate::sim::trigger_runtime::ModuleTriggers,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    house: &HouseState,
+    frame: u32,
+) {
+    use vera20k_wasm_ext_abi::decide::EVENT_MISSION_STEP;
+    for (id, miner) in miners.records() {
+        let Some((unit, core, mission)) = entities.get_with_core_and_mission(id) else {
+            continue;
+        };
+        if unit.owner() != house.name()
+            || !unit.is_useless()
+            || !unit.is_harvester(Some(miner))
+            || !core.is_alive()
+            || !core.status().is_active()
+            || core.status().in_limbo()
+            || unit.ai_frozen(core.status())
+            || mission.current().known() != Some(MissionType::Guard)
+            || mission.queued() != MissionId::NONE
+            || mission.suspended() != MissionId::NONE
+            || unit.navigation.nav_com().is_some()
+            || unit.archive_target().is_some()
+            || !unit.seldom.radio_contacts.is_empty()
+            || entities.attack_target_of(id).is_some()
+            || teams.team_of(id).is_some()
+        {
+            continue;
+        }
+        let Some(ty) = interner.object_type(unit.type_ref(), rules) else {
+            continue;
+        };
+        if !ty.harvester
+            || ty.weeder
+            || !house
+                .tracking()
+                .owns_any_building(ty.dock.iter().filter_map(|name| interner.get(name)))
+        {
+            continue;
+        }
+        // A MissionStep binding can set a custom Guard delay even without
+        // claiming the house's economy. Keep that miner on its own timer.
+        if triggers.decides(EVENT_MISSION_STEP) {
+            let kind = interner
+                .type_handle(unit.type_ref(), rules)
+                .map(|handle| handle.0);
+            if !triggers
+                .deciders(EVENT_MISSION_STEP, id, kind, &[])
+                .is_empty()
+            {
+                continue;
+            }
+        }
+        if let Some(mission) = entities.mission_mut(id) {
+            mission.write_dispatch_epilogue(frame as i32, 0);
+        }
+    }
+}
+
 impl Simulation {
     /// The rescan of house `owner`, at position `index` of the house array,
     /// in its update before its production choices (see the module doc).
@@ -409,8 +476,29 @@ impl Simulation {
         )
         .find_ore(owner, house, None)
         .is_some();
-        if found && let Some(house) = self.houses.get_mut(&owner) {
-            house.clear_harvester_no_ore();
+        if found {
+            if !house.is_controlled_by_human(self.session.rule_policy())
+                && !crate::sim::ext_modules::module_claims(
+                    &self.houses,
+                    &self.ext_modules,
+                    owner,
+                    vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+                )
+            {
+                wake_parked_miners(
+                    &mut self.substrate.entities,
+                    &self.substrate.miners,
+                    &*self.team_script_vm,
+                    self.trigger_runtime.module_triggers(),
+                    &self.interner,
+                    rules,
+                    house,
+                    frame,
+                );
+            }
+            if let Some(house) = self.houses.get_mut(&owner) {
+                house.clear_harvester_no_ore();
+            }
             log::info!(
                 target: "vera_ai",
                 "{} f={frame}: ore in reach again, harvesters wanted",

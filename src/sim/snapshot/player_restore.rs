@@ -262,12 +262,14 @@ impl StagedPlayerSave {
             &theater_name,
         )?;
         // Asset-dependent simulation metadata participates in this digest.
-        // Compare after binding, not against the outgoing world's rules.
-        // A converted save takes the rules this game has.
+        // Check the saved rules after binding the incoming assets.
+        // A converted offline profile must still match the original digest.
+        // Rebuilding terrain below can legitimately change that digest.
         let expected = rules.simulation_config_hash();
         if snapshot.rules_hash != expected
-            && snapshot.rules_hash != CONVERTED_RULES_HASH
-            && !rules.matches_save_without_newest_parts(snapshot.layout, snapshot.rules_hash)
+            && (rules.match_cheat().is_some()
+                || (snapshot.rules_hash != CONVERTED_RULES_HASH
+                    && !rules.matches_save_without_newest_parts(snapshot.layout, snapshot.rules_hash)))
         {
             return Err(PlayerSavePrepareError::from(SnapshotError::RulesMismatch {
                 expected,
@@ -346,7 +348,7 @@ impl StagedPlayerSave {
                 .expect("saved terrain restored")
                 .clone();
             snapshot
-                .restore_player_world(
+                .restore_player_world_after_digest_check(
                     process,
                     rules,
                     terrain_template,

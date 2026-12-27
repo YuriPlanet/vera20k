@@ -317,6 +317,29 @@ pub struct Barrage {
     pub fired: Option<u32>,
     pub sites: BTreeMap<u64, (u16, u16)>,
 }
+/// One independently staged assault, persisted across commander updates.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FrontOrder {
+    pub target: u64,
+    pub goal: (u16, u16),
+    pub stage: (u16, u16),
+    pub units: Vec<u64>,
+    pub since: u32,
+    pub launch: Option<u32>,
+}
+
+/// One engineer shuttle, separate from combat landings and repair crews.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TechRide {
+    pub carrier: u64,
+    pub engineer: u64,
+    pub target: u64,
+    pub since: u32,
+    pub loaded: bool,
+    /// Once the destination is lost, finish returning the passenger before replanning.
+    #[serde(default)]
+    pub returning: bool,
+}
 
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -359,6 +382,12 @@ pub struct ArmyState {
     pub retreat_frame: u32,
     /// The attack under way, for its report when it ends.
     pub attack: Option<AttackRecord>,
+    /// Staging and launched groups that have their own objectives.
+    #[serde(default)]
+    pub fronts: Vec<FrontOrder>,
+    /// First frame to try another pair after a cancelled assault.
+    #[serde(default)]
+    pub front_retry: u32,
     /// The units of the attack under way: those that set out and those that
     /// caught up with them.
     pub wave: Vec<u64>,
@@ -455,6 +484,8 @@ pub struct ArmyState {
     /// Flying transports' drops (`air_drops`).
     #[serde(default)]
     pub drops: Vec<Drop>,
+    #[serde(default)]
+    pub tech_ride: Option<TechRide>,
     /// Landings where a drop failed lately, and when (`DropLessons=`).
     #[serde(default)]
     pub drop_fails: Vec<((u16, u16), u32)>,
@@ -486,6 +517,9 @@ pub struct ArmyState {
     /// Its fast units' hunt under way (`HuntExposed=`).
     #[serde(default)]
     pub hunt: Option<Hunt>,
+    /// A second independent flank during a sufficiently large advance.
+    #[serde(default)]
+    pub far_flank: Option<Hunt>,
     /// Where its hunts were called off lately, with when: the place the
     /// hunters met the enemy, and their prey's.
     #[serde(default)]
@@ -648,6 +682,9 @@ pub struct TeamReport {
     pub front_raw_odds: i64,
     /// Target valuation score of `front_ping`.
     pub front_score: i64,
+    /// Assigned sector and estimated travel frames at assembly, never a route or enemy ID.
+    #[serde(default)]
+    pub approach_time: Option<((u16, u16), u32)>,
     /// Member's current land army mode.
     pub mode: Mode,
     /// Frame when the current land army mode started (`ArmyState::mode_frame`).
@@ -727,6 +764,15 @@ impl std::hash::Hash for TeamCoordState {
     }
 }
 
+/// A refinery ordered for an incoming outpost. Bind the request to the
+/// actual factory product as soon as it exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OutpostRefinery {
+    pub goal: (u16, u16),
+    pub product: Option<u64>,
+    pub since: u32,
+}
+
 /// The commander's memory and plans, saved with its house.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CommanderState {
@@ -744,6 +790,8 @@ pub struct CommanderState {
     /// Alliance-level team coordination state (`TeamCommand=`).
     #[serde(default)]
     pub team: TeamCoordState,
+    #[serde(default)]
+    pub outpost_refinery: Option<OutpostRefinery>,
 }
 
 impl CommanderState {

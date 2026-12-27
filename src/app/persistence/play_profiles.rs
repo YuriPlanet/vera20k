@@ -437,6 +437,7 @@ pub fn sync_process_assets_from_options(
     process_assets.set_terrain_deformation(options.terrain_deformation());
     process_assets.set_fix_original_bugs(options.fix_original_bugs());
     process_assets.set_unit_rebalance(options.unit_rebalance());
+    process_assets.set_dropship_loadout(options.dropship_loadout());
     process_assets.set_production_queue_limit(options.production_queue_limit());
     process_assets.set_retail_pathfinding(options.retail_pathfinding());
     process_assets.set_building_production_queue(options.building_production_queue());
@@ -2018,6 +2019,7 @@ pub fn read_live_setting(
         "TerrainDeformation" => SettingValue::Bool(options.terrain_deformation()),
         "FixOriginalBugs" => SettingValue::Bool(options.fix_original_bugs()),
         "UnitRebalance" => SettingValue::Bool(options.unit_rebalance()),
+        "DropshipLoadout" => SettingValue::Bool(options.dropship_loadout()),
         "VeraPathfinding" => SettingValue::Bool(!options.retail_pathfinding()),
         "Bases" => SettingValue::Bool(skirmish.bases),
         "FogOfWar" => SettingValue::Bool(skirmish.fog_of_war),
@@ -2141,6 +2143,11 @@ pub fn write_live_setting(
         "UnitRebalance" => {
             if let Some(on) = value.as_bool() {
                 options.set_unit_rebalance(on);
+            }
+        }
+        "DropshipLoadout" => {
+            if let Some(on) = value.as_bool() {
+                options.set_dropship_loadout(on);
             }
         }
         "VeraPathfinding" => {

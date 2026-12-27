@@ -122,7 +122,7 @@ pub(super) fn coordinate(
         let Some(target) = state
             .orders
             .get(&u.id)
-            .filter(|o| o.kind == ATTACK)
+            .filter(|o| matches!(o.kind, ATTACK | PASSING_SHOT | RESUMING_RUN))
             .and_then(|o| view.contact(o.target))
             .filter(|e| e.kind.building() && !e.invulnerable)
         else {
@@ -132,7 +132,7 @@ pub(super) fn coordinate(
         // Attack. Give the engine time to accept it before retrying.
         let same_target = sim.entities().attack_target_of(u.id)
             == Some(crate::sim::combat::TargetKind::Entity(target.id));
-        if lost_bomb_run(u.mission, same_target, frame.saturating_sub(state.orders[&u.id].frame)) {
+        if state.orders[&u.id].kind == ATTACK && lost_bomb_run(u.mission, same_target, frame.saturating_sub(state.orders[&u.id].frame)) {
             state.orders.remove(&u.id);
         }
         run(sim, rules, view, profiles, state, orders, u, target);
@@ -497,6 +497,11 @@ fn slow_free_flying_bombers_scatter_ground_units() {
 }
 
 /// Estimate exposure to one bomb, allowing for armor and splash falloff.
+// A cell shot replaces the engine mission. Remember the building until
+// the bomber clears the contact, even if the gun moves between thinks.
+const RESUMING_RUN: u8 = 30;
+const PASSING_SHOT: u8 = 31;
+
 /// Keep the building as the mission even when taking a passing shot.
 #[allow(clippy::too_many_arguments)]
 fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
@@ -554,23 +559,38 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
         friendly==0 || friendly<=view.contacts().filter(|e|!e.invulnerable)
             .map(|e|impact(e.cell,e.type_id,e.hp)).sum::<i64>()
     };
-    if let Some(e)=passing.filter(|e|e.id!=goal.id && safe(e.cell)) {
+    let spent = state.orders.get(&u.id).is_some_and(|o|
+        matches!(o.kind, PASSING_SHOT | RESUMING_RUN) && o.target == goal.id);
+    if !spent && !in_range(goal.cell)
+        && let Some(e)=passing.filter(|e|e.id!=goal.id && safe(e.cell)) {
         // An area shot cannot chase a moving vehicle away from the objective.
         if sim.entities().attack_target_of(u.id) != Some(crate::sim::combat::TargetKind::Cell(e.cell.0, e.cell.1)) {
             orders.fire_at_cell(state, &[u], e.cell);
         }
-        state.orders.insert(u.id, LastOrder{kind:ATTACK, target:goal.id, frame:view.frame});
+        state.orders.insert(u.id, LastOrder{kind:PASSING_SHOT, target:goal.id, frame:view.frame});
     } else if in_range(goal.cell) && !safe(goal.cell) {
         if sim.entities().attack_target_of(u.id).is_some() || u.mission == Some(MissionType::Attack) {
             orders.push([Command::Stop {entity_id:u.id}]);
         }
         state.orders.insert(u.id, LastOrder{kind:ATTACK, target:goal.id, frame:view.frame});
     } else {
-        if actual!=Some(goal.id) && matches!(sim.entities().attack_target_of(u.id),
-            Some(crate::sim::combat::TargetKind::Cell(_, _))) {
+        if spent && actual != Some(goal.id) && state.orders.get(&u.id).is_some_and(|o|
+            o.kind == RESUMING_RUN && view.frame.saturating_sub(o.frame)<90) {
+            return;
+        }
+        if spent {
+            if actual == Some(goal.id) {
+                if passing.is_none() {
+                    state.orders.get_mut(&u.id).unwrap().kind = ATTACK;
+                }
+                return;
+            }
             state.orders.remove(&u.id);
         }
         orders.attack(state, &[u], goal);
+        if spent && passing.is_some() && let Some(order) = state.orders.get_mut(&u.id) {
+            order.kind = RESUMING_RUN;
+        }
     }
 }
 
@@ -596,5 +616,17 @@ fn a_passing_shot_keeps_the_building_and_ignores_harmless_units() {
         run(&sim,r,&view,&ps,&mut state,&mut orders,&u,&goal);
         assert_eq!(state.orders[&u.id].target,goal.id);
         assert_eq!(orders.groups().iter().flatten().any(|c|matches!(c.payload, Command::ForceAttackCell{..})),shot);
+
+        if shot {
+            view.frame += 30;
+            let mut next=Orders::new(view.owner,0,view.frame);
+            run(&sim,r,&view,&ps,&mut state,&mut next,&u,&goal);
+            assert!(next.groups().iter().flatten().any(|c|matches!(c.payload, Command::Attack{target_id:20,..})));
+            let mut retry=Orders::new(view.owner,0,view.frame+30);
+            view.frame += 30;
+            run(&sim,r,&view,&ps,&mut state,&mut retry,&u,&goal);
+            assert!(retry.groups().is_empty());
+            assert!(!next.groups().iter().flatten().any(|c|matches!(c.payload, Command::ForceAttackCell{..})));
+        }
     }
 }
