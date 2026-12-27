@@ -927,6 +927,9 @@ fn shelter(
     miner: &Own,
     packed: Option<&Profile>,
 ) -> Option<(u16, u16)> {
+    // A Move may also be a long trip to ore. Only preserve a destination
+    // within the area covered by this local threat scan.
+    const LOCAL_RANGE: i32 = 12;
     let hull = profiles.get(miner.type_id)?;
     let from = miner.cell;
     let threats: Vec<_> = view
@@ -936,7 +939,7 @@ fn shelter(
             let radius = p.ground_range.clamp(1, 64) + 4;
             let threatens = p.rate_vs(hull) > 0;
             let avoid = threatens || packed.is_some_and(|vehicle| p.rate_vs(vehicle) > 0);
-            (p.ground_range > 0 && avoid && distance_sq(from, e.cell) <= (radius + 12).pow(2))
+            (p.ground_range > 0 && avoid && distance_sq(from, e.cell) <= (radius + LOCAL_RANGE).pow(2))
                 .then_some((e.cell, radius, p.cost, threatens))
         })
         .collect();
@@ -977,7 +980,7 @@ fn shelter(
         && miner.mission == Some(MissionType::Move)
         && let Some(NavTargetRef::Cell { rx, ry }) =
             sim.entities().get(miner.id)?.navigation.nav_com()
-        && distance_sq(from, (rx, ry)) > 1
+        && (2..=LOCAL_RANGE.pow(2)).contains(&distance_sq(from, (rx, ry)))
         && exposure((rx, ry)) == 0
         && can_reach((rx, ry))
         && threats.iter().all(|&(c, r, ..)| {
@@ -1044,7 +1047,14 @@ fn refinery_escape(
     }
     let ty = sim.interner().object_type(unit.type_id, rules)?;
     let packed = if profile.mobile_refinery {
-        if ty.construction_yard
+        // Packing requires a rally order. A module that owns production
+        // also owns that order, including during recorded playback.
+        if super::module_claims(
+            sim.houses(),
+            sim.ext_modules(),
+            view.owner,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+        ) || ty.construction_yard
             || !rules.has_buildup(&ty.id)
             || matches!(
                 unit.mission,

@@ -2303,3 +2303,65 @@ fn a_deployed_miner_keeps_working_when_water_blocks_every_exit() {
         _ => false,
     }));
 }
+
+#[test]
+fn a_mobile_refinery_keeps_a_local_escape_but_replaces_a_long_ore_trip() {
+    use crate::sim::components::NavTargetRef;
+
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[(8, 36)], &[], &[]);
+    let id = sim
+        .spawn_object("FIELD", "Russians", 30, 36, 0, &rules)
+        .unwrap();
+    for x in [38, 7] {
+        sim.spawn_object("HTNK", "Americans", x, 36, 0, &rules)
+            .unwrap();
+    }
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(id)
+        .unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    for (x, replace) in [(20, false), (8, true)] {
+        sim.entity_mut_for_test(id)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(x, 36)));
+        let v = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let command = super::refinery_escape(&sim, &rules, &v, &profiles, v.unit(id).unwrap());
+        assert_eq!(command.is_some(), replace, "destination {x}");
+        if let Some(group) = command {
+            assert!(
+                matches!(group[0].payload, Command::Move { entity_id, target_rx, .. }
+                if entity_id == id && (20..30).contains(&target_rx))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_deployed_miner_respects_the_production_modules_rally_orders() {
+    let mut r = rules();
+    r.set_buildup_control_for_test("PATCH", [0, 17, 3]);
+    let (mut sim, owner) = arena(&r, &[], &[], &[]);
+    let id = sim
+        .spawn_object("PATCH", "Russians", 29, 31, 0, &r)
+        .unwrap();
+    sim.spawn_object("HTNK", "Americans", 35, 31, 0, &r)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &r);
+    let escapes = |sim: &Simulation| {
+        let v = view::View::read(sim, &r, &profiles, owner, false, false).unwrap();
+        super::refinery_escape(sim, &r, &v, &profiles, v.unit(id).unwrap()).is_some()
+    };
+    assert!(escapes(&sim));
+    assert_eq!(
+        sim.claim_for_test(
+            "Russians",
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION as u8,
+            &r
+        ),
+        vera20k_wasm_ext_abi::Status::Ok,
+    );
+    assert!(!escapes(&sim));
+}
