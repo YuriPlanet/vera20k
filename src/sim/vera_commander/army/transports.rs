@@ -455,9 +455,13 @@ fn finish_trips(view: &View, state: &mut ArmyState, orders: &mut Orders<'_>, fra
         if matches!(trip.leg, Leg::Boarding | Leg::Ready)
             && own(trip.transport).is_some_and(|transport| transport.passengers > 0)
         {
-            trip.leg = Leg::Returning;
-            trip.frame = frame;
-            trip.passengers.clear();
+            if safety.is_none() {
+                orders.unload(trip.transport);
+            } else {
+                trip.leg = Leg::Returning;
+                trip.frame = frame;
+                trip.passengers.clear();
+            }
         }
     }
     state
@@ -617,7 +621,9 @@ fn sail(
                     {
                         orders.move_to_exact(state, transport, at);
                         state.trips[index].frame = frame;
-                    } else if transport.mission != Some(MissionType::Move) {
+                    } else if transport.mission != Some(MissionType::Move)
+                        || distance_sq(transport.cell, rally) <= 1
+                    {
                         orders.unload(transport.id);
                     }
                 } else {
