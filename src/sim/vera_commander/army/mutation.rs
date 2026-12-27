@@ -251,7 +251,7 @@ pub(crate) fn manage(
                 .is_some_and(|l| l.kind == ENTER && l.target == id);
             if sent || (frame.saturating_sub(o.frame) <= 180 && area.covers(center, u.cell)) {
                 if u.mission != Some(MissionType::Eaten) {
-                    orders.send_mutant(state, u, id);
+                    orders.recycle(state, u, id);
                 }
                 orders.hold(u.id);
                 u.in_team = true;
@@ -317,10 +317,10 @@ pub(crate) fn manage(
     if refund <= 0 {
         return None;
     }
-    let clone = view
-        .own
-        .iter()
-        .any(|u| u.kind.building() && ty(u).is_some_and(|t| t.cloning) && online(u));
+    let copies = |t: &crate::rules::object_type::ObjectType| {
+        crate::sim::production::expected_infantry_clone(sim, rules, owner, t)
+            .is_some_and(|copy| copy.id == t.id)
+    };
     let wh = warhead(rules)?;
     let affected = |p: &Profile| {
         !rules.general.mutate_explosion || wh.verses_f64.get(p.armor).is_some_and(|v| *v > 0.0)
@@ -346,7 +346,7 @@ pub(crate) fn manage(
                 && key != output
                 && !t.not_human
                 && !t.cyborg
-                && pays(cost, refund, clone)
+                && pays(cost, refund, copies(t))
                 && roster.can_build(sim, rules, t))
             .then_some((index as i32, cost))
         })
@@ -361,7 +361,7 @@ pub(crate) fn manage(
                 && u.type_id != output
                 && profiles.get(u.type_id).is_some_and(usable)
                 && ty(u).is_some_and(|t| {
-                    !t.not_human && !t.cyborg && pays(sim.cost_of(owner, t, rules), refund, clone)
+                    !t.not_human && !t.cyborg && pays(sim.cost_of(owner, t, rules), refund, copies(t))
                 })
                 && (bio_reactors::idle_at_home(view, state, u, 32)
                     || old.is_some_and(|(_, o)| {

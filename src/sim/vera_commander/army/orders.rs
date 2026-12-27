@@ -480,7 +480,7 @@ impl<'a> Orders<'a> {
         });
     }
 
-    pub(super) fn send_mutant(&mut self, state: &mut ArmyState, unit: &Own, plant: u64) {
+    pub(super) fn recycle(&mut self, state: &mut ArmyState, unit: &Own, plant: u64) {
         self.issue(state, &[unit], ENTER, plant, None, |id| {
             Command::clicked_mission(id, MissionType::Eaten, TargetKind::Entity(plant))
         });
