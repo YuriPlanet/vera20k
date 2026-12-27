@@ -1668,8 +1668,8 @@ fn enter_installed_scenario(
     }
 }
 
-/// Announces the installed scenario and returns the multiplayer shell's RNG
-/// handoff flag after the startup acknowledgement succeeded.
+/// Announces the installed scenario and marks the multiplayer shell's RNG
+/// handoff pending after the startup acknowledgement succeeded.
 fn finish_installed_scenario_startup(
     frontend: &mut crate::app::frontend::state::FrontendState,
     returns_scenario_rng_to_multiplayer_shell: bool,
