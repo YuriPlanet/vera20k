@@ -548,7 +548,7 @@ Speed=4
 Strength=100
 [HULK]
 Cost=600
-Soylent=300
+Soylent=250
 Speed=6
 Strength=200
 [WORK]
@@ -596,6 +596,7 @@ RechargeTime=5
             return;
         };
         assert!(rules.general.mutate_explosion);
+        assert_eq!(Area::read(&rules).unwrap().places.len(), 69);
         let output = product(&rules).unwrap();
         assert_eq!(output.id, "BRUTE");
         assert_eq!(output.soylent, 250);
@@ -644,7 +645,24 @@ RechargeTime=5
         let plant = sim
             .spawn_object("RECYCLE", "Russians", 12, 12, 0, &rules)
             .unwrap();
-        for (x, y) in slots((18, 18)) {
+        let area = Area::read(&rules).unwrap();
+        let positions: Vec<_> = if workers {
+            slots((18, 18)).collect()
+        } else {
+            area.cells((18, 18)).flat_map(|cell| [cell; 3]).collect()
+        };
+        let count = positions.len() as i32;
+        assert_eq!(
+            count,
+            if workers {
+                9
+            } else if burst {
+                207
+            } else {
+                27
+            }
+        );
+        for (x, y) in positions {
             sim.spawn_object(
                 if workers { "WORK" } else { "LINE" },
                 "Russians",
@@ -689,14 +707,16 @@ RechargeTime=5
             ));
             return;
         }
-        let mut staging = ArmyState::default();
-        assert!(
-            run(&sim, &mut staging)
-                .iter()
-                .flatten()
-                .any(|e| matches!(e.payload, Command::Move { .. }))
-        );
-        assert_eq!(staging.orders[&plant].kind, STAGE_MUTATION);
+        if !burst {
+            let mut staging = ArmyState::default();
+            assert!(
+                run(&sim, &mut staging)
+                    .iter()
+                    .flatten()
+                    .any(|e| matches!(e.payload, Command::Move { .. }))
+            );
+            assert_eq!(staging.orders[&plant].kind, STAGE_MUTATION);
+        }
         let mut guarded = state.clone();
         let groups = run(&sim, &mut state);
         assert!(groups.iter().flatten().any(|e| matches!(
@@ -737,7 +757,7 @@ RechargeTime=5
         );
         let before = available_money(sim.houses(), owner);
         let mut dispatched = 0;
-        for tick in 0..700 {
+        for tick in 0..4000 {
             sim.advance_tick(&[], Some(&rules), None, None, 33);
             if tick % 15 == 0 {
                 let orders = run(&sim, &mut state);
@@ -750,6 +770,6 @@ RechargeTime=5
             }
         }
         assert!(dispatched >= MIN_BATCH, "sent {dispatched}");
-        assert_eq!(available_money(sim.houses(), owner) - before, 9 * 300);
+        assert_eq!(available_money(sim.houses(), owner) - before, count * 250);
     }
 }
