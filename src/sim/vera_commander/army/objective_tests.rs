@@ -731,23 +731,29 @@ fn mixed_home_guard_and_short_local_relief() {
 
 #[test]
 fn a_wounded_tank_can_finish_a_tower_before_a_routine_recall() {
-    let f = Field::new();
+    let mut f = Field::new();
+    let id = f.sim.spawn_object("TANK", "Americans", 10, 10, 0, &f.rules).unwrap();
     for (hp, tower_hp, x, age, mode, finish) in [
         (200, 80, 14, 60, Mode::Advance, true),
         (200, 500, 14, 60, Mode::Advance, false),
         (200, 80, 18, 60, Mode::Advance, false),
         (110, 80, 14, 60, Mode::Advance, false),
+        (200, 80, 14, 120, Mode::Advance, false),
+        (200, 80, 14, 30, Mode::Advance, false),
         (200, 80, 14, 150, Mode::Advance, false),
         (200, 80, 14, 60, Mode::Retreat, false),
     ] {
-        let tank = Own { hp, mission: Some(MissionType::Attack), ..f.tank(1) };
+        let active = if age == 30 { 55 } else { 50 };
+        f.sim.entities_mut_for_test().attack_target_mut_for_test(id).unwrap()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(active)));
+        let tank = Own { hp, mission: Some(MissionType::Attack), ..f.tank(id) };
         let mut view = huts_view(1000, vec![tank], vec![]);
         view.seen.push(f.enemy(50, "TOWER", (x, 10), tower_hp));
         let mut state = ArmyState { mode, ..Default::default() };
-        state.orders.insert(1, LastOrder { kind: ATTACK, target: 50, frame: 1000 - age });
+        state.orders.insert(id, LastOrder { kind: ATTACK, target: 50, frame: 1000 - age });
         let mut orders = Orders::new(view.owner, 1, 1000);
         recovery::pull_back(&f.sim, &f.rules, &view, &f.profiles, &mut state, &mut orders);
         orders.attack_move(&mut state, &[&view.own[0]], (3, 3));
-        assert_eq!(state.orders[&1].kind == ATTACK, finish, "hp {hp}, target {tower_hp}, age {age}, x {x}");
+        assert_eq!(state.orders[&id].kind == ATTACK, finish, "hp {hp}, target {tower_hp}, age {age}, x {x}");
     }
 }

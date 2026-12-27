@@ -145,6 +145,8 @@ pub(super) fn pull_back(
             && u.hp > p.hp / 3
             && let Some(last) = state.orders.get(&u.id)
             && last.kind == ATTACK && view.frame.saturating_sub(last.frame) < 135
+            && sim.entities().attack_target_of(u.id)
+                == Some(crate::sim::combat::TargetKind::Entity(last.target))
             && let Some(target) = view.contact(last.target)
             && target.kind == Kind::Defense && orders.needs_fire(target)
             && let Some(tower) = profiles.get(target.type_id)
@@ -156,7 +158,8 @@ pub(super) fn pull_back(
             let remaining = orders.remaining_hp(target);
             if volley > 0 && remaining <= volley * 3 {
                 let frames = (remaining * 45 + volley - 1) / volley + 15;
-                if incoming.saturating_mul(frames) < i64::from(u.hp - p.hp / 4) * 1000 {
+                if i64::from(view.frame.saturating_sub(last.frame)) + frames <= 135
+                    && incoming.saturating_mul(frames) < i64::from(u.hp - p.hp / 4) * 1000 {
                     orders.assign_damage(target, volley);
                     orders.hold(u.id);
                     continue;
