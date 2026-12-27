@@ -27,6 +27,24 @@ fn quiet(view: &View, profiles: &Profiles, cell: (u16, u16), range: i32) -> bool
     })
 }
 
+// Ordinary captures and wounded defenders stay on the line. Unlimited
+// controllers still need free slots to stop overload damage.
+fn keep_fighting(unlimited: bool, attacking: bool, assigned: bool, exposed: bool) -> bool {
+    !unlimited && (attacking || assigned || exposed)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_live_defense_keeps_ordinary_captives_and_wounded_units() {
+    assert!(keep_fighting(false, true, false, false));
+    assert!(keep_fighting(false, false, true, false));
+    assert!(keep_fighting(false, false, false, true));
+    assert!(!keep_fighting(true, true, true, true));
+    assert!(!keep_fighting(false, false, false, false));
+    assert!(wounded(49, 100));
+    assert!(!wounded(50, 100));
+}
+
 fn useful(kind: Kind, p: &super::super::model::Profile) -> bool {
     matches!(kind, Kind::Mcv | Kind::Harvester | Kind::Engineer)
         || kind.building()
@@ -148,7 +166,13 @@ pub(crate) fn plan(
         let Some(p) = profiles.get(u.type_id) else {
             continue;
         };
-        let spare = controller.is_some() && !useful(u.kind, p)
+        let unlimited = controller.is_some_and(|&id| sim.entities().get(id)
+            .and_then(|e| e.capture_manager()).is_some_and(|m| m.infinite()));
+        let fighting = (controller.is_some() || wounded(u.hp, p.hp))
+            && keep_fighting(unlimited, u.mission == Some(MissionType::Attack),
+                super::out_with_attack(state, u.id) || state.raiders.contains_key(&u.id),
+                !quiet(view, profiles, u.cell, p.ground_range.max(12)));
+        let spare = !fighting && controller.is_some() && !useful(u.kind, p)
             && (u.category == EntityCategory::Infantry || plants.iter().any(|(b, grinder)| {
                 *grinder && crate::sim::commander_bridge::accepts_salvage(sim, rules, b.id, u.id)
                     && reach_of(sim, profiles, u).map_or_else(|| sim.zone_grid().is_none(),
@@ -167,13 +191,16 @@ pub(crate) fn plan(
             // only for a healthy, useful captive outside a scripted team.
             if u.in_team
                 && !u.docked
-                && !wounded(u.hp, p.hp)
+                && (fighting || !wounded(u.hp, p.hp))
                 && !crate::sim::commander_bridge::in_team(sim, u.id)
                 && super::super::capture_fate::bound_for_fate(sim, rules, view.owner, u.id)
             {
                 orders.push([crate::sim::command::Command::Stop { entity_id: u.id }]);
                 reserve.insert(u.id);
             }
+        }
+        if fighting {
+            continue;
         }
         // A reactor trip assigned at capture can yield to a legal sale.
         // Scripted teams and existing Grinder trips keep their orders.
