@@ -357,6 +357,44 @@ fn ordinary_history_spends_only_the_space_after_fresh_entries() {
 }
 
 #[test]
+fn pressure_trims_older_history_only_on_fresh_packets_with_expanded_history() {
+    let repeat = |age: u64, fresh: bool, pressure: bool, expand: bool| {
+        let mut game = Match::new(false);
+        let room = game.relays[0].rooms.get_mut(&[5; 16]).unwrap();
+        let fed = room.federation.as_mut().unwrap();
+        let link = &mut fed.links[0];
+        link.samples.push((220, 0));
+        link.sealed = 3;
+        if pressure {
+            link.limit_history(100, 220);
+        }
+        for id in 1..=2 {
+            fed.contribute(1, 0, id, &[7; 100 - ENTRY_HEADER]);
+        }
+        assert_eq!(fed.frames(&running_view(3), 100).len(), LINK_COPIES);
+        if fresh {
+            fed.contribute(4, 0, 3, &[7; 100 - ENTRY_HEADER]);
+        }
+        let mut view = running_view(6);
+        view.allow_extra_history = expand;
+        let packets = fed.frames(&view, 100 + age);
+        assert_eq!(packets.len(), if fresh { LINK_COPIES } else { 1 });
+        assert_eq!(fed.links[0].flights.front(), Some(&(2, 100)));
+        let b = &packets[0].bytes;
+        let h = Header::read(&b[LINK_HEADER..b.len() - MAC_LEN], false).unwrap();
+        assert_eq!(h.sealed, 6);
+        (h.first, h.count)
+    };
+    assert_eq!(repeat(107, true, true, true), (0, 3));
+    assert_eq!(repeat(108, true, true, true), (2, 1));
+    assert_eq!(repeat(108, false, true, true), (0, 2));
+    assert_eq!(repeat(149, false, true, true), (0, 2));
+    assert_eq!(repeat(150, false, true, true), (2, 0));
+    assert_eq!(repeat(108, true, false, true), (0, 3));
+    assert_eq!(repeat(108, true, true, false), (1, 2));
+}
+
+#[test]
 fn constrained_history_completes_the_frame_at_the_budget_boundary() {
     // The usual 150 bytes hold only the last record. Keep the two records
     // of frame 2 together even while dropping frame 1 from the extension.

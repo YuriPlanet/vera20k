@@ -107,6 +107,7 @@ const LONG_RTT_MS: u64 = 100;
 // Between seals add a second chance near mid-turn on a fragile link.
 const IDLE_INTERVAL_MS: u64 = 100;
 const FAST_INTERVAL_MS: u64 = 36;
+const BUSY_REPEAT_WINDOW_MS: u64 = 3 * FAST_INTERVAL_MS;
 const REQUEST_REFRESH: u8 = 32;
 const REFRESH_HOLD_MS: u64 = 2000;
 // A round-trip excursion of half a startup heartbeat leaves little
@@ -457,6 +458,13 @@ impl Link {
         let mut first = self.sent_next;
         let same_frame = now < self.same_frame_until
             && matches!(budget, RepeatBudget::Ordinary { expand: true, .. });
+        // Packets with new entries go out twice. Under pressure, leave
+        // older repeats to the single-copy refreshes.
+        let window = if same_frame && self.sent_next < base + outbox.len() as u64 {
+            BUSY_REPEAT_WINDOW_MS
+        } else {
+            REPEAT_WINDOW_MS
+        };
         let (mut wire, mut logical, max_entry) = match budget {
             RepeatBudget::Ordinary { room, expand } => {
                 let total = if expand {
@@ -470,7 +478,7 @@ impl Link {
         };
         for i in (0..self.flights.len()).rev() {
             let (end, sent) = self.flights[i];
-            if now.saturating_sub(sent) >= REPEAT_WINDOW_MS {
+            if now.saturating_sub(sent) >= window {
                 break;
             }
             let start = if i == 0 {
@@ -487,7 +495,7 @@ impl Link {
                     return first;
                 }
                 // On an impaired link never cross a frame boundary with
-                // the extra allowance. The ordinary suffix is unchanged.
+                // the extra allowance. Keep the ordinary byte budget.
                 if same_frame
                     && logical - entry.original_len < HISTORY_BYTES - PIGGYBACK_BYTES
                     && first < self.sent_next

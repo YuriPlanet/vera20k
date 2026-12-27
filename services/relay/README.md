@@ -462,10 +462,15 @@ When the measured RTT rises by at least 64 ms above the recent minimum,
 the sender also checks that the oldest flight has waited at least that
 minimum RTT and the cumulative ACK did not advance. These conditions
 together, or a second repair of the same missing entry, limit the extra
-history on that direction for two minimum RTTs. Keep the newest 150-byte
-suffix as before. Use the extra space only to finish the frame of the
-oldest included entry. No other frame can consume it during this interval.
-New entries, repairs and their deadlines keep their usual priority.
+history on that direction for two minimum RTTs. During this interval the
+extra space beyond the newest 150-byte suffix can only finish the frame
+of the oldest included entry.
+
+When expanded history is enabled and that direction is under pressure,
+packets carrying new entries repeat only entries sent less than 108 ms
+ago (three fast refresh intervals). These packets go out twice. A refresh
+without new entries keeps the 150 ms window. New entries, repairs and
+their deadlines keep their usual priority.
 
 Eligibility uses original sizes before command compression. The threshold
 for large FEC stays at 150 bytes of original entries. Datagram space and
