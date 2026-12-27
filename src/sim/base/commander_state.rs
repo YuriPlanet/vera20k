@@ -308,6 +308,17 @@ impl std::hash::Hash for Strategy {
     }
 }
 
+/// One independently staged assault, persisted across commander updates.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FrontOrder {
+    pub target: u64,
+    pub goal: (u16, u16),
+    pub stage: (u16, u16),
+    pub units: Vec<u64>,
+    pub since: u32,
+    pub launch: Option<u32>,
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -345,6 +356,12 @@ pub struct ArmyState {
     pub retreat_frame: u32,
     /// The attack under way, for its report when it ends.
     pub attack: Option<AttackRecord>,
+    /// Staging and launched groups that have their own objectives.
+    #[serde(default)]
+    pub fronts: Vec<FrontOrder>,
+    /// First frame to try another pair after a cancelled assault.
+    #[serde(default)]
+    pub front_retry: u32,
     /// The units of the attack under way: those that set out and those that
     /// caught up with them.
     pub wave: Vec<u64>,
@@ -634,6 +651,9 @@ pub struct TeamReport {
     pub front_raw_odds: i64,
     /// Target valuation score of `front_ping`.
     pub front_score: i64,
+    /// Assigned sector and estimated travel frames at assembly, never a route or enemy ID.
+    #[serde(default)]
+    pub approach_time: Option<((u16, u16), u32)>,
     /// Member's current land army mode.
     pub mode: Mode,
     /// Frame when the current land army mode started (`ArmyState::mode_frame`).

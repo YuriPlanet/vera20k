@@ -83,6 +83,26 @@ fn a_channel_requires_two_separate_seas_including_the_ships_own() {
     assert_eq!(joins_water(1,1,ZONE_INVALID), None);
 }
 
+// Take the first commander turn after each 180-frame boundary. A shorter
+// fixed window can fall between every pair of turns for a slower commander.
+fn channel_scan_due(frame: u32, think_frames: i32) -> bool {
+    frame % 180 < think_frames.max(1) as u32
+}
+
+#[test]
+fn naval_scans_cannot_miss_the_window_between_turns() {
+    for interval in [1u32, 17, 30, 45, 60, 77, 180, 240] {
+        for offset in 0..interval {
+            for frame in (offset..1080).step_by(interval as usize) {
+                let crossed = frame < interval || (frame - interval) / 180 != frame / 180;
+                assert_eq!(channel_scan_due(frame, interval as i32), crossed);
+            }
+        }
+    }
+    let scans: Vec<_> = (32..540).step_by(60).filter(|&f| channel_scan_due(f, 60)).collect();
+    assert_eq!(scans, [32, 212, 392]);
+}
+
 // A naval passage is independent of shelling a crowded bridge deck.
 // Search once per nearby fleet, then verify only the chosen span on later thinks.
 fn channel(
@@ -238,10 +258,11 @@ pub(super) fn blow_bridges(
     home_reach: Option<Reach>,
     enemy_home: Option<(u16, u16)>,
     units: &[&Own],
-    loaded_decks: bool,
+    tuning: &BrainTuning,
     log: &mut Vec<String>,
 ) {
     let frame = view.frame;
+    let loaded_decks = tuning.blow_bridges;
     state
         .blown
         .retain(|&(_, at)| frame.saturating_sub(at) < BLOWN_FRAMES);
@@ -284,7 +305,7 @@ pub(super) fn blow_bridges(
         cease_fire(state, orders, units, &[]);
         return;
     };
-    let channel = if bridges.is_empty() && (state.blowing.is_some() || frame % 180 < 30) {
+    let channel = if bridges.is_empty() && (state.blowing.is_some() || channel_scan_due(frame, tuning.think_frames)) {
         channel(sim, profiles, units, view, to, state.blowing.map(|b| b.0))
     } else {
         None
@@ -503,7 +524,7 @@ pub(super) fn engineers(
             if view.unit(id).is_some_and(|u| !u.in_team && !u.docked && u.kind == Kind::Engineer)
                 && !state.boarding.contains_key(&id)
                 && view.contact(trip.hut).is_some_and(|e|
-                    view.enemies.contains(&e.owner) && sim.interner().resolve(e.type_id).eq_ignore_ascii_case("CAOUTP"))
+                    view.enemies.contains(&e.owner) && profiles.get(e.type_id).is_some_and(|p| p.tech_site == Some(TechSite::Outpost)))
             {
                 orders.push([Command::Stop { entity_id: id }]);
             }
@@ -1072,16 +1093,6 @@ pub(super) fn engineer_goes(
     true
 }
 
-fn deniable(name: &str) -> bool {
-    ["CAOILD", "CAAIRP", "CATHOSP", "CAMACH"].iter().any(|id| name.eq_ignore_ascii_case(id))
-}
-
-#[test]
-fn only_deny_captured_economic_and_support_sites() {
-    for id in ["CAOILD", "CAAIRP", "CATHOSP", "CAMACH"] { assert!(deniable(id)); }
-    for id in ["CABHUT", "CAOUTP", "CAHOSP", "GACNST"] { assert!(!deniable(id)); }
-}
-
 // Prefer recapture. Deny the bonus only when a recent attempt failed or the
 // defenders block an engineer, and a gun can fire without advancing.
 fn deny_after_capture_check(failed: bool, defended: bool, engineer: bool) -> bool {
@@ -1091,10 +1102,10 @@ fn deny_after_capture_check(failed: bool, defended: bool, engineer: bool) -> boo
 /// An earlier attack can continue between salvos even without a new order.
 /// Check after engineers have picked their sites, including trips begun now.
 pub(super) fn protect_recapture(
-    sim: &Simulation, view: &View, state: &mut ArmyState, orders: &mut Orders<'_>,
+    view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
 ) {
     let protected: BTreeSet<_> = view.seen.iter()
-        .filter(|site| site.kind.building() && deniable(sim.interner().resolve(site.type_id)))
+        .filter(|site| profiles.get(site.type_id).is_some_and(|p| p.tech_site == Some(TechSite::Support)))
         .filter(|site| state.hut_trips.values().any(|trip| trip.hut == site.id)
             || view.own.iter().any(|u| u.kind == Kind::Engineer
                 && distance_sq(u.cell, site.cell) <= 12 * 12))
@@ -1114,12 +1125,12 @@ pub(super) fn protect_recapture(
 }
 
 pub(super) fn deny_enemy_tech(
-    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
+    view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
 ) {
-    for site in view.contacts().filter(|e| !e.invulnerable && view.enemies.contains(&e.owner)
-        && (deniable(sim.interner().resolve(e.type_id))
-            || sim.interner().resolve(e.type_id).eq_ignore_ascii_case("CAOUTP"))) {
-        let outpost = sim.interner().resolve(site.type_id).eq_ignore_ascii_case("CAOUTP");
+    for site in view.contacts().filter(|e| !e.invulnerable && view.enemies.contains(&e.owner)) {
+        let Some(target) = profiles.get(site.type_id) else { continue };
+        let Some(role) = target.tech_site else { continue };
+        let outpost = role == TechSite::Outpost;
         let engineer = state.hut_trips.values().any(|trip| trip.hut == site.id)
             || view.own.iter().any(|u| u.kind == Kind::Engineer && distance_sq(u.cell, site.cell) <= 12 * 12);
         let defended = view.contacts().any(|e| (e.kind.fights() || e.kind == Kind::Defense)
@@ -1133,7 +1144,6 @@ pub(super) fn deny_enemy_tech(
         if !outpost && engineer {
             continue;
         }
-        let Some(target) = profiles.get(site.type_id) else { continue };
         let mut candidates: Vec<_> = view.army().filter(|u| start || continuing(u)).collect();
         candidates.sort_by_key(|u| (!continuing(u), u.kind != Kind::Naval, u.id));
         for u in candidates {
@@ -1160,4 +1170,70 @@ fn recapture_has_priority_over_denying_tech() {
     assert!(!deny_after_capture_check(true, true, true));
     assert!(deny_after_capture_check(true, false, false));
     assert!(deny_after_capture_check(false, true, false));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn recapture_and_denial_use_the_benefits_of_renamed_sites() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use super::tests::{engineer_at, huts_view};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=RIG\n1=WORKSHOP\n2=CLINIC\n3=STRIP\n4=PORT\n5=CAOILD\n6=HOME\n7=HUT\n8=AASHOP\n\
+         [RIG]\nCapturable=yes\nNeedsEngineer=yes\nProduceCashAmount=20\n\
+         [WORKSHOP]\nCapturable=yes\nNeedsEngineer=yes\nUnitsGainSelfHeal=1\n\
+         [CLINIC]\nCapturable=yes\nNeedsEngineer=yes\nInfantryGainSelfHeal=1\n\
+         [STRIP]\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon2=Drop\n\
+         [AASHOP]\nCapturable=yes\nNeedsEngineer=yes\nUnitRepair=yes\nPrimary=AirGun\n\
+         [AirGun]\nRange=8\nDamage=60\nROF=20\nWarhead=AP\nProjectile=Flak\n\
+         [Flak]\nAA=yes\nAG=no\n\
+         [PORT]\nCapturable=yes\nNeedsEngineer=yes\nUnitRepair=yes\nPrimary=Gun\n\
+         [CAOILD]\nCapturable=yes\nNeedsEngineer=yes\n\
+         [HOME]\nCapturable=yes\nUnitRepair=yes\nPrimary=Gun\n\
+         [HUT]\nCapturable=yes\nNeedsEngineer=yes\nBridgeRepairHut=yes\nProduceCashAmount=5\n\
+         [SuperWeaponTypes]\n0=Drop\n[Drop]\nType=ParaDrop\n\
+         [VehicleTypes]\n0=TANK\n[TANK]\nStrength=400\nSpeed=6\nPrimary=Gun\n\
+         [Gun]\nRange=8\nDamage=60\nROF=20\nWarhead=AP\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 5, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let key = |name| sim.interner().get(name).unwrap();
+    let role = |name| profiles.get(key(name)).unwrap().tech_site;
+    for name in ["RIG", "WORKSHOP", "CLINIC", "STRIP", "AASHOP"] {
+        assert_eq!(role(name), Some(TechSite::Support), "{name}");
+    }
+    assert_eq!(role("PORT"), Some(TechSite::Outpost));
+    for name in ["CAOILD", "HOME", "HUT"] {
+        assert_eq!(role(name), None, "{name}");
+    }
+
+    let tank = Own {
+        type_id: key("TANK"),
+        kind: Kind::Vehicle,
+        category: crate::map::entities::EntityCategory::Unit,
+        ..engineer_at(1, (12, 10))
+    };
+    let mut view = huts_view(300, vec![tank], vec![]);
+    let enemy = key("Americans");
+    view.enemies.push(enemy);
+    view.seen.push(Seen {
+        id: 3, owner: enemy, type_id: key("RIG"), kind: Kind::Building,
+        cell: (18, 10), hp: 500, on_bridge: false, cargo: vec![], invulnerable: false,
+    });
+    let mut state = ArmyState::default();
+    state.hut_fails.push((3, 299));
+    let mut orders = Orders::new(view.owner, 300, 300);
+    deny_enemy_tech(&view, &profiles, &mut state, &mut orders);
+    assert_eq!(state.orders[&1].target, 3);
+    view.own.push(engineer_at(2, (17, 10)));
+    let mut orders = Orders::new(view.owner, 301, 301);
+    protect_recapture(&view, &profiles, &mut state, &mut orders);
+    assert!(!state.orders.contains_key(&1));
+    assert!(orders.into_groups().into_iter().flatten().any(|order|
+        matches!(order.payload, Command::Stop { entity_id: 1 })
+    ));
 }
