@@ -978,6 +978,7 @@ fn think_with_cache(
     if tuning.keep_capture_fate {
         capture_fate::leave_to_fate(&mut view, sim, rules, &mut state.army.raiders);
     }
+    let sell_captures = controls_forces && tuning.next_gen;
     view.remember(&mut state.memory);
     state.army.scout = None;
     state.army.strategy.scouting = Default::default();
@@ -1078,6 +1079,9 @@ fn think_with_cache(
                 &mut log,
             );
         }
+        // Last Stand owns liquidation. It weighs outstanding production
+        // and the last building before issuing a single sale.
+        state.army.pending_sales.clear();
         return (orders.into_groups(), log);
     }
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
@@ -1155,6 +1159,9 @@ fn think_with_cache(
             );
         }
     }
+    army::captured_sites::sell_captures(
+        sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures,
+    );
     let mut groups = orders.into_groups();
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
@@ -1349,6 +1356,12 @@ fn think_with_cache(
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     let own_army = production::own_force(&view, profiles);
     let own_army_value = own_army.value;
+    let raids_enabled = plans_strategy && tuning.multi_tactics && !tuning.turtle
+        && !module_claims(sim.houses(), sim.ext_modules(), owner, vera20k_wasm_ext_abi::DOMAIN_ABILITIES);
+    let raid_engineer = raids_enabled && free_engineers == 0 && state.army.insertions.len() < 2
+        && frame >= state.army.insertion_retry && own_army_value >= 5000 && money >= 2000
+        && army::insertion::opportunity(sim, rules, &view, profiles, &state.army, &roster);
+    let wants_engineer = wants_engineer || raid_engineer;
     let expand_early = tuning.early_expansion_enabled();
     let last_raid = (state.army.raid > 0)
         .then_some(state.army.raid_frame)
@@ -1472,18 +1485,22 @@ fn think_with_cache(
     let spy_window = tuning.multi_tactics
         && !tuning.turtle
         && factories.barracks > 0
-        && land_reach
+        && !state.army.insertions.iter().any(|r| r.spy)
         && frame >= 3600
         && (frame % 4500) < 900
         && own_army_value >= 5000
         && money >= 1500
         && !has_live_spy;
+    let spy_passenger = if spy_window && !land_reach && raids_enabled {
+        army::insertion::spy_for_ride(sim, rules, &view, profiles, &state.army, &roster)
+    } else {
+        None
+    };
     let wants_spy = spy_window
-        && profiles.spy_infantry_ids().iter().any(|&type_id| {
-            sim.interner()
-                .object_type(type_id, rules)
+        && (spy_passenger.is_some() || (land_reach && profiles.spy_infantry_ids().iter().any(|&type_id| {
+            sim.interner().object_type(type_id, rules)
                 .is_some_and(|object| roster.can_build(sim, rules, object))
-        })
+        })))
         && state.memory.objects.values().any(|object| {
             object.building
                 && profiles
@@ -1554,6 +1571,7 @@ fn think_with_cache(
         incoming_siege: tuning.next_gen && groups::siege_inbound(&view, profiles, &state.army.groups),
         siege_pressure,
         wants_spy,
+        spy_passenger,
         detector: watch
             .short()
             .then(|| army::spy_watch::detector_with_roster(sim, rules, profiles, owner, Some(&roster)))

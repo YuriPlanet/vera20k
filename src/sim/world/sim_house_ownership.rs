@@ -1991,6 +1991,11 @@ fn apply_owner_swap_and_house_counters(
     if category == EntityCategory::Structure {
         if let Some(house) = houses.get_mut(&old_owner) {
             house.record_lost_building(stable_id);
+            // Even if the building comes back before the next decision,
+            // a sale requested by its former owner is no longer valid.
+            if let Some(commander) = house.vera_commander_mut() {
+                commander.army.pending_sales.remove(&stable_id);
+            }
         }
         if let Some(house) = houses.get_mut(&new_owner) {
             house.forget_lost_building(stable_id);

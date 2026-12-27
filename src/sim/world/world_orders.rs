@@ -3887,6 +3887,15 @@ impl Simulation {
                     .get(engineer_id)
                     .map(|engineer| engineer.owner())
                 {
+                    // The callbacks above can change either house. Check the
+                    // live owners now, and confirm the handoff before recording it.
+                    let hostile = self.substrate.entities.get_if_object_alive(building_id)
+                        .is_some_and(|b| {
+                            b.initial_owner() != capture_owner
+                                && !b.seldom.mind_control.is_mind_controlled()
+                                && self.houses.get(&b.owner()).is_some_and(|h| !h.multiplay_passive())
+                                && !self.house_alliances.is_allied(&self.interner, capture_owner, b.owner())
+                        });
                     announce_building_capture(
                         &self.substrate.entities,
                         &mut self.interner,
@@ -3904,6 +3913,28 @@ impl Simulation {
                         registry,
                         context.effects(),
                     );
+                    if hostile
+                        && self.substrate.entities.get_if_object_alive(building_id)
+                            .is_some_and(|b| b.owner() == capture_owner)
+                        && !crate::sim::ext_modules::module_claims(
+                            &self.houses,
+                            &self.ext_modules,
+                            capture_owner,
+                            vera20k_wasm_ext_abi::DOMAIN_FORCES
+                                | vera20k_wasm_ext_abi::DOMAIN_PRODUCTION
+                                | vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
+                        )
+                        && let Some(house) = self.houses.get_mut(&capture_owner)
+                        && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+                        && let Some(commander) = house.vera_commander_mut()
+                    {
+                        commander.army.note_engineer_capture(
+                            building_id,
+                            engineer_id,
+                            native_type_index,
+                            self.session.battle_frame(),
+                        );
+                    }
                     if restore_derelict_power
                         && self
                             .houses

@@ -52,6 +52,7 @@ fn local_engineer(sim: &Simulation, view: &View, state: &ArmyState, id: u64, cel
         u.kind == Kind::Engineer
             && !u.in_team
             && !u.docked
+            && !insertion::reserved(state, u.id)
             && !state.boarding.contains_key(&u.id)
             && state.hut_trips.get(&u.id).is_none_or(|t| t.hut == id)
             && distance_sq(u.cell, cell) < 100
@@ -100,6 +101,7 @@ pub(crate) fn request_shuttle(
         u.kind == Kind::Engineer
             && !u.in_team
             && !u.docked
+            && !insertion::reserved(state, u.id)
             && !state.boarding.contains_key(&u.id)
             && !state.hut_trips.contains_key(&u.id)
             && u.mission != Some(MissionType::Capture)
@@ -329,6 +331,44 @@ pub(super) fn committed_to_trip(view: &View, state: &ArmyState, unit: &Own) -> b
             .any(|d| d.lift == unit.id || d.passengers.contains(&unit.id))
 }
 
+/// Neither a ride to a derrick nor an offensive raid should take
+/// the engineer needed at a reachable site that grants a power.
+pub(super) fn preferred_power(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    state: &ArmyState,
+    eng: &Own,
+    foot: Reach,
+) -> Option<u64> {
+    view.tech
+        .iter()
+        .filter(|&&(id, cell)| {
+            super::super::prefers_tech_power(
+                sim,
+                rules,
+                view.owner,
+                id,
+                distance_sq(eng.cell, cell),
+            ) && state
+                .tech_ride
+                .is_none_or(|ride| ride.returning || ride.target != id)
+                && !hut_given_up(state, id, view.frame)
+                && !state.hut_trips.values().any(|trip| trip.hut == id)
+                && reaches(sim, foot, cell, 3)
+                && super::super::safe_for_engineer(view, true, cell)
+        })
+        .min_by_key(|&&(id, cell)| {
+            (
+                view.contact(id)
+                    .is_some_and(|e| view.enemies.contains(&e.owner)),
+                distance_sq(eng.cell, cell),
+                id,
+            )
+        })
+        .map(|&(id, _)| id)
+}
+
 fn plan(
     sim: &Simulation,
     rules: &RuleSet,
@@ -344,6 +384,7 @@ fn plan(
             && !u.docked
             && !committed_to_trip(view, state, u)
             && !orders.held(u.id)
+            && !insertion::reserved(state, u.id)
             && !state.boarding.contains_key(&u.id)
             && !state.hut_trips.contains_key(&u.id)
             && u.mission != Some(MissionType::Capture)
@@ -351,32 +392,7 @@ fn plan(
         let Some(foot) = reach_of(sim, profiles, eng) else {
             continue;
         };
-        // The shuttle picks first. Leave this engineer free to walk to a
-        // useful local site instead of reserving a seat for a distant derrick.
-        let preferred = view
-            .tech
-            .iter()
-            .filter(|&&(id, cell)| {
-                super::super::prefers_tech_power(
-                    sim,
-                    rules,
-                    view.owner,
-                    id,
-                    distance_sq(eng.cell, cell),
-                ) && !hut_given_up(state, id, view.frame)
-                    && !state.hut_trips.values().any(|trip| trip.hut == id)
-                    && reaches(sim, foot, cell, 3)
-                    && super::super::safe_for_engineer(view, true, cell)
-            })
-            .min_by_key(|&&(id, cell)| {
-                (
-                    view.contact(id)
-                        .is_some_and(|e| view.enemies.contains(&e.owner)),
-                    distance_sq(eng.cell, cell),
-                    id,
-                )
-            })
-            .map(|&(id, _)| id);
+        let preferred = preferred_power(sim, rules, view, state, eng, foot);
         for &(id, c) in &view.tech {
             if preferred.is_some_and(|best| best != id) {
                 continue;
@@ -399,6 +415,7 @@ fn plan(
                     && !u.docked
                     && u.passengers == 0
                     && !orders.held(u.id)
+                    && !insertion::reserved(state, u.id)
                     && !state.boarding.values().any(|&(to, _)| to == u.id)
                     && !committed_to_trip(view, state, u)
                     && !u.deployed
@@ -869,8 +886,17 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
     }
 }
 
-fn fits(sim: &Simulation, rules: &RuleSet, carrier: &Own, passenger: &Own) -> bool {
+pub(super) fn fits(sim: &Simulation, rules: &RuleSet, carrier: &Own, passenger: &Own) -> bool {
     accepts(sim, rules, carrier.type_id, passenger.type_id)
+}
+
+pub(super) fn fits_type(
+    sim: &Simulation,
+    rules: &RuleSet,
+    carrier: &Own,
+    passenger: InternedId,
+) -> bool {
+    accepts(sim, rules, carrier.type_id, passenger)
 }
 
 fn accepts(sim: &Simulation, rules: &RuleSet, carrier: InternedId, passenger: InternedId) -> bool {
