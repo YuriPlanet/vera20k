@@ -499,8 +499,8 @@ fn slow_free_flying_bombers_scatter_ground_units() {
 /// Estimate exposure to one bomb, allowing for armor and splash falloff.
 // A cell shot replaces the engine mission. Remember the building until
 // the bomber clears the contact, even if the gun moves between thinks.
-const RESUMING_RUN: u8 = 30;
-const PASSING_SHOT: u8 = 31;
+const RESUMING_RUN: u8 = 33;
+const PASSING_SHOT: u8 = 34;
 
 /// Keep the building as the mission even when taking a passing shot.
 #[allow(clippy::too_many_arguments)]
