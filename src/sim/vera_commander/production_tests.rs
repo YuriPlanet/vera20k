@@ -543,3 +543,27 @@ fn a_replacement_mcv_keeps_the_shared_queue_ahead_of_a_bombardment_ship() {
     assert!(!rebuild.naval_first);
     assert_eq!(rebuild.unit[0], index(&rules, ObjectCategory::Vehicle, "MCV"));
 }
+
+#[test]
+fn airborne_recruits_remain_available_when_foot_infantry_must_wait() {
+    for fly in ["yes", "no"] {
+        let (rules, mut sim, owner) = arena_with(12000,&format!(
+            "[InfantryTypes]\n1=LIGHT\n[LIGHT]\nStrength=150\nSpeed=8\nJumpJet={fly}\nCost=600\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAPILE\nPrimary=Rifle\n"));
+        sim.spawn_object("GAPILE", "Russians", 12, 6, 0, &rules).unwrap();
+        sim.houses_mut_for_test().get_mut(&owner).unwrap().grant_veteran_infantry();
+        for x in 8..18 {
+            sim.spawn_object("E1","Russians",x,14,0,&rules).unwrap();
+        }
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, &sim);
+        let buildings = enemy(&sim,&profiles,"GAWEAP",2);
+        let situation = Situation {
+            enemy: buildings.clone(), enemy_static: buildings,
+            stranded_army:1, ..Situation::default()
+        };
+        let tuning=BrainTuning{next_gen:true,..Default::default()};
+        let (p,_) = plan(&sim,&rules,&view,&profiles,&factories,&situation,&tuning);
+        assert_eq!(p.infantry.contains(&index(&rules,ObjectCategory::Infantry,"LIGHT")),fly=="yes","{fly}: {:?}",p.infantry);
+    }
+}
