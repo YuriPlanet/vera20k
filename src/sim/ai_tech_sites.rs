@@ -406,10 +406,7 @@ fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
         return None;
     }
     let scene = read_scene(test)?;
-    if !scene.ground_defenses.iter().any(|&cell| distance(cell, scene.center) <= 12)
-        || !scene.raids.is_empty() {
-        return None;
-    }
+    let guarded = scene.ground_defenses.iter().any(|&cell| distance(cell, scene.center) <= 12);
     let (w, h) = foundation_size(ty);
     let mut candidates = Vec::new();
     for (id, entity) in test.substrate.entities.iter_sorted() {
@@ -418,15 +415,29 @@ fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
             continue;
         }
         let Some(airport) = test.interner.object_type(entity.type_ref(), test.rules) else { continue };
-        if !airport.construction_yard && !provides_paradrop(test.rules, airport) {
+        if !airport.construction_yard && (!guarded || !provides_paradrop(test.rules, airport)) {
             continue;
         }
         let (aw, ah) = foundation_size(airport);
         let at = (i32::from(entity.position.rx()) + aw / 2, i32::from(entity.position.ry()) + ah / 2);
-        if distance(at, scene.center) <= 14 || scene.ground_defenses.iter().any(|&d| distance(at, d) <= 7) {
+        if distance(at, scene.center) <= 14 || scene.ground_defenses.iter().any(|&d| distance(at, d) <= 10) {
             continue;
         }
-        let Some(&front) = scene.threats.iter().min_by_key(|&&t| distance(at, t)) else { continue };
+        let attacker = if airport.construction_yard {
+            test.houses.get(&test.owner)?.vera_commander()?.memory.objects.values()
+                .filter(|e| !e.building && !e.lost && e.owner != test.owner
+                    && !test.alliances.is_allied(test.interner, test.owner, e.owner)
+                    && test.session.battle_frame().saturating_sub(e.seen) <= RAID_FRAMES)
+                .filter(|e| test.interner.object_type(e.type_id, test.rules)
+                    .is_some_and(|t| !t.naval && t.primary().is_some()))
+                .map(|e| (i32::from(e.cell.0), i32::from(e.cell.1)))
+                .filter(|&cell| distance(at, cell) <= 24 && distance(at, cell) < distance(scene.center, cell))
+                .min_by_key(|&cell| distance(at, cell))
+        } else { None };
+        if attacker.is_none() && (!scene.raids.is_empty() || airport.construction_yard) {
+            continue;
+        }
+        let Some(front) = attacker.or_else(|| scene.threats.iter().copied().min_by_key(|&t| distance(at, t))) else { continue };
         if distance(at, front) >= distance(scene.center, front) {
             continue;
         }
@@ -435,7 +446,7 @@ fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
             for dx in -5..=5 {
                 let cell = (at.0 + dx, at.1 + dy);
                 if distance(cell, at) <= 5 && distance(cell, front) < distance(at, front) {
-                    candidates.push((distance(cell, front), cell.0 - w / 2, cell.1 - h / 2, level));
+                    candidates.push(((attacker.is_none(), distance(cell, front)), cell.0 - w / 2, cell.1 - h / 2, level));
                 }
             }
         }
