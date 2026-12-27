@@ -101,6 +101,7 @@ pub(crate) fn prepare(
                 // Only the actual descending payload can justify a sale.
                 return production
                     && b.descending
+                    && !bridges::deck_at(sim, b.cell)
                     && b.forecast(sim, rules, u.id).is_some_and(|d| d >= u.hp);
             }
             infantry
@@ -230,7 +231,8 @@ fn only_launched_missiles_preempt_orders_and_only_lethal_payloads_sell() {
         },
     )]];
     for (n, wh) in ["BURST", "LIFT", "BURST"].into_iter().enumerate() {
-        let mut p = ProjectilePayload::new(500, sim.interner_mut_for_test().intern(wh), None, false);
+        let mut p =
+            ProjectilePayload::new(500, sim.interner_mut_for_test().intern(wh), None, false);
         if n == 2 {
             p = p.with_installed_weapon(Some(sim.interner_mut_for_test().intern("NukePayload")));
         }
@@ -243,6 +245,13 @@ fn only_launched_missiles_preempt_orders_and_only_lethal_payloads_sell() {
             p,
         );
         sim.set_logic_order_for_test(vec![100 + n as u64]);
+        if n == 2 {
+            assert!(nuclear_impacts(&sim, &rules).is_empty());
+            sim.projectiles_mut_for_test()
+                .get_mut(102)
+                .unwrap()
+                .set_velocity_for_test(crate::sim::projectile::ProjectileVelocity::new(0, 0, -100));
+        }
         let result = prepare(&sim, &rules, &profiles, &view, &state, true);
         if n == 0 {
             assert!(result.assigned.is_empty());

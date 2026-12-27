@@ -378,7 +378,6 @@ pub(crate) fn current_armor_multiplier(
 /// Build the native ReceiveDamage value ABI for one ordered area or direct
 /// receiver record and run the shared receiver exactly once. The returned
 /// signed HP delta is the only health input consumed by `commit_damage_events`.
-#[cfg(test)]
 pub(super) fn resolve_receive_damage(
     event: &EntityDamageEvent,
     entities: &EntityStore,

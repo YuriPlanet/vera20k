@@ -510,3 +510,16 @@ pub fn can_target_house(
         flags.contains(AffectedHouse::ENEMIES)
     }
 }
+
+/// Preview a single receiver packet without mutating health or firing callbacks.
+pub(crate) fn forecast_packet(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    event: &EntityDamageEvent,
+) -> Option<i32> {
+    let hit = receiver_call::resolve_receive_damage(
+        event, sim.entities(), rules, sim.interner(), sim.houses(), sim.house_alliances(),
+        sim.session().no_damage(), sim.session().tick(), sim.resolved_terrain(), None,
+    )?.outcome;
+    hit.apply_object_damage.then_some(hit.hp_delta)
+}

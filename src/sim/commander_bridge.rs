@@ -1188,19 +1188,11 @@ mod tests {
 /// Ares excludes naval yards from this shield.
 pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     crate::sim::production::unit_war_factory_contact(
-        sim.occupancy(),
-        sim.entities(),
-        sim.interner(),
-        id,
-        rules,
-    )
-    .is_some_and(|factory| {
-        !rules.ares()
-            || !sim
-                .entities()
-                .get(factory)
-                .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
-                .is_some_and(|ty| ty.naval)
+        sim.occupancy(), sim.entities(), sim.interner(), id, rules,
+    ).is_some_and(|factory| {
+        !rules.ares() || !sim.entities().get(factory)
+            .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
+            .is_some_and(|ty| ty.naval)
     })
 }
 
@@ -1213,6 +1205,7 @@ pub struct NuclearImpact<'r> {
     warhead: &'r crate::rules::warhead_type::WarheadType,
     damage: i32,
     source: u64,
+    house: Option<crate::sim::intern::InternedId>,
 }
 
 pub fn nuclear_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<NuclearImpact<'r>> {
@@ -1243,6 +1236,9 @@ pub fn nuclear_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<NuclearI
                     (rules.weapon_warhead(w)?, w.damage)
                 }
             } else {
+                if !bullet.awaiting_anim() && !(f64::from_bits(bullet.velocity().z.bits()) < 0.0) {
+                    return None;
+                }
                 let installed = payload.installed_weapon()?;
                 let weapon = custom.map(|v| v.0).or(stock)?;
                 if i.get(&weapon.id) != Some(installed) {
@@ -1261,6 +1257,11 @@ pub fn nuclear_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<NuclearI
                 warhead,
                 damage,
                 source: bullet.source_id(),
+                house: sim
+                    .entities()
+                    .get(bullet.source_id())
+                    .map(|s| s.owner())
+                    .or(bullet.firer_house()),
             })
         })
         .collect()
@@ -1270,7 +1271,7 @@ impl NuclearImpact<'_> {
     /// Direct damage across occupied foundation cells, without speculative fires, radiation or
     /// secondary explosions. Skip shielded objects for irreversible sales.
     pub fn forecast(&self, sim: &Simulation, rules: &RuleSet, id: u64) -> Option<i32> {
-        use crate::sim::combat::{damage, receiver_divisors};
+        use crate::sim::combat::{EntityDamageEvent, forecast_packet};
         let e = sim.entities().get(id)?;
         let ty = sim.interner().object_type(e.type_ref(), rules)?;
         if ty.immune
@@ -1333,29 +1334,13 @@ impl NuclearImpact<'_> {
         } else {
             hits.push(distance(e.position.rx(), e.position.ry()));
         }
-        let divisors = receiver_divisors(
-            e,
-            Some(ty),
-            rules,
-            sim.interner(),
-            sim.houses(),
-            e.phobos_armor_multiplier(),
-        );
-        Some(
-            hits.into_iter()
-                .filter(|&d| d <= splash_threshold_leptons(spread))
-                .map(|distance| {
-                    damage::kernel::apply_warhead_damage(
-                        damage::receive::defence_divides(self.damage, &divisors),
-                        self.warhead.cell_spread_f64,
-                        self.warhead.percent_at_max_f64,
-                        self.warhead.interaction(ty.armor_id()).multiplier(),
-                        distance as i32,
-                        false,
-                        rules.combat_damage.max_damage,
-                    )
-                })
-                .fold(0i32, i32::saturating_add),
-        )
+        let wh = sim.interner().get(&self.warhead.id)?;
+        hits.into_iter()
+            .filter(|&d| d <= splash_threshold_leptons(spread))
+            .try_fold(0i32, |total, d| {
+                let event =
+                    EntityDamageEvent::area(id, self.damage, d as i32, self.source, self.house, wh);
+                Some(total.saturating_add(forecast_packet(sim, rules, &event)?))
+            })
     }
 }
