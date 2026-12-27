@@ -5009,9 +5009,9 @@ fn repair_vehicles(
             }
             orders.issue_attack(state, &[*repairer], vehicle.id);
         } else if let Some(spot) = behind
-            && distance_sq(repairer.cell, spot) > 9
+            && distance_sq(repairer.cell, spot) > 36
         {
-            orders.move_to(state, &[*repairer], spot);
+            orders.reposition(state, repairer, spot);
         }
     }
     repairers.iter().map(|(repairer, _)| repairer.id).collect()

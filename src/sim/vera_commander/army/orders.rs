@@ -239,7 +239,7 @@ impl<'a> Orders<'a> {
                 && last.kind == INTERCEPT
                 && distance_sq(decode_cell_key(last.target), cell) <= 36
                 && self.frame.saturating_sub(last.frame) < 210
-                && (!self.repeat(u, last, Some(cell)) || distance_sq(u.cell, cell) <= 36)
+                && !self.repeat(u, last, Some(cell))
             {
                 last.frame = self.frame;
             } else {
@@ -803,6 +803,9 @@ fn defenders_finish_a_fight_before_returning_to_rally() {
         let mut next = turn(30);
         next.defend(&mut state, &[&unit], (44, 40));
         assert!(next.groups().is_empty());
+        unit.mission = Some(MissionType::AreaGuard);
+        next.defend(&mut state, &[&unit], (44, 40));
+        assert!(!next.groups().is_empty());
         turn(60).issue_attack(&mut state, &[&unit], 501);
         unit.mission = Some(MissionType::Attack);
         let mut rally = turn(90);

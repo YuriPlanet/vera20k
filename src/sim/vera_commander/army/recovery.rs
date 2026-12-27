@@ -117,7 +117,21 @@ pub(super) fn pull_back(
         (kit.repairs() && !unit.docked && !trips.contains_key(&unit.id)
             && !orders.held(unit.id) && fire(unit.cell, kit) == 0).then_some((unit, kit))
     }).collect();
-    wounded.sort_by_key(|(u, p)| (i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
+    // Finish a safe repair in progress. Otherwise every restored hit point
+    // can make a different vehicle the most urgent patient next think.
+    let mut treating = BTreeMap::new();
+    for (m, _) in &mechanics {
+        if let Some(last) = state.orders.get(&m.id)
+            && last.kind == ATTACK
+            && let Some(u) = view.unit(last.target)
+            && u.kind == Kind::Vehicle && distance_sq(m.cell,u.cell) <= 9
+            && profiles.get(u.type_id).is_some_and(|p| u.hp < p.hp && fire(u.cell,p)==0)
+        {
+            treating.entry(u.id).or_insert(m.id);
+        }
+    }
+    wounded.sort_by_key(|(u, p)| (!treating.contains_key(&u.id),
+        i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
     let mut shore_cells = BTreeSet::new();
     for (u, p) in wounded {
         if orders.held(u.id) {
@@ -229,7 +243,7 @@ pub(super) fn pull_back(
         let mechanic = mechanics.iter().filter_map(|&(m, kit)| {
             (!naval && m.id != u.id && !orders.held(m.id) && kit.repair[p.armor] > 0
                 && reachable(m.cell)).then_some(m)
-        }).min_by_key(|m| (distance_sq(u.cell, m.cell), m.id));
+        }).min_by_key(|m| (treating.get(&u.id) != Some(&m.id), distance_sq(u.cell, m.cell), m.id));
         if let Some(m) = mechanic.filter(|m| {
             bay.is_none_or(|(b, _, _)| distance_sq(m.cell, u.cell) < distance_sq(b.cell, u.cell))
         }) {
