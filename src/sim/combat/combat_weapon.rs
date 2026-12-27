@@ -3765,7 +3765,6 @@ mod tests {
 
     fn facts(kind: TechnoKind) -> AttackerFacts {
         AttackerFacts {
-            owner: InternedId::from_index(0),
             kind,
             veterancy: 0,
             current_weapon_number: 0,
