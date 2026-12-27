@@ -928,6 +928,7 @@ tell us on [Discord](https://discord.gg/kmjRUn5m5F) or
 
 - [INI roots and archive names](ini-roots.md): complete `mod.ini` `[Files]` / `[Archives]` tables and CLI inspection.
 - [INI directives](ini-directives.md): `[#include]`, `$Inherits`, and `asset ini-expand`.
+- [Multi-Mod Mode](multi-mod-mode.md): experimental ordered multi-mod composition into one ephemeral `ActiveMod`, including sequential Wasm execution.
 - [Personal rules](personal-rules.md): why `VERARULES.INI` was retired in favor of **New Mod**.
 
 ### Art, audio, movies, text, and UI

@@ -1,0 +1,277 @@
+# Multi-Mod Mode (experimental)
+
+An experimental VERA20k feature, off by default, that lets a player combine
+several installed mods in a chosen load order without altering any mod folder
+on disk.
+
+```ini
+[VERA]
+ExperimentalMaster=yes
+MultiModMode=yes
+
+[MultiMod]
+0=VERA20kExtended
+1=MyUnitPack
+2=StrongerAI
+```
+
+Players turn it on under **Options → General → Experimental** by ticking
+**Enable experimental features (master)** and **Multi-Mod Mode**. When enabled,
+**Options → Mods** switches to an ordered enable/disable list whose choices
+save under `[MultiMod]` in `VERA.INI`. When disabled — or whenever
+`ExperimentalMaster` is off — VERA20k runs the untouched single-mod path using
+`[Paths] Mod`.
+
+## Why this architecture exists: limiting blast radius and protecting determinism
+
+Across VERA20k, dozens of subsystems consume a mod through a single resolved
+directory path: `AssetManager` loose-file overlays and `mmap` backing, MIX
+archive mounting, `map::source` map lookup, `render::hd_art` packs,
+`render::movie_backdrop` widescreen art, `app::mod_files` pre-match digests,
+`app::mod_additions`, Play Profiles, crash recovery (`mod-start.txt`), and
+hidden map-picture helpers (`--prepared-mod`).
+
+Retrofitting every one of those consumers to understand `Vec<Mod>` would
+create an enormous blast radius and multiply the places where platform
+filesystem ordering, partial failures, or subtle precedence mismatches could
+introduce non-determinism across peers, platforms, or thread counts.
+
+Multi-Mod Mode avoids that entire class of risk by narrowing composition to a
+single boundary: **a composer behind `app::mods` + `util::mod_package` that
+assembles the selected mods into the exact existing `ActiveMod` contract
+(`ModFolder::Prepared` + merged `ModDefinition`)**.
+
+- Every asset, rules, map, render, audio, i18n, and network consumer sees
+  **one** mod folder and **one** manifest, exactly as it already does for a
+  single multi-part packaged mod.
+- Single-mod launches never enter the composer and keep bit-for-bit identical
+  paths, RNG streams, saves, replays, and state hashes.
+- Two players who select the same mods in the same order produce the exact
+  same staged tree, the exact same `FileList::digest()`, and the exact same
+  `multiplayer_rules_digest`. Different orders produce different digests and
+  refuse to start together before a match ever begins.
+
+## Configuration, precedence, and fast paths
+
+Multi-Mod Mode keeps its configuration strictly separate from single-mod mode:
+
+- `[Paths] Mod` is never overwritten by Multi-Mod Mode. Turning Multi-Mod Mode
+  off restores the previous single-mod selection immediately.
+- `[MultiMod]` stores the ordered load list as indexed entries (`0=<folder>`,
+  `1=<folder>`, ... up to 32 mods), written atomically via
+  `util::ini_writer::replace_ini_section`. Indexed keys avoid delimiter
+  ambiguity for folder names containing commas, semicolons, or spaces.
+- `PathsConfig` reads `ExperimentalMaster`, `MultiModMode`, and `[MultiMod]`
+  at startup so the desktop game, `--probe`, `desktop_options`, random-map
+  generation, and browser builds all resolve the exact same mod stack without
+  plumbing drift.
+- **CLI switches still win for one launch:** `--mod <folder>` and `--no-mod`
+  override both `[Paths] Mod` and `[MultiMod]`, preserving external launcher
+  and shortcut behavior.
+- **Zero-overhead fast paths inside Multi-Mod Mode:**
+  - **0 enabled mods** → `Mods.active = None` (the original unmodded game).
+  - **1 enabled mod** → bypasses composition and resolves straight through the
+    existing single-mod `ModFolder::open` path.
+  - **2+ enabled mods (`[M_0, M_1, ..., M_{n-1}]`)** → enters the composer,
+    where earlier indices are the base and later indices override earlier ones.
+
+## How the composite `ModFolder::Prepared` is built
+
+On desktop and Android, VERA20k's file access (`util::file_system`) delegates
+to native `std::fs` so large MIX archives and HD art pictures can be
+memory-mapped without copying gigabytes into RAM. The engine already solves
+ephemeral multi-layer assembly with `ModFolder::Prepared(Arc<tempfile::TempDir>)`
+in `util::mod_package`. Multi-Mod Mode reuses that exact primitive (and stages
+into `/mods/<composite_key>` inside `file_system::memory` on Web):
+
+1. **Per-mod validation before staging:** Each selected folder is opened
+   through `ModFolder::open` (so ZIP-packaged mods work seamlessly as inputs),
+   checked for encryption (`content_crypt`) when no content decoder is
+   installed, and checked against its `mod.ini` `Needs=` minimum engine
+   version. Any failed mod refuses the stack cleanly with a main-menu notice
+   and falls back to the original game.
+2. **Incompatible-stack refusal:** Mixing a classic RA2 mod with a Yuri's
+   Revenge mod, or stacking two mods that each ship an external client catalog
+   (`Resources/ClientDefinitions.ini`), is refused up front rather than
+   silently dropping half a catalog or misreading an INI family.
+3. **Hardlink-or-copy staging:** Regular files from each mod are linked into
+   the private staging directory in load order (`0..n`), falling back to
+   streaming copies across filesystems and rejecting symlinks or unsafe path
+   components. The directory drops automatically when the process exits; no
+   installed mod folder under `Mods/` is ever modified.
+
+### Deterministic composition rules per artifact class
+
+A naive file-by-file overwrite would silently break INI chaining, colliding
+expansion MIX slots, mixed map-addition packs, and multi-mod Wasm execution.
+The composer handles each artifact class explicitly inside the staged folder:
+
+| Artifact class | How the composer combines `[M_0, ..., M_{n-1}]` | Why |
+| --- | --- | --- |
+| **Loose art, audio, 3D models, maps, campaigns, `hd_art/pack/`, `widescreen/`, `Taunts/`** | Ordered overlay; later mod wins on case-insensitive relative path collisions, non-colliding files union. | Matches standard retail and `ModPackage` override semantics with zero consumer changes. |
+| **Core INI roots** (`rulesmd.ini`, `artmd.ini`, `aimd.ini`, `soundmd.ini`, `evamd.ini`, `thememd.ini`, `battlemd.ini`, `missionmd.ini`, `mapselmd.ini`, `mpmodesmd.ini`, `missionsmd.pkt`) | If 0 mods supply a root, stock loads. If 1 mod supplies it, that filename stays in `[Files]`. If 2+ mods supply it: stock-named loose roots (e.g. `rulesmd.ini`) are staged under non-shadowing basenames (`mm-00-rules.ini`, `mm-01-rules.ini`), and the composer emits a synthetic root `mm-rules.ini` referenced by `[Files] Rules=mm-rules.ini` that includes stock `rulesmd.ini` first and then each contributing mod's root in exact user order. | Modular VERA20k mods (such as VERA20k Extended's `tc-rules.ini`) declare custom `[Files]` roots that `[$Include]` retail `rulesmd.ini`. Naive overwrite would discard earlier mods or invert order. Placing retail `rulesmd.ini` first lets Phobos `SavedIncludes` read stock once and skip duplicate `1=rulesmd.ini` lines while layering every mod in exact order. Because `rules::ini_directives::process_directives` selects one include dialect per root load, the composer emits `[#include]` for pure-Ares stacks and `[$Include]` otherwise (normalizing top-level `[#include]` headers in staged copies when mixing Ares and Phobos/VERA mods). |
+| **`strings.ini`, `strings.<tag>.ini`** | Merged key-by-key in mod order (case-insensitive key match, later wins) per language tag. | Lossless text composition across mods with zero changes to `i18n`. |
+| **`veraui.ini`** | Merged section-by-section and key-by-key in mod order (later wins). | Lets HUD and `[VeraStatus]` mods stack without touching `ui::match_layout`. |
+| **Colliding MIX archives** (`expandmdNN.mix`, `ecache*.mix`, `elocal*.mix`) | Later mods keep higher `expandmdNN` slots (`99` down) and colliding archives from earlier mods shift into unused lower `NN` slots, preserving both intra-mod and cross-mod priority. Colliding `ecache*` / `elocal*` archives receive deterministic order-preserving prefixes. Over 100 total expansion archives returns an explicit error. | Prevents Mod 2's `expandmd99.mix` from silently erasing Mod 1's `expandmd99.mix`, with zero `AssetManager` changes. |
+| **`mod.ini` (`ModDefinition` + `ResourceConfig`)** | Per-mod manifests are resolved individually first, then synthesized into one staged `mod.ini`: `requires_ares`, `requires_kratos`, `requires_phobos`, `unit_command_panel`, and `radar_coverage` are OR-combined; titles combine as `"Mod A + Mod B"` (or `"Mod A + Mod B (+N)"`); `ClientInstall` from a single client-folder mod is preserved. | Preserves every mod's extension requirements and HUD defaults while keeping `ModDefinition::read` and `ResourceConfig` unchanged. |
+| **Pure map-addition mods** (`app::mod_additions`) | Detected per source mod *before* merging. If all selected mods are pure map-addition mods, their INIs stage at root with order prefixes for ordinary `MapAdditions::read`. If combined with a full mod, their INIs stage under `vera-multimod/additions/` and are listed in `vera-multimod/map-additions.ini`, which `ProcessAssets::map_additions` loads in order. | Without this, combining an AI map-addition mod with any full mod would cause `MapAdditions::read` to see `rulesmd.ini` / `.mix` files and silently disqualify the additions. |
+| **Wasm modules** (`rules.wasm`, `ui.wasm`) | If 0 or 1 mod ships `rules.wasm` (or `ui.wasm`), it stages normally at root. If 2+ mods ship either, they stage under `vera-multimod/00-rules.wasm`, `vera-multimod/01-rules.wasm`, ... alongside `vera-multimod/wasm-order.ini` recording each layer's relative path, display label, and original mod `storage_key`. | Preserves every mod's Wasm package in exact user-selected execution order while hashing everything automatically for multiplayer. |
+
+> **Full-copy INIs vs. delta INIs:** If a later mod ships a complete copy of
+> `rulesmd.ini` (such as one created by **New Mod**) rather than a delta
+> included via `[$Include]`, its stock-copied keys will overwrite earlier mods'
+> edits to those same keys when merged after them. Put total-conversion or
+> full-copy mods earlier in the load order and modular/delta mods after them.
+
+## Sequential Wasm execution (`rules.wasm` and `ui.wasm`)
+
+Wasm modules cannot be combined by file overlay or binary concatenation: each
+module owns independent linear memory, mutable globals, `vera.vars`,
+`vera.notify` IDs, operation budgets, and fault boundaries. Nor can two loaded
+slots simply share the same `ModuleSource::Mod` / `Source::Mod` key, because
+event delivery (`triggers.take(source)`), message queues (`messages.take(source)`),
+decision dispatch, fault retirement (`retire_ext_module_source`), and UI tree
+cleanup (`remove_source`) all key on module identity.
+
+VERA20k's Wasm hosts (`ExtRuntime.slots` and `UiModules.slots`) already store
+a `Vec<Slot>` and execute slots sequentially. Multi-Mod Mode extends only that
+narrow host boundary while keeping single-mod launches and the guest Wasm ABI
+untouched:
+
+### Simulation side (`rules.wasm`)
+
+- **Ordered source identity:** `ModuleSource` gains `ModLayer(u8)` ordered
+  strictly between `Mod` (layer 0) and `Map`:
+  `Mod < ModLayer(1) < ModLayer(2) < ... < Map < Bot(u8)`.
+- **Deterministic execution order:** `insert_ext_slot` already inserts in
+  `ModuleSource` order, so `on_rules`, `vera_init`, `on_scenario_start`,
+  `on_message`, `on_events`, `on_decide`, and `on_frame` run every mod's
+  `rules.wasm` in exact selected order, all ahead of the map module and bots.
+- **Isolation and budgets:** Each `ModLayer(k)` gets its own deterministic RNG
+  substream (`tag = 0x100 + k`, leaving `Mod = 0`, `Map = 1`, `Bot(s) = 2 + s`
+  unchanged), its own trigger/message queues, its own per-frame notification
+  cap, and independent fault isolation (a fault in one mod disables only that
+  mod's slot, triggers, claims, and orders). Pairwise `check_notify_collision`
+  checks all loaded modules at scenario load.
+- **Cross-layer variable visibility:** `VarStore::lookup_opt` resolves
+  `mod.<name>` (and engine lookups such as `sim::world::fuel`'s `FuelUsed`)
+  across `Mod` and all `ModLayer(_)` entries so a mod declaring engine-read
+  variables works at any position in the load order, not only slot 0.
+- **Save and hash invariance:** `HouseClaim` stores layer claims in an
+  optional `by_mod_layer: BTreeMap<u8, u8>` omitted from serialization and
+  hashing when empty; `snapshot/migration/history.rs` records the schema
+  addition so older saves migrate cleanly and single-mod saves stay identical.
+- **Client-to-sim messages:** `Command::ModuleMessage` (`ModuleMessageRecord`)
+  keeps wire source `0` for `Mod` (layer 0) and `1` for `Map`, and opens a
+  reserved wire band `128..160` mapping `128 + k` ↔ `ModuleSource::ModLayer(k)`.
+
+### Client UI side (`ui.wasm`)
+
+- **Zero guest ABI breakage:** `vera20k_wasm_ext_abi::Source` (`Mod = 0`,
+  `Map = 1`, `Player = 2`) does not change. Every mod `ui.wasm` still sees
+  `Source::Mod` in `ClientEventRecord` and `ClientView`.
+- **Host-side isolation:** `app::ui_modules` tracks a host-internal
+  `SlotOrigin` (`Mod(u8) | Map | Player`):
+  - GUI nodes use `vera20k_gui::Origin::External(1)` (`MOD_MODULE`) for
+    layer 0 and `Origin::External(100 + k)` for layer `k >= 1`, isolating node
+    ownership, pointer routing, and fault teardown with zero changes to
+    `vera20k-gui`.
+  - `LocalState` routes pending events, hotkeys, and rate-limit windows per
+    `SlotOrigin`, and sends `Command::ModuleMessage` with wire source `0` or
+    `128 + k` directly to its paired `rules.wasm` layer.
+  - Each `ui.wasm` layer opens its persistent key-value store
+    (`wasm-storage/<key>/store.bin`) under its **original mod's name/folder**
+    (recorded in `vera-multimod/wasm-order.ini`), so a mod keeps its own
+    storage whether played alone or in a multi-mod stack.
+
+## Identity, crash recovery, multiplayer agreement, and helper processes
+
+- **Composite stack key:** A 2+ mod stack receives a deterministic
+  `ActiveMod::folder` key of the form `multimod:<16-hex-sha256>` computed from
+  the ordered, ASCII-lowercased folder names. Because it is short, ASCII-safe,
+  and order-sensitive:
+  - `mod-start.txt` crash recovery (1024-byte limit) skips a crashing stack
+    once on the next start with zero changes to `StartRecord`.
+  - Play Profiles (`ActiveModProfile`) and `MapPreviews` generation folders
+    isolate each ordered stack automatically.
+- **Multiplayer hashing without touching `mod_files.rs`:** Because
+  `vera-multimod/` is a regular non-dot directory inside `ModFolder::Prepared`,
+  `app::mod_files::FileList::scan` automatically hashes every staged file,
+  every Wasm binary, `vera-multimod/wasm-order.ini`, and
+  `vera-multimod/map-additions.ini`. Peers agree if and only if they run the
+  same mod contents in the same order.
+- **Map-picture child processes (`--prepared-mod`):** `app::mods::resolve`
+  accepts `ModSwitch::Picture { folder, prepared }` directly from the parent's
+  already-staged `prepared` path without requiring `folder` (`multimod:...`)
+  to exist as a literal subfolder under `Mods/`.
+
+## Mods screen UX
+
+When Multi-Mod Mode is active, **Options → Mods** presents every installed mod
+in `Mods/` in one ordered list:
+
+- **Enabled mods** appear at the top in execution/load order, marked
+  `[1] <Title>`, `[2] <Title>`, ...
+- **Disabled mods** appear immediately below them in alphabetical order.
+- Enabled and disabled mods remain identical, untouched folders on disk;
+  highlighting any row shows the same metadata (`Author`, `About`, `Terms`,
+  `Needs`) and supports **Check Files**.
+- **Controls:**
+  - **Enable Mod / Disable Mod:** one click adds a disabled mod to the end of
+    the active order or removes an enabled mod from the order without deleting
+    anything on disk.
+  - **Move Up / Move Down:** reorders the selected enabled mod within the
+    active stack.
+  - **Disable All:** clears the active stack in one click (returning to the
+    original game).
+  - **Apply Order:** enabled whenever the edited order differs from the
+    running stack or saved `[MultiMod]` list; confirms, saves `[MultiMod]`,
+    and restarts cleanly via `Restart::Mod`.
+  - **Check Files**, **New Mod**, **Open Mods Folder** (or **Export Mod** on
+    Android), and **Back** stay available.
+- **No on-disk "Add Mod" combinator:** The traditional **Add Mod** button
+  (`mods_shell::ADD`, which offers to append ZIPs/folders permanently onto an
+  existing mod folder on disk via `ModImport::prepare_append`) and combinator
+  drag-and-drop import are disabled in Multi-Mod Mode so players never
+  confuse destructive on-disk part merging with non-destructive multi-mod
+  composition. Turn off Multi-Mod Mode (or drop folders into **Open Mods
+  Folder**) when importing a multi-part archive to disk.
+
+## Where VERA20k owns it
+
+- `util/config.rs`, `util/config/profile.rs` — `[VERA] MultiModMode=`,
+  `[MultiMod]` ordered list, and `ExperimentalMaster` gating.
+- `util/multi_mod_manifest.rs`, `util/mod_package.rs` — shared
+  `vera-multimod/` manifest parser (`WasmOrderManifest`,
+  `MapAdditionsManifest`), `composite_folder_key`, and `ModFolder` staging
+  helpers.
+- `app/multi_mod.rs` — the composite `ModFolder::Prepared` + merged
+  `ModDefinition` builder.
+- `app/mods.rs` — Multi-Mod branch in `begin` / `launch_mod` / `resolve`,
+  `keep_multi_choice`, `ModSwitch::Picture` prepared-path handling, and the
+  Mods page draft state machine.
+- `app/process_assets.rs`, `app/mod_additions.rs` — explicit manifest reader
+  for pure map-addition mods stacked with full mods.
+- `sim/ext_state/`, `sim/ext_modules/`, `sim/command.rs`,
+  `sim/snapshot/migration/history.rs` — `ModuleSource::ModLayer(u8)`,
+  cross-layer `VarStore` lookup, optional `HouseClaim::by_mod_layer`, and
+  `ModuleMessageRecord` wire band `128..160`.
+- `app/ui_modules/` — host-side `SlotOrigin`, `Origin::External(100 + k)` GUI
+  isolation, and per-layer persistent `Storage`.
+- `ui/mods_shell.rs`, `app/shell_mods.rs`, `app/frontend/mods_render.rs`,
+  `ui/main_menu_dialogs/options*`, `app/persistence/options_profile.rs`,
+  `util/play_profiles.rs` — Options toggle and Multi-Mod Mods screen UI.
+- **Untouched by design:** `assets/asset_manager/*`, `rules/*`, `map/*`,
+  `render/*`, `audio/*`, `i18n/*`, `net/*`, `app/mod_files.rs`,
+  `app/restart.rs`.
+
+## Residuals and boundaries
+
+- Stacking two full-copy `rulesmd.ini` mods overwrites keys baked into the
+  later copy; modular mods using `[$Include]` deltas compose cleanly.
+- Mixing a classic RA2 mod with a Yuri's Revenge mod, or stacking two external
+  `ClientInstall` launcher folders, is refused at startup with an explanation.
+- More than 32 simultaneously enabled mods or more than 100 combined expansion
+  `expandmdNN.mix` archives across the stack is refused at startup.
+- Multi-Mod Mode is experimental and off by default; single-mod play remains
+  the default path.
