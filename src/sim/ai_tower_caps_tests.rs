@@ -145,7 +145,12 @@ Cost=2000
 Spawns=HORNET
 SpawnsNumber=3
 TechLevel=1
+[LaunchWeapon]
+Spawner=yes
+Range=25
+Projectile=Cannon
 [DRED]
+Primary=LaunchWeapon
 Naval=yes
 Strength=800
 Cost=2000
@@ -712,4 +717,14 @@ fn a_second_launcher_needs_more_interceptors_even_when_damaged() {
         let towers = Towers { air, ..Default::default() };
         assert_eq!(towers.anti_air_cap(), expected+1);
     }
+}
+
+#[test]
+fn no_salvo_from_a_ship_that_lost_its_launcher() {
+    let mut b = base_with_rules(&RULES.replace("Spawner=yes", "Spawner=no"));
+    b.remember(1, "DRED", (25, 6), 800);
+    let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+    let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
+    let air = air_threat_of(true, memory, b.sim.interner(), &b.rules, &own);
+    assert_eq!((air.salvo,air.value), (0,0));
 }

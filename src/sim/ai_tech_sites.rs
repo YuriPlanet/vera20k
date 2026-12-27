@@ -426,17 +426,20 @@ fn missile_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
             assets.push((at, b.construction_yard || b.refinery || b.factory_type().is_some(), b.cost));
         }
     }
+    let inside = |a: (i32,i32), b: (i32,i32), r: i32| {
+        (a.0-b.0).pow(2) + (a.1-b.1).pow(2) <= r.pow(2)
+    };
     let mut candidates = Vec::new();
     for (at, important, cost) in assets {
-        let Some(&(front, _)) = ships.iter().filter(|&&(p, r)| distance(p, at) <= r)
+        let Some(&(front, _)) = ships.iter().filter(|&&(p, r)| inside(p, at, r))
             .min_by_key(|&&(p, _)| distance(p, at)) else { continue };
-        let cover = guns.iter().filter(|&&(p, r)| distance(at, p) <= r).count();
+        let cover = guns.iter().filter(|&&(p, r)| inside(at, p, r)).count();
         if cover >= 3 { continue; }
         let level = test.level(at.0, at.1);
         for dx in -radius..=radius {
             for dy in -radius..=radius {
                 let p = (at.0 + dx, at.1 + dy);
-                if distance(p, at) <= radius && distance(p, front) < distance(at, front) {
+                if inside(p, at, radius) && distance(p, front) < distance(at, front) {
                     let cluster = guns.iter().any(|&(q, _)| distance(p, q) < 3);
                     candidates.push(((cover, !important, std::cmp::Reverse(cost), cluster,
                         distance(p, front) - distance(at, front), p), level));

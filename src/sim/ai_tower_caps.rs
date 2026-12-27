@@ -249,14 +249,15 @@ fn own_buildings<'r>(
         .collect()
 }
 
-fn launch_range(rules: &RuleSet, ty: &ObjectType) -> i32 {
-    weapons(rules, ty).filter(|(w, _)| w.spawner)
-        .map(|(w, _)| cells(w)).max().unwrap_or(22)
+fn launch_range(rules: &RuleSet, ty: &ObjectType) -> Option<i32> {
+    if ty.land_targeting == 1 { return None; }
+    weapons(rules, ty).filter(|(w, p)| w.spawner && p.is_none_or(|p| p.ag))
+        .map(|(w, _)| cells(w)).filter(|&r| r > 0).max()
 }
 
 pub(crate) fn missile_approach(rules: &RuleSet, ty: &ObjectType) -> Option<i32> {
     (ty.naval && ty.spawns_number > 0 && rules.object(ty.spawns.as_deref()?)?.missile_spawn)
-        .then(|| launch_range(rules, ty) + 2 * AIR_MARGIN)
+        .then_some(launch_range(rules, ty)? + 2 * AIR_MARGIN)
 }
 
 fn air_threat_of(
@@ -287,14 +288,14 @@ fn air_threat_of(
             && child.land_targeting != 1 && child.naval_targeting != 2 && ground_reach(rules,child).is_some());
         if ty.spawned && !land_payload(ty) { continue; }
         let launcher = warn_bombers && !object.lost
-            && ty.naval && ty.spawns_number>0 && ty.spawns.as_deref()
+            && ty.naval && launch_range(rules, ty).is_some() && ty.spawns_number>0 && ty.spawns.as_deref()
                 .and_then(|id|rules.object(id)).is_some_and(land_payload);
         if !flies(ty) && !launcher {
             continue;
         }
         // A missile has no weapon of its own: it strikes where it lands.
         let approach = launcher.then(|| missile_approach(rules, ty)).flatten();
-        let Some(reach) = approach.map(|r| r - AIR_MARGIN).or_else(|| launcher.then(|| launch_range(rules, ty))).or_else(|| ground_reach(rules, ty)).or_else(|| ty.missile_spawn.then_some(0)) else {
+        let Some(reach) = approach.map(|r| r - AIR_MARGIN).or_else(|| launcher.then(|| launch_range(rules, ty)).flatten()).or_else(|| ground_reach(rules, ty)).or_else(|| ty.missile_spawn.then_some(0)) else {
             continue;
         };
         // Bombers have almost no weapon range. Waiting for that range
