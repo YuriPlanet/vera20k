@@ -84,7 +84,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "net/udp.rs",
-        7,
+        6,
         "never looks a cell up: the LAN socket's I/O worker moves packets",
     ),
     (

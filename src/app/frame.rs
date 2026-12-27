@@ -1693,20 +1693,21 @@ impl App {
         (frame > 0).then_some((frame, frontier))
     }
 
-    pub(super) fn next_buffered_frame_wake(state: &AppState, now: Instant) -> Option<Instant> {
-        let matched = &state.match_state;
+    pub(super) fn next_buffered_frame_wake(
+        platform: &PlatformState,
+        frame_step: &DebugFrameStep,
+        frontend: &FrontendState,
+        matched: &MatchState,
+        now: Instant,
+    ) -> Option<Instant> {
         let live = matched.live_network.as_ref()?;
         if !live.uses_sequenced_lockstep() || live.is_watching() || matched.sim_runtime.is_lent() {
             return None;
         }
-        let (frame, frontier) = Self::visible_online_frames(
-            &state.platform,
-            &state.diag.frame_step,
-            &state.frontend,
-            matched,
-        )?;
+        let (frame, frontier) =
+            Self::visible_online_frames(platform, frame_step, frontend, matched)?;
         let timing = live.sequenced_timing()?;
-        let pacer = &state.platform.frame_pacer;
+        let pacer = &platform.frame_pacer;
         let resume = pacer.closes_frame_stall(frame, frontier, timing) && !live.restoring_match();
         if !resume
             && !live.buffered_frame_has_commands(frame)

@@ -29,7 +29,12 @@ impl App {
             && self.hidden_run.is_none()
             && let Some(state) = self.state.as_mut()
         {
-            Self::service_relay_events(state);
+            Self::service_relay_events(
+                &mut state.platform,
+                &state.diag.frame_step,
+                &state.frontend,
+                &mut state.match_state,
+            );
         }
         #[cfg(target_os = "android")]
         if self.about_to_wait_android_without_surface(event_loop, shell_scroll_wake) {
@@ -108,16 +113,20 @@ impl App {
     /// Service the online command stream after the event batch, before a
     /// redraw or sleep. Readiness never forces a lent simulation tick back.
     #[cfg(not(target_arch = "wasm32"))]
-    fn service_relay_events(state: &mut AppState) {
+    fn service_relay_events(
+        platform: &mut PlatformState,
+        frame_step: &crate::app::diagnostics::state::DebugFrameStep,
+        frontend: &FrontendState,
+        matched: &mut MatchState,
+    ) {
         use crate::app::match_runtime::{frame_pacer::wall_clock_bucket, sim_host::SimWrite};
 
-        let matched = &mut state.match_state;
         let Some(live) = matched.live_network.as_mut() else {
             return;
         };
         if !live.uses_sequenced_lockstep()
             || live.is_watching()
-            || *state.frontend.chrome.screen() != GameScreen::InGame
+            || *frontend.chrome.screen() != GameScreen::InGame
         {
             return;
         }
@@ -140,10 +149,11 @@ impl App {
         // probe when servicing it actually committed new frames.
         if live.committed_frontier() > before {
             let at = Instant::now();
-            if !state.platform.redraw_gate.probe_due(at)
-                && let Some(due) = Self::next_buffered_frame_wake(state, at)
+            if !platform.redraw_gate.probe_due(at)
+                && let Some(due) =
+                    Self::next_buffered_frame_wake(platform, frame_step, frontend, matched, at)
             {
-                state.platform.redraw_gate.advance_probe(due);
+                platform.redraw_gate.advance_probe(due);
             }
         }
     }
@@ -884,7 +894,15 @@ impl App {
                         &state.match_state,
                         now,
                     )
-                    .or_else(|| Self::next_buffered_frame_wake(state, now));
+                    .or_else(|| {
+                        Self::next_buffered_frame_wake(
+                            &state.platform,
+                            &state.diag.frame_step,
+                            &state.frontend,
+                            &state.match_state,
+                            now,
+                        )
+                    });
                     let wake = state.platform.redraw_gate.probe_wake(now, frame_due);
                     event_loop.set_control_flow(ControlFlow::WaitUntil(
                         shell_scroll_wake.map_or(wake, |service| service.min(wake)),
