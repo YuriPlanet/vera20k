@@ -57,11 +57,13 @@ pub fn added_to<'a>(
     map: &'a IniFile,
     below: impl IntoIterator<Item = &'a IniFile>,
 ) -> Option<IniFile> {
-    // The original key, VERA's and Phobos's, in whichever section reads it: on
-    // a map that turns a mod's loadout off, the dropship is only unused.
-    const COUNTS: [&str; 3] = [
+    // The original key, VERA's (Game Options' box writes the default one) and
+    // Phobos's, in whichever section reads it: on a map that turns a mod's
+    // loadout off, the dropship is only unused.
+    const COUNTS: [&str; 4] = [
         "StartingDropships",
         "DropshipCount",
+        "DropshipDefaultCount",
         "DropshipLoadout.StartingDropships",
     ];
     let layers: Vec<&IniFile> = below.into_iter().chain([map]).collect();
@@ -96,10 +98,10 @@ pub fn added_to<'a>(
     let ship = format!("1,{AIRCRAFT}");
     put(TASK_FORCE, &[("Name", "Dropship"), ("0", &ship)]);
 
-    // A random map's rules load before its starts are placed: up to eight.
+    // A random map's rules load before its starts are placed: any of them.
     let waypoints = map.section("Waypoints");
     let defined = |index: u32| {
-        waypoints.map_or(index < 8, |waypoints| {
+        waypoints.map_or(index < STARTS, |waypoints| {
             waypoints.is_present(&index.to_string())
         })
     };
@@ -209,8 +211,9 @@ mod tests {
         // A random map has no starts yet.
         let general = IniFile::from_str("[General]\nDropshipCount=2\n");
         let random = added_to(&IniFile::empty(), [&general]).expect("the dropship");
-        assert!(random.section(&team_type(Some(7))).is_some());
-        assert!(random.section(&team_type(Some(8))).is_none());
+        for slot in 0..STARTS {
+            assert!(random.section(&team_type(Some(slot))).is_some(), "{slot}");
+        }
         assert!(random.section(&team_type(None)).is_none());
     }
 

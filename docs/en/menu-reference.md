@@ -240,7 +240,7 @@ Remove an item here once it is fixed.
 
 - Skirmish, LAN rooms and online rooms each keep their own Short Game, Crates, Credits and so on: in `[Skirmish]`, `[LAN]` and `[WonlinePref]`.
 - **VERA20K Pathfinding** is on by default. Turn it off for original RA2/YR movement. Skirmish remembers the choice. Each LAN or custom online room starts on VERA20K and the host chooses for everyone. Retail games are unranked. Quick Match uses VERA20K.
-- The room's own additions (country bans, bridges, allying, No Harvester Auto-Attack) and its Superweapon Limit, Terrain Deformation, Building Production Queue and Fix Original Gameplay Bugs are never saved when changed in the room.
+- The room's own additions (country bans, bridges, allying, No Harvester Auto-Attack) and its Superweapon Limit, Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance and Dropships are never saved when changed in the room.
 - Room name, ranked game, lobby watching and max players reset when the game restarts.
 
 **Changes not saved, or shown state out of date**

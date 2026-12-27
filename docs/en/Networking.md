@@ -1295,8 +1295,8 @@ On refusal from an older lobby, the host drops `automation_allowed` first, then
 selected pathfinder.
 
 Dropships came after that, as `host_rules.dropship_loadout` (`true`, left out while off). It
-sets `[General] DropshipCount=2` in the scenario root unless a mod's rules set their own count,
-so the network rules digest covers it. It opens off in every hosted room and makes online
+gives two dropships where no mod, mode or map sets its own count, through
+`[General] DropshipDefaultCount=2` in the scenario root, so the network rules digest covers it. It opens off in every hosted room and makes online
 custom rooms unranked and ineligible for survival scores. An older guest cannot read options
 that carry it, and an older LAN guest is refused at the build check. A lobby from before it
 refuses the field; the host's game turns Dropships off before any other option, says so and

@@ -20,10 +20,10 @@ mod's rules turn it on. Stock maps play as before.
 To play with it on any map, tick **Dropships** in the Game Options of a
 skirmish, or of a LAN or custom online room you host. Every player can then buy
 up to ten units with their own credits, and two dropships land them. The box is
-off in every new room, online games with it are unranked, and Quick Match and
-campaigns play without it. A mod that sets `DropshipCount` in `[General]` keeps
-its own count, and a mode or a map can change it too. Computer players buy no
-units.
+off in every new room and online games with it are unranked. Quick Match,
+campaigns and co-op campaign rooms play without it; the Cooperative game mode can
+use it. A mod, a mode or a map that sets its own number of dropships keeps it, `0`
+included. Computer players buy no units.
 
 For your own map, one key is enough:
 
@@ -120,7 +120,7 @@ go in `[General]`.
 
 | Key | Values | Meaning |
 | --- | --- | --- |
-| `StartingDropships` | `0` to `3` (default `0`) | How many dropships, five slots each. `0` turns the feature off. Higher values count as `3`. |
+| `StartingDropships` | `0` to `3` (default `0`, or `2` with **Dropships** ticked in Game Options) | How many dropships, five slots each. `0` turns the feature off, even with Dropships ticked. Higher values count as `3`. |
 | `AllowableUnits` | list of infantry and vehicle IDs | The units the screen offers. Empty or missing: every infantry and vehicle the player's country owns at its tech level (not civilians, not `TechLevel=-1`, costing more than 10). |
 | `AllowableUnitMaximums` | list of numbers, one per `AllowableUnits` entry | How many of that unit may be bought. `-1` is no limit, `0` hides the unit. Missing entries are `-1`. |
 | `DropshipLoadout.Money` | number | `0` or more: a budget for the loadout alone, which leaves the house's money untouched. Negative or missing: picks are paid from the house's own money. A Phobos key: it turns [Phobos](phobos.md) on. |
@@ -668,7 +668,7 @@ Like country keys, side keys must be the same for every player in a match.
 
 | VERA key | PR 2270's name | Default | Meaning |
 | --- | --- | --- | --- |
-| `[Basic] StartingDropships` | `DropshipLoadout.StartingDropships` | 0 | Dropships, 0 to 3 (unchanged TS key). A country may set `DropshipCount`. |
+| `[Basic] StartingDropships` | `DropshipLoadout.StartingDropships` | 0; 2 with **Dropships** ticked in Game Options | Dropships, 0 to 3 (unchanged TS key). A country may set `DropshipCount`. |
 | `DropshipCount` | (country) `DropshipLoadout.StartingDropships` | `StartingDropships` | A country's own dropship count. |
 | `DropshipMoney` | `DropshipLoadout.Money` | -1 | Separate budget; negative spends the player's money. |
 | `DropshipCostMultiplier` | `DropshipLoadout.CostMultiplier` | 1.0 | Multiplies buy and sell prices (negative counts as 0). |

@@ -271,7 +271,7 @@ pub struct PersonalRules {
     #[serde(default, skip_serializing_if = "clone_off")]
     unit_rebalance: bool,
     /// VERA: the skirmish Game Options' Dropships box (`[VERA]
-    /// DropshipLoadout=` in VERA.INI). It sets `[General] DropshipCount=`
+    /// DropshipLoadout=` in VERA.INI). It sets `[General] DropshipDefaultCount=`
     /// ([`DROPSHIP_LOADOUT_SHIPS`]) in the scenario root, so each player buys
     /// units before the battle (docs/en/dropship-loadout.md). A network room
     /// plays its host's own choice for the room
@@ -458,7 +458,7 @@ impl PersonalRules {
     /// corrected values. The `[General]` keys share one `[General]`: a merge
     /// reads only a section's first copy. Map and mode rules still read after
     /// it and can turn any of them off.
-    pub(crate) fn scenario_root<'a>(&self, root: &'a IniFile) -> Cow<'a, IniFile> {
+    pub fn scenario_root<'a>(&self, root: &'a IniFile) -> Cow<'a, IniFile> {
         if !self.changes_rules() {
             return Cow::Borrowed(root);
         }
@@ -506,13 +506,9 @@ impl PersonalRules {
         if self.per_factory_queues {
             general.push_str("PerFactoryQueues=yes\n");
         }
-        // A mod that sets its own count keeps it, 0 included.
-        if self.dropship_loadout
-            && !root
-                .section("General")
-                .is_some_and(|section| section.is_present("DropshipCount"))
-        {
-            general.push_str(&format!("DropshipCount={DROPSHIP_LOADOUT_SHIPS}\n"));
+        // Below every count a mod, a mode or a map sets, 0 included.
+        if self.dropship_loadout {
+            general.push_str(&format!("DropshipDefaultCount={DROPSHIP_LOADOUT_SHIPS}\n"));
         }
         if !general.is_empty() {
             options.push_str("[General]\n");
@@ -1413,24 +1409,26 @@ mod tests {
         assert_eq!((ultra_ape.verses_f64[9] * 100.0).round() as i32, 100);
     }
 
-    /// Dropships gives every player two ships, and a count of a mod's own,
-    /// 0 included, a mode or a map still decides. Left out while off, so an
-    /// older replay or save reads as off.
+    /// Dropships gives every player two ships by default and leaves a mod's
+    /// own count as it is; `sim::dropship_loadout`'s tests layer a mode and a
+    /// map over it. Left out while off, so an older replay reads as off.
     #[test]
-    fn dropship_loadout_sets_the_count_and_leaves_a_mods_own() {
-        let count = |root: &str, on: bool| {
+    fn dropship_loadout_sets_the_default_count_and_leaves_a_mods_own() {
+        let counts = |root: &str, on: bool| {
             let mut personal = PersonalRules::default();
             personal.set_dropship_loadout(on);
-            personal
-                .scenario_root(&IniFile::from_str(root))
-                .section("General")
-                .map_or(-1, |general| general.read_int("DropshipCount", -1))
+            let root = IniFile::from_str(root);
+            let root = personal.scenario_root(&root);
+            let read = |key| {
+                root.section("General")
+                    .map_or(-1, |general| general.read_int(key, -1))
+            };
+            (read("DropshipDefaultCount"), read("DropshipCount"))
         };
-        assert_eq!(count("[General]\nBuildSpeed=.7\n", false), -1);
-        assert_eq!(count("[General]\nBuildSpeed=.7\n", true), 2);
-        assert_eq!(count("[E1]\nCost=200\n", true), 2);
-        assert_eq!(count("[General]\nDropshipCount=0\n", true), 0);
-        assert_eq!(count("[General]\nDropshipCount=3\n", true), 3);
+        assert_eq!(counts("[General]\nBuildSpeed=.7\n", false), (-1, -1));
+        assert_eq!(counts("[General]\nBuildSpeed=.7\n", true), (2, -1));
+        assert_eq!(counts("[E1]\nCost=200\n", true), (2, -1));
+        assert_eq!(counts("[General]\nDropshipCount=0\n", true), (2, 0));
 
         let mut personal = PersonalRules::default();
         let old = serde_json::to_value(&personal).unwrap();
