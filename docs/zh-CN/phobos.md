@@ -80,6 +80,7 @@ lang: zh-CN
 - [弹头生效条件](phobos-warhead-trigger-conditions.md)（生命值阈值、等级、中立目标与 `EffectsRequireVerses`）
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
+- [自定义单位染色](phobos-techno-tint.md)（TechnoType 的 `Tint.Color`、`Tint.Intensity` 与 `Tint.VisibleToHouses`）
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [地形动画扩展与地形摧毁特效](phobos-terrain-animation.md)（非生成器的 `IsAnimated`、`AnimationLength`、`DestroyAnim` 与 `DestroySound`）
 - [地形对象的损伤帧、倒塌动画与可通行/可建造](phobos-terrain-objects.md)

@@ -87,6 +87,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Warhead trigger conditions](phobos-warhead-trigger-conditions.md) (health thresholds, veterancy, neutral targets and `EffectsRequireVerses`)
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md) (damage absorption, shield bar, shield tint, break, respawn and self-healing)
+- [Custom TechnoType tint](phobos-techno-tint.md) (`Tint.Color`, `Tint.Intensity` and `Tint.VisibleToHouses` on a TechnoType)
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Animated terrain and destruction effects](phobos-terrain-animation.md) (`IsAnimated` for non-spawners, `AnimationLength`, `DestroyAnim` and `DestroySound`)
 - [Terrain damaged frames, crumbling and passability](phobos-terrain-objects.md)

@@ -736,19 +736,53 @@ pub(crate) fn attach_effect_tint(
     (word, intensity)
 }
 
+/// Phobos `TechnoTypeExt::Tint`: the type's own tint, applied first by
+/// `TechnoExt::UpdateTintValues` (`Body.Update.cpp:1326..1330`) before
+/// AttachEffect and shield tints. The values stay read while Phobos is off,
+/// so the switch gates them here. Read only: no simulation state is written.
+fn techno_type_tint(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    simulation: &Simulation,
+    rules: &RuleSet,
+) -> (u16, i32) {
+    if !rules.phobos() {
+        return (0, 0);
+    }
+    let Some(tint) = simulation
+        .interner()
+        .object_type(entity.type_ref(), rules)
+        .map(|object| object.phobos_tint)
+    else {
+        return (0, 0);
+    };
+    if !tint.enabled() {
+        return (0, 0);
+    }
+    let bucket = viewer_bucket(entity, simulation);
+    if !tint.visible_to_houses.contains(bucket) {
+        return (0, 0);
+    }
+    (rgb565_word(tint.color), (tint.intensity * 1000.0) as i32)
+}
+
 /// The custom tint `TechnoExt::UpdateTintValues` aggregates from every owner:
-/// Phobos shields and AttachEffects, the simulation module's tint for every
-/// viewer, then client decorations on this screen (appendices 7.2 and 7.10). Each owner ORs in its RGB565
-/// word and adds its intensity, as one more AttachEffect would.
+/// the TechnoType's own `Tint.*`, AttachEffects, shields, the simulation
+/// module's tint for every viewer, then client decorations on this screen
+/// (appendices 7.2 and 7.10). Each owner ORs in its RGB565 word and adds its
+/// intensity, as one more AttachEffect would.
 pub(crate) fn custom_tint(
     entity: &crate::app::presentation::frame::ObjectRecord,
     simulation: &Simulation,
     rules: &RuleSet,
 ) -> (u16, i32) {
-    let base = shield_tint(entity, simulation, rules);
+    let base = techno_type_tint(entity, simulation, rules);
     let base = {
         let (effect_word, effect_intensity) = attach_effect_tint(entity, simulation, rules);
         (base.0 | effect_word, base.1 + effect_intensity)
+    };
+    let base = {
+        let (shield_word, shield_intensity) = shield_tint(entity, simulation, rules);
+        (base.0 | shield_word, base.1 + shield_intensity)
     };
     let base = with_module_tint(base, entity.module_tint());
     with_module_tint(base, entity.local_look().tint)

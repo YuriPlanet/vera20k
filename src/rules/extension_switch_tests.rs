@@ -102,6 +102,52 @@ fn team_member_considered_as_is_a_phobos_key() {
     );
 }
 
+/// Phobos `TintTypeClass` holds a TechnoType's own tint. Each key selects
+/// Phobos by itself; absent or rejected values keep the `Valueable` defaults
+/// (black, 0.0, `AffectedHouse::All`) and a black colour with zero intensity
+/// leaves the tint disabled.
+#[test]
+fn techno_tint_keys_select_phobos_and_keep_valuable_defaults() {
+    use crate::rules::object_type::PhobosTechnoTint;
+    use crate::rules::phobos_shields::AffectedHouse;
+
+    for key in [
+        "Tint.Color=255,128,64",
+        "Tint.Intensity=0.5",
+        "Tint.VisibleToHouses=owner",
+    ] {
+        let ini = format!("[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n{key}\n");
+        let rules = rules_with(&ini);
+        assert!(rules.phobos(), "{key} turns Phobos on by itself");
+    }
+
+    let retail = rules_with("[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n");
+    assert!(!retail.phobos(), "absent Tint keys leave Phobos off");
+    assert!(!retail.object("E1").unwrap().phobos_tint.enabled());
+
+    let rules = rules_with(
+        "[InfantryTypes]\n0=E1\n1=E3\n\
+         [E1]\nStrength=100\nTint.Color=255,128,64\nTint.Intensity=0.5\n\
+         Tint.VisibleToHouses=owner,team\n\
+         [E3]\nStrength=100\nTint.Color=300,0,0\nTint.Intensity=abc\n\
+         Tint.VisibleToHouses=bogus\n",
+    );
+    assert!(rules.phobos());
+    let tint = rules.object("E1").unwrap().phobos_tint;
+    assert_eq!(tint.color, [255, 128, 64]);
+    assert_eq!(tint.intensity, 0.5);
+    assert!(tint.enabled());
+    assert!(tint.visible_to_houses.contains(AffectedHouse::OWNER));
+    assert!(tint.visible_to_houses.contains(AffectedHouse::ALLIES));
+    assert!(!tint.visible_to_houses.contains(AffectedHouse::ENEMIES));
+    assert!(!tint.visible_to_houses.contains(AffectedHouse::NEUTRAL));
+
+    let rejected = rules.object("E3").unwrap().phobos_tint;
+    assert_eq!(rejected, PhobosTechnoTint::default());
+    assert!(!rejected.enabled());
+    assert_eq!(rejected.visible_to_houses, AffectedHouse::ALL);
+}
+
 /// The three global-default keys are Phobos' own: a mod that sets only one of
 /// them plays Phobos and its defaults. The per-type keys they back up belong
 /// to gamemd/Ares and turn neither extension on.
