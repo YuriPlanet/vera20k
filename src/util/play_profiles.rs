@@ -181,11 +181,12 @@ pub enum SkirmishControlKey {
     Pathfinding,
     BuildingProductionQueue,
     AutoRepair,
+    DropshipLoadout,
 }
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
@@ -203,6 +204,7 @@ impl SkirmishControlKey {
         Self::UnitRebalance,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
+        Self::DropshipLoadout,
     ];
 
     /// Baseline four everyday Skirmish checkboxes used by standalone
@@ -242,6 +244,7 @@ impl SkirmishControlKey {
             Self::Pathfinding => "Pathfinding",
             Self::BuildingProductionQueue => "BuildingProductionQueue",
             Self::AutoRepair => "AutoRepair",
+            Self::DropshipLoadout => "DropshipLoadout",
         }
     }
 
@@ -281,6 +284,7 @@ impl SkirmishControlKey {
             Self::Pathfinding => "VERA:Pathfinding",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
             Self::AutoRepair => "VERA:AutoRepair",
+            Self::DropshipLoadout => "VERA:DropshipLoadoutOption",
         }
     }
 
@@ -303,6 +307,7 @@ impl SkirmishControlKey {
             Self::Pathfinding => "VERA:PathfindingHelp",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
             Self::AutoRepair => "VERA:AutoRepairHelp",
+            Self::DropshipLoadout => "VERA:DropshipLoadoutOptionHelp",
         }
     }
 }
@@ -673,6 +678,7 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::UnitRebalance),
         Self::Rule(SkirmishControlKey::BuildingProductionQueue),
         Self::Rule(SkirmishControlKey::AutoRepair),
+        Self::Rule(SkirmishControlKey::DropshipLoadout),
         Self::Options(OptionsControlKey::EnhancementsPage),
         Self::Options(OptionsControlKey::ExperimentalPage),
         Self::Options(OptionsControlKey::ExtensionsPage),
@@ -805,6 +811,7 @@ const VERA_RULES_ELEMENTS: &[UiElement] = &[
     UiElement::Rule(SkirmishControlKey::Pathfinding),
     UiElement::Rule(SkirmishControlKey::BuildingProductionQueue),
     UiElement::Rule(SkirmishControlKey::AutoRepair),
+    UiElement::Rule(SkirmishControlKey::DropshipLoadout),
     UiElement::Rule(SkirmishControlKey::SkirmishCheats),
 ];
 
@@ -1304,6 +1311,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(false),
         skirmish_control: Some(SkirmishControlKey::UnitRebalance),
+    },
+    SettingSpec {
+        key: "DropshipLoadout",
+        label_key: "VERA:DropshipLoadoutOption",
+        help_key: "VERA:DropshipLoadoutOptionHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
+        skirmish_control: Some(SkirmishControlKey::DropshipLoadout),
     },
     SettingSpec {
         key: "VeraPathfinding",
@@ -2358,6 +2375,7 @@ impl PlayProfile {
         settings.insert("TerrainDeformation".to_owned(), SettingValue::Bool(false));
         settings.insert("FixOriginalBugs".to_owned(), SettingValue::Bool(false));
         settings.insert("UnitRebalance".to_owned(), SettingValue::Bool(false));
+        settings.insert("DropshipLoadout".to_owned(), SettingValue::Bool(false));
         settings.insert("SkirmishCheats".to_owned(), SettingValue::Bool(false));
         settings.insert("AutoRepair".to_owned(), SettingValue::Bool(false));
         settings.insert(

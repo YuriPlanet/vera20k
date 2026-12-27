@@ -49,6 +49,26 @@ impl EntityCategory {
     pub const fn is_foot(self) -> bool {
         matches!(self, Self::Unit | Self::Infantry | Self::Aircraft)
     }
+
+    /// Whether the object is a `BuildingClass` structure.
+    pub const fn is_structure(self) -> bool {
+        matches!(self, Self::Structure)
+    }
+
+    /// Whether the object is an `InfantryClass` soldier.
+    pub const fn is_infantry(self) -> bool {
+        matches!(self, Self::Infantry)
+    }
+
+    /// Whether the object is a `UnitClass` vehicle or ship.
+    pub const fn is_unit(self) -> bool {
+        matches!(self, Self::Unit)
+    }
+
+    /// Whether the object is an `AircraftClass` air unit.
+    pub const fn is_aircraft(self) -> bool {
+        matches!(self, Self::Aircraft)
+    }
 }
 
 impl From<crate::rules::object_type::ObjectCategory> for EntityCategory {

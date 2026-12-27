@@ -8,6 +8,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;

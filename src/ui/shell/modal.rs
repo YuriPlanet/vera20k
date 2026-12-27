@@ -748,6 +748,44 @@ pub fn lan_create_game_layout(screen_w: i32, screen_h: i32) -> LanCreateGameLayo
     }
 }
 
+/// VERA's Direct Connect box on the LAN lobby's shell mapping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanDirectConnectLayout {
+    pub scale: geom::ShellScale,
+    pub dialog: RectPx,
+    pub address_label: RectPx,
+    pub address: RectPx,
+    pub ok: RectPx,
+    pub cancel: RectPx,
+}
+
+vera20k_gui::scaled_rects!(LanDirectConnectLayout {
+    [scale] dialog, address_label, address, ok, cancel
+});
+
+/// The Direct Connect box drawn and hit on the LAN lobby's shell mapping.
+pub fn lan_direct_connect_layout_on(
+    screen_w: i32,
+    screen_h: i32,
+    scale: geom::ShellScale,
+) -> LanDirectConnectLayout {
+    geom::layout_on(scale, screen_w, screen_h, lan_direct_connect_layout)
+}
+
+pub fn lan_direct_connect_layout(screen_w: i32, screen_h: i32) -> LanDirectConnectLayout {
+    let native = wol_create_game_layout(screen_w, screen_h, false);
+    let label = modal_child(native.dialog, geom::child_window(34, 28, 234, 12));
+    let field = modal_child(native.dialog, geom::child_window(34, 47, 234, 14));
+    LanDirectConnectLayout {
+        scale: geom::RETAIL_SCALE,
+        dialog: native.dialog,
+        address_label: label,
+        address: new_edit_window(field),
+        ok: native.ok,
+        cancel: native.cancel,
+    }
+}
+
 /// The channel password popup `0xE1` (`0x0078E030`) on the lobby page's
 /// shell mapping, as [`wol_create_game_layout_on`].
 pub fn wol_channel_password_layout_on(w: i32, h: i32, scale: geom::ShellScale) -> WolPageLayout {

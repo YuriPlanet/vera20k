@@ -2,7 +2,6 @@
 
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo_state::TechnoAmmo;
-use crate::sim::anim_class::damage_fire_state::DamageFires;
 use crate::sim::cloak_disguise_state::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::combat::parasite_state::{FootParasite, ParasiteState};
@@ -443,8 +442,6 @@ pub struct Attachments {
     /// `None` represents `FootAirState::new(self.stable_id)`.
     #[serde(default)]
     foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
-    /// Optional presentation-only native recoil, owned by voxel_recoil.
-    voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
     /// Rare Ares attached superweapon / target and Behind indicator Anim links.
     #[serde(default)]
     rare_links: Sparse<RareEntityLinks>,
@@ -510,11 +507,6 @@ pub struct Attachments {
     /// written only by `temporal`.
     #[serde(default)]
     temporal: Sparse<TemporalState>,
-    /// The damage-fire transition cache and its eight animation slots, a
-    /// [`DamageFires`] that `sim::anim_class` owns. Kept only once written,
-    /// which only a Building does.
-    #[serde(default)]
-    damage_fires: Sparse<DamageFires>,
     /// Optional body-rocking state only. Drive/Ship slope transitions belong
     /// to their typed locomotor payloads. This defaults to `None` and becomes
     /// present only when an explicit body-rocking producer activates it.
@@ -2256,6 +2248,18 @@ impl GameEntity {
         self.seldom.production_start_price
     }
 
+    /// The retained price wire already survives owner changes, hashing and
+    /// snapshots. Reserve the otherwise non-payable i32::MIN quote for
+    /// approved free land-vehicle copies, without a new save field.
+    pub fn is_match_free_clone(&self)->bool {
+        self.seldom.production_start_price==i32::MIN
+    }
+
+    /// Trusted native completion code only, before the copy leaves limbo.
+    pub fn record_match_free_clone(&mut self) {
+        self.seldom.production_start_price=i32::MIN;
+    }
+
     /// Factory StartProduction4C9DED writes this once on a newly created
     /// product. Hold/resume, placement and owner changes retain it (gamemd).
     pub fn record_production_start_price(&mut self, price: i32) {
@@ -3064,8 +3068,6 @@ mod legacy_spawn_wire;
 mod save_order;
 #[path = "game_entity/simple_deploy.rs"]
 mod simple_deploy;
-#[path = "game_entity/voxel_recoil.rs"]
-mod voxel_recoil;
 #[path = "game_entity/wire.rs"]
 mod wire;
 

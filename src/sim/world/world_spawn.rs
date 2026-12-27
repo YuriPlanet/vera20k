@@ -51,6 +51,7 @@ use crate::sim::factory_owners::transfer_factory_country;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::copy_ares_emp_to_undeployed;
+use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity::{ActorInit, GameEntity, GeneratedTechnoInit};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::computer_paranoid;
@@ -538,7 +539,7 @@ impl Simulation {
                     follows.push(index);
                 }
 
-                Self::install_techno_components(
+                let voxel_recoil = Self::install_techno_components(
                     &mut self.interner,
                     &self.session,
                     &self.houses,
@@ -602,6 +603,7 @@ impl Simulation {
                 let (stable_id, outcome) = self.unlimbo_authored_techno(
                     ge,
                     hot,
+                    voxel_recoil,
                     map_ent.health,
                     init.is_none() && map_ent.category == EntityCategory::Infantry,
                     resolved_terrain,
@@ -1318,7 +1320,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> Option<u64> {
-        let (ge, hot) = construct_resolved_runtime_techno(
+        let (ge, hot, voxel_recoil) = construct_resolved_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,
@@ -1341,6 +1343,7 @@ impl Simulation {
             let (stable_id, outcome) = sim.unlimbo_after_constructor_managers(
                 ge,
                 hot,
+                voxel_recoil,
                 rules,
                 overlay_registry,
                 &mut FrameEffects::default(),
@@ -1523,7 +1526,7 @@ fn hold_resolved_object(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> u64 {
-    let (ge, hot) = construct_resolved_runtime_techno(
+    let (ge, hot, voxel_recoil) = construct_resolved_runtime_techno(
         substrate,
         interner,
         session,
@@ -1541,7 +1544,8 @@ fn hold_resolved_object(
         rules,
     );
 
-    let stable_id = Simulation::create_limbo(substrate, houses, ge, hot, Some(obj));
+    let stable_id =
+        Simulation::create_limbo(substrate, houses, ge, hot, voxel_recoil, Some(obj));
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -2239,6 +2243,7 @@ impl Simulation {
         houses: &mut Houses,
         mut ge: GameEntity,
         mut hot: crate::sim::entity_store::HotRow,
+        voxel_recoil: Option<Box<VoxelRecoil>>,
         obj: Option<&ObjectType>,
     ) -> u64 {
         let stable_id = ge.stable_id();
@@ -2260,7 +2265,9 @@ impl Simulation {
         if let Some(object) = obj {
             hot.stamp_mover_facts(MoverFacts::stamp(object));
         }
-        substrate.entities.insert_with_hot(ge, hot);
+        substrate
+            .entities
+            .insert_with_hot_and_voxel_recoil(ge, hot, voxel_recoil);
         // Constructor completion and tracking keep looking up this actor.
         substrate.entities.focus(stable_id);
         if let Some(object) = obj
@@ -2344,9 +2351,10 @@ impl Simulation {
         houses: &mut Houses,
         ge: GameEntity,
         hot: crate::sim::entity_store::HotRow,
+        voxel_recoil: Option<Box<VoxelRecoil>>,
         obj: Option<&ObjectType>,
     ) -> u64 {
-        Self::store_spawned_limbo(substrate, houses, ge, hot, obj)
+        Self::store_spawned_limbo(substrate, houses, ge, hot, voxel_recoil, obj)
     }
 
     /// Store a new object, then place it through active
@@ -2361,8 +2369,14 @@ impl Simulation {
             ge.construction_frame_hint(),
             100,
         );
-        let stable_id =
-            Self::store_spawned_limbo(&mut self.substrate, &mut self.houses, ge, hot, None);
+        let stable_id = Self::store_spawned_limbo(
+            &mut self.substrate,
+            &mut self.houses,
+            ge,
+            hot,
+            None,
+            None,
+        );
         let outcome = self.try_reveal_entity(
             stable_id,
             RevealRequest {
@@ -2382,6 +2396,7 @@ impl Simulation {
         &mut self,
         ge: GameEntity,
         hot: crate::sim::entity_store::HotRow,
+        voxel_recoil: Option<Box<VoxelRecoil>>,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -2397,6 +2412,7 @@ impl Simulation {
             &mut self.planning,
             ge,
             hot,
+            voxel_recoil,
             rules,
             frame_effects,
         );
@@ -2422,12 +2438,14 @@ fn store_with_constructor_managers(
     planning: &mut PlanningState,
     ge: GameEntity,
     hot: crate::sim::entity_store::HotRow,
+    voxel_recoil: Option<Box<VoxelRecoil>>,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> (u64, RevealPosition) {
     let position = ge.position;
     let obj = entity_object_type(interner, &ge, rules);
-    let stable_id = Simulation::store_spawned_limbo(substrate, houses, ge, hot, obj);
+    let stable_id =
+        Simulation::store_spawned_limbo(substrate, houses, ge, hot, voxel_recoil, obj);
     commit_constructor_owned_techno_children(
         substrate,
         interner,
@@ -3581,22 +3599,23 @@ impl Simulation {
             false,
             rules.ares_form(),
         );
-        let Some((mut destination, mut destination_hot)) = construct_runtime_techno(
-            &mut self.substrate,
-            &mut self.interner,
-            &self.session,
-            self.object_placement_scope.depth(),
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &self.houses,
-            &yard_type,
-            owner_id,
-            rx,
-            ry,
-            0,
-            z,
-            rules,
-        ) else {
+        let Some((mut destination, mut destination_hot, destination_voxel_recoil)) =
+            construct_runtime_techno(
+                &mut self.substrate,
+                &mut self.interner,
+                &self.session,
+                self.object_placement_scope.depth(),
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &self.houses,
+                &yard_type,
+                owner_id,
+                rx,
+                ry,
+                0,
+                z,
+                rules,
+            ) else {
             //739A77..739AA7 restores locomotor head bits before Mark(DOWN).
             locomotor_mark_all_occupation_bits(
                 &mut self.substrate,
@@ -3646,6 +3665,7 @@ impl Simulation {
         let (new_sid, outcome) = self.unlimbo_after_constructor_managers(
             destination,
             destination_hot,
+            destination_voxel_recoil,
             rules,
             registry,
             frame_effects,
@@ -4041,7 +4061,7 @@ impl Simulation {
         else {
             return;
         };
-        let Some((unit, unit_hot)) = construct_runtime_techno(
+        let Some((unit, unit_hot, unit_voxel_recoil)) = construct_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,
@@ -4085,6 +4105,7 @@ impl Simulation {
             &mut self.planning,
             unit,
             unit_hot,
+            unit_voxel_recoil,
             rules,
             frame_effects,
         );

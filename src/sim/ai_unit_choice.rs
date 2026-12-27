@@ -205,6 +205,36 @@ impl<'a> TeamDemand<'a> {
     }
 }
 
+/// A commander can be saving for an expansion even with a yard of
+/// its own. Only a replacement takes priority over the second miner.
+fn yard_replacement<'a>(
+    interner: &StringInterner,
+    house: &'a crate::sim::house_state::HouseState,
+    rules: &RuleSet,
+) -> Option<&'a crate::sim::commander_state::Plan> {
+    let plan = house.vera_commander()?.plan();
+    if plan.reserve <= 0
+        || !house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|t| t.next_gen)
+    {
+        return None;
+    }
+    // A queued MCV no longer appears in the list of new purchases.
+    // A captured yard may be absent from the usual BuildConst list.
+    let has_yard = house
+        .tracking()
+        .active_type_counts(EntityCategory::Structure)
+        .any(|(id, count)| {
+            count > 0
+                && interner
+                    .object_type_in_category(id, ObjectCategory::Building, rules)
+                    .is_some_and(|building| building.construction_yard)
+        });
+    (!has_yard).then_some(plan)
+}
+
 /// The chooser of `kind` for house `owner`, when its choice is -1.
 ///
 /// The Unit chooser (`0x004FEA7D..0x004FEBD7`) first looks for the first
@@ -258,12 +288,32 @@ pub(crate) fn choose(
         .is_some()
     };
     let last_stand = house.commander_last_stand();
+    // A choice made before the yard fell can still be waiting to start.
+    // Leave active products and the last miner's replacement alone.
+    let spends_reserve = |ty: &crate::rules::object_type::ObjectType| {
+        if (ty.harvester || ty.resource_gatherer) && house.tracking().resource_gatherers() <= 0 {
+            return false;
+        }
+        let Some(plan) = yard_replacement(interner, house, rules) else {
+            return false;
+        };
+        if kind == UnitChoiceKind::Unit
+            && plan.unit.first() == Some(&current)
+            && ty.deploys_into.as_deref()
+                .and_then(|name| rules.object_in_category(ObjectCategory::Building, name))
+                .is_some_and(|yard| yard.construction_yard)
+        {
+            return false;
+        }
+        let money = crate::sim::credit_income::available_money(houses, owner);
+        cost_of(interner, houses, owner, ty, rules) > money.saturating_sub(plan.reserve)
+    };
     if current != -1
         && ((!player_rules && !last_stand)
             || rules.type_array_at(kind.category(), current).is_some_and(|ty| {
                 production.factories().view(owner, crate::sim::production::category_for_object(ty))
                     .is_some_and(|factory| factory.object.is_some())
-                    || (!last_stand && available(ty))
+                    || (!last_stand && available(ty) && !spends_reserve(ty))
             }))
     {
         return;
@@ -629,14 +679,8 @@ fn smart_macro_defers_harvester(
         .vera_commander()
         .map_or(0, |commander| commander.plan().reserve.max(0));
 
-    // With income still running, a second miner must not consume the
-    // replacement yard budget before the normal chooser sees the MCV.
-    if brain.next_gen && reserve > 0 && money < reserve.saturating_add(harvester_cost)
-        && house.vera_commander().and_then(|c| c.plan().unit.first().copied())
-            .and_then(|idx| rules.type_array_at(ObjectCategory::Vehicle, idx))
-            .and_then(|ty| ty.deploys_into.as_deref())
-            .and_then(|name| rules.object(name)).is_some_and(|ty| ty.construction_yard)
-    {
+    // A second miner must leave the replacement MCV affordable.
+    if money < reserve.saturating_add(harvester_cost) && yard_replacement(interner, house, rules).is_some() {
         return true;
     }
 

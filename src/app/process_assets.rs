@@ -525,6 +525,15 @@ impl ProcessAssets {
         }
     }
 
+    /// The skirmish Game Options' Dropships box: the next offline scenario's
+    /// rules read it.
+    pub fn set_dropship_loadout(&mut self, on: bool) {
+        self.personal_rules.set_dropship_loadout(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_dropship_loadout(on);
+        }
+    }
+
     pub fn set_production_queue_limit(&mut self, total: i32) {
         self.personal_rules.set_production_queue_limit(total);
         if let Some(rules) = self.native_rules.as_mut() {
@@ -1280,6 +1289,7 @@ impl ProcessAssets {
             building_production_queue: rules.personal_rules().building_production_queue(),
             fix_original_bugs: rules.personal_rules().fix_original_bugs(),
             unit_rebalance: rules.personal_rules().unit_rebalance(),
+            dropship_loadout: rules.personal_rules().dropship_loadout(),
             retail_pathfinding: rules.personal_rules().retail_pathfinding(),
             per_factory_queues: rules.personal_rules().per_factory_queues(),
             production_queue_limit: rules.personal_rules().production_queue_limit(),

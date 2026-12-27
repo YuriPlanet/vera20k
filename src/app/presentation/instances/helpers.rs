@@ -1499,11 +1499,21 @@ mod tests {
             Some(ResolvedTerrainGrid::from_cells(16, 16, terrain.collect()));
         let mut fog = FogState::new(16, 16);
         fog.mark_visible_for_owner(viewer, 6, 6);
-        crate::sim::vision::apply_gap_generators(
+        crate::sim::vision::publish_gap_generator_event(
             &mut fog,
             sim.house_alliances(),
-            &[(enemy, 6, 6, 10)],
+            viewer,
+            crate::sim::vision::GapGeneratorSource {
+                stable_id: 0,
+                owner: enemy,
+                rx: 6,
+                ry: 6,
+                radius: 10,
+            },
+            true,
+            false,
             sim.interner(),
+            &Default::default(),
         );
         fog.mark_visible_for_owner(viewer, 6, 6);
         *sim.fog_mut_for_test() = fog;

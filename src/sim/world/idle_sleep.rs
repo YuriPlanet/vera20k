@@ -130,6 +130,10 @@ pub(super) struct SleepCheck {
     expected: GameEntity,
     /// The object's hot SoA components the turn must leave.
     expected_hot: crate::sim::entity_store::HotRow,
+    /// The object's damage-fire column value the turn must leave.
+    expected_damage_fires: vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    /// The object's voxel-recoil column value the turn must leave.
+    expected_voxel_recoil: Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>>,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -437,6 +441,12 @@ impl Simulation {
         expected_hot: crate::sim::entity_store::HotRow,
         hash: bool,
     ) -> SleepCheck {
+        let expected_damage_fires = *self.substrate.entities.damage_fires(id);
+        let expected_voxel_recoil = self
+            .substrate
+            .entities
+            .get_in_hot_slot(id)
+            .and_then(|(slot, _)| self.substrate.entities.voxel_recoil_slot_at(slot).clone());
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
             let hash = self.state_hash_owners();
@@ -447,6 +457,8 @@ impl Simulation {
             what,
             expected,
             expected_hot,
+            expected_damage_fires,
+            expected_voxel_recoil,
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -474,7 +486,16 @@ pub(super) fn finish_sleep_check(
     let after = substrate
         .entities
         .get_in_hot_slot(id)
-        .map(|(slot, entity)| (entity.clone(), substrate.entities.hot_at(slot)));
+        .map(|(slot, entity)| {
+            (
+                entity.clone(),
+                substrate.entities.hot_at(slot),
+                substrate
+                    .entities
+                    .voxel_recoil_slot_at(slot)
+                    .clone(),
+            )
+        });
     let name = substrate
         .entities
         .get(id)
@@ -495,28 +516,76 @@ pub(super) fn finish_sleep_check(
         (check.logic_len, check.entities),
         "{what}: {name:?} {id} changed the object lists on frame {frame}"
     );
-    let saved = |entity: &GameEntity, hot: crate::sim::entity_store::HotRow| {
+    let after_damage_fires = substrate.entities.damage_fires(id);
+    let saved = |entity: &GameEntity,
+                 hot: crate::sim::entity_store::HotRow,
+                 damage_fires: &crate::util::sparse::Sparse<
+        vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    >,
+                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>| {
         serde_json::to_vec(&crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity, hot,
+            entity,
+            hot,
+            damage_fires,
+            voxel_recoil,
         ))
         .expect("an entity serializes")
     };
     // The bytes answer most checks; a map in the record may serialize in
     // another order, so a difference is settled by value.
-    let value = |entity: &GameEntity, hot: crate::sim::entity_store::HotRow| {
+    let value = |entity: &GameEntity,
+                 hot: crate::sim::entity_store::HotRow,
+                 damage_fires: &crate::util::sparse::Sparse<
+        vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    >,
+                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>| {
         serde_json::to_value(crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity, hot,
+            entity,
+            hot,
+            damage_fires,
+            voxel_recoil,
         ))
         .expect("an entity serializes")
     };
-    let same = after.as_ref().is_some_and(|(after, hot)| {
-        saved(after, *hot) == saved(&check.expected, check.expected_hot)
-            || value(after, *hot) == value(&check.expected, check.expected_hot)
+    let same = after.as_ref().is_some_and(|(after, hot, recoil)| {
+        saved(
+            after,
+            *hot,
+            &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+            recoil.as_deref(),
+        ) == saved(
+            &check.expected,
+            check.expected_hot,
+            &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+            check.expected_voxel_recoil.as_deref(),
+        ) || value(
+            after,
+            *hot,
+            &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+            recoil.as_deref(),
+        ) == value(
+            &check.expected,
+            check.expected_hot,
+            &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+            check.expected_voxel_recoil.as_deref(),
+        )
     });
     if !same {
         let differing: Vec<String> = match (
-            after.as_ref().map(|(after, hot)| value(after, *hot)),
-            value(&check.expected, check.expected_hot),
+            after.as_ref().map(|(after, hot, recoil)| {
+                value(
+                    after,
+                    *hot,
+                    &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+                    recoil.as_deref(),
+                )
+            }),
+            value(
+                &check.expected,
+                check.expected_hot,
+                &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+                check.expected_voxel_recoil.as_deref(),
+            ),
         ) {
             (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => before
                 .iter()
@@ -714,8 +783,8 @@ fn building_sleep(
         // the power health sample (`0x00440042`), the damage fire
         // cache (`0x0043FC92`) and the relight sample (`0x00450A47`).
         && entity.building_power_health_sample() == Some(health)
-        && !entity.damage_fires().is_active()
-        && entity.damage_fires().anim_ids().iter().all(Option::is_none)
+        && !entities.damage_fires_at(slot).is_active()
+        && entities.damage_fires_at(slot).anim_ids().iter().all(Option::is_none)
         && airstrike_tint == Default::default()
         // Its building's airstrike flag reads `airstrike_link`, empty
         // below.

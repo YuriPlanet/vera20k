@@ -582,3 +582,45 @@ fn a_missing_section_does_not_erase_the_others() {
         "a list of nothing but missing sections has no shadow"
     );
 }
+
+#[test]
+fn hd_shadow_projects_fractional_columns_without_changing_native_coverage() {
+    let fixture: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/voxel_oracle/shadow_fixtures.json",
+    ))
+    .unwrap();
+    let vxl = VxlFile::from_bytes(&bytes(fixture["vxl"].as_str().unwrap())).unwrap();
+    let raster = StencilRaster {
+        limb: 0,
+        origin: [128 * 256 + 128; 2],
+        step_x: [0; 2],
+        step_y: [0; 2],
+        rect: [-4, -4, 124, 124, 8, 8],
+    };
+    let native = render_raster(&vxl, &raster).unwrap();
+    let double = rasterize(&vxl, &raster, true).unwrap();
+    assert_eq!(double.palette_indices, native.palette_indices);
+    assert_eq!(&native.palette_indices[36..38], &[1, 1]);
+    let pixels = &double.hd.as_ref().unwrap().palette_indices;
+    assert_eq!(pixels.len(), 256);
+    for (i, &v) in pixels.iter().enumerate() {
+        assert_eq!(
+            v,
+            u8::from((9..13).contains(&(i % 16)) && (9..11).contains(&(i / 16)))
+        );
+    }
+}
+
+#[test]
+fn hd_shadow_unions_offset_sections_at_double_resolution() {
+    let mut left = plain_sprite([-1., 0.], 1, 1, &[(0, 0)]);
+    let mut right = plain_sprite([0., -1.], 1, 1, &[(0, 0)]);
+    left.hd = Some(hd_stencil(vec![1, 0, 1, 1]));
+    right.hd = Some(hd_stencil(vec![0, 1, 1, 0]));
+    let sprite = compose(left, right);
+    assert_eq!(sprite.palette_indices, [0, 1, 1, 0]);
+    assert_eq!(
+        sprite.hd.unwrap().palette_indices,
+        [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0]
+    );
+}
