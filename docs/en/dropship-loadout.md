@@ -22,8 +22,13 @@ skirmish, or of a LAN or custom online room you host. Every player can then buy
 up to ten units with their own credits, and two dropships land them. The box is
 off in every new room and online games with it are unranked. Quick Match,
 campaigns and co-op campaign rooms play without it; the Cooperative game mode can
-use it. A mod, a mode or a map that sets its own number of dropships keeps it, `0`
-included. Computer players buy no units.
+use it. Computer players buy no units.
+
+A mod, a mode or a map that sets `DropshipCount` in `[General]` keeps its own
+number, `0` included, and so does a map with `StartingDropships` in `[Basic]`. A
+count set only for some countries or sides applies to those, and everyone else
+gets two. With Phobos forced off, a map that sets only
+`DropshipLoadout.StartingDropships` has no dropships.
 
 For your own map, one key is enough:
 

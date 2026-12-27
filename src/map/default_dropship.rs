@@ -98,7 +98,8 @@ pub fn added_to<'a>(
     let ship = format!("1,{AIRCRAFT}");
     put(TASK_FORCE, &[("Name", "Dropship"), ("0", &ship)]);
 
-    // A random map's rules load before its starts are placed: any of them.
+    // A random map's rules load before its starts are placed, so all of
+    // [`STARTS`] count; planes bring the units of an offline seat past those.
     let waypoints = map.section("Waypoints");
     let defined = |index: u32| {
         waypoints.map_or(index < STARTS, |waypoints| {
