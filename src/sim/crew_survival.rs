@@ -63,12 +63,6 @@
 //!     retains the previous cloak state. Ordinary in-playfield MTNK
 //!     passengers do not meet this gate; cloakable passengers at the map
 //!     edge remain a separate placement limitation.
-//!   - A foreign open-topped escapee's Assign_Target(NULL) runs
-//!     `InfantryClass::Assign_Target`'s head (`0x0051B203..0x0051B24F`).
-//!     The head clears the fire latch `+0x68D`, then forces Deployed,
-//!     Prone or Ready by its Doing. VERA clears the target only. Trigger:
-//!     an open-topped transport dying with a passenger of another house.
-//!     Frequency: rare. Risk: that escapee's Doing.
 //!
 //!   Each infantry escapee spends Scatter's RandomRanged(0,4). Unit null
 //!   Scatter sets a destination without RNG or immediate movement. Its new
@@ -1183,7 +1177,10 @@ impl Simulation {
                 entity.passenger_role_mut().clear_transporter();
             }
 
-            // `0x00738104..0x0073812A`: Assign_Target(NULL).
+            // `0x00738104..0x0073812A`: Assign_Target(NULL). On a changed
+            // target, the Infantry setter head (`0x0051B203..0x0051B24F`)
+            // clears the fire latch `+0x68D` and requests the Doing-derived
+            // idle pose before the Techno target write.
             if open_topped && passenger_owner != unit_owner {
                 let _ = self.assign_target_represented(passenger, None, rules, effects);
             }
