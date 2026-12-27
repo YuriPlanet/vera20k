@@ -1417,7 +1417,15 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
                 type_id,
             } => {
                 if let Some(label) = target_label {
-                    format!("Spawned {placed}/{requested} {type_id} for {label}")
+                    crate::i18n::tr_fill(
+                        "VERA:CheatSpawnFor",
+                        &[
+                            ("placed", &placed),
+                            ("count", &requested),
+                            ("unit", &type_id),
+                            ("name", &label),
+                        ],
+                    )
                 } else {
                     crate::i18n::tr_fill(
                         "VERA:CheatSpawn",
