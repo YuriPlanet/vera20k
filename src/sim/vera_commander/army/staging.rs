@@ -60,6 +60,35 @@ pub(super) fn regroup(
     group: &[&Own],
     center: (u16, u16),
 ) -> bool {
+    use crate::sim::commander_state::Assembly;
+    let prior = state.assembly.filter(|plan|
+        plan.launch == state.mode_frame && plan.target == state.target);
+    if prior.is_some_and(|p| p.released) {
+        return false;
+    }
+    // The first safe approach fixes the line for this offensive. Later
+    // reinforcements cannot move it backwards or restart assembly.
+    let mut plan = prior.unwrap_or(Assembly {
+        launch: state.mode_frame, target: state.target, center,
+        step: state.step, started: view.frame, released: false,
+    });
+    let waiting = plan.step == state.step
+        && view.frame.saturating_sub(plan.started) < 180
+        && !group.iter().any(|u| orders.firing(u.id))
+        && orders.during(Duty::Assemble, |orders|
+            close_ranks(sim, view, profiles, state, orders, group, plan.center));
+    if prior.is_some() || waiting || group.iter().any(|u| orders.firing(u.id)) {
+        plan.released = !waiting;
+        state.assembly = Some(plan);
+    }
+    waiting
+}
+
+fn close_ranks(
+    sim: &Simulation, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, group: &[&Own],
+    center: (u16,u16),
+) -> bool {
     if group.len() < 8
         || view.frame.saturating_sub(state.step_frame) >= 180
         || group
@@ -169,7 +198,7 @@ pub(super) fn regroup(
             && dx * ax + dy * ay > 0
             && safe(u.cell, 1)
             && (orders.settled(state, u) || orders.reversing_march(state, u, goal));
-        // The slots move with the centroid. Finish the trip to a slot that
+        // A casualty can change ranks. Finish the trip to a slot that
         // is still safe instead of chasing each small shift.
         let closing = orders::on_land(u)
             && orders.current_leg(state, u, MOVE, goal).is_some_and(|cell| safe(cell, 1));
@@ -199,7 +228,7 @@ pub(super) fn regroup(
 }
 
 // Ground reach alone cannot validate an airborne slot at a raised map edge.
-fn air_slot_in_play(sim: &Simulation, view: &View, (x, y): (u16, u16)) -> bool {
+pub(super) fn air_slot_in_play(sim: &Simulation, view: &View, (x, y): (u16, u16)) -> bool {
     x < view.map_size.0
         && y < view.map_size.1
         && sim

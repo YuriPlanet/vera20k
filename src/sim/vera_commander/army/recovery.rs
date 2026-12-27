@@ -10,6 +10,21 @@ fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -
     hp > 0 && hp < max && (resting || hp * 100 <= threshold)
 }
 
+// Free field repairs are worth a detour in a lull. Under fire choose
+// the closer safe option, and never redirect a confirmed bay trip.
+fn prefer_mobile(distance: i32, bay: Option<i32>, quiet: bool, cash: i32) -> bool {
+    bay.is_none_or(|d| distance < d || quiet && distance <= if cash < 3000 { 24*24 } else { 12*12 })
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn free_repairs_can_justify_a_detour_when_short_of_cash() {
+    assert!(prefer_mobile(18*18, Some(25), true, 350));
+    assert!(!prefer_mobile(18*18, Some(25), false, 350));
+    assert!(!prefer_mobile(18*18, Some(25), true, 5000));
+    assert!(prefer_mobile(9, None, false, 350));
+}
+
 pub(super) fn pull_back(
     sim: &Simulation,
     rules: &RuleSet,
@@ -134,7 +149,7 @@ pub(super) fn pull_back(
     }
     wounded.sort_by_key(|(u, p)| (!treating.contains_key(&u.id),
         i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
-    let mut shore_cells = BTreeSet::new();
+    let mut meeting_cells = BTreeSet::new();
     for (u, p) in wounded {
         if orders.held(u.id) {
             continue;
@@ -144,12 +159,12 @@ pub(super) fn pull_back(
                 orders.enter(state, &[u], bay);
             }
             resting.insert(u.id);
-            orders.hold(u.id);
+            orders.hold_patient(u.id);
             continue;
         }
         if u.docked || u.deploy_transitioning {
             resting.insert(u.id);
-            orders.hold(u.id);
+            orders.hold_patient(u.id);
             continue;
         }
         let incoming = fire(u.cell, p);
@@ -184,6 +199,39 @@ pub(super) fn pull_back(
         // has rejoined combat before stopping or moving it again.
         let continuing = (recovering || treating.contains_key(&u.id))
             && (naval || (!engaged && incoming == 0) || i64::from(u.hp) * 100 <= i64::from(p.hp) * 55);
+        // Test the short finishing window before applying the lower
+        // withdrawal threshold. A moderately damaged finisher is still busy.
+        // A short, favorable exchange can finish before the next recall.
+        // Keep the original attack timestamp so this cannot renew itself.
+        if state.mode != Mode::Retreat
+            && u.kind == Kind::Vehicle
+            && u.mission == Some(MissionType::Attack)
+            && u.hp > p.hp / 3 && i64::from(u.hp) * 100 <= i64::from(p.hp) * 80
+            && let Some(last) = state.orders.get(&u.id)
+            && last.kind == ATTACK && view.frame.saturating_sub(last.frame) < 135
+            && sim.entities().attack_target_of(u.id)
+                == Some(crate::sim::combat::TargetKind::Entity(last.target))
+            && let Some(target) = view.contact(last.target)
+            && target.kind == Kind::Defense && orders.needs_fire(target)
+            && let Some(tower) = profiles.get(target.type_id)
+            && let Some(gun) = fighting_profile(profiles, u)
+        {
+            let volley = objective::damage_in_reach(
+                sim, u, gun, target, tower, distance_sq(u.cell, target.cell),
+            );
+            let remaining = orders.remaining_hp(target);
+            if volley > 0 && remaining <= volley * 3 {
+                let frames = (remaining * 45 + volley - 1) / volley + 15;
+                if i64::from(view.frame.saturating_sub(last.frame)) + frames <= 135
+                    && incoming.saturating_mul(frames) < i64::from(u.hp - p.hp / 4) * 1000 {
+                    orders.assign_damage(target, volley);
+                    // The defense planner must not count this tank as available.
+                    resting.insert(u.id);
+                    orders.hold(u.id);
+                    continue;
+                }
+            }
+        }
         if !continuing && !needs_service(u.hp, p.hp, incoming, quiet, naval) {
             continue;
         }
@@ -218,7 +266,7 @@ pub(super) fn pull_back(
                     sim, profiles, u, m, orders,
                     |sea, bank| {
                         let available = |cell: (u16, u16), id| {
-                            !shore_cells.contains(&cell)
+                            !meeting_cells.contains(&cell)
                                 && sim.occupancy().get(cell.0, cell.1).is_none_or(|occ| {
                                     occ.iter_layer(MovementLayer::Ground).all(|o| o.entity_id == id)
                                 })
@@ -230,8 +278,8 @@ pub(super) fn pull_back(
                 Some((m, sea, land))
             }).min_by_key(|(m, sea, _)| (distance_sq(u.cell, *sea), m.id));
             if let Some((m, sea, land)) = pair {
-                shore_cells.insert(sea);
-                shore_cells.insert(land);
+                meeting_cells.insert(sea);
+                meeting_cells.insert(land);
                 if u.cell != sea {
                     orders.shore_move(state, u, sea);
                 } else if matches!(u.mission, Some(MissionType::Move | MissionType::Attack)) {
@@ -247,21 +295,53 @@ pub(super) fn pull_back(
                     state.orders.remove(&m.id);
                 }
                 for id in [m.id, u.id] {
-                    orders.hold(id);
+                    orders.hold_patient(id);
                     resting.insert(id);
                 }
                 continue;
             }
         }
-        let mechanic = mechanics.iter().filter_map(|&(m, kit)| {
-            (!naval && m.id != u.id && !orders.held(m.id) && kit.repair[p.armor] > 0
+        let mut candidates: Vec<_> = mechanics.iter().copied()
+            .filter(|&(m, kit)| !naval && m.id != u.id && !orders.held(m.id)
                 && !treating.iter().any(|(&patient, &medic)| medic == m.id && patient != u.id)
-                && reachable(m.cell)).then_some(m)
-        }).min_by_key(|m| (treating.get(&u.id) != Some(&m.id), distance_sq(u.cell, m.cell), m.id));
-        if let Some(m) = mechanic.filter(|m| {
-            bay.is_none_or(|(b, _, _)| distance_sq(m.cell, u.cell) < distance_sq(b.cell, u.cell))
-        }) {
-            if distance_sq(u.cell, m.cell) > 9 || incoming > 0 {
+                && kit.repair[p.armor] > 0 && reachable(m.cell))
+            .collect();
+        candidates.sort_unstable_by_key(|&(m, _)| (treating.get(&u.id) != Some(&m.id), distance_sq(u.cell, m.cell), m.id));
+        let meeting = candidates.into_iter().find_map(|(m, kit)| {
+            let distance = distance_sq(m.cell, u.cell);
+            if !prefer_mobile(distance, bay.map(|(b, _, _)| distance_sq(b.cell, u.cell)),
+                quiet, crate::sim::credit_income::available_money(sim.houses(), view.owner))
+            {
+                return None;
+            }
+            // Only call the mechanic over if both vehicles are safe and
+            // it can actually cross the last few cells to the patient.
+            if incoming == 0 && distance <= 9 && fire(u.cell, kit) == 0
+                && reach_of(sim, profiles, m).is_some_and(|r| reaches(sim, r, u.cell, 0))
+            {
+                return Some((m, None));
+            }
+            // The patient and the mechanic can have different armor. Check
+            // the patient's own exposure at a free cell within repair range.
+            let reach = reach?;
+            let cell = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .filter_map(|(dx, dy)| {
+                    Some((m.cell.0.checked_add_signed(dx)?, m.cell.1.checked_add_signed(dy)?))
+                })
+                .filter(|&at| at != u.cell && !meeting_cells.contains(&at)
+                    && !orders.blocks_ground_cell(at, false)
+                    && reaches(sim, reach, at, 0)
+                    && sim.occupancy().get(at.0, at.1).is_none_or(|occ| {
+                        occ.iter_layer(MovementLayer::Ground).next().is_none()
+                    })
+                    && fire(at, p) == 0)
+                .min_by_key(|&at| (distance_sq(at, u.cell), at))?;
+            Some((m, Some(cell)))
+        });
+        if let Some((m, approach)) = meeting {
+            if let Some(cell) = approach {
+                meeting_cells.insert(cell);
                 // A single moving endpoint prevents both parties from
                 // chasing each other. Stop an old march or repair pursuit.
                 if m.mission == Some(MissionType::AreaGuard) {
@@ -270,12 +350,7 @@ pub(super) fn pull_back(
                     orders.push([Command::Stop { entity_id: m.id }]);
                     state.orders.remove(&m.id);
                 }
-                if !recovering || state.orders.get(&u.id)
-                    .is_none_or(|o| distance_sq(decode_cell_key(o.target), m.cell) > 4)
-                    || u.mission != Some(MissionType::Move)
-                {
-                    orders.withdraw(state, u, toward(m.cell, u.cell, 1));
-                }
+                orders.withdraw(state, u, cell);
             } else {
                 if !u.deployed && matches!(u.mission, Some(MissionType::Attack | MissionType::Move))
                 {
@@ -319,7 +394,7 @@ pub(super) fn pull_back(
             continue;
         }
         resting.insert(u.id);
-        orders.hold(u.id);
+        orders.hold_patient(u.id);
     }
     resting
 }
@@ -343,12 +418,12 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     use super::tests::{engineer_at, huts_view};
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[VehicleTypes]\n0=TANK\n1=SHIP\n[BuildingTypes]\n0=DEPOT\n1=YARD\n2=POST\n\
+        "[VehicleTypes]\n0=TANK\n1=SHIP\n2=FIX\n[FIX]\nStrength=200\nSpeed=8\nArmor=light\nPrimary=Tool\nSecondary=Gun\n[Tool]\nDamage=-20\nRange=1\nROF=10\nProjectile=Shell\nWarhead=AP\n[BuildingTypes]\n0=DEPOT\n1=YARD\n2=POST\n\
         [POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
         [InfantryTypes]\n0=RIFLE\n[RIFLE]\nStrength=100\nSpeed=4\nOccupier=yes\nOccupyWeapon=Gun\nPrimary=Gun\n\
         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
         [Gun]\nDamage=40\nRange=5\nROF=30\nProjectile=Shell\nWarhead=AP\n[Shell]\nAG=yes\n\
-        [TANK]\nStrength=300\nSpeed=5\n[TANK2]\nStrength=300\n\
+        [TANK]\nStrength=300\nSpeed=5\nArmor=heavy\nPrimary=Gun\n[TANK2]\nStrength=300\n\
         [SHIP]\nStrength=300\nSpeed=7\nNaval=yes\n\
         [DEPOT]\nStrength=500\nUnitRepair=yes\nNumberOfDocks=1\n\
         [YARD]\nStrength=1000\nNaval=yes\nUnitRepair=yes\nNumberOfDocks=1\n",
@@ -408,6 +483,16 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert_eq!(state.orders[&80].target, depot);
     assert!(!state.orders.contains_key(&82));
     view.own.pop();
+    let mut helper = obj(99,"FIX",Kind::Vehicle,26);
+    helper.hp = 200;
+    helper.cell.1 += 1;
+    view.own.push(helper);
+    let mut mobile = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 130, 130);
+    pull_back(&sim,&rules,&view,&profiles,&mut mobile,&mut orders);
+    assert_eq!(mobile.orders[&99].target,80);
+    assert!(!mobile.orders.contains_key(&80));
+    view.own.pop();
     view.seen.push(Seen {
         id: 93,
         owner: sim.interner().get("Americans").unwrap(),
@@ -434,4 +519,75 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     let mut state = ArmyState::default();
     let mut orders = Orders::new(view.owner, 100, 100);
     assert!(pull_back(&sim, &rules, &view, &profiles, &mut state, &mut orders).is_empty());
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_retreating_tank_leaves_fire_before_calling_the_mechanic() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::mission::MissionId;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=TANK\n1=FIX\n\
+         [TANK]\nStrength=300\nSpeed=5\nArmor=heavy\nPrimary=Gun\n\
+         [FIX]\nStrength=200\nSpeed=8\nArmor=light\nPrimary=Tool\nSecondary=Gun\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,0%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=40\nRange=5\nROF=30\nProjectile=Shell\nWarhead=AP\n\
+         [Tool]\nDamage=-20\nRange=1\nROF=10\nProjectile=Shell\nWarhead=AP\n\
+         [Shell]\nAG=yes\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 7, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let tank = sim.spawn_object("TANK", "Russians", 25, 22, 0, &rules).unwrap();
+    let mechanic = sim.spawn_object("FIX", "Russians", 28, 22, 0, &rules).unwrap();
+    let enemy = sim.spawn_object("TANK", "Americans", 20, 22, 0, &rules).unwrap();
+    sim.entities_mut_for_test().health_mut_for_test(tank).unwrap().set_for_test(20);
+    sim.entities_mut_for_test().mission_mut_for_test(tank).unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let attacker = view.contact(enemy).unwrap();
+    let repairer = view.unit(mechanic).unwrap();
+    assert_eq!(repairer.kind, Kind::Vehicle);
+    let kit = fighting_profile(&profiles, repairer).unwrap();
+    let hull = profiles.get(view.unit(tank).unwrap().type_id).unwrap();
+    let gun = profiles.get(attacker.type_id).unwrap();
+    assert!(kit.repair[hull.armor] > 0 && gun.rate_vs(kit) == 0 && gun.rate_vs(hull) > 0);
+
+    let mut state = ArmyState { mode: Mode::Retreat, ..Default::default() };
+    let mut orders = Orders::new(owner, 90, 90);
+    pull_back(&sim, &rules, &view, &profiles, &mut state, &mut orders);
+    let mut moved = false;
+    for order in orders.groups().iter().flatten() {
+        match order.payload {
+            Command::Move { entity_id, target_rx, target_ry } if entity_id == tank => {
+                let destination = (target_rx, target_ry);
+                assert!(distance_sq(attacker.cell, destination) > (gun.ground_range + 3).pow(2));
+                assert_eq!(distance_sq(repairer.cell, destination), 1);
+                moved = true;
+            }
+            Command::Stop { entity_id } if entity_id == tank => panic!("stopped under fire"),
+            Command::Attack { attacker_id, .. } if attacker_id == mechanic => {
+                panic!("sent a mechanic into the fight")
+            }
+            _ => {}
+        }
+    }
+    assert!(moved);
+
+    // The nearer mechanic is immune, but all of its neighboring cells
+    // expose the tank. The original meeting point is still usable.
+    let near = sim.spawn_object("FIX", "Russians", 26, 22, 0, &rules).unwrap();
+    let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let mut state = ArmyState { mode: Mode::Retreat, ..Default::default() };
+    let mut orders = Orders::new(owner, 120, 120);
+    let resting = pull_back(&sim, &rules, &view, &profiles, &mut state, &mut orders);
+    assert!(resting.contains(&mechanic) && !resting.contains(&near));
+    assert!(orders.groups().iter().flatten().any(|order| matches!(order.payload,
+        Command::Move { entity_id, target_rx, target_ry } if entity_id == tank
+            && distance_sq((target_rx, target_ry), repairer.cell) == 1
+    )));
 }

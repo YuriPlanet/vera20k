@@ -21,10 +21,12 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::client_host::{self, for_each_client_import};
+use crate::copilot_host::{self, for_each_copilot_import};
 use crate::decoder_host::{self, for_each_decoder_import};
 use crate::host::{self, Ctx, Guest, for_each_import};
 use crate::instrument::METER;
 use crate::module::{Arg, Runtime, TrapKind, World};
+use crate::COPILOT_IMPORT_MODULE;
 
 /// What the module and its imports share.
 struct Inner {
@@ -130,7 +132,8 @@ impl Guest for Cx<'_> {
 /// `world`'s import object (`vera:sim@1.0` or `vera:client@1.0`), each
 /// import a closure over `inner`.
 fn imports(inner: &Rc<RefCell<Inner>>, world: World) -> Result<Object, JsValue> {
-    let functions = Object::new();
+    let imports = Object::new();
+    let mut functions = Object::new();
     // The simulation list names [`host`] functions, the client list its
     // module.
     macro_rules! wrap {
@@ -153,6 +156,14 @@ fn imports(inner: &Rc<RefCell<Inner>>, world: World) -> Result<Object, JsValue> 
         World::Sim => {
             for_each_import!(wrap);
         }
+        World::Copilot => {
+            for_each_import!(wrap);
+            Reflect::set(&imports, &world.import_module().into(), &functions)?;
+            functions = Object::new();
+            for_each_copilot_import!(wrap);
+            Reflect::set(&imports, &COPILOT_IMPORT_MODULE.into(), &functions)?;
+            return Ok(imports);
+        }
         World::Client => {
             for_each_client_import!(wrap);
         }
@@ -160,7 +171,6 @@ fn imports(inner: &Rc<RefCell<Inner>>, world: World) -> Result<Object, JsValue> 
             for_each_decoder_import!(wrap);
         }
     }
-    let imports = Object::new();
     Reflect::set(&imports, &world.import_module().into(), &functions)?;
     Ok(imports)
 }

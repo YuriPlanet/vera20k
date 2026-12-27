@@ -1209,9 +1209,10 @@ impl App {
             return true;
         }
 
-        // A hidden run is driven entirely from `about_to_wait`. Input would
-        // contaminate a capture's no-input production oracle or move a map
-        // picture's camera, so none is ever dispatched.
+        // A hidden run or shell capture is driven entirely from `about_to_wait`.
+        // Input would contaminate a capture's no-input production oracle or move
+        // a map picture's camera, so none is ever dispatched.
+        let mut accepted_resize = None;
         if hidden_run_active {
             let session = self.hidden_run.as_mut().expect("hidden run exists");
             match event {
@@ -1221,21 +1222,7 @@ impl App {
                 }
                 WindowEvent::Resized(size) => {
                     if session.accepts_size(*size) {
-                        let rules_source = state.frontend.chrome.rules_source();
-                        Self::resize_surface_for_window_size(
-                            &state.platform,
-                            &mut state.renderer,
-                            &state.diag,
-                            &mut state.frontend,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
-                            &state.process_assets,
-                            &state.strings,
-                            &mut state.audio,
-                            &state.settings,
-                            *size,
-                        );
+                        accepted_resize = Some(*size);
                     } else {
                         event_loop.exit();
                     }
@@ -1245,36 +1232,14 @@ impl App {
                         event_loop.exit();
                     }
                 }
-                WindowEvent::KeyboardInput { .. }
-                | WindowEvent::ModifiersChanged(_)
-                | WindowEvent::Ime(_)
-                | WindowEvent::CursorMoved { .. }
-                | WindowEvent::CursorEntered { .. }
-                | WindowEvent::CursorLeft { .. }
-                | WindowEvent::MouseWheel { .. }
-                | WindowEvent::MouseInput { .. }
-                | WindowEvent::PinchGesture { .. }
-                | WindowEvent::PanGesture { .. }
-                | WindowEvent::DoubleTapGesture { .. }
-                | WindowEvent::RotationGesture { .. }
-                | WindowEvent::TouchpadPressure { .. }
-                | WindowEvent::AxisMotion { .. }
-                | WindowEvent::Touch(_)
-                | WindowEvent::DroppedFile(_)
-                | WindowEvent::HoveredFile(_)
-                | WindowEvent::HoveredFileCancelled => {
+                event if is_sealed_capture_input(event) => {
                     if session.reject_input("window") {
                         event_loop.exit();
                     }
                 }
                 _ => {}
             }
-            return true;
-        }
-
-        // A hidden Windows HWND is not guaranteed to receive WM_PAINT, so
-        // capture frames are pumped from `about_to_wait`, never window input.
-        if shell_capture_active {
+        } else if shell_capture_active {
             let session = self.shell_capture.as_mut().expect("capture session exists");
             match event {
                 WindowEvent::CloseRequested => {
@@ -1292,53 +1257,40 @@ impl App {
                         ));
                         event_loop.exit();
                     } else {
-                        let rules_source = state.frontend.chrome.rules_source();
-                        Self::resize_surface_for_window_size(
-                            &state.platform,
-                            &mut state.renderer,
-                            &state.diag,
-                            &mut state.frontend,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
-                            &state.process_assets,
-                            &state.strings,
-                            &mut state.audio,
-                            &state.settings,
-                            *size,
-                        );
+                        accepted_resize = Some(*size);
                     }
                 }
                 WindowEvent::Focused(true) => {
                     session.fail("shell-capture window unexpectedly received focus");
                     event_loop.exit();
                 }
-                WindowEvent::KeyboardInput { .. }
-                | WindowEvent::ModifiersChanged(_)
-                | WindowEvent::Ime(_)
-                | WindowEvent::CursorMoved { .. }
-                | WindowEvent::CursorEntered { .. }
-                | WindowEvent::CursorLeft { .. }
-                | WindowEvent::MouseWheel { .. }
-                | WindowEvent::MouseInput { .. }
-                | WindowEvent::PinchGesture { .. }
-                | WindowEvent::PanGesture { .. }
-                | WindowEvent::DoubleTapGesture { .. }
-                | WindowEvent::RotationGesture { .. }
-                | WindowEvent::TouchpadPressure { .. }
-                | WindowEvent::AxisMotion { .. }
-                | WindowEvent::Touch(_)
-                | WindowEvent::DroppedFile(_)
-                | WindowEvent::HoveredFile(_)
-                | WindowEvent::HoveredFileCancelled => {
+                event if is_sealed_capture_input(event) => {
                     session.fail("shell-capture received unexpected window input");
                     event_loop.exit();
                 }
                 _ => {}
             }
-            return true;
+        } else {
+            return false;
         }
-        false
+        if let Some(size) = accepted_resize {
+            let rules_source = state.frontend.chrome.rules_source();
+            Self::resize_surface_for_window_size(
+                &state.platform,
+                &mut state.renderer,
+                &state.diag,
+                &mut state.frontend,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.settings,
+                size,
+            );
+        }
+        true
     }
 
     fn window_event_pre_dispatch(
@@ -1370,24 +1322,7 @@ impl App {
         // logo plays before the splash and takes Play_Movie's own input.
         if !state.movie_player.is_playing()
             && state.startup.active_splash(Instant::now()).is_some()
-            && matches!(
-                event,
-                WindowEvent::KeyboardInput { .. }
-                    | WindowEvent::ModifiersChanged(_)
-                    | WindowEvent::Ime(_)
-                    | WindowEvent::CursorMoved { .. }
-                    | WindowEvent::CursorEntered { .. }
-                    | WindowEvent::CursorLeft { .. }
-                    | WindowEvent::MouseWheel { .. }
-                    | WindowEvent::MouseInput { .. }
-                    | WindowEvent::PinchGesture { .. }
-                    | WindowEvent::PanGesture { .. }
-                    | WindowEvent::DoubleTapGesture { .. }
-                    | WindowEvent::RotationGesture { .. }
-                    | WindowEvent::TouchpadPressure { .. }
-                    | WindowEvent::AxisMotion { .. }
-                    | WindowEvent::Touch(_)
-            )
+            && is_splash_suppressed_input(event)
         {
             return true;
         }
@@ -1857,4 +1792,41 @@ impl App {
             }
         }
     }
+}
+
+/// Player keyboard/pointer/gesture/IME/touch window events suppressed while
+/// the process-start splash owns the display (keeping close/resize/redraw
+/// operational).
+pub(super) fn is_splash_suppressed_input(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::KeyboardInput { .. }
+            | WindowEvent::ModifiersChanged(_)
+            | WindowEvent::Ime(_)
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorEntered { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::PanGesture { .. }
+            | WindowEvent::DoubleTapGesture { .. }
+            | WindowEvent::RotationGesture { .. }
+            | WindowEvent::TouchpadPressure { .. }
+            | WindowEvent::AxisMotion { .. }
+            | WindowEvent::Touch(_)
+    )
+}
+
+/// Window events rejected by sealed hidden capture modes (both tactical
+/// hidden runs and shell captures): every player input event plus OS file
+/// drop/hover notifications.
+pub(super) fn is_sealed_capture_input(event: &WindowEvent) -> bool {
+    is_splash_suppressed_input(event)
+        || matches!(
+            event,
+            WindowEvent::DroppedFile(_)
+                | WindowEvent::HoveredFile(_)
+                | WindowEvent::HoveredFileCancelled
+        )
 }

@@ -1,0 +1,300 @@
+//! Single admission policy for the commander's unit orders. Planners still
+//! choose legal targets. A diversion retains the launch, never an old click.
+use super::*;
+use crate::sim::commander_state::{Duty, UnitTask};
+use Duty::*;
+
+#[derive(Default)]
+pub(super) struct Schedule {
+    active: BTreeMap<u64, UnitTask>,
+    wave: BTreeSet<u64>,
+    launch: Option<u32>,
+    frame: u32,
+    context: Option<Duty>,
+    log: Option<Vec<String>>,
+}
+
+fn temporary(d: Duty) -> bool {
+    matches!(d, Service | Evade | Defend | Intercept | Support)
+}
+
+fn can_interrupt(previous: UnitTask, next: Duty, wave: bool) -> bool {
+    if previous.duty == next || matches!(next, Withdraw | Evade | Service | Defend) {
+        return true;
+    }
+    // A mechanic, a passenger and an escaping unit must finish their trip
+    // before routine planners may redirect them. A fresh attack may supersede
+    // a guard post, but a prediction cannot cancel a launch.
+    match previous.duty {
+        Service | Evade | Transport | Withdraw => !matches!(
+            next,
+            Rally | Guard | Intercept | Assemble | Advance | Harvest | Support
+        ),
+        Support => !matches!(next, Rally | Guard | Intercept),
+        Engage => !matches!(next, Rally | Assemble | Guard | Intercept),
+        Advance | Assemble if wave => !matches!(next, Rally | Guard | Intercept),
+        Defend | Intercept => !matches!(next, Rally | Guard),
+        _ => true,
+    }
+}
+
+impl Schedule {
+    pub(super) fn start(state: &mut ArmyState, view: &View, log: bool) -> Self {
+        let mut active = std::mem::take(&mut state.tasks);
+        let launch = (state.mode == Mode::Advance).then_some(state.mode_frame);
+        active.retain(|&id, t| {
+            let Some(u) = view.unit(id) else { return false };
+            if u.in_team || u.hp <= 0 {
+                return false;
+            }
+            if t.resume_wave != launch {
+                t.resume_wave = None;
+            }
+            let moving = u.mission == Some(MissionType::Move);
+            // An unconfirmed assignment expires even if pathfinding never
+            // reports arrival. A stale attack mission alone cannot renew it.
+            view.frame.saturating_sub(t.confirmed) <= 180
+                && match t.duty {
+                    Engage => u.mission == Some(MissionType::Attack),
+                    Withdraw | Evade => moving,
+                    Service | Transport => {
+                        moving || u.docked || u.mission == Some(MissionType::Enter)
+                    }
+                    Advance | Assemble => out_with_attack(state, id),
+                    Support | Defend | Intercept => {
+                        moving || u.mission == Some(MissionType::Attack)
+                    }
+                    _ => true,
+                }
+        });
+        Self {
+            active,
+            wave: state.wave.iter().chain(&state.relief).copied().collect(),
+            launch,
+            frame: view.frame,
+            context: None,
+            log: log.then(Vec::new),
+        }
+    }
+
+    pub(super) fn context(&mut self, duty: Option<Duty>) -> Option<Duty> {
+        std::mem::replace(&mut self.context, duty)
+    }
+
+    pub(super) fn admit(&mut self, id: u64, proposed: Duty, command: &Command) -> bool {
+        let next = self.context.unwrap_or(proposed);
+        let old = self.active.get(&id).copied();
+        let wave = self.launch.is_some() && self.wave.contains(&id);
+        let accepted = old.is_none_or(|t| can_interrupt(t, next, wave));
+        let resume_wave = if temporary(next) {
+            old.and_then(|t| t.resume_wave)
+                .or(self.launch.filter(|_| wave))
+        } else {
+            None
+        };
+        if let Some(log) = &mut self.log {
+            log.push(format!("unit {id} task {:?} -> {next:?} accepted={accepted} resume={resume_wave:?} {command:?}",old.map(|t|t.duty)));
+        }
+        if accepted {
+            let since = old
+                .filter(|t| t.duty == next)
+                .map_or(self.frame, |t| t.since);
+            self.active.insert(
+                id,
+                UnitTask {
+                    duty: next,
+                    since,
+                    confirmed: self.frame,
+                    resume_wave,
+                },
+            );
+        }
+        accepted
+    }
+
+    /// A patient that reached its waiting cell needs no new click. Retain
+    /// the reservation only as long as recovery still holds the unit.
+    pub(super) fn confirm_wait(&mut self, id: u64) {
+        if self.context != Some(Service) {
+            return;
+        }
+        let old = self.active.get(&id).copied();
+        let resume_wave = self.launch.filter(|_| self.wave.contains(&id));
+        self.active.insert(
+            id,
+            UnitTask {
+                duty: Service,
+                since: old
+                    .filter(|t| t.duty == Service)
+                    .map_or(self.frame, |t| t.since),
+                confirmed: self.frame,
+                resume_wave,
+            },
+        );
+    }
+
+    pub(super) fn finish(self, state: &mut ArmyState, log: &mut Vec<String>) {
+        state.tasks = self.active;
+        if let Some(events) = self.log {
+            log.extend(events);
+        }
+    }
+}
+
+/// Raw orders include Stop, deploy, unload and special mission chains.
+/// Production, building controls and superweapon clicks have no mobile actor.
+pub(super) fn actor(c: &Command) -> Option<u64> {
+    use Command::*;
+    Some(match *c {
+        Move { entity_id, .. }
+        | MoveToObject { entity_id, .. }
+        | Stop { entity_id }
+        | AttackMove { entity_id, .. }
+        | Guard { entity_id, .. }
+        | DeployMcv { entity_id }
+        | ToggleInfantryDeploy { entity_id }
+        | MegaMission { entity_id, .. }
+        | Scatter { entity_id }
+        | UndeployBuilding { entity_id } => entity_id,
+        Attack { attacker_id, .. }
+        | PlantC4 { attacker_id, .. }
+        | ForceAttackCell { attacker_id, .. } => attacker_id,
+        UnloadPassengers { transport_id } => transport_id,
+        CaptureBuilding { engineer_id, .. } => engineer_id,
+        _ => return None,
+    })
+}
+
+pub(super) fn duty(state: &ArmyState, id: u64, kind: u8) -> Duty {
+    match kind {
+        WITHDRAW => Withdraw,
+        INTERCEPT => Intercept,
+        GUARD_AREA | WATCH_MOVE => Guard,
+        ATTACK | FIRE_CELL | STRIKE_ATTACK => Engage,
+        ENTER => Transport,
+        CAPTURE | PLANT_C4 | DEPLOY_MCV => Objective,
+        TEAM_RELIEF => Support,
+        STRIKE_MOVE => Advance,
+        MOVE | ATTACK_MOVE if state.mode == Mode::Retreat => Withdraw,
+        MOVE | ATTACK_MOVE if out_with_attack(state, id) => Advance,
+
+        _ => Objective,
+    }
+}
+
+impl Schedule {
+    pub(super) fn returning(&self, state: &ArmyState, id: u64) -> bool {
+        state.mode == Mode::Advance
+            && self
+                .active
+                .get(&id)
+                .is_some_and(|t| t.resume_wave == Some(state.mode_frame))
+    }
+}
+
+pub(super) fn raw(c: &Command) -> Duty {
+    match c {
+        Command::UnloadPassengers { .. } => Transport,
+        Command::Attack { .. } | Command::ForceAttackCell { .. } => Engage,
+        Command::Guard { .. } => Guard,
+        Command::Scatter { .. } => Evade,
+        _ => Objective,
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+mod tests {
+    use super::super::tests::{engineer_at, huts_view};
+    use super::*;
+
+    #[test]
+    fn diversion_holds_the_launch_until_release_but_never_a_new_wave() {
+        for kind in [Kind::Vehicle, Kind::Infantry, Kind::Naval] {
+            let u = Own {
+                kind,
+                hp: 200,
+                mission: Some(MissionType::Move),
+                ..engineer_at(1, (10, 10))
+            };
+            let view = huts_view(100, vec![u.clone()], vec![]);
+            let mut state = ArmyState {
+                mode: Mode::Advance,
+                mode_frame: 70,
+                wave: vec![u.id],
+                ..Default::default()
+            };
+            let mut o = Orders::new(view.owner, 0, 100);
+            o.start_tasks(&mut state, &view, true);
+            o.attack_move(&mut state, &[&u], (45, 42));
+            o.during(Intercept, |o| o.move_to(&mut state, &[&u], (1, 1)));
+            assert_eq!(o.groups().len(), 1);
+            assert_eq!(state.orders[&1].target, cell_key((45, 42)));
+            o.during(Service, |o| o.move_to(&mut state, &[&u], (5, 5)));
+            assert!(o.returning(&state, 1));
+            o.during(Assemble, |o| o.move_to(&mut state, &[&u], (40, 40)));
+            assert_eq!(o.groups().len(), 2);
+            let mut log = Vec::new();
+            o.finish_tasks(&mut state, &mut log);
+            assert_eq!(state.tasks[&1].resume_wave, Some(70));
+            assert!(log.iter().any(|s| s.contains("accepted=false")));
+            state.mode_frame = 101;
+            let mut v = view;
+            v.frame = 130;
+            let mut s = Schedule::start(&mut state, &v, false);
+            assert!(!s.returning(&state, 1));
+            assert!(s.admit(1, Defend, &Command::Stop { entity_id: 1 }));
+            v.own.clear();
+            s.finish(&mut state, &mut log);
+            assert!(Schedule::start(&mut state, &v, false).active.is_empty());
+        }
+    }
+
+    #[test]
+    fn raw_orders_and_mining_cannot_overwrite_emergency_movement() {
+        let u = engineer_at(4, (25, 25));
+        let v = huts_view(42, vec![u], vec![]);
+        let mut state = ArmyState::default();
+        let mut o = Orders::new(v.owner, 0, 42);
+        o.start_tasks(&mut state, &v, false);
+        o.during(Evade, |o| o.push([Command::Stop { entity_id: 4 }]));
+        o.harvest(vec![vec![crate::sim::command::CommandEnvelope::new(
+            v.owner,
+            0,
+            Command::Move {
+                entity_id: 4,
+                target_rx: 9,
+                target_ry: 8,
+            },
+        )]]);
+        assert_eq!(o.groups().len(), 1);
+        o.finish_tasks(&mut state, &mut Vec::new());
+        assert_eq!(state.tasks[&4].duty, Evade);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_relief_column_finishes_its_leg_before_a_new_rally_or_a_shifted_detour() {
+    use super::tests::{engineer_at, huts_view};
+    let mut u = Own {
+        kind: Kind::Vehicle,
+        hp: 250,
+        mission: Some(MissionType::Move),
+        ..engineer_at(4, (90, 99))
+    };
+    let mut s = ArmyState::default();
+    for (frame, waypoint) in [(10, (120, 100)), (112, (70, 99))] {
+        let v = huts_view(frame, vec![u.clone()], vec![]);
+        let mut o = Orders::new(v.owner, 0, frame);
+        o.start_tasks(&mut s, &v, false);
+        o.team_relief_move(&mut s, &[&u], waypoint, (142, 100));
+        if frame == 112 {
+            o.during(Rally, |o| o.attack_move(&mut s, &[&u], (20, 20)));
+            assert!(o.groups().is_empty());
+            o.defend(&mut s, &[&u], (105, 102));
+            assert_eq!(o.groups().len(), 1);
+        }
+        o.finish_tasks(&mut s, &mut vec![]);
+        u.cell = (104, 99);
+    }
+}

@@ -12,6 +12,7 @@ use winit::event::MouseButton;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::assets::csf_file::CsfFile;
+use crate::i18n::{tr, tr_fill};
 use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
@@ -33,12 +34,12 @@ pub const AI_DIFFICULTY_ORDER: [HouseDifficulty; 3] = [
     HouseDifficulty::Hard,
 ];
 
-pub const fn ai_difficulty_label(difficulty: HouseDifficulty) -> &'static str {
-    match difficulty {
-        HouseDifficulty::Easy => "Easy",
-        HouseDifficulty::Normal => "Normal",
-        HouseDifficulty::Hard => "Hard",
-    }
+pub fn ai_difficulty_label(difficulty: HouseDifficulty) -> String {
+    tr(match difficulty {
+        HouseDifficulty::Easy => "VERA:DifficultyEasy",
+        HouseDifficulty::Normal => "VERA:DifficultyNormal",
+        HouseDifficulty::Hard => "VERA:DifficultyHard",
+    })
 }
 
 const PANEL_LOGICAL_W: f32 = 444.0;
@@ -57,12 +58,12 @@ pub enum CheatPanelTheme {
 }
 
 impl CheatPanelTheme {
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Allied => "ALLIED COMMAND CONSOLE",
-            Self::Soviet => "SOVIET COMMAND CONSOLE",
-            Self::Yuri => "YURI'S COMMAND CONSOLE",
-        }
+    pub fn title(self) -> String {
+        tr(match self {
+            Self::Allied => "VERA:CheatAllied",
+            Self::Soviet => "VERA:CheatSoviet",
+            Self::Yuri => "VERA:CheatYuri",
+        })
     }
 }
 
@@ -120,14 +121,14 @@ impl CheatTab {
         Self::Ai,
     ];
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Combat => "Combat",
-            Self::Superweapons => "Superweapons",
-            Self::Spawn => "Unit Spawner",
-            Self::Ai => "AI",
-        }
+    pub fn label(self) -> String {
+        tr(match self {
+            Self::General => "VERA:General",
+            Self::Combat => "VERA:CheatCombat",
+            Self::Superweapons => "VERA:Superweapons",
+            Self::Spawn => "VERA:CheatSpawner",
+            Self::Ai => "VERA:CheatAi",
+        })
     }
 }
 
@@ -152,26 +153,26 @@ impl SpawnFilter {
         Self::Building,
     ];
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Infantry => "Infantry",
-            Self::Vehicle => "Vehicles",
-            Self::Ship => "Naval",
-            Self::Aircraft => "Aircraft",
-            Self::Building => "Buildings",
-        }
+    pub fn label(self) -> String {
+        tr(match self {
+            Self::All => "VERA:CheatAll",
+            Self::Infantry => "VERA:CheatInfantry",
+            Self::Vehicle => "VERA:CheatVehicles",
+            Self::Ship => "VERA:CheatNaval",
+            Self::Aircraft => "VERA:CheatAircraft",
+            Self::Building => "VERA:CheatBuildings",
+        })
     }
 
-    pub const fn short_tag(self) -> &'static str {
-        match self {
-            Self::All => "ALL",
-            Self::Infantry => "INF",
-            Self::Vehicle => "VEH",
-            Self::Ship => "NAV",
-            Self::Aircraft => "AIR",
-            Self::Building => "BLD",
-        }
+    pub fn short_tag(self) -> String {
+        tr(match self {
+            Self::All => "VERA:CheatAllTag",
+            Self::Infantry => "VERA:CheatInfantryTag",
+            Self::Vehicle => "VERA:CheatVehiclesTag",
+            Self::Ship => "VERA:CheatNavalTag",
+            Self::Aircraft => "VERA:CheatAircraftTag",
+            Self::Building => "VERA:CheatBuildingsTag",
+        })
     }
 }
 
@@ -209,18 +210,18 @@ impl CheatToggle {
         Self::Invincible,
     ];
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::InfiniteMoney => "Infinite Money",
-            Self::InfinitePower => "Infinite Power",
-            Self::InstantBuild => "Instant Build",
-            Self::BuildAnywhere => "Build Anywhere",
-            Self::TechAll => "Unlock All Tech",
-            Self::TechBoost => "Max Tech Level",
-            Self::RevealMap => "Reveal Map",
-            Self::Invincible => "Godmode",
-            Self::InstantSuperweapons => "Instant Recharge",
-        }
+    pub fn label(self) -> String {
+        tr(match self {
+            Self::InfiniteMoney => "VERA:CheatInfiniteMoney",
+            Self::InfinitePower => "VERA:CheatInfinitePower",
+            Self::InstantBuild => "VERA:CheatInstantBuild",
+            Self::BuildAnywhere => "VERA:CheatBuildAnywhere",
+            Self::TechAll => "VERA:CheatTechAll",
+            Self::TechBoost => "VERA:CheatTechBoost",
+            Self::RevealMap => "VERA:CheatReveal",
+            Self::Invincible => "VERA:CheatGodmode",
+            Self::InstantSuperweapons => "VERA:CheatRecharge",
+        })
     }
 
     pub const fn is_set(self, flags: &CheatFlags) -> bool {
@@ -811,7 +812,7 @@ impl CheatPanelData {
             catalog_rules_hash: None,
             filtered_indices: Vec::new(),
             snapshot: CheatPanelSnapshot::default(),
-            status_message: "Ctrl+Alt+C to toggle console".to_owned(),
+            status_message: String::new(),
             revision: 1,
             pending_actions: Vec::new(),
         }
@@ -901,7 +902,7 @@ impl CheatPanelData {
         self.selected_spawn_id = None;
         self.pending_actions.clear();
         self.snapshot = CheatPanelSnapshot::default();
-        self.status_message = "Ctrl+Alt+C to toggle console".to_owned();
+        self.status_message.clear();
         self.touch();
     }
 
@@ -2883,6 +2884,16 @@ pub fn build_spawn_catalog(
     }
     entries.sort_by(|a, b| a.id.cmp(&b.id));
     entries
+}
+
+pub fn spawn_label(count: u16, unit: &str, owner: Option<&str>) -> String {
+    match owner {
+        Some(name) => tr_fill(
+            "VERA:CheatPlaceFor",
+            &[("count", &count), ("unit", &unit), ("name", &name)],
+        ),
+        None => tr_fill("VERA:CheatPlace", &[("count", &count), ("unit", &unit)]),
+    }
 }
 
 #[cfg(all(test, tests_app_leaf))]

@@ -1011,12 +1011,19 @@ fn load_with_inputs(
         &mut cold_rules_owner
     };
     if let Some(launch) = slot_launch {
+        launch.validate_match_cheat(game_mode == ScenarioGameMode::Skirmish)?;
         if let Some(rules) = launch.personal_rules() {
             native_rules_owner.use_personal_rules(rules.clone());
         } else if game_mode.execution_topology().is_lockstep() {
             native_rules_owner
                 .use_personal_rules(launch.session().options.host_rules.personal_rules()?);
+        } else if native_rules_owner.personal_rules().match_cheat().is_some() {
+            let ordinary=native_rules_owner.personal_rules().clone().without_match_cheat();
+            native_rules_owner.use_personal_rules(ordinary);
         }
+    } else if native_rules_owner.personal_rules().match_cheat().is_some() {
+        let ordinary=native_rules_owner.personal_rules().clone().without_match_cheat();
+        native_rules_owner.use_personal_rules(ordinary);
     }
     if game_mode.execution_topology().is_lockstep() {
         native_rules_owner
@@ -1077,7 +1084,7 @@ fn load_with_inputs(
     // VERA: a dropship loadout brings the engine's own dropship along.
     let with_dropship = crate::map::default_dropship::added_to(
         &map.ini,
-        std::iter::once(native_rules_owner.selected_rules_root()).chain(rules_prefix.named_rules()),
+        std::iter::once(&*native_rules_owner.scenario_root()).chain(rules_prefix.named_rules()),
     );
     let map_ini = with_dropship.as_ref().unwrap_or(&map.ini);
     let (scenario_rules, _) = native_rules_owner

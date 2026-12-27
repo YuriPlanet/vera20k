@@ -833,6 +833,18 @@ impl ObjectType {
         &self.building_type_ext
     }
 
+    /// Whether an engineer may enter to repair this building: when Ares is
+    /// active, honors `BuildingTypeExt::EngineerRepairable` (defaulting to
+    /// `Repairable=`); otherwise returns `Repairable=` directly.
+    #[inline]
+    pub fn is_engineer_repairable(&self, ares: bool) -> bool {
+        if ares {
+            self.building_type_ext.engineer_repairable(self.repairable)
+        } else {
+            self.repairable
+        }
+    }
+
     /// BuildingTypeExt `Fake=`, which DrawExtraInfo (Ares 10015F10, hook
     /// 0x70AA60) labels `TXT_FAKE` in place of its other texts.
     pub fn ares_fake(&self) -> bool {

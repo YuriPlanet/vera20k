@@ -3462,6 +3462,19 @@ const AREA_GUARD_CADENCE_JITTER_MIN: u32 = 1;
 /// Largest value of the Area Guard cadence jitter draw (`RandomRanged(1, 5)`).
 const AREA_GUARD_CADENCE_JITTER_MAX: u32 = 5;
 
+fn waiting_for_service(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
+    let Some(unit) = sim.substrate.entities.get(id) else { return false };
+    let owner = unit.owner();
+    sim.houses.get(&owner).is_some_and(|h| {
+        h.commander_controls_units(rules)
+            && h.vera_commander().and_then(|c| c.army.tasks.get(&id)).is_some_and(|task| {
+                task.duty == crate::sim::commander_state::Duty::Service
+                    && sim.session.battle_frame().saturating_sub(task.confirmed) <= 180
+            })
+            && !module_claims(&sim.houses, &sim.ext_modules, owner, vera20k_wasm_ext_abi::DOMAIN_FORCES)
+    })
+}
+
 /// `FootClass::Mission_AreaGuard @ 0x004D6AA0`, ordinary MTNK/E1 path.
 /// The archive owns the guard post. Cell+48 uses ground height even for a
 /// deck-standing actor; an archived Foot instead supplies its live world XYZ
@@ -3717,7 +3730,9 @@ pub(super) fn evaluate_foot_area_guard(
     let needs_target = sim.substrate.entities.attack_target_of(id).is_none();
     // `0x004D6ED1..0x004D6F32`: with a Target the body approaches it instead
     // of scanning; without a post it does neither (`0x004D6E66`).
-    if !needs_target && archive.is_some() {
+    // VERA's patients may fire from their waiting cell. Do not have
+    // automatic pursuit send them back into the fire they just escaped.
+    if !needs_target && archive.is_some() && !waiting_for_service(sim, id, rules) {
         sim.approach_target(id, rules, ctx.overlay_registry, &mut ctx.effects);
     }
     if needs_target

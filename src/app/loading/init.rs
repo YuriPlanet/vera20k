@@ -1166,9 +1166,10 @@ pub(super) fn prepare_scenario_rules(
     }
     let mut ext_modules = load_scenario_ext_modules(owner, assets, map_ini, mod_ai_seats)?;
     // VERA: a dropship loadout brings the engine's own dropship along.
+    // The scenario root carries the Options switches, the Dropships box too.
     let with_dropship = crate::map::default_dropship::added_to(
         map_ini,
-        std::iter::once(owner.selected_rules_root()).chain(prefix.named_rules()),
+        std::iter::once(&*owner.scenario_root()).chain(prefix.named_rules()),
     );
     let map_ini = with_dropship.as_ref().unwrap_or(map_ini);
     let (native, team_ai_registry, rules_at_ai_read) = if let Some(tmcj4f) = tmcj4f {
@@ -3039,9 +3040,10 @@ fn load_map_first_step(
                             // Parse Scenario-owned lighting before Fill so the one authoritative
                             // Simulation can be constructed and receive the prefix cursors first.
                             // Presentation milestones remain at their native-shaped point below.
-                            let lighting_config = lighting::parse_lighting(&map_data.ini);
-                            let lighting_profiles =
-                                lighting::parse_lighting_profiles(&map_data.ini);
+                            let lighting::ParsedMapLighting {
+                                config: lighting_config,
+                                profiles: lighting_profiles,
+                            } = lighting::parse_map_lighting(&map_data.ini);
                             let native_start_bounds =
                                 crate::sim::scenario_bootstrap::NativeStartBounds::from_map_header(
                                     &map_data.header,

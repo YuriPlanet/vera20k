@@ -12,6 +12,8 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::lifecycle;
+use crate::sim::commander_state::Duty;
 type Cell = (u16, u16);
 
 fn idle(unit: &Own, commander_control: bool) -> bool {
@@ -46,6 +48,7 @@ fn attack_move(entity_id: u64, cell: Cell) -> Command {
 }
 
 pub(crate) struct Orders<'a> {
+    schedule: Option<lifecycle::Schedule>,
     owner: InternedId,
     tick: u64,
     frame: u32,
@@ -64,6 +67,7 @@ pub(crate) struct Orders<'a> {
 impl<'a> Orders<'a> {
     pub(crate) fn new(owner: InternedId, tick: u64, frame: u32) -> Self {
         Self {
+            schedule: None,
             owner,
             tick,
             frame,
@@ -73,6 +77,36 @@ impl<'a> Orders<'a> {
             hold: BTreeSet::new(),
             firing: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn start_tasks(&mut self, state:&mut ArmyState, view:&super::View, log:bool) {
+        self.schedule=Some(lifecycle::Schedule::start(state,view,log));
+    }
+
+    pub(crate) fn finish_tasks(&mut self, state:&mut ArmyState, log:&mut Vec<String>) {
+        if let Some(schedule)=self.schedule.take(){schedule.finish(state,log);}
+    }
+
+    pub(super) fn during<R>(&mut self, duty:Duty, f:impl FnOnce(&mut Self)->R)->R {
+        let previous=self.schedule.as_mut().and_then(|s|s.context(Some(duty)));
+        let result=f(self);
+        if let Some(s)=&mut self.schedule { s.context(previous); }
+        result
+    }
+
+    pub(super) fn returning(&self,state:&ArmyState,id:u64)->bool {
+        self.schedule.as_ref().is_some_and(|s|s.returning(state,id))
+    }
+
+    fn admit(&mut self, id:u64, duty:Duty, command:&Command)->bool {
+        self.schedule.as_mut().is_none_or(|s|s.admit(id,duty,command))
+    }
+
+    pub(crate) fn harvest(&mut self, groups: Vec<Vec<CommandEnvelope>>) {
+        for mut group in groups {
+            group.retain(|e|lifecycle::actor(&e.payload).is_none_or(|id|self.admit(id,Duty::Harvest,&e.payload)));
+            self.publish(group);
         }
     }
 
@@ -166,11 +200,9 @@ impl<'a> Orders<'a> {
                 {
                     continue;
                 }
-                group.push(CommandEnvelope::new(
-                    self.owner,
-                    self.tick,
-                    command(unit.id),
-                ));
+                let payload=command(unit.id);
+                if !self.admit(unit.id, lifecycle::duty(state,unit.id,kind), &payload) { continue; }
+                group.push(CommandEnvelope::new(self.owner,self.tick,payload));
             }
             state.orders.insert(unit.id, order);
         }
@@ -186,9 +218,11 @@ impl<'a> Orders<'a> {
     }
 
     pub(super) fn push(&mut self, commands: impl IntoIterator<Item = Command>) {
+        let (owner,tick)=(self.owner,self.tick);
         let group = commands
             .into_iter()
-            .map(|command| CommandEnvelope::new(self.owner, self.tick, command))
+            .filter(|c|lifecycle::actor(c).is_none_or(|id|self.admit(id, lifecycle::raw(c), c)))
+            .map(|command| CommandEnvelope::new(owner,tick, command))
             .collect();
         self.publish(group);
     }
@@ -250,7 +284,7 @@ impl<'a> Orders<'a> {
                 free.push(unit);
             }
         }
-        self.move_with_kind(state, &free, INTERCEPT, cell);
+        self.during(Duty::Intercept, |o|o.move_with_kind(state, &free, INTERCEPT, cell));
     }
 
     /// A confirmed raid needs immediate fire. Keep the same post while
@@ -270,7 +304,7 @@ impl<'a> Orders<'a> {
                 free.push(u);
             }
         }
-        self.move_with_kind(state, &free, INTERCEPT, cell);
+        self.during(Duty::Defend, |o|o.move_with_kind(state, &free, INTERCEPT, cell));
     }
 
     pub(super) fn withdraw(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
@@ -489,9 +523,13 @@ impl<'a> Orders<'a> {
                     last.kind == TEAM_RELIEF
                         && distance_sq(decode_cell_key(last.target), final_dest) <= 24 * 24
                         && !idle(unit, false)
-                        && self.frame.saturating_sub(last.frame) < 90
+                        // Relief is planned from the column centroid. A unit
+                        // already heading there must not turn back to the
+                        // centroid's next bend when reinforcements join.
+                        && self.frame.saturating_sub(last.frame) < if self.schedule.is_some()
+                            && unit.mission == Some(MissionType::Move) { 360 } else { 90 }
                 });
-                if already {
+                if already || !self.admit(unit.id,Duty::Support,&attack_move(unit.id,step)) {
                     continue;
                 }
                 state.orders.insert(
@@ -590,6 +628,11 @@ impl<'a> Orders<'a> {
     }
 
     /// `unit` holds where it stands this think.
+    pub(super) fn hold_patient(&mut self, unit: u64) {
+        if let Some(schedule) = &mut self.schedule { schedule.confirm_wait(unit); }
+        self.hold(unit);
+    }
+
     pub(super) fn hold(&mut self, unit: u64) {
         self.hold.insert(unit);
     }
