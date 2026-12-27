@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use super::{Columns, EntityStore, GameEntity, HotRow};
 use crate::sim::game_entity_state::{GameEntityWire, GameEntityWireRef};
+use crate::util::sparse::Sparse;
 
 impl Columns {
     fn reserve(&mut self, additional: usize) {
@@ -18,11 +19,18 @@ impl Columns {
         self.classes.reserve(additional);
         self.rest.reserve(additional);
         self.hot.reserve(additional);
+        self.damage_fires.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
     /// that has yet to pass identity validation.
-    fn put(&mut self, id: u64, entity: GameEntity, hot: HotRow) -> (usize, bool) {
+    fn put(
+        &mut self,
+        id: u64,
+        entity: GameEntity,
+        hot: HotRow,
+        damage_fires: Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
+    ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
         let mut changed_owner = false;
@@ -37,6 +45,7 @@ impl Columns {
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
         self.hot.write(edit, hot);
+        edit.write(&mut self.damage_fires, damage_fires);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -51,7 +60,7 @@ impl EntityStore {
         let stored = self.len();
         self.touched.note(id, stored);
         self.looks.note(id, stored);
-        let (index, changed_owner) = self.cols.put(id, entity, hot);
+        let (index, changed_owner) = self.cols.put(id, entity, hot, Sparse::EMPTY);
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
         }
@@ -72,6 +81,9 @@ impl EntityStore {
         cols.indexes.remove(stable_id, &removed);
         cols.classes.remove(slot);
         cols.hot.clear_selection(slot);
+        // A Sparse is not Copy: drop the taken row before any compaction
+        // can shift it, so a hole never resurrects a stored value.
+        let _ = std::mem::replace(&mut cols.damage_fires[slot], Sparse::EMPTY);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -95,6 +107,7 @@ impl EntityStore {
             cols.owners[dest] = cols.owners[src];
             cols.rest.move_row(src, dest);
             cols.hot.move_row(src, dest);
+            cols.damage_fires[dest] = std::mem::take(&mut cols.damage_fires[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -103,6 +116,7 @@ impl EntityStore {
         cols.classes.compact();
         cols.rest.truncate(kept);
         cols.hot.truncate(kept);
+        cols.damage_fires.truncate(kept);
     }
 }
 
@@ -110,8 +124,21 @@ impl serde::Serialize for EntityStore {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.len()))?;
-        for (id, entity, row) in self.iter_with_hot() {
-            map.serialize_entry(&id, &GameEntityWireRef::from_parts(entity, row))?;
+        for index in 0..self.slot_count() {
+            let Some((slot, id)) = self.live_slot_at(index) else {
+                continue;
+            };
+            let Some(entity) = self.get_slot(slot) else {
+                continue;
+            };
+            map.serialize_entry(
+                &id,
+                &GameEntityWireRef::from_parts(
+                    entity,
+                    self.hot_at(slot),
+                    self.damage_fires_sparse_at(slot),
+                ),
+            )?;
         }
         map.end()
     }
@@ -123,8 +150,8 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         let mut store = Self::new();
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
-            let (entity, hot) = wire.into_parts();
-            store.cols.put(id, entity, hot);
+            let (entity, hot, damage_fires) = wire.into_parts();
+            store.cols.put(id, entity, hot, damage_fires);
         }
         Ok(store)
     }
