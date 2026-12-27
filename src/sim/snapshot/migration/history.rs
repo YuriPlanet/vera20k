@@ -1282,6 +1282,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x8FD1_415D],
         adds: &[Fields("HouseClaim", &["bot_policy"])],
     },
+    // Bot policies and coordinated assaults were added on separate branches.
+    Writer {
+        layout: 0xC2A9_75C3,
+        after: &[0x8BDD_67F2, 0xA26B_8549],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

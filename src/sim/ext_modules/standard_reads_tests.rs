@@ -891,12 +891,27 @@ fn player_load_restores_module_slots_and_resaves_them() {
             };
             let bytes = save(&sim);
             let mut saves = vec![bytes];
-            if policy == BotSeatPolicy::Compatibility {
-                let decoded = GameSnapshot::load_with_resources(&saves[0]).unwrap();
-                let mut old = decoded.serialize_previous_for_test(
-                    0x8FD1_415D, &[("HouseClaim", &["bot_policy"])],
-                ).unwrap().unwrap();
-                migration::migrate(&mut old).expect("pre-policy player save");
+            let decoded = GameSnapshot::load_with_resources(&saves[0]).unwrap();
+            // The common ancestor and the coordinated-assault writer have
+            // no bot policy. The other branch already stores restricted seats.
+            for (layout, has_policy) in [
+                (0x8FD1_415D, false),
+                (0x8BDD_67F2, false),
+                (0xA26B_8549, true),
+            ] {
+                if !has_policy && policy != BotSeatPolicy::Compatibility {
+                    continue;
+                }
+                let missing: &[(_, &[_])] = if has_policy {
+                    &[]
+                } else {
+                    &[("HouseClaim", &["bot_policy"])]
+                };
+                let mut old = decoded
+                    .serialize_previous_for_test(layout, missing)
+                    .unwrap()
+                    .expect("historical bot save layout");
+                migration::migrate(&mut old).expect("upgrade bot save");
                 saves.push(old);
             }
             for bytes in saves {
