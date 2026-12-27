@@ -978,19 +978,19 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     root.querySelector('#acc-pick-bin')?.addEventListener('click', async () => {
       syncInstallInputs('replace');
       await ctx.onPickBin();
-      render();
+      if (!closed && binEl?.isConnected) render();
     });
     root.querySelector('#acc-pick-ra2')?.addEventListener('click', async () => {
       const validation = syncInstallInputs();
       if (validation && !await validation) return;
       await ctx.onPickRa2();
-      render();
+      if (!closed && binEl?.isConnected) render();
     });
     root.querySelector('#acc-pick-maps')?.addEventListener('click', async () => {
       const validation = syncInstallInputs();
       if (validation && !await validation) return;
       await ctx.onPickCustomMaps();
-      render();
+      if (!closed && binEl?.isConnected) render();
     });
     root.querySelector('#acc-reprobe')?.addEventListener('click', async e => {
       const button = e.currentTarget as HTMLButtonElement;
@@ -1006,7 +1006,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       const validation = syncInstallInputs();
       if (validation && !await validation) return;
       await ctx.onAutoDetect();
-      if (!closed && activeTab === 'install') render();
+      if (!closed && binEl?.isConnected) render();
     });
     root.querySelectorAll<HTMLButtonElement>('[data-open-dir]').forEach((btn) => {
       btn.onclick = () => {

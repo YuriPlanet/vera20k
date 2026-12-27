@@ -48,6 +48,7 @@ export async function selectGameProgram(path: string | null, current = () => tru
     forgetMatchDefaults();
     state.hdPreviewFailed.clear();
   }
+  engine.restoringVeraBin = null;
   engine.veraBin = accepted;
   engine.rejectedVeraBin = rejected ? path : null;
   if (rejected) engine.preflightBannerDismissed = false;

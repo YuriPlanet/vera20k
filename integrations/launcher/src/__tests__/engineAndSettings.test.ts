@@ -312,6 +312,49 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     expect(document.getElementById('acc-program-hint')?.hidden).toBe(true);
   });
 
+  it('keeps a saved custom program when the player chooses the original folder during startup', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const veraBin = 'E:\\Custom\\vera20k.exe';
+    const ra2Dir = 'D:\\Original';
+    mocks.loadConfig.mockResolvedValueOnce({ veraBin, ra2Dir: null, uiLang: 'en', playerName: 'Player' });
+    mocks.detectInstall
+      .mockResolvedValueOnce({ veraBin, ra2Dir: null, ra2Valid: false, platform: 'windows' })
+      .mockResolvedValueOnce({ veraBin: null, ra2Dir, ra2Valid: true, platform: 'windows' });
+    let finish!: (report: unknown) => void;
+    mocks.queryVeraVersion.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const booting = app.boot();
+    await flushAsync();
+    expect(mocks.queryVeraVersion).toHaveBeenCalledWith(veraBin);
+    app.setTopSection('home');
+    mocks.pickRa2FolderDialog.mockResolvedValueOnce(ra2Dir);
+    document.getElementById('pf-pick-ra2-btn')!.click();
+    await flushAsync();
+    expect(app.state.engine.veraBin).toBeNull();
+    expect(mocks.runVeraProbe).not.toHaveBeenCalled();
+    finish({ version: '0.5.3:abc123' });
+    await booting;
+    expect(app.state.engine).toMatchObject({ veraBin, ra2Dir, ra2Valid: true });
+    expect(mocks.saveConfig).toHaveBeenLastCalledWith(expect.objectContaining({ veraBin, ra2Dir }));
+    expect(document.querySelector('.home-ready')).not.toBeNull();
+  });
+
+  it('does not reopen Settings when a program check finishes after the player closed it', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const veraBin = 'D:\\Games\\vera20k.exe';
+    let finish!: (report: unknown) => void;
+    mocks.pickVeraBinaryDialog.mockResolvedValueOnce(veraBin);
+    mocks.queryVeraVersion.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    app.openAccountModal('install');
+    document.getElementById('acc-pick-bin')!.click();
+    await flushAsync();
+    expect(mocks.queryVeraVersion).toHaveBeenCalledWith(veraBin);
+    document.getElementById('acc-close')!.click();
+    finish({ version: '0.5.3:abc123' });
+    await flushAsync();
+    expect(document.getElementById('modal-root')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('acc-vera-bin')).toBeNull();
+  });
+
   it('rechecks the typed game folder and keeps valid paths when detecting remaining files', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     Object.assign(app.state.engine, { veraBin: '/custom/vera20k', ra2Dir: null, ra2Valid: false });

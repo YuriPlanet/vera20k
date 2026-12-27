@@ -70,6 +70,7 @@ export interface LauncherEngineState {
   matchDefaults: (MatchDefaults & { target: string }) | null;
   veraBin: string | null;
   rejectedVeraBin: string | null;
+  restoringVeraBin: string | null;
   ra2Dir: string | null;
   ra2Valid: boolean;
   isAppBundle: boolean;
@@ -516,6 +517,7 @@ export function createInitialLauncherState(): LauncherState {
       matchDefaults: null,
       veraBin: null,
       rejectedVeraBin: null,
+      restoringVeraBin: null,
       ra2Dir: null,
       ra2Valid: false,
       isAppBundle: false,

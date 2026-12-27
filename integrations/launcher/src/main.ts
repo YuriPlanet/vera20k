@@ -1612,6 +1612,7 @@ async function boot(): Promise<void> {
   }
 
   if (cfg) {
+    state.engine.restoringVeraBin = cfg.veraBin;
     state.engine.ra2Dir = cfg.ra2Dir;
     state.engine.customMapsDir = cfg.customMapsDir ?? null;
     state.engine.hideOnLaunch = cfg.hideOnLaunch ?? false;
@@ -1726,11 +1727,12 @@ async function boot(): Promise<void> {
     void dropAndStartupCtrl.revealWhenReady();
   }, APP_REVEAL_INSTALL_WAIT_MS);
   const det = await detecting;
-  // Discovery can finish after the window opens. A newer manual choice wins.
-  if (selection === programSelection() && ra2Dir === state.engine.ra2Dir) {
+  // The player can change the retail folder while the program is being
+  // verified. Only a newer program selection supersedes the version check.
+  if (selection === programSelection()) {
     const candidate = det ? det.veraBin : savedBin;
-    const result = await selectGameProgram(candidate, () => ra2Dir === state.engine.ra2Dir);
-    if (det && result !== undefined) {
+    const result = await selectGameProgram(candidate);
+    if (det && result !== undefined && ra2Dir === state.engine.ra2Dir) {
       state.engine.ra2Dir = det.ra2Dir;
       applyManualInstallDetection(det);
     }

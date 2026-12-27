@@ -50,7 +50,7 @@ export const mocks = {
   onEngineHandoff: vi.fn(async () => () => {}),
   onEngineExited: vi.fn(async () => () => {}),
   pickVeraBinaryDialog: vi.fn(async () => null as string | null),
-  pickRa2FolderDialog: vi.fn(async () => null),
+  pickRa2FolderDialog: vi.fn(async () => null as string | null),
   pickCustomMapsFolderDialog: vi.fn(async () => null),
   pickMapFileDialog: vi.fn(async () => null),
   pickMapFilesMultiDialog: vi.fn(async () => [] as string[]),
@@ -273,6 +273,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.activeRoom.spectatorQueue = [];
   app.state.engine.veraBin = null;
   app.state.engine.rejectedVeraBin = null;
+  app.state.engine.restoringVeraBin = null;
   app.state.engine.matchDefaults = null;
   app.state.campaign.selectedCampaignId = 'ALL1';
   app.state.campaign.selectedScenario = 'ALL01UMD.MAP';
