@@ -1378,11 +1378,14 @@ pub(crate) fn think_keeping(
     state
         .unreachable
         .retain(|id| memory.objects.contains_key(id));
-    let resting = if tuning.next_gen {
+    let mut resting = if tuning.next_gen {
         recovery::pull_back(sim, rules, view, profiles, state, orders)
     } else {
         BTreeSet::new()
     };
+    if tuning.next_gen {
+        barrage::evade(sim, view, profiles, state, orders, &mut resting);
+    }
     if tuning.next_gen && supports_coil_charging(rules) {
         for coil in view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == "TESLA") {
             let mut nearby: Vec<_> = view.army().filter(|u|

@@ -10,8 +10,12 @@ pub(super) fn covering(goal: Cell, cell: Cell, gun: &Profile) -> bool {
 }
 
 pub(super) fn heavy_bomber(u: &Own, profiles: &Profiles) -> bool {
-    u.kind == Kind::Air && profiles.get(u.type_id).is_some_and(|p| p.flies && !p.airport_bound
-        && p.passengers == 0 && p.speed <= 6 && p.ground_range <= 3 && p.rate_vs_buildings() > 0)
+    u.kind == Kind::Air && profiles.get(u.type_id).is_some_and(bomb_drop)
+}
+
+fn bomb_drop(p: &Profile) -> bool {
+    p.flies && !p.airport_bound && p.passengers == 0 && p.speed <= 6
+        && p.ground_range <= 3 && p.rate_vs_buildings() > 0
 }
 
 fn needed(aa: i64) -> usize {
@@ -110,6 +114,13 @@ pub(super) fn coordinate(
         else {
             return true;
         };
+        // Automatic acquisition may have replaced the live engine target.
+        if u.mission == Some(MissionType::Attack)
+            && sim.entities().attack_target_of(u.id)
+                != Some(crate::sim::combat::TargetKind::Entity(target.id))
+        {
+            state.orders.remove(&u.id);
+        }
         orders.attack(state, &[*u], target);
         orders.hold(u.id);
         false
@@ -127,6 +138,25 @@ pub(super) fn coordinate(
         state.barrage = None;
         return;
     }
+    // A heavy bomber that has already reached an enemy base should finish
+    // a nearby building even when no safe staging lane is left.
+    main.retain(|&u| {
+        if !bomber(u) || orders.held(u.id) {return true;}
+        let Some(gun) = profiles.get(u.type_id) else {return true};
+        let nearby = view.seen.iter().filter(|e| e.kind.building() && !e.invulnerable
+            && distance_sq(e.cell,u.cell)<=14*14
+            && profiles.get(e.type_id).is_some_and(|p| !p.is_wall && !p.is_insignificant
+                && !p.capturable_tech && gun.rate_vs(p)>0))
+            .max_by_key(|e| (building_worth(profiles,e.type_id),std::cmp::Reverse(distance_sq(e.cell,u.cell))));
+        if let Some(e) = nearby {
+            orders.attack(state,&[u],e);
+            orders.hold(u.id);
+            return false;
+        }
+        true
+    });
+    let units: Vec<_> = units.into_iter().filter(|u| !orders.held(u.id)).collect();
+    if units.is_empty() {state.barrage=None;return;}
     let Some(target) = view
         .seen
         .iter()
@@ -233,14 +263,23 @@ pub(super) fn coordinate(
         } else {
             1
         };
-        let site = plan.sites.get(&u.id).copied().or_else(|| {
+        let site = plan.sites.get(&u.id).copied().filter(|&at| clear(view,profiles,at,fly)).or_else(|| {
             [sign, -sign, 0]
                 .into_iter()
                 .find_map(|side| staging(sim, view, profiles, u, goal, side, fly))
         });
+        if fly && site.is_none() {
+            // No route can avoid all air defenses. Regroup on our side
+            // rather than leaving a ready wing in perpetual guard mode.
+            let fallback = toward(u.cell, goal, 10);
+            let pos = if clear(view,profiles,fallback,true) { fallback } else { u.cell };
+            plan.sites.insert(u.id,pos);
+            positions.push((*u,pos));
+            continue;
+        }
         if let Some(pos) = site {
             if plan.fired.is_none()
-                && (!clear(view, profiles, pos, fly) || !clear(view, profiles, u.cell, fly))
+                && (!clear(view, profiles, pos, fly) || (!fly && !clear(view, profiles, u.cell, fly)))
             {
                 continue;
             }
@@ -313,7 +352,7 @@ pub(super) fn coordinate(
             }
             orders.attack(state, &[u], target);
         } else {
-            if !clear(view, profiles, u.cell, fly) {
+            if !fly && !clear(view, profiles, u.cell, fly) {
                 continue;
             }
             if distance_sq(u.cell, pos) > 4 {
@@ -342,4 +381,67 @@ fn late_reinforcements_do_not_hold_a_ready_bomber_wave() {
     assert!(!wave_ready(3, 4, 3, 449));
     assert!(wave_ready(3, 4, 3, 450));
     assert!(wave_ready(2, 2, 3, 10)); // the caller still checks support
+}
+
+/// Leave the bomb footprint without chasing the aircraft. Preserve an
+/// escape already in progress while it is carrying the unit clear.
+pub(super) fn evade(sim:&Simulation, view:&View, profiles:&Profiles, state:&mut ArmyState, orders:&mut Orders<'_>, resting:&mut BTreeSet<u64>) {
+    let threats:Vec<_>=view.contacts().filter_map(|e|{
+        let gun=profiles.get(e.type_id)?;
+        (e.kind==Kind::Air && bomb_drop(gun)).then_some((e.cell,gun))
+    }).collect();
+    if threats.is_empty(){return;}
+    for u in view.army().filter(|u| matches!(u.kind,Kind::Infantry|Kind::Vehicle)
+        && !u.docked && !u.deployed && !u.deploy_transitioning && !u.invulnerable) {
+        if orders.held(u.id) || resting.contains(&u.id){continue;}
+        let Some(p)=profiles.get(u.type_id) else{continue};
+        let Some(&(at,_))=threats.iter().filter(|(c,g)|distance_sq(*c,u.cell)<=16 && g.rate_vs(p)>0)
+            .min_by_key(|(c,_)|distance_sq(*c,u.cell)) else{continue};
+        let Some(reach)=reach_of(sim,profiles,u) else{continue};
+        let safe=|c| threats.iter().all(|(b,_)|distance_sq(*b,c)>25);
+        if u.mission==Some(MissionType::Move) && state.orders.get(&u.id).is_some_and(|o|
+            o.kind==MOVE && safe(decode_cell_key(o.target)) && distance_to_way_sq(at,u.cell,decode_cell_key(o.target))>=distance_sq(at,u.cell)) {
+            resting.insert(u.id);
+            orders.hold(u.id);
+            continue;
+        }
+        let (x,y)=u.cell;
+        let dest=(-5i16..=5).flat_map(|dx|(-5i16..=5).map(move |dy|(x.saturating_add_signed(dx),y.saturating_add_signed(dy))))
+            .filter(|&c|distance_sq(c,u.cell)<=25 && safe(c)
+                && distance_to_way_sq(at,u.cell,c)>=distance_sq(at,u.cell)
+                && reaches(sim,reach,c,0) && !orders.blocks_ground_cell(c,u.kind==Kind::Infantry))
+            .min_by_key(|&c|(distance_sq(c,u.cell),distance_sq(c,view.base_center)));
+        if let Some(c)=dest {
+            orders.move_to_exact(state,u,c);
+            orders.hold(u.id);
+            resting.insert(u.id);
+        }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn slow_free_flying_bombers_scatter_ground_units() {
+    use super::tests::{engineer_at,huts_view};
+    let Some(retail)=crate::rules::retail_ini_fixture::retail_battle_rules() else{return};
+    let r=&retail.rules;
+    let mut sim=crate::sim::arena_fixture::rival_arena_with_size(r,7,96);
+    sim.intern_rule_type_ids(r);
+    sim.resolve_type_handles(r);
+    let ps=Profiles::new(sim.interner(),r);
+    let key=|s|sim.interner().get(s).unwrap();
+    let u=Own{kind:Kind::Vehicle,type_id:key("MTNK"),..engineer_at(8,(40,40))};
+    let mut view=huts_view(1000,vec![u],vec![]);
+    let mut orders=Orders::new(view.owner,0,view.frame);
+    view.seen.push(Seen{id:20,type_id:key("ZEP"),kind:Kind::Air,owner:key("Russians"),
+        hp:2000,cell:(42,40),cargo:vec![],invulnerable:false,on_bridge:false});
+    let mut state=ArmyState::default();
+    let mut resting=BTreeSet::new();
+    evade(&sim,&view,&ps,&mut state,&mut orders,&mut resting);
+    assert!(resting.contains(&8));
+    assert!(distance_sq(decode_cell_key(state.orders[&8].target),(42,40))>25);
+    let mut gun=ps.get(key("ZEP")).unwrap().clone();
+    assert!(bomb_drop(&gun));
+    gun.airport_bound=true;
+    assert!(!bomb_drop(&gun));
 }
