@@ -748,6 +748,8 @@ impl Simulation {
     /// FreeUnit (`0x004720D5`), PsyDom's permanent capture, Ares'
     /// ApplyPermaMC and Dominator transfer. The transfer is the same; only
     /// the Wasm module `HouseTransferred` record says why (`value` 1).
+    /// Returns whether the target is still alive and belongs to the requested
+    /// house after the ownership callbacks.
     pub fn change_owner_by_mind_control(
         &mut self,
         stable_id: u64,
@@ -755,8 +757,12 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> bool {
         self.change_owner_impl(stable_id, new_owner, rules, registry, effects, true);
+        self.substrate
+            .entities
+            .get_if_object_alive(stable_id)
+            .is_some_and(|target| target.owner() == new_owner)
     }
 
     fn change_owner_impl(
@@ -803,6 +809,7 @@ impl Simulation {
         let mut pending = Vec::new();
         let mut visited = std::collections::BTreeSet::new();
         let mut current = Some(stable_id);
+        let mut transferring = true;
         while let Some(id) = current {
             let Some(entity) = self.substrate.entities.get(id) else {
                 log::warn!("UnitChangeOwner7463A0 references missing follower {id}");
@@ -813,7 +820,12 @@ impl Simulation {
                 return;
             }
             if entity.owner() == new_owner {
-                break;
+                if !mind_control {
+                    break;
+                }
+                // Stop the transfer here, but check the rest for a cycle.
+                // A release back to the original house may walk past this peer.
+                transferring = false;
             }
             if !visited.insert(id) {
                 // Native recursion has no completed result for this graph.
@@ -822,7 +834,13 @@ impl Simulation {
                 return;
             }
             current = entity.unit_follower();
-            pending.push((id, current));
+            if transferring {
+                pending.push((id, current));
+            }
+        }
+        // Validate the whole chain before clearing any follower flags. The
+        // first ownership callback must still see all pending flags cleared.
+        for &(id, _) in &pending {
             self.substrate
                 .entities
                 .get_mut(id)
