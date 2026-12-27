@@ -161,6 +161,8 @@ mod native {
         path: PathBuf,
         name: String,
         kind: Kind,
+        /// What an error calls it.
+        label: String,
     }
 
     impl Part {
@@ -171,6 +173,7 @@ mod native {
                 Kind::Directory => name,
             };
             Self {
+                label: path.display().to_string(),
                 path,
                 name: name.to_owned(),
                 kind,
@@ -414,7 +417,7 @@ mod native {
                     Kind::Directory => self.directory(&part.path, Path::new(""), 0),
                 };
                 result.map_err(|error| {
-                    io::Error::new(error.kind(), format!("{}: {error}", part.path.display()))
+                    io::Error::new(error.kind(), format!("{}: {error}", part.label))
                 })?;
             }
             Ok(())
@@ -682,6 +685,8 @@ mod native {
         pub struct PreparedModImport {
             staged: TempDir,
             name: String,
+            /// The ZIP to delete once the mod is installed.
+            download: Option<PathBuf>,
         }
 
         /// A replacement tree or a final package layer, prepared under the same
@@ -731,6 +736,21 @@ mod native {
                 order_parts(&mut parts)?;
                 Ok(Self {
                     parts,
+                    manual_order: false,
+                })
+            }
+
+            /// One downloaded ZIP under its publisher's `file_name`, whatever
+            /// the file on disk is called.
+            pub fn downloaded(archive: &Path, file_name: &str) -> io::Result<Self> {
+                let metadata = fs::symlink_metadata(archive)?;
+                if is_link(&metadata) || !metadata.is_file() {
+                    return Err(invalid("the download is not a file"));
+                }
+                let mut part = Part::new(archive.to_owned(), file_name, Kind::Zip);
+                part.label = file_name.to_owned();
+                Ok(Self {
+                    parts: vec![part],
                     manual_order: false,
                 })
             }
@@ -923,6 +943,7 @@ mod native {
                 Ok(PreparedModImport {
                     staged,
                     name: self.name().to_owned(),
+                    download: None,
                 })
             }
         }
@@ -959,6 +980,13 @@ mod native {
                     .ok_or_else(|| invalid("missing Mods folder"))
             }
 
+            /// The mod comes from this download, which an install that fails
+            /// keeps for another try.
+            pub fn from_download(mut self, archive: PathBuf) -> Self {
+                self.download = Some(archive);
+                self
+            }
+
             pub fn install(self) -> io::Result<String> {
                 let mods_dir = self.mods_dir()?;
                 let _lock = install_lock(mods_dir)?;
@@ -976,6 +1004,10 @@ mod native {
                     match rename_new(self.staged.path(), &mods_dir.join(&folder)) {
                         Ok(()) => {
                             let _ = self.staged.keep();
+                            if let Some(archive) = self.download {
+                                // One that stays goes with the next download.
+                                let _ = fs::remove_file(archive);
+                            }
                             return Ok(folder);
                         }
                         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,

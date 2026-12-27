@@ -264,6 +264,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/shell_cursor_context.rs", Layer::Entry),
     ("app/shell_driver.rs", Layer::Entry),
     ("app/shell_driver/", Layer::Entry),
+    ("app/shell_get_mods.rs", Layer::Pages),
     ("app/shell_lan.rs", Layer::Pages),
     ("app/shell_load_saved_game.rs", Layer::Pages),
     ("app/shell_main_menu.rs", Layer::Pages),

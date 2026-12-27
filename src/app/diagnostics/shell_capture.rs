@@ -344,6 +344,8 @@ pub enum ShellCaptureCheckpoint {
     /// The Mods page's Check Files answer, after a mod's row and Check Files.
     ModsCheckFiles,
     ModsNewMod,
+    /// Main Menu -> Options -> Mods -> Get Mods.
+    GetMods(movies::GetModsTarget),
     /// Single Player -> New Campaign: campaign selection `0x94` settled.
     Campaign0x94Steady,
     /// The same after a press on the difficulty slider's left or right end.
@@ -514,6 +516,12 @@ impl ShellCaptureCheckpoint {
                 row.parse()
                     .context("campaign client row is a zero-based index")?,
             ));
+        }
+        if let Some((_, target)) = movies::GET_MODS_CHECKPOINTS
+            .iter()
+            .find(|(name, _)| *name == value)
+        {
+            return Ok(Self::GetMods(*target));
         }
         if let Some((_, target)) = movies::LAN_CHECKPOINTS
             .iter()
@@ -1152,6 +1160,13 @@ impl ShellCaptureCheckpoint {
                     .expect("every Category has an options checkpoint")
                     .0
             }
+            Self::GetMods(target) => {
+                movies::GET_MODS_CHECKPOINTS
+                    .iter()
+                    .find(|(_, candidate)| *candidate == target)
+                    .expect("Get Mods checkpoint")
+                    .0
+            }
             Self::Lan(target) => {
                 movies::LAN_CHECKPOINTS
                     .iter()
@@ -1370,6 +1385,7 @@ impl ShellCaptureCheckpoint {
                 hover: None,
                 press: movies::WolPress::MainMenu,
             },
+            Self::GetMods(target) => movies::MoviesTarget::GetMods(target),
             Self::Lan(target) => movies::MoviesTarget::Lan(target),
             Self::Wol(target) => movies::MoviesTarget::Wol(target),
             Self::Options0xD5Steady => movies::MoviesTarget::Options0xD5 {
@@ -1917,6 +1933,7 @@ where
                     | movies::MoviesTarget::Keyboard0xA3 { .. }
                     | movies::MoviesTarget::PlayProfiles { .. }
                     | movies::MoviesTarget::Mods { .. }
+                    | movies::MoviesTarget::GetMods(_)
                     | movies::MoviesTarget::Lan(
                         movies::LanTarget::Lobby
                             | movies::LanTarget::Chat

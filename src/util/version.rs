@@ -47,6 +47,13 @@ pub fn version_serves(current: &str, needs: &str) -> bool {
     }
 }
 
+/// Whether `version` is later than `than`. Two that do not both read as three
+/// numbers cannot be compared.
+pub fn version_is_newer(version: &str, than: &str) -> bool {
+    let parts = version_parts(version).zip(version_parts(than));
+    parts.is_some_and(|(version, than)| version > than)
+}
+
 const VERSION_TXT_READ_LEN: usize = 16;
 const VERSION_TXT_TERMINATOR_INDEX: usize = VERSION_TXT_READ_LEN - 1;
 

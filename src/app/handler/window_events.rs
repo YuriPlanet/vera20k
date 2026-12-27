@@ -1541,6 +1541,10 @@ impl App {
                 &mut state.frontend.mods,
                 &mut state.dialogs,
             );
+            crate::app::shell_get_mods::refresh_get_mods_page(
+                state.config.game_config(),
+                &mut state.frontend.mods,
+            );
             crate::app::shell_play_profiles::refresh_play_profiles_page(
                 &state.config,
                 route_page == ScreenPage::PlayProfiles,
