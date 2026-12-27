@@ -1486,8 +1486,8 @@ fn think_with_cache(
     let spy_window = tuning.multi_tactics
         && !tuning.turtle
         && factories.barracks > 0
-        && (land_reach || tuning.next_gen && view.own.iter().any(|u|!u.in_team && u.passengers==0
-            && sim.interner().resolve(u.type_id)=="SHAD"))
+        && (land_reach || tuning.next_gen && view.own.iter()
+            .any(|u| army::insertion::spy_lift(profiles, &state.army, u)))
         && frame >= 3600
         && (frame % 4500) < 900
         && own_army_value >= 5000

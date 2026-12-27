@@ -24,20 +24,19 @@ pub(crate) fn observe(
     for id in controlled {
         state.pending_sales.entry(id).or_insert(view.frame);
     }
-    state.pending_sales.retain(|&id, since| {
-        view.frame.saturating_sub(*since) < 900
-            && view.unit(id).is_some_and(|b| {
-                b.kind.building()
-                    && b.hp > 0
-                    && b.mission != Some(MissionType::Selling)
-                    && profiles.get(b.type_id).is_some_and(|p| {
-                        !p.capturable_tech && !p.bridge_hut && p.tech_site.is_none()
-                    })
-                    && sim
-                        .interner()
-                        .object_type(b.type_id, rules)
-                        .is_some_and(|t| !t.unsellable && !t.needs_engineer)
-            })
+    state.pending_sales.retain(|&id, _| {
+        view.unit(id).is_some_and(|b| {
+            b.kind.building()
+                && b.hp > 0
+                && b.mission != Some(MissionType::Selling)
+                && profiles
+                    .get(b.type_id)
+                    .is_some_and(|p| !p.capturable_tech && !p.bridge_hut && p.tech_site.is_none())
+                && sim
+                    .interner()
+                    .object_type(b.type_id, rules)
+                    .is_some_and(|t| !t.unsellable && !t.needs_engineer)
+        })
     });
 }
 
@@ -121,7 +120,7 @@ fn sell_a_controlled_or_engineered_enemy_factory_but_keep_tech_and_returned_prop
     issue(&sim, &rules, &v, &state, &mut o);
     assert!(o.groups().is_empty());
     rules.set_buildup_control_for_test("SHOP", [0, 17, 3]);
-    v.frame += 30;
+    v.frame += 1200;
     state.orders.clear();
     observe(&sim, &rules, &v, &p, &mut state);
     issue(&sim, &rules, &v, &state, &mut o);

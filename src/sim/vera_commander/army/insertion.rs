@@ -37,6 +37,12 @@ pub(crate) fn opportunity(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profi
     })
 }
 
+pub(crate) fn spy_lift(p: &Profiles, s: &ArmyState, u: &Own) -> bool {
+    carrier(p, u, true) && p.get(u.type_id).is_some_and(|ty| ty.flies)
+        && !s.drops.iter().any(|d| d.lift == u.id)
+        && !s.insertions.iter().any(|r| r.carrier == u.id)
+}
+
 pub(super) fn can_fly(
     sim: &Simulation,
     rules: &RuleSet,
@@ -48,12 +54,8 @@ pub(super) fn can_fly(
 ) -> bool {
     v.contact(id).is_some_and(|target| {
         v.own.iter().any(|u| {
-            carrier(p, u, true)
-                && fits(sim, rules, u, rider)
-                && p.get(u.type_id).is_some_and(|ty| ty.flies)
+            spy_lift(p, s, u) && fits(sim, rules, u, rider)
                 && distance_sq(u.cell, rider.cell) <= 18 * 18
-                && !s.drops.iter().any(|d| d.lift == u.id)
-                && !s.insertions.iter().any(|r| r.carrier == u.id)
                 && approach(sim, v, p, u, target, true).is_some()
         })
     })

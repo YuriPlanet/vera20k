@@ -3891,6 +3891,7 @@ impl Simulation {
                     // order. Record only actual hostile engineer transfers.
                     let hostile = self.substrate.entities.get(building_id).is_some_and(|b| {
                         b.owner() != capture_owner
+                            && !b.seldom.mind_control.is_mind_controlled()
                             && self.houses.get(&b.owner()).is_some_and(|h| !h.multiplay_passive())
                             && !self.house_alliances.is_allied(&self.interner, capture_owner, b.owner())
                     });

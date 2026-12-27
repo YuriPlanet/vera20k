@@ -189,3 +189,21 @@ fn multi_engineer_damage_matches_the_native_slice() {
         );
     }
 }
+
+#[test]
+fn a_walking_engineer_reports_the_captured_building_to_its_commander() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let (mut sim, building) = scene(rules, ScenarioGameMode::Skirmish, false);
+    let ai = sim.interner.get("Russians").unwrap();
+    let house = sim.houses.get_mut(&ai).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Vera, rules, 0, 0);
+    assert!(!enter(&mut sim, rules, building));
+    let commander = sim.houses.get(&ai).unwrap().vera_commander().unwrap();
+    assert!(commander.army.pending_sales.contains_key(&building));
+}
