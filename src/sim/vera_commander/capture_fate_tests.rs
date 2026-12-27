@@ -1093,7 +1093,7 @@ fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
     use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
     let rules = rules();
     let mut a = arena(&rules, AiProfile::Adaptive);
-    let mut manager = CaptureManagerState::constructed(3, false);
+    let mut manager = CaptureManagerState::constructed(4, false);
     let mut victims = Vec::new();
     for (x, name) in [(15, "MobileFort"), (16, "Shuttle"), (17, "Guard")] {
         let id = a.sim.spawn_object(name, "Russians", x, 26, 0, &rules).unwrap();
@@ -1105,6 +1105,12 @@ fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
     a.sim.entities_mut_for_test().get_mut(victims[0]).unwrap()
         .passenger_role_mut_for_test().cargo_mut().unwrap()
         .set_passengers_for_test(vec![a.infantry]);
+    let drone = a.sim.spawn_object("Biter", "Americans", 32, 32, 0, &rules).unwrap();
+    a.sim.entities_mut_for_test().get_mut(a.tanks[0]).unwrap()
+        .parasite_mut().set_eater_for_test(Some(drone));
+    manager.enlist(ControlNode::new(
+        a.tanks[0], a.sim.interner().get("Americans").unwrap(), Default::default(),
+    ));
     a.sim.entities_mut_for_test().get_mut(a.tanks[1]).unwrap()
         .install_capture_manager(Box::new(manager));
     let commands = think_once(&a.sim, &rules, a.owner, AiProfile::Adaptive, &mut Default::default());
@@ -1113,5 +1119,5 @@ fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
     for id in victims {
         assert!(sold(id), "{id}: {commands:?}");
     }
-    assert!(!sold(a.tanks[0]));
+    assert!(sold(a.tanks[0]), "{commands:?}");
 }

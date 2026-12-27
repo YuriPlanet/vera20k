@@ -110,6 +110,31 @@ pub(crate) fn plan(
         }
     }
     let mut reserve = overload::resolve(sim, rules, view, profiles, state, orders, &links);
+    // The Grinder refunds passengers and the attached parasite separately.
+    // Keep the load intact and claim the host before ordinary drone rescue.
+    for u in view.own.iter().filter(|u| links.contains_key(&u.id)) {
+        if reserve.contains(&u.id) || u.category != EntityCategory::Unit
+            || u.docked || u.airborne || u.deploy_transitioning || u.invulnerable
+            || (u.in_team && crate::sim::commander_bridge::in_team(sim, u.id))
+            || !sim.entities().get(u.id).is_some_and(|e| {
+                (u.passengers > 0 || e.parasite().is_infested())
+                    && !e.capture_manager().is_some_and(|m| m.has_any())
+            })
+            || !profiles.get(u.type_id).is_some_and(|p| p.speed > 0 && !p.flies && !p.naval)
+        {
+            continue;
+        }
+        let reach = reach_of(sim, profiles, u);
+        if let Some((plant, _)) = plants.iter()
+            .filter(|(b, grinder)| *grinder
+                && crate::sim::commander_bridge::accepts_salvage(sim, rules, b.id, u.id)
+                && reach.map_or_else(|| sim.zone_grid().is_none(), |r| reaches(sim, r, b.cell, 2)))
+            .min_by_key(|(b, _)| (distance_sq(b.cell, u.cell), b.id))
+        {
+            orders.recycle(state, u, plant.id);
+            reserve.insert(u.id);
+        }
+    }
     let depot = infestation::respond(sim, rules, view, profiles, state, orders, &mut reserve);
     if plants.is_empty() && links.is_empty() && reserve.is_empty() {
         return depot;
