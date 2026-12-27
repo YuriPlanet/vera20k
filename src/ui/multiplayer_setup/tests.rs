@@ -1870,6 +1870,11 @@ fn lobby_automation_ui_controls_are_separate_from_ready_and_nonoverlapping() {
         let mut view=vera_room_view();
         view.dialog=dialog(host,SetupFlavor::Lan,true);
         let layout=MultiplayerSetupLayout::new(view.dialog,w,h,true);
+        let mut opening=layout.clone();
+        assert!(!opening.chat_log_expanded());
+        opening.chat_log.y-=1;
+        opening.chat_log.h+=1;
+        assert!(opening.chat_log_expanded(),"the drawer covers the roster from its first pixel");
         let input=layout.chat_text(view.dialog);
         let review=layout.lan_ai_rect(view.dialog,LAN_AI_REVIEW).expect("shown at every size");
         let mut previous=if review.y==input.y {input.x+input.w} else {layout.chat_log.x};

@@ -2689,7 +2689,9 @@ impl MultiplayerSetupLayout {
             .scale
             .scale_rect(RectPx::new(0, 0, 10, CHAT_LOG_REST_H))
             .h;
-        self.chat_log.h > resting_height
+        // A row of AI buttons at the foot is part of the same panel.
+        let bottom = self.ai_row.map_or(self.chat_log.y + self.chat_log.h, |row| row.y + row.h);
+        bottom - self.chat_log.y > resting_height
     }
     /// VERA's roster's scroll geometry: its scrollbar shows when its
     /// entries do not all fit.

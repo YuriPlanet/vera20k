@@ -83,18 +83,24 @@ fn player_worker_fault_reaches_the_player_once() {
     let mut session = crate::sim::ext_modules::player_proxy::Session::default();
     session.start(&scene.sim, &bytes, Permissions::FORCES).unwrap();
     assert_eq!(session.take_fault(), None);
-    wait(|| {
+    let run_until_stopped = |scene: &mut Arena, session: &mut crate::sim::ext_modules::player_proxy::Session| wait(|| {
         session.before_frame(&mut scene.sim, &scene.rules, Default::default(), false);
         scene.sim.advance_app_frame(&[], &scene.rules, 67, TickLane::Ordinary, &mut FrameEffects::empty()).unwrap();
         session.finish_frame(true);
         !session.active()
     });
+    run_until_stopped(&mut scene, &mut session);
     let fault = session.take_fault().expect("the reason it stopped");
     eprintln!("copilot fault: {fault}");
     assert!(fault.starts_with("module stopped: ") && !fault.contains("backtrace"), "{fault}");
     assert_eq!(session.take_fault(), None);
     session.stop();
     assert_eq!(session.take_fault(), None, "the player's own stop is no fault");
+    session.start(&scene.sim, &bytes, Permissions::FORCES).unwrap();
+    run_until_stopped(&mut scene, &mut session);
+    wait(|| session.start(&scene.sim, &bytes, Permissions::FORCES).is_ok());
+    assert_eq!(session.take_fault(), None, "a new start leaves the old reason behind");
+    session.stop();
 }
 #[test]
 fn player_worker_foreign_actor_receives_refusal() {

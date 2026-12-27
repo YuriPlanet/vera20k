@@ -715,6 +715,7 @@ impl Session {
                 return Err("Previous Copilot has not returned; restart the game process if stuck".into());
             }
             self.retiring = None;
+            self.fault = None;
             self.worker = Some(super::offline_async::player_worker::PlayerWorker::start(sim, bytes, allowed, Default::default())?);
             if self.external_profile_lock.is_none(){self.external_profile_lock=Some(super::bridge_policy::BridgeProfile::default());}
             log::info!(target: "copilot", "enabled permissions={allowed:?}");
@@ -735,6 +736,7 @@ impl Session {
             return Err("Bridge profile is frozen for this controller session".into());
         }
         self.retiring=None;
+        self.fault=None;
         self.worker=Some(super::offline_async::player_worker::PlayerWorker::start_external_profile(
             sim,program,Default::default(),std::time::Duration::from_secs(30),profile)?);
         self.external_profile_lock=Some(profile);
@@ -749,6 +751,7 @@ impl Session {
             return Err("Previous Copilot still retiring".into());
         }
         self.retiring=None;
+        self.fault=None;
         self.worker=Some(super::offline_async::player_worker::PlayerWorker::start_network(sim,live,bytes,Default::default())?);
         log::info!(target:"copilot","LAN enabled: certified Move only");
         Ok(())

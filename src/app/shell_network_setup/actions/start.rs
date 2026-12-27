@@ -62,7 +62,12 @@ pub(super) fn request_start(
         let service=lan_service.as_ref().expect("checked");
         if let Err(error)=service.confirm_automation_review(session) {
             log::warn!(target:"copilot","Start held: {error:#}");
-            let notice=format!("{}\n{}",crate::i18n::tr("VERA:LanAiStartHeld"),service.automation_review_text(session));
+            // A send still on its way holds the Start too, with every vote in.
+            let notice=if service.queued_setup_count()!=0 {
+                format!("{}: {error}",crate::i18n::tr("VERA:LanAiRefused"))
+            } else {
+                format!("{}\n{}",crate::i18n::tr("VERA:LanAiStartHeld"),service.automation_review_text(session))
+            };
             super::super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,&notice);
             return Ok(());
         }
