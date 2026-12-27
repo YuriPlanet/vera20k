@@ -2040,16 +2040,14 @@ pub(crate) fn think_keeping(
                     })
                     && unit_reaches(sim, profiles, unit, cell, 4)
             });
-            pool.sort_by_key(|unit| {
-                let already_sent = tuning.next_gen
+            let approaching = |unit: &Own, state: &ArmyState, cell| tuning.next_gen
                     && state.orders.get(&unit.id).is_some_and(|order| {
                         order.kind == ATTACK_MOVE
                             && frame.saturating_sub(order.frame) < 300
                             && distance_sq(((order.target >> 16) as u16, order.target as u16), cell)
                                 <= 64
                     });
-                (!already_sent, distance_sq(unit.cell, cell), unit.id)
-            });
+            pool.sort_by_key(|unit| (!approaching(unit, state, cell), distance_sq(unit.cell, cell), unit.id));
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();
             for &unit in &pool {
@@ -2121,7 +2119,14 @@ pub(crate) fn think_keeping(
                     .filter(|e| e.kind.fights() || e.kind == Kind::Defense);
                 objective::engage(sim, profiles, state, orders, &chosen, threats);
             }
-            orders.march(state, &chosen, cell, tuning.next_gen && alarm.approach.is_some() && state.mode != Mode::Retreat);
+            if tuning.next_gen && alarm.approach.is_some() && state.mode != Mode::Retreat {
+                let (continuing, new): (Vec<_>, Vec<_>) =
+                    chosen.iter().copied().partition(|u| approaching(u, state, cell));
+                orders.attack_move(state, &new, cell);
+                orders.march(state, &continuing, cell, true);
+            } else {
+                orders.attack_move(state, &chosen, cell);
+            }
             defenders.extend(chosen);
         }
     }

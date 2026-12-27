@@ -204,6 +204,7 @@ impl<'a> Orders<'a> {
                 && matches!(unit.mission, Some(MissionType::Move | MissionType::Attack))
                 && state.orders.get(&unit.id).is_some_and(|last| {
                     self.frame.saturating_sub(last.frame) < 120
+                        && !self.repeat(unit, last, Some(next))
                         && (super::keep_heading(state, unit, next, self.frame)
                             || (last.kind == ATTACK_MOVE
                                 && distance_sq(unit.cell, decode_cell_key(last.target)) > 25
