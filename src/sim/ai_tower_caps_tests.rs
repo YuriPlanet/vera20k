@@ -696,3 +696,20 @@ fn an_asw_aircraft_and_its_ship_do_not_threaten_land(){
     let own=own_buildings(b.sim.entities(),b.sim.interner(),&b.rules,b.owner);
     assert_eq!(air_threat_of(true,memory,b.sim.interner(),&b.rules,&own).value,0);
 }
+
+#[test]
+fn a_second_launcher_needs_more_interceptors_even_when_damaged() {
+    for (flag, expected) in [("yes",4), ("no",0)] {
+        let mut b = base_with_rules(&RULES.replace("DRED", "SEA_LAUNCHER")
+            .replace("MissileSpawn=yes", &format!("MissileSpawn={flag}")));
+        for id in 1..=2 {
+            b.remember(id, "SEA_LAUNCHER", (25, 6), 40);
+        }
+        let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+        let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
+        let air = air_threat_of(true, memory, b.sim.interner(), &b.rules, &own);
+        assert_eq!(air.salvo, expected);
+        let towers = Towers { air, ..Default::default() };
+        assert_eq!(towers.anti_air_cap(), expected+1);
+    }
+}

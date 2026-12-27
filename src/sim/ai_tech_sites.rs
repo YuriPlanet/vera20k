@@ -395,6 +395,59 @@ fn provides_paradrop(rules: &RuleSet, building: &ObjectType) -> bool {
             .any(|name| crate::sim::commander_bridge::commander_takes_paradrop(rules, name))
 }
 
+/// Intercept along the approach to an exposed building, keeping it in range.
+fn missile_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
+    use crate::sim::ai_tower_caps::{air_reach, missile_approach};
+    let ty = test.ty;
+    if !ty.is_base_defense || ty.naval || ty.wall || ty.gate { return None; }
+    let radius = (air_reach(test.rules, ty) - 1).min(6);
+    if radius < 1 || !tuning(test.houses, test.rules, test.owner)?.next_gen { return None; }
+    let memory = &test.houses.get(&test.owner)?.vera_commander()?.memory;
+    let ships: Vec<_> = memory.objects.values().filter_map(|e| {
+        if e.lost || e.hp <= 0 || e.building
+            || test.alliances.is_allied(test.interner, test.owner, e.owner) { return None; }
+        let ship = test.interner.object_type(e.type_id, test.rules)?;
+        Some(((i32::from(e.cell.0), i32::from(e.cell.1)), missile_approach(test.rules, ship)?))
+    }).collect();
+    if ships.is_empty() { return None; }
+    let mut assets = Vec::new();
+    let mut guns = Vec::new();
+    for (id, e) in test.substrate.entities.iter_sorted() {
+        if e.owner() != test.owner || e.category() != EntityCategory::Structure
+            || !test.substrate.entities.status(id).is_some_and(|s| !s.in_limbo() && !s.is_dying()) {
+            continue;
+        }
+        let Some(b) = test.interner.object_type(e.type_ref(), test.rules) else { continue };
+        let at = (i32::from(e.position.rx()), i32::from(e.position.ry()));
+        if b.is_base_defense {
+            let r = air_reach(test.rules, b);
+            if r > 0 { guns.push((at, r)); }
+        } else if !b.wall && !b.gate {
+            assets.push((at, b.construction_yard || b.refinery || b.factory_type().is_some(), b.cost));
+        }
+    }
+    let mut candidates = Vec::new();
+    for (at, important, cost) in assets {
+        let Some(&(front, _)) = ships.iter().filter(|&&(p, r)| distance(p, at) <= r)
+            .min_by_key(|&&(p, _)| distance(p, at)) else { continue };
+        let cover = guns.iter().filter(|&&(p, r)| distance(at, p) <= r).count();
+        if cover >= 3 { continue; }
+        let level = test.level(at.0, at.1);
+        for dx in -radius..=radius {
+            for dy in -radius..=radius {
+                let p = (at.0 + dx, at.1 + dy);
+                if distance(p, at) <= radius && distance(p, front) < distance(at, front) {
+                    let cluster = guns.iter().any(|&(q, _)| distance(p, q) < 3);
+                    candidates.push(((cover, !important, std::cmp::Reverse(cost), cluster,
+                        distance(p, front) - distance(at, front), p), level));
+                }
+            }
+        }
+    }
+    candidates.sort_unstable_by_key(|c| c.0);
+    candidates.into_iter().find_map(|((.., (x, y)), level)| test.admits(x, y, level))
+}
+
 /// Cover a captured forward airport once the base has a tower of its own.
 fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
     let ty = test.ty;
@@ -812,7 +865,7 @@ pub(crate) fn tech_site(
     };
     let test = &test;
     if !is_tech_building(ty) {
-        return airport_cover(test);
+        return missile_cover(test).or_else(|| airport_cover(test));
     }
     let tuning = tuning(test.houses, test.rules, test.owner)?;
     if !tuning.tech_siting {

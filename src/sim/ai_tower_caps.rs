@@ -214,6 +214,8 @@ fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i64 {
 /// The enemy fliers its commander knows that threaten its buildings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AirThreat {
+    /// Missiles the known ships in striking distance can launch together.
+    pub salvo: usize,
     /// Their worth ([`flier_worth`]) scaled by their health.
     pub value: i64,
     /// Each building they threaten lies in the reach of [`AIR_COVER`] or
@@ -247,6 +249,16 @@ fn own_buildings<'r>(
         .collect()
 }
 
+fn launch_range(rules: &RuleSet, ty: &ObjectType) -> i32 {
+    weapons(rules, ty).filter(|(w, _)| w.spawner)
+        .map(|(w, _)| cells(w)).max().unwrap_or(22)
+}
+
+pub(crate) fn missile_approach(rules: &RuleSet, ty: &ObjectType) -> Option<i32> {
+    (ty.naval && ty.spawns_number > 0 && rules.object(ty.spawns.as_deref()?)?.missile_spawn)
+        .then(|| launch_range(rules, ty) + 2 * AIR_MARGIN)
+}
+
 fn air_threat_of(
     warn_bombers: bool,
     memory: &Memory,
@@ -262,6 +274,7 @@ fn air_threat_of(
     // A launcher can account only for payloads from its own house.
     let mut naval = std::collections::BTreeMap::new();
     let mut value = 0_i64;
+    let mut salvo = 0usize;
     let mut threatened = vec![false; targets.len()];
     for object in memory.objects.values() {
         if object.building {
@@ -280,7 +293,8 @@ fn air_threat_of(
             continue;
         }
         // A missile has no weapon of its own: it strikes where it lands.
-        let Some(reach) = launcher.then_some(22).or_else(|| ground_reach(rules, ty)).or_else(|| ty.missile_spawn.then_some(0)) else {
+        let approach = launcher.then(|| missile_approach(rules, ty)).flatten();
+        let Some(reach) = approach.map(|r| r - AIR_MARGIN).or_else(|| launcher.then(|| launch_range(rules, ty))).or_else(|| ground_reach(rules, ty)).or_else(|| ty.missile_spawn.then_some(0)) else {
             continue;
         };
         // Bombers have almost no weapon range. Waiting for that range
@@ -314,6 +328,9 @@ fn air_threat_of(
             }
         }
         if threatens {
+            if approach.is_some() && object.hp > 0 {
+                salvo = salvo.saturating_add(ty.spawns_number as usize);
+            }
             let health = i64::from(object.hp.max(0));
             let most = i64::from(ty.strength.max(1));
             let worth = flier_worth(rules, ty) * health.min(most) / most;
@@ -352,9 +369,10 @@ fn air_threat_of(
                 .iter()
                 .filter(|&&(at, reach_sq)| distance_sq(at, cell) <= reach_sq)
                 .count()
-                >= AIR_COVER
+                >= AIR_COVER.max(salvo.min(3))
         });
     AirThreat {
+        salvo,
         value: value + naval.values().map(|&[ship, payload]| ship.max(payload)).sum::<i64>(),
         covered: any && covered,
     }
@@ -561,7 +579,7 @@ impl Towers {
 
     /// The most defenses that hit aircraft the threat calls for.
     pub fn anti_air_cap(&self) -> usize {
-        per(self.air.value, AIR_WORTH, 1, AIR_MOST)
+        per(self.air.value, AIR_WORTH, 1, AIR_MOST).max(self.air.salvo.min(5) + 1)
     }
 
     /// The most power-hungry defenses the raid calls for.

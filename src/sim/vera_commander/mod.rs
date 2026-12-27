@@ -1849,7 +1849,9 @@ fn think_with_cache(
             crate::sim::ai_tower_caps::recent_raid(state.army.raid, state.army.raid_frame, frame),
             tuning.next_gen,
         );
-        if towers.air.value <= anti_air_defenses(&view, profiles) || !towers.anti_air_room() {
+        if !towers.anti_air_room()
+            || (towers.air.salvo == 0 && towers.air.value <= anti_air_defenses(&view, profiles))
+        {
             return None;
         }
         anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, Some(&towers))
