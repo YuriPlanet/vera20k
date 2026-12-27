@@ -55,8 +55,7 @@ pub(crate) fn wants_boat(
             })
     };
     cells.into_iter().any(|cell| {
-        distance_sq(cell, view.base_center) <= 72 * 72
-            && (reach_at(sim, MovementZone::Water, cell).is_some()
+        (reach_at(sim, MovementZone::Water, cell).is_some()
                 || !on_home_land(sim, view.base_center, cell))
             && !view.own.iter().any(|u| {
                 available(u)
@@ -180,7 +179,6 @@ pub(super) fn dispatch<'a>(
                 continue;
             }
             if d == 0
-                || d > 72 * 72
                 || !reaches(sim, reach, cell, 0)
                 || orders.blocks_ground_cell(cell, u.kind == Kind::Infantry)
             {
@@ -194,7 +192,9 @@ pub(super) fn dispatch<'a>(
             } else if water || !home {
                 u.kind == Kind::Transport
             } else {
-                p.gunner || p.parasite
+                p.teleport_move || p.gunner || p.parasite
+                    || (u.kind == Kind::Infantry && p.detect_disguise && p.hits_ground)
+                    || (u.kind == Kind::Vehicle && p.crusher && p.hits_ground && p.ground_range <= 8)
             };
             runs.push((
                 (
@@ -202,7 +202,7 @@ pub(super) fn dispatch<'a>(
                     if nearby { d } else { i32::MAX },
                     !continuing,
                     !preferred,
-                    d / p.speed.max(1),
+                    if p.teleport_move { 0 } else { d / p.speed.max(1) },
                     p.cost,
                     u.id,
                     cell,
@@ -226,7 +226,9 @@ pub(super) fn dispatch<'a>(
         if view.contacts().any(|e| {
             profiles.get(e.type_id).is_some_and(|p| {
                 let radius = p.ground_range.clamp(0, 100) + 4;
-                p.hits_ground && distance_to_way_sq(e.cell, u.cell, cell) <= radius * radius
+                p.hits_ground && (if profiles.get(u.type_id).is_some_and(|q| q.teleport_move) {
+                    distance_sq(e.cell, cell).min(distance_sq(e.cell, u.cell))
+                } else { distance_to_way_sq(e.cell, u.cell, cell) }) <= radius * radius
             })
         }) {
             continue;
@@ -242,4 +244,16 @@ pub(super) fn dispatch<'a>(
         long_trips += usize::from(local_distance == i32::MAX);
     }
     sent
+}
+
+// Only remote land pickups justify training specialists. Keep at most
+// two on the roster and count pending production before requesting more.
+pub(crate) fn remote_land(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles) -> usize {
+    live(sim, rules).into_iter().filter(|&cell| {
+        distance_sq(cell, view.base_center) > 16 * 16
+            && on_home_land(sim, view.base_center, cell)
+            && !view.own.iter().any(|u| distance_sq(cell, u.cell) <= 16)
+            && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p|
+                p.hits_ground && distance_sq(cell, e.cell) <= (p.ground_range.clamp(0,100)+4).pow(2)))
+    }).take(2).count()
 }

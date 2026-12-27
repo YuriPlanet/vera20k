@@ -33,6 +33,17 @@ Crate=no
 Naval=yes
 Factory=UnitType
 Strength=700
+[InfantryTypes]
+0=RUNNER
+1=FORMER
+[RUNNER]
+Strength=100
+Speed=5
+Locomotor=Teleport
+[FORMER]
+Strength=100
+Speed=5
+Locomotor=Walk
 [VehicleTypes]
 0=AEGIS
 1=DEST
@@ -42,6 +53,7 @@ Strength=700
 5=FERRY
 6=SCOUT
 [SCOUT]
+Locomotor=Drive
 Strength=180
 Speed=9
 Gunner=yes
@@ -717,5 +729,24 @@ fn crate_runs_allow_short_detours_from_a_post_or_an_empty_ore_run() {
             );
             assert_eq!(sent == [92], expected);
         }
+    }
+}
+
+#[test]
+fn remote_crates_prefer_a_teleporter_but_local_units_still_win() {
+    let a = arena();
+    let view = a.view();
+    let runner = a.own(95, "RUNNER", Kind::Infantry, (12, 30));
+    let walker = a.own(96, "FORMER", Kind::Infantry, (15, 30));
+    assert!(a.profiles.get(runner.type_id).unwrap().teleport_move);
+    assert!(!a.profiles.get(walker.type_id).unwrap().teleport_move);
+    let scout = a.own(93, "SCOUT", Kind::Vehicle, (19, 30));
+    assert!(!a.profiles.get(scout.type_id).unwrap().teleport_move, "ordinary scout");
+    assert!(crate::sim::vera_commander::army::reach_of(&a.sim, &a.profiles, &runner).is_some(), "runner reach");
+    for (cell, winner) in [((26,30),95), ((21,30),93)] {
+        let mut orders = Orders::new(view.owner, 0, 0);
+        let sent = crate::sim::vera_commander::army::pickups::dispatch(&a.sim, &view, &a.profiles,
+            &mut ArmyState::default(), &mut orders, [&scout, &runner, &walker].into_iter(), &[cell], false);
+        assert_eq!(sent, vec![winner]);
     }
 }
