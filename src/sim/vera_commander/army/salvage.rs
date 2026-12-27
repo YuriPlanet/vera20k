@@ -33,7 +33,12 @@ fn useful(kind: Kind, p: &super::super::model::Profile) -> bool {
         || p.spy
         || p.c4
         || p.can_c4
-        || ((p.hits_ground() || p.hits_air()) && (p.cost >= 600 || p.range >= 7))
+        // A loaded transport refunds its cargo too. Neither the cost of
+        // the hull nor a soldier's deployed AA range warrants a control slot.
+        || (kind != Kind::Infantry
+            && p.passengers == 0
+            && (p.hits_ground() || p.hits_air())
+            && (p.cost >= 600 || p.range >= 7))
 }
 
 fn retreat(
@@ -152,7 +157,7 @@ pub(crate) fn plan(
             });
         if (u.in_team && !leaving_for_power)
             || u.docked
-            || u.passengers != 0
+            || (u.passengers != 0 && !spare)
             || u.airborne
             || u.invulnerable
             || u.deploy_transitioning

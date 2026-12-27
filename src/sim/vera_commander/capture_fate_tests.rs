@@ -29,10 +29,10 @@ fn disposal_rules(service:&str) -> RuleSet {
              [Pistol]\nDamage=5\nROF=30\nRange=2\nWarhead=AP\nProjectile=SHELL\n\
              [SHELL]\nAG=yes\n\
              [Eaten]\nRate=.016\n\
-             [InfantryTypes]\n0=E1\n\
+             [InfantryTypes]\n0=E1\n1=Guard\n[Guard]\nStrength=120\nCost=400\nSpeed=4\nPrimary=Long\n[Long]\nDamage=40\nROF=30\nRange=9\nWarhead=AP\nProjectile=SHELL\n\
              [E1]\nStrength=100\nCost=100\nSpeed=4\nSight=5\nPrimary=Pistol\n\
              Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
-             [VehicleTypes]\n0=YTNK\n1=Biter\n2=Mechanic\n3=Carrier\n[Carrier]\nPassengers=4\nStrength=300\nCost=500\nSpeed=6\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [VehicleTypes]\n0=YTNK\n1=Biter\n2=Mechanic\n3=Carrier\n4=MobileFort\n5=Shuttle\n[MobileFort]\nOpenTopped=yes\nPassengers=5\nStrength=900\nCost=2000\nSpeed=5\nPrimary=Gun\n[Shuttle]\nPassengers=5\nStrength=300\nCost=600\nSpeed=8\nPrimary=Gun\n[Carrier]\nPassengers=4\nStrength=300\nCost=500\nSpeed=6\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [Biter]\nStrength=80\nSpeed=8\nPrimary=Bite\n[Bite]\nDamage=10\nROF=20\nRange=1\nWarhead=Latch\nProjectile=SHELL\n\
              [Mechanic]\nStrength=200\nSpeed=6\nPrimary=Mend\n[Mend]\nDamage=-20\nROF=10\nRange=3\nWarhead=AP\nProjectile=SHELL\n\
              [YTNK]\nStrength=375\nCost=600\nSpeed=6\nSight=6\nTurret=yes\nPrimary=Gun\n\
@@ -1085,4 +1085,33 @@ fn unload_before_firing_on_an_infested_transport() {
             "{cmds:?}"
         );
     }
+}
+
+
+#[test]
+fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
+    use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
+    let rules = rules();
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let mut manager = CaptureManagerState::constructed(3, false);
+    let mut victims = Vec::new();
+    for (x, name) in [(15, "MobileFort"), (16, "Shuttle"), (17, "Guard")] {
+        let id = a.sim.spawn_object(name, "Russians", x, 26, 0, &rules).unwrap();
+        manager.enlist(ControlNode::new(
+            id, a.sim.interner().get("Americans").unwrap(), Default::default(),
+        ));
+        victims.push(id);
+    }
+    a.sim.entities_mut_for_test().get_mut(victims[0]).unwrap()
+        .passenger_role_mut_for_test().cargo_mut().unwrap()
+        .set_passengers_for_test(vec![a.infantry]);
+    a.sim.entities_mut_for_test().get_mut(a.tanks[1]).unwrap()
+        .install_capture_manager(Box::new(manager));
+    let commands = think_once(&a.sim, &rules, a.owner, AiProfile::Adaptive, &mut Default::default());
+    let sold = |id| commands.iter().any(|c| matches!(c,
+        Command::MegaMission { entity_id, mission: MissionType::Eaten, .. } if *entity_id == id));
+    for id in victims {
+        assert!(sold(id), "{id}: {commands:?}");
+    }
+    assert!(!sold(a.tanks[0]));
 }
