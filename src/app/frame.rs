@@ -1705,20 +1705,23 @@ impl App {
             &state.frontend,
             matched,
         )?;
-        if !live.buffered_frame_has_commands(frame)
-            && !state.platform.frame_pacer.has_buffered_clock_anchor(frame)
+        let timing = live.sequenced_timing()?;
+        let pacer = &state.platform.frame_pacer;
+        let resume = !live.restoring_match() && pacer.closes_frame_stall(frame, frontier, timing);
+        if !resume
+            && !live.buffered_frame_has_commands(frame)
+            && !pacer.has_buffered_clock_anchor(frame)
         {
             return None;
         }
-        let timing = live.sequenced_timing()?;
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
         if live.recovery_status(now_ms, frame).is_some() {
             return None;
         }
-        state
-            .platform
-            .frame_pacer
-            .buffered_frame_wake(now, frame, frontier, timing)
+        if resume {
+            return Some(now);
+        }
+        pacer.buffered_frame_wake(now, frame, frontier, timing)
     }
 
     /// The next canonical frame and the committed frontier while that frame
@@ -1735,21 +1738,15 @@ impl App {
     ) -> Option<(u32, u32)> {
         let (frame, frontier) =
             Self::visible_online_frames(platform, frame_step, frontend, match_state)?;
-        if let Some(inputs) =
-            crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
-                platform,
-                frame_step,
-                match_state,
-                frame,
-                crate::app::match_runtime::frame_pacer::wall_clock_ms(),
-            )
-            && !platform.frame_pacer.online_frame_due(
-                Instant::now(),
-                frame,
-                frontier,
-                inputs.timing,
-                inputs.recovery.is_some(),
-            )
+        if let Some(inputs) = crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
+            platform,
+            frame_step,
+            match_state,
+            frame,
+            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+        ) && !platform
+            .frame_pacer
+            .online_input_due(Instant::now(), frame, frontier, inputs)
         {
             return None;
         }

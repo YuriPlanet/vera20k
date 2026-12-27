@@ -894,6 +894,14 @@ impl super::LiveCommandSession {
             .is_some_and(|session| session.buffered_frame_has_commands(frame))
     }
 
+    /// Only space the empty remainder of one intact, contiguous turn.
+    /// Even a marker with no gameplay records must keep its normal timing.
+    pub fn buffered_tail_is_empty(&self, frame: u32, timing: SequencedTiming) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|session| session.buffered_tail_is_empty(frame, timing))
+    }
+
     /// When a buffered frame became contiguous, for stall diagnostics.
     pub fn frame_received_at(&self, frame: u32) -> Option<Instant> {
         self.sequenced.as_ref()?.frame_received_at(frame)
@@ -1255,6 +1263,23 @@ impl SequencedSession {
         self.frames
             .get(offset as usize)
             .filter(|item| item.frame == frame)
+    }
+
+    fn buffered_tail_is_empty(&self, frame: u32, timing: SequencedTiming) -> bool {
+        let Some(offset) = timing.frame.checked_sub(frame) else {
+            return false;
+        };
+        offset < timing.turn_frames.saturating_sub(1)
+            && (frame..=timing.frame).all(|n| {
+                self.buffered_frame(n).is_some_and(|f| {
+                    f.received_at == Some(timing.received_at)
+                        && f.records.is_empty()
+                        && f.lost.is_empty()
+                        && f.speed.is_none()
+                        && f.pauses.is_empty()
+                        && f.desync.is_none()
+                })
+            })
     }
 
     fn buffered_frame_has_commands(&self, frame: u32) -> bool {
@@ -3360,8 +3385,51 @@ mod delivery_counter_tests {
         assert!(session.buffered_frame_has_commands(2));
         assert!(!session.buffered_frame_has_commands(3));
         assert_eq!(session.frame_received_at(2), Some(at));
+        let timing = SequencedTiming {
+            turn_frames: 3,
+            ..session.timing().unwrap()
+        };
+        assert!(!session.buffered_tail_is_empty(2, timing));
+        assert!(session.buffered_tail_is_empty(3, timing));
         session.frames.drain(..2);
         assert!(!session.buffered_frame_has_commands(2));
+        assert!(!session.buffered_tail_is_empty(2, timing));
+    }
+
+    #[test]
+    fn spacing_requires_an_intact_empty_suffix_without_control_markers() {
+        let mut session = session_for(&[0, 1]);
+        let at = Instant::now();
+        for frame in 1..=3 {
+            session
+                .receive(
+                    OrderEvent::Entry(OrderEntry::FrameEnd {
+                        sequence: frame.into(),
+                        frame,
+                    }),
+                    at,
+                )
+                .unwrap();
+        }
+        session.assemble().unwrap();
+        let timing = SequencedTiming {
+            turn_frames: 3,
+            ..session.timing().unwrap()
+        };
+        assert!(!session.buffered_tail_is_empty(1, timing));
+        assert!(session.buffered_tail_is_empty(2, timing));
+        assert!(!session.buffered_tail_is_empty(4, timing));
+        session.frames[2].pauses.push(MatchPauseChange {
+            house: 1,
+            paused: true,
+        });
+        assert!(!session.buffered_tail_is_empty(2, timing));
+        session.frames[2].pauses.clear();
+        session.frames[2].lost.push(1);
+        assert!(!session.buffered_tail_is_empty(2, timing));
+        session.frames[2].lost.clear();
+        session.frames[1].received_at = None;
+        assert!(!session.buffered_tail_is_empty(2, timing));
     }
 
     #[test]

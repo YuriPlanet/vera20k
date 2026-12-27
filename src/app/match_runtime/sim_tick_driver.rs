@@ -2124,8 +2124,14 @@ pub(crate) fn online_pacing_inputs(
     {
         return None;
     }
+    let timing = live.sequenced_timing()?;
+    let smooth_recovery = !live.is_watching()
+        && !live.restoring_match()
+        && platform.frame_pacer.expected_frame_cost() < super::frame_pacer::SERVICE_WAKE;
     Some(super::frame_pacer::OnlinePacingInputs {
-        timing: live.sequenced_timing()?,
+        timing,
+        smooth_recovery,
+        empty_tail: smooth_recovery && live.buffered_tail_is_empty(frame, timing),
         recovery: live.recovery_status(now_ms as u32, frame),
         frame_received_at: live.frame_received_at(frame),
     })
