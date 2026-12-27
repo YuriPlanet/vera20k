@@ -543,3 +543,73 @@ fn a_replacement_mcv_keeps_the_shared_queue_ahead_of_a_bombardment_ship() {
     assert!(!rebuild.naval_first);
     assert_eq!(rebuild.unit[0], index(&rules, ObjectCategory::Vehicle, "MCV"));
 }
+
+#[test]
+fn renamed_chargers_are_planned_and_sent_only_to_chargeable_buildings() {
+    use crate::sim::vera_commander::army::{ArmyState, Leg, Orders, Trip, charge_defenses};
+    let (rules, mut sim, owner) = arena_with(5000,
+        "[BuildingTypes]\n3=RELAY\n4=TESLA\n\
+         [RELAY]\nStrength=500\nOverpowerable=yes\nPrimary=PeaGun\nSecondary=BigGun\n\
+         [TESLA]\nStrength=500\nOverpowerable=no\nPrimary=PeaGun\n\
+         [InfantryTypes]\n1=SHK\n2=VETERAN\n3=ARC\n4=HEAVY\n5=LOCKED\n6=DEPLOYER\n7=UNARMED\n8=SAPPER\n9=BOMBER\n10=AGENT\n\
+         [SHK]\nStrength=120\nTechLevel=1\nOwner=Russians\nCost=20\nPrimary=Rifle\nSecondary=Rifle\n\
+         [VETERAN]\nStrength=120\nTechLevel=1\nOwner=Russians\nCost=30\nPrimary=Rifle\nSecondary=Link\nEliteSecondary=Rifle\n\
+         [ARC]\nStrength=120\nSpeed=4\nTechLevel=1\nOwner=Russians\nCost=500\nPrimary=Rifle\nSecondary=Link\n\
+         [HEAVY]\nStrength=120\nSpeed=4\nTechLevel=1\nOwner=Russians\nCost=800\nPrimary=Rifle\nSecondary=Link\n\
+         [LOCKED]\nStrength=120\nSpeed=4\nTechLevel=-1\nOwner=Americans\nCost=1\nPrimary=Rifle\nSecondary=Link\n\
+         [DEPLOYER]\nStrength=120\nSpeed=4\nTechLevel=1\nOwner=Russians\nCost=10\nPrimary=Rifle\nSecondary=Link\nDeployFire=yes\n\
+         [UNARMED]\nStrength=120\nSpeed=4\nTechLevel=1\nOwner=Russians\nCost=10\nSecondary=Link\n\
+         [SAPPER]\nStrength=120\nSpeed=4\nTechLevel=1\nOwner=Russians\nCost=10\nPrimary=Rifle\nSecondary=Link\nVeteranAbilities=C4\n\
+         [BOMBER]\nStrength=120\nSpeed=4\nTechLevel=1\nOwner=Russians\nCost=10\nPrimary=Rifle\nSecondary=Trap\n\
+         [AGENT]\nStrength=120\nSpeed=4\nTechLevel=1\nOwner=Russians\nCost=10\nPrimary=Rifle\nSecondary=Link\nInfiltrate=yes\n\
+         [Trap]\nDamage=10\nRange=2\nROF=25\nProjectile=SHELL\nWarhead=Bomb\n\
+         [Link]\nDamage=10\nRange=2\nROF=25\nProjectile=SHELL\nWarhead=Battery\n\
+         [Warheads]\n2=Battery\n3=Bomb\n[Battery]\nElectricAssault=yes\n[Bomb]\nElectricAssault=yes\nIvanBomb=yes\n",
+    );
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let arc = index(&rules, ObjectCategory::Infantry, "ARC");
+    let read = |sim: &Simulation| View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+    let priority = |sim: &Simulation, reserve| {
+        let view = read(sim);
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        let situation = Situation { building_reserve: reserve, land_reach: true, ..Default::default() };
+        let tuning = BrainTuning { next_gen: true, ..Default::default() };
+        let plan = plan(sim, &rules, &view, &profiles, &factories, &situation, &tuning).0;
+        (plan.lead[2] == 1).then(|| plan.infantry[0])
+    };
+    let spawn = |sim: &mut Simulation, name, x, y| {
+        sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap()
+    };
+    spawn(&mut sim, "GAPILE", 6, 6);
+    spawn(&mut sim, "TESLA", 11, 10);
+    spawn(&mut sim, "VETERAN", 13, 10);
+    spawn(&mut sim, "SHK", 13, 11);
+    spawn(&mut sim, "DEPLOYER", 14, 10);
+    spawn(&mut sim, "UNARMED", 15, 11);
+    spawn(&mut sim, "SAPPER", 15, 9);
+    spawn(&mut sim, "BOMBER", 16, 11);
+    spawn(&mut sim, "AGENT", 16, 9);
+    assert_eq!(priority(&sim, 0), None);
+    let relay = spawn(&mut sim, "RELAY", 15, 10);
+    assert_eq!(priority(&sim, 0), Some(arc));
+    assert_eq!(priority(&sim, 5000), None);
+    let first = spawn(&mut sim, "ARC", 17, 10);
+    assert_eq!(priority(&sim, 0), Some(arc));
+    let second = spawn(&mut sim, "HEAVY", 18, 10);
+    assert_eq!(priority(&sim, 0), None);
+    let passenger = spawn(&mut sim, "ARC", 16, 10);
+    spawn(&mut sim, "ARC", 19, 10);
+
+    let mut orders = Orders::new(owner, 1, 1);
+    let mut state = ArmyState::default();
+    state.trips.push(Trip {
+        transport: 100, passengers: vec![passenger], leg: Leg::Boarding, frame: 0,
+    });
+    charge_defenses(&sim, &read(&sim), &profiles, &mut state, &mut orders);
+    assert!(!orders.held(passenger));
+    assert_eq!(state.orders.len(), 2);
+    for id in [first, second] {
+        assert_eq!(state.orders[&id].target, relay);
+        assert!(orders.held(id));
+    }
+}

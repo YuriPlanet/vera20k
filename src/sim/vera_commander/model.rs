@@ -152,6 +152,8 @@ pub(crate) struct Profile {
     /// makes (`Powered=`): a prism tower, a tesla coil, a psychic tower.
     pub power: i32,
     pub powered: bool,
+    pub overpowerable: bool,
+    pub charges_buildings: bool,
     /// A bridge repair hut (`BridgeRepairHut=`): an engineer that enters it
     /// mends its broken bridge.
     pub bridge_hut: bool,
@@ -627,6 +629,8 @@ impl Profile {
                 0
             },
             powered: object.category == ObjectCategory::Building && object.powered,
+            overpowerable: object.category == ObjectCategory::Building && object.overpowerable,
+            charges_buildings: false,
             deploys: object.category == ObjectCategory::Infantry
                 && object.deployer
                 && object.deploy_fire
@@ -913,6 +917,34 @@ impl Profile {
                     }
                 }
             }
+        }
+        if object.category == ObjectCategory::Infantry {
+            // A friendly attack must still select a charging weapon after promotion.
+            let charges = |name: &str| {
+                rules.weapon(name).is_some_and(|weapon| {
+                    !weapon.never_use
+                        && !weapon.suicide
+                        && reach_of(weapon, rules).1
+                        && rules.weapon_warhead(weapon).is_some_and(|wh| {
+                            wh.electric_assault && !wh.airstrike && !wh.ivan_bomb && !wh.mind_control
+                                && (!rules.phobos() || wh.electric_assault_level > 0)
+                        })
+                })
+            };
+            // These selectors run before the allied charging check. A
+            // regular attack order must never fall back to the primary.
+            let switches_on_empty = rules.ares() && object.ammo >= 0
+                && object.techno_combat().ammo().no_ammo_weapon(0).is_some_and(|slot| slot != 1);
+            let resolves = |name: &str| rules.weapon(name).is_some();
+            let c4 = crate::rules::object_type::Ability::C4;
+            profile.charges_buildings = !object.infiltrate && !profile.c4
+                && !object.veteran_abilities.has(c4) && !object.elite_abilities.has(c4)
+                && !object.deploy_fire && !object.is_gattling && object.turret_count <= 0
+                && !object.uses_multi_weapon(rules.phobos()) && !switches_on_empty
+                && object.weapon_at(0).is_some_and(resolves)
+                && object.elite_weapon_at(0).is_none_or(resolves)
+                && object.weapon_at(1).is_some_and(charges)
+                && object.elite_weapon_at(1).is_none_or(charges);
         }
         profile.siege_range = profile.ground_range.max(profile.deployed_range);
         profile.refresh_cached_rates();

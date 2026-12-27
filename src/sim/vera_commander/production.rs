@@ -1445,22 +1445,37 @@ pub(crate) fn plan_with_roster(
             }
         }
     }
-    if tuning.next_gen && !situation.wants_mcv && !situation.income_inactive
+    if tuning.next_gen && !situation.wants_mcv && !situation.save_for_mcv && !situation.income_inactive
         && !needs_cover
         // Keep requested engineers, spies and detectors ahead of coil crews.
         && plan.lead[kind_slot(UnitChoiceKind::Infantry)] == 0
-        && super::army::supports_coil_charging(rules)
-        && let Some(trooper) = rules.object("SHK")
-        && can_build_obj(trooper)
-        && money >= situation.building_reserve.saturating_add(cost_of(sim.interner(), sim.houses(), owner, trooper, rules))
-        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "SHK")
     {
-        let count = |name| view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == name).count();
-        if count("SHK") < 2 * count("TESLA") {
-            plan.infantry.retain(|&id| id != index);
-            plan.infantry.insert(0, index);
-            plan.lead[2] = 1;
-            plan.near[2] = 0;
+        let sites = view.own.iter().filter(|u| {
+            u.kind.building() && profiles.get(u.type_id).is_some_and(|p| p.overpowerable)
+        }).count();
+        let wanted = sites.saturating_mul(super::army::CHARGERS_PER_BUILDING);
+        let available = || view.army().filter(|u| {
+            u.kind == Kind::Infantry && profiles.get(u.type_id).is_some_and(|p| p.charges_buildings)
+        }).take(wanted).count();
+        if wanted > 0 && available() < wanted {
+            let choice = profiles.production_candidates(UnitChoiceKind::Infantry).iter()
+                .filter_map(|&(index, _, slot)| {
+                    let p = profiles.profile_at(slot);
+                    if p.kind != Kind::Infantry || !p.charges_buildings {
+                        return None;
+                    }
+                    let ty = rules.type_array_at(crate::rules::object_type::ObjectCategory::Infantry, index as i32)?;
+                    let cost = cost_of(sim.interner(), sim.houses(), owner, ty, rules);
+                    (!super::national::skip(rules, ty, p)
+                        && cost <= money.saturating_sub(situation.building_reserve) && can_build_obj(ty))
+                        .then_some((cost, index as i32))
+                }).min();
+            if let Some((_, index)) = choice {
+                plan.infantry.retain(|&id| id != index);
+                plan.infantry.insert(0, index);
+                plan.lead[2] = 1;
+                plan.near[2] = 0;
+            }
         }
     }
     // Advertise the first amphibious tank only when there is a factory,
