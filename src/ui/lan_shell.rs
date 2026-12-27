@@ -250,8 +250,18 @@ pub fn chat_key(
     chat_key_with_command(controller, dialog, code, text, None)
 }
 
-/// A local setup command can list all 120 seats. Applying either chat
-/// limit could silently drop a digit from the last player's amount.
+/// Local room commands can contain a long file path or all 120 seats.
+/// Never truncate one to a different path or amount.
+fn setup_command_prefix<'a>(text: &str, command: &'a str) -> Option<&'a str> {
+    let word = text.split_whitespace().next()?;
+    if word.eq_ignore_ascii_case("/ai") {
+        Some("/ai")
+    } else {
+        word.eq_ignore_ascii_case(command).then_some(command)
+    }
+}
+
+/// Keep the ordinary chat cap for everything else.
 pub fn chat_key_with_command(
     controller: &mut DialogController,
     dialog: DialogResourceId,
@@ -269,12 +279,9 @@ pub fn chat_key_with_command(
         let submitted = controller.drain_events().into_iter().any(
             |event| matches!(event, vera20k_gui::UiEvent::Submitted { node: n, .. } if n == node),
         );
-        if let Some(prefix) = command
+        if let Some(command) = command
             && let Some(edit) = controller.gui_mut().edit_state(node)
-            && String::from_utf16_lossy(&edit.units)
-                .split_whitespace()
-                .next()
-                .is_some_and(|word| word.eq_ignore_ascii_case(prefix))
+            && let Some(prefix) = setup_command_prefix(&String::from_utf16_lossy(&edit.units), command)
         {
             if edit.units.len() > 2048 {
                 // An oversized paste must stay invalid even if more digits follow.
@@ -285,6 +292,9 @@ pub fn chat_key_with_command(
                 } else {
                     controller.set_text(dialog, CHAT, &invalid);
                 }
+                // A paste arrives one character at a time. Discard its tail
+                // so it cannot turn the invalid marker into another command.
+                break;
             } else if submitted {
                 controller.set_text(dialog, CHAT, "");
                 sent = Some(edit.units);
@@ -1011,6 +1021,10 @@ mod tests {
         }
         assert_eq!(submit(&format!("/hcz {}", "1".repeat(145)), Some("/hc")).len(), 110);
         assert_eq!(submit(&format!("/hc {}", "1".repeat(2045)), Some("/hc")), "/hc ?");
+        let file = format!("/ai file /bots/{}guest.wasm", "local/".repeat(35));
+        assert_eq!(submit(&file, Some("/hc")), file);
+        assert_eq!(submit(&format!("/ai file {}", "x".repeat(2048)), Some("/hc")), "/ai ?");
+        assert_eq!(submit(&format!("/air {}", "x".repeat(145)), Some("/hc")).len(), 110);
     }
 
     #[test]

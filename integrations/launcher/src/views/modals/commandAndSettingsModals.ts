@@ -13,7 +13,6 @@ import {
   pickVeraBinaryDialog,
   type DeepLinkAction,
   type DiscordPresencePayload,
-  type RetailArchiveStatus,
 } from "../../backend/tauriBridge";
 import type { BackdropMode } from "../../earth/spinningEarth";
 import { clampAudioVolume, type AudioCueKind } from "../../features/audioCues";
@@ -23,6 +22,7 @@ import { openTextPromptModal } from "../../features/modals";
 import { openSettingsModal, type SettingsTab } from "../../features/settingsModal";
 import { playText } from '../../features/playText';
 import { UI_LANG_OPTIONS, type UiLang } from "../../i18n/translations";
+import { applyManualInstallDetection, programSelection, selectGameProgram } from "../../state/gameProgram";
 import { persistConfig } from "../../state/persistence";
 import { L, esc, hasActiveRoom, isLiveOnline, state, tr } from "../../state/store";
 import { applyUiScale, joinSubdirPath, shortVersionLabel, showToast } from "../../ui/dom";
@@ -65,13 +65,6 @@ export interface CommandAndSettingsModalsDeps {
   setUiLang: (lang: UiLang) => void;
   toggleUiLang: () => void;
   togglePlanetView: () => void;
-  applyManualInstallDetection: (det: {
-    ra2Dir: string | null;
-    ra2Valid: boolean;
-    isAppBundle: boolean;
-    veraDataDir: string | null;
-    retailArchives?: RetailArchiveStatus[];
-  } | null) => void;
   importDroppedOrPickedMaps: (paths: string[]) => Promise<void>;
   handleDeepLinkAction: (action: DeepLinkAction, replayed?: boolean) => Promise<void>;
   refreshEngineProbe: (silent?: boolean) => Promise<void>;
@@ -109,7 +102,6 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
     setUiLang,
     toggleUiLang,
     togglePlanetView,
-    applyManualInstallDetection,
     importDroppedOrPickedMaps,
     handleDeepLinkAction,
     refreshEngineProbe,
@@ -190,8 +182,10 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         onPickBin: async () => {
           const picked = await pickVeraBinaryDialog();
           if (!picked) return;
-          state.engine.veraBin = picked;
-          state.hdPreviewFailed.clear();
+          if (!await selectGameProgram(picked)) {
+            renderAll();
+            return;
+          }
           await persistConfig();
           await validateSelection();
           void refreshEngineProbe(true);
@@ -218,10 +212,14 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         },
         onAutoDetect: async () => {
           const { veraBin, ra2Dir } = state.engine;
+          const selection = programSelection();
           const det = await detectInstall(veraBin, ra2Dir);
-          if (veraBin !== state.engine.veraBin || ra2Dir !== state.engine.ra2Dir) return;
+          if (selection !== programSelection() || ra2Dir !== state.engine.ra2Dir) return;
           if (det) {
-            state.engine.veraBin = det.veraBin;
+            if (!await selectGameProgram(det.veraBin, () => ra2Dir === state.engine.ra2Dir)) {
+              renderAll();
+              return;
+            }
             state.engine.ra2Dir = det.ra2Dir;
             applyManualInstallDetection(det);
             state.hdPreviewFailed.clear();

@@ -750,49 +750,17 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     // Retiring Radar may record a service input after the outgoing frame.
     // Publish that frame before the retire/reset sequence.
     crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
-    state
-        .match_state
-        .match_presentation
-        .effects_mut()
-        .reset_pause_and_narrative();
-    let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.chrome.shell_route(),
-        state.frontend.chrome.screen(),
-    );
-    let frontend_view = state
-        .frontend
-        .presentation_view(state.match_state.session_mode());
-    crate::app::radar_movie::retire(
+    retire_outgoing_presentation(
         &state.platform,
         &state.renderer,
         &state.diag,
-        frontend_view,
-        &mut state.match_state.presentation_mut(),
-        rules_source,
+        &state.frontend,
+        &mut state.match_state,
         &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &mut state.audio,
         &state.settings,
-        wall_ms,
-    );
-    crate::app::chrono_screen::retire(
-        state.frontend.chrome.screen(),
-        &mut state.match_state.presentation_mut(),
-        &mut state.audio,
-        wall_ms,
-    );
-    crate::app::input::dispatch::selection_navigation::reset_for_world_replacement(
-        &mut state.match_state.input,
-    );
-    // Start_Scenario 00683D21 completes Read_Scenario before switching video
-    // mode at 00683DF3. VERA keeps the window the player gave it: the match
-    // takes the zoom pass's source size, already current for this window.
-    crate::app::loading::pump::present_game_mode_blank(
-        &state.platform,
-        &state.renderer,
-        &state.match_state,
     );
     // Only fresh startup cancels its outgoing scenario-owned request. Saved
     // loading preserves the process Theme state until ThemeLoad721040.
@@ -812,93 +780,24 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
 
     // Close the outgoing diagnostic timeline before replacing its runtime.
     crate::app::match_runtime::sim_tick_driver::close_replay_segment_for_new_timeline(state);
-    // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
-    // and NPatch (#2931): clear residual screen shake on scenario transitions.
-    let reset_screen_shake =
-        crate::app::should_reset_scenario_screen_shake(crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        ));
-    crate::app::reset_scenario_exit_runtime(
+    reset_match_for_incoming_scenario(
         &mut state.frontend,
         &mut state.match_state,
-        &mut state.audio,
-        reset_screen_shake,
-    );
-    let incoming = result.scenario.simulation.zip(result.scenario.rules);
-    if let Some(sfx) = state.audio.sfx_player.as_mut() {
-        // Every committed replacement retires outgoing sources, including a
-        // generic fallback with no incoming world. Cancellation precedes both
-        // dropping the world and installing a fresh Main continuation.
-        sfx.stop_all();
-    }
-    if incoming.is_some() {
-        // The inactive load has inherited this process cursor. Only a world
-        // actually installed here retires cold MapGen transport; failed and
-        // cancelled attempts retain it in RandomMapGenerationRetention.
-        state
-            .frontend
-            .skirmish_aux
-            .random_map_retention_mut()
-            .discard_pending_mapgen_on_simulation_install();
-    } else if let Some(outgoing) = state.match_state.sim_runtime.take_runtime() {
-        state.match_state.match_presentation.retire_frame();
-        // The generic fallback drops its resident Simulation. MapGen is
-        // process-global in gamemd, so retain its cursor before that drop.
-        let continuation = outgoing.simulation.mapgen_continuation_for_fresh_load();
-        state
-            .frontend
-            .skirmish_aux
-            .random_map_retention_mut()
-            .publish_mapgen_continuation(None, continuation);
-        // GameMode is process-global too; the shell takes it back.
-        state
-            .match_state
-            .session
-            .retake_mode_from_world(outgoing.simulation.session().game_mode());
-    }
-    let runtime = incoming.map(|(mut simulation, rules)| {
-        simulation.install_fresh_process_main(state.random.main());
-        simulation.publish_scenario_started();
-        if state.platform.capture.scenario_purpose() == crate::sim::runtime::ScenarioPurpose::Play {
-            simulation.batch_path_searches();
-            simulation.batch_target_scans();
-            simulation.sleep_idle_objects_in_match();
-        }
-        simulation.present_effect_anims();
-        simulation.separate_turn_streams(true);
-        crate::sim::runtime::SimRuntime {
-            simulation,
-            resources: crate::sim::runtime::SimResources {
-                terrain_template: result.scenario.resolved_terrain,
-                rules,
-            }
-            .into(),
-        }
-    });
-    state
-        .match_state
-        .sim_runtime
-        .install_for(runtime, state.platform.capture.scenario_purpose());
-    if let Some(runtime) = state.match_state.sim_runtime.runtime() {
-        state
-            .match_state
-            .session
-            .hand_mode_to_world(runtime.simulation.session().game_mode());
-    }
-    crate::app::audio_runtime::bind_match_eva_context(
-        state.match_state.sim_runtime.runtime(),
+        &state.shell_rules,
         &mut state.audio,
     );
-    // Only an actually-carried lease returns. A fallback result must not wipe
-    // the process-sticky manager already restored by its failure path.
-    if let Some(manager) = result.asset_manager {
-        state.process_assets.return_from_loading(manager);
-    }
+    install_loaded_simulation(
+        &state.platform,
+        &mut state.frontend,
+        &mut state.match_state,
+        &mut state.process_assets,
+        &mut state.audio,
+        &mut state.random,
+        result.scenario.simulation,
+        result.scenario.rules,
+        result.scenario.resolved_terrain,
+        result.asset_manager,
+    );
     let lighting_events = state
         .match_state
         .sim_runtime
@@ -937,393 +836,54 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         },
         result.presentation,
     );
-    if let Some(rules) = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        ),
-        &state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    ) {
-        state.renderer.unit_frame.start_scenario(rules);
-    }
-    state.match_state.match_presentation.clear_waterlines();
-    // Fresh SidebarClass admission silently seeds its first projection.
-    // ClearScene685573 -> Mouse5BDF50 -> Sidebar6A5030 -> Power63F730:
-    // fresh matches clear the retained Power fields. The saved-load route
-    // shares install_world_presentation but has a distinct NoInit contract.
-    let wall_ms = crate::app::diagnostics::state::radar_presentation_ms(
+    configure_loaded_view_and_chrome(
+        &mut state.platform,
+        &mut state.renderer,
         &state.diag,
-        state.match_state.sim_runtime.committed_tick(),
-    );
-    state
-        .match_state
-        .match_presentation
-        .sidebar_mut()
-        .power_bar_anim_mut()
-        .reset(wall_ms);
-    state
-        .match_state
-        .match_presentation
-        .sidebar_mut()
-        .projection_mut()
-        .model
-        .reset_cameo_seed();
-    let owner = state.match_state.local_player_owner().map(str::to_owned);
-    state
-        .match_state
-        .match_presentation
-        .sidebar_mut()
-        .projection_mut()
-        .model
-        .start_scenario_credits_counter(owner.as_deref());
-    if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
-        runtime
-            .simulation
-            .set_input_delay_ticks(state.match_state.control.configured_input_delay_ticks());
-        if let Some(owner) = owner.as_deref() {
-            runtime
-                .simulation
-                .prepare_match_fog_view(owner, &runtime.resources.rules);
-        }
-    }
-
-    // Map load hands over a world anchor point; the transition applies the
-    // active tactical rectangle and live zoom.
-    let (tactical_x, tactical_y, tactical_width, tactical_height) =
-        crate::app::input::camera::tactical_viewport_px(
-            &state.platform,
-            &state.renderer,
-            state.frontend.chrome.screen(),
-            state.match_state.match_presentation.sidebar_layout_spec(),
-            &state.settings,
-        );
-    let (centring_width, centring_height) = crate::app::input::camera::tactical_centring_size(
-        &state.platform,
-        &state.renderer,
-        state.frontend.chrome.screen(),
-        state.match_state.match_presentation.sidebar_layout_spec(),
+        &state.frontend,
+        &mut state.match_state,
+        &state.shell_rules,
+        &state.process_assets,
+        &mut state.audio,
         &state.settings,
-    );
-    let (camera_x, camera_y) = crate::app::input::camera::tactical_camera_top_left(
+        &state.external_launch,
         (
             result.scenario.camera_anchor_x,
             result.scenario.camera_anchor_y,
         ),
-        centring_width as f32,
-        centring_height as f32,
-        state.match_state.input.zoom_level(),
-    );
-    crate::app::input::camera::reset_camera_for_new_scenario(&mut state.match_state.input);
-    state.match_state.input.cursor_visibility_mut().reset();
-    crate::app::input::camera::set_camera_position(
-        &mut state.match_state.input,
-        (camera_x, camera_y),
-    );
-    if state.external_launch.is_external()
-        && let Some((rx, ry)) = crate::app::spawn_frame_cost::requested_view()
-        && state
-            .match_state
-            .sim_runtime
-            .runtime()
-            .and_then(|rt| rt.simulation.resolved_terrain())
-            .is_some_and(|terrain| terrain.cell(rx, ry).is_some())
-    {
-        let (input, world) = state.match_state.camera_mut();
-        crate::app::input::camera::center_camera_on_cell(
-            &state.platform,
-            &state.renderer,
-            state.frontend.chrome.screen(),
-            input,
-            world,
-            &state.settings,
-            rx,
-            ry,
-        );
-        log::info!("Measured battle camera at ({rx}, {ry})");
-    }
-    // gamemd's scenario reader fills all four camera bookmarks with the opening
-    // view cell, so F1 before any Ctrl+F1 is a valid "go home".
-    let (input, world) = state.match_state.camera_mut();
-    crate::app::input::camera::seed_view_bookmarks_from_opening_view(
-        &state.platform,
-        &state.renderer,
-        state.frontend.chrome.screen(),
-        input,
-        world,
-        &state.settings,
         result.scenario.opening_view_cell,
+        result.scenario.sandbox_full_visibility,
     );
-    state.match_state.input.reset_targeting_for_new_world();
-    state.match_state.match_presentation.sidebar_mut().reset_tab_and_bars();
-    // The match's chrome: the sidebar's and the command bar's nodes, which
-    // take their clicks and draw them, until the match ends.
-    crate::app::input::chrome_input::build_for_match(&mut state.match_state.match_presentation);
-    // Read_Scenario's Init (`0x00684AC9`). Start_Scenario then changes video
-    // mode when the game size differs from the shell's (`0x00683DB8..0x00683DF3`):
-    // Change_Video_Mode's Set_View_Dimensions (`0x005610EC`) Inits the empty
-    // list again and SetWidth leaves it 6 px wider. VERA's match takes the
-    // window's size, so a match frame other than the 800x600 shell stands for
-    // that switch.
-    let mut message_list = crate::ui::messages::MessageList::scenario();
-    let shell = crate::app::persistence::options_profile::RETAIL_SHELL_SIZE;
-    if (
-        state.renderer.render_width(state.frontend.chrome.screen()),
-        state.renderer.render_height(state.frontend.chrome.screen()),
-    ) != (shell.width, shell.height)
-    {
-        message_list.set_width(tactical_width as i32);
-    }
-    state.match_state.messages.replace_list(message_list);
-    let mut sounds = UiSounds::default();
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.chrome.shell_route(),
-        state.frontend.chrome.screen(),
-    );
-    {
-        let mode = state.match_state.session_mode();
-        let scroll_text = state.frontend.multiplayer_shell_runtime.scroll_text(mode);
-        let match_state = &mut state.match_state;
-        let rules = crate::app::shell_rules::active_rules(
-            rules_source,
-            &state.shell_rules,
-            match_state.sim_runtime.rules(),
-        );
-        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            state.frontend.chrome.screen(),
-            scroll_text,
-            match_state.match_presentation.sidebar_layout_spec(),
-            &match_state.match_diagnostics,
-            &match_state.sim_runtime,
-            match_state.match_presentation.house_color_map(),
-            rules,
-            &mut match_state.messages,
-            &state.settings,
-        );
-        crate::app::input::messages::post_layout_problem(
-            &mut ctx,
-            &mut sounds,
-            match_state.match_presentation.sidebar().match_layouts().problems(),
-        );
-        crate::app::input::messages::post_art_problems(&mut ctx, &mut sounds);
-    }
-    play_ui_sounds(
-        crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        ),
-        state.process_assets.audio_catalog(),
-        &mut state.audio.sfx_player,
-        sounds,
-    );
-    state.match_state.messages.reset_chat();
-    // Clear_Scene6851F0 -> 534450 resets BeaconManagerClass (53499B).
-    // Display Init_Clear4A88C0 clears +11B0..+11B2, not beacon mode +11B4.
-    state.match_state.match_presentation.reset_beacons();
-    state
-        .match_state
-        .match_presentation
-        .sidebar_mut()
-        .gadgets_mut()
-        .clear_for_new_scenario();
-    state.match_state.input.cancel_minimap_press();
-    state.match_state.input.tactical_mouse_mut().reset_for_new_view();
-    state.match_state.input.clear_held_keys();
-    state.match_state.input.set_cursor_position(tactical_x as f32 + tactical_width as f32 * 0.5, tactical_y as f32 + tactical_height as f32 * 0.5);
-    state.platform.frame_pacer.reset_for_new_world();
-    state
-        .match_state
-        .network_quality
-        .reset(state.platform.frame_pacer.total_render_deferrals());
-    state
-        .match_state
-        .input
-        .set_queued_order_mode(render::OrderMode::Move);
-    state.match_state.match_audio.reset_for_new_match();
-    state.match_state.control.set_sandbox_full_visibility(result.scenario.sandbox_full_visibility);
-    // The match's client modules, now that the world, its rules modules and
-    // its chrome exist: loaded and `client_init` run here, `client_on_start`
-    // with the first frame the match draws (`ui_modules::render_frame`).
-    let mod_key = state
-        .frontend
-        .mods
-        .active()
-        .map(|active| crate::app::mods::name_and_version(active.dir.path(), &active.folder).0)
-        .unwrap_or_else(|| "RA2".to_owned());
-    let frontend = state
-        .frontend
-        .presentation_view(state.match_state.session_mode());
-    let mut ui_ctx = crate::app::ui_modules::UiModuleCtx {
-        platform: &state.platform,
-        config: &state.config,
-        renderer: &state.renderer,
-        diag: &state.diag,
-        frontend,
-        match_state: state.match_state.presentation_mut(),
-        shell_rules: &state.shell_rules,
-        process_assets: &state.process_assets,
-        strings: &state.strings,
-        sfx_player: &mut state.audio.sfx_player,
-        settings: &state.settings,
-    };
-    crate::app::ui_modules::install(
-        &mut ui_ctx,
-        &mod_key,
+    install_ui_modules_and_scenario_theme(
+        &state.platform,
+        &state.config,
+        &state.renderer,
+        &state.diag,
+        &state.frontend,
+        &mut state.match_state,
+        &state.shell_rules,
+        &state.process_assets,
+        &state.strings,
+        &mut state.audio,
+        &state.settings,
         result.scenario.ui_modules,
         startup.allows_player_copilot(),
     );
-
-    // `Start_Scenario @ 0x00683AB0` after `Read_Scenario`: `[Basic] Theme`
-    // resolves through `From_Name` (`0x004758F0`); -1 -> `Stop(fade=1)` of the
-    // LOADING stream, else `Queue_Song(index)`. `Main_Tick` then issues
-    // `Queue_Song(-2)` and the audio pump's AI picks the first allowed track
-    // once the fade lands. Theme AI borrows the installed process Main cursor;
-    // `Is_Allowed`'s `Side=` gate compares the local player's side.
-    let music_now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-    crate::app::audio_runtime::bind_match_theme_context(
-        state.match_state.sim_runtime.runtime(),
-        state.match_state.local_player_owner(),
-        &state.process_assets,
-        &mut state.audio,
-    );
-    if let Some(assets) = state.process_assets.manager() {
-        state.audio.request_scenario_theme(
-            state.match_state.map_meta.basic().theme.as_deref(),
-            assets,
-            music_now_ms,
-        );
-    }
-
     let is_replay_startup = matches!(
         startup,
         crate::app::match_bootstrap::LoadingStartup::Replay { .. }
     );
-    let mut initial_replay_effects = Vec::new();
-    let installation = match startup {
-        crate::app::match_bootstrap::LoadingStartup::Campaign(prepared) => {
-            let installed = state.match_state.startup.acknowledge_campaign(
-                &prepared,
-                state
-                    .match_state
-                    .sim_runtime
-                    .runtime()
-                    .map(|rt| &rt.simulation),
-                matches!(state.frontend.chrome.screen(), GameScreen::Loading),
-            );
-            // GameExit::Victory (`0x00685D7A`), the restart (`0x00686506`)
-            // and the defeat retry (`0x0068639A`) write the carry-over record
-            // back after Start_Scenario through `0x004C6210`.
-            if installed.is_ok()
-                && let Some(record) = prepared.carry_over()
-                && let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle)
-            {
-                runtime
-                    .simulation
-                    .restore_campaign_carry_over(record, &runtime.resources.rules);
-            }
-            installed
-        }
-        crate::app::match_bootstrap::LoadingStartup::Accepted(prepared) => {
-            state.match_state.startup.acknowledge(
-                prepared,
-                state
-                    .match_state
-                    .sim_runtime
-                    .runtime()
-                    .map(|rt| &rt.simulation),
-                matches!(state.frontend.chrome.screen(), GameScreen::Loading),
-            )
-        }
-        crate::app::match_bootstrap::LoadingStartup::Network(prepared) => {
-            state.match_state.session.assert_network_start(&prepared);
-            state.match_state.startup.clear();
-            // A co-op continuation's GameExit tail (`0x00685D7A` victory,
-            // `0x0068639A` defeat) restores the record after Start_Scenario.
-            if let Some(record) = prepared.carry_over()
-                && let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle)
-            {
-                runtime
-                    .simulation
-                    .restore_campaign_carry_over(record, &runtime.resources.rules);
-            }
-            let installed = crate::app::lan_service::install_gameplay(
-                state.platform.capture.running(),
-                state.config.game_config(),
-                &mut state.match_state.lan_service,
-                &mut state.match_state.live_network,
-                &state.match_state.session,
-                &mut state.match_state.sim_runtime,
-                &mut state.match_state.network_quality,
-                &mut state.process_assets,
-            );
-            if installed.is_ok() {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                install_watcher(
-                    &state.platform,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &mut state.audio.sfx_player,
-                );
-            }
-            installed.map_err(|error| error.to_string())
-        }
-        crate::app::match_bootstrap::LoadingStartup::Replay { .. }
-        | crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. } => {
-            state.match_state.startup.clear();
-            let playback = match (
-                state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle),
-                state.match_state.map_meta.source(),
-                state.match_state.map_meta.hash(),
-            ) {
-                (Some(runtime), Some(source), Some(map_hash)) => state
-                    .match_state
-                    .match_diagnostics
-                    .install_playback(runtime, source, map_hash),
-                _ => Err(anyhow::anyhow!(
-                    "replay loader did not install an authored world"
-                )),
-            };
-            match playback {
-                Ok(effects) => initial_replay_effects = effects,
-                Err(error) => {
-                    log::error!("Replay startup failed: {error:#}");
-                    if !state.frontend.replays.playing() {
-                        let message = if matches!(
-                            startup,
-                            crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. }
-                        ) {
-                            crate::i18n::tr("VERA:CampaignReplayUnavailable")
-                        } else {
-                            format!("Replay startup failed: {error:#}")
-                        };
-                        state.external_launch.replace_failure(message);
-                    }
-                }
-            }
-            // A rejected replay is a frozen inspection view, never a fresh
-            // playable match. Its diagnostics owner blocks every tick/input.
-            Ok(())
-        }
-        crate::app::match_bootstrap::LoadingStartup::UnverifiedLegacy { session, .. } => {
-            state.match_state.startup.install_legacy(session);
-            Ok(())
-        }
-        crate::app::match_bootstrap::LoadingStartup::Generic { .. } => {
-            state.match_state.startup.clear();
-            Ok(())
-        }
-    };
+    let (installation, initial_replay_effects) = acknowledge_scenario_startup(
+        &state.platform,
+        &state.config,
+        &state.frontend,
+        &mut state.match_state,
+        &state.shell_rules,
+        &mut state.process_assets,
+        &mut state.audio,
+        &mut state.external_launch,
+        startup,
+    );
     match installation {
         Ok(()) => {
             let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -1458,6 +1018,586 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &mut state.audio,
         &state.settings,
     );
+}
+
+/// Retires outgoing match presentation (pause/narrative, radar movie, chrono
+/// screen, selection navigation) and presents the blank game-mode frame.
+#[allow(clippy::too_many_arguments)]
+fn retire_outgoing_presentation(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) {
+    match_state
+        .match_presentation
+        .effects_mut()
+        .reset_pause_and_narrative();
+    let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    let rules_source =
+        crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
+    let frontend_view = frontend.presentation_view(match_state.session_mode());
+    crate::app::radar_movie::retire(
+        platform,
+        renderer,
+        diag,
+        frontend_view,
+        &mut match_state.presentation_mut(),
+        rules_source,
+        shell_rules,
+        process_assets,
+        strings,
+        audio,
+        settings,
+        wall_ms,
+    );
+    crate::app::chrono_screen::retire(
+        frontend.chrome.screen(),
+        &mut match_state.presentation_mut(),
+        audio,
+        wall_ms,
+    );
+    crate::app::input::dispatch::selection_navigation::reset_for_world_replacement(
+        &mut match_state.input,
+    );
+    // Start_Scenario 00683D21 completes Read_Scenario before switching video
+    // mode at 00683DF3. VERA keeps the window the player gave it: the match
+    // takes the zoom pass's source size, already current for this window.
+    crate::app::loading::pump::present_game_mode_blank(platform, renderer, match_state);
+}
+
+/// Resets scenario-exit runtime state (including screen shake) and stops
+/// outgoing SFX before replacing or dropping the simulation.
+fn reset_match_for_incoming_scenario(
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+) {
+    // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
+    // and NPatch (#2931): clear residual screen shake on scenario transitions.
+    let reset_screen_shake =
+        crate::app::should_reset_scenario_screen_shake(crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                frontend.chrome.shell_route(),
+                frontend.chrome.screen(),
+            ),
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ));
+    crate::app::reset_scenario_exit_runtime(frontend, match_state, audio, reset_screen_shake);
+    if let Some(sfx) = audio.sfx_player.as_mut() {
+        // Every committed replacement retires outgoing sources, including a
+        // generic fallback with no incoming world. Cancellation precedes both
+        // dropping the world and installing a fresh Main continuation.
+        sfx.stop_all();
+    }
+}
+
+/// Installs the incoming simulation (or drops the outgoing one on fallback),
+/// synchronizes process-global MapGen/GameMode handoffs, binds EVA context,
+/// and returns any leased asset manager from the loading pipeline.
+#[allow(clippy::too_many_arguments)]
+fn install_loaded_simulation(
+    platform: &crate::app::PlatformState,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    process_assets: &mut crate::app::process_assets::ProcessAssets,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    random: &mut crate::app::process_random::ProcessRandom,
+    simulation: Option<crate::sim::world::Simulation>,
+    rules: Option<crate::rules::ruleset::RuleSet>,
+    resolved_terrain: Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    asset_manager: Option<crate::assets::asset_manager::AssetManager>,
+) {
+    let incoming = simulation.zip(rules);
+    if incoming.is_some() {
+        // The inactive load has inherited this process cursor. Only a world
+        // actually installed here retires cold MapGen transport; failed and
+        // cancelled attempts retain it in RandomMapGenerationRetention.
+        frontend
+            .skirmish_aux
+            .random_map_retention_mut()
+            .discard_pending_mapgen_on_simulation_install();
+    } else if let Some(outgoing) = match_state.sim_runtime.take_runtime() {
+        match_state.match_presentation.retire_frame();
+        // The generic fallback drops its resident Simulation. MapGen is
+        // process-global in gamemd, so retain its cursor before that drop.
+        let continuation = outgoing.simulation.mapgen_continuation_for_fresh_load();
+        frontend
+            .skirmish_aux
+            .random_map_retention_mut()
+            .publish_mapgen_continuation(None, continuation);
+        // GameMode is process-global too; the shell takes it back.
+        match_state
+            .session
+            .retake_mode_from_world(outgoing.simulation.session().game_mode());
+    }
+    let runtime = incoming.map(|(mut simulation, rules)| {
+        simulation.install_fresh_process_main(random.main());
+        simulation.publish_scenario_started();
+        if platform.capture.scenario_purpose() == crate::sim::runtime::ScenarioPurpose::Play {
+            simulation.batch_path_searches();
+            simulation.batch_target_scans();
+            simulation.sleep_idle_objects_in_match();
+        }
+        simulation.present_effect_anims();
+        simulation.separate_turn_streams(true);
+        crate::sim::runtime::SimRuntime {
+            simulation,
+            resources: crate::sim::runtime::SimResources {
+                terrain_template: resolved_terrain,
+                rules,
+            }
+            .into(),
+        }
+    });
+    match_state
+        .sim_runtime
+        .install_for(runtime, platform.capture.scenario_purpose());
+    if let Some(runtime) = match_state.sim_runtime.runtime() {
+        match_state
+            .session
+            .hand_mode_to_world(runtime.simulation.session().game_mode());
+    }
+    crate::app::audio_runtime::bind_match_eva_context(match_state.sim_runtime.runtime(), audio);
+    // Only an actually-carried lease returns. A fallback result must not wipe
+    // the process-sticky manager already restored by its failure path.
+    if let Some(manager) = asset_manager {
+        process_assets.return_from_loading(manager);
+    }
+}
+
+/// Initializes scenario unit-frame caches, sidebar/power/credits projection,
+/// fog view, camera & view bookmarks, message list, and input/pacer state.
+#[allow(clippy::too_many_arguments)]
+fn configure_loaded_view_and_chrome(
+    platform: &mut crate::app::PlatformState,
+    renderer: &mut crate::app::renderer_state::RendererState,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    external_launch: &crate::app::external_launch::ExternalLaunch,
+    camera_anchor: (f32, f32),
+    opening_view_cell: Option<(u16, u16)>,
+    sandbox_full_visibility: bool,
+) {
+    if let Some(rules) = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            frontend.chrome.shell_route(),
+            frontend.chrome.screen(),
+        ),
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    ) {
+        renderer.unit_frame.start_scenario(rules);
+    }
+    match_state.match_presentation.clear_waterlines();
+    // Fresh SidebarClass admission silently seeds its first projection.
+    // ClearScene685573 -> Mouse5BDF50 -> Sidebar6A5030 -> Power63F730:
+    // fresh matches clear the retained Power fields. The saved-load route
+    // shares install_world_presentation but has a distinct NoInit contract.
+    let wall_ms = crate::app::diagnostics::state::radar_presentation_ms(
+        diag,
+        match_state.sim_runtime.committed_tick(),
+    );
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .power_bar_anim_mut()
+        .reset(wall_ms);
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .projection_mut()
+        .model
+        .reset_cameo_seed();
+    let owner = match_state.local_player_owner().map(str::to_owned);
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .projection_mut()
+        .model
+        .start_scenario_credits_counter(owner.as_deref());
+    if let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
+        runtime
+            .simulation
+            .set_input_delay_ticks(match_state.control.configured_input_delay_ticks());
+        if let Some(owner) = owner.as_deref() {
+            runtime
+                .simulation
+                .prepare_match_fog_view(owner, &runtime.resources.rules);
+        }
+    }
+
+    // Map load hands over a world anchor point; the transition applies the
+    // active tactical rectangle and live zoom.
+    let (tactical_x, tactical_y, tactical_width, tactical_height) =
+        crate::app::input::camera::tactical_viewport_px(
+            platform,
+            renderer,
+            frontend.chrome.screen(),
+            match_state.match_presentation.sidebar_layout_spec(),
+            settings,
+        );
+    let (centring_width, centring_height) = crate::app::input::camera::tactical_centring_size(
+        platform,
+        renderer,
+        frontend.chrome.screen(),
+        match_state.match_presentation.sidebar_layout_spec(),
+        settings,
+    );
+    let (camera_x, camera_y) = crate::app::input::camera::tactical_camera_top_left(
+        camera_anchor,
+        centring_width as f32,
+        centring_height as f32,
+        match_state.input.zoom_level(),
+    );
+    crate::app::input::camera::reset_camera_for_new_scenario(&mut match_state.input);
+    match_state.input.cursor_visibility_mut().reset();
+    crate::app::input::camera::set_camera_position(&mut match_state.input, (camera_x, camera_y));
+    if external_launch.is_external()
+        && let Some((rx, ry)) = crate::app::spawn_frame_cost::requested_view()
+        && match_state
+            .sim_runtime
+            .runtime()
+            .and_then(|rt| rt.simulation.resolved_terrain())
+            .is_some_and(|terrain| terrain.cell(rx, ry).is_some())
+    {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::center_camera_on_cell(
+            platform,
+            renderer,
+            frontend.chrome.screen(),
+            input,
+            world,
+            settings,
+            rx,
+            ry,
+        );
+        log::info!("Measured battle camera at ({rx}, {ry})");
+    }
+    // gamemd's scenario reader fills all four camera bookmarks with the opening
+    // view cell, so F1 before any Ctrl+F1 is a valid "go home".
+    let (input, world) = match_state.camera_mut();
+    crate::app::input::camera::seed_view_bookmarks_from_opening_view(
+        platform,
+        renderer,
+        frontend.chrome.screen(),
+        input,
+        world,
+        settings,
+        opening_view_cell,
+    );
+    match_state.input.reset_targeting_for_new_world();
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .reset_tab_and_bars();
+    // The match's chrome: the sidebar's and the command bar's nodes, which
+    // take their clicks and draw them, until the match ends.
+    crate::app::input::chrome_input::build_for_match(&mut match_state.match_presentation);
+    // Read_Scenario's Init (`0x00684AC9`). Start_Scenario then changes video
+    // mode when the game size differs from the shell's (`0x00683DB8..0x00683DF3`):
+    // Change_Video_Mode's Set_View_Dimensions (`0x005610EC`) Inits the empty
+    // list again and SetWidth leaves it 6 px wider. VERA's match takes the
+    // window's size, so a match frame other than the 800x600 shell stands for
+    // that switch.
+    let mut message_list = crate::ui::messages::MessageList::scenario();
+    let shell = crate::app::persistence::options_profile::RETAIL_SHELL_SIZE;
+    if (
+        renderer.render_width(frontend.chrome.screen()),
+        renderer.render_height(frontend.chrome.screen()),
+    ) != (shell.width, shell.height)
+    {
+        message_list.set_width(tactical_width as i32);
+    }
+    match_state.messages.replace_list(message_list);
+    let mut sounds = UiSounds::default();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        frontend.chrome.shell_route(),
+        frontend.chrome.screen(),
+    );
+    {
+        let mode = match_state.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            platform,
+            renderer,
+            diag,
+            frontend.chrome.screen(),
+            scroll_text,
+            match_state.match_presentation.sidebar_layout_spec(),
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            match_state.match_presentation.house_color_map(),
+            rules,
+            &mut match_state.messages,
+            settings,
+        );
+        crate::app::input::messages::post_layout_problem(
+            &mut ctx,
+            &mut sounds,
+            match_state
+                .match_presentation
+                .sidebar()
+                .match_layouts()
+                .problems(),
+        );
+        crate::app::input::messages::post_art_problems(&mut ctx, &mut sounds);
+    }
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                frontend.chrome.shell_route(),
+                frontend.chrome.screen(),
+            ),
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        process_assets.audio_catalog(),
+        &mut audio.sfx_player,
+        sounds,
+    );
+    match_state.messages.reset_chat();
+    // Clear_Scene6851F0 -> 534450 resets BeaconManagerClass (53499B).
+    // Display Init_Clear4A88C0 clears +11B0..+11B2, not beacon mode +11B4.
+    match_state.match_presentation.reset_beacons();
+    match_state
+        .match_presentation
+        .sidebar_mut()
+        .gadgets_mut()
+        .clear_for_new_scenario();
+    match_state.input.cancel_minimap_press();
+    match_state
+        .input
+        .tactical_mouse_mut()
+        .reset_for_new_view();
+    match_state.input.clear_held_keys();
+    match_state.input.set_cursor_position(
+        tactical_x as f32 + tactical_width as f32 * 0.5,
+        tactical_y as f32 + tactical_height as f32 * 0.5,
+    );
+    platform.frame_pacer.reset_for_new_world();
+    match_state
+        .network_quality
+        .reset(platform.frame_pacer.total_render_deferrals());
+    match_state
+        .input
+        .set_queued_order_mode(render::OrderMode::Move);
+    match_state.match_audio.reset_for_new_match();
+    match_state
+        .control
+        .set_sandbox_full_visibility(sandbox_full_visibility);
+}
+
+/// Installs match UI modules and binds/requests the scenario opening theme.
+#[allow(clippy::too_many_arguments)]
+fn install_ui_modules_and_scenario_theme(
+    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &crate::app::renderer_state::RendererState,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ui_modules: crate::app::ui_modules::UiModuleSources,
+    allows_player_copilot: bool,
+) {
+    // The match's client modules, now that the world, its rules modules and
+    // its chrome exist: loaded and `client_init` run here, `client_on_start`
+    // with the first frame the match draws (`ui_modules::render_frame`).
+    let mod_key = frontend
+        .mods
+        .active()
+        .map(|active| crate::app::mods::name_and_version(active.dir.path(), &active.folder).0)
+        .unwrap_or_else(|| "RA2".to_owned());
+    let frontend_view = frontend.presentation_view(match_state.session_mode());
+    let mut ui_ctx = crate::app::ui_modules::UiModuleCtx {
+        platform,
+        config,
+        renderer,
+        diag,
+        frontend: frontend_view,
+        match_state: match_state.presentation_mut(),
+        shell_rules,
+        process_assets,
+        strings,
+        sfx_player: &mut audio.sfx_player,
+        settings,
+    };
+    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, ui_modules, allows_player_copilot);
+
+    // `Start_Scenario @ 0x00683AB0` after `Read_Scenario`: `[Basic] Theme`
+    // resolves through `From_Name` (`0x004758F0`); -1 -> `Stop(fade=1)` of the
+    // LOADING stream, else `Queue_Song(index)`. `Main_Tick` then issues
+    // `Queue_Song(-2)` and the audio pump's AI picks the first allowed track
+    // once the fade lands. Theme AI borrows the installed process Main cursor;
+    // `Is_Allowed`'s `Side=` gate compares the local player's side.
+    let music_now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    crate::app::audio_runtime::bind_match_theme_context(
+        match_state.sim_runtime.runtime(),
+        match_state.local_player_owner(),
+        process_assets,
+        audio,
+    );
+    if let Some(assets) = process_assets.manager() {
+        audio.request_scenario_theme(
+            match_state.map_meta.basic().theme.as_deref(),
+            assets,
+            music_now_ms,
+        );
+    }
+}
+
+/// Acknowledges the loading startup contract (campaign, skirmish, network,
+/// replay, legacy, or generic), returning the installation result and any
+/// initial replay trigger effects.
+#[allow(clippy::too_many_arguments)]
+fn acknowledge_scenario_startup(
+    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &mut crate::app::process_assets::ProcessAssets,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    external_launch: &mut crate::app::external_launch::ExternalLaunch,
+    startup: crate::app::match_bootstrap::LoadingStartup,
+) -> (
+    Result<(), String>,
+    Vec<crate::sim::trigger_runtime::TriggerEffect>,
+) {
+    let mut initial_replay_effects = Vec::new();
+    let installation = match startup {
+        crate::app::match_bootstrap::LoadingStartup::Campaign(prepared) => {
+            let installed = match_state.startup.acknowledge_campaign(
+                &prepared,
+                match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
+                matches!(frontend.chrome.screen(), GameScreen::Loading),
+            );
+            // GameExit::Victory (`0x00685D7A`), the restart (`0x00686506`)
+            // and the defeat retry (`0x0068639A`) write the carry-over record
+            // back after Start_Scenario through `0x004C6210`.
+            if installed.is_ok()
+                && let Some(record) = prepared.carry_over()
+                && let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Lifecycle)
+            {
+                runtime
+                    .simulation
+                    .restore_campaign_carry_over(record, &runtime.resources.rules);
+            }
+            installed
+        }
+        crate::app::match_bootstrap::LoadingStartup::Accepted(prepared) => {
+            match_state.startup.acknowledge(
+                prepared,
+                match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
+                matches!(frontend.chrome.screen(), GameScreen::Loading),
+            )
+        }
+        crate::app::match_bootstrap::LoadingStartup::Network(prepared) => {
+            match_state.session.assert_network_start(&prepared);
+            match_state.startup.clear();
+            // A co-op continuation's GameExit tail (`0x00685D7A` victory,
+            // `0x0068639A` defeat) restores the record after Start_Scenario.
+            if let Some(record) = prepared.carry_over()
+                && let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Lifecycle)
+            {
+                runtime
+                    .simulation
+                    .restore_campaign_carry_over(record, &runtime.resources.rules);
+            }
+            let installed = crate::app::lan_service::install_gameplay(
+                platform.capture.running(),
+                config.game_config(),
+                &mut match_state.lan_service,
+                &mut match_state.live_network,
+                &match_state.session,
+                &mut match_state.sim_runtime,
+                &mut match_state.network_quality,
+                process_assets,
+            );
+            if installed.is_ok() {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    frontend.chrome.shell_route(),
+                    frontend.chrome.screen(),
+                );
+                install_watcher(
+                    platform,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    &mut audio.sfx_player,
+                );
+            }
+            installed.map_err(|error| error.to_string())
+        }
+        crate::app::match_bootstrap::LoadingStartup::Replay { .. }
+        | crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. } => {
+            match_state.startup.clear();
+            let playback = match (
+                match_state.sim_runtime.write_sim(SimWrite::Lifecycle),
+                match_state.map_meta.source(),
+                match_state.map_meta.hash(),
+            ) {
+                (Some(runtime), Some(source), Some(map_hash)) => match_state
+                    .match_diagnostics
+                    .install_playback(runtime, source, map_hash),
+                _ => Err(anyhow::anyhow!(
+                    "replay loader did not install an authored world"
+                )),
+            };
+            match playback {
+                Ok(effects) => initial_replay_effects = effects,
+                Err(error) => {
+                    log::error!("Replay startup failed: {error:#}");
+                    if !frontend.replays.playing() {
+                        let message = if matches!(
+                            startup,
+                            crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. }
+                        ) {
+                            crate::i18n::tr("VERA:CampaignReplayUnavailable")
+                        } else {
+                            format!("Replay startup failed: {error:#}")
+                        };
+                        external_launch.replace_failure(message);
+                    }
+                }
+            }
+            // A rejected replay is a frozen inspection view, never a fresh
+            // playable match. Its diagnostics owner blocks every tick/input.
+            Ok(())
+        }
+        crate::app::match_bootstrap::LoadingStartup::UnverifiedLegacy { session, .. } => {
+            match_state.startup.install_legacy(session);
+            Ok(())
+        }
+        crate::app::match_bootstrap::LoadingStartup::Generic { .. } => {
+            match_state.startup.clear();
+            Ok(())
+        }
+    };
+    (installation, initial_replay_effects)
 }
 
 /// VERA watching (docs/en/Networking.md "Watching"): the live session that

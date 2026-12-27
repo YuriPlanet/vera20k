@@ -1,3 +1,4 @@
+import { gameProgramStatus } from '../state/gameProgram';
 import { playText } from './playText';
 import { I18N } from '../i18n/translations';
 import type { BackdropMode } from '../earth/spinningEarth';
@@ -22,6 +23,7 @@ export interface PreflightStatus {
 
 export interface PreflightEngineSnapshot {
   veraBin: string | null;
+  rejectedVeraBin?: string | null;
   ra2Dir: string | null;
   ra2Valid: boolean;
   versionStr: string | null;
@@ -56,12 +58,13 @@ export function computePreflightStatus(
   lang: UiLang
 ): PreflightStatus {
   const L = <T>(en: T, zhStr: T, de: T, th?: T, vi?: T): T => pickLang(lang, en, zhStr, de, th, vi);
+  const program = gameProgramStatus(engine);
   const missingReq = missingArchives(engine);
   const items: PreflightItem[] = [
     {
       label: L('VERA20k Engine', 'VERA20k 引擎', 'VERA20k-Engine', 'เอนจิน VERA20k', 'Engine VERA20k'),
-      ok: Boolean(engine.veraBin),
-      detail: engine.veraBin
+      ok: program === 'ready',
+      detail: program === 'invalid' ? playText('chooseGameExe', lang) : engine.veraBin
         ? engine.versionStr || L('Configured', '已配置', 'Konfiguriert', 'ตั้งค่าแล้ว', 'Đã cấu hình')
         : L('Binary not configured', '未配置可执行文件', 'Programmdatei nicht festgelegt', 'ยังไม่ได้ตั้งค่าไฟล์โปรแกรม', 'Chưa chọn tệp thực thi'),
     },
@@ -117,11 +120,11 @@ export function computePreflightStatus(
     };
   }
 
-  if (!engine.veraBin || !engine.ra2Valid) {
+  if (program !== 'ready' || !engine.ra2Valid) {
     return {
       level: 'missing',
       pillLabel: L('Setup Needed', '需要配置引擎', 'Einrichtung nötig', 'ต้องตั้งค่าก่อนเริ่ม', 'Cần thiết lập'),
-      summary: !engine.veraBin
+      summary: program === 'invalid' ? playText('chooseGameExe', lang) : !engine.veraBin
         ? L('Select your vera20k executable', '请指定 vera20k 可执行文件', 'Wähle deine vera20k-Programmdatei', 'เลือกไฟล์โปรแกรม vera20k ของคุณ', 'Hãy chọn tệp thực thi vera20k')
         : L(
             'Select retail RA2/YR folder containing ra2md.mix',
@@ -179,7 +182,8 @@ export function renderPreflightBannerHtml(
   dismissed: boolean
 ): string {
   const hasFiles = gameFilesReady(engine);
-  if (!isTauri || dismissed || (engine.veraBin && hasFiles)) return '';
+  const program = gameProgramStatus(engine);
+  if (!isTauri || dismissed || (program === 'ready' && hasFiles)) return '';
   const label = (id: Parameters<typeof playText>[0]) => playText(id, lang);
   const ui = I18N[lang].settings;
   const step = (ok: boolean, text: string, action: string) => `
@@ -195,12 +199,13 @@ export function renderPreflightBannerHtml(
       <button id="pf-dismiss-btn" class="mode-link" aria-label="${escHtml(I18N[lang].modals.close)}">✕</button>
     </header>
     <div class="setup-steps">
-      ${step(Boolean(engine.veraBin), label('gameApp'), `
+      ${step(program === 'ready', label('gameApp'), `
         <button id="pf-download-vera-btn" class="btn-amber">${escHtml(label('getGame'))}</button>
         <button id="pf-pick-bin-btn" class="btn-steel">${escHtml(ui.browse)}</button>`)}
       ${step(hasFiles, label('gameFiles'), `
         <button id="pf-pick-ra2-btn" class="btn-amber">${escHtml(ui.browse)}</button>`)}
     </div>
+    ${program === 'invalid' ? `<p role="alert">${escHtml(label('chooseGameExe'))}</p>` : ''}
     ${!hasFiles ? `<p>${escHtml(engine.ra2Dir && missingArchives(engine).length
       ? label('missing') + ' · ' + missingArchives(engine).join(', ')
       : label('chooseFolder'))}</p>` : ''}
