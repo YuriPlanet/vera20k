@@ -28,6 +28,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.damage_fires(id),
                 store.rocking(id),
                 store.berserk(id),
+                store.gattling(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,

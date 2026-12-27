@@ -25,6 +25,7 @@ impl Columns {
         self.voxel_recoil.reserve(additional);
         self.rocking.reserve(additional);
         self.berserk.reserve(additional);
+        self.gattling.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -38,6 +39,7 @@ impl Columns {
         voxel_recoil: Option<Box<VoxelRecoil>>,
         rocking: Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
         berserk: BerserkState,
+        gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -57,6 +59,7 @@ impl Columns {
         edit.write(&mut self.voxel_recoil, voxel_recoil);
         edit.write(&mut self.rocking, rocking);
         edit.write(&mut self.berserk, berserk);
+        edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -93,6 +96,11 @@ impl EntityStore {
             None,
             BerserkState::CALM,
         );
+        let (index, changed_owner) =
+            // No construction installs gattling; a fresh actor reads
+            // the sparse default.
+            self.cols
+                .put(id, entity, hot, Sparse::EMPTY, voxel_recoil, None, Sparse::EMPTY);
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
         }
@@ -125,6 +133,9 @@ impl EntityStore {
         // Reset berserk before any compaction can shift the hole, so a
         // deferred hole never resurrects a stored berserk state.
         cols.berserk[slot] = BerserkState::CALM;
+        // Reset gattling before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored value.
+        let _ = std::mem::replace(&mut cols.gattling[slot], Sparse::EMPTY);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -152,6 +163,7 @@ impl EntityStore {
             cols.voxel_recoil[dest] = std::mem::take(&mut cols.voxel_recoil[src]);
             cols.rocking[dest] = std::mem::take(&mut cols.rocking[src]);
             cols.berserk[dest] = std::mem::take(&mut cols.berserk[src]);
+            cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -164,6 +176,7 @@ impl EntityStore {
         cols.voxel_recoil.truncate(kept);
         cols.rocking.truncate(kept);
         cols.berserk.truncate(kept);
+        cols.gattling.truncate(kept);
     }
 }
 
@@ -187,6 +200,7 @@ impl serde::Serialize for EntityStore {
                     self.voxel_recoil_slot_at(slot).as_deref(),
                     self.rocking_at(slot),
                     self.berserk_at(slot),
+                    self.gattling_sparse_at(slot),
                 ),
             )?;
         }
@@ -211,6 +225,11 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 rocking,
                 berserk,
             );
+            let (entity, hot, damage_fires, voxel_recoil, rocking, gattling) =
+                wire.into_parts();
+            store
+                .cols
+                .put(id, entity, hot, damage_fires, voxel_recoil, rocking, gattling);
         }
         Ok(store)
     }

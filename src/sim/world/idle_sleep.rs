@@ -138,6 +138,8 @@ pub(super) struct SleepCheck {
     expected_rocking: Option<crate::sim::rocking::RockingState>,
     /// An inactive effect can still have a nonzero timer.
     expected_berserk: vera20k_sim_world::sim::combat::BerserkState,
+    /// The object's gattling column value the turn must leave.
+    expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -452,6 +454,7 @@ impl Simulation {
             .get_in_hot_slot(id)
             .and_then(|(slot, _)| self.substrate.entities.voxel_recoil_slot_at(slot).clone());
         let expected_rocking = self.substrate.entities.rocking(id).copied();
+        let expected_gattling = *self.substrate.entities.gattling(id);
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
             let hash = self.state_hash_owners();
@@ -466,6 +469,7 @@ impl Simulation {
             expected_voxel_recoil,
             expected_rocking,
             expected_berserk: self.substrate.entities.berserk(id),
+            expected_gattling,
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -542,6 +546,104 @@ pub(super) fn finish_sleep_check(
             let differing: Vec<String> = before
                 .as_object()
                 .expect("an entity serializes as an object")
+    let after_damage_fires = substrate.entities.damage_fires(id);
+    let after_rocking = substrate.entities.rocking(id);
+    let after_gattling = *substrate.entities.gattling(id);
+    let saved = |entity: &GameEntity,
+                 hot: crate::sim::entity_store::HotRow,
+                 damage_fires: &crate::util::sparse::Sparse<
+        vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    >,
+                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>,
+                 rocking: Option<&crate::sim::rocking::RockingState>,
+                 gattling: &crate::util::sparse::Sparse<
+        vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    >| {
+        serde_json::to_vec(&crate::sim::game_entity::GameEntityWireRef::from_parts(
+            entity,
+            hot,
+            damage_fires,
+            voxel_recoil,
+            rocking,
+            gattling,
+        ))
+        .expect("an entity serializes")
+    };
+    // The bytes answer most checks; a map in the record may serialize in
+    // another order, so a difference is settled by value.
+    let value = |entity: &GameEntity,
+                 hot: crate::sim::entity_store::HotRow,
+                 damage_fires: &crate::util::sparse::Sparse<
+        vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    >,
+                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>,
+                 rocking: Option<&crate::sim::rocking::RockingState>,
+                 gattling: &crate::util::sparse::Sparse<
+        vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    >| {
+        serde_json::to_value(crate::sim::game_entity::GameEntityWireRef::from_parts(
+            entity,
+            hot,
+            damage_fires,
+            voxel_recoil,
+            rocking,
+            gattling,
+        ))
+        .expect("an entity serializes")
+    };
+    let same = after.as_ref().is_some_and(|(after, hot, recoil)| {
+        saved(
+            after,
+            *hot,
+            &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+            recoil.as_deref(),
+            after_rocking,
+            &crate::util::sparse::Sparse::from_value(after_gattling),
+        ) == saved(
+            &check.expected,
+            check.expected_hot,
+            &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+            check.expected_voxel_recoil.as_deref(),
+            check.expected_rocking.as_ref(),
+            &crate::util::sparse::Sparse::from_value(check.expected_gattling),
+        ) || value(
+            after,
+            *hot,
+            &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+            recoil.as_deref(),
+            after_rocking,
+            &crate::util::sparse::Sparse::from_value(after_gattling),
+        ) == value(
+            &check.expected,
+            check.expected_hot,
+            &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+            check.expected_voxel_recoil.as_deref(),
+            check.expected_rocking.as_ref(),
+            &crate::util::sparse::Sparse::from_value(check.expected_gattling),
+        )
+    });
+    if !same {
+        let differing: Vec<String> = match (
+            after.as_ref().map(|(after, hot, recoil)| {
+                value(
+                    after,
+                    *hot,
+                    &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+                    recoil.as_deref(),
+                    after_rocking,
+                    &crate::util::sparse::Sparse::from_value(after_gattling),
+                )
+            }),
+            value(
+                &check.expected,
+                check.expected_hot,
+                &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+                check.expected_voxel_recoil.as_deref(),
+                check.expected_rocking.as_ref(),
+                &crate::util::sparse::Sparse::from_value(check.expected_gattling),
+            ),
+        ) {
+            (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => before
                 .iter()
                 .filter(|(key, value)| after.get(*key) != Some(value))
                 .map(|(key, value)| format!("{key}: {value} -> {:?}", after.get(key)))

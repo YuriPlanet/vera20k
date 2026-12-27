@@ -3,7 +3,6 @@
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo_state::TechnoAmmo;
 use crate::sim::cloak_disguise_state::{CloakRuntime, DisguiseRuntime, StealthAbility};
-use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::combat::parasite_state::{FootParasite, ParasiteState};
 use crate::sim::combat::state::BaseDefenseResponseState;
 use crate::sim::combat::Health;
@@ -490,9 +489,6 @@ pub struct Attachments {
     /// `locomotor_lift` owns.
     #[serde(default)]
     lift: Sparse<LocomotorLift>,
-    /// Gattling stage, value and report latch, owned by `combat::gattling`.
-    #[serde(default)]
-    gattling: Sparse<GattlingState>,
     /// The retained map tunnel byte, cursor and target. Drawing and radio
     /// test presence. [`GameEntity::active_tube`] applies the signed
     /// movement gate. `movement::tube_movement` owns the payload.

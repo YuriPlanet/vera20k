@@ -1590,7 +1590,12 @@ pub fn can_fire_at_target_in_query(
         rules,
         attacker,
         attacker_obj,
-        &combat_weapon::attacker_facts(attacker, entities.mission_at(attacker_slot), attacker_obj),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            attacker,
+            entities.mission_at(attacker_slot),
+            attacker_obj,
+            entities.gattling_at(attacker_slot).stage(),
+        ),
         selection_target,
         entities,
         terrain_objects,

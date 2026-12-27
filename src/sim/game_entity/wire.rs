@@ -143,6 +143,7 @@ impl<'a> GameEntityWireRef<'a> {
         voxel_recoil: Option<&'a VoxelRecoil>,
         rocking: Option<&'a crate::sim::rocking::rocking_state::RockingState>,
         berserk: crate::sim::combat::BerserkState,
+        gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -182,7 +183,7 @@ impl<'a> GameEntityWireRef<'a> {
             turret_rotation_latch: hot.turret_rotation_latch(),
             last_fire_frame: hot.last_fire_frame(),
             turret_rotate_latch: hot.turret_rotate_latch(),
-            gattling: &attachments.gattling,
+            gattling,
             voxel_recoil,
             building: &entity.building,
             building_art: &entity.building_art,
@@ -417,6 +418,7 @@ impl GameEntityWire {
         Option<Box<VoxelRecoil>>,
         Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
         crate::sim::combat::BerserkState,
+        Sparse<crate::sim::combat::gattling_state::GattlingState>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -480,6 +482,9 @@ impl GameEntityWire {
         // Voxel recoil, rocking and berserk are store columns, not
         // attachments: a recoil-, rocking- or berserk-only load must not
         // materialise an otherwise-empty `Attachments`.
+        // Voxel recoil, rocking and gattling are store columns, not
+        // attachments: a recoil-, rocking- or gattling-only load
+        // must not materialise an otherwise-empty `Attachments`.
         let linked = self.emp.is_stored()
             || foot_air.is_some()
             || rare_links.is_stored()
@@ -493,7 +498,6 @@ impl GameEntityWire {
             || !self.sinking.is_default()
             || self.fall.is_stored()
             || self.lift.is_stored()
-            || self.gattling.is_stored()
             || self.low_bridge_tube_state.is_some()
             || self.temporal.is_stored()
             || self.kratos_aircraft_attitude.is_some();
@@ -512,7 +516,6 @@ impl GameEntityWire {
                 sinking: self.sinking,
                 fall: self.fall,
                 lift: self.lift,
-                gattling: self.gattling,
                 low_bridge_tube_state: self.low_bridge_tube_state,
                 temporal: self.temporal,
                 kratos_aircraft_attitude: self.kratos_aircraft_attitude,
@@ -554,6 +557,7 @@ _kratos_aircraft_attitude: Default::default(),
             self.voxel_recoil,
             self.rocking,
             self.berserk,
+            self.gattling,
         )
     }
 }
@@ -575,6 +579,7 @@ mod tests {
                 None,
                 None,
                 crate::sim::combat::BerserkState::CALM,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
@@ -628,6 +633,7 @@ mod tests {
                 None,
                 None,
                 crate::sim::combat::BerserkState::CALM,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
@@ -641,6 +647,7 @@ mod tests {
     #[test]
     fn rare_states_left_at_their_defaults_need_no_storage() {
         use crate::sim::combat::gattling_state::GattlingState;
+        use crate::sim::combat::BerserkState;
         use crate::sim::movement::fly_height::FlightAttitude;
         use crate::sim::temporal_state::TemporalState;
         use crate::sim::world::sinking_state::SinkingState;
@@ -649,14 +656,12 @@ mod tests {
         // Writers that leave each rare state at its default.
         entity.set_invulnerability(None);
         entity.set_low_bridge_tube_state(None);
-        entity.set_gattling(GattlingState::default());
         entity.set_temporal(TemporalState::default());
         assert!(entity.parasite_if_stored_mut().is_none());
         assert!(entity.parasite_class_mut().is_none());
         assert!(entity.invulnerability_mut().is_none());
         assert!(entity.flight_attitude_if_stored_mut().is_none());
         assert!(entity.lift_if_stored_mut().is_none());
-        assert!(entity.gattling_if_stored_mut().is_none());
         assert!(entity.temporal_if_stored_mut().is_none());
         assert!(entity.attachments.is_none());
 
@@ -668,8 +673,6 @@ mod tests {
         assert_eq!(entity.sinking(), SinkingState::AFLOAT);
         assert!(!entity.is_falling_down() && !entity.was_dropped_as_bomb());
         assert!(!entity.attachments().lift.is_stored() && entity.lift().target().is_none());
-        assert!(!entity.gattling_is_stored());
-        assert_eq!(*entity.gattling(), GattlingState::default());
         assert!(entity.low_bridge_tube_state().is_none());
         assert!(!entity.temporal_is_stored());
         assert_eq!(*entity.temporal(), TemporalState::default());
@@ -681,7 +684,6 @@ mod tests {
 
     #[test]
     fn each_rare_state_round_trips_through_attachments() {
-        use crate::sim::combat::gattling_state::GattlingState;
         use crate::sim::superweapon::invulnerability_state::InvulnKind;
         use crate::sim::temporal_state::TemporalState;
         use crate::sim::timer::CdTimer;
@@ -691,6 +693,10 @@ mod tests {
         // Rocking and berserk are store columns, not attachments: their
         // round trips are covered by the store tests
         // (`entity_store_tests.rs`), which serialise through `EntityStore`.
+        // Rocking and gattling are store columns, not attachments:
+        // their round trips are covered by the store tests
+        // (`entity_store_tests.rs`), which serialise through
+        // `EntityStore`.
         let cases: [(&str, fn(&mut GameEntity)); 10] = [
             ("paralysis", |e| e.parasite_mut().arm_paralysis(8, 9)),
             ("parasite class", |e| e.parasite_mut().allocate_class(36)),
@@ -713,7 +719,6 @@ mod tests {
             }),
             ("fall", |e| e.begin_bomb_fall()),
             ("lift", |e| e.lift_mut().set_swap_active_for_test(true)),
-            ("gattling", |e| e.set_gattling(GattlingState::from_fields(2, 50, false))),
             ("tunnel", |e| {
                 e.set_low_bridge_tube_state(LowBridgeTubeMovementState::entered(
                     crate::map::tube_facts::TubeId(3),

@@ -99,6 +99,7 @@ pub(super) fn hash_entity(
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
     berserk: vera20k_sim_world::sim::combat::BerserkState,
+    gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1100,9 +1101,9 @@ pub(super) fn hash_entity(
     }
     // Gattling stage, value and report latch (+140, +144, +4B8); an
     // object that never spun folds nothing.
-    if *entity.gattling() != crate::sim::combat::gattling::GattlingState::default() {
+    if *gattling != crate::sim::combat::gattling::GattlingState::default() {
         0x140_u32.hash(hasher);
-        entity.gattling().hash(hasher);
+        gattling.hash(hasher);
     }
     // Turret rotation-sound latch (`+0x49C`): unarmed suppresses another
     // playback request until idle, even if no source exists. No other

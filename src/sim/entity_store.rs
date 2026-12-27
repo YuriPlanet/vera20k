@@ -43,6 +43,7 @@ mod components;
 mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
+mod gattling;
 mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
@@ -73,6 +74,7 @@ pub use views::ChecksumColumns;
 use crate::map::entities::EntityCategory;
 use crate::sim::anim_class::damage_fire_state::DamageFires;
 use crate::sim::combat::BerserkState;
+use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
@@ -173,6 +175,10 @@ struct Columns {
     /// with a nonzero timer is distinct from `CALM`. `insert` installs
     /// `CALM` and a load transfers the wire's value by move.
     berserk: Vec<BerserkState>,
+    /// Gattling wind-up, slot-aligned with `slots.ids()`. An absent row
+    /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
+    /// transfers the wire's value by move.
+    gattling: Vec<Sparse<GattlingState>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

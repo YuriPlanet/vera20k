@@ -1021,7 +1021,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 14),
+                ("sim/game_entity/attachments.rs", 13),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
@@ -1189,15 +1189,26 @@ fn berserk_is_owned_only_by_the_entity_store_column() {
             assert!(
                 !production.contains("berserk:") && !production.contains(".berserk"),
                 "{} still references Attachments.berserk",
+            );
+            assert!(
+                !production.contains("gattling:")
+                    && !production.contains(".gattling")
+                    && !production.contains("gattling::"),
+                "{} still references Attachments.gattling",
                 file.rel
             );
         }
         // This guard's own test name contains the scanned substrings.
         // `walks.rs` `LiveSlot::berserk` is a delegate to the column.
         // `combat/state.rs` owns the pure `BerserkState` transitions.
+        // `gattling_state.rs` state methods and `combat/gattling.rs`
+        // pure owners keep their own signatures.
         if file.rel.as_str() != "sim/entity_store/berserk.rs"
+            && file.rel.as_str() != "sim/entity_store/gattling.rs"
             && file.rel.as_str() != "sim/entity_store/walks.rs"
             && file.rel.as_str() != "sim/combat/state.rs"
+            && file.rel.as_str() != "sim/combat/gattling_state.rs"
+            && file.rel.as_str() != "sim/combat/gattling.rs"
             && file.rel.as_str() != "architecture_guards/mod.rs"
         {
             for accessor in [
@@ -1205,6 +1216,17 @@ fn berserk_is_owned_only_by_the_entity_store_column() {
                 "fn berserk_mut(",
                 "fn berserk_if_stored_mut(",
                 "fn count_down_berserk(",
+                "fn gattling(",
+                "fn gattling_at(",
+                "fn gattling_is_stored(",
+                "fn gattling_mut(",
+                "fn gattling_stored_mut(",
+                "fn gattling_sparse_at(",
+                "fn gattling_if_stored_mut(",
+                "fn set_gattling(",
+                "fn clear_gattling_stage",
+                "fn resume_gattling_report_loop(",
+                "fn idle_decay_gattling(",
             ] {
                 assert!(
                     !production.contains(accessor),
