@@ -883,7 +883,7 @@ pub(crate) fn tech_site(
             let room = walls && room_round(test, at, size);
             let order = (dx.abs().max(dy.abs()), dy, dx);
             let mut points = score(&scene, at, size, room);
-            if tuning.next_gen {
+            if tuning.next_gen && !explodes(ty) {
                 points -= exposure_penalty(&scene, (center.0 + dx, center.1 + dy));
             }
             sites.push((points, order, at));
