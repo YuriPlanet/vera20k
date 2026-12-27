@@ -754,6 +754,63 @@ fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
         })
 }
 
+/// The commander may already have replaced a destroyed lab or radar
+/// through a second plan node. Keep both slots available after another loss.
+pub(crate) fn redundant_tech(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    house: &crate::sim::house_state::HouseState,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> bool {
+    if !house.plays_commander()
+        || !house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|t| t.next_gen)
+        || !(rules.is_build_tech(&ty.id)
+            || rules
+                .build_radar_types
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&ty.id)))
+        || !crate::sim::ai_tech_sites::is_tech_building(ty)
+        || ty.helipad
+        || ty.number_of_docks > 1
+        || ty.power > 0
+        || ty.cloning
+        || ty.ore_purifier
+        || ty.factory_plant
+        || ty.secret_lab().enabled()
+        || ty.infantry_gain_self_heal != 0
+        || ty.units_gain_self_heal != 0
+        || ty.infantry_absorb
+        || ty.unit_absorb
+        || ty.sensors
+        || ty.produce_cash_amount > 0
+        || ty.super_weapon_per_building
+        || ty.sensor_array
+        || ty.psychic_detection_radius > 0
+    {
+        return false;
+    }
+    let Some(key) = interner.get(&ty.id) else {
+        return false;
+    };
+    substrate
+        .entities
+        .owned_ids(owner, EntityCategory::Structure)
+        .iter()
+        .any(|&id| {
+            substrate
+                .entities
+                .get_with_core(id)
+                .is_some_and(|(e, core)| {
+                    e.type_ref() == key && core.is_alive() && !core.status().in_limbo()
+                })
+        })
+}
+
 fn supplies_prerequisite(
     rules: &RuleSet,
     site: i32,
@@ -997,6 +1054,13 @@ fn node_is_open_in_plan(
     node: &BasePlanNode,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
+    if let Some(ty) = rules.building_type_at(node.type_or_control)
+        && houses.get(&owner).is_some_and(|house| {
+            redundant_tech(substrate, interner, house, rules, owner, ty)
+        })
+    {
+        return false;
+    }
     if let Some(ready) =
         planned_upgrade_ready(substrate, interner, houses, rules, owner, index, node)
     {
@@ -2478,6 +2542,18 @@ fn exit_building_placement(
     let player_rules = house.commander_uses_player_rules(policy);
     // A replay of recorded actions takes the site its commander chose.
     let Some(site) = sim.computer_site(rules, owner, product, |sim| {
+        // A capture or another yard can finish the same technology after
+        // production started. Record the refusal like any other failed site.
+        if !module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+        ) && redundant_tech(
+            &sim.substrate, &sim.interner, &sim.houses[&owner], rules, owner, ty,
+        ) {
+            return None;
+        }
         // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall built by a
         // `TechWalls=` house locks strictly to its planned ring cell beside a live
         // building of its own; otherwise it is abandoned instead of falling back to
@@ -4097,6 +4173,12 @@ pub(crate) fn find_node_with(
                 ))
         {
             remove_node(houses, owner, index);
+            continue;
+        }
+        if let Some(ty) = rules.building_type_at(node.type_or_control)
+            && redundant_tech(substrate, interner, houses.get(&owner)?, rules, owner, ty)
+        {
+            index += 1;
             continue;
         }
         if wanted == -1 {

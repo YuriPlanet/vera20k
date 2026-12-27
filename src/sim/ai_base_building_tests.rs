@@ -2620,3 +2620,170 @@ fn an_unneeded_robot_center_waits_without_blocking_the_next_node() {
         .rebuild([rules.building_type_index("DECOY").unwrap()]);
     assert_eq!(next(&mut sim), Some(0));
 }
+
+#[test]
+fn vera_rebuilds_a_lost_lab_once_and_keeps_repeatable_airfields() {
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n[Americans]\nSide=Allied\n\
+         [AI]\nBuildConst=YARD\nBuildTech=Research\nBuildRadar=Scan,FLIGHT,DETECT\n\
+         [BuildingTypes]\n0=RESEARCH\n1=SCAN\n2=FLIGHT\n3=DETECT\n4=YARD\n[YARD]\nStrength=1000\nConstructionYard=yes\nFactory=BuildingType\n[DETECT]\nStrength=500\nRadar=yes\nSensorArray=yes\nSensorsSight=15\n\
+         [RESEARCH]\nStrength=600\n[SCAN]\nStrength=500\nRadar=yes\n\
+         [FLIGHT]\nStrength=500\nRadar=yes\nFactory=AircraftType\nHelipad=yes",
+    ), &IniFile::from_str("[RESEARCH]\nFoundation=2x2\n[SCAN]\nFoundation=2x2\n[FLIGHT]\nFoundation=2x2\n")).unwrap();
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.intern("AIHouse");
+    let mut house = HouseState::new(owner, 0, None, false, 5000, 10);
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    house.base_plan_mut().set_nodes_for_test(
+        ["RESEARCH", "SCAN", "FLIGHT", "DETECT"]
+            .into_iter()
+            .map(|name| BasePlanNode {
+                type_or_control: rules.building_type_index(name).unwrap(),
+                ..Default::default()
+            })
+            .collect(),
+    );
+    sim.houses.register(house);
+    let next = |sim: &mut Simulation, wanted| {
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            wanted,
+            None,
+        )
+    };
+    let lab = rules.building_type_index("RESEARCH").unwrap();
+    assert_eq!(next(&mut sim, -1), Some(0));
+    let id = sim
+        .spawn_object("RESEARCH", "AIHouse", 12, 12, 0, &rules)
+        .unwrap();
+    assert_eq!(next(&mut sim, lab), None);
+    assert_eq!(next(&mut sim, -1), Some(1));
+    sim.spawn_object("SCAN", "AIHouse", 16, 12, 0, &rules)
+        .unwrap();
+    sim.spawn_object("FLIGHT", "AIHouse", 18, 16, 0, &rules)
+        .unwrap();
+    assert_eq!(next(&mut sim, -1), Some(2));
+    sim.spawn_object("DETECT", "AIHouse", 22, 16, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        next(&mut sim, rules.building_type_index("DETECT").unwrap()),
+        Some(3)
+    );
+    let node = &sim.houses[&owner].base_plan().nodes()[0];
+    assert!(!node_is_open_in_plan(
+        &sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        None,
+        &rules,
+        owner,
+        0,
+        node,
+        None,
+    ));
+    // A capture between selection and production clears the stale order
+    // without tying up the construction yard.
+    let yard = sim
+        .spawn_object("YARD", "AIHouse", 8, 10, 0, &rules)
+        .unwrap();
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.enable_ai_deploy_latches();
+    house.ai_production_mut().set_for_test(0, lab, true);
+    crate::sim::production::factory_ai(
+        &mut sim,
+        &rules,
+        yard,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(sim.houses[&owner].ai_production().building_choice(), -1);
+    assert!(
+        sim.production
+            .factories()
+            .iter_insertion_ordered()
+            .is_empty()
+    );
+    // A second lab already in production must not fall through to
+    // ordinary placement after the first one came online.
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let pending = sim
+        .construct_object_limbo_at_height("RESEARCH", "AIHouse", 0, 0, 0, 0, &rules, &mut effects)
+        .unwrap();
+    assert_eq!(
+        exit_building_placement(
+            &mut sim,
+            &rules,
+            owner,
+            rules.object("RESEARCH").unwrap(),
+            pending,
+            None,
+            &mut effects,
+        ),
+        BuildingExit::Failed,
+    );
+    let enemy = sim.interner.intern("Other");
+    sim.houses
+        .register(HouseState::new(enemy, 1, None, false, 5000, 10));
+    sim.change_owner(id, enemy);
+    assert_eq!(next(&mut sim, -1), Some(0));
+}
+
+#[test]
+fn radar_with_a_repeatable_bonus_keeps_its_plan_slot() {
+    for bonus in [
+        "OrePurifier=yes",
+        "FactoryPlant=yes",
+        "InfantryGainSelfHeal=1",
+        "UnitsGainSelfHeal=1",
+        "SecretLab=yes",
+    ] {
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+            "[Countries]\n0=Americans\n[Americans]\nSide=Allied\n\
+             [AI]\nBuildRadar=HUB\n[BuildingTypes]\n0=HUB\n\
+             [HUB]\nStrength=500\nRadar=yes\n{bonus}\n"
+        )))
+        .unwrap();
+        let mut sim = Simulation::new();
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner.intern("AIHouse");
+        let mut house = HouseState::new(owner, 0, None, false, 5000, 10);
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        let hub = rules.building_type_index("HUB").unwrap();
+        house.base_plan_mut().set_nodes_for_test(vec![BasePlanNode {
+            type_or_control: hub,
+            ..Default::default()
+        }]);
+        sim.houses.register(house);
+        sim.spawn_object("HUB", "AIHouse", 12, 12, 0, &rules)
+            .unwrap();
+        assert_eq!(
+            find_node(
+                &sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                None,
+                &rules,
+                owner,
+                hub,
+                None,
+            ),
+            Some(0),
+            "{bonus}"
+        );
+    }
+}
