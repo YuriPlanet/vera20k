@@ -886,6 +886,14 @@ pub(super) struct SequencedSession {
 }
 
 impl super::LiveCommandSession {
+    /// Only a committed frame with work for the world merits an earlier
+    /// idle wake. Never inspect a partially assembled or out-of-order turn.
+    pub fn buffered_frame_has_commands(&self, frame: u32) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|session| session.buffered_frame_has_commands(frame))
+    }
+
     /// When a buffered frame became contiguous, for stall diagnostics.
     pub fn frame_received_at(&self, frame: u32) -> Option<Instant> {
         self.sequenced.as_ref()?.frame_received_at(frame)
@@ -1242,12 +1250,20 @@ impl SequencedSession {
         }
     }
 
-    fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+    fn buffered_frame(&self, frame: u32) -> Option<&CommittedFrame> {
         let offset = frame.checked_sub(self.frames.front()?.frame)?;
         self.frames
             .get(offset as usize)
-            .filter(|item| item.frame == frame)?
-            .received_at
+            .filter(|item| item.frame == frame)
+    }
+
+    fn buffered_frame_has_commands(&self, frame: u32) -> bool {
+        self.buffered_frame(frame)
+            .is_some_and(|item| !item.records.is_empty())
+    }
+
+    fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        self.buffered_frame(frame)?.received_at
     }
 
     pub(super) fn timing(&self) -> Option<SequencedTiming> {
@@ -3320,6 +3336,33 @@ mod stall_tests {
 mod delivery_counter_tests {
     use super::fixtures::session_for;
     use super::*;
+
+    #[test]
+    fn only_a_contiguous_frame_with_commands_requests_a_wake() {
+        let mut session = session_for(&[0, 1]);
+        let at = Instant::now();
+        let end = |sequence, frame| OrderEvent::Entry(OrderEntry::FrameEnd { sequence, frame });
+        let batch = OrderEvent::Entry(OrderEntry::Batch {
+            sequence: 2,
+            frame: 2,
+            source: 1,
+            batch_id: 1,
+            bytes: vec![crate::sim::command::DESTRUCT_OPCODE],
+        });
+        session.receive(batch, at).unwrap();
+        session.receive(end(3, 2), at).unwrap();
+        session.assemble().unwrap();
+        assert!(!session.buffered_frame_has_commands(2));
+        session.receive(end(1, 1), at).unwrap();
+        session.receive(end(4, 3), at).unwrap();
+        session.assemble().unwrap();
+        assert!(!session.buffered_frame_has_commands(1));
+        assert!(session.buffered_frame_has_commands(2));
+        assert!(!session.buffered_frame_has_commands(3));
+        assert_eq!(session.frame_received_at(2), Some(at));
+        session.frames.drain(..2);
+        assert!(!session.buffered_frame_has_commands(2));
+    }
 
     #[test]
     fn one_drain_retains_each_contiguous_frame_receipt() {

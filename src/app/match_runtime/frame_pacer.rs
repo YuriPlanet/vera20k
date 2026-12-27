@@ -1130,6 +1130,33 @@ impl LocalFramePacer {
             .decide(now, next_frame, frontier, receipt, recovering)
     }
 
+    /// Advance an idle service wake only for an already timed frame with
+    /// another committed frame behind it. Advancing the last one would
+    /// drain the buffer sooner just before the next turn can arrive late.
+    pub fn buffered_frame_wake(
+        &self,
+        now: Instant,
+        next_frame: u32,
+        frontier: u32,
+        receipt: SequencedTiming,
+    ) -> Option<Instant> {
+        let online = self.online.as_ref()?;
+        // Keep the normal service cadence under network or CPU pressure.
+        // Leave new receipts and clock changes to a real admission pass.
+        if next_frame == 0
+            || next_frame >= frontier
+            || !online.same_clock(receipt)
+            || online.receipt.frame != receipt.frame
+            || online.catching_up
+            || online.reserve > SERVICE_WAKE
+            || self.expected_frame_cost() >= SERVICE_WAKE
+        {
+            return None;
+        }
+        let due = online.deadline(next_frame);
+        (due > now).then_some(due)
+    }
+
     /// Whether the next frame is admitted and its playout deadline has
     /// passed. A catch-up also admits buffered frames before their deadlines;
     /// those never hold a draw, or a player whose long draws leave a turn
@@ -1617,6 +1644,60 @@ mod tests {
             clock_epoch: 0,
             turn_frames: crate::net::live_commands::turn_frames(45),
         }
+    }
+
+    #[test]
+    fn idle_wake_uses_the_buffered_deadline_without_admitting_a_frame() {
+        let start = Instant::now();
+        let receipt = push_receipt(start, 3);
+        let mut pacer = LocalFramePacer::new();
+        assert_eq!(pacer.buffered_frame_wake(start, 2, 3, receipt), None);
+        assert!(
+            pacer
+                .online_frame_decision(start, 1, 3, receipt, false, false)
+                .admits()
+        );
+        let due = start + Duration::from_nanos(1_000_000_000 / 45);
+        let now = due - Duration::from_millis(3);
+        assert_eq!(pacer.buffered_frame_wake(now, 2, 3, receipt), Some(due));
+        assert_eq!(pacer.buffered_frame_wake(due, 2, 3, receipt), None);
+        assert_eq!(pacer.buffered_frame_wake(now, 0, 3, receipt), None);
+        assert_eq!(pacer.buffered_frame_wake(now, 3, 3, receipt), None);
+        assert_eq!(pacer.buffered_frame_wake(now, 4, 3, receipt), None);
+        assert_eq!(
+            pacer.online_frame_decision(now, 2, 3, receipt, false, false),
+            OnlineFrameDecision::HoldUntil(due)
+        );
+        assert_eq!(
+            pacer.online_frame_decision(due, 2, 3, receipt, false, false),
+            OnlineFrameDecision::Run
+        );
+        assert_eq!(pacer.online_pacing_status().unwrap().underruns, 0);
+    }
+
+    #[test]
+    fn idle_wake_defers_clock_changes_recovery_and_busy_clients() {
+        let start = Instant::now();
+        let receipt = push_receipt(start, 3);
+        let mut pacer = LocalFramePacer::new();
+        pacer.online_frame_decision(start, 1, 3, receipt, false, false);
+        let mut changed = receipt;
+        changed.clock_epoch += 1;
+        assert_eq!(pacer.buffered_frame_wake(start, 2, 3, changed), None);
+        assert_eq!(
+            pacer.buffered_frame_wake(start, 2, 6, push_receipt(start, 6)),
+            None
+        );
+        pacer.record_frame_cost(SERVICE_WAKE, false);
+        assert_eq!(pacer.buffered_frame_wake(start, 2, 3, receipt), None);
+        pacer.record_frame_cost(Duration::from_millis(1), false);
+        pacer.online.as_mut().unwrap().reserve = SERVICE_WAKE;
+        assert!(pacer.buffered_frame_wake(start, 2, 3, receipt).is_some());
+        pacer.online.as_mut().unwrap().reserve += Duration::from_micros(1);
+        assert_eq!(pacer.buffered_frame_wake(start, 2, 3, receipt), None);
+        pacer.online.as_mut().unwrap().reserve = Duration::ZERO;
+        pacer.online.as_mut().unwrap().catching_up = true;
+        assert_eq!(pacer.buffered_frame_wake(start, 2, 3, receipt), None);
     }
 
     #[test]

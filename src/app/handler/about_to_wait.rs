@@ -872,7 +872,8 @@ impl App {
                         state.frontend.chrome.screen(),
                         &state.match_state,
                         now,
-                    );
+                    )
+                    .or_else(|| Self::next_buffered_frame_wake(state, now));
                     let wake = state.platform.redraw_gate.probe_wake(now, frame_due);
                     event_loop.set_control_flow(ControlFlow::WaitUntil(
                         shell_scroll_wake.map_or(wake, |service| service.min(wake)),

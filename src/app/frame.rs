@@ -1647,13 +1647,9 @@ impl App {
         }
     }
 
-    /// The next canonical frame and the committed frontier while that frame
-    /// is due now, so the draw may wait for it (`defer_online_render`).
-    /// The render continuation is allowed only outside every modal, focus
-    /// freeze, exact-step and terminal path. The sequencer remains frame
-    /// authority. A visible window without focus still catches up: it takes
-    /// no player input, and skipping its draws changes no simulation state.
-    pub(super) fn next_online_render_frame(
+    /// Share the modal and simulation gates between draw continuation and
+    /// an early wake for a buffered relay frame.
+    fn visible_online_frames(
         platform: &PlatformState,
         frame_step: &DebugFrameStep,
         frontend: &FrontendState,
@@ -1694,6 +1690,49 @@ impl App {
         }
         let frame = sim.session().binary_frame();
         let frontier = live.committed_frontier();
+        (frame > 0).then_some((frame, frontier))
+    }
+
+    pub(super) fn next_buffered_frame_wake(state: &AppState, now: Instant) -> Option<Instant> {
+        let matched = &state.match_state;
+        let live = matched.live_network.as_ref()?;
+        if !live.uses_sequenced_lockstep() || live.is_watching() || matched.sim_runtime.is_lent() {
+            return None;
+        }
+        let (frame, frontier) = Self::visible_online_frames(
+            &state.platform,
+            &state.diag.frame_step,
+            &state.frontend,
+            matched,
+        )?;
+        if !live.buffered_frame_has_commands(frame) {
+            return None;
+        }
+        let timing = live.sequenced_timing()?;
+        let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
+        if live.recovery_status(now_ms, frame).is_some() {
+            return None;
+        }
+        state
+            .platform
+            .frame_pacer
+            .buffered_frame_wake(now, frame, frontier, timing)
+    }
+
+    /// The next canonical frame and the committed frontier while that frame
+    /// is due now, so the draw may wait for it (`defer_online_render`).
+    /// The render continuation is allowed only outside every modal, focus
+    /// freeze, exact-step and terminal path. The sequencer remains frame
+    /// authority. A visible window without focus still catches up: it takes
+    /// no player input, and skipping its draws changes no simulation state.
+    pub(super) fn next_online_render_frame(
+        platform: &PlatformState,
+        frame_step: &DebugFrameStep,
+        frontend: &FrontendState,
+        match_state: &MatchState,
+    ) -> Option<(u32, u32)> {
+        let (frame, frontier) =
+            Self::visible_online_frames(platform, frame_step, frontend, match_state)?;
         if let Some(inputs) =
             crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
                 platform,
@@ -1712,7 +1751,7 @@ impl App {
         {
             return None;
         }
-        (frame > 0).then_some((frame, frontier))
+        Some((frame, frontier))
     }
 
     /// Whether a catching-up watcher has at least one committed online frame
