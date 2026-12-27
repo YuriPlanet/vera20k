@@ -581,6 +581,8 @@ fn a_routine_post_must_not_undo_the_surface_escape() {
     });
     assert!(!safe(&v, (45, 48)));
     assert!(safe(&v, (45, 10)));
+    v.seen.last_mut().unwrap().type_id = a.key("ZEP");
+    assert!(safe(&v, (45, 48)));
     v.seen.clear();
     assert!(safe(&v, (45, 48)));
 }

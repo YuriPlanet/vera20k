@@ -786,16 +786,12 @@ pub(super) fn safe_post(view: &View, profiles: &Profiles, ship: &Own, goal: (u16
     let Some(hull) = profiles.get(ship.type_id).filter(|p| p.hits_air() && p.air_range > 0) else {
         return true;
     };
-    !view.contacts().any(|e| {
-        profiles.get(e.type_id).is_some_and(|p| {
-            if p.ground_range <= 0 || !p.hits_ships || p.rate_vs(hull) <= 0 {
-                return false;
-            }
-            let radius = p.ground_range.min(64) + 2;
-            distance_to_way_sq(e.cell, ship.cell, goal)
-                < distance_sq(e.cell, ship.cell).min(radius * radius)
-        })
-    })
+    let threats: Vec<_> = view.contacts().filter_map(|e| {
+        let p = profiles.get(e.type_id)?;
+        (!p.flies && p.ground_range > 0 && p.hits_ships && p.rate_vs(hull) > 0)
+            .then(|| (e.cell, p.ground_range.min(64) + 2))
+    }).collect();
+    safe_course(ship.cell, goal, &threats, |_| true)
 }
 
 /// Check each cell on the intended course. A ship already under fire can
@@ -821,6 +817,8 @@ fn safe_course(
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn a_safe_endpoint_across_a_gun_is_not_a_retreat() {
+    // The rounded midpoint enters fire even though the endpoints are safe.
+    assert!(!safe_course((20,20), (36,21), &[((24,29),9)], |_| true));
     let guns = [((11, 10), 5)];
     assert!(!safe_course((10, 10), (18, 10), &guns, |_| true));
     assert!(safe_course((10, 10), (3, 10), &guns, |_| true));
