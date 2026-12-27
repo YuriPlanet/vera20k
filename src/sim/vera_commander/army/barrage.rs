@@ -157,6 +157,14 @@ pub(super) fn coordinate(
     });
     let units: Vec<_> = units.into_iter().filter(|u| !orders.held(u.id)).collect();
     if units.is_empty() {state.barrage=None;return;}
+    // A timed-out wing should try a softer target before staging again.
+    let wing = units.iter().filter(|u| bomber(u)).count();
+    let retry = wing > 0 && state.barrage_retry > 0 && frame >= state.barrage_retry
+        && state.barrage.is_none();
+    let screens: Vec<_> = view.contacts().filter(|_| retry).filter_map(|e| {
+        let gun = profiles.get(e.type_id)?;
+        gun.hits_air().then(|| (e.cell, (gun.air_range.clamp(1, 64) + 6).pow(2), gun.value(e.hp)))
+    }).collect();
     let Some(target) = view
         .seen
         .iter()
@@ -176,6 +184,8 @@ pub(super) fn coordinate(
         .max_by_key(|e| {
             (
                 state.barrage.as_ref().is_some_and(|b| b.target == e.id),
+                retry && needed(screens.iter().filter(|(c,r,_)| distance_sq(*c,e.cell) <= *r)
+                    .map(|(_,_,v)| *v).sum()) <= wing,
                 state.mode == Mode::Advance && distance_sq(e.cell, state.target_cell) <= 16 * 16,
                 building_worth(profiles, e.type_id),
                 std::cmp::Reverse(e.id),
@@ -406,8 +416,8 @@ pub(super) fn evade(sim:&Simulation, view:&View, profiles:&Profiles, state:&mut 
             continue;
         }
         let (x,y)=u.cell;
-        let dest=(-5i16..=5).flat_map(|dx|(-5i16..=5).map(move |dy|(x.saturating_add_signed(dx),y.saturating_add_signed(dy))))
-            .filter(|&c|distance_sq(c,u.cell)<=25 && safe(c)
+        let dest=(-6i16..=6).flat_map(|dx|(-6i16..=6).map(move |dy|(x.saturating_add_signed(dx),y.saturating_add_signed(dy))))
+            .filter(|&c|distance_sq(c,u.cell)<=36 && safe(c)
                 && distance_to_way_sq(at,u.cell,c)>=distance_sq(at,u.cell)
                 && reaches(sim,reach,c,0) && !orders.blocks_ground_cell(c,u.kind==Kind::Infantry))
             .min_by_key(|&c|(distance_sq(c,u.cell),distance_sq(c,view.base_center)));
@@ -434,12 +444,12 @@ fn slow_free_flying_bombers_scatter_ground_units() {
     let mut view=huts_view(1000,vec![u],vec![]);
     let mut orders=Orders::new(view.owner,0,view.frame);
     view.seen.push(Seen{id:20,type_id:key("ZEP"),kind:Kind::Air,owner:key("Russians"),
-        hp:2000,cell:(42,40),cargo:vec![],invulnerable:false,on_bridge:false});
+        hp:2000,cell:(40,40),cargo:vec![],invulnerable:false,on_bridge:false});
     let mut state=ArmyState::default();
     let mut resting=BTreeSet::new();
     evade(&sim,&view,&ps,&mut state,&mut orders,&mut resting);
     assert!(resting.contains(&8));
-    assert!(distance_sq(decode_cell_key(state.orders[&8].target),(42,40))>25);
+    assert!(distance_sq(decode_cell_key(state.orders[&8].target),(40,40))>25);
     let mut gun=ps.get(key("ZEP")).unwrap().clone();
     assert!(bomb_drop(&gun));
     gun.airport_bound=true;
