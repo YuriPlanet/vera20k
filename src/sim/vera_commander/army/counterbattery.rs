@@ -101,7 +101,7 @@ pub(super) fn respond(
         .is_some_and(|unit| unit.parasite().class().is_some());
     let mut targets = Vec::new();
     let mut sheltered = BTreeSet::new();
-    let mut berths = BTreeSet::new();
+    let mut berths = BTreeMap::new();
     for e in view
         .contacts()
         .filter(|e| !e.invulnerable && matches!(e.kind, Kind::Naval | Kind::Vehicle))
@@ -110,11 +110,14 @@ pub(super) fn respond(
             continue;
         };
         if crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id) {
+            if e.kind == Kind::Naval {
+                berths.insert(e.id, e.cell);
+            }
             sheltered.insert(e.id);
             continue;
         }
         if on_repair_berth(sim, rules, e) {
-            berths.insert(e.id);
+            berths.insert(e.id, e.cell);
         }
         let danger = urgency(e, view, profiles);
         let siege = danger > 0;
@@ -138,7 +141,7 @@ pub(super) fn respond(
         d <= if danger > 0 || p.underwater { 64 * 64 } else { 32 * 32 }
             && (!p.underwater || same_sea(sim, s.cell, e.cell))
             && profiles.get(s.type_id).is_some_and(|gun| {
-                if berths.contains(&e.id) && grabs(s) {
+                if berths.contains_key(&e.id) && grabs(s) {
                     return false;
                 }
                 let r = gun.ground_range.clamp(1, 32);
@@ -175,12 +178,43 @@ pub(super) fn respond(
         orders.attack(state, &ships, e);
         fleet.retain(|s| !ships.iter().any(|u| u.id == s.id));
     }
+    // Attack-move can acquire a ship even without an explicit target.
+    // Screen the berth from open water until the victim leaves it.
+    if !berths.is_empty() {
+        fleet.retain(|ship| {
+            if ship.docked || orders.held(ship.id) || !grabs(ship) {
+                return true;
+            }
+            let target = sim.entities().attack_target_of(ship.id).and_then(|t| t.object_id());
+            if target.is_some_and(|id| !berths.contains_key(&id)) {
+                return true;
+            }
+            let Some(gun) = profiles.get(ship.type_id) else { return true };
+            let buffer = gun.sight.max(gun.ground_range).clamp(4, 16) + 3;
+            let nearby = |cell, range: i32| berths.values().any(|&at|
+                distance_sq(cell, at) <= range * range);
+            if !nearby(ship.cell, buffer + 3) {
+                return true;
+            }
+            if nearby(ship.cell, buffer)
+                && let Some(at) = strikes::firing_water(ship.cell, ship.cell, buffer + 2, |at|
+                    !nearby(at, buffer) && same_sea(sim, ship.cell, at))
+            {
+                orders.move_to(state, &[*ship], at);
+            } else if target.is_some() || ship.mission == Some(MissionType::Move) {
+                orders.push([Command::Stop { entity_id: ship.id }]);
+                state.orders.remove(&ship.id);
+            }
+            orders.hold(ship.id);
+            false
+        });
+    }
     // Cancel an approach if the victim entered a protected yard en route.
     // Do not touch a ship already reassigned to a reachable threat above.
     for &ship in fleet.iter() {
         if !ship.docked && !orders.held(ship.id)
             && let Some(crate::sim::combat::TargetKind::Entity(id)) = sim.entities().attack_target_of(ship.id)
-            && (sheltered.contains(&id) || (berths.contains(&id)
+            && (sheltered.contains(&id) || (berths.contains_key(&id)
                 && grabs(ship)))
         {
             orders.push([Command::Stop { entity_id: ship.id }]);
@@ -255,8 +289,11 @@ fn keep_the_intercept_until_the_ship_is_sheltered() {
     view.seen = vec![enemy.clone()];
     let mut probe = ArmyState::default();
     let mut orders = Orders::new(view.owner, 0, view.frame);
-    respond(&sim, rules, &view, &profiles, &mut probe, &mut orders, &mut vec![&grabber, &ship]);
-    assert!(!probe.orders.contains_key(&grabber.id));
+    let mut fleet = vec![&grabber, &ship];
+    respond(&sim, rules, &view, &profiles, &mut probe, &mut orders, &mut fleet);
+    assert!(fleet.is_empty());
+    assert_eq!(probe.orders[&grabber.id].kind, MOVE);
+    assert!(orders.held(grabber.id));
     assert_eq!(probe.orders[&ship.id].target, launcher);
     view.seen = vec![other, enemy];
     let run = |sim: &Simulation| {
@@ -288,5 +325,5 @@ fn keep_the_intercept_until_the_ship_is_sheltered() {
     let mut orders = Orders::new(view.owner, 0, 1000);
     respond(&sim, rules, &view, &profiles, &mut state, &mut orders, &mut vec![&approach]);
     assert!(orders.groups().iter().flatten().any(|cmd|
-        matches!(cmd.payload, Command::Stop { entity_id } if entity_id == id)));
+        matches!(cmd.payload, Command::Stop { entity_id } | Command::Move { entity_id, .. } if entity_id == id)));
 }
