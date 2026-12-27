@@ -28,8 +28,9 @@ Consumers include `tools/input_oracle/`, `procedural_drawing_oracle/`,
 `projectile_oracle/`, `sidebar_oracle/`, `superweapon_oracle.py`,
 `tools/spatial_oracle/` families such as `fv_cell_attack/` and
 `shrapnel_damage/`, and shared test/tool code. An edit here can change every
-importer's inputs and published vectors; run the importers' `--check` and list
-affected corpora in the PR.
+importer's inputs and published vectors. Follow the
+[shared fixture validation instructions](../README.md#shared-fixture-owners)
+before publishing.
 
 Keep the existing module paths stable: receipts and sidecars record them as
 provenance (for example `shrapnel_damage/navigation_restore.meta.json` names

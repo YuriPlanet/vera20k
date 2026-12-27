@@ -30,8 +30,10 @@ top-level fixture.
 | `anytown_damage/` | Shared native scenario harness: `Mission`/`FootMissions`, `mtnk_attack` `prepare`/`sound_inputs`/`layers`, `Navigation`/`navigation_inputs`, `unit_unlimbo`, `next_family_native` and their shared packet inputs/publication | ~55 |
 | `shrapnel_repair/` | Shared packet and raw-map harness: `packet_io`, `map_facts` (`decode_cells`), `retail_inputs` (`Rules`/`theater`), `shrapnel_repair` (`ResidentRepair`/`rng_state`), `zone_composition`/`hierarchy_composition` | ~67 |
 
-A change to a shared owner changes every importer's inputs. Run the importers'
-`--check` before publishing, and list affected corpora in the PR.
+Before publishing a shared fixture change, run each affected tool's
+documented validation command and list the affected corpora in the PR.
+Many producers accept `--check`. The [Shrapnel navigation comparison](shrapnel_damage/navigation.md)
+takes an export prefix instead.
 
 The two package paths are also part of published provenance: sidecars record
 module paths such as `shrapnel_damage/navigation_restore.meta.json`'s
