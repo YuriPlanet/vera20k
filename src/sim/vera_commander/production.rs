@@ -744,11 +744,11 @@ pub(crate) fn plan_with_roster(
     let open_sky = weak_aa && air_wing_cost * 3 < army.value.max(4500);
     // A grounded army still needs armor. Over water the same factory can
     // invest more of its budget in gunships that can reach the target.
-    let gunship = sim.interner().get("SCHP");
+    let gunship = |id| profiles.get(id).is_some_and(|p| p.mobile_gunship());
     let build_wing = weak_aa && tuning.kite_air && !situation.hold_jets
         && !situation.income_inactive && !needs_armor
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
-        && wing_room(view.army().filter(|u| Some(u.type_id) == gunship).count(),
+        && wing_room(view.army().filter(|u| gunship(u.type_id)).count(),
             air_wing_cost, army.value, situation.land_reach);
     let mut plan = Plan::default();
     let mut notes = Vec::new();
@@ -1109,7 +1109,9 @@ pub(crate) fn plan_with_roster(
             }
             if needs_cover && profile.hits_air() && !profile.airport_bound {
                 entry.0 = entry.0.saturating_mul(3);
-            } else if build_wing && Some(type_id) == gunship && profile.flies
+            } else if build_wing
+                && gunship(type_id)
+                && profile.flies
                 && profile.walking_vs.iter().any(|&rate| rate > 0)
             {
                 entry.0 = entry.0.saturating_mul(4);
