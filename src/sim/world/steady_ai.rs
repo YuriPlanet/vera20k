@@ -700,7 +700,7 @@ impl Resting<'_> {
         if entities.flashing_at(slot).counting() {
             ticks |= LOCAL_TICK_FLASHING;
         }
-        if entity.voxel_recoil_moves() {
+        if entities.voxel_recoil_moves_at(slot) {
             ticks |= LOCAL_TICK_VOXEL_RECOIL;
         }
         if crate::sim::rocking::updates(entity) {

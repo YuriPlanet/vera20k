@@ -347,6 +347,28 @@ pub struct Insertion {
     pub captor: Option<i32>,
 }
 
+impl ArmyState {
+    /// Only the actual entrant can complete an assigned raid. A different
+    /// engineer of the same type can reach the target in the same frame.
+    pub fn note_engineer_capture(
+        &mut self,
+        building: u64,
+        engineer: u64,
+        infantry_type: i32,
+        frame: u32,
+    ) {
+        if self.insertions.iter().any(|raid| {
+            !raid.spy
+                && raid.target == building
+                && (raid.passenger != engineer
+                    || (raid.released.is_some() && raid.captor != Some(infantry_type)))
+        }) {
+            return;
+        }
+        self.pending_sales.insert(building, frame);
+    }
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -364,7 +386,7 @@ pub struct ArmyState {
     pub scout_frame: u32,
     #[serde(default)]
     pub insertions: Vec<Insertion>,
-    /// Enemy sites awaiting sale. Only an observed transfer adds an entry.
+    /// Hostile engineer captures awaiting a legal sale, by building and frame.
     #[serde(default)]
     pub pending_sales: BTreeMap<u64, u32>,
     #[serde(default)]

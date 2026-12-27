@@ -1928,6 +1928,14 @@ fn older_armies_keep_their_transports_without_new_passenger_raids() {
         captor: Some(4),
         ..Default::default()
     });
+    let previous = previous_layout(0xC301_EB3F).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (migrated, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(migrated, army);
+    army.note_engineer_capture(37, 18, 4, 790);
+    assert_eq!(army.pending_sales.get(&37), Some(&790));
     let active = save_codec::serialize(&army).unwrap();
     assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
 }

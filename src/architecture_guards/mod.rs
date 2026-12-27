@@ -1020,12 +1020,11 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 19),
+                ("sim/game_entity/attachments.rs", 18),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity/foot_air_entity.rs", 1),
-                ("sim/game_entity/voxel_recoil.rs", 1),
                 ("sim/game_entity_state.rs", 7),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
@@ -1074,6 +1073,49 @@ fn allocating_attachment_handouts_have_pinned_callers() {
          owners, or a pin is stale. Read through the non-allocating getter \
          unless the caller writes, then pin it here."
     );
+}
+
+/// Voxel recoil lives only in the `Columns` column
+/// (`sim/entity_store/voxel_recoil.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a `voxel_recoil*` accessor:
+/// readers and writers go through the store.
+#[test]
+fn voxel_recoil_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("voxel_recoil:")
+                    && !production.contains(".voxel_recoil")
+                    && !production.contains("voxel_recoil::"),
+                "{} still references Attachments.voxel_recoil",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        if file.rel.as_str() != "sim/entity_store/voxel_recoil.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn voxel_recoil",
+                "fn fire_voxel_recoil",
+                "fn record_phobos_voxel_recoil",
+                "fn update_voxel_recoil",
+                "fn initialize_voxel_recoil",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
 }
 
 /// Occurrences of `ident` as a whole identifier.
@@ -3601,11 +3643,17 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         ("sim/anim_class/store.rs", "get_mut", ANIM_OBJECT),
         (
-            "sim/game_entity/attachments.rs",
+            "sim/entity_store/damage_fires.rs",
             "damage_fires_mut",
-            "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
-             separate files: `pub(super)` reaches only that module, so the handout opens \
-             nothing outside it",
+            "the entity store owns the damage-fire column; the hand-out wakes and touches \
+             through prepare_actor_edit, and DamageFires' fields are private to the \
+             `sim::anim_class` module",
+        ),
+        (
+            "sim/entity_store/damage_fires.rs",
+            "damage_fires_stored_mut",
+            "same column hand-out, lent only when already stored so a clear allocates \
+             nothing; wake and touch go through prepare_actor_edit",
         ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),
@@ -4143,6 +4191,42 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         })
         .collect();
     assert!(stale.is_empty(), "stale pinned entr(ies): {stale:?}");
+}
+
+#[test]
+fn damage_fires_live_only_in_the_entity_store_column() {
+    let files = source_files(src_root());
+    let production = |rel: &str| -> &str {
+        files
+            .iter()
+            .find(|file| file.rel == rel)
+            .and_then(|file| file.production.as_deref())
+            .unwrap_or_else(|| panic!("{rel} has no production source"))
+    };
+    assert!(
+        !production("sim/game_entity_state.rs").contains("damage_fires"),
+        "Attachments must not carry a damage_fires field; the store owns the column"
+    );
+    assert!(
+        !production("sim/game_entity/attachments.rs").contains("damage_fires"),
+        "GameEntity must not expose damage_fires accessors; use EntityStore::damage_fires*"
+    );
+    let stray: Vec<_> = files
+        .iter()
+        .filter(|file| file.rel != "sim/entity_store/damage_fires.rs")
+        // This guard's own test name contains the scanned substring.
+        .filter(|file| file.rel != "architecture_guards/mod.rs")
+        .filter(|file| {
+            file.production
+                .as_deref()
+                .is_some_and(|code| code.contains("fn damage_fires"))
+        })
+        .map(|file| file.rel.clone())
+        .collect();
+    assert!(
+        stray.is_empty(),
+        "damage_fires accessors live only in sim/entity_store/damage_fires.rs: {stray:?}"
+    );
 }
 
 #[test]

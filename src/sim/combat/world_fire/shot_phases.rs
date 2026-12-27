@@ -756,31 +756,40 @@ pub(super) fn arm_recoil(
     obj: &ObjectType,
     weapon: &WeaponType,
 ) {
-    if let Some(entity) = entities.get_mut_if_object_alive(firer_id) {
-        let has_turret = if entity.category() == EntityCategory::Structure {
-            entity.building_upgrades().has_turret(obj, rules, interner)
+    // Read-only admission: `has_turret` and the category gates are answered
+    // before the store arms anything, so a firer that is no longer alive is
+    // not woken. An admitted firer always wakes, even when its weapon
+    // suppresses recoil; the store then gates on `has_turret` and presence.
+    let Some(entity) = entities.get_if_object_alive(firer_id) else {
+        return;
+    };
+    let has_turret = if entity.category() == EntityCategory::Structure {
+        entity.building_upgrades().has_turret(obj, rules, interner)
+    } else {
+        obj.has_turret
+    };
+    let is_unit = entity.category() == EntityCategory::Unit;
+    // Phobos `TechnoClass_FireAt_TurretRecoil` (`0x6FF0DD`,
+    // `Ext/Techno/Hooks.Firing.cpp:820-833`): a weapon whose
+    // `TurretRecoil.Suppress=yes` skips the whole recoil arm, leaving the
+    // turret and barrel at rest. The shot, rearm and other FireAt tails
+    // are unchanged.
+    //
+    // The same hook replaces the arm for a Phobos game. Its
+    // `UnitExt::RecordRecoilData` (`Ext/Unit/Body.cpp:423-460`) is the arm
+    // for a ground Unit and zeroes both parts' travel first; the extension
+    // documents VehicleType only, and Phobos's non-Unit skip would delete
+    // stock building recoil, so non-Units keep the native arm here.
+    let phobos = rules.phobos();
+    if !weapon.turret_recoil_suppressed(phobos) {
+        if phobos && is_unit {
+            entities.record_phobos_voxel_recoil(firer_id, has_turret);
         } else {
-            obj.has_turret
-        };
-        // Phobos `TechnoClass_FireAt_TurretRecoil` (`0x6FF0DD`,
-        // `Ext/Techno/Hooks.Firing.cpp:820-833`): a weapon whose
-        // `TurretRecoil.Suppress=yes` skips the whole recoil arm, leaving the
-        // turret and barrel at rest. The shot, rearm and other FireAt tails
-        // are unchanged.
-        //
-        // The same hook replaces the arm for a Phobos game. Its
-        // `UnitExt::RecordRecoilData` (`Ext/Unit/Body.cpp:423-460`) is the arm
-        // for a ground Unit and zeroes both parts' travel first; the extension
-        // documents VehicleType only, and Phobos's non-Unit skip would delete
-        // stock building recoil, so non-Units keep the native arm here.
-        let phobos = rules.phobos();
-        if !weapon.turret_recoil_suppressed(phobos) {
-            if phobos && entity.category() == EntityCategory::Unit {
-                entity.record_phobos_voxel_recoil(has_turret);
-            } else {
-                entity.fire_voxel_recoil(has_turret);
-            }
+            entities.fire_voxel_recoil(firer_id, has_turret);
         }
+    } else {
+        // Firing wakes the actor whether or not its weapon recoils.
+        entities.wake_voxel_recoil(firer_id);
     }
 }
 

@@ -194,8 +194,8 @@ impl TacticalCaptureSession {
                             .turret_anim_frame(entity.stable_id())
                             .unwrap_or_default()
                             .frame(),
-                        "recoil": entity.voxel_recoil().0,
-                        "recoil_active": entity.voxel_recoil().1
+                        "recoil": sim.entities().voxel_recoil(id).0,
+                        "recoil_active": sim.entities().voxel_recoil(id).1
                     }}))
                 } else {
                     None

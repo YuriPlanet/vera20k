@@ -1,7 +1,6 @@
 //! Small raids use ordinary boarding, movement, unloading and capture commands.
 use super::*;
 use crate::sim::commander_state::Insertion;
-use crate::sim::production::can_sell_building;
 type Cell = (u16, u16);
 
 fn prize(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, e: &Seen) -> bool {
@@ -341,7 +340,16 @@ pub(super) fn manage_raids(
                     .copied()
                     .find(|u| {
                         p.get(u.type_id).is_some_and(|t| {
-                            approach(sim.zone_grid(), v, p, u, e, t.flies).is_some()
+                            approach(sim.zone_grid(), v, p, u, e, t.flies).is_some_and(|at| {
+                                // A wide berth around defenses can put the exit
+                                // beyond the usual walking threshold. Don't pick
+                                // up the spy again for a flight to the same spot.
+                                !t.flies
+                                    || !unit_reaches(sim, p, rider, e.cell, 4)
+                                    || (distance_sq(rider.cell, at) > 25
+                                        && distance_sq(at, e.cell)
+                                            < distance_sq(rider.cell, e.cell))
+                            })
                         })
                     })
                     .map(|u| (u, e))
@@ -368,42 +376,10 @@ pub(super) fn manage_raids(
             if r.spy || frame.saturating_sub(t) >= 600 {
                 continue;
             }
-            if let Some(b) = v.unit(r.target).filter(|b| b.kind.building()) {
-                // Never sell our own recovered yard, an allied donation or a
-                // temporary mind-control acquisition. A walking engineer means
-                // someone else secured this building first.
-                // Recorded sales require both forces and production control.
-                // A module may have taken production during the trip.
-                if !module_claims(
-                    sim.houses(),
-                    sim.ext_modules(),
-                    v.owner,
-                    vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
-                ) && sim.entities().get_if_object_alive(r.passenger).is_none()
-                    && v.unit(r.passenger).is_none()
-                    && sim
-                        .entities()
-                        .get_if_object_alive(r.target)
-                        .is_some_and(|e| {
-                            e.owner() == v.owner
-                                && v.enemies.contains(&e.initial_owner())
-                                && e.building.has_been_captured.is_set()
-                                && r.captor == Some(e.seldom.capture_infantry_type_index.get())
-                                && !e.seldom.mind_control.is_mind_controlled()
-                        })
-                    && p.get(b.type_id)
-                        .is_some_and(|ty| !ty.capturable_tech && !ty.bridge_hut)
-                {
-                    if can_sell_building(sim, rules, r.target) {
-                        s.strategy.expecting_refund = true;
-                        o.push([Command::SellBuilding {
-                            entity_id: r.target,
-                        }]);
-                    } else if frame.saturating_sub(t) < 300 {
-                        s.insertions.push(r);
-                    }
-                }
-            } else if let Some(w) = rider
+            // Completed captures are handled by the same sale decision as
+            // walking engineers. A transfer alone never completes a raid.
+            if v.unit(r.target).is_none()
+                && let Some(w) = rider
                 && v.contact(r.target)
                     .is_some_and(|e| v.enemies.contains(&e.owner) && prize(sim, rules, p, e))
             {
@@ -441,24 +417,13 @@ pub(super) fn manage_raids(
                 {
                     o.capture(s, w, r.target);
                     o.hold(w.id);
-                    // Other transfers also mark a building as captured. Only an
-                    // engineer entering it records the infantry type. Do not
-                    // reuse that evidence from a previous owner.
                     r.captor = sim
-                        .entities()
-                        .get_if_object_alive(r.target)
-                        .filter(|e| {
-                            !e.building.has_been_captured.is_set()
-                                && e.seldom.capture_infantry_type_index.get() < 0
-                                && v.enemies.contains(&e.owner())
-                        })
-                        .and_then(|_| {
-                            sim.interner().type_array_index(
-                                w.type_id,
-                                crate::rules::object_type::ObjectCategory::Infantry,
-                                rules,
-                            )
-                        })
+                        .interner()
+                        .type_array_index(
+                            w.type_id,
+                            crate::rules::object_type::ObjectCategory::Infantry,
+                            rules,
+                        )
                         .filter(|&i| i >= 0);
                     r.released = Some(frame);
                     s.insertions.push(r);
@@ -497,11 +462,18 @@ pub(super) fn manage_raids(
             if let Some(w) = rider
                 && site.is_some()
             {
-                if u.mission == Some(MissionType::Move) {
-                    o.push([Command::Stop { entity_id: u.id }]);
-                    s.orders.remove(&u.id);
+                // A lift can be close across water. Let it reach the spy's
+                // shore before asking the passenger to walk to it.
+                if air && (distance_sq(w.cell, u.cell) > 25 || !unit_reaches(sim, p, w, u.cell, 1))
+                {
+                    o.move_to_exact(s, u, w.cell);
+                } else {
+                    if u.mission == Some(MissionType::Move) {
+                        o.push([Command::Stop { entity_id: u.id }]);
+                        s.orders.remove(&u.id);
+                    }
+                    o.enter(s, &[w], u.id);
                 }
-                o.enter(s, &[w], u.id);
                 s.insertions.push(r);
             } else if rider.is_some_and(|w| w.mission == Some(MissionType::Enter))
                 && s.orders
@@ -598,7 +570,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
          [InfantryTypes]\n0=ENGINEER\n1=AGENT\n\
          [AGENT]\nStrength=80\nSize=1\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
          [ENGINEER]\nStrength=75\nEngineer=yes\n\
-         [BuildingTypes]\n0=WAR\n\
+         [BuildingTypes]\n0=WAR\n1=GUARD\n[GUARD]\nStrength=500\nPrimary=Gun\n[Gun]\nRange=14\nDamage=50\nROF=35\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [WAR]\nStrength=1000\nCapturable=yes\nSpyable=yes\nCost=2000\nFactory=UnitType\n",
     )).unwrap();
     let tuning = BrainTuning {
@@ -611,7 +583,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         &mut sim,
         &rules,
         64,
-        (0..64).flat_map(|y| (49..54).map(move |x| (x, y))),
+        (0..64).flat_map(|y| (49..52).map(move |x| (x, y))),
     );
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
@@ -757,7 +729,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     shore.map_size = v.map_size;
     shore.enemies = v.enemies.clone();
     shore.seen.push(v.seen[2].clone());
-    shore.own[0].cell = (46, 31);
+    shore.own[0].cell = (52, 30);
     shore.own[1].cell = (47, 30);
     let far = &v.seen[2];
     assert!(!unit_reaches(&sim, &p, &shore.own[1], far.cell, 4));
@@ -778,7 +750,35 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     assert_eq!(cross.spy_goals.get(&6), Some(&far.id));
     assert!(wait.groups().is_empty());
     shore.frame += 60;
-    let mut board = Orders::new(v.owner, 4, shore.frame);
+    assert_eq!(distance_sq(shore.own[1].cell, shore.own[0].cell), 25);
+    assert!(!unit_reaches(&sim, &p, &shore.own[1], shore.own[0].cell, 1));
+    let mut pickup = Orders::new(v.owner, 4, shore.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &shore,
+        &p,
+        None,
+        &mut cross,
+        &mut pickup,
+        &[],
+        &tuning,
+        true,
+    );
+    assert_eq!(cross.insertions[0].carrier, 5);
+    assert!(pickup.held(5) && pickup.held(6));
+    assert!(!cross.orders.contains_key(&6));
+    assert!(pickup.groups().iter().flatten().any(|e| matches!(
+        e.payload,
+        Command::Move {
+            entity_id: 5,
+            target_rx: 47,
+            target_ry: 30
+        }
+    )));
+    shore.frame += 60;
+    shore.own[0].cell = (46, 31);
+    let mut board = Orders::new(v.owner, 5, shore.frame);
     manage_raids(
         &sim,
         &rules,
@@ -828,7 +828,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     );
     assert_eq!(cross.spy_goals.get(&8), Some(&other.id));
     shore.frame += 60;
-    let mut together = Orders::new(v.owner, 5, shore.frame);
+    let mut together = Orders::new(v.owner, 6, shore.frame);
     manage_raids(
         &sim,
         &rules,
@@ -844,6 +844,47 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     assert_eq!(cross.insertions.len(), 2);
     assert_eq!(cross.insertions[1].target, other.id);
     assert_eq!(cross.orders[&8].target, 7);
+    let mut arrived = huts_view(v.frame, v.own[4..].to_vec(), vec![]);
+    arrived.owner = v.owner;
+    arrived.enemies = v.enemies.clone();
+    arrived.map_size = v.map_size;
+    let factory = &v.seen[0];
+    arrived.seen.push(factory.clone());
+    arrived.seen.push(Seen {
+        id: 70,
+        type_id: sim.interner().get("GUARD").unwrap(),
+        cell: (40, 31),
+        ..factory.clone()
+    });
+    let pad = approach(
+        sim.zone_grid(),
+        &arrived,
+        &p,
+        &arrived.own[0],
+        factory,
+        true,
+    )
+    .unwrap();
+    assert!(distance_sq(pad, factory.cell) > 15 * 15);
+    arrived.own[0].cell = pad;
+    arrived.own[1].cell = pad;
+    assert!(unit_reaches(&sim, &p, &arrived.own[1], factory.cell, 4));
+    let mut foot = ArmyState::default();
+    foot.spy_goals.insert(6, factory.id);
+    let mut walking = Orders::new(v.owner, 7, arrived.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &arrived,
+        &p,
+        None,
+        &mut foot,
+        &mut walking,
+        &[],
+        &tuning,
+        true,
+    );
+    assert!(foot.insertions.is_empty() && !walking.held(6));
     v.own.pop();
     assert!(has_spy_lift(&sim, &rules, &v, &p, &s, agent));
     v.own.last_mut().unwrap().passengers = 1;
@@ -1028,7 +1069,10 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
+    use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::production::can_sell_building;
     use crate::sim::world::{FrameEffects, TickLane};
     let mut rules = RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
@@ -1099,6 +1143,7 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
             &tuning,
             launching,
         );
+        captured_sites::sell_captures(sim, &rules, &v, &profiles, state, &mut orders, true);
         orders
             .into_groups()
             .into_iter()
@@ -1189,15 +1234,48 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
     assert!(can_sell_building(&gift, &rules, plant));
     assert!(step(&gift, &mut other, frame + 30).is_empty());
 
-    assert!(sim.apply_command("Americans", &capture, Some(&rules)));
-    for _ in 0..240 {
-        advance(&mut sim);
-        if sim.entities().get(eng).is_none() {
-            break;
+    // Let the real entry record the capture. Drive the decisions here so
+    // the simulation cannot run another order between these assertions.
+    let enter = |mut sim: Simulation, raid: ArmyState| {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_is_human_for_test(false);
+        house.set_player_control_for_test(false);
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, &rules, 0, frame as i32);
+        let commander = house.vera_commander_mut().unwrap();
+        commander.next_think = u32::MAX;
+        commander.army = raid;
+        sim.attach_drivers(crate::sim::drivers::SimDrivers {
+            commander: Some(crate::sim::vera_commander::driver()),
+            ext: None,
+            teams: None,
+        });
+        assert!(sim.apply_command("Americans", &capture, Some(&rules)));
+        for _ in 0..240 {
+            advance(&mut sim);
+            if sim.entities().get(eng).is_none() {
+                break;
+            }
         }
+        assert_eq!(sim.entities().get(plant).unwrap().owner(), owner);
+        assert!(sim.entities().get_if_object_alive(eng).is_none());
+        let state = sim.houses()[&owner].vera_commander().unwrap().army.clone();
+        (sim, state)
+    };
+    for wrong_type in [false, true] {
+        let mut other = state.clone();
+        if wrong_type {
+            other.insertions[0].captor = Some(9);
+        } else {
+            // Same infantry type, different engineer.
+            other.insertions[0].passenger = u64::MAX;
+        }
+        let (other_sim, mut other) = enter(sim.clone(), other);
+        assert!(other.pending_sales.is_empty());
+        assert!(step(&other_sim, &mut other, frame + 240).is_empty());
     }
-    assert_eq!(sim.entities().get(plant).unwrap().owner(), owner);
-    assert!(sim.entities().get_if_object_alive(eng).is_none());
+    let (mut sim, mut state) = enter(sim, state);
+    assert!(state.pending_sales.contains_key(&plant));
     let mut delegated = sim.clone();
     assert_eq!(
         delegated.claim_for_test(
@@ -1224,9 +1302,6 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
     let mut decided = state.clone();
     assert!(step(&delegated, &mut decided, frame + 240).is_empty());
     assert!(decided.insertions.is_empty() && !decided.strategy.expecting_refund);
-    let mut mismatched = state.clone();
-    mismatched.insertions[0].captor = Some(9);
-    assert!(step(&sim, &mut mismatched, frame + 240).is_empty());
     let sell = step(&sim, &mut state, frame + 240);
     assert!(matches!(sell.as_slice(),[Command::SellBuilding {entity_id}] if *entity_id == plant));
     assert!(state.strategy.expecting_refund);

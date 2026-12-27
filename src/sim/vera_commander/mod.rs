@@ -978,13 +978,7 @@ fn think_with_cache(
     if tuning.keep_capture_fate {
         capture_fate::leave_to_fate(&mut view, sim, rules, &mut state.army.raiders);
     }
-    let sell_captures = controls_forces && tuning.next_gen
-        && !module_claims(sim.houses(), sim.ext_modules(), owner, vera20k_wasm_ext_abi::DOMAIN_PRODUCTION);
-    if sell_captures {
-        army::captured_sites::observe(sim, rules, &view, profiles, &mut state.army);
-    } else {
-        state.army.pending_sales.clear();
-    }
+    let sell_captures = controls_forces && tuning.next_gen;
     view.remember(&mut state.memory);
     state.army.scout = None;
     state.army.strategy.scouting = Default::default();
@@ -1085,7 +1079,7 @@ fn think_with_cache(
                 &mut log,
             );
         }
-        army::captured_sites::issue(sim,rules,&view,&state.army,&mut orders);
+        army::captured_sites::sell_captures(sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures);
         return (orders.into_groups(), log);
     }
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
@@ -1163,7 +1157,7 @@ fn think_with_cache(
             );
         }
     }
-    army::captured_sites::issue(sim,rules,&view,&state.army,&mut orders);
+    army::captured_sites::sell_captures(sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures);
     let mut groups = orders.into_groups();
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
