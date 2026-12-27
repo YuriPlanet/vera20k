@@ -2542,3 +2542,42 @@ fn an_unneeded_robot_center_waits_without_blocking_the_next_node() {
     sim.vera_commander_mut(owner).unwrap().plan_mut_for_test().unit.push(0);
     assert_eq!(next(&mut sim), Some(0));
 }
+
+#[test]
+fn vera_rebuilds_a_lost_lab_once_and_keeps_repeatable_airfields() {
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n[Americans]\nSide=Allied\n\
+         [AI]\nBuildTech=RESEARCH\nBuildRadar=SCAN,FLIGHT\n\
+         [BuildingTypes]\n0=RESEARCH\n1=SCAN\n2=FLIGHT\n\
+         [RESEARCH]\nStrength=600\n[SCAN]\nStrength=500\nRadar=yes\n\
+         [FLIGHT]\nStrength=500\nRadar=yes\nFactory=AircraftType\nHelipad=yes",
+    ), &IniFile::from_str("[RESEARCH]\nFoundation=2x2\n[SCAN]\nFoundation=2x2\n[FLIGHT]\nFoundation=2x2\n")).unwrap();
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.intern("AIHouse");
+    let mut house = HouseState::new(owner, 0, None, false, 5000, 10);
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    house.base_plan_mut().set_nodes_for_test(["RESEARCH", "SCAN", "FLIGHT"].into_iter().map(|name| BasePlanNode {
+        type_or_control: rules.building_type_index(name).unwrap(),
+        ..Default::default()
+    }).collect());
+    sim.houses.register(house);
+    let next = |sim: &mut Simulation, wanted| find_node(
+        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, wanted, None
+    );
+    let lab = rules.building_type_index("RESEARCH").unwrap();
+    assert_eq!(next(&mut sim, -1), Some(0));
+    let id = sim.spawn_object("RESEARCH", "AIHouse", 12, 12, 0, &rules).unwrap();
+    assert_eq!(next(&mut sim, lab), None);
+    assert_eq!(next(&mut sim, -1), Some(1));
+    sim.spawn_object("SCAN", "AIHouse", 16, 12, 0, &rules).unwrap();
+    sim.spawn_object("FLIGHT", "AIHouse", 18, 16, 0, &rules).unwrap();
+    assert_eq!(next(&mut sim, -1), Some(2));
+    let enemy = sim.interner.intern("Other");
+    sim.houses.register(HouseState::new(enemy, 1, None, false, 5000, 10));
+    sim.change_owner(id, enemy);
+    assert_eq!(next(&mut sim, -1), Some(0));
+}

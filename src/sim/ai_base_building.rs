@@ -754,6 +754,34 @@ fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
         })
 }
 
+/// A lost lab can leave a filled rebuild slot before the first open
+/// node. The commander may promote a second slot for the same technology.
+/// Keep both available for future losses, but only build one copy.
+fn redundant_tech(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    house: &crate::sim::house_state::HouseState,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> bool {
+    if !house.plays_commander()
+        || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        || !(rules.build_tech_types.contains(&ty.id) || rules.build_radar_types.contains(&ty.id))
+        || ty.factory_type().is_some() || ty.helipad || ty.number_of_docks > 1
+        || ty.power > 0 || ty.is_base_defense || ty.refinery || ty.cloning
+        || ty.grinding || ty.unit_repair || ty.super_weapon_per_building
+    {
+        return false;
+    }
+    let Some(key) = interner.get(&ty.id) else { return false };
+    substrate.entities.owned_ids(owner, EntityCategory::Structure).iter().any(|&id| {
+        substrate.entities.get_with_core(id).is_some_and(|(e, core)| {
+            e.type_ref() == key && core.is_alive() && !core.status().in_limbo()
+        })
+    })
+}
+
 /// GAROBO is in the generic base plan even without a use for Robot
 /// Tanks. Require a planned purchase or an existing robot even on islands.
 fn defer_robot_center(
@@ -918,6 +946,11 @@ fn node_is_open_in_plan(
     node: &BasePlanNode,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
+    if let Some(ty) = rules.building_type_at(node.type_or_control)
+        && houses.get(&owner).is_some_and(|house| redundant_tech(substrate, interner, house, rules, owner, ty))
+    {
+        return false;
+    }
     if let Some(ready) =
         planned_upgrade_ready(substrate, interner, houses, rules, owner, index, node)
     {
@@ -4018,6 +4051,12 @@ pub(crate) fn find_node_with(
                 ))
         {
             remove_node(houses, owner, index);
+            continue;
+        }
+        if let Some(ty) = rules.building_type_at(node.type_or_control)
+            && redundant_tech(substrate, interner, houses.get(&owner)?, rules, owner, ty)
+        {
+            index += 1;
             continue;
         }
         if wanted == -1 {
