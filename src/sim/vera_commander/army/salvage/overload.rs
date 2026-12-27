@@ -1,4 +1,4 @@
-//! All captives can help. Only captives linked to an overloaded controller
+//! Nearby friendly weapons and all captives can help. Only captives linked to an overloaded controller
 //! become targets, and they remain targets while that link lasts and a
 //! viable attack exists.
 use super::super::LastOrder;
@@ -9,11 +9,21 @@ use std::collections::{BTreeMap, BTreeSet};
 const INFIGHT: u8 = 22;
 const ASSIST: u8 = 23;
 
-fn can_hit(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, a: &Own, b: &Own) -> bool {
+fn can_hit(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &Profiles,
+    a: &Own,
+    b: &Own,
+    pursue: bool,
+) -> bool {
     if a.id == b.id || b.airborne {
         return false;
     }
-    let (Some(p), Some(t)) = (profiles.get(a.type_id), profiles.get(b.type_id)) else {
+    let (Some(p), Some(t)) = (
+        super::super::fighting_profile(profiles, a),
+        profiles.get(b.type_id),
+    ) else {
         return false;
     };
     if p.rate_vs(t) <= 0 {
@@ -22,7 +32,7 @@ fn can_hit(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, a: &Own, b: &
     // A captive on another island may still shoot across the channel.
     let range = p.ground_range;
     if distance_sq(a.cell, b.cell) > range.saturating_mul(range)
-        && (p.speed <= 0 || !super::super::unit_reaches(sim, profiles, a, b.cell, range))
+        && (!pursue || p.speed <= 0 || !super::super::unit_reaches(sim, profiles, a, b.cell, range))
     {
         return false;
     }
@@ -105,15 +115,30 @@ pub(super) fn resolve(
             .map(|u| u.cell)
             .chain(view.allies.iter().map(|u| u.cell))
             .collect();
-        for &actor in &captives {
+        // Local fire support must not pull the army across the map.
+        for actor in &view.own {
+            let captive = links.contains_key(&actor.id);
+            if actor.docked
+                || actor.deploy_transitioning
+                || orders.held(actor.id)
+                || if captive {
+                    !captives.iter().any(|u| u.id == actor.id)
+                } else {
+                    actor.in_team
+                }
+            {
+                continue;
+            }
             let Some(target) = targets
                 .iter()
                 .copied()
-                .filter(|b| can_hit(sim, rules, profiles, actor, b))
+                .filter(|b| can_hit(sim, rules, profiles, actor, b, captive))
                 // Remember viable pairs through temporary shields or a
                 // friendly crossing the target cell, even if fire pauses.
                 .inspect(|b| {
-                    active.insert(actor.id);
+                    if captive {
+                        active.insert(actor.id);
+                    }
                     active.insert(b.id);
                 })
                 .filter(|b| !occupied.contains(&b.cell) && !b.invulnerable)
@@ -130,9 +155,10 @@ pub(super) fn resolve(
                     target_ry: target.cell.1,
                 }]);
             }
+            active.insert(actor.id);
             firing.insert(actor.id);
         }
-        for u in captives {
+        for u in &view.own {
             if active.contains(&u.id) {
                 state.orders.insert(
                     u.id,
@@ -142,7 +168,7 @@ pub(super) fn resolve(
                         } else {
                             ASSIST
                         },
-                        target: links[&u.id],
+                        target: links.get(&u.id).copied().unwrap_or(u.id),
                         frame: view.frame,
                     },
                 );

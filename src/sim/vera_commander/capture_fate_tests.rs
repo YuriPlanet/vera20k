@@ -510,7 +510,7 @@ fn salvage_ra2_cloning_accepts_only_infantry() {
 }
 
 #[test]
-fn overload_fights_past_the_safe_count_without_drawing_in_the_army() {
+fn nearby_tank_helps_clear_overload_without_becoming_a_target() {
     check_overload(false);
 }
 
@@ -584,7 +584,7 @@ fn check_overload(need_help: bool) {
             } = cmd
             {
                 let shooters = if need_help { &helpers } else { &victims };
-                assert!(shooters.contains(&attacker_id));
+                assert!(attacker_id == friend || shooters.contains(&attacker_id));
                 assert!(!attackers.contains(&attacker_id));
                 assert!(victims.iter().any(|&id| {
                     let pos = &sim.entities().get(id).unwrap().position;
@@ -598,13 +598,13 @@ fn check_overload(need_help: bool) {
             if victims.len() < 4 {
                 0
             } else if need_help {
-                2
+                3
             } else {
-                4
+                5
             }
         );
     }
-    let allowed = usize::from(!need_help);
+    let allowed = 0;
     attach(&mut sim);
     for _ in 0..900 {
         sim.advance_tick(&[], Some(rules), None, None, 33);
@@ -628,7 +628,7 @@ fn check_overload(need_help: bool) {
     for _ in 0..90 {
         sim.advance_tick(&[], Some(rules), None, None, 33);
     }
-    for &id in victims.iter().chain(&helpers) {
+    for &id in victims.iter().chain(&helpers).chain([&friend]) {
         assert!(!matches!(
             sim.entities().attack_target_of(id),
             Some(crate::sim::combat::TargetKind::Cell(..))
