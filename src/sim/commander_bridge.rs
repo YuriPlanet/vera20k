@@ -209,6 +209,14 @@ pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     })
 }
 
+/// Only a fixed land refinery can wait for a new construction yard.
+pub fn stationary_refinery(ty: &ObjectType) -> bool {
+    ty.category == crate::rules::object_type::ObjectCategory::Building
+        && ty.refinery
+        && !ty.naval
+        && ty.undeploys_into.is_none()
+}
+
 /// Whether `building` counts as a refinery in VERA AI rules.
 #[inline]
 pub fn is_refinery(rules: &RuleSet, building: &ObjectType) -> bool {

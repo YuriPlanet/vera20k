@@ -1,8 +1,7 @@
 //! Base expansion and coastal MCV relocation (`ExpandBases=yes`).
 //!
-//! Stateless and deterministic: reads the live map, ore fields, water zones,
-//! and standing Construction Yards each think without adding fields to
-//! [`super::ArmyState`] or [`crate::sim::vera_commander::CommanderState`].
+//! Survey the live map, ore fields, water zones and standing yards each turn.
+//! The commander keeps the refinery reservation for an arriving expansion.
 //!
 //! Two jobs:
 //! 1. **Coastal Naval Yard relocation**: when the enemy cannot be reached by
@@ -725,52 +724,75 @@ pub(crate) fn expansion_ore_site(
     best.map(|(_, y, x)| (x, y))
 }
 
-/// Reserve a refinery for the destination of this trip.
+/// Return the planned yard site only on the last leg of an ore expansion.
 pub(crate) fn arriving(
-    sim: &Simulation, rules: &RuleSet, view: &View, memory: &Memory,
-    profiles: &Profiles, state: &ArmyState,
-) -> Option<(u16,u16)> {
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    state: &ArmyState,
+) -> Option<(u16, u16)> {
     view.own.iter().find_map(|unit| {
-        if !matches!(unit.kind, Kind::Mcv | Kind::Transport) || unit.in_team {
+        if unit.in_team || !matches!(unit.kind, Kind::Mcv | Kind::Transport) {
             return None;
         }
-        let Some(order) = state.orders.get(&unit.id) else { return None };
-        if order.kind != super::MOVE || view.frame.saturating_sub(order.frame) > 600 {
+        let order = state.orders.get(&unit.id)?;
+        if order.kind != super::MOVE {
             return None;
         }
         let goal = super::decode_cell_key(order.target);
-        if !final_leg(unit.cell, goal, view.base_center) { return None; }
-        let mcv = if unit.kind == Kind::Mcv {
-            Some(unit.id)
-        } else {
-            let loaded = sim.entities().get(unit.id)
-                .and_then(|e| e.passenger_role().cargo())
-                .is_some_and(|cargo| cargo.passengers().iter().any(|&id| {
-                    sim.entities().get(id).and_then(|e| profiles.get(e.type_ref()))
-                        .is_some_and(|p| p.kind == Kind::Mcv)
-                }));
-            if !loaded {return None;}
-            None
-        };
-        let Some(yard) = house_yard_type(sim, rules, view) else {return None};
-        let reach = mcv.and_then(|_| reach_of(sim, profiles, unit));
+        if distance_sq(unit.cell, goal) > 12 * 12 {
+            return None;
+        }
+        // New orders take effect after this decision. On later turns use the
+        // live destination, regardless of how long the crossing has taken.
+        if order.frame > view.frame
+            || (order.frame < view.frame
+                && sim.entities().get(unit.id)?.navigation.nav_com()
+                    != Some(crate::sim::components::NavTargetRef::cell(goal.0, goal.1)))
+        {
+            return None;
+        }
+        if unit.kind == Kind::Transport {
+            return super::island_ore::aboard(sim, profiles, unit)
+                .then(|| super::island_ore::site(sim, rules, view, memory, state))
+                .flatten()
+                .filter(|&site| final_leg(unit.cell, goal, site));
+        }
+        let yard = mcv_deploy_building(sim, rules, unit.type_id)?;
+        let reach = reach_of(sim, profiles, unit);
         let enemy = enemy_home_hint(sim, rules, view, memory);
-        expansion_ore_site(sim, view, memory, rules, state, reach, mcv, yard, enemy)
-            .filter(|&site| distance_sq(goal, site) <= 4)
+        expansion_ore_site(
+            sim,
+            view,
+            memory,
+            rules,
+            state,
+            reach,
+            Some(unit.id),
+            yard,
+            enemy,
+        )
+        .filter(|&site| final_leg(unit.cell, goal, site))
     })
 }
 
-fn final_leg(cell: (u16,u16), goal: (u16,u16), home: (u16,u16)) -> bool {
-    distance_sq(cell,goal) <= 12*12 && distance_sq(home,goal) >= REMOTE_ORE_MIN_DIST.pow(2)
+// The field already passed the distance check against standing yards.
+// Its deployment cell may be closer to home than the field itself.
+fn final_leg(cell: (u16, u16), goal: (u16, u16), site: (u16, u16)) -> bool {
+    distance_sq(cell, site) <= 12 * 12 && distance_sq(goal, site) <= 4
 }
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
-fn advance_refinery_waits_for_the_final_leg_away_from_home() {
-    let home = (10,10);
-    assert!(!final_leg((12,10),(15,10),home));
-    assert!(!final_leg((20,10),(50,10),home));
-    assert!(final_leg((39,10),(50,10),home));
+fn advance_refinery_waits_for_the_final_leg_to_the_actual_yard_site() {
+    let site = (32, 10);
+    assert!(!final_leg((12, 10), (15, 10), site));
+    assert!(!final_leg((19, 10), (32, 10), site));
+    assert!(!final_leg((21, 10), (24, 10), site));
+    assert!(final_leg((20, 10), (32, 10), site));
+    assert!(final_leg((31, 10), (32, 10), site));
 }
 
 /// Best estimate of the enemy base location from remembered buildings or start places.
@@ -896,14 +918,27 @@ fn ready_for_inland_expansion(sim: &Simulation, rules: &RuleSet, view: &View) ->
 }
 
 fn inland_anchor(sim: &Simulation, rules: &RuleSet, view: &View) -> Option<(u16, u16)> {
-    view.own.iter().filter(|u| u.kind.building() && sim.interner()
-        .object_type(u.type_id, rules).is_some_and(|ty| ty.construction_yard))
-        .min_by_key(|u| u.id).map(|u| u.cell)
+    view.own
+        .iter()
+        .filter(|u| {
+            u.kind.building()
+                && sim
+                    .interner()
+                    .object_type(u.type_id, rules)
+                    .is_some_and(|ty| ty.construction_yard)
+        })
+        .min_by_key(|u| u.id)
+        .map(|u| u.cell)
 }
 
 fn inland_site(
-    sim: &Simulation, rules: &RuleSet, view: &View, building_ty: &ObjectType,
-    reach: Option<Reach>, mcv: Option<u64>, yard: (u16, u16),
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    building_ty: &ObjectType,
+    reach: Option<Reach>,
+    mcv: Option<u64>,
+    yard: (u16, u16),
 ) -> Option<(u16, u16)> {
     deployable_mcv_cell(sim, rules, reach, mcv, building_ty, yard, 12, 20)
         .filter(|&at| !view.contacts().any(|e| distance_sq(e.cell, at) < 12 * 12))

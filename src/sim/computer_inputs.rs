@@ -982,7 +982,14 @@ impl Simulation {
                 selection,
             }) if owner == id
                 && product == p
-                && (site == Some(HOLD_SITE) || site.is_none_or(safe_cell))
+                && (site.is_none_or(safe_cell)
+                    || (site == Some(HOLD_SITE)
+                        && selection.empty()
+                        && self.admits_commander(owner, DOMAIN_PRODUCTION)
+                        && self.substrate.entities.get(product)
+                            .filter(|entity| entity.owner() == owner)
+                            .and_then(|entity| self.object_type(entity.type_ref(), rules))
+                            .is_some_and(crate::sim::commander_bridge::stationary_refinery)))
                 && selection.choices.is_none() =>
             {
                 if let Err(error) =
@@ -1024,14 +1031,24 @@ mod tests {
     #[test]
     fn deferred_placement_replays_without_admitting_negative_map_cells() {
         let (mut live, rules, owner) = scene();
+        let mut ordinary = live.clone();
+        let house = live.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
         let mut viewer = live.clone();
         live.begin_action_capture().unwrap();
         viewer.play_computer_inputs().unwrap();
         assert!(!safe_cell(HOLD_SITE));
         live.computer_site(&rules, owner, 77, |_| Some(HOLD_SITE));
-        viewer.queue_computer_inputs(&live.take_frame_actions().computers).unwrap();
-        assert_eq!(viewer.computer_site(&rules, owner, 77, |_| panic!()), Some(HOLD_SITE));
-        viewer.check_computer_inputs().unwrap();
+        let tape = live.take_frame_actions().computers;
+        viewer.queue_computer_inputs(&tape).unwrap();
+        // A recorded commander cannot defer an unknown product.
+        assert!(viewer.computer_site(&rules, owner, 77, |_| panic!()).is_none());
+        assert!(viewer.check_computer_inputs().is_err());
+        ordinary.play_computer_inputs().unwrap();
+        ordinary.queue_computer_inputs(&tape).unwrap();
+        assert!(ordinary.computer_site(&rules, owner, 77, |_| panic!()).is_none());
+        assert!(ordinary.check_computer_inputs().is_err());
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! operations. At the end it prints one `bot` and one `bot_audit` line per
 //! seat ([`BotWatch::report`]).
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -105,7 +106,7 @@ struct Watched {
     file: String,
     sha256: String,
     /// `on_frame` operations of every frame the bot ran.
-    ops: Vec<u64>,
+    ops: Operations,
     /// The frame it stopped in, counted from 1, and why.
     stopped: Option<(u64, String)>,
     /// Every `ControlDomains` bit its house had after any frame.
@@ -133,7 +134,7 @@ impl BotWatch {
                     raw_slot_index: bot.raw_slot_index,
                     file: bot.file.clone(),
                     sha256: bot.sha256.clone(),
-                    ops: Vec::new(),
+                    ops: Operations::default(),
                     stopped: None,
                     domains_seen: 0,
                 })
@@ -223,8 +224,7 @@ impl BotWatch {
         let modules = sim.ext_modules();
         let help = modules.bot_help();
         for watched in &self.seats {
-            let mut ops = watched.ops.clone();
-            ops.sort_unstable();
+            let ops = &watched.ops;
             let house = modules.claims().bot_house(watched.raw_slot_index);
             let domains = house.map_or(0, |house| modules.claims().mask(house));
             let (stopped, stop_tick, reason) = match &watched.stopped {
@@ -245,10 +245,10 @@ impl BotWatch {
                 u16::from(watched.raw_slot_index) + 1,
                 watched.file,
                 watched.sha256,
-                ops.len(),
-                percentile(&ops, 0.50),
-                percentile(&ops, 0.99),
-                ops.last().copied().unwrap_or(0),
+                ops.frames,
+                ops.percentile(0.50),
+                ops.percentile(0.99),
+                ops.max,
                 watched.domains_seen,
             )?;
             let source = ModuleSource::Bot(watched.raw_slot_index);
@@ -277,9 +277,110 @@ impl BotWatch {
     }
 }
 
-/// The value at `fraction` of `sorted` (index `(len - 1) * fraction`,
-/// rounded, as the frame times' percentiles), 0 when empty.
-fn percentile(sorted: &[u64], fraction: f64) -> u64 {
-    let index = ((sorted.len() as f64 - 1.0) * fraction).round() as usize;
-    sorted.get(index).copied().unwrap_or(0)
+/// A successful bot frame can spend at most BOT_FRAME_BUDGET operations.
+/// Count exact values in pages of 256, allocating only the pages a bot hits.
+/// A page with many distinct samples stays small until one value repeats
+/// more than 255 times. No per-frame history or sorted copy is needed.
+#[derive(Default)]
+struct Operations {
+    pages: BTreeMap<u64, Page>,
+    frames: u64,
+    max: u64,
+}
+
+enum Page {
+    Small(Box<[u8; 256]>),
+    Wide(Box<[u64; 256]>),
+}
+
+impl Operations {
+    fn push(&mut self, value: u64) {
+        self.frames += 1;
+        self.max = self.max.max(value);
+        let page = self
+            .pages
+            .entry(value / 256)
+            .or_insert_with(|| Page::Small(Box::new([0; 256])));
+        let bin = (value % 256) as usize;
+        if let Page::Small(counts) = page {
+            if counts[bin] < u8::MAX {
+                counts[bin] += 1;
+                return;
+            }
+            *page = Page::Wide(Box::new(counts.map(u64::from)));
+        }
+        if let Page::Wide(counts) = page {
+            counts[bin] += 1;
+        }
+    }
+
+    fn percentile(&self, fraction: f64) -> u64 {
+        let mut rank = super::percentile_rank(self.frames, fraction);
+        for (&page, counts) in &self.pages {
+            for bin in 0..256 {
+                let n = match counts {
+                    Page::Small(v) => u64::from(v[bin]),
+                    Page::Wide(v) => v[bin],
+                };
+                if rank < n {
+                    return page * 256 + bin as u64;
+                }
+                rank -= n;
+            }
+        }
+        0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vera20k_core::sim::ext_state::BOT_FRAME_BUDGET;
+
+    #[test]
+    fn bot_statistics_match_sorting_across_page_and_counter_boundaries() {
+        let mut ops = Operations::default();
+        let mut sorted = Vec::new();
+        for batch in [
+            vec![],
+            vec![256],
+            vec![0, 255, 257, BOT_FRAME_BUDGET, 256],
+            vec![255; 254],
+            vec![255; 1],
+            vec![255; 100_000],
+        ] {
+            for value in batch {
+                ops.push(value);
+                sorted.push(value);
+            }
+            sorted.sort_unstable();
+            assert_eq!(ops.frames, sorted.len() as u64);
+            assert_eq!(ops.max, sorted.last().copied().unwrap_or(0));
+            for p in [0.0, 0.50, 0.99, 1.0] {
+                let index = ((sorted.len() as f64 - 1.0) * p).round() as usize;
+                assert_eq!(ops.percentile(p), sorted.get(index).copied().unwrap_or(0));
+            }
+        }
+        assert_eq!(ops.pages.len(), 3);
+    }
+
+    #[test]
+    fn a_million_bot_frames_only_allocate_the_operation_range() {
+        let mut ops = Operations::default();
+        for _ in 0..2 {
+            for value in (0..BOT_FRAME_BUDGET).rev() {
+                ops.push(value);
+            }
+            assert_eq!(ops.pages.len() as u64, BOT_FRAME_BUDGET.div_ceil(256));
+            assert!(
+                ops.pages
+                    .values()
+                    .all(|page| matches!(page, Page::Small(_)))
+            );
+        }
+        assert_eq!(ops.frames, 2 * BOT_FRAME_BUDGET);
+        assert_eq!(ops.percentile(0.5), BOT_FRAME_BUDGET / 2);
+        assert_eq!(ops.percentile(0.99), BOT_FRAME_BUDGET * 99 / 100 - 1);
+        assert_eq!(ops.max, BOT_FRAME_BUDGET - 1);
+    }
 }

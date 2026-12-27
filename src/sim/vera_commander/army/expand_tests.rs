@@ -745,6 +745,28 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
                 assert!(matches!(command, Command::UnloadPassengers { .. }));
             } else {
                 assert!(matches!(command, Command::Move { .. }));
+                // A long crossing can take more than 600 frames on one order.
+                // Reserve only while the craft is still heading to this outpost.
+                view.frame = 7230;
+                let craft = view.own.iter_mut().find(|u| u.id == ship).unwrap();
+                craft.cell = (goal.0 - 8, goal.1);
+                craft.mission = Some(crate::rules::mission_data::MissionType::Move);
+                let arriving = |sim: &Simulation, view: &View| {
+                    super::arriving(sim, &rules, view, &state.memory, &profiles, &state.army)
+                };
+                assert_eq!(arriving(&sim, &view), Some(goal));
+                view.frame += 30;
+                assert_eq!(arriving(&sim, &view), None);
+                let steer = |sim: &mut Simulation, (x, y)| {
+                    sim.entity_mut_for_test(ship).unwrap().navigation.set_nav_com_for_test(Some(
+                        crate::sim::components::NavTargetRef::cell(x, y),
+                    ));
+                };
+                steer(&mut sim, (20, 28));
+                assert_eq!(arriving(&sim, &view), None);
+                steer(&mut sim, goal);
+                view.frame = 8000;
+                assert_eq!(arriving(&sim, &view), Some(goal));
             }
         }
     }
@@ -766,7 +788,9 @@ fn inland_extensions_keep_a_legal_destination_and_deploy_on_arrival() {
 fn inland_mcv_ignores_a_drifting_center_after_a_short_route_turn() {
     let rules = expansion_rules("Grinding=yes\n", "Prerequisite=NAWEAP\n");
     let (mut sim, owner, _, _) = arena(&rules, Split::Channel);
-    let id = sim.spawn_object("SMCV", "Russians", 14, 31, 0, &rules).unwrap();
+    let id = sim
+        .spawn_object("SMCV", "Russians", 14, 31, 0, &rules)
+        .unwrap();
     let profiles = Profiles::new(sim.interner(), &rules);
     let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     let mut state = super::ArmyState::default();
@@ -774,17 +798,37 @@ fn inland_mcv_ignores_a_drifting_center_after_a_short_route_turn() {
     tuning.next_gen = true;
     let run = |view: &View, state: &mut super::ArmyState| {
         let mut orders = super::Orders::new(owner, 1, view.frame);
-        super::manage_mcv(&sim, view, &Default::default(), &profiles, &rules, &tuning,
-            None, state, &mut orders, None, true, &mut vec![]);
+        super::manage_mcv(
+            &sim,
+            view,
+            &Default::default(),
+            &profiles,
+            &rules,
+            &tuning,
+            None,
+            state,
+            &mut orders,
+            None,
+            true,
+            &mut vec![],
+        );
     };
     run(&view, &mut state);
     let goal = super::super::decode_cell_key(state.orders[&id].target);
-    assert!(super::distance_sq(YARD, goal) >= 144, "goal {goal:?} yard {:?} grinders {}", super::inland_anchor(&sim, &rules, &view), super::mcv_grinders(&rules, rules.object("SMCV").unwrap(), true).count());
+    assert!(
+        super::distance_sq(YARD, goal) >= 144,
+        "goal {goal:?} yard {:?} grinders {}",
+        super::inland_anchor(&sim, &rules, &view),
+        super::mcv_grinders(&rules, rules.object("SMCV").unwrap(), true).count()
+    );
     view.base_center = (25, 40);
     view.frame += 30;
     state.orders.get_mut(&id).unwrap().target = super::super::cell_key((14, 32));
     run(&view, &mut state);
-    assert_eq!(super::super::decode_cell_key(state.orders[&id].target), goal);
+    assert_eq!(
+        super::super::decode_cell_key(state.orders[&id].target),
+        goal
+    );
     view.own.iter_mut().find(|u| u.id == id).unwrap().cell = goal;
     view.frame += 30;
     run(&view, &mut state);
