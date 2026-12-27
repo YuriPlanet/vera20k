@@ -81,45 +81,45 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
 
     let assert_moved_states_unstored =
         |entity: &GameEntity, entities: &EntityStore, label: &str| {
-        assert!(
-            entity.parasite().is_unlinked(),
-            "{label}: parasite unlinked"
-        );
-        assert!(
-            entity.invulnerability().is_none(),
-            "{label}: invulnerability none"
-        );
-        assert_eq!(
-            entities.berserk(entity.stable_id()),
-            BerserkState::CALM,
-            "{label}: berserk calm"
-        );
-        assert_eq!(
-            *entity.flight_attitude(),
-            FlightAttitude::LEVEL,
-            "{label}: flight level"
-        );
-        assert_eq!(entity.sinking(), SinkingState::AFLOAT, "{label}: afloat");
-        assert!(!entity.is_falling_down(), "{label}: not falling");
-        assert!(
-            !entity.attachments().lift_is_stored_for_test(),
-            "{label}: lift unstored"
-        );
-        assert!(!entity.gattling_is_stored(), "{label}: gattling unstored");
-        assert!(
-            entity.low_bridge_tube_state().is_none(),
-            "{label}: tube none"
-        );
-        assert!(!entity.temporal_is_stored(), "{label}: temporal unstored");
-        assert!(
-            !entities.damage_fires_is_stored(entity.stable_id()),
-            "{label}: damage_fires unstored"
-        );
-        assert!(
-            entities.rocking(entity.stable_id()).is_none(),
-            "{label}: rocking none"
-        );
-    };
+            assert!(
+                entity.parasite().is_unlinked(),
+                "{label}: parasite unlinked"
+            );
+            assert!(
+                entity.invulnerability().is_none(),
+                "{label}: invulnerability none"
+            );
+            assert_eq!(
+                entities.berserk(entity.stable_id()),
+                BerserkState::CALM,
+                "{label}: berserk calm"
+            );
+            assert_eq!(
+                *entity.flight_attitude(),
+                FlightAttitude::LEVEL,
+                "{label}: flight level"
+            );
+            assert_eq!(entity.sinking(), SinkingState::AFLOAT, "{label}: afloat");
+            assert!(!entity.is_falling_down(), "{label}: not falling");
+            assert!(
+                !entity.attachments().lift_is_stored_for_test(),
+                "{label}: lift unstored"
+            );
+            assert!(!entity.gattling_is_stored(), "{label}: gattling unstored");
+            assert!(
+                entity.low_bridge_tube_state().is_none(),
+                "{label}: tube none"
+            );
+            assert!(!entity.temporal_is_stored(), "{label}: temporal unstored");
+            assert!(
+                !entities.damage_fires_is_stored(entity.stable_id()),
+                "{label}: damage_fires unstored"
+            );
+            assert!(
+                entities.rocking(entity.stable_id()).is_none(),
+                "{label}: rocking none"
+            );
+        };
 
     // Immediately after construction: non-transport ground units allocate no Attachments.
     for (label, id) in [

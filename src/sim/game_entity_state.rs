@@ -1415,7 +1415,7 @@ impl GameEntity {
     /// code calls it, so in a game Ares doesn't play in every building keeps
     /// its base space.
     pub fn set_unit_delivery_base_normal(&mut self, base_normal: bool) {
-        self.unit_delivery_no_base = self.category() == EntityCategory::Structure && !base_normal;
+        self.unit_delivery_no_base = self.category().is_structure() && !base_normal;
     }
 
     pub fn ares_super_weapon(&self) -> Option<crate::sim::hunter_seeker_state::AttachedSuper> {
@@ -1767,7 +1767,7 @@ impl GameEntity {
             progress,
             cloaking_stages,
             invisible,
-            self.category == EntityCategory::Structure,
+            self.category.is_structure(),
             owned_by_current_house,
             true,
             query,
@@ -2753,7 +2753,7 @@ impl GameEntity {
     /// Infantry522510's Doing27..30 deployment predicate. Undeploy31 already
     /// accepts destinations; Units retain their distinct deployment controller.
     pub fn is_deployed(&self) -> bool {
-        if self.category == EntityCategory::Infantry {
+        if self.category.is_infantry() {
             self.infantry_deploy_doing()
         } else {
             self.mission_leaf.as_unit().is_some_and(|leaf| {
@@ -2767,7 +2767,7 @@ impl GameEntity {
     /// Native deployed state. Unit6E0 remains set during reverse animation;
     /// consumers needing the transition exclusion also read unit_deploying().
     pub fn is_fully_deployed(&self) -> bool {
-        if self.category == EntityCategory::Infantry {
+        if self.category.is_infantry() {
             self.mission_leaf
                 .as_infantry()
                 .is_some_and(|leaf| (28..=30).contains(&leaf.doing()))
@@ -2781,7 +2781,7 @@ impl GameEntity {
     /// Infantry522510's deployment family, used by its weapon/mission and
     /// destination consumers. Undeploy31 is outside this native predicate.
     pub fn infantry_deploy_doing(&self) -> bool {
-        self.category == EntityCategory::Infantry
+        self.category.is_infantry()
             && self
                 .mission_leaf
                 .as_infantry()
@@ -2814,7 +2814,7 @@ impl GameEntity {
 
     /// Whether [`Self::sample_building_health_for_power`] changes the sample.
     pub fn building_health_sample_changes(&self, health: Health) -> bool {
-        self.category == EntityCategory::Structure
+        self.category.is_structure()
             && self
                 .building
                 .building_power_health_sample
@@ -2824,7 +2824,7 @@ impl GameEntity {
     /// Compare actual health, publish the new sample and tell the host to
     /// invalidate the owning House's derived state.
     pub fn sample_building_health_for_power(&mut self, health: Health) -> bool {
-        self.category == EntityCategory::Structure
+        self.category.is_structure()
             && self
                 .building
                 .building_power_health_sample
@@ -2833,13 +2833,13 @@ impl GameEntity {
 
     /// A Building's reset at a successful ordinary Unlimbo (`0x00440D2D`).
     pub fn reset_building_health_sample_at_unlimbo(&mut self) {
-        if self.category == EntityCategory::Structure {
+        if self.category.is_structure() {
             self.building.building_power_health_sample.reset();
         }
     }
 
     pub fn building_power_health_sample(&self) -> Option<i32> {
-        (self.category == EntityCategory::Structure)
+        (self.category.is_structure())
             .then_some(self.building.building_power_health_sample.get())
     }
 

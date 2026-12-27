@@ -573,13 +573,13 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
             .register(crate::sim::house_state::HouseState::new(
                 soviet, 0, None, human, 0, 10,
             ));
-        let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
-        let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
-        hot.mission_mut().apply_test_fixture(fixture);
-        hot.attack_target_mut()
-            .set_for_test(Some(TargetKind::Entity(2)));
-        drop(actor);
-        drop(hot);
+        {
+            let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+            let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
+            hot.mission_mut().apply_test_fixture(fixture);
+            hot.attack_target_mut()
+                .set_for_test(Some(TargetKind::Entity(2)));
+        }
         sim.substrate.entities.set_berserk_for_test(
             1,
             crate::sim::combat::BerserkState::for_test(true, 2),
@@ -656,11 +656,11 @@ fn a_module_driven_berserk_object_calms_down_into_guard() {
                 Status::Ok
             );
         }
-        let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
-        let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
-        hot.mission_mut().apply_test_fixture(fixture);
-        drop(actor);
-        drop(hot);
+        {
+            let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+            let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
+            hot.mission_mut().apply_test_fixture(fixture);
+        }
         sim.substrate.entities.set_berserk_for_test(
             1,
             crate::sim::combat::BerserkState::for_test(true, 1),
@@ -974,7 +974,7 @@ fn host_promotes_before_the_shared_native_mission_counter() {
     for category in [EntityCategory::Unit, EntityCategory::Infantry] {
         let rules = promotion_rules();
         let mut sim = Simulation::new();
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             insert_interned(
                 &mut sim.substrate.entities,
                 &mut sim.interner,

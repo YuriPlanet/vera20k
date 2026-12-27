@@ -138,7 +138,7 @@ fn add_neighbor(
     layer: MovementLayer,
 ) {
     assert_eq!(sim.substrate.allocate_stable_id(), id);
-    let kind = if category == EntityCategory::Infantry {
+    let kind = if category.is_infantry() {
         "E1"
     } else {
         "MTNK"
@@ -153,7 +153,7 @@ fn add_neighbor(
         cell.1,
         id,
         layer,
-        (category == EntityCategory::Infantry).then_some(2),
+        (category.is_infantry()).then_some(2),
         CellListInsertion::PrependNonBuilding,
     );
 }

@@ -22,7 +22,6 @@
 //! and track_speed_native (argument-1 budget rows).
 
 use super::track_process::TrackFamily;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
@@ -139,7 +138,7 @@ pub(crate) fn begin_track_end_continuation(
         return Ok(false);
     }
     // 4B05B4..4B05CA: a Unit's +6D1 unload-active latch.
-    if entity.category() == EntityCategory::Unit
+    if entity.category().is_unit()
         && miners.get(id).is_some_and(|miner| miner.unload_active())
     {
         return Ok(false);
@@ -180,12 +179,12 @@ fn reaim_drive_infantry_navcom(
         return Ok(());
     };
     let target = entity.navigation.nav_com().filter(|target| {
-        entity.category() == EntityCategory::Unit
+        entity.category().is_unit()
             && match *target {
                 NavTargetRef::Cell { .. } => false,
                 NavTargetRef::Object { id } => entities
                     .get(id)
-                    .is_some_and(|object| object.category() == EntityCategory::Infantry),
+                    .is_some_and(|object| object.category().is_infantry()),
             }
     });
     let Some(target) = target else {
@@ -238,7 +237,7 @@ pub(super) fn crush_pursuit_coordinate(
 ) -> crate::sim::components::DriveCoord {
     let own_cell = (mover.position.rx(), mover.position.ry());
     if (predicted.x / 256, predicted.y / 256) != (i32::from(own_cell.0), i32::from(own_cell.1))
-        || mover.category() != EntityCategory::Unit
+        || !mover.category().is_unit()
     {
         return predicted;
     }
@@ -259,7 +258,7 @@ pub(super) fn crush_pursuit_coordinate(
     else {
         return predicted;
     };
-    if victim.category() == EntityCategory::Infantry
+    if victim.category().is_infantry()
         && victim_status.is_active()
         && !victim_status.in_limbo()
         && !victim.is_falling_down()

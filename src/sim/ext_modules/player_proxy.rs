@@ -226,7 +226,7 @@ impl PlayerAuthority {
             let (id, control) = (*entity_id, sim.control_projection());
             if !(sim.local_techno_controllable_with(&control, id, rules) || sim.local_techno_is_active_with(&control, id, rules))
                 || !sim.can_deploy_slash_unload(id, rules)
-                || sim.entities().get(id).is_some_and(|entity| entity.berserk().is_active())
+                || sim.entities().berserk_is_active(id)
             {
                 return Err(Refusal::NativeRefused);
             }

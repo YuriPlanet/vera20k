@@ -28,7 +28,6 @@
 //! player's shroud ([`Simulation::deselect_over_player_shroud`]).
 
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -905,7 +904,7 @@ fn fly_map_edge_admission(
     };
     let aircraft = entities
         .get(id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Aircraft);
+        .is_some_and(|entity| entity.category().is_aircraft());
     let edge = FlyMapEdge {
         width,
         height,
@@ -966,7 +965,7 @@ impl Simulation {
                     NavTargetRef::Cell { .. } => None,
                     NavTargetRef::Object { id } => substrate.entities.get(id),
                 })
-                .filter(|building| building.category() == EntityCategory::Structure)
+                .filter(|building| building.category().is_structure())
                 .and_then(|building| interner.object_type(building.type_ref(), rules))
                 .is_some_and(|object| object.helipad);
         if entering_helipad {
@@ -1013,7 +1012,7 @@ fn fly_landing_trigger(
         return false;
     };
     let status = core.status();
-    let extended = entity.category() == EntityCategory::Aircraft
+    let extended = entity.category().is_aircraft()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -1108,7 +1107,7 @@ fn fly_horizontal_step(
         return 0;
     };
     let object = interner.object_type(entity.type_ref(), rules);
-    let aircraft = entity.category() == EntityCategory::Aircraft;
+    let aircraft = entity.category().is_aircraft();
     let strafe = aircraft
         && object.is_some_and(|object| {
             crate::sim::combat::combat_weapon::aircraft_strafes(rules, object, entity)

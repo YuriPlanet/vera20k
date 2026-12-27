@@ -2437,7 +2437,7 @@ fn refresh_techno_shroud(
         .copied()
     {
         let arguments = entities.get(id).and_then(|entity| {
-            let building = entity.category() == EntityCategory::Structure;
+            let building = entity.category().is_structure();
             if skip_buildings && building {
                 return None;
             }

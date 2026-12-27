@@ -866,7 +866,7 @@ pub(crate) fn phobos_deploying_anim_unit<'a>(
         return None;
     }
     let unit = frame.object(anim.owner_entity()?)?;
-    (unit.category() == crate::map::entities::EntityCategory::Unit
+    (unit.category().is_unit()
         && unit.details().deployment == Some(anim.stable_id()))
     .then_some(unit)
 }
@@ -901,14 +901,14 @@ pub(crate) fn has_non_additive_effect_light(
         if curtained {
             return true;
         }
-        if entity.category() == crate::map::entities::EntityCategory::Structure
+        if entity.category().is_structure()
             && entity.place.airstrike_tint_active
         {
             return true;
         }
     }
     if voxel {
-        let is_unit = entity.category() == crate::map::entities::EntityCategory::Unit;
+        let is_unit = entity.category().is_unit();
         if entity.offline
             || (is_unit && rules.is_some_and(|r| r.ares()) && entity.emp_remaining() > 0)
         {
@@ -1140,9 +1140,9 @@ fn techno_effect_light_at(
         tint,
         light,
         TintLightState {
-            building: entity.category() == crate::map::entities::EntityCategory::Structure,
+            building: entity.category().is_structure(),
             custom_before_effects: matches!(draw, TechnoDraw::Voxel)
-                && entity.category() != crate::map::entities::EntityCategory::Unit,
+                && !entity.category().is_unit(),
             flashed: entity.flashed,
             curtain: entity.details().invulnerability.as_ref(),
             curtain_extra,
@@ -1150,7 +1150,7 @@ fn techno_effect_light_at(
             // Native `UpdateAirstrikeTint` advances only a Structure; a marked
             // non-building target keeps its colour word but no tint stage.
             airstrike_active: airstrike_active
-                && entity.category() == crate::map::entities::EntityCategory::Structure,
+                && entity.category().is_structure(),
             frame,
             custom_intensity,
         },
@@ -1283,8 +1283,8 @@ pub(crate) fn unit_voxel_effect_light(
 ) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
     let mut light = light;
     let category = entity.category();
-    if category == crate::map::entities::EntityCategory::Unit
-        || category == crate::map::entities::EntityCategory::Aircraft
+    if category.is_unit()
+        || category.is_aircraft()
     {
         // Unit73BF95 and Aircraft706786 OR the custom shield tint into the
         // class word after their curtain/berserk arms. Phobos turns those arms
@@ -1296,12 +1296,12 @@ pub(crate) fn unit_voxel_effect_light(
                 phobos_techno_colour_word(
                     entity,
                     rules,
-                    category == crate::map::entities::EntityCategory::Unit,
+                    category.is_unit(),
                     false,
                     frame,
                 ) | custom
             } else {
-                let class = if category == crate::map::entities::EntityCategory::Unit {
+                let class = if category.is_unit() {
                     let curtain = if crate::sim::superweapon::invulnerability::is_invulnerable(
                         entity.details().invulnerability.as_ref(),
                         frame,
@@ -1326,7 +1326,7 @@ pub(crate) fn unit_voxel_effect_light(
         });
         light = light.with_colour_word(light.colour_word() | word);
     }
-    if category == crate::map::entities::EntityCategory::Unit
+    if category.is_unit()
         && rules.is_some_and(|rules| rules.ares())
     {
         use crate::rules::ares_cloak_power::DeactivateDim;
@@ -1508,7 +1508,7 @@ pub(crate) fn shp_colour_word(
                 phobos_techno_colour_word(
                     entity,
                     rules,
-                    entity.category() == crate::map::entities::EntityCategory::Unit,
+                    entity.category().is_unit(),
                     shrouded,
                     sim.session().binary_frame(),
                 )

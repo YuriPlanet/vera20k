@@ -64,7 +64,6 @@
 //!   Retail `evamd.ini` has both lines, but no retail campaign gives such a
 //!   house a center (`app::match_runtime::sound_dispatch`).
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -225,7 +224,7 @@ pub(super) fn powered_center_removed(
     let Some(building) = entities.get(id) else {
         return;
     };
-    if building.category() != EntityCategory::Structure
+    if !building.category().is_structure()
         || !building.building.building_powered_center.is_counted()
     {
         return;
@@ -388,7 +387,7 @@ struct PoweredUnits<'t> {
 impl<'t> PoweredUnits<'t> {
     fn new(owner: InternedId, unit_type: &'t str) -> Self {
         Self {
-            units: EntityStore::descending_ids(|category| category == EntityCategory::Unit),
+            units: EntityStore::descending_ids(|category| category.is_unit()),
             owner,
             unit_type,
         }
@@ -550,7 +549,7 @@ impl Simulation {
         };
         let selected = self.substrate.entities.is_selected(id);
         let focus =
-            (entity.category() == EntityCategory::Structure).then(|| entity.archive_target());
+            (entity.category().is_structure()).then(|| entity.archive_target());
         self.techno_deactivate(id, rules, effects);
         if selected {
             let mut silent = effects.without_selection_voice();
@@ -686,7 +685,7 @@ pub(crate) fn stop_ares_deactivated_unit_driving(
         return;
     };
     if !status.is_offline()
-        || entity.category() != EntityCategory::Unit
+        || !entity.category().is_unit()
         || entity.navigation.nav_com().is_none()
         || entity.lift().source().is_some()
         || crate::sim::movement::motion_query::is_moving(entity) != Some(true)

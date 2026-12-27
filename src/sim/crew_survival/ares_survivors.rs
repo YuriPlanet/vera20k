@@ -5,7 +5,6 @@
 
 use super::{CrewUnlimbo, DyingTransport, Simulation, ares_techno_crew_type};
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -108,7 +107,7 @@ impl Simulation {
         };
         status.on_bridge_mut().store(on_bridge);
         let prior_carrier = entity.passenger_role().carrier_link();
-        let infantry = entity.category() == EntityCategory::Infantry;
+        let infantry = entity.category().is_infantry();
         let airborne = point.z.wrapping_sub(floor) > 0xd0;
         let placed = if airborne {
             let context = UninitContext::new(rules).with_effects(effects);
@@ -299,7 +298,7 @@ impl Simulation {
         let open_topped = object.open_topped;
         let original_owner = unit.owner();
         let origin = ground_pose::position_world_coord(&unit.position);
-        if unit.category() == EntityCategory::Unit && open_topped {
+        if unit.category().is_unit() && open_topped {
             clear_all_in_open_transport(&mut self.substrate.entities, unit_id);
         }
         let release_crew = self
@@ -499,7 +498,7 @@ impl Simulation {
             return;
         };
         let chance = crew_rules.passenger_chances()[rank_index(unit.veterancy.raw())];
-        let unit_fallback = unit.category() == EntityCategory::Unit;
+        let unit_fallback = unit.category().is_unit();
         let cell =
             self.map.resolved_terrain.as_ref().map(|terrain| {
                 NativeCellQuery::canonical(terrain).lookup_world(origin.x, origin.y)

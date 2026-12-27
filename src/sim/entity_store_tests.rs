@@ -111,7 +111,7 @@ fn the_descending_cursor_walks_as_a_snapshot_would() {
         EntityCategory::Infantry,
     ));
     let mut visited = Vec::new();
-    let mut cursor = EntityStore::descending_ids(|category| category == EntityCategory::Unit);
+    let mut cursor = EntityStore::descending_ids(|category| category.is_unit());
     while let Some(id) = cursor.next(&store) {
         visited.push(id);
         if id == 90 {
@@ -2175,22 +2175,26 @@ fn berserk_replace_resets_and_remove_deferred_compaction() {
     assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
     assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
 
+    // Leave a hole before both a dormant timer and an active effect.
+    assert!(store.apply_psychedelic(2, 7, true));
     store.set_defer_compaction(true);
-    assert!(store.remove(4).is_some());
-    assert_eq!(store.berserk(4), BerserkState::CALM, "absent after remove");
-    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
-    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert!(store.remove(2).is_some());
+    assert_eq!(store.berserk(2), BerserkState::CALM);
+    assert!(store.slot_ids().contains(&2));
     assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+    assert_eq!(store.berserk(4), BerserkState::for_test(true, 40));
 
     store.set_defer_compaction(false);
     store.compact();
-    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
     assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
     assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+    assert_eq!(store.berserk(4), BerserkState::for_test(true, 40));
 
-    // Re-inserting a removed id starts from CALM, not the hole.
-    store.insert(make_entity(4));
-    assert_eq!(store.berserk(4), BerserkState::CALM);
+    store.insert(make_entity(2));
+    assert_eq!(store.berserk(2), BerserkState::CALM);
+    assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+    assert_eq!(store.berserk(4), BerserkState::for_test(true, 40));
 }
 
 #[test]
@@ -2280,6 +2284,26 @@ fn berserk_phobos_nonpositive_write_keeps_active_flag() {
     assert!(store.berserk_is_active(2));
     assert!(store.apply_psychedelic(2, 0, false));
     assert_eq!(store.berserk(2), BerserkState::for_test(true, 0));
+}
+
+#[test]
+fn berserk_refresh_replaces_the_timer_and_nonpositive_active_timers_expire() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    assert!(store.apply_psychedelic(1, 8, true));
+    assert!(store.apply_psychedelic(1, 2, true));
+    assert!(!store.count_down_berserk(1));
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 1));
+    assert!(store.count_down_berserk(1));
+    for timer in [0, -3] {
+        assert!(store.apply_psychedelic(1, 8, true));
+        assert!(store.apply_psychedelic(1, timer, false));
+        assert!(store.count_down_berserk(1));
+        assert_eq!(store.berserk(1), BerserkState::CALM);
+    }
+    assert!(!store.get(1).unwrap().has_attachments());
 }
 
 #[test]

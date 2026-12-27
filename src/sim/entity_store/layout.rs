@@ -84,9 +84,15 @@ impl EntityStore {
         let stored = self.len();
         self.touched.note(id, stored);
         self.looks.note(id, stored);
-        let (index, changed_owner) = self
-            .cols
-            .put(id, entity, hot, Sparse::EMPTY, voxel_recoil, None, BerserkState::CALM);
+        let (index, changed_owner) = self.cols.put(
+            id,
+            entity,
+            hot,
+            Sparse::EMPTY,
+            voxel_recoil,
+            None,
+            BerserkState::CALM,
+        );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
         }
@@ -145,8 +151,7 @@ impl EntityStore {
             cols.damage_fires[dest] = std::mem::take(&mut cols.damage_fires[src]);
             cols.voxel_recoil[dest] = std::mem::take(&mut cols.voxel_recoil[src]);
             cols.rocking[dest] = std::mem::take(&mut cols.rocking[src]);
-            cols.berserk[dest] =
-                std::mem::replace(&mut cols.berserk[src], BerserkState::CALM);
+            cols.berserk[dest] = std::mem::take(&mut cols.berserk[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);

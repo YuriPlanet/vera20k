@@ -105,6 +105,8 @@ pub struct MatchPresentationState {
     detail: std::cell::RefCell<super::detail::DetailState>,
     /// Phobos placement preview SHP cache for the current placing type.
     placement_preview_art: super::placement_preview::PlacementPreviewArt,
+    /// Building-placement perimeter grid geometry reused across draw frames.
+    build_perimeter: super::build_perimeter::BuildPerimeterCache,
     /// The upgrade symbols' gain pop-ups (`upgrade_icons`).
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     upgrade_gains: super::upgrade_icons::UpgradeGains,
@@ -146,6 +148,7 @@ impl MatchPresentationState {
             kratos_damage_text: Default::default(),
             detail: Default::default(),
             placement_preview_art: Default::default(),
+            build_perimeter: Default::default(),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             upgrade_gains: Default::default(),
         }
@@ -381,6 +384,17 @@ impl MatchPresentationState {
         &self.placement_preview_art
     }
 
+    pub(super) fn build_perimeter_geometry<'a>(
+        &'a mut self,
+        obj: &crate::rules::object_type::ObjectType,
+        provider_cells: &[(u16, u16)],
+        map_width: u16,
+        map_height: u16,
+    ) -> super::build_perimeter::PerimeterGeometry<'a> {
+        self.build_perimeter
+            .geometry(obj, provider_cells, map_width, map_height)
+    }
+
     /// The upgrade symbols' gain pop-ups.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn upgrade_gains(&self) -> &super::upgrade_icons::UpgradeGains {
@@ -495,6 +509,7 @@ impl MatchPresentationState {
         self.super_timers.reset_for_load();
         self.surface_palette = None;
         self.placement_preview_art.reset();
+        self.build_perimeter.clear();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
             self.upgrade_gains = Default::default();

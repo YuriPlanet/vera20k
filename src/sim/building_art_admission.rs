@@ -122,7 +122,7 @@ pub(crate) fn finish_authored_building_enable(
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    if entity.category() == crate::map::entities::EntityCategory::Structure
+    if entity.category().is_structure()
         && !entity.building.building_has_engineer.is_set()
         && interner
             .object_type(entity.type_ref(), rules)
@@ -175,7 +175,7 @@ pub(crate) fn enable_building_after_owner_change(
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
-    if entity.category() != crate::map::entities::EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     entity.building.building_has_engineer.grant();
@@ -229,7 +229,7 @@ pub(crate) fn update_depot_raise_anim(
         return;
     };
     let slots = entity.building_art.anim_slots();
-    if entity.category() != crate::map::entities::EntityCategory::Structure
+    if !entity.category().is_structure()
         || !object.unit_repair
         || hot.mission().effective().known() == Some(crate::sim::mission::MissionType::Repair)
         || (slots[8].is_none() && slots[11].is_none())
@@ -332,7 +332,7 @@ pub(crate) fn update_building_absorb_anim(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    if entity.category() != crate::map::entities::EntityCategory::Structure
+    if !entity.category().is_structure()
         || !object.infantry_absorb
         || object.extra_power.output() <= 0
         || !entity.building_art.actually_placed()

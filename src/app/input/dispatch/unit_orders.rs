@@ -439,7 +439,7 @@ pub(super) fn deploy_key_commands(
         .next()
         .and_then(|id| sim.entities().get(id));
     if let Some(building) = first.filter(|entity| {
-        entity.category() == EntityCategory::Structure
+        entity.category().is_structure()
             && entity.passenger_role().occupants().count() > 0
     }) {
         return deploy_key_command_with(sim, &control, rules, building.stable_id(), local_owner)
@@ -539,7 +539,7 @@ pub fn panel_deployment(
 ) -> Option<Deployment> {
     let entity = sim.entities().get(id)?;
     let object = sim.interner().object_type(entity.type_ref(), rules)?;
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         return deploy_key_command_with(sim, control, Some(rules), id, Some(owner))
             .map(|_| Deployment::Unload);
     }

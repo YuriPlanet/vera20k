@@ -774,7 +774,7 @@ fn crash_fixture(input: &serde_json::Value, category: EntityCategory) -> (Simula
     entity
         .crash
         .set_crashing_for_test(int(input, "crashing", 1) != 0);
-    if category == EntityCategory::Aircraft {
+    if category.is_aircraft() {
         let loco = entity.locomotor.as_mut().unwrap();
         loco.set_fly_target_height(int(input, "target_height", 1500) as i32);
         loco.fly_runtime_mut()

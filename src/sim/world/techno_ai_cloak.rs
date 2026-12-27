@@ -107,7 +107,7 @@ fn stock_cloak_tick_facts(
     {
         return None;
     }
-    let is_building = entity.category() == EntityCategory::Structure;
+    let is_building = entity.category().is_structure();
     let object = interner.object_type(entity.type_ref(), rules)?;
     let rank_cloak = has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Cloak);
     let intrinsic_cloak = has_stealth_ability(entity, object, rules.ares());
@@ -1192,7 +1192,7 @@ pub(super) fn tick_stock_cloak_producer(
 
     let frame = sim.session.binary_frame() as i32;
     sim.substrate.entities.install_cloak_state(id, frame, false);
-    if category == EntityCategory::Structure {
+    if category.is_structure() {
         tick_building_cloak(sim, id, rules, registry, effects);
         return;
     }
@@ -1261,7 +1261,7 @@ pub(super) fn tick_stock_cloak_producer(
             .substrate
             .entities
             .get(id)
-            .filter(|entity| entity.category() == EntityCategory::Unit)
+            .filter(|entity| entity.category().is_unit())
             .map(|entity| entity.owner());
         if owner.is_some_and(|owner| !owner_is_human(&sim.session, &sim.houses, owner)) {
             sim.scatter(

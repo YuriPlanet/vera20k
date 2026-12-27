@@ -10,7 +10,6 @@ use crate::app::input::cursor::{
     ActionDistanceTarget, capability_cursor_for_hover, select_best_for_action,
 };
 use crate::app::types::CursorFeedbackKind;
-use crate::map::entities::EntityCategory;
 use crate::sim::world::TickLane;
 use serde_json::Value;
 
@@ -35,7 +34,7 @@ fn retail_garrison_scene() -> Option<(crate::headless_scenario::HeadlessScenario
         .entities()
         .values()
         .find(|e| {
-            e.category() == EntityCategory::Structure && sim.resolve(e.type_ref()) == "CASTL03"
+            e.category().is_structure() && sim.resolve(e.type_ref()) == "CASTL03"
         })
         .expect("XMP03T4 places one CASTL03");
     assert_eq!((castle.position.rx(), castle.position.ry()), (82, 112));

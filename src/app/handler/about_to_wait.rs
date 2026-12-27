@@ -35,6 +35,18 @@ impl App {
             return;
         }
         self.about_to_wait_render(event_loop, shell_scroll_wake);
+        // A hidden spawn window with a test screen (`spawn_screen`) goes a
+        // visible window's way, but no RedrawRequested comes to it: the draw
+        // asked for above runs here.
+        if let Some(state) = self.state.as_mut()
+            && state.external_launch.screen().is_some()
+            && (state.platform.frame_pacer.render_deferred()
+                || state.platform.redraw_gate.next_pass(Instant::now())
+                    == crate::app::match_runtime::redraw_gate::NextPass::Draw)
+        {
+            event_loop.set_control_flow(ControlFlow::Poll);
+            self.window_event_redraw(event_loop);
+        }
     }
 
     /// Returns true when the event-loop pass must stop here.
@@ -613,7 +625,9 @@ impl App {
         {
             state.platform.frame_pacer.clear_render_continuation();
         }
-        if Self::invisible_spawn_window(&state.platform, &state.external_launch) {
+        if state.external_launch.screen().is_none()
+            && Self::invisible_spawn_window(&state.platform, &state.external_launch)
+        {
             // An invisible window receives no RedrawRequested; drive the
             // same frame directly, as the hidden capture drivers do. It
             // stands for a visible window, so a still picture is probed.

@@ -14,7 +14,6 @@ use super::tests::{
 };
 use super::{ModuleSource, cell_ref, house_ref};
 use crate::headless_scenario::HeadlessScenario;
-use crate::map::entities::EntityCategory;
 use crate::sim::world::terrain_cell_level;
 
 /// (the computer house's index, the player's house index).
@@ -42,7 +41,7 @@ fn structures(scene: &HeadlessScenario, index: usize) -> usize {
         .iter_sorted()
         .filter(|&(id, e)| {
             e.owner() == owner
-                && e.category() == EntityCategory::Structure
+                && e.category().is_structure()
                 && sim.entities().is_object_alive(id)
         })
         .count()
@@ -532,13 +531,7 @@ fn a_driven_house_s_calmed_tank_guards() {
             .entities_mut_for_test()
             .set_berserk_for_test(tank, crate::sim::combat::BerserkState::for_test(true, 30));
         let mut frames = 0;
-        while scene
-            .sim()
-            .entities()
-            .get(tank)
-            .is_some_and(|_| scene.sim().entities().berserk_is_active(tank))
-            && frames < 120
-        {
+        while scene.sim().entities().berserk_is_active(tank) && frames < 120 {
             scene.tick();
             frames += 1;
         }

@@ -136,6 +136,8 @@ pub(super) struct SleepCheck {
     expected_voxel_recoil: Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>>,
     /// The object's rocking column value the turn must leave.
     expected_rocking: Option<crate::sim::rocking::RockingState>,
+    /// An inactive effect can still have a nonzero timer.
+    expected_berserk: vera20k_sim_world::sim::combat::BerserkState,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -389,7 +391,7 @@ impl Simulation {
         // in the playfield, his team's leaving-map byte, which a new mission
         // target on the playfield clears. The visit stands for that turn, so
         // it sets the byte, before a checked turn's state is taken.
-        if category == Some(EntityCategory::Infantry)
+        if category.is_some_and(|c| c.is_infantry())
             && self.substrate.entities.in_playfield(id)
             && self.team_script_vm.member_team_leaving_map(id) == Some(false)
         {
@@ -463,6 +465,7 @@ impl Simulation {
             expected_damage_fires,
             expected_voxel_recoil,
             expected_rocking,
+            expected_berserk: self.substrate.entities.berserk(id),
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -487,19 +490,6 @@ pub(super) fn finish_sleep_check(
     hash_after: Option<super::world_hash::StateHashOwners>,
 ) {
     let what = check.what;
-    let after = substrate
-        .entities
-        .get_in_hot_slot(id)
-        .map(|(slot, entity)| {
-            (
-                entity.clone(),
-                substrate.entities.hot_at(slot),
-                substrate
-                    .entities
-                    .voxel_recoil_slot_at(slot)
-                    .clone(),
-            )
-        });
     let name = substrate
         .entities
         .get(id)
@@ -520,98 +510,44 @@ pub(super) fn finish_sleep_check(
         (check.logic_len, check.entities),
         "{what}: {name:?} {id} changed the object lists on frame {frame}"
     );
-    let after_damage_fires = substrate.entities.damage_fires(id);
-    let after_rocking = substrate.entities.rocking(id);
-    let saved = |entity: &GameEntity,
-                 hot: crate::sim::entity_store::HotRow,
-                 damage_fires: &crate::util::sparse::Sparse<
-        vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
-    >,
-                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>,
-                 rocking: Option<&crate::sim::rocking::RockingState>| {
-        serde_json::to_vec(&crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity,
-            hot,
-            damage_fires,
-            voxel_recoil,
-            rocking,
-            vera20k_sim_world::sim::combat::BerserkState::CALM,
-        ))
-        .expect("an entity serializes")
+    let store = &substrate.entities;
+    let Some((slot, entity)) = store.get_in_hot_slot(id) else {
+        panic!("{what}: {name:?} {id} disappeared on frame {frame}");
     };
-    // The bytes answer most checks; a map in the record may serialize in
-    // another order, so a difference is settled by value.
-    let value = |entity: &GameEntity,
-                 hot: crate::sim::entity_store::HotRow,
-                 damage_fires: &crate::util::sparse::Sparse<
-        vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
-    >,
-                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>,
-                 rocking: Option<&crate::sim::rocking::RockingState>| {
-        serde_json::to_value(crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity,
-            hot,
-            damage_fires,
-            voxel_recoil,
-            rocking,
-            vera20k_sim_world::sim::combat::BerserkState::CALM,
-        ))
-        .expect("an entity serializes")
-    };
-    let same = after.as_ref().is_some_and(|(after, hot, recoil)| {
-        saved(
-            after,
-            *hot,
-            &crate::util::sparse::Sparse::from_value(*after_damage_fires),
-            recoil.as_deref(),
-            after_rocking,
-        ) == saved(
-            &check.expected,
-            check.expected_hot,
-            &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
-            check.expected_voxel_recoil.as_deref(),
-            check.expected_rocking.as_ref(),
-        ) || value(
-            after,
-            *hot,
-            &crate::util::sparse::Sparse::from_value(*after_damage_fires),
-            recoil.as_deref(),
-            after_rocking,
-        ) == value(
-            &check.expected,
-            check.expected_hot,
-            &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
-            check.expected_voxel_recoil.as_deref(),
-            check.expected_rocking.as_ref(),
-        )
-    });
-    if !same {
-        let differing: Vec<String> = match (
-            after.as_ref().map(|(after, hot, recoil)| {
-                value(
-                    after,
-                    *hot,
-                    &crate::util::sparse::Sparse::from_value(*after_damage_fires),
-                    recoil.as_deref(),
-                    after_rocking,
-                )
-            }),
-            value(
-                &check.expected,
-                check.expected_hot,
-                &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
-                check.expected_voxel_recoil.as_deref(),
-                check.expected_rocking.as_ref(),
-            ),
-        ) {
-            (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => before
+    let before_fires = crate::util::sparse::Sparse::from_value(check.expected_damage_fires);
+    let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
+        &check.expected,
+        check.expected_hot,
+        &before_fires,
+        check.expected_voxel_recoil.as_deref(),
+        check.expected_rocking.as_ref(),
+        check.expected_berserk,
+    );
+    let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
+    let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
+        entity,
+        store.hot_at(slot),
+        &after_fires,
+        store.voxel_recoil_slot_at(slot).as_deref(),
+        store.rocking_at(slot),
+        store.berserk_at(slot),
+    );
+    // A map can serialize in a different order. Compare values if the bytes differ.
+    if serde_json::to_vec(&before).expect("an entity serializes")
+        != serde_json::to_vec(&after).expect("an entity serializes")
+    {
+        let before = serde_json::to_value(&before).expect("an entity serializes");
+        let after = serde_json::to_value(&after).expect("an entity serializes");
+        if before != after {
+            let differing: Vec<String> = before
+                .as_object()
+                .expect("an entity serializes as an object")
                 .iter()
                 .filter(|(key, value)| after.get(*key) != Some(value))
                 .map(|(key, value)| format!("{key}: {value} -> {:?}", after.get(key)))
-                .collect(),
-            _ => vec!["the object is gone".to_string()],
-        };
-        panic!("{what}: {name:?} {id} changed on frame {frame}: {differing:#?}");
+                .collect();
+            panic!("{what}: {name:?} {id} changed on frame {frame}: {differing:#?}");
+        }
     }
     if let Some(before) = &check.hash {
         let hash = hash_after.expect("the world caller folds the hash a check compares");
@@ -698,7 +634,7 @@ pub(super) fn extension_ai_acts(
         return true;
     }
     if rules.phobos()
-        && entity.category() == EntityCategory::Structure
+        && entity.category().is_structure()
         && !object.alpha_image.is_empty()
         && object
             .no_alpha_image_on_buildup()
@@ -716,7 +652,7 @@ pub(super) fn extension_ai_acts(
         || !object.cloak_power().powered_by().is_empty()
         || !entity.seldom.ares.attach_effects_idle(object)
         || entity.ares_drop_pod().is_some()
-        || (entity.category() == EntityCategory::Structure
+        || (entity.category().is_structure()
             && (object.building_type_ext().firestorm_wall || object.sensor_array))
         || (entity.category().is_foot()
             && !matches!(

@@ -317,6 +317,37 @@ impl<'a> PlayerBuildRoster<'a> {
         }
     }
 
+    /// Can missing buildings alone unlock this product? Check the same
+    /// tech, ownership, room bans, limits and live producer as a new order.
+    pub fn prerequisites_can_unlock(
+        &self,
+        sim: &Simulation,
+        rules: &RuleSet,
+        object: &ObjectType,
+    ) -> bool {
+        use crate::sim::production::{self, CanBuild, RequirementStatus};
+        let (Some(roster), Some(house)) = (self.roster.as_ref(), sim.houses().get(&self.owner)) else {
+            return false;
+        };
+        if production::requirements_met(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.session(),
+            sim.debug_tools(), sim.houses(), rules, self.owner, house, object,
+        ) != RequirementStatus::Complete {
+            return false;
+        }
+        // With the other requirements checked, ask for just the limit
+        // and bans. The commander is still planning the prerequisites.
+        production::can_build(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.production(),
+            sim.session(), sim.debug_tools(), sim.houses(), sim.trigger_runtime(),
+            sim.ext_modules(), rules, self.owner, object, true, false,
+        ) == CanBuild::Yes && production::find_factory_among(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.production(),
+            sim.session(), sim.debug_tools(), sim.houses(), sim.trigger_runtime(),
+            sim.ext_modules(), rules, self.owner, roster, object, false, true, false,
+        ).is_some()
+    }
+
     pub fn can_build(&self, sim: &Simulation, rules: &RuleSet, object: &ObjectType) -> bool {
         let Some(roster) = self.roster.as_ref() else {
             return false;
@@ -635,7 +666,7 @@ impl Simulation {
 /// Whether one of the commander's own structures counts for Short Game.
 pub fn sustains_base(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     sim.entities().get(id).is_some_and(|entity| {
-        entity.category() == crate::map::entities::EntityCategory::Structure
+        entity.category().is_structure()
             && entity.tracking_facts().sustains_base(rules.ares_form())
     })
 }
@@ -743,7 +774,7 @@ pub(crate) fn report_enemy_loss(
     let Some((victim, status)) = entities.get_with_status(id) else {
         return;
     };
-    let building = victim.category() == crate::map::entities::EntityCategory::Structure;
+    let building = victim.category().is_structure();
     if status.in_limbo()
         || victim.tracking_facts().dont_score()
         || (building && victim.building_loss_index() == -1)

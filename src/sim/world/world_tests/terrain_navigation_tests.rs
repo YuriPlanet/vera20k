@@ -161,7 +161,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             5,
             true,
         );
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             *entity.seldom.mega_mission =
                 crate::sim::mission::mega_mission::MegaMission::attack_move(Some(
                     crate::sim::combat::TargetKind::Cell(2, 0),
@@ -172,7 +172,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             EntityCategory::Infantry => LocomotorKind::Walk,
             _ => unreachable!("fixture is Foot only"),
         }));
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             assert!(
                 entity
                     .locomotor
@@ -212,7 +212,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         entity_status
             .lifecycle_mut_for_test()
             .set_cell_marked_for_test(false);
-        if category != EntityCategory::Unit {
+        if !category.is_unit() {
             sim.substrate
                 .entities
                 .attack_target_mut_for_test(entity_id)
@@ -297,7 +297,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                     .contains_entity(1, 0, entity.stable_id()),
                 "{category:?} final Tube leaf runs exactly once and restores occupancy"
             );
-            if category == EntityCategory::Unit {
+            if category.is_unit() {
                 assert!(
                     sim.substrate
                         .entities
@@ -359,7 +359,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 );
             }
         }
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             // `TESTBUILD` carries `Primary=`/`ThreatPosed=30` so that it stays a
             // legal auto-acquire target: the human-attacker building gate in
             // `TechnoClass::Evaluate_Candidate @ 0x006F85AB` refuses an enemy

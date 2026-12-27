@@ -2,7 +2,6 @@
 //!
 //! Extracted from production_placement.rs for file-size limits.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -69,7 +68,7 @@ pub(crate) fn building_free_unit_site(
     entities
         .get_with_status(stable_id)
         .and_then(|(entity, status)| {
-            if entity.category() != EntityCategory::Structure || status.is_dying() {
+            if !entity.category().is_structure() || status.is_dying() {
                 return None;
             }
             let object = interner.object_type(entity.type_ref(), rules)?;

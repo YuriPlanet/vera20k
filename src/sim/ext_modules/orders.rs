@@ -1043,7 +1043,7 @@ fn order_commands(
             let grinder = entities
                 .get(target)
                 .filter(|entity| {
-                    entity.category() == crate::map::entities::EntityCategory::Structure
+                    entity.category().is_structure()
                 })
                 .and_then(|entity| entity_object_type(interner, entity, rules))
                 .is_some_and(|object| object.grinding);

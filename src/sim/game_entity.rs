@@ -4,6 +4,7 @@
 //! Construction produces both parts together. The wire view owns save order
 //! independently of the in-memory layout.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 #[cfg(test)]
 use crate::sim::ammo::TechnoAmmo;
@@ -299,7 +300,7 @@ pub(crate) fn retain_aircraft_unlimbo_control(
     rules: &crate::rules::ruleset::RuleSet,
     type_id: &str,
 ) {
-    if entity.category() != EntityCategory::Aircraft {
+    if !entity.category().is_aircraft() {
         return;
     }
     let Some(object) =

@@ -55,14 +55,6 @@ impl EntityStore {
         self.berserk_at(slot).is_active()
     }
 
-    /// The berserk row at a live `slot`, for the wire.
-    /// `GameEntityWireRef::from_parts` takes the column value by move.
-    #[inline]
-    pub(super) fn berserk_slot_at(&self, slot: EntitySlot) -> BerserkState {
-        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
-        self.cols.berserk[slot.index()]
-    }
-
     /// Psychedelic commit. `prepare_actor_edit` unconditionally (absent
     /// id: no wake, returns `false`), then the pure `apply_psychedelic`
     /// on the row. Wakes even when the write leaves `CALM`.

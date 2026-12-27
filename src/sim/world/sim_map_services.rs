@@ -2,7 +2,6 @@
 //! anchors, outcome checks, lighting and ore growth, map bounds and the visible
 //! map area, trigger polling and fog-view preparation.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::dirty_cells::DirtyCells;
@@ -941,7 +940,7 @@ pub fn change_visible_map_area(
             // clients are those on which 0x0050B6F0 passes.
             let see = !status.in_playfield()
                 && member
-                && entity.category() != EntityCategory::Structure
+                && !entity.category().is_structure()
                 && status.is_active()
                 && !status.in_limbo();
             let clients = if see {

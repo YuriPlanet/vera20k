@@ -76,7 +76,7 @@ impl Simulation {
         };
         // Ares BuildingClass_Disappear_PrismForward (10016470, hook
         // 0x44EBF0) takes a building out of its Prism network first.
-        if context.rules.ares() && category == EntityCategory::Structure {
+        if context.rules.ares() && category.is_structure() {
             self.substrate
                 .ares_prism_remove_from_network(stable_id, true);
         }
@@ -401,7 +401,7 @@ impl Simulation {
                         .entities
                         .get(contact)
                         .is_some_and(|aircraft| {
-                            aircraft.category() == EntityCategory::Aircraft
+                            aircraft.category().is_aircraft()
                                 && self.object_type(aircraft.type_ref(), rules).is_some_and(
                                     |object| {
                                         object.extended_aircraft_fast_scramble(
@@ -499,7 +499,7 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.clear_live_path_head();
         }
-        if category == EntityCategory::Infantry {
+        if category.is_infantry() {
             let answer = infantry_stop_driver(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -587,7 +587,7 @@ impl Simulation {
             return;
         };
         let category = entity.category();
-        let walking_infantry = category == EntityCategory::Infantry
+        let walking_infantry = category.is_infantry()
             && entity.locomotor.as_ref().is_some_and(|locomotor| {
                 locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk
             });

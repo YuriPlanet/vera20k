@@ -1048,7 +1048,7 @@ fn empty_cell_cursor(
     let refinery_harvest = !shrouded
         && best_id.is_some_and(|id| {
             sim.entities().get(id).is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
                     && rules
                         .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
                         .is_some_and(|object| {
@@ -1169,7 +1169,6 @@ pub(super) fn capability_cursor_for_hover(
     overrides: &mut super::ares_cursor::CursorOverrides,
 ) -> CursorFeedbackKind {
     use super::context_order::OrderModifier;
-    use crate::map::entities::EntityCategory;
     // Ares hooks at the head of each class What_Action over an object: an
     // EMP'd deployer answers NoDeploy over himself, and a Deactivated cursor
     // owner answers GetDeactivatedAction alone.
@@ -1251,7 +1250,7 @@ pub(super) fn capability_cursor_for_hover(
 
     // Infantry51E462's disarm prefix precedes self post-processing too.
     if let Some(actor) = best_id.and_then(|id| sim.entities().get(id))
-        && actor.category() == EntityCategory::Infantry
+        && actor.category().is_infantry()
         && control.can_order(actor.owner())
         && rules
             .and_then(|rules| sim.interner().object_type(actor.type_ref(), rules))
@@ -1321,12 +1320,12 @@ pub(super) fn capability_cursor_for_hover(
 
         // Aircraft417DCD..417DF4: the Self (4) of an Aircraft carrying no
         // passengers (+0x114) is 0, the arrow.
-        let empty_aircraft = entity.category() == EntityCategory::Aircraft
+        let empty_aircraft = entity.category().is_aircraft()
             && entity
                 .passenger_role()
                 .cargo()
                 .is_none_or(|cargo| cargo.count() == 0);
-        return if entity.category() == EntityCategory::Structure || empty_aircraft {
+        return if entity.category().is_structure() || empty_aircraft {
             CursorFeedbackKind::Default
         } else {
             CursorFeedbackKind::Invalid
@@ -1402,7 +1401,7 @@ pub(super) fn capability_cursor_for_hover(
             };
         }
 
-        let is_infantry = sel_entity.category() == EntityCategory::Infantry;
+        let is_infantry = sel_entity.category().is_infantry();
 
         // 4b. Infantry garrison precedes vehicle theft, hospital, armory,
         //     transport, and grinder entry actions.
@@ -1732,7 +1731,7 @@ fn key_move_feedback(
 ) -> CursorFeedbackKind {
     let factory_refuses =
         sim.entities().get(actor_id).is_some_and(|actor| {
-            actor.category() == crate::map::entities::EntityCategory::Structure
+            actor.category().is_structure()
         }) && sim
             .building_object_move_action(actor_id, target, rules)
             .is_ok_and(|action| action == crate::sim::world::MoveAction::NoMove);
@@ -1845,7 +1844,7 @@ fn unit_repair_feedback(
         && sim
             .entities()
             .get(hover.stable_id)
-            .is_some_and(|entity| entity.category() == crate::map::entities::EntityCategory::Unit);
+            .is_some_and(|entity| entity.category().is_unit());
     if (selected == [hover.stable_id] && !self_unit_detonate)
         || hover.kind == HoverTargetKind::HiddenEnemy
     {
@@ -1879,7 +1878,7 @@ fn unit_repair_feedback(
             HealerAction::Unit(UnitRepairAction::Repair) => {
                 if rules.ares() {
                     let organic = sim.entities().get(hover.stable_id).is_some_and(|target| {
-                        target.category() == crate::map::entities::EntityCategory::Infantry
+                        target.category().is_infantry()
                             || sim
                                 .interner()
                                 .object_type(target.type_ref(), rules)
@@ -2060,7 +2059,6 @@ pub fn select_best_for_action(
     target: ActionDistanceTarget,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<u64> {
-    use crate::map::entities::EntityCategory;
     use crate::sim::combat::combat_weapon::{is_armed, weapon_damage_value};
     use crate::sim::movement::ground_pose::object_get_coords;
 
@@ -2105,7 +2103,7 @@ pub fn select_best_for_action(
             is_armed(entity, obj, sim.entities(), rules, sim.interner())
         }) {
             2
-        } else if entity.category() == EntityCategory::Structure {
+        } else if entity.category().is_structure() {
             3
         } else if obj.zip(rules).is_some_and(|(obj, rules)| {
             weapon_damage_value(entity, obj, sim.entities(), rules, sim.interner()) > 0

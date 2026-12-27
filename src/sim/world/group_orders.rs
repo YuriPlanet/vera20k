@@ -449,7 +449,7 @@ pub(super) fn adjust_staged_megamission_destinations(
                 use crate::rules::locomotor_type::{LocomotorKind, SpeedType};
                 plain_move
                     && entities.get(member.entity_id).is_some_and(|e| {
-                        e.category() == EntityCategory::Unit
+                        e.category().is_unit()
                             && e.unit_follower().is_none()
                             && e.locomotor
                                 .as_ref()

@@ -1339,7 +1339,7 @@ impl SimTeamActions for Simulation {
                     .unwrap_or_default();
                 for member in members {
                     let matches = self.entities().get(member).is_some_and(|entity| {
-                        entity.category() == EntityCategory::Unit
+                        entity.category().is_unit()
                             && self
                                 .interner()
                                 .resolve(entity.type_ref())
@@ -2642,7 +2642,7 @@ pub(super) fn team_find_target_building(
     let buildings: Vec<TargetBuilding> = entities
         .iter_sorted()
         .filter(|(_, building)| {
-            building.category() == EntityCategory::Structure
+            building.category().is_structure()
                 && building.seldom.type_facts.base_plan_type_index() == index
         })
         .map(|(id, building)| TargetBuilding {
@@ -2793,7 +2793,7 @@ fn phobos_wait_until_full_ammo(
         if ty.ammo <= 0 || member_ammo(entity, ty) >= ty.ammo {
             return None;
         }
-        let aircraft = entity.category() == EntityCategory::Aircraft;
+        let aircraft = entity.category().is_aircraft();
         let reloads = if aircraft {
             ty.airport_bound
         } else {

@@ -884,7 +884,7 @@ pub(crate) fn all_to_hunt(
             sim.commit_direct_damage_receiver(rules, registry, event, frame_effects);
             continue;
         }
-        if techno.category() == EntityCategory::Structure {
+        if techno.category().is_structure() {
             // VERA: a Battle Bunker keeps its crew (`KeepMannedBunkers=`).
             if keeps_manned_bunker(
                 &sim.substrate.entities,

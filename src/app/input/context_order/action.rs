@@ -209,7 +209,7 @@ pub(super) fn object_attack_is_admitted(
             .is_some_and(|target| target.passengers > 0);
     (kind.attack_cursor_on_friendlies && !ivan_transport)
         || (weapon.as_ref().is_some_and(|weapon| weapon.warhead.sonic)
-            && target.category() != EntityCategory::Structure
+            && !target.category().is_structure()
             && target.parasite().is_infested())
 }
 
@@ -365,7 +365,7 @@ pub(in crate::app::input) fn attack_action_with(
         rules,
         sim.interner(),
     );
-    let infiltrator = actor.category() == EntityCategory::Infantry && kind.infiltrate;
+    let infiltrator = actor.category().is_infantry() && kind.infiltrate;
     let healing_weapon = human
         && matches!(
             actor.category(),
@@ -378,7 +378,7 @@ pub(in crate::app::input) fn attack_action_with(
             rules,
             sim.interner(),
         ) < 0;
-    let healing_unit = actor.category() == EntityCategory::Unit && healing_weapon;
+    let healing_unit = actor.category().is_unit() && healing_weapon;
     // UnitClass::What_Action_OnCell 0x007404FD..0x00740522: a player's Unit
     // whose GetWeaponDamageValue(-1) (0x006F3970) is negative, an IFV with an
     // Engineer, turns Foot's Attack on a Cell into AttackSupport (0x3B), which
@@ -390,7 +390,7 @@ pub(in crate::app::input) fn attack_action_with(
     // the same negative GetWeaponDamageValue(-1) instead answers GuardArea,
     // before the deploy-fire rungs. Object healing has its own class ladder.
     if action == AttackAction::Attack
-        && actor.category() == EntityCategory::Infantry
+        && actor.category().is_infantry()
         && healing_weapon
         && matches!(target, TargetKind::Cell(..))
     {
@@ -412,7 +412,7 @@ pub(in crate::app::input) fn attack_action_with(
     // an object into Move where it may crush it (a crusher, and
     // Is_Crushable_By 0x005F6CD0), otherwise Select (0x0073FE3B).
     if action == AttackAction::Attack
-        && actor.category() == EntityCategory::Unit
+        && actor.category().is_unit()
         && let TargetKind::Entity(target_id) = *target
         && !sim.local_techno_is_active_with(control, actor_id, rules)
     {
@@ -428,7 +428,7 @@ pub(in crate::app::input) fn attack_action_with(
     // SimpleDeployer repeats SelectWeapon(NULL), then range. This returns
     // Action2, unlike the Techno control/range Action0 branch above.
     if action == AttackAction::Attack
-        && actor.category() == EntityCategory::Unit
+        && actor.category().is_unit()
         && kind.is_simple_deployer
         && actor.is_fully_deployed()
         && (!kind.deploy_fire
@@ -451,7 +451,7 @@ pub(in crate::app::input) fn attack_action_with(
     // IsCloseEnough3D (vt+0x164 0x6F7970, which asks CanFireAt on the Cell
     // under the Cell's centre; Infantry51F8BB..51F94E).
     if action == AttackAction::Attack
-        && actor.category() == EntityCategory::Infantry
+        && actor.category().is_infantry()
         && human
         && kind.deployer
         && actor.infantry_deploy_doing()
@@ -544,7 +544,7 @@ pub(in crate::app::input) fn attack_action_with(
     {
         action = AttackAction::NoMove;
     }
-    if actor.category() == EntityCategory::Structure {
+    if actor.category().is_structure() {
         // Building447366..4473C7 /4476F3..447749 inspect GetWeapon(0),
         // irrespective of SelectWeapon. These are class post-processing of
         // Attack, not a replacement range owner. A Tiberian Sun limpet mine
@@ -637,7 +637,7 @@ fn base_action(
         rules,
         sim.interner(),
     );
-    let infiltrator = actor.category() == EntityCategory::Infantry && kind.infiltrate;
+    let infiltrator = actor.category().is_infantry() && kind.infiltrate;
     let admitted = match target {
         TargetKind::Entity(target_id) => {
             human
@@ -855,7 +855,7 @@ fn aircraft_cell_attack_under_object(
     let Some(actor) = sim
         .entities()
         .get(actor_id)
-        .filter(|actor| actor.category() == EntityCategory::Aircraft)
+        .filter(|actor| actor.category().is_aircraft())
     else {
         return false;
     };
@@ -899,7 +899,7 @@ pub(in crate::app::input) fn object_action_answers_friendly(
     target_id: u64,
 ) -> bool {
     sim.entities().get(actor_id).is_some_and(|actor| {
-        actor.category() != EntityCategory::Aircraft || selected != [target_id]
+        !actor.category().is_aircraft() || selected != [target_id]
     })
 }
 
@@ -1282,7 +1282,7 @@ pub(super) fn healer_object_action_with(
             None,
         ) == AttackAction::Move;
     let keys = heal_arm_keys(key_action, modifier, force_move_key, shroud_moves);
-    if sim.entities().get(actor)?.category() != EntityCategory::Infantry {
+    if !sim.entities().get(actor)?.category().is_infantry() {
         return sim
             .unit_repair_action_with(control, actor, target, issuing_house, keys, rules)
             .map(HealerAction::Unit);

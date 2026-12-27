@@ -241,8 +241,8 @@ impl ObjectDetails {
         // attack line of a `TargetLaser=` Unit, selected or not, are drawn
         // (`target_lines`, `target_laser_draws`).
         let draws_action_line = psychically_detected
-            || (hot.is_selected() && entity.category() != EntityCategory::Structure)
-            || (entity.category() == EntityCategory::Unit
+            || (hot.is_selected() && !entity.category().is_structure())
+            || (entity.category().is_unit()
                 && hot.attack_target().target().is_some()
                 && object.is_some_and(|object| object.target_laser));
         // The first write allocates the record. Check each decoration before
@@ -258,7 +258,7 @@ impl ObjectDetails {
         if let Some(motion) = Motion::read(entity, at) {
             details.motion = Some(motion);
         }
-        if entity.category() == EntityCategory::Aircraft
+        if entity.category().is_aircraft()
             && let Some(id) = sim.carryall_drawn_cargo(entity.stable_id(), at.rules)
         {
             details.drawn_cargo = Some(id);
@@ -601,7 +601,7 @@ impl StructureArt {
         at: &Capture<'_>,
     ) -> Option<Self> {
         use crate::sim::building_art;
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return None;
         }
         let rules = at.rules;
@@ -684,7 +684,7 @@ impl Place {
         // non-building target too. The marker is authoritative when Phobos is
         // on; a converted old Structure keeps its native Techno+294 link. A
         // nonnull link itself is the native marker, not a manager-target query.
-        let airstrike_owner = if entity.category() == EntityCategory::Structure {
+        let airstrike_owner = if entity.category().is_structure() {
             if at.rules.phobos() {
                 entity
                     .airstrike_marker()
@@ -703,7 +703,7 @@ impl Place {
                 status.on_bridge(),
                 at.cells.as_ref(),
             ),
-            on_drop_pod: entity.category() == EntityCategory::Infantry
+            on_drop_pod: entity.category().is_infantry()
                 && entity.ares_drop_pod().is_some(),
             landing_base: crate::sim::movement::air_movement::aircraft_landing_base(
                 entity,
@@ -728,7 +728,7 @@ impl Place {
             ),
             jumpjet_target_facing: attack_target
                 .filter(|_| {
-                    entity.category() == EntityCategory::Infantry
+                    entity.category().is_infantry()
                         && locomotor == Some(LocomotorKind::Jumpjet)
                 })
                 .and_then(|target| {
@@ -887,7 +887,7 @@ impl ObjectRecord {
         };
         // Ground units already have their height in this frame. Aircraft
         // can have a flight override even before clearing the height limit.
-        let high_flying = (entity.category() == EntityCategory::Aircraft
+        let high_flying = (entity.category().is_aircraft()
             || place.flight_height >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32)
             && at.cells.as_ref().is_some_and(|cells| {
                 crate::sim::movement::air_movement::is_high_flying_in_query(
@@ -1779,6 +1779,17 @@ impl ObjectRecord {
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Self {
+        Self::capture_with_test_effect(entity, body_facing, status, terrain, rules, |_, _| {})
+    }
+
+    fn capture_with_test_effect(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        install: impl FnOnce(&mut crate::sim::entity_store::EntityStore, u64),
+    ) -> Self {
         let mut sim = Simulation::new();
         *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
         // A fixture may have interned the entity's names elsewhere: give the
@@ -1791,6 +1802,7 @@ impl ObjectRecord {
         }
         *sim.resolved_terrain_mut_for_test() = terrain.cloned();
         sim.entities_mut_for_test().insert(entity.clone());
+        install(sim.entities_mut_for_test(), entity.stable_id());
         *sim.entities_mut_for_test()
             .body_facing_mut_for_test(entity.stable_id())
             .unwrap() = body_facing;
@@ -1814,31 +1826,9 @@ impl ObjectRecord {
         rules: &crate::rules::ruleset::RuleSet,
         rocking: crate::sim::rocking::RockingState,
     ) -> Self {
-        let mut sim = Simulation::new();
-        *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
-        let needed = entity.type_ref().index().max(entity.owner().index()) as usize + 1;
-        let interner = sim.interner_mut_for_test();
-        while interner.len() < needed {
-            let filler = interner.len();
-            interner.intern(&format!("TEST-FILLER-{filler}"));
-        }
-        *sim.resolved_terrain_mut_for_test() = terrain.cloned();
-        sim.entities_mut_for_test().insert(entity.clone());
-        assert!(
-            sim.entities_mut_for_test()
-                .set_rocking_for_test(entity.stable_id(), Some(rocking)),
-            "inserted test entity must accept a rocking row"
-        );
-        *sim.entities_mut_for_test()
-            .body_facing_mut_for_test(entity.stable_id())
-            .unwrap() = body_facing;
-        *sim.entities_mut_for_test()
-            .status_mut_for_test(entity.stable_id())
-            .unwrap() = status;
-        PresentationFrame::of_test(&sim, rules)
-            .object(entity.stable_id())
-            .cloned()
-            .expect("the inserted entity has a record")
+        Self::capture_with_test_effect(entity, body_facing, status, terrain, rules, |store, id| {
+            assert!(store.set_rocking_for_test(id, Some(rocking)));
+        })
     }
 
     /// [`Self::of_test`] with `rocking` installed in the store column
@@ -1869,33 +1859,10 @@ impl ObjectRecord {
         rules: &crate::rules::ruleset::RuleSet,
         berserk: bool,
     ) -> Self {
-        let mut sim = Simulation::new();
-        *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
-        let needed = entity.type_ref().index().max(entity.owner().index()) as usize + 1;
-        let interner = sim.interner_mut_for_test();
-        while interner.len() < needed {
-            let filler = interner.len();
-            interner.intern(&format!("TEST-FILLER-{filler}"));
-        }
-        *sim.resolved_terrain_mut_for_test() = terrain.cloned();
-        sim.entities_mut_for_test().insert(entity.clone());
-        assert!(
-            sim.entities_mut_for_test().set_berserk_for_test(
-                entity.stable_id(),
-                crate::sim::combat::BerserkState::for_test(berserk, 0),
-            ),
-            "inserted test entity must accept a berserk row"
-        );
-        *sim.entities_mut_for_test()
-            .body_facing_mut_for_test(entity.stable_id())
-            .unwrap() = body_facing;
-        *sim.entities_mut_for_test()
-            .status_mut_for_test(entity.stable_id())
-            .unwrap() = status;
-        PresentationFrame::of_test(&sim, rules)
-            .object(entity.stable_id())
-            .cloned()
-            .expect("the inserted entity has a record")
+        Self::capture_with_test_effect(entity, body_facing, status, terrain, rules, |store, id| {
+            let state = crate::sim::combat::BerserkState::for_test(berserk, 0);
+            assert!(store.set_berserk_for_test(id, state));
+        })
     }
 
     /// [`Self::of_test_in`] with `berserk` installed in the store column

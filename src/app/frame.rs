@@ -354,6 +354,25 @@ impl App {
             };
         }
         let started = Instant::now();
+        if state
+            .match_state
+            .live_network
+            .as_ref()
+            .is_some_and(|live| live.uses_sequenced_lockstep())
+        {
+            let platform = &mut state.platform;
+            platform
+                .frame_pacer
+                .follow_screen(started, state.settings.vsync(), || {
+                    if let Some(screen) = state.external_launch.screen() {
+                        return Some(screen.millihertz());
+                    }
+                    if platform.focus.window_hidden() {
+                        return None;
+                    }
+                    platform.window.current_monitor()?.refresh_rate_millihertz()
+                });
+        }
         let mut result = RuntimeServiceResult::default();
         // A watcher catching up plays minutes of its match at once, muted,
         // with a longer budget a picture (`LocalFramePacer::permits_catch_up`).
@@ -419,11 +438,14 @@ impl App {
                     runtime.simulation.session().binary_frame(),
                 )
             });
-            result.last_frame_completed = pass.main_tick_admitted
-                && before.zip(after).is_some_and(|(before, after)| {
-                    after.0 == before.0.wrapping_add(1) && after.1 == before.1.wrapping_add(1)
+            let completed = before
+                .zip(after)
+                .filter(|_| pass.main_tick_admitted)
+                .map_or(0, |(before, after)| {
+                    crate::app::match_runtime::sim_tick::frames_completed(before, after)
                 });
-            result.completed_frames += u32::from(result.last_frame_completed);
+            result.last_frame_completed = completed > 0;
+            result.completed_frames += completed;
             attempts += 1;
             if result.quit_requested
                 || !simulation_allowed
@@ -559,6 +581,8 @@ impl App {
             &state.match_state.sim_runtime,
             state.match_state.live_network.as_ref(),
             state.match_state.paused(),
+            state.settings.vsync(),
+            started,
             &mut state.match_state.network_quality,
         );
         result
@@ -1649,10 +1673,11 @@ impl App {
 
     /// The next canonical frame and the committed frontier while that frame
     /// is due now, so the draw may wait for it (`defer_online_render`).
-    /// The render continuation is allowed only outside every modal, focus
-    /// freeze, exact-step and terminal path. The sequencer remains frame
-    /// authority. A visible window without focus still catches up: it takes
-    /// no player input, and skipping its draws changes no simulation state.
+    /// The render continuation is allowed only outside every focus freeze,
+    /// exact-step and terminal path and every modal that holds the match; an
+    /// open in-game menu does not. The sequencer remains frame authority. A
+    /// visible window without focus still catches up: it takes no player
+    /// input, and skipping its draws changes no simulation state.
     pub(super) fn next_online_render_frame(
         platform: &PlatformState,
         frame_step: &DebugFrameStep,
@@ -1662,9 +1687,8 @@ impl App {
         if *frontend.chrome.screen() != GameScreen::InGame
             || platform.focus.window_hidden()
             || crate::app::state::focus_freeze_active(platform, match_state)
-            || match_state.paused()
+            || match_state.paused_besides_menus()
             || frame_step.requested()
-            || frontend.main_menu.keyboard_dialog().is_some()
             || frontend.main_menu.shell_message_box().is_some()
             || frontend.quit_cascade.is_some()
             || match_state.scenario_exit.is_some()
@@ -2214,12 +2238,9 @@ impl App {
         state.platform.frame_pacer.clear_render_continuation();
         // A slow PC's planned picture cost is paid every pass, drawn or not: a
         // hidden spawn window's passes seldom draw, and a slow GPU never
-        // skips. The fixed switch's is paid by drawn pictures only.
+        // skips. The fixed switch's is paid by drawn pictures only (below).
         let slow = crate::app::spawn_launch::SpawnSlowPc::of(&state.external_launch);
         crate::app::spawn_launch::SpawnSlowPc::spend(slow.draw);
-        if matches!(pass, FramePass::Draw) {
-            crate::app::spawn_launch::SpawnSlowPc::spend(slow.drawn);
-        }
         #[cfg(feature = "telemetry-dashboard")]
         crate::app::telemetry_capture::synchronize_observer(
             &mut state.diag,
@@ -2579,6 +2600,7 @@ impl App {
         let picture_cpu = crate::app::diagnostics::perf_recorder::CpuStart::now();
         let draw_started = Instant::now();
         state.diag.frame_timer.sample(draw_started);
+        crate::app::spawn_launch::SpawnSlowPc::spend(slow.drawn);
         let picture_cost = state.external_launch.cost_span();
 
         // A finished teardown slide destroys its dialog and runs the result
@@ -2692,6 +2714,9 @@ impl App {
         // With VSync the acquire waits for a free picture, for most of a
         // refresh once two are queued: the draw's wait, not its work.
         let acquire_started = Instant::now();
+        if let Some(screen) = state.external_launch.screen() {
+            screen.wait_for_picture();
+        }
         let Some(output) = state
             .renderer
             .gpu
@@ -4446,6 +4471,9 @@ impl App {
         let submission = state.renderer.gpu.hand_off_frame(encoder, output);
         crate::app::startup_timing::first_frame_submitted();
         let presented_at = Instant::now();
+        if let Some(screen) = state.external_launch.screen() {
+            screen.present(presented_at);
+        }
         // Startup is logged before the window exists. For update diagnostics,
         // distinguish that from presenting the first usable main menu.
         if presented_shell == PresentedShell::MainMenu
@@ -4513,7 +4541,7 @@ impl App {
                         frame
                             .objects()
                             .filter(|object| {
-                                object.category() != crate::map::entities::EntityCategory::Structure
+                                !object.category().is_structure()
                                     && object.is_object_alive()
                                     && !object.in_limbo()
                             })
@@ -4585,10 +4613,10 @@ impl App {
             screen_wait,
         );
         if battlefield {
-            state
-                .match_state
-                .network_quality
-                .record_present(presented_at);
+            let quality = &mut state.match_state.network_quality;
+            quality.record_present(presented_at);
+            let drawn_in = presented_at.saturating_duration_since(draw_started);
+            quality.record_draw(drawn_in.saturating_sub(screen_wait), screen_wait);
         }
         if let Some(completed) = state
             .match_state
@@ -4670,7 +4698,8 @@ impl App {
             shell_capture.is_some() || hidden_run.is_some(),
             runtime_pass.screen_shake_offset,
             picture_clock,
-        );
+        )
+        .filter(|_| state.external_launch.screen().is_none());
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.chrome.shell_route(),

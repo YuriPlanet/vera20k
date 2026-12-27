@@ -181,7 +181,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             counts = TrafficCounts::default();
             reported_at = Instant::now();
         }
-        let (length, source) = match socket.recv_from(&mut buffer) {
+        let (length, source) = match receive(&socket, &mut buffer) {
             Ok(packet) => packet,
             Err(error) => match receive_error(&error, cfg!(windows)) {
                 ReceiveError::Continue => continue,
@@ -210,6 +210,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(error) => counts.reject(error),
         }
     }
+}
+
+/// Waits up to the socket's read timeout for a datagram, then takes it.
+fn receive(socket: &UdpSocket, buffer: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+    // On Windows a receive whose timeout runs out as a datagram arrives can drop
+    // it. A peek leaves it queued. It leaves a datagram longer than the buffer
+    // and a port-unreachable notice queued too, so after any error but a timeout
+    // the receive still runs and clears them.
+    if cfg!(windows)
+        && let Err(error) = socket.peek_from(buffer)
+        && matches!(
+            error.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        )
+    {
+        return Err(error);
+    }
+    socket.recv_from(buffer)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -318,6 +336,93 @@ mod tests {
         );
         assert!(parse_local_room("00112233-4455-6677-8899-aabbccddeeff").is_err());
         assert!(parse_local_room("00112233445566778899aabbccddeefg").is_err());
+    }
+
+    #[test]
+    fn every_datagram_is_received_once_an_oversized_one_too() {
+        let relay = UdpSocket::bind("127.0.0.1:0").unwrap();
+        relay
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let address = relay.local_addr().unwrap();
+        let player = UdpSocket::bind("127.0.0.1:0").unwrap();
+        for length in [MAX_DATAGRAM + 9, 40, 50] {
+            player.send_to(&vec![7; length], address).unwrap();
+        }
+        let mut buffer = [0; MAX_DATAGRAM + 1];
+        // Windows reports the oversized one as an error; other systems cut it off.
+        match receive(&relay, &mut buffer) {
+            Ok((length, _)) => assert!(length > MAX_DATAGRAM),
+            Err(error) => assert_eq!(
+                receive_error(&error, cfg!(windows)),
+                ReceiveError::MalformedDatagram
+            ),
+        }
+        assert_eq!(receive(&relay, &mut buffer).unwrap().0, 40);
+        assert_eq!(receive(&relay, &mut buffer).unwrap().0, 50);
+        relay
+            .set_read_timeout(Some(Duration::from_millis(1)))
+            .unwrap();
+        let error = receive(&relay, &mut buffer).unwrap_err();
+        assert_eq!(receive_error(&error, cfg!(windows)), ReceiveError::Continue);
+    }
+
+    #[test]
+    fn no_datagram_is_lost_as_a_wait_runs_out() {
+        // Windows drops one that lands at that moment only now and then, so many
+        // sockets wait side by side and theirs land at every point of a wait.
+        // Without the peek, 24 of 25 runs failed on x64 Windows.
+        const EACH: usize = 100;
+        let relays: Vec<_> = (0..64)
+            .map(|_| {
+                let relay = UdpSocket::bind("127.0.0.1:0").unwrap();
+                relay
+                    .set_read_timeout(Some(Duration::from_millis(6)))
+                    .unwrap();
+                relay
+            })
+            .collect();
+        let player = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let received = std::thread::scope(|scope| {
+            let waiting: Vec<_> = relays
+                .iter()
+                .map(|relay| {
+                    scope.spawn(move || {
+                        let mut buffer = [0; MAX_DATAGRAM + 1];
+                        let (mut received, mut empty_waits) = (0, 0);
+                        // 500 empty waits take seconds, so the rest are lost.
+                        while received < EACH && empty_waits < 500 {
+                            match receive(relay, &mut buffer) {
+                                Ok(_) => (received, empty_waits) = (received + 1, 0),
+                                Err(error) => {
+                                    assert_eq!(
+                                        receive_error(&error, cfg!(windows)),
+                                        ReceiveError::Continue
+                                    );
+                                    empty_waits += 1;
+                                }
+                            }
+                        }
+                        received
+                    })
+                })
+                .collect();
+            for _ in 0..EACH {
+                for pair in relays.chunks(2) {
+                    for relay in pair {
+                        player
+                            .send_to(&[7; 40], relay.local_addr().unwrap())
+                            .unwrap();
+                    }
+                    std::thread::sleep(Duration::from_micros(500));
+                }
+            }
+            waiting
+                .into_iter()
+                .map(|relay| relay.join().unwrap())
+                .sum::<usize>()
+        });
+        assert_eq!(received, EACH * relays.len());
     }
 
     #[test]

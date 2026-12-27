@@ -274,7 +274,7 @@ fn promotion_targets(
                 entity.owner() == owner
                     && status.is_object_alive()
                     && !status.is_dying()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
+                    && !entity.category().is_structure()
                     && entity.veterancy.rank_kind()
                         != crate::sim::combat::veterancy::VeterancyRank::Elite
             })
@@ -924,7 +924,7 @@ impl Simulation {
                         let (entity, mut hot) = entry.into_hot_mut();
                         hot.health_mut().set(object.strength);
                         healed_structure |=
-                            entity.category() == crate::map::entities::EntityCategory::Structure;
+                            entity.category().is_structure();
                     }
                 },
             );
@@ -937,7 +937,7 @@ impl Simulation {
         }
         if pending & 2 != 0 {
             self.substrate.entities.for_each_entry_mut(
-                |cat| cat != crate::map::entities::EntityCategory::Structure,
+                |cat| !cat.is_structure(),
                 |entry| {
                     let status = entry.status();
                     let entity = entry.get();
@@ -991,7 +991,7 @@ impl Simulation {
         let mut stopped = false;
         let interner = &self.interner;
         self.substrate.entities.for_each_entry_mut(
-            |cat| cat == crate::map::entities::EntityCategory::Structure,
+            |cat| cat.is_structure(),
             |entry| {
                 let status = entry.status();
                 let health = entry.health();

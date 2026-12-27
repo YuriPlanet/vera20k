@@ -218,7 +218,7 @@ pub(super) fn admit_attacker_fire<'r>(
         );
     }
     let is_garrison = snap.garrison.is_some();
-    let infantry_fire = snap.category == EntityCategory::Infantry;
+    let infantry_fire = snap.category.is_infantry();
     // Only the infantry arms read the sequences.
     let sequences = if infantry_fire {
         world
@@ -325,7 +325,7 @@ pub(super) fn admit_attacker_fire<'r>(
     // Phobos `UnitClass_UpdateFiring_OmniFireTurnToTarget @ 0x00736E6E` runs
     // for this visit even when Phase 3's answer was dropped, so ask it here
     // before the OK/REARM arm fires.
-    if snap.category == EntityCategory::Unit
+    if snap.category.is_unit()
         && matches!(
             code,
             fire_error::FireError::Ok | fire_error::FireError::Rearm
@@ -538,7 +538,7 @@ pub(crate) fn unit_reaches_fire_update_entity(
     status: crate::sim::entity_store::HotStatus,
     health: super::Health,
 ) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity.is_ai_alive_with(status, health)
         && !status.is_warped_out()
 }
@@ -749,7 +749,7 @@ pub(crate) fn heal_weapon_drops_target(
         .map_or(0, |object| object.strength);
     // The infantry hook's IsDamagedTechno asks `ratio < 1.0`, so 0/0 drops
     // there; the unit hook's `ratio >= 1.0` keeps it, as the stock test does.
-    if rules.ares() && class == EntityCategory::Infantry {
+    if rules.ares() && class.is_infantry() {
         return core.health().compare_ratio(strength, 1.0)
             != crate::util::native_x87::MaskedX87Ordering::Less;
     }
@@ -1128,7 +1128,7 @@ pub(super) fn try_prepare_shot(
     let weapon_record =
         combat_weapon::get_weapon_record(firer, obj, selected.index, entities, rules, interner);
     let alternate_single_burst = rules.alternates_single_burst_unit_sides()
-        && snap.category == EntityCategory::Unit
+        && snap.category.is_unit()
         && weapon.burst == 1
         && weapon_record
             .as_ref()
@@ -1233,7 +1233,7 @@ pub(super) fn try_prepare_shot(
     let current_target_coord = (delivery.ballistic && !weapon.lobber)
         .then(|| tarcom.and_then(target_location))
         .flatten();
-    let pivot_z = if snap.category == EntityCategory::Infantry {
+    let pivot_z = if snap.category.is_infantry() {
         fire.coord.z
     } else {
         raw_source.z
@@ -1246,7 +1246,7 @@ pub(super) fn try_prepare_shot(
             TargetKind::Entity(id) => entities.get_if_object_alive(id),
             TargetKind::Cell(_, _) => None,
         })
-        .filter(|t| t.category() == EntityCategory::Structure)
+        .filter(|t| t.category().is_structure())
         .and_then(|t| interner.object_type(t.type_ref(), rules))
         .map(|target_type| {
             rules
@@ -1526,7 +1526,7 @@ fn firepower_stages(
         }),
         // `+0x2E4` on a non-building: a unit installed in a Tank Bunker.
         bunkered: firer
-            .filter(|firer| firer.category() != EntityCategory::Structure)
+            .filter(|firer| !firer.category().is_structure())
             .and_then(|firer| firer.bunker.link().installed_in())
             .map(|_| {
                 let multiplier = if rules.phobos() {
@@ -1625,11 +1625,11 @@ pub(crate) fn bullet_init_firepower_multiplier(
     let object = interner.object_type(firer.type_ref(), rules);
     // Phobos' helper applies the occupancy multiplier from the building
     // type's flags, not from whether an occupant is present.
-    let occupied = firer.category() == EntityCategory::Structure
+    let occupied = firer.category().is_structure()
         && object.is_some_and(|object| {
             object.can_be_occupied && object.can_occupy_fire && object.max_number_occupants > 0
         });
-    let bunker = (firer.category() != EntityCategory::Structure)
+    let bunker = (!firer.category().is_structure())
         .then(|| {
             firer
                 .bunker
@@ -1739,7 +1739,7 @@ fn reveal_on_fire(
             || (session.current_house() == Some(house)
                 && firer.seldom.discovery.discovered_by_current_house());
         if owned || discovered {
-            if owned && firer.category() == EntityCategory::Aircraft {
+            if owned && firer.category().is_aircraft() {
                 continue;
             }
             let shrouded = match resolved_terrain.as_ref() {
@@ -1924,7 +1924,7 @@ fn snapshot_get_rof_for_occupant(
 ) -> i32 {
     let firer = substrate.entities.get_if_object_alive(snap.stable_id);
     let bunker = firer
-        .filter(|entity| entity.category() != EntityCategory::Structure)
+        .filter(|entity| !entity.category().is_structure())
         .and_then(|entity| entity.bunker.link().installed_in())
         .and_then(|id| substrate.entities.get_if_object_alive(id))
         .and_then(|building| interner.object_type(building.type_ref(), rules));
@@ -1934,13 +1934,13 @@ fn snapshot_get_rof_for_occupant(
             // GetROF6FCFA9: a Building with more than one round returns1
             // before weapon queries and the ordinary ROF variation draw.
             building_ammo: firer
-                .filter(|entity| entity.category() == EntityCategory::Structure)
+                .filter(|entity| entity.category().is_structure())
                 .and_then(|entity| entity.ammo())
                 .map(|ammo| ammo.current()),
             weapon: rof_weapon,
             live,
             burst_index,
-            unit_burst_delays: (snap.category == EntityCategory::Unit).then_some(obj.burst_delays),
+            unit_burst_delays: (snap.category.is_unit()).then_some(obj.burst_delays),
             house_rof: houses
                 .get(&snap.owner)
                 .map_or(crate::util::native_x87::NativeF64Bits::ONE, |house| {
@@ -1989,7 +1989,7 @@ fn snapshot_get_rof_for_occupant(
             // were inside. OccupyROFMultiplier= is a YR/Ares rule absent from
             // retail RA2, so keep its RA2 value at identity (1.0).
             occupants: snap.garrison.as_ref().map(|gs| gs.occupant_count),
-            bunkered: snap.category != EntityCategory::Structure
+            bunkered: !snap.category.is_structure()
                 && firer.is_some_and(|firer| {
                     matches!(
                         firer.bunker.link(),
@@ -2077,7 +2077,7 @@ pub(super) fn emit_admitted_fire(
 ) -> Option<u64> {
     // Infantry51DF70 clears68D for every direct FireAt caller, including
     // Guard521432 and a launch subsequently refused by Techno6FDD50.
-    if shot.snap.category == EntityCategory::Infantry
+    if shot.snap.category.is_infantry()
         && let Some(actor) = world.substrate.entities.get_mut_if_object_alive(shot.snap.stable_id)
     {
         actor.mission_leaf.set_foot_firing_sequence(0);
@@ -2674,13 +2674,13 @@ fn fireat_tail(
     }
     if weapon.fire_once {
         // Native Abstract+0x14 bit 4 admits Foot receivers, not buildings.
-        if snap.category != EntityCategory::Structure {
+        if !snap.category.is_structure() {
             // Phobos `TechnoClass_FireAt_FireOnce`
             // (`Ext/Techno/Hooks.Firing.cpp:899-911`, hook `0x6FF905`):
             // inside the Foot + non-null team branch, before
             // `TeamClass::Assign_Mission_Target` (`0x006E9050`), an infantry
             // firer marks the next null-target assignment to skip Do_Action.
-            let mark_skip_reset = snap.category == EntityCategory::Infantry
+            let mark_skip_reset = snap.category.is_infantry()
                 && !weapon.fire_once_reset_sequence(rules.phobos())
                 && world.team_script_vm.team_of(snap.stable_id).is_some();
             if mark_skip_reset && let Some(firer) = world.substrate.entities.get_mut_if_object_alive(snap.stable_id)
@@ -3281,7 +3281,7 @@ pub(crate) fn tick_combat(
         let Some(actor) = world.substrate.entities.get_mut_if_object_alive(id) else {
             continue;
         };
-        let visit = if actor.category() == EntityCategory::Unit {
+        let visit = if actor.category().is_unit() {
             FireVisit::UnitTarget(id)
         } else {
             if actor.mission_leaf.as_infantry().is_none() {

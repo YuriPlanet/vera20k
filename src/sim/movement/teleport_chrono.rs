@@ -163,7 +163,7 @@ impl Simulation {
             return Ok(false);
         }
         let category = actor.category();
-        let infantry = category == EntityCategory::Infantry;
+        let infantry = category.is_infantry();
         if actor.locomotor.is_none() {
             return Err("ChronoWarpTo actor has no locomotor".into());
         }
@@ -251,7 +251,7 @@ impl Simulation {
         if cells.flags(cell_at_coord) & CELL_FLAG_BRIDGE != 0 {
             coord.z = super::ground_pose::deck_surface_z(&cells, cell_at_coord, coord.z);
         }
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             locomotor_mark_all_occupation_bits(
                 &mut self.substrate,
                 &mut self.lifecycle_test_events,
@@ -1027,7 +1027,7 @@ pub(crate) fn chrono_update_position(
     let Some(owner) = substrate.entities.get(id) else {
         return;
     };
-    let owner_infantry = owner.category() == EntityCategory::Infantry;
+    let owner_infantry = owner.category().is_infantry();
     let target = (coord.x / 256, coord.y / 256);
     let member = crate::sim::superweapon::cell_grid::selected_cell_list(
         map.resolved_terrain.as_ref(),
@@ -1360,7 +1360,7 @@ fn ares_chrono_make_room(
                 .is_none_or(|object| object.ares_chronoshift().crushable);
             (
                 Some(other),
-                entity.category() == EntityCategory::Infantry,
+                entity.category().is_infantry(),
                 crate::sim::superweapon::invulnerability::is_invulnerable(
                     entity.invulnerability(),
                     frame,
@@ -1419,7 +1419,7 @@ fn chrono_telefrag(
     };
     let iron_curtained =
         crate::sim::superweapon::invulnerability::is_invulnerable(entity.invulnerability(), frame);
-    if !iron_curtained && entity.category() == EntityCategory::Infantry && owner_infantry {
+    if !iron_curtained && entity.category().is_infantry() && owner_infantry {
         let at = super::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
         if at == coord {
             chrono_c4_kill(entities, call_follow_ups, interner, other, rules);
@@ -1658,7 +1658,7 @@ impl Simulation {
         // `JumpJet=` Unit goes straight to `0x00718A66`, whose water-tile,
         // non-infantry arm sinks it with no kill booked.
         let hover = if rules.ares() {
-            let unit = (water_tile && category == EntityCategory::Unit)
+            let unit = (water_tile && category.is_unit())
                 .then(|| {
                     let (entity, status) = self.substrate.entities.get_with_status(id)?;
                     let object = self.object_type(entity.type_ref(), rules)?;
@@ -1679,7 +1679,7 @@ impl Simulation {
         let road = land == LandType::Road.as_index() as i32;
         let bridge = flags & CELL_FLAG_BRIDGE != 0;
         let naval_out_of_place = naval && (bridge || road);
-        let infantry = category == EntityCategory::Infantry;
+        let infantry = category.is_infantry();
         if land == LandType::Water.as_index() as i32 && !hover && !naval && !infantry && !bridge {
             self.chrono_warp_sink(id, rules, registry, effects);
             // `0x007189BE..0x007189F5`: the kill goes to the Magnetron that

@@ -108,7 +108,7 @@ fn parent_id(sim: &mut Simulation, category: EntityCategory, id: u64) -> u64 {
     let owner = sim.interner.intern("Americans");
     let ty = sim
         .interner
-        .intern(if category == EntityCategory::Structure {
+        .intern(if category.is_structure() {
             "LIGHT"
         } else {
             "TANK"
