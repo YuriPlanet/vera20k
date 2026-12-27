@@ -54,7 +54,7 @@ pub(crate) fn reopen_lan_room(state: &mut AppState) {
         return;
     }
     match rematch {
-        NetworkRoomReturn::LanHost
+        NetworkRoomReturn::LanHost { dropships }
             if !crate::app::lan_service::unavailable(
                 state.platform.capture.running(),
                 state.match_state.lan_service.as_ref(),
@@ -65,6 +65,9 @@ pub(crate) fn reopen_lan_room(state: &mut AppState) {
                 .multiplayer_shell_runtime
                 .lan_create_observer();
             leave(state, LanLobbyStep::Create { observe });
+            if dropships {
+                state.match_state.session.keep_network_dropships();
+            }
         }
         NetworkRoomReturn::LanGuest { host, game_id, .. } => {
             let text = crate::i18n::tr_fill("VERA:LanWaitingForHost", &[("host", &host)]);

@@ -49,6 +49,26 @@ impl EntityCategory {
     pub const fn is_foot(self) -> bool {
         matches!(self, Self::Unit | Self::Infantry | Self::Aircraft)
     }
+
+    /// Whether the object is a `BuildingClass` structure.
+    pub const fn is_structure(self) -> bool {
+        matches!(self, Self::Structure)
+    }
+
+    /// Whether the object is an `InfantryClass` soldier.
+    pub const fn is_infantry(self) -> bool {
+        matches!(self, Self::Infantry)
+    }
+
+    /// Whether the object is a `UnitClass` vehicle or ship.
+    pub const fn is_unit(self) -> bool {
+        matches!(self, Self::Unit)
+    }
+
+    /// Whether the object is an `AircraftClass` air unit.
+    pub const fn is_aircraft(self) -> bool {
+        matches!(self, Self::Aircraft)
+    }
 }
 
 impl From<crate::rules::object_type::ObjectCategory> for EntityCategory {
@@ -229,19 +249,19 @@ pub fn parse_map_entities(ini: &IniFile, signed_new_ini_format: i32) -> Vec<MapE
         entities.len(),
         entities
             .iter()
-            .filter(|e| e.category == EntityCategory::Unit)
+            .filter(|e| e.category.is_unit())
             .count(),
         entities
             .iter()
-            .filter(|e| e.category == EntityCategory::Aircraft)
+            .filter(|e| e.category.is_aircraft())
             .count(),
         entities
             .iter()
-            .filter(|e| e.category == EntityCategory::Infantry)
+            .filter(|e| e.category.is_infantry())
             .count(),
         entities
             .iter()
-            .filter(|e| e.category == EntityCategory::Structure)
+            .filter(|e| e.category.is_structure())
             .count(),
     );
 
@@ -482,16 +502,16 @@ fn parse_common_fields(fields: &[&str], category: EntityCategory, key: &str) -> 
         category,
         sub_cell: 0,
         veterancy,
-        high: matches!(category, EntityCategory::Unit) && atoi_flag(fields.get(10).copied()),
+        high: category.is_unit() && atoi_flag(fields.get(10).copied()),
         mission,
         recruitable_a,
         recruitable_b,
-        group: if category == EntityCategory::Structure {
+        group: if category.is_structure() {
             -1
         } else {
             fields.get(9).map_or(-1, |value| crt_atoi(value))
         },
-        follows: if category == EntityCategory::Unit {
+        follows: if category.is_unit() {
             fields.get(11).map(|value| crt_atoi(value))
         } else {
             None
@@ -501,7 +521,7 @@ fn parse_common_fields(fields: &[&str], category: EntityCategory, key: &str) -> 
         structure_ai_repairable: false,
         structure_online: true,
         trigger_tag: fields
-            .get(if category == EntityCategory::Structure {
+            .get(if category.is_structure() {
                 6
             } else {
                 7

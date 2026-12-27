@@ -563,7 +563,7 @@ pub(super) fn building_c4_alarm_stage(
     rules: &RuleSet,
 ) -> bool {
     if !rules.npatch_fixes()
-        || health.fatal_category != EntityCategory::Structure
+        || !health.fatal_category.is_structure()
         || event.warhead_ref != ctx.interner.intern(&rules.bridge_warheads.c4_name)
     {
         return false;
@@ -623,7 +623,7 @@ pub(super) fn bunker_release_on_death(
     fatal_category: EntityCategory,
     rules: &RuleSet,
 ) {
-    if fatal_category == EntityCategory::Unit
+    if fatal_category.is_unit()
         && let Some(bunker) =
             entity_phases::dying_unit_bunker(&ctx.substrate.entities, event.target_id)
     {
@@ -689,7 +689,7 @@ pub(super) fn death_postlude_plan(
     }
     // A building that outlives the blow had its bunker released ahead of the
     // saved-contact loop in `handle_death`.
-    let outlives = fatal_category == EntityCategory::Structure
+    let outlives = fatal_category.is_structure()
         && entity_phases::building_outlives_blow(
             ctx.entities,
             target_id,
@@ -836,7 +836,7 @@ pub(super) fn should_report_team_damage(
         && ctx
             .entities
             .category_of(target_id)
-            .is_some_and(|category| category != EntityCategory::Structure)
+            .is_some_and(|category| !category.is_structure())
 }
 
 /// The read-only fields the Foot survivor tail's entry decision may inspect.
@@ -914,7 +914,7 @@ pub(super) fn foot_tail_after_idle(
             .get(target_id)
             .map_or((false, false), |target| {
                 (
-                    target.category() == EntityCategory::Infantry,
+                    target.category().is_infantry(),
                     target.locomotor.is_some(),
                 )
             });
@@ -1039,7 +1039,7 @@ pub(super) fn computer_unit_damage_response(
                 | damage::DamageState::Yellow
                 | damage::DamageState::Red
         )
-        || ctx.substrate.entities.category_of(target_id) != Some(EntityCategory::Unit)
+        || !ctx.substrate.entities.category_of(target_id).is_some_and(|c| c.is_unit())
         || ctx.team_script_vm.team_of(target_id).is_some()
     {
         return false;
@@ -1086,6 +1086,6 @@ pub(super) fn should_run_building_hit_response(
     // outlives the blow (`building_outlives_blow`) and stays alive at
     // Health 0, so it still enters the block.
     health.state != damage::DamageState::AlreadyDead
-        && ctx.entities.category_of(target_id) == Some(EntityCategory::Structure)
+        && ctx.entities.category_of(target_id).is_some_and(|c| c.is_structure())
         && ctx.entities.is_object_alive(target_id)
 }

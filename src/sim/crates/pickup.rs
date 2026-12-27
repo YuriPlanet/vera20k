@@ -400,7 +400,7 @@ pub(crate) fn multiplayer_eligible_slot(
             ) && speed_gains()
                 // Ares Speed1@1005F9D0 returns481D52 directly after its
                 // Ext+90 check, bypassing the stock Aircraft(+2C==2) gate.
-                && (rules.ares() || actor.category() != EntityCategory::Aircraft)
+                && (rules.ares() || !actor.category().is_aircraft())
         }
         // `0x00481D0B`: an actor already boosted, or unarmed (`Is_Armed`).
         POWERUP_FIREPOWER => {

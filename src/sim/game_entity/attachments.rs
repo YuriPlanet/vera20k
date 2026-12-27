@@ -8,7 +8,6 @@ impl Attachments {
     const EMPTY: Self = Self {
         emp: Sparse::EMPTY,
         foot_air: None,
-        voxel_recoil: None,
         rare_links: Sparse::EMPTY,
         passenger_role: Sparse::EMPTY,
         pending_entry: crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
@@ -24,8 +23,6 @@ impl Attachments {
         gattling: Sparse::EMPTY,
         low_bridge_tube_state: None,
         temporal: Sparse::EMPTY,
-        damage_fires: Sparse::EMPTY,
-        rocking: None,
         kratos_aircraft_attitude: None,
     };
 }
@@ -301,66 +298,5 @@ impl GameEntity {
         if self.has_attachments() || state != *TemporalState::sparse_default() {
             self.attachments_mut().temporal.set_value(state);
         }
-    }
-
-    /// The damage-fire transition cache and its animation slots.
-    #[inline]
-    pub fn damage_fires(&self) -> &DamageFires {
-        &self.attachments().damage_fires
-    }
-
-    #[inline]
-    pub fn damage_fires_is_stored(&self) -> bool {
-        self.attachments().damage_fires.is_stored()
-    }
-
-    #[inline]
-    pub fn damage_fires_mut(&mut self) -> &mut DamageFires {
-        &mut self.attachments_mut().damage_fires
-    }
-
-    /// The body-rocking state, once a producer has created it.
-    #[inline]
-    pub fn rocking(&self) -> Option<&RockingState> {
-        self.attachments.as_deref()?.rocking.as_deref()
-    }
-
-    /// The body-rocking state, created at its native zero on the first
-    /// producer's write.
-    #[inline]
-    pub fn rocking_mut(&mut self) -> &mut RockingState {
-        self.attachments_mut()
-            .rocking
-            .get_or_insert_with(Box::default)
-    }
-
-    #[inline]
-    pub fn rocking_if_stored_mut(&mut self) -> Option<&mut RockingState> {
-        self.attachments.as_deref_mut()?.rocking.as_deref_mut()
-    }
-
-    /// Install or remove the body-rocking state. Removing it from an object
-    /// without attachments allocates nothing.
-    pub fn set_rocking(&mut self, state: Option<RockingState>) {
-        if state.is_some() || self.has_attachments() {
-            self.attachments_mut().rocking = state.map(Box::new);
-        }
-    }
-
-    /// Borrow an existing slot directly. For an actor with no attachments,
-    /// allocate only if the writer actually supplied a rocking state.
-    pub fn with_rocking_slot<R>(
-        &mut self,
-        write: impl FnOnce(&mut Option<Box<RockingState>>) -> R,
-    ) -> R {
-        if let Some(fields) = self.attachments.as_deref_mut() {
-            return write(&mut fields.rocking);
-        }
-        let mut slot = None;
-        let result = write(&mut slot);
-        if slot.is_some() {
-            self.attachments_mut().rocking = slot;
-        }
-        result
     }
 }

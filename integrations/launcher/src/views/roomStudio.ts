@@ -1152,6 +1152,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         rm.autoReady = true;
         rm.startSuppressedAutoReady = false;
         rm.hostOptions = stripPreservedHostOptionsForReset(rm.hostOptions);
+        for (const seat of r.seats) delete seat.seatCredits;
         rememberRules(r.options);
         r.revision++;
         ctx.renderAll();

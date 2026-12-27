@@ -32,7 +32,7 @@ fn marked_structure_movement_cells<'a>(
     interner: &StringInterner,
     rules: &'a RuleSet,
 ) -> impl Iterator<Item = (u16, u16)> + 'a {
-    let marked = entity.category() == EntityCategory::Structure && status.cell_marked();
+    let marked = entity.category().is_structure() && status.cell_marked();
     marked
         .then(|| {
             let object_type = interner.object_type(entity.type_ref(), rules);

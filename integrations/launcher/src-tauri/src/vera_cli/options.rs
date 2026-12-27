@@ -64,6 +64,7 @@ fn game_options(
             .map_err(|_| "PROFILE_BUSY")?;
     }
     let output = (|| {
+        super::require_game_program(exe).map_err(std::io::Error::other)?;
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

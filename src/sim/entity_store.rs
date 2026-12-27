@@ -39,6 +39,7 @@ use vera20k_sim_storage::sim::slots::Slots;
 mod blocker_changes;
 mod classes;
 mod components;
+mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
 mod ground_motion;
@@ -49,8 +50,10 @@ mod layout;
 mod mut_views;
 mod records;
 mod rest;
+mod rocking;
 mod turn;
 mod views;
+mod voxel_recoil;
 mod walks;
 
 pub use walks::DescendingIds;
@@ -67,9 +70,13 @@ pub use rest::{RestDecision, RestState};
 pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
+use crate::sim::anim_class::damage_fire_state::DamageFires;
+use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
+use crate::util::sparse::Sparse;
 
 pub use crate::sim::authority_tokens::{
     AirMembershipAuthority, AnimHolderAuthority, OwnerChangeAuthority, UnreadNamesAuthority,
@@ -146,6 +153,19 @@ struct Columns {
     /// Dense slot-indexed SoA hot per-frame component columns (authoritative,
     /// joined to each actor when saving). Row placement keeps the columns aligned.
     hot: components::HotComponents,
+    /// Damage-fire transition cache and animation slots, slot-aligned with
+    /// `slots.ids()`. An absent row reads as the default; `insert` stores
+    /// `Sparse::EMPTY` and a load transfers the wire's value by move.
+    damage_fires: Vec<Sparse<DamageFires>>,
+    /// Voxel turret/barrel recoil, slot-aligned with `slots.ids()`.
+    /// `Some` only for types enabling `TurretRecoil` at construction; the
+    /// payload is boxed so ordinary actors carry only the 8-byte pointer.
+    voxel_recoil: Vec<Option<Box<VoxelRecoil>>>,
+    /// Body rocking, slot-aligned with `slots.ids()`. `None` until a
+    /// producer's first write materialises a `Box`; `Some(default)` is a
+    /// real saved/hash state, distinct from `None`. `insert` installs
+    /// `None` and a load transfers the wire's value by move.
+    rocking: Vec<Option<Box<RockingState>>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.
@@ -270,7 +290,7 @@ impl EntityStore {
     #[inline]
     fn note_blocker_source(&mut self, id: u64, slot: usize) {
         self.touched.record_access();
-        if !self.touched.buildings_only || self.cols.classes.live(slot) == EntityCategory::Structure
+        if !self.touched.buildings_only || self.cols.classes.live(slot).is_structure()
         {
             self.touched
                 .blockers

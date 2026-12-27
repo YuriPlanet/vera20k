@@ -15,7 +15,7 @@
 //
 // Bind groups:
 //   group 0: camera uniform
-//   group 1: atlas (R8Uint), and VERA's HD page beside it (R8Uint, 1x1 when
+//   group 1: atlas (R8Uint), and VERA's HD page beside it (RG8Uint, 1x1 when
 //   the page has none)
 //   group 2: palette (Rgba8UnormSrgb) + house_ramp (Rgba8UnormSrgb) + sampler
 //   (sRGB format → sampler returns linear RGB; the tint is applied after
@@ -37,9 +37,7 @@ struct Camera {
 @group(0) @binding(0) var<uniform> camera: Camera;
 
 @group(1) @binding(0) var atlas: texture_2d<u32>;
-// VERA-only, experimental (docs/en/zoom-one-pass.md): the page's pictures at
-// twice the resolution (`vxl_raster::VxlHd`, `UnitAtlas::upload`), 0 where a
-// picture has none; a 1x1 placeholder on a page without any.
+// Double-resolution index and presence, or a 1x1 placeholder.
 @group(1) @binding(1) var atlas_hd: texture_2d<u32>;
 
 @group(2) @binding(0) var palette: texture_2d<f32>;
@@ -310,35 +308,35 @@ fn voxel_source_rgb(index: u32, remap_row: u32, source_palette: u32) -> vec3f {
     return textureLoad(palette, vec2i(i32(index), i32(source_palette)), 0).rgb;
 }
 
-// The palette index at `uv`. VERA-only, experimental (docs/en/zoom-one-pass.md):
-// while the camera zooms in (only the one-pass battlefield draws with a zoom
-// above 1) a page with an HD page reads the HD index there instead, so a
-// model with more voxels than its 1x picture has pixels shows them. The 1x
-// picture keeps the silhouette: a 1x hole stays a hole, and an HD hole shows
-// the 1x index. Palette, house ramp, light and Z are the 1x pixel's. Before
-// `apply_fx`: the packed voxel raster shares this prefix (`terrain_packed_voxel.wgsl`).
-fn voxel_byte_at(uv: vec2f) -> u32 {
-    let atlas_size: vec2f = vec2f(textureDimensions(atlas));
-    let byte = textureLoad(atlas, vec2i(uv * atlas_size), 0).r;
-    let hd_size = textureDimensions(atlas_hd);
-    if byte == 0u || camera.zoom <= 1.0 || hd_size.x <= 1u {
-        return byte;
+// Stable HD pages grow vertically. The native UVs always address the
+// original page, so compute texels from its full size even on a short page.
+// Red is the index, green says whether the sprite has an HD image. A zero
+// index inside that image is transparent, including on the outer contour.
+fn voxel_hd_sample(uv: vec2f) -> vec2u {
+    let size = textureDimensions(atlas_hd);
+    if size.x <= 1u {
+        return vec2u(0u);
     }
-    let hd_coord = vec2i(clamp(uv * vec2f(hd_size), vec2f(0.0), vec2f(hd_size) - 1.0));
-    let hd = textureLoad(atlas_hd, hd_coord, 0).r;
-    return select(byte, hd, hd != 0u);
+    let full = vec2f(textureDimensions(atlas)) * 2.0;
+    let coord = vec2u(clamp(uv * full, vec2f(0.0), full - 1.0));
+    if any(coord >= size) {
+        return vec2u(0u);
+    }
+    return textureLoad(atlas_hd, vec2i(coord), 0).rg;
 }
 
-// True when `atlas_hd` actually supplies an HD voxel index at `uv` (checking
-// per pixel rather than per page so pre-existing 1x poses sharing a page with
-// newer HD poses still receive sharp bilinear at fractional zoom-in).
-fn voxel_has_hd(uv: vec2f) -> bool {
-    let hd_size = textureDimensions(atlas_hd);
-    if hd_size.x <= 1u {
-        return false;
+fn voxel_byte_at(uv: vec2f) -> u32 {
+    if camera.zoom > 1.0 {
+        let hd = voxel_hd_sample(uv);
+        if hd.g != 0u {
+            return hd.r;
+        }
     }
-    let hd_coord = vec2i(clamp(uv * vec2f(hd_size), vec2f(0.0), vec2f(hd_size) - 1.0));
-    return textureLoad(atlas_hd, hd_coord, 0).r != 0u;
+    return textureLoad(atlas, vec2i(uv * vec2f(textureDimensions(atlas))), 0).r;
+}
+
+fn voxel_has_hd(uv: vec2f) -> bool {
+    return voxel_hd_sample(uv).g != 0u;
 }
 
 // Slack below 100% zoom so wheel notches in and back out that land a rounding

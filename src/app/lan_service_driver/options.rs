@@ -267,6 +267,8 @@ fn receive_host_options(
             super::maps::clear_campaign_transfer(&mut state.frontend, &mut state.match_state)
         }
     }
+    state.match_state.lan_service.as_mut().ok_or_else(closed_visit)?
+        .invalidate_guest_automation_scope(scope);
     state
         .match_state
         .lan_service

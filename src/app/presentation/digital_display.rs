@@ -25,7 +25,6 @@ use crate::app::presentation::ui_overlays::{
     BuildingBarGeometry, StatusTextOverlayInstances, StatusViewport, foot_select_bracket,
     health_bar_drawable_with_permanent,
 };
-use crate::map::entities::EntityCategory;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::selection_overlay::SelectionOverlay;
@@ -122,8 +121,8 @@ pub(crate) fn digital_display_instances(
     ) {
         return out;
     }
-    let is_building = entity.category() == EntityCategory::Structure;
-    let is_infantry = entity.category() == EntityCategory::Infantry;
+    let is_building = entity.category().is_structure();
+    let is_infantry = entity.category().is_infantry();
     // Any observer view (live watch Observer Mode, replay Observer Mode, a
     // seated multiplayer observer house, or no current house) uses the
     // `VisibleToHouses.Observer` branch instead of testing against a player.

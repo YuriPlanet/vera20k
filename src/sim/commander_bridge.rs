@@ -33,6 +33,9 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{FrameEffects, Simulation, TypeTechLevels};
 
+/// Faster Adaptive production is limited to the opening battle frames.
+pub const OPENING_FRAMES: u32 = 3600;
+
 /// Tick entry point provided by `vera20k-sim-commander`.
 pub type CommanderTickFn = fn(&mut Simulation, &RuleSet, &mut FrameEffects<'_>) -> bool;
 
@@ -206,6 +209,14 @@ pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     })
 }
 
+/// Only a fixed land refinery can wait for a new construction yard.
+pub fn stationary_refinery(ty: &ObjectType) -> bool {
+    ty.category == crate::rules::object_type::ObjectCategory::Building
+        && ty.refinery
+        && !ty.naval
+        && ty.undeploys_into.is_none()
+}
+
 /// Whether `building` counts as a refinery in VERA AI rules.
 #[inline]
 pub fn is_refinery(rules: &RuleSet, building: &ObjectType) -> bool {
@@ -234,9 +245,33 @@ pub fn refinery_field_best_value(
     building: &ObjectType,
     min_value: i64,
 ) -> Option<i64> {
+    refinery_field_site(sim, rules, owner, building, min_value, None)
+}
+
+/// Only a field inside the refinery planner's actual harvest circle
+/// is served. The wider MCV search radius does not extend this circle.
+pub fn refinery_serves_ore(centers: &[(u16, u16)], ore: (u16, u16)) -> bool {
+    let radius = i64::from(crate::sim::ai_ore_sites::ORE_RADIUS);
+    centers.iter().any(|&(x, y)| {
+        let dx = i64::from(x) - i64::from(ore.0);
+        let dy = i64::from(y) - i64::from(ore.1);
+        dx * dx + dy * dy <= radius * radius
+    })
+}
+
+/// Optionally report legal centers for the ore expansion planner.
+pub fn refinery_field_site(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    building: &ObjectType,
+    min_value: i64,
+    field_centers: Option<&mut Vec<(u16, u16)>>,
+) -> Option<i64> {
     crate::sim::ai_base_building::refinery_ore_site_and_value(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
+        None,
         &sim.substrate,
         &sim.interner,
         &sim.terrain_objects,
@@ -249,6 +284,7 @@ pub fn refinery_field_best_value(
         owner,
         building,
         min_value,
+        field_centers,
     )
     .map(|(_, value)| value)
 }
@@ -279,6 +315,37 @@ impl<'a> PlayerBuildRoster<'a> {
             player_rules,
             roster,
         }
+    }
+
+    /// Can missing buildings alone unlock this product? Check the same
+    /// tech, ownership, room bans, limits and live producer as a new order.
+    pub fn prerequisites_can_unlock(
+        &self,
+        sim: &Simulation,
+        rules: &RuleSet,
+        object: &ObjectType,
+    ) -> bool {
+        use crate::sim::production::{self, CanBuild, RequirementStatus};
+        let (Some(roster), Some(house)) = (self.roster.as_ref(), sim.houses().get(&self.owner)) else {
+            return false;
+        };
+        if production::requirements_met(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.session(),
+            sim.debug_tools(), sim.houses(), rules, self.owner, house, object,
+        ) != RequirementStatus::Complete {
+            return false;
+        }
+        // With the other requirements checked, ask for just the limit
+        // and bans. The commander is still planning the prerequisites.
+        production::can_build(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.production(),
+            sim.session(), sim.debug_tools(), sim.houses(), sim.trigger_runtime(),
+            sim.ext_modules(), rules, self.owner, object, true, false,
+        ) == CanBuild::Yes && production::find_factory_among(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.production(),
+            sim.session(), sim.debug_tools(), sim.houses(), sim.trigger_runtime(),
+            sim.ext_modules(), rules, self.owner, roster, object, false, true, false,
+        ).is_some()
     }
 
     pub fn can_build(&self, sim: &Simulation, rules: &RuleSet, object: &ObjectType) -> bool {
@@ -599,7 +666,7 @@ impl Simulation {
 /// Whether one of the commander's own structures counts for Short Game.
 pub fn sustains_base(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     sim.entities().get(id).is_some_and(|entity| {
-        entity.category() == crate::map::entities::EntityCategory::Structure
+        entity.category().is_structure()
             && entity.tracking_facts().sustains_base(rules.ares_form())
     })
 }
@@ -707,7 +774,7 @@ pub(crate) fn report_enemy_loss(
     let Some((victim, status)) = entities.get_with_status(id) else {
         return;
     };
-    let building = victim.category() == crate::map::entities::EntityCategory::Structure;
+    let building = victim.category().is_structure();
     if status.in_limbo()
         || victim.tracking_facts().dont_score()
         || (building && victim.building_loss_index() == -1)
@@ -1146,4 +1213,16 @@ mod tests {
         kill(&mut sim, (17, 53), 130, true);
         assert_eq!(destroyed(&sim), [2800, 2100, 1400]);
     }
+}
+
+/// A normal strike cannot hit a vehicle inside its contacted factory.
+/// Ares excludes naval yards from this shield.
+pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+    crate::sim::production::unit_war_factory_contact(
+        sim.occupancy(), sim.entities(), sim.interner(), id, rules,
+    ).is_some_and(|factory| {
+        !rules.ares() || !sim.entities().get(factory)
+            .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
+            .is_some_and(|ty| ty.naval)
+    })
 }

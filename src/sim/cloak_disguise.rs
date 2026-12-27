@@ -206,7 +206,7 @@ pub(crate) fn forced_disguise_type(
     if let Some(kind) = entity.disguise_state().and_then(DisguiseRuntime::type_id) {
         return Some(kind);
     }
-    if entity.category() != EntityCategory::Infantry {
+    if !entity.category().is_infantry() {
         return None;
     }
     // VERA network adaptation, as HasOccurred53's: PlayerPtr differs per
@@ -277,7 +277,7 @@ pub(crate) fn disguise_as(
         EntityCategory::Infantry => {
             let Some(target) = target
                 .and_then(|id| entities.get(id))
-                .filter(|target| target.category() == EntityCategory::Infantry)
+                .filter(|target| target.category().is_infantry())
             else {
                 return;
             };
@@ -362,7 +362,7 @@ pub(crate) fn unit_disguise_step(
 
     // The category column first: most visitors are no Unit, and it spares
     // them the entity and type reads (VERA-only order; all only read).
-    if entities.category_of(id) != Some(EntityCategory::Unit) {
+    if !entities.category_of(id).is_some_and(|c| c.is_unit()) {
         return Ok(None);
     }
     let Some(entity) = entities.get(id) else {

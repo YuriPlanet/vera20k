@@ -344,7 +344,7 @@ pub fn cell_move_action_with(
     if rules.ares() && status.is_offline() {
         return Ok(MoveAction::None);
     }
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         return building_cell_move_action(
             playfield_bounds,
             object_placement_scope_depth,
@@ -1064,7 +1064,7 @@ pub fn cell_attack_rung_admits_with(
         return false;
     };
     let remembered_target = fog.is_some_and(|(fog, viewer)| {
-        !(entity.category() == EntityCategory::Structure && object.undeploys_into.is_some())
+        !(entity.category().is_structure() && object.undeploys_into.is_some())
             && fogged_enemy_building_on_cell(fog, viewer, cell, alliances, interner, rules)
     });
     let warhead = rules.weapon_warhead(weapon);
@@ -1304,7 +1304,7 @@ pub fn foot_cell_shroud_action(
     rules: &RuleSet,
 ) -> Option<MoveAction> {
     let entity = entities.get(id)?;
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -1851,7 +1851,7 @@ pub fn foot_object_shroud_action(
     rules: &RuleSet,
 ) -> Option<MoveAction> {
     let entity = entities.get(id)?;
-    if entity.category() == EntityCategory::Structure
+    if entity.category().is_structure()
         || session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Campaign
     {
         return None;
@@ -2109,7 +2109,7 @@ pub fn foot_object_class_action_with(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return action;
     };
-    if entity.category() == EntityCategory::Aircraft {
+    if entity.category().is_aircraft() {
         return aircraft_object_class_action(
             playfield_bounds,
             object_placement_scope_depth,
@@ -2488,7 +2488,7 @@ pub fn object_move_click_with(
     rules: &RuleSet,
 ) -> Result<Option<TargetKind>, String> {
     let entity = entities.get(id).ok_or("Move click receiver disappeared")?;
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         return Err("a building answers ClickedAction through its own class".into());
     }
     let object = interner
@@ -2586,7 +2586,7 @@ pub fn object_move_click_with(
     // raised-coordinate shroud rejection, before navigation queries.
     if ((object.movement_zone == MovementZone::Subterranean
         && !rules.general.allow_shrouded_subterannean_moves())
-        || entity.category() == EntityCategory::Aircraft)
+        || entity.category().is_aircraft())
         && crate::sim::vision::coordinate_is_shrouded(&map.cells, raised, &open)?
     {
         return Ok(None);
@@ -2603,7 +2603,7 @@ pub fn object_move_click_with(
     let click = FootObjectClick {
         target: ((navigation.x / 256) as i16, (navigation.y / 256) as i16),
         no_move: action == MoveAction::NoMove,
-        infantry: entity.category() == EntityCategory::Infantry,
+        infantry: entity.category().is_infantry(),
         force_move_key,
         mover: click_mover(entities, resolved_terrain, id, object)?,
     };
@@ -2667,8 +2667,8 @@ fn click_mover(
         on_bridge: status.on_bridge(),
         in_tube: entity.active_tube().is_some(),
         special_type: object.movement_zone == MovementZone::Subterranean
-            || entity.category() == EntityCategory::Aircraft
-            || (entity.category() == EntityCategory::Infantry && object.jumpjet),
+            || entity.category().is_aircraft()
+            || (entity.category().is_infantry() && object.jumpjet),
         movement_zone: object.movement_zone,
         speed_type: object.speed_type,
     })

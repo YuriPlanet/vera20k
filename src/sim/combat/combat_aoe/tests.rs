@@ -1,6 +1,7 @@
 use crate::sim::terrain_object::{TerrainObjectLifecycle, TerrainObjectState};
 
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::map::bridge_facts::{BRIDGE_FLAG_STRUCTURAL, BridgeCellFacts};
 use crate::map::houses::HouseAllianceMap;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};

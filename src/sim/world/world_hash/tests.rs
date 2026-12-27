@@ -25,6 +25,8 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
             hash_entity(
                 entity,
                 store.hot_of(id).unwrap(),
+                store.damage_fires(id),
+                store.rocking(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -2709,22 +2711,25 @@ mod rocking_hash_tests {
             // Mutate only the rocking state of one — hashes must diverge.
             let mut a = a;
             let id = a.substrate.entities.values().next().unwrap().stable_id();
-            a.substrate.entities.get_mut(id).unwrap().set_rocking(Some({
-                let mut value = RockingState::default();
-                value.set_angle_sideways(SimFixed::lit("0.1"));
-                value
-            }));
+            assert!(a.substrate.entities.set_rocking_for_test(
+                id,
+                Some({
+                    let mut value = RockingState::default();
+                    value.set_angle_sideways(SimFixed::lit("0.1"));
+                    value
+                }),
+            ));
             assert_ne!(a.state_hash(), b.state_hash());
         }
         {
             let mut a = make_sim_with_one_vehicle();
             let b = make_sim_with_one_vehicle();
             let id = a.substrate.entities.values().next().unwrap().stable_id();
-            a.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .set_rocking(Some(RockingState::default()));
+            assert!(
+                a.substrate
+                    .entities
+                    .set_rocking_for_test(id, Some(RockingState::default()))
+            );
             // a has Some(default), b has None — hashes must diverge.
             assert_ne!(a.state_hash(), b.state_hash());
         }

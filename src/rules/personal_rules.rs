@@ -15,9 +15,192 @@ use std::borrow::Cow;
 
 use crate::rules::ini_parser::IniFile;
 
+/// Explicit owner-approved offline match rule. The normalized House ordinal
+/// AND exact internal name must match the frozen launch roster. This is
+/// deliberately unrelated to any Wasm/Bridge command or observation grant.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "MatchCheatInput")]
+pub struct MatchCheatProfile {
+    seat: u8,
+    owner: String,
+    income: u8,
+    opening_credits: i32,
+    power: u8,
+    #[serde(default, skip_serializing_if = "clone_off")]
+    land_vehicle_clones: bool,
+    #[serde(default, skip_serializing_if = "clone_mask_off")]
+    additional_mobile_clones: u8,
+    #[serde(default, skip_serializing_if = "clone_off")]
+    computer_mobile_clones: bool,
+}
+
+fn clone_mask_off(value: &u8) -> bool { *value == 0 }
+
+fn clone_off(value:&bool)->bool {!*value}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatchCheatInput {
+    seat: u8,
+    owner: String,
+    income: u8,
+    opening_credits: i32,
+    power: u8,
+    #[serde(default)]
+    land_vehicle_clones: bool,
+    #[serde(default)]
+    additional_mobile_clones: u8,
+    #[serde(default)]
+    computer_mobile_clones: bool,
+}
+impl TryFrom<MatchCheatInput> for MatchCheatProfile {
+    type Error = String;
+    fn try_from(v: MatchCheatInput) -> Result<Self, String> {
+        // The new field cannot encode the legacy land bit or unknown bits.
+        if v.additional_mobile_clones & !Self::ADDITIONAL_CLONE_MASK != 0 {
+            return Err("invalid additional mobile clone mask".into());
+        }
+        Self::approve_mobile_for_seat(v.seat, v.owner, v.income, v.opening_credits,
+            v.power, u8::from(v.land_vehicle_clones) | v.additional_mobile_clones,v.computer_mobile_clones)
+    }
+}
+
+impl MatchCheatProfile {
+    pub const CLONE_LAND: u8 = 1;
+    pub const CLONE_INFANTRY: u8 = 2;
+    pub const CLONE_NAVAL: u8 = 4;
+    pub const CLONE_AIRCRAFT: u8 = 8;
+    const ADDITIONAL_CLONE_MASK: u8 = Self::CLONE_INFANTRY | Self::CLONE_NAVAL | Self::CLONE_AIRCRAFT;
+
+    /// Host launch code only. Identity is exact ASCII to make the saved
+    /// metadata unambiguous. No neutral, special, or observer target.
+    pub fn approve(seat:u8, owner:String, income:u8, opening_credits:i32, power:u8)
+        -> Result<Self,String>
+    {
+        Self::approve_with_land_vehicle_clones(seat,owner,income,opening_credits,power,false)
+    }
+    /// Independently opt in to the bounded stock land-vehicle completion
+    /// policy. A clone-only profile is valid; other axes remain neutral.
+    pub fn approve_with_land_vehicle_clones(seat:u8,owner:String,income:u8,opening_credits:i32,
+        power:u8,land_vehicle_clones:bool)->Result<Self,String> {
+        Self::approve_with_mobile_clones(seat,owner,income,opening_credits,power,u8::from(land_vehicle_clones))
+    }
+
+    /// Explicit stock human mobile-class approval. No building bit, and
+    /// no implied land bit when any new class is selected.
+    pub fn approve_with_mobile_clones(seat:u8,owner:String,income:u8,opening_credits:i32,
+        power:u8,mask:u8)->Result<Self,String> {
+        Self::approve_mobile_for_seat(seat,owner,income,opening_credits,power,mask,false)
+    }
+
+    /// Separate trusted approval for an actual computer slot. For now
+    /// qualify ordinary land vehicles only on the autonomous Factory_AI
+    /// path; other AI product classes require their own runtime evidence.
+    pub fn approve_with_computer_mobile_clones(seat:u8,owner:String,income:u8,power:u8,mask:u8)->Result<Self,String> {
+        if mask!=Self::CLONE_LAND {
+            return Err("legacy computer vehicle approval requires land only".into());
+        }
+        Self::approve_mobile_for_seat(seat,owner,income,0,power,mask,true)
+    }
+
+    /// Trusted launch approval for independently selected stock computer
+    /// mobile classes. The older land-only entry point remains land-only.
+    pub fn approve_with_computer_class_clones(seat:u8,owner:String,income:u8,power:u8,mask:u8)->Result<Self,String> {
+        Self::approve_mobile_for_seat(seat,owner,income,0,power,mask,true)
+    }
+
+    fn approve_mobile_for_seat(seat:u8,owner:String,income:u8,opening_credits:i32,power:u8,
+        mask:u8,computer_mobile_clones:bool)->Result<Self,String> {
+        if computer_mobile_clones && (mask==0 || opening_credits!=0) {
+            return Err("computer clone approval requires explicit mobile classes and no opening bonus".into());
+        }
+        if mask & !(Self::CLONE_LAND | Self::ADDITIONAL_CLONE_MASK) != 0 {
+            return Err("invalid mobile clone mask".into());
+        }
+        let land_vehicle_clones = mask & Self::CLONE_LAND != 0;
+        let additional_mobile_clones = mask & Self::ADDITIONAL_CLONE_MASK;
+        if seat>=32 || owner.is_empty() || owner.len()>64
+            || !owner.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_' || b==b'-')
+            || owner.eq_ignore_ascii_case("Neutral") || owner.eq_ignore_ascii_case("Special")
+            || !(1..=5).contains(&income) || !(1..=5).contains(&power)
+            || !(0..=100_000).contains(&opening_credits)
+            || (income==1 && power==1 && opening_credits==0 && mask==0)
+        {return Err("invalid or empty match cheat approval".into());}
+        Ok(Self{seat,owner,income,opening_credits,power,land_vehicle_clones,additional_mobile_clones,computer_mobile_clones})
+    }
+    pub fn seat(&self)->usize {usize::from(self.seat)}
+    pub fn owner(&self)->&str {&self.owner}
+    pub fn income(&self)->u8 {self.income}
+    pub fn opening_credits(&self)->i32 {self.opening_credits}
+    pub fn power(&self)->u8 {self.power}
+    pub fn land_vehicle_clones(&self)->bool {self.land_vehicle_clones}
+    pub fn mobile_clone_mask(&self)->u8 {
+        u8::from(self.land_vehicle_clones) | self.additional_mobile_clones
+    }
+    pub fn any_mobile_clones(&self)->bool { self.mobile_clone_mask()!=0 }
+    pub fn computer_mobile_clones(&self)->bool {self.computer_mobile_clones}
+    pub fn audit(&self)->String {
+        if self.computer_mobile_clones {
+            format!("v3:{}:{}:{}:{}:{}:computer_mobile_clones:{}",self.seat,self.owner,self.income,
+                self.opening_credits,self.power,self.mobile_clone_mask())
+        } else if self.additional_mobile_clones!=0 {
+            format!("v3:{}:{}:{}:{}:{}:mobile_clones:{}",self.seat,self.owner,self.income,
+                self.opening_credits,self.power,self.mobile_clone_mask())
+        } else if self.land_vehicle_clones {
+            format!("v2:{}:{}:{}:{}:{}:land_vehicle_clones",self.seat,self.owner,self.income,self.opening_credits,self.power)
+        } else {
+            format!("v1:{}:{}:{}:{}:{}",self.seat,self.owner,self.income,self.opening_credits,self.power)
+        }
+    }
+    pub(crate) fn from_audit(text:&str)->Result<Self,String> {
+        let fields:Vec<_>=text.split(':').collect();
+        let (seat,owner,income,opening,power,clones,computer)=match fields.as_slice() {
+            ["v1",seat,owner,income,opening,power]=>(*seat,*owner,*income,*opening,*power,0,false),
+            ["v2",seat,owner,income,opening,power,"land_vehicle_clones"]=>(*seat,*owner,*income,*opening,*power,Self::CLONE_LAND,false),
+            ["v3",seat,owner,income,opening,power,"mobile_clones",mask]=>(*seat,*owner,*income,*opening,*power,
+                mask.parse::<u8>().map_err(|_|"invalid mobile clone mask")?,false),
+            ["v3",seat,owner,income,opening,power,"computer_mobile_clones",mask]=>(*seat,*owner,*income,*opening,*power,
+                mask.parse::<u8>().map_err(|_|"invalid mobile clone mask")?,true),
+            _=>return Err("unknown saved match cheat profile".into()),
+        };
+        let profile=Self::approve_mobile_for_seat(seat.parse().map_err(|_|"invalid seat")?,owner.to_owned(),
+            income.parse().map_err(|_|"invalid income")?,opening.parse().map_err(|_|"invalid opening credits")?,
+            power.parse().map_err(|_|"invalid power")?,clones,computer)?;
+        if profile.audit()!=text {return Err("noncanonical match cheat record".into());}
+        Ok(profile)
+    }
+}
+
+impl std::hash::Hash for MatchCheatProfile {
+    fn hash<H:std::hash::Hasher>(&self,state:&mut H) {
+        self.seat.hash(state);
+        self.owner.hash(state);
+        self.income.hash(state);
+        self.opening_credits.hash(state);
+        self.power.hash(state);
+        if self.land_vehicle_clones {b"land-vehicle-clones-v2".hash(state);}
+        if self.additional_mobile_clones!=0 {
+            b"additional-mobile-clones-v3".hash(state);
+            self.additional_mobile_clones.hash(state);
+        }
+        if self.computer_mobile_clones {b"computer-mobile-clones-v3".hash(state);}
+    }
+}
+
+/// Reserved only for the trusted post-processing owner and saved Rules
+/// resources. Fresh map/mod/extension Rules may never supply this section.
+pub(crate) const MATCH_CHEAT_SECTION:&str="VERA20K.MatchCheat.v1";
+
+/// The dropships each player fills with the Dropships box on: ten units.
+const DROPSHIP_LOADOUT_SHIPS: u8 = 2;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PersonalRules {
+    /// Explicit match-only approval. Never copied into HostRules or
+    /// controller grants. Absent in ordinary matches and older recordings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    match_cheat: Option<MatchCheatProfile>,
     /// The skirmish Game Options' Terrain Deformation box (`[VERA] TerrainDeformation=`
     /// in VERA.INI). Each new scenario's root reads it, so it needs no restart.
     terrain_deformation: bool,
@@ -65,7 +248,7 @@ pub struct PersonalRules {
     automation_allowed: bool,
     /// Decode the retired override only from recorded rules. It must still
     /// contribute to an old replay's scenario and compatibility digest.
-    #[serde(default, rename = "original_ai", skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, rename = "original_ai", skip_serializing_if = "clone_off")]
     legacy_original_ai: bool,
     /// VERA improvement: the skirmish Game Options' Fix Original Gameplay
     /// Bugs box (`[VERA] FixOriginalBugs=` in VERA.INI). It sets `[General]
@@ -76,7 +259,7 @@ pub struct PersonalRules {
     /// host's ([`HostRules`](crate::skirmish_launch::HostRules));
     /// docs/en/original-bug-fixes.md. Left out while off, so a replay
     /// recorded without it reads in a build from before the switch.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "clone_off")]
     fix_original_bugs: bool,
     /// VERA optional gameplay balance: the Unit Rebalance box (`[VERA]
     /// UnitRebalance=` in VERA.INI, Skirmish and Multiplayer Game Options).
@@ -85,8 +268,18 @@ pub struct PersonalRules {
     /// or map overrides intact.
     /// A network room plays its host's ([`HostRules`](crate::skirmish_launch::HostRules)).
     /// Left out while off, so stock replays and digests stay unchanged.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "clone_off")]
     unit_rebalance: bool,
+    /// VERA: the skirmish Game Options' Dropships box (`[VERA]
+    /// DropshipLoadout=` in VERA.INI). It sets `[General] DropshipDefaultCount=`
+    /// ([`DROPSHIP_LOADOUT_SHIPS`]) in the scenario root, so each player buys
+    /// units before the battle (docs/en/dropship-loadout.md). A network room
+    /// plays its host's own choice for the room
+    /// ([`HostRules`](crate::skirmish_launch::HostRules)); a campaign plays
+    /// without it. Left out while off, so a replay recorded without it reads
+    /// in an older build.
+    #[serde(default, skip_serializing_if = "clone_off")]
+    dropship_loadout: bool,
     /// A room records both choices, including an explicit VERA20K default.
     /// Old recordings and ordinary offline play retain authored map rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +287,11 @@ pub struct PersonalRules {
 }
 
 impl PersonalRules {
+    pub fn match_cheat(&self)->Option<&MatchCheatProfile> {self.match_cheat.as_ref()}
+    /// This match with the owner's approved profile.
+    pub fn with_match_cheat(mut self,profile:MatchCheatProfile)->Self {self.match_cheat=Some(profile);self}
+    /// The player's own choices, without an earlier match's profile.
+    pub fn without_match_cheat(mut self)->Self {self.match_cheat=None;self}
     pub fn set_wasm_budget(&mut self, budget: u32) {
         self.wasm_budget = budget;
     }
@@ -182,6 +380,14 @@ impl PersonalRules {
         self.unit_rebalance
     }
 
+    pub fn set_dropship_loadout(&mut self, on: bool) {
+        self.dropship_loadout = on;
+    }
+
+    pub fn dropship_loadout(&self) -> bool {
+        self.dropship_loadout
+    }
+
     pub fn set_retail_pathfinding(&mut self, on: bool) {
         self.retail_pathfinding = on.then_some(true);
     }
@@ -213,7 +419,7 @@ impl PersonalRules {
     /// A switch changes the game: [`Self::scenario_root`] composes it and
     /// [`Self::compatibility_crc`] adds it to the network rules digest.
     pub fn in_effect(&self) -> bool {
-        self.changes_rules() || self.wasm_budget != 0 || self.automation_allowed
+        self.changes_rules() || self.wasm_budget != 0 || self.automation_allowed || self.match_cheat.is_some()
     }
 
     /// A switch that composes rules into the scenario root.
@@ -226,6 +432,7 @@ impl PersonalRules {
             || self.legacy_original_ai
             || self.fix_original_bugs
             || self.unit_rebalance
+            || self.dropship_loadout
             || self.retail_pathfinding()
             || self.per_factory_queues
     }
@@ -251,7 +458,7 @@ impl PersonalRules {
     /// corrected values. The `[General]` keys share one `[General]`: a merge
     /// reads only a section's first copy. Map and mode rules still read after
     /// it and can turn any of them off.
-    pub(crate) fn scenario_root<'a>(&self, root: &'a IniFile) -> Cow<'a, IniFile> {
+    pub fn scenario_root<'a>(&self, root: &'a IniFile) -> Cow<'a, IniFile> {
         if !self.changes_rules() {
             return Cow::Borrowed(root);
         }
@@ -298,6 +505,10 @@ impl PersonalRules {
         }
         if self.per_factory_queues {
             general.push_str("PerFactoryQueues=yes\n");
+        }
+        // Below every count a mod, a mode or a map sets, 0 included.
+        if self.dropship_loadout {
+            general.push_str(&format!("DropshipDefaultCount={DROPSHIP_LOADOUT_SHIPS}\n"));
         }
         if !general.is_empty() {
             options.push_str("[General]\n");
@@ -351,8 +562,14 @@ impl PersonalRules {
         if self.unit_rebalance {
             header.push_str("UnitRebalance=yes\n");
         }
+        if self.dropship_loadout {
+            header.push_str("DropshipLoadout=yes\n");
+        }
         if self.retail_pathfinding() {
             header.push_str("RetailPathfinding=yes\n");
+        }
+        if let Some(profile)=&self.match_cheat {
+            header.push_str(&format!("MatchCheat={}\n",profile.audit()));
         }
         Some(IniFile::from_str(&header).native_crc())
     }
@@ -1190,6 +1407,45 @@ mod tests {
         let ultra_ape = rules.warhead("UltraAPE").unwrap();
         assert_eq!((ultra_ape.verses_f64[4] * 100.0).round() as i32, 50);
         assert_eq!((ultra_ape.verses_f64[9] * 100.0).round() as i32, 100);
+    }
+
+    /// Dropships gives every player two ships by default and leaves a mod's
+    /// own count as it is; `sim::dropship_loadout`'s tests layer a mode and a
+    /// map over it. Left out while off, so an older replay reads as off.
+    #[test]
+    fn dropship_loadout_sets_the_default_count_and_leaves_a_mods_own() {
+        let counts = |root: &str, on: bool| {
+            let mut personal = PersonalRules::default();
+            personal.set_dropship_loadout(on);
+            let root = IniFile::from_str(root);
+            let root = personal.scenario_root(&root);
+            let read = |key| {
+                root.section("General")
+                    .map_or(-1, |general| general.read_int(key, -1))
+            };
+            (read("DropshipDefaultCount"), read("DropshipCount"))
+        };
+        assert_eq!(counts("[General]\nBuildSpeed=.7\n", false), (-1, -1));
+        assert_eq!(counts("[General]\nBuildSpeed=.7\n", true), (2, -1));
+        assert_eq!(counts("[E1]\nCost=200\n", true), (2, -1));
+        assert_eq!(counts("[General]\nDropshipCount=0\n", true), (2, 0));
+
+        let mut personal = PersonalRules::default();
+        let old = serde_json::to_value(&personal).unwrap();
+        assert!(old.get("dropship_loadout").is_none());
+        assert_eq!(
+            serde_json::from_value::<PersonalRules>(old).unwrap(),
+            personal
+        );
+        assert!(personal.compatibility_crc().is_none());
+        personal.set_dropship_loadout(true);
+        assert!(personal.compatibility_crc().is_some());
+        let encoded = serde_json::to_value(&personal).unwrap();
+        assert_eq!(encoded["dropship_loadout"], true);
+        assert_eq!(
+            serde_json::from_value::<PersonalRules>(encoded).unwrap(),
+            personal
+        );
     }
 
     #[test]

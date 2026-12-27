@@ -172,7 +172,7 @@ fn a_group_closing_on_a_refinery_is_met_on_its_way() {
         vec![tank(&interner, 1, (54, 30)), tank(&interner, 2, (54, 33))],
     );
     let groups = track(&now, &profiles, &before);
-    let coming = approaching(&now, &groups, &[]);
+    let coming = approaching(&now, &groups, &[], None);
     assert_eq!(coming.len(), 1);
     assert_eq!(coming[0].asset.1, (30, 30));
     // Halfway, but at most MEET_OUT cells out from the refinery.
@@ -181,7 +181,7 @@ fn a_group_closing_on_a_refinery_is_met_on_its_way() {
         toward((30, 30), groups[coming[0].group].cell, MEET_OUT)
     );
     // A group it skips (a raid) is no approach.
-    assert!(approaching(&now, &groups, &[coming[0].group]).is_empty());
+    assert!(approaching(&now, &groups, &[coming[0].group], None).is_empty());
     // A group going away is none either.
     let back = view(
         300,
@@ -189,7 +189,7 @@ fn a_group_closing_on_a_refinery_is_met_on_its_way() {
         vec![tank(&interner, 1, (62, 30)), tank(&interner, 2, (62, 33))],
     );
     let groups = track(&back, &profiles, &groups);
-    assert!(approaching(&back, &groups, &[]).is_empty());
+    assert!(approaching(&back, &groups, &[], None).is_empty());
 }
 
 #[test]
@@ -368,4 +368,34 @@ fn split_and_join_follow_the_largest_overlap_then_the_first_trail() {
     assert_eq!(new[0].trail[0], old[1].trail[0]);
     assert_eq!(new[1].members, [4, 8]);
     assert_eq!(new[1].trail[0], old[0].trail[0]);
+}
+
+#[test]
+fn siege_column_gets_an_earlier_intercept_only_while_closing() {
+    let (interner, _) = setup();
+    let rules =
+        RuleSet::from_ini(&IniFile::from_str(&RULES.replace("Range=5.75", "Range=12"))).unwrap();
+    let profiles = Profiles::new(&interner, &rules);
+    let own = vec![refinery(&interner, 100, (30, 30))];
+    let now = view(150, own, vec![tank(&interner, 1, (70, 30))]);
+    let mut group = EnemyGroup {
+        members: vec![1],
+        cell: (70, 30),
+        seen: 150,
+        trail: vec![((76, 30), 0)],
+        ..Default::default()
+    };
+    assert!(approaching(&now, std::slice::from_ref(&group), &[], None).is_empty());
+    assert!(siege_inbound(&now, &profiles, std::slice::from_ref(&group)));
+    assert_eq!(
+        approaching(&now, std::slice::from_ref(&group), &[], Some(&profiles))[0].meet,
+        (46, 30)
+    );
+    assert!(!crate::sim::ai_tower_caps::siege_threatens(
+        &group,
+        151,
+        (30, 30)
+    ));
+    group.trail[0].0 = (64, 30);
+    assert!(!siege_inbound(&now, &profiles, &[group]));
 }

@@ -172,8 +172,8 @@ fn stationary_move(
         || entity.berserk().is_active()
         || entity.veterancy.rank_changed()
         || entity.parasite().is_infested()
-        || entity.voxel_recoil_moves()
-        || crate::sim::rocking::updates(entity)
+        || entities.voxel_recoil_moves_at(slot)
+        || entities.rocking_updates_at(slot)
     {
         return None;
     }

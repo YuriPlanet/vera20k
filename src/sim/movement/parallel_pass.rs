@@ -869,7 +869,7 @@ fn unit_turn_complete_per_cell_is_noop(
     entity: &GameEntity,
     status: HotStatus,
 ) -> bool {
-    if entity.category() != EntityCategory::Unit || entity.seldom.mcv_deploy_pending.is_pending() {
+    if !entity.category().is_unit() || entity.seldom.mcv_deploy_pending.is_pending() {
         return false;
     }
     let Some(object) = view
@@ -959,7 +959,7 @@ fn peek_unredirected_batched_route<'a>(
     {
         return None;
     }
-    if entity.category() == EntityCategory::Unit
+    if entity.category().is_unit()
         && view.entry.entities.foot_occupation_enabled_at(slot)
     {
         // Under Ares, `foot_mark_put` updates `ares_alt_occupation` on active
@@ -1161,7 +1161,7 @@ fn compute_walk(
 
     // Active Walk step (`step_head.is_some()`).
     let body_facing = view.entry.entities.body_facing_at(slot);
-    if entity.category() != EntityCategory::Infantry && body_facing.is_rotating(frame) {
+    if !entity.category().is_infantry() && body_facing.is_rotating(frame) {
         return MovePlan::Pure {
             slot,
             update: PureMove::NoOp,
@@ -1170,7 +1170,7 @@ fn compute_walk(
     if let Some(head) =
         super::movement_step::completed_walk_head(&entity.position, &entity.locomotor)
     {
-        return if entity.category() == EntityCategory::Infantry {
+        return if entity.category().is_infantry() {
             MovePlan::Arrival(Arrival::Walk(head))
         } else {
             MovePlan::Deferred
@@ -1208,7 +1208,7 @@ fn compute_walk(
         view.path_grid,
     );
     if !step.same_cell {
-        if entity.category() != EntityCategory::Infantry {
+        if !entity.category().is_infantry() {
             return MovePlan::Deferred;
         }
         let coord = super::ground_pose::position_world_coord(&step.new_pos);
@@ -1472,7 +1472,7 @@ fn compute_track(
                     };
                     // Only stationary Structures keep a fixed coordinate across earlier
                     // pure movers in the same frame; mobile targets defer to serial order.
-                    if target_entity.category() != EntityCategory::Structure {
+                    if !target_entity.category().is_structure() {
                         return MovePlan::Deferred;
                     }
                     let Ok(coord) = super::navcom::object_navigation_coordinate(
@@ -1802,7 +1802,7 @@ fn compute_walk_fresh_accept(
     bridge_mismatch: bool,
     install_batched_path: bool,
 ) -> MovePlan {
-    if entity.category() != EntityCategory::Infantry
+    if !entity.category().is_infantry()
         || packed.0 < 0
         || packed.1 < 0
         || [7, 8, 9, 11, 25].contains(&view.entry.entities.mission_at(slot).current().raw())
@@ -2728,7 +2728,7 @@ fn cell_has_gate(view: &ParallelMoveView<'_>, cell: (i16, i16), mover_id: u64) -
                 .entry
                 .entities
                 .get(occupant.entity_id)
-                .filter(|other| other.category() == EntityCategory::Structure)
+                .filter(|other| other.category().is_structure())
                 .and_then(|other| {
                     view.entry
                         .interner

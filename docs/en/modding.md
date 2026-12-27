@@ -44,7 +44,8 @@ cruising rate. An empty tank cuts speed to a quarter until a refill.
 
 Build an Allied War Factory and a Battle Lab to produce **Skywarden** for $900.
 Keep your radar powered. Select the vehicle to steer its beam, adjust the arc
-or change its scan mode. Each pass refreshes radar contacts every four seconds.
+or change its scan mode. Ground sweeps take four seconds. **Air Track** follows
+up to three aircraft continuously, with a separate beam for each contact.
 Extended uses a GLB model with a smoothly turning antenna. The standalone
 Skywarden mod keeps its voxel model.
 
@@ -73,9 +74,11 @@ Choose **No mod** to return to the original game. The game installs the release 
 in `Mods/VERA20kExtended` once. It leaves existing copies of Extended and the
 older `Mods/BullionVault` installation alone.
 
-To restore a deleted copy, choose **Open Mods Folder**, then quit the game. Show hidden
-files in that folder, remove only `.VERA20kExtended.installed`, and start the game again.
-You can also import the release ZIP directly with **Add Mod**.
+To restore a deleted copy or replace an older one, choose **Open Mods Folder**, then quit
+the game. Show hidden files in that folder, rename or delete `VERA20kExtended` if it is
+still there, delete `.VERA20kExtended.installed`, and start the game again. A renamed copy
+still opens the saves made with it.
+You can also import the release ZIP as a **New mod** with **Add Mod**.
 See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
 
 ## Quick start: make your first mod
@@ -616,9 +619,10 @@ RadarCoverage=yes
 ```
 
 An unarmed radar vehicle with `Turret=yes` and `TurretSpins=no` can set
-`Radar.Arc=120` to use Skywarden’s directional controls. Its 120°, 90° and 60° arcs reach 30, 36 and 45 cells
-respectively. Range changes gradually as the arc adjusts. Radar buildings keep
-their 30-cell radius.
+`Radar.Arc=120` to use Skywarden’s directional controls. The 120°, 90° and 60° arcs reach 30, 36 and 45 cells on the ground.
+Ground range changes gradually as the arc adjusts. Air Track searches out to
+45, 54 and 67.5 cells respectively. Auto uses the extra range for established
+air tracks. Radar buildings keep their 30-cell radius.
 
 Extended also sets `SpySatPasses=yes` under `[General]` in its rules INI.
 This applies to buildings with `SpySat=yes` in matches with Fog of War.
@@ -796,7 +800,7 @@ Multiplayer matches check compatibility before starting so every player stays in
 | Category | What it covers |
 | --- | --- |
 | **Must match** | VERA20k version & build, map, effective gameplay INIs (shared by the host on LAN, pinned to the official release in VERA Online rooms, or matched locally in direct `-SPAWN`/campaigns), active extensions (**Ares**, **Phobos**, **NPatch**, **Kratos**, **RA2 Mode**), `mod.ini` loading declarations, theater INIs & terrain tiles (when using a mod), and every mod file not listed as client-only below (including `.mix` archives, `.wav`/`.aud`/`.opus` audio, `.pal` palettes, `.glb` models, `rules.wasm`, and `ui.wasm`). |
-| **Host decides** *(need not match locally)* | **Terrain Deformation**, **Superweapon Limit**, **Building Production Queue**, **No Harvester Auto-Attack**, **Upgrade Crate Limit**, **Extra Upgrade Crates**, `WasmBudget`, and Wasm client automation. *Direct `-SPAWN` launches always play without the Building Production Queue.* |
+| **Host decides** *(need not match locally)* | **Terrain Deformation**, **Superweapon Limit**, **Building Production Queue**, **No Harvester Auto-Attack**, **Upgrade Crate Limit**, **Extra Upgrade Crates**, **Unit Rebalance**, **Dropships**, `WasmBudget`, and Wasm client automation. *Direct `-SPAWN` launches always play without the Building Production Queue and Dropships.* |
 | **Client-only** *(ignored in mod comparison)* | Top-level `mod.ini` (display metadata only — keep loading declarations identical!), `veraui.ini`, `mod-files.txt`, `strings.ini`, `strings.<language>.ini`, top-level `hd_art/` folder, OS junk files (`.hidden`, `Thumbs.db`, `desktop.ini`, `__MACOSX`), and ASCII-named presentation/doc files anywhere in the mod: text (`.csf`), fonts (`.fnt`), movies (`.bik`, `.webm`, `.vqa`), screen pictures (`.pcx`, `.png`, `.webp`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.ico`, `mouse.sha`), and docs (`.txt`, `.md`, `.pdf`, `.rtf`, `.htm`, `.html`, `.url`, `.log`). |
 
 Important multiplayer details:

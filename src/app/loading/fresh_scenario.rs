@@ -176,7 +176,8 @@ impl FreshScenarioLoadContextDescriptor {
                 FreshStartupProvenance::Accepted,
             ),
             LoadingStartup::Network(prepared) => (
-                resolve(prepared.launch_session())?,
+                resolve(prepared.launch_session())?
+                    .with_continuation_locals(prepared.continuation_locals().cloned()),
                 prepared.seed.value,
                 FreshStartupProvenance::NetworkAccepted,
             ),

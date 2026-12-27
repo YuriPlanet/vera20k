@@ -29,6 +29,15 @@ password or delete it ([Accounts](lobby-protocol.md#accounts)). Players then cre
 or join a game. A host can select Easy, Normal or Hard AI from an open player slot in
 Battle or Free For All.
 
+**Direct Connect** is a third button on the LAN lobby's right panel. It opens an
+address box whose text is passed to the OS resolver as typed: an IPv4 address, a
+hostname, or either with an explicit port (default port 1234). The result must
+identify a single host with a nonzero port. Confirming sends a
+unicast join request straight to the resolved IPv4 endpoint, skipping broadcast
+discovery; the normal join timeout, denial and cancellation paths still apply.
+The current LAN transport is IPv4 UDP, so an IPv6 address or an AAAA-only hostname
+is reported as unsupported rather than silently ignored.
+
 In Skirmish or as host of an online room, **Choose Map → Online Maps** shows
 the website's categories on native builds. Skirmish fetches the library only
 when you select Online Maps. Choose **Use Map**, then **Download** to save
@@ -274,7 +283,7 @@ its map or rules differ), the game finishes that specific pending match. Its
 player sees the local reason, and the lobby tells the others the start was
 cancelled. An older game that refuses locally still leaves everyone waiting for
 the admission timeout. No packets or lobby changes are needed.
-A start whose 30-second relay admission runs out tells a player whose `relay_ready` the
+A start whose 60-second relay admission runs out tells a player whose `relay_ready` the
 lobby took that another player's game could not reach the game server, a player whose
 relay answered but whose `relay_ready` the lobby never took that the lobby is busy or not
 responding, and a player whose relay never answered that their own game could not reach
@@ -433,26 +442,25 @@ facing this one included. Its box (`VERA:MatchStartMismatch`) names the version 
 files and, for a launcher's match, Terrain Deformation and the Superweapon Limit.
 Players of one build agree as before, also after a rollback, and nothing new is
 exchanged.
-The same identity carries what each game's simulation took from the contents of its
-picture and model files (`RuleSet::file_inputs_hash`), reported as the `asset_files`
-start part. No room compares those files: the rules digest covers INI text, and SHP
-and VXL files only inside a mod's folder. Yet the simulation reads them. A Buildup
-SHP's frame count times a building's unfolding and its sale, the frame count of an
-animation that affects play its end, that of a deployment's, the Psychic Dominator's
-or the Lightning Storm's what waits for it, a resource spawner's its growth, a main voxel model's load and
-first limb's size a shot's origin, a LeaveRubble image's length its rubble, a
-scorching or cratering animation's large or small frame its smudge, the first weather bolt's
-height the storm's clouds, and in an Ares game a particle's loaded AlphaImage its
-simulation. Two games whose files differed in one of these used to start and leave
-step in mid-match; now they are refused at the start, by LAN's startup handshake and
-by the relay alike, with the start-mismatch box. The number folds nothing that only
-draws: other pixels, another palette, a model's other parts, which file supplied an
-image, the frames of an effect animation that changes nothing but its picture, or a
-smudging animation's frame size on the same side of the size test the smudge pick
-makes. A graphics pack that keeps the folded values plays with games without it. Of
-the picture-only animations something in the simulation waits on, only a unit's
-`DeployingAnim=`, the Psychic Dominator's two and the Lightning Storm's clouds are
-folded yet. A refused game is not told which part differed, so its box names what its
+The `asset_files` part of the start identity compares values the simulation reads
+from graphics files (`RuleSet::file_inputs_hash`). LAN and relay matches reject
+a mismatch at startup. Players on builds that calculate different digests must
+use matching builds. The packet layout and the 32-byte identity stay the same.
+
+Animation lengths can change construction and sale times, deployment, firing
+delays, resource growth and the lifetime of rubble. The check includes a unit's
+`DeployingAnim=` and `DeployingAnims=`, the regular `ActiveAnim` and `SpecialAnim`
+slots and their variants on buildings with `IsAnimDelayedFire=yes`, both Psychic
+Dominator animations, Lightning Storm clouds, and the Ares `Lightning.Clouds=`,
+`Lightning.Bolts=` and `Lightning.Debris=` lists. The first bolt's image height
+sets the cloud elevation unless a nonnegative `Lightning.CloudHeight` overrides it.
+
+Other inputs include whether the main voxel loads, its first limb's dimensions
+for shot origins, the frame-size class used for smudges and the presence of an
+Ares particle's AlphaImage. Cosmetic packs remain compatible when they preserve
+these values, even if pixels, palettes or file locations differ.
+
+A refused game is not told which part differed, so its box names what its
 own folder changes: before the changed game files, every game-folder file whose
 picture or model gives the number another value than the copy a retail install reads,
 or one a retail install lacks (`RuleSet::file_input_folder_files`; each binder holds
@@ -1196,9 +1204,10 @@ A network room plays its host's rules (`skirmish_launch::HostRules`): the host's
 Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
 [Building Production Queue](phobos-building-queue.md),
 [Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance,
-Allow Automation, and `[VERA] WasmBudget=` (read from `VERA.INI`). The room switches
-open as the host's skirmish Game Options and Options page have them (except Allow
-Automation, which opens off in every hosted room so a host opts in per room), and the
+[Dropships](dropship-loadout.md), Allow Automation, and `[VERA] WasmBudget=` (read from
+`VERA.INI`). The room switches
+open as the host's skirmish Game Options and Options page have them (except Dropships and
+Allow Automation, which open off so a host opts in per room), and the
 host can change them in the room's Game Options. The **VERA20K Pathfinding** checkbox applies to the whole room.
 Each room starts on VERA20K, independent of the last skirmish.
 These choices travel with the host's options, online as
@@ -1216,7 +1225,7 @@ are (`MatchSession::network_personal_rules`). A launcher's network game
 room's official ruleset ([external launches](spawn.md#online-rooms)). Without one it has no host
 to share them, so each player plays their own, which its
 `ExpectedRulesDigest` compares, and the start barrier compares again; it plays
-without the Building Production Queue, which its probe leaves out too, so a player's
+without the Building Production Queue and Dropships, which its probe leaves out too, so a player's
 Options page cannot keep a launch from starting. Each computer uses the
 [AI selected in its slot](vera-ai.md). The probe also reports the digest in
 [parts](spawn.md#rules-parts), which only explain a difference; a launch the digest
@@ -1284,6 +1293,16 @@ and Allow Automation make online custom rooms unranked and ineligible for surviv
 On refusal from an older lobby, the host drops `automation_allowed` first, then
 `unit_rebalance`, and then `fix_original_bugs`, so a lobby that supports Retail can keep the
 selected pathfinder.
+
+Dropships came after that, as `host_rules.dropship_loadout` (`true`, left out while off). It
+gives two dropships where no mod, mode or map sets its own count, through
+`[General] DropshipDefaultCount=2` in the scenario root, so the network rules digest covers it. It opens off in every new hosted room; a room that
+comes back after a match keeps it for the player who hosted that match
+(`MatchSession::keep_network_dropships`). In the game's own rooms, a player who takes over as
+host starts with it off. It makes online custom rooms unranked and ineligible for survival scores. An older guest cannot read options
+that carry it, and an older LAN guest is refused at the build check. A lobby from before it
+refuses the field; the host's game turns Dropships off before any other option, says so and
+sends its options again.
 
 Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
 `[General] AStarCorridor=no` to the scenario root and includes the override in the

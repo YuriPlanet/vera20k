@@ -45,7 +45,7 @@ fn validate_holder(
     let fail = |reason| error(owner, reason);
     let owns = |building| {
         entities.get(building).is_some_and(|entity| {
-            entity.category() == EntityCategory::Structure && entity.owner() == owner
+            entity.category().is_structure() && entity.owner() == owner
         })
     };
     match holder {

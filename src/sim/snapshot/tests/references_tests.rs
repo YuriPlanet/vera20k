@@ -10,6 +10,30 @@ use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::rng_state;
 
 #[test]
+fn reference_errors_keep_object_order_across_different_link_types() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::game_entity::GameEntity;
+
+    let mut sim = Simulation::new();
+    let mut first = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
+    first.seldom.spark_particle_system.set_for_test(Some(888));
+    sim.substrate.entities.insert(first);
+    sim.substrate.entities.insert(GameEntity::test_default(2, "MTNK", "Americans", 6, 5));
+    sim.substrate.entities.attack_target_mut_for_test(2).unwrap()
+        .set_for_test(Some(TargetKind::Entity(999)));
+
+    assert!(matches!(
+        super::super::object_references::restore_object_references(&mut sim),
+        Err(SnapshotRestoreError::UnresolvedObjectReference {
+            source_id: 1,
+            field: "spark_particle_system",
+            target_id: 888,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
     use crate::rules::particle_system_type::ParticleSystemTypeId;
     use crate::sim::game_entity::GameEntity;

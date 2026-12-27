@@ -355,6 +355,11 @@ an animation plays by its own frame times. Presentation only.
   at the first key to 60° at the last, so lift and cable nodes in that clip
   follow the panel. Leave the bearing out of the clip. Other turret animations
   use their normal frame counter.
+  Only a local skirmish gives live control, and only to the player's own and
+  allied vehicles. Everywhere else, as on an enemy's vehicle or in a
+  multiplayer match, the turret draws the body's current key number, moving or
+  parked. If the body has a clip, hold each tilt pose for as many keys as that
+  clip has, so the panel keeps its tilt.
 - Materials: the base colour texture or factor, the normal texture, the emissive
   texture or factor (emissive parts are unlit), `alphaMode`. Metallic and
   roughness are ignored; light follows the game's voxel light: a unit's and
@@ -637,7 +642,9 @@ so it sorts, shades and shadows by the same rules:
   takes the high-bridge body frames and every overlay's shadow stencils
   (frame `count/2 + state`) the same way. Radar colours are each frame's
   mean colour (`compute_overlay_radar_colors`; a resource's from its
-  `CellAnim=`'s picture when that is the source).
+  `CellAnim=`'s picture when that is the source; under Ares,
+  `OverlayTypeClass::GetRadarColor` (`0x5FED00`) returns `RadarColor=` instead,
+  except for that `CellAnim=` path).
 - **Tiles.** `theater::load_tile_images` takes each cell's RGBA from its
   template picture, shrunk by coverage, in place of the TMP's palette
   pixels; the tile atlas, its Z page and the zdepth blitter are unchanged.
@@ -842,8 +849,9 @@ Art that still only comes from SHP, PCX or TMP, and why:
   picture of its own; one without draws its TMP's pixels and is reported.
 - Cameo pictures draw at 1x; the smooth sidebar scales them as it scales an
   SHP cameo, and no language label is baked onto them.
-- Radar colours of declared overlays and trees are the frames' mean colours;
-  an SHP header holds a colour its author chose.
+- Radar colours of declared overlays and trees are the frames' mean colours
+  (in Ares games, overlays use `RadarColor=` except through a Tiberium
+  `CellAnim=`); an SHP header holds a colour its author chose.
 - Retail `artmd.ini` has empty sections (`[FPLS]`, `[120MM]`, the
   `[SAM-*]` ones). Adding only VERA's keys to one leaves a section of only
   those, which the simulation and the digests take as missing, while the

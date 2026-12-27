@@ -73,7 +73,6 @@
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::mind_control_rules::CaptureReason;
@@ -418,7 +417,7 @@ impl CaptureVictimFacts {
         // 471CF0); 7: the Iron Curtain; 9: Selling or Construction. A
         // module's `ImmunityFlags` bit 0 replaces gate 3.
         let refused = target.module_immune(MindControl, target_obj.immune_to_psionics)
-            || (target.category() == EntityCategory::Unit
+            || (target.category().is_unit()
                 && target.bunker.link().installed_in().is_some())
             || target.seldom.mind_control.is_mind_controlled()
             || target.seldom.mind_control.house_controller().is_some()
@@ -914,7 +913,7 @@ fn announce_controlled_building(
 ) {
     if entities
         .get(target_id)
-        .is_some_and(|target| target.category() == EntityCategory::Structure)
+        .is_some_and(|target| target.category().is_structure())
     {
         announce_building_capture(
             entities, interner, session, sounds, houses, target_id, new_owner, rules,
@@ -1052,6 +1051,83 @@ impl Simulation {
         true
     }
 
+    /// Transfer the target first. A malformed follower chain can refuse the
+    /// transfer, and callbacks can retire either participant.
+    fn transfer_and_enlist(
+        &mut self,
+        controller_id: u64,
+        target_id: u64,
+        threat_frame: Option<i32>,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let (Some(controller_owner), Some(original_owner)) = (
+            self.substrate
+                .entities
+                .get(controller_id)
+                .map(GameEntity::owner),
+            self.substrate
+                .entities
+                .get(target_id)
+                .map(GameEntity::owner),
+        ) else {
+            return false;
+        };
+        announce_controlled_building(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            target_id,
+            controller_owner,
+            rules,
+        );
+        if !self.change_owner_by_mind_control(
+            target_id,
+            controller_owner,
+            rules,
+            registry,
+            frame_effects,
+        ) {
+            return false;
+        }
+        let Some(controller) = self.substrate.entities.get_mut_if_object_alive(controller_id)
+        else {
+            return false;
+        };
+        if controller.owner() != controller_owner {
+            return false;
+        }
+        // A node's victim is a name the pointer-expiry index reads.
+        let _ = controller.note_names();
+        let node = ControlNode::new(
+            target_id,
+            original_owner,
+            crate::sim::timer::CdTimer::started(
+                self.session.binary_frame() as i32,
+                rules.mind_control.attack_line_frames,
+            ),
+        );
+        if self
+            .substrate
+            .entities
+            .update_capture_manager(controller_id, |manager| manager.enlist(node))
+            .is_none()
+        {
+            return false;
+        }
+        let Some(target) = self.substrate.entities.get_mut_if_object_alive(target_id) else {
+            return false;
+        };
+        target
+            .seldom
+            .mind_control
+            .capture(controller_id, threat_frame.unwrap_or(0));
+        true
+    }
+
     /// [`Self::capture_unit`] with the warhead's `MindControl.Anim` override;
     /// a missing or unknown name falls back to `ControlledAnimationType=`.
     pub(crate) fn capture_unit_with_ring(
@@ -1112,59 +1188,17 @@ impl Simulation {
                 self.free_unit(controller_id, victim, rules, registry, frame_effects);
             }
         }
-        let (Some(controller_owner), Some(original_owner)) = (
-            self.substrate
-                .entities
-                .get(controller_id)
-                .map(GameEntity::owner),
-            self.substrate
-                .entities
-                .get(target_id)
-                .map(GameEntity::owner),
-        ) else {
-            return false;
-        };
-        // 0x00471DB8: ChangeOwner(controller's house, 1). It refuses only an
-        // unchanged house, which CanCapture already excluded.
-        announce_controlled_building(
-            &self.substrate.entities,
-            &mut self.interner,
-            &self.session,
-            &mut self.sound_events,
-            &self.houses,
+        let threat_frame = (rules.phobos() && threat_delay > 0)
+            .then(|| (self.session.binary_frame() as i32).wrapping_add(threat_delay));
+        if !self.transfer_and_enlist(
+            controller_id,
             target_id,
-            controller_owner,
-            rules,
-        );
-        self.change_owner_by_mind_control(
-            target_id,
-            controller_owner,
+            threat_frame,
             rules,
             registry,
             frame_effects,
-        );
-        if let Some(controller) = self.substrate.entities.get_mut(controller_id) {
-            // A node's victim is a name the pointer-expiry index reads.
-            let _ = controller.note_names();
-        }
-        let node = ControlNode::new(
-            target_id,
-            original_owner,
-            crate::sim::timer::CdTimer::started(
-                self.session.binary_frame() as i32,
-                rules.mind_control.attack_line_frames,
-            ),
-        );
-        self.substrate
-            .entities
-            .update_capture_manager(controller_id, |manager| manager.enlist(node));
-        let threat_frame = (rules.phobos() && threat_delay > 0)
-            .then(|| (self.session.binary_frame() as i32).wrapping_add(threat_delay));
-        if let Some(target) = self.substrate.entities.get_mut(target_id) {
-            target
-                .seldom
-                .mind_control
-                .capture(controller_id, threat_frame.unwrap_or(0));
+        ) {
+            return false;
         }
         reset_captured_orders(
             &self.substrate.entities,
@@ -1257,7 +1291,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     if rules.ares_form() && object.driver_killed() {
         return false;
     }
-    if object.category() == EntityCategory::Structure {
+    if object.category().is_structure() {
         return false;
     }
     let Some(object_type) = interner.object_type(object.type_ref(), rules) else {
@@ -1299,7 +1333,9 @@ impl Simulation {
         {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
-        self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
+        if !self.change_owner_by_mind_control(id, house, rules, registry, frame_effects) {
+            return;
+        }
         if let Some(object) = self.substrate.entities.get_mut(id) {
             object.seldom.mind_control.make_permanent(true);
         }
@@ -1366,7 +1402,9 @@ impl Simulation {
         if let Some(controller) = object.seldom.mind_control.controller() {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
-        self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
+        if !self.change_owner_by_mind_control(id, house, rules, registry, frame_effects) {
+            return false;
+        }
         let ring =
             self.substrate
                 .entities
@@ -1463,7 +1501,9 @@ impl Simulation {
         {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
-        self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
+        if !self.change_owner_by_mind_control(id, house, rules, registry, frame_effects) {
+            return;
+        }
         let old_ring = self.substrate.entities.get_mut(id).and_then(|object| {
             object.seldom.mind_control.make_permanent(permanent);
             object.seldom.mind_control.take_ring_anim()
@@ -1775,7 +1815,7 @@ fn reset_captured_orders(
         return;
     };
     let target_mission = target_hot.mission();
-    let simple_deployer_unloading = target.category() == EntityCategory::Unit
+    let simple_deployer_unloading = target.category().is_unit()
         && target_mission.current().known() == Some(MissionType::Unload)
         && interner
             .object_type(target.type_ref(), rules)
@@ -1805,7 +1845,7 @@ pub(crate) fn mind_control_ring_z_offset(
     rules: &RuleSet,
 ) -> Option<i32> {
     let object = interner.object_type(target.type_ref(), rules)?;
-    Some(if target.category() == EntityCategory::Structure {
+    Some(if target.category().is_structure() {
         let height = rules
             .art()
             .get(&object.image)
@@ -1844,7 +1884,7 @@ fn attach_control_ring(
     let Some(target) = substrate.entities.get(target_id) else {
         return;
     };
-    let building = target.category() == EntityCategory::Structure;
+    let building = target.category().is_structure();
     let Some(offset) = mind_control_ring_z_offset(target, interner, rules) else {
         return;
     };
@@ -1977,7 +2017,6 @@ impl Simulation {
         let Some(target_obj) = self.object_type(target.type_ref(), rules) else {
             return false;
         };
-        let original_owner = target.owner();
         if !ra2_can_capture_victim(
             controller_owner,
             target,
@@ -1986,47 +2025,16 @@ impl Simulation {
         ) {
             return false;
         }
-        let foot = target.category() != EntityCategory::Structure;
-        announce_controlled_building(
-            &self.substrate.entities,
-            &mut self.interner,
-            &self.session,
-            &mut self.sound_events,
-            &self.houses,
+        let foot = !target.category().is_structure();
+        if !self.transfer_and_enlist(
+            controller_id,
             target_id,
-            controller_owner,
-            rules,
-        );
-        self.change_owner_by_mind_control(
-            target_id,
-            controller_owner,
+            threat_frame,
             rules,
             registry,
             frame_effects,
-        );
-        if let Some(controller) = self.substrate.entities.get_mut(controller_id) {
-            // A node's victim is a name the pointer-expiry index reads.
-            let _ = controller.note_names();
-        }
-        let node = ControlNode::new(
-            target_id,
-            original_owner,
-            crate::sim::timer::CdTimer::started(
-                self.session.binary_frame() as i32,
-                rules.mind_control.attack_line_frames,
-            ),
-        );
-        if self
-            .substrate
-            .entities
-            .update_capture_manager(controller_id, |manager| manager.enlist(node))
-            .is_some()
-            && let Some(target) = self.substrate.entities.get_mut(target_id)
-        {
-            target
-                .seldom
-                .mind_control
-                .capture(controller_id, threat_frame.unwrap_or(0));
+        ) {
+            return false;
         }
         if foot {
             crate::sim::teams::leave_team(
@@ -2340,7 +2348,7 @@ fn decide_unit_fate(
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;
     };
-    if unit.category() != EntityCategory::Structure {
+    if !unit.category().is_structure() {
         let left = substrate.call_follow_ups.len();
         crate::sim::teams::leave_team(
             object_placement_scope.depth(),
@@ -2480,7 +2488,7 @@ pub(crate) fn decide_unit_fate_tail(
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;
     };
-    let unit_is_foot = unit.category() != EntityCategory::Structure;
+    let unit_is_foot = !unit.category().is_structure();
     let Some(object) = interner.object_type(unit.type_ref(), rules) else {
         return;
     };
@@ -2869,10 +2877,7 @@ pub(crate) fn capture_overload_aftermath(
         );
         substrate
             .entities
-            .get_mut(controller_id)
-            .expect("live overload controller remains represented")
-            .rocking_mut()
-            .set_vel_sideways_native(velocity);
+            .set_vel_sideways_native(controller_id, velocity);
     }
 }
 

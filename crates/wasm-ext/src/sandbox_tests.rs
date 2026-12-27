@@ -398,7 +398,10 @@ fn turret_properties_keep_their_appendix_ids() {
 fn client_drag_properties_follow_the_turret_properties() {
     assert_eq!(crate::property_id("Draggable"), Some(250));
     assert_eq!(crate::property_id("ArtFit"), Some(251));
-    assert_eq!(crate::PROPERTIES.len(), 252);
+    // Standard-player observation properties append without moving existing IDs.
+    assert_eq!(crate::property_id("BuildCost"), Some(252));
+    assert_eq!(crate::property_id("VisibleBombAttachment"), Some(253));
+    assert_eq!(crate::PROPERTIES.len(), 303);
 }
 
 #[test]
@@ -510,4 +513,33 @@ fn create_projectile_reads_its_spec_from_extra() {
         "47 bytes are no spec"
     );
     assert_eq!(host.actions.len(), 1);
+}
+
+/// The Copilot interface is a world of its own: `rules.wasm`, map modules and
+/// ordinary bots neither gain its imports nor load a module that uses them.
+#[test]
+fn only_a_copilot_guest_may_import_the_copilot_interface() {
+    let guest = |module: &str, name: &str| {
+        wat::parse_str(format!(
+            r#"(module (import "{module}" "{name}" (func (param i32 i32 i32) (result i32)))
+              (memory (export "memory") 1))"#
+        ))
+        .unwrap()
+    };
+    let copilot = guest(crate::COPILOT_IMPORT_MODULE, "snapshot_capture");
+    SimModule::load_copilot(&copilot, Limits::MAP).expect("a Copilot guest loads");
+    let why = SimModule::load(&copilot, Limits::MAP).err().unwrap();
+    assert!(
+        why.to_string().contains("only vera:sim@1.0 is available"),
+        "{why}"
+    );
+    for (name, _) in crate::COPILOT_IMPORTS {
+        assert!(crate::IMPORTS.iter().all(|(sim, _)| sim != name), "{name}");
+        let misplaced = guest(crate::SIM_IMPORT_MODULE, name);
+        assert!(SimModule::load(&misplaced, Limits::MAP).is_err(), "{name}");
+        assert!(SimModule::load_copilot(&misplaced, Limits::MAP).is_err(), "{name}");
+    }
+    // An ordinary simulation module is also a valid Copilot guest.
+    let plain = guest(crate::SIM_IMPORT_MODULE, "random");
+    SimModule::load_copilot(&plain, Limits::MAP).expect("the shared reads stay available");
 }

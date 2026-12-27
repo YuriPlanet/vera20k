@@ -11,7 +11,6 @@ use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::tactical_queries::TargetLineState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
-use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::CommandEnvelope;
 use crate::sim::intern::InternedId;
@@ -31,7 +30,7 @@ fn formation_units(
         .filter(|&id| context_order_receiver(sim, &control, id))
         .filter_map(|id| {
             let entity = sim.entities().get(id)?;
-            (entity.category() != EntityCategory::Structure).then(|| (id, place(entity)))
+            (!entity.category().is_structure()).then(|| (id, place(entity)))
         })
         .collect()
 }

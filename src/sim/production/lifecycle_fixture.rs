@@ -7,8 +7,7 @@ use crate::sim::combat::Health;
 use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::intern::InternedId;
 use crate::sim::world::{
-    Simulation, append_house_base_building_for_test, house_added_to_game, intern_rule_type_ids,
-    rng_state, set_next_stable_object_id_for_test,
+    Simulation, intern_rule_type_ids, rng_state, set_next_stable_object_id_for_test,
 };
 
 pub(super) fn manager_rules() -> RuleSet {
@@ -96,37 +95,28 @@ pub(super) fn spawn_structure(
         );
     }
     sim.substrate.entities.insert_pair((ge, ge_hot));
-    let status = sim.substrate.entities.status_mut_for_test(sid).unwrap();
-    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-    status.set_in_playfield_for_test(true);
-    sim.substrate
-        .entities
-        .finish_building_construction_for_test(sid);
-    stamp_type_foundation(sim, rules, sid);
-    // Use the lifecycle boundary so the fixture is a placed (not factory-held)
-    // structure and raw-store consumers see the same Mark state as gameplay.
-    let _ = sim.mark_entity_put(sid, crate::sim::world::UninitContext::new(rules));
-    append_house_base_building_for_test(&sim.substrate, &mut sim.houses, sid);
-    // Its house counts it as tracked and on the map, as CanBuild's
-    // prerequisites read them.
+    // Match object construction (`TechnoClass::Constructor`) before Unlimbo.
     crate::sim::house_tracking::HouseTracking::register_object(
         &mut sim.substrate,
         &mut sim.houses,
         sid,
     );
-    house_added_to_game(
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &mut sim.houses,
-        &mut sim.power_states,
-        sid,
-        rules,
+    stamp_type_foundation(sim, rules, sid);
+    // Route through the authoritative Unlimbo/Reveal owner (with buildup bypass
+    // so the fixture starts as a completed placed structure) instead of copying
+    // limbo, playfield, Mark(PUT), house tracking, base-list, and factory
+    // bookkeeping by hand.
+    let outcome = sim.with_buildup_bypass(|sim| sim.reveal_entity_with_rules(sid, rules));
+    assert!(
+        matches!(outcome, crate::sim::world::RevealOutcome::Revealed { .. }),
+        "spawn_structure({type_id} at ({rx}, {ry})) must unlimbo cleanly: {outcome:?}"
     );
-    crate::sim::house_tracking::HouseTracking::register_factory(
-        &mut sim.substrate,
-        &mut sim.houses,
-        sid,
-    );
+    // The fixture represents an already-completed placed building rather than
+    // one mid-buildup; explicitly advance past the construction stage after
+    // Unlimbo has established all occupancy, tracking, power, and base-list state.
+    sim.substrate
+        .entities
+        .finish_building_construction_for_test(sid);
     if sim.next_stable_object_id() <= sid {
         set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, sid + 1);
     }

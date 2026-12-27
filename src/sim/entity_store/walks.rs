@@ -88,6 +88,12 @@ impl<'a> LiveSlot<'a> {
     pub fn rearm_timer(&self) -> RearmTimer {
         self.store.rearm_timer_at(self.slot)
     }
+
+    /// The object's body-rocking state, once a producer has created it.
+    #[inline]
+    pub fn rocking(&self) -> Option<&crate::sim::rocking::rocking_state::RockingState> {
+        self.store.rocking_at(self.slot)
+    }
 }
 
 impl EntityStore {

@@ -56,7 +56,7 @@ use crate::sim::world::owner_is_human;
 /// infantryman: the Foot tail (0x004D965D) dispatches to the active
 /// locomotor supplied by the type or a temporary controller.
 fn represented_infantry_destination(actor: &crate::sim::game_entity::GameEntity) -> bool {
-    actor.category() == crate::map::entities::EntityCategory::Infantry
+    actor.category().is_infantry()
         && actor
             .locomotor
             .as_ref()

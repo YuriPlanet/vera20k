@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 
 use super::{Columns, EntityStore, GameEntity, HotRow};
+use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::{GameEntityWire, GameEntityWireRef};
+use crate::util::sparse::Sparse;
 
 impl Columns {
     fn reserve(&mut self, additional: usize) {
@@ -18,11 +20,22 @@ impl Columns {
         self.classes.reserve(additional);
         self.rest.reserve(additional);
         self.hot.reserve(additional);
+        self.damage_fires.reserve(additional);
+        self.voxel_recoil.reserve(additional);
+        self.rocking.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
     /// that has yet to pass identity validation.
-    fn put(&mut self, id: u64, entity: GameEntity, hot: HotRow) -> (usize, bool) {
+    fn put(
+        &mut self,
+        id: u64,
+        entity: GameEntity,
+        hot: HotRow,
+        damage_fires: Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
+        voxel_recoil: Option<Box<VoxelRecoil>>,
+        rocking: Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
+    ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
         let mut changed_owner = false;
@@ -37,6 +50,9 @@ impl Columns {
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
         self.hot.write(edit, hot);
+        edit.write(&mut self.damage_fires, damage_fires);
+        edit.write(&mut self.voxel_recoil, voxel_recoil);
+        edit.write(&mut self.rocking, rocking);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -45,13 +61,28 @@ impl Columns {
 impl EntityStore {
     /// Insert or replace a constructed actor. The pointer-expiry index reads
     /// all its names, including any written before it entered this store.
-    pub fn insert_with_hot(&mut self, mut entity: GameEntity, hot: HotRow) -> u64 {
+    pub fn insert_with_hot(&mut self, entity: GameEntity, hot: HotRow) -> u64 {
+        self.insert_with_hot_and_voxel_recoil(entity, hot, None)
+    }
+
+    /// Insert or replace a constructed actor together with its staged
+    /// voxel recoil, installed with the same row placement as every other
+    /// column. Used only by `store_spawned_limbo`; presence is
+    /// construction-only, so no other caller may set it.
+    pub fn insert_with_hot_and_voxel_recoil(
+        &mut self,
+        mut entity: GameEntity,
+        hot: HotRow,
+        voxel_recoil: Option<Box<VoxelRecoil>>,
+    ) -> u64 {
         let id = entity.stable_id();
         let _ = entity.note_names();
         let stored = self.len();
         self.touched.note(id, stored);
         self.looks.note(id, stored);
-        let (index, changed_owner) = self.cols.put(id, entity, hot);
+        let (index, changed_owner) =
+            self.cols
+                .put(id, entity, hot, Sparse::EMPTY, voxel_recoil, None);
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
         }
@@ -72,6 +103,15 @@ impl EntityStore {
         cols.indexes.remove(stable_id, &removed);
         cols.classes.remove(slot);
         cols.hot.clear_selection(slot);
+        // A Sparse is not Copy: drop the taken row before any compaction
+        // can shift it, so a hole never resurrects a stored value.
+        let _ = std::mem::replace(&mut cols.damage_fires[slot], Sparse::EMPTY);
+        // Reset the recoil box before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored recoil.
+        let _ = std::mem::replace(&mut cols.voxel_recoil[slot], None);
+        // Reset rocking before any compaction can shift the hole, so a
+        // deferred hole never resurrects a stored rocking state.
+        let _ = std::mem::replace(&mut cols.rocking[slot], None);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -95,6 +135,9 @@ impl EntityStore {
             cols.owners[dest] = cols.owners[src];
             cols.rest.move_row(src, dest);
             cols.hot.move_row(src, dest);
+            cols.damage_fires[dest] = std::mem::take(&mut cols.damage_fires[src]);
+            cols.voxel_recoil[dest] = std::mem::take(&mut cols.voxel_recoil[src]);
+            cols.rocking[dest] = std::mem::take(&mut cols.rocking[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -103,6 +146,9 @@ impl EntityStore {
         cols.classes.compact();
         cols.rest.truncate(kept);
         cols.hot.truncate(kept);
+        cols.damage_fires.truncate(kept);
+        cols.voxel_recoil.truncate(kept);
+        cols.rocking.truncate(kept);
     }
 }
 
@@ -110,8 +156,23 @@ impl serde::Serialize for EntityStore {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.len()))?;
-        for (id, entity, row) in self.iter_with_hot() {
-            map.serialize_entry(&id, &GameEntityWireRef::from_parts(entity, row))?;
+        for index in 0..self.slot_count() {
+            let Some((slot, id)) = self.live_slot_at(index) else {
+                continue;
+            };
+            let Some(entity) = self.get_slot(slot) else {
+                continue;
+            };
+            map.serialize_entry(
+                &id,
+                &GameEntityWireRef::from_parts(
+                    entity,
+                    self.hot_at(slot),
+                    self.damage_fires_sparse_at(slot),
+                    self.voxel_recoil_slot_at(slot).as_deref(),
+                    self.rocking_at(slot),
+                ),
+            )?;
         }
         map.end()
     }
@@ -123,8 +184,10 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         let mut store = Self::new();
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
-            let (entity, hot) = wire.into_parts();
-            store.cols.put(id, entity, hot);
+            let (entity, hot, damage_fires, voxel_recoil, rocking) = wire.into_parts();
+            store
+                .cols
+                .put(id, entity, hot, damage_fires, voxel_recoil, rocking);
         }
         Ok(store)
     }

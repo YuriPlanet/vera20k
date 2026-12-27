@@ -4,6 +4,7 @@
 //! Construction produces both parts together. The wire view owns save order
 //! independently of the in-memory layout.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 #[cfg(test)]
 use crate::sim::ammo::TechnoAmmo;
@@ -29,6 +30,10 @@ pub use vera20k_sim_world::sim::game_entity_state::{
 pub(crate) use vera20k_sim_world::sim::game_entity_state::{
     take_legacy_bombs, take_legacy_miners, take_legacy_slave_managers, take_legacy_spawn_managers,
 };
+// The recoil state type, owned by the `EntityStore` column in
+// `sim-world`: re-exported so `world_spawn`'s construction staging and
+// the store's closed API share one path in this crate too.
+pub use vera20k_sim_world::sim::game_entity::voxel_recoil_state;
 
 mod attach_effect;
 mod emp;
@@ -295,7 +300,7 @@ pub(crate) fn retain_aircraft_unlimbo_control(
     rules: &crate::rules::ruleset::RuleSet,
     type_id: &str,
 ) {
-    if entity.category() != EntityCategory::Aircraft {
+    if !entity.category().is_aircraft() {
         return;
     }
     let Some(object) =
@@ -521,14 +526,15 @@ mod mission_shadow_tests {
                 ai_counter: 99,
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
-        let wire = GameEntityWireRef::from_parts(&e, hot);
+        let wire =
+            GameEntityWireRef::from_parts(&e, hot, &crate::util::sparse::Sparse::EMPTY, None, None);
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
             json.contains("mission"),
             "mission must round-trip — present in serialized form"
         );
         let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
-        let (_, restored_hot) = restored.into_parts();
+        let (_, restored_hot, _, _, _) = restored.into_parts();
         assert_eq!(
             restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)

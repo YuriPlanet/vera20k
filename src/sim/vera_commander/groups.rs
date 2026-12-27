@@ -201,10 +201,25 @@ pub(crate) struct Approach {
     pub meet: (u16, u16),
 }
 
+use crate::sim::ai_tower_caps::{SIEGE_RANGE, siege_threatens};
+
+fn siege_column(view: &View, profiles: &Profiles, group: &EnemyGroup) -> bool {
+    group.members.iter().any(|&id| view.contact(id).is_some_and(|e| {
+        e.kind == Kind::Vehicle && profiles.get(e.type_id)
+            .is_some_and(|p| p.ground_range >= SIEGE_RANGE && !p.flies && !p.naval)
+    }))
+}
+
+pub(crate) fn siege_inbound(view: &View, profiles: &Profiles, groups: &[EnemyGroup]) -> bool {
+    groups.iter().any(|g| siege_column(view, profiles, g)
+        && view.own.iter().filter(|u| u.kind.building() || u.kind == Kind::Harvester)
+            .any(|u| siege_threatens(g, view.frame, u.cell)))
+}
+
 /// The groups seen now, other than those of `skip`, that head for one of
 /// its buildings or miners within `MEET_CELLS`: each with the nearest such
 /// it came closer to, and where to meet it, halfway there.
-pub(crate) fn approaching(view: &View, groups: &[EnemyGroup], skip: &[usize]) -> Vec<Approach> {
+pub(crate) fn approaching(view: &View, groups: &[EnemyGroup], skip: &[usize], profiles: Option<&Profiles>) -> Vec<Approach> {
     let assets: Vec<&Own> = view
         .own
         .iter()
@@ -215,10 +230,16 @@ pub(crate) fn approaching(view: &View, groups: &[EnemyGroup], skip: &[usize]) ->
         if skip.contains(&index) || group.seen != view.frame || group.moved() < MOVED_CELLS {
             continue;
         }
+        let siege = profiles.is_some_and(|p| siege_column(view, p, group));
         let Some(asset) = assets
             .iter()
-            .filter(|asset| distance_sq(asset.cell, group.cell) <= MEET_CELLS * MEET_CELLS)
-            .filter(|asset| group.closing_on(asset.cell) >= CLOSING_CELLS)
+            .filter(|asset| {
+                group.closing_on(asset.cell) >= CLOSING_CELLS && if siege {
+                    siege_threatens(group, view.frame, asset.cell)
+                } else {
+                    distance_sq(asset.cell, group.cell) <= MEET_CELLS * MEET_CELLS
+                }
+            })
             .min_by_key(|asset| (distance_sq(asset.cell, group.cell), asset.id))
         else {
             continue;
@@ -227,7 +248,7 @@ pub(crate) fn approaching(view: &View, groups: &[EnemyGroup], skip: &[usize]) ->
         found.push(Approach {
             group: index,
             asset: (asset.type_id, asset.cell),
-            meet: toward(asset.cell, group.cell, (distance / 2).min(MEET_OUT)),
+            meet: toward(asset.cell, group.cell, (distance / 2).min(if siege { 16 } else {MEET_OUT})),
         });
     }
     found

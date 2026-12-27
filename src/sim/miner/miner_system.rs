@@ -362,7 +362,7 @@ pub(crate) fn unit_ai_clear_harvesting(substrate: &mut ObjectSubstrate, id: u64)
         .get_with_hot(id)
         .is_some_and(|(entity, hot)| {
             !hot.status().is_dying()
-                && entity.category() == EntityCategory::Unit
+                && entity.category().is_unit()
                 && !native_mission_is_harvest(hot.mission())
                 && substrate
                     .miners
@@ -415,7 +415,7 @@ pub(crate) fn unit_ai_nudge_off_refinery_pad(
         return;
     };
     let frame = session.binary_frame();
-    if entity.category() != EntityCategory::Unit
+    if !entity.category().is_unit()
         || !interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.harvester)
@@ -2420,7 +2420,7 @@ fn scan_docking_type(
             entity.owner(),
             coords.x,
             coords.y,
-            entity.category() == EntityCategory::Aircraft,
+            entity.category().is_aircraft(),
         )
     };
     // `0x004DEE9B..0x004DEEAC`: a type of which the house tracks no
@@ -2658,7 +2658,7 @@ pub(crate) fn counts_as_purifier(
     !status.is_dying()
         && !status.in_limbo()
         && !e.building_up(mission)
-        && e.category() == EntityCategory::Structure
+        && e.category().is_structure()
         && e.building_art.actually_placed()
         && interner
             .object_type(e.type_ref(), rules)

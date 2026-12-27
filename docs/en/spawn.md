@@ -185,7 +185,8 @@ decision.
   The `[VERA]` keys are `Ares`, `Kratos`, `NPatch`, `Phobos`, `RA2Mode`,
   `TerrainDeformation`, `SuperweaponLimit`, `FixOriginalBugs`, `UnitRebalance` and `WasmBudget`. With
   [Fix Original Gameplay Bugs](original-bug-fixes.md) on, the settings also carry
-  `fix_original_bugs: true`; with Unit Rebalance on, they carry `unit_rebalance: true`; while
+  `fix_original_bugs: true`; with Unit Rebalance on, they carry `unit_rebalance: true`; with
+  Dropships on, `dropship_loadout: true`, which only an offline game or a room's host turns on; while
   off, each field is omitted. A launcher can show
   a difference by section and key.
   To apply the host's settings, use the player's own probe to determine which section and key
@@ -449,6 +450,12 @@ Room=room.json   ; the room's options, in spawn.ini's folder
 Cursor=4096      ; where the launcher stopped reading the session's events
 BackToRoom=Yes   ; optional: ask the lobby for `room_reopened` on `finish` (custom rooms)
 ```
+
+The lobby waits up to 60 seconds from `game_started` for all players to connect.
+The launcher's preparation and the engine's startup both count toward that limit.
+`[Relay] AdmissionTimeout` sets the client's local connection timeout in seconds
+(default 60, range 30–180). A longer local timeout cannot extend the lobby's deadline.
+After all players connect, the game has a fresh 30 seconds to measure peer latency.
 
 `Room` names a file in spawn.ini's folder (a name without a folder, at most 256 KiB) that holds
 the room's `official_ruleset` and `options` as the lobby last sent them:

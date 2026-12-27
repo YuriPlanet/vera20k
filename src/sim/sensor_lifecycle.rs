@@ -390,7 +390,7 @@ pub(crate) fn add_building_sensor_circles_at_opening(
 ) {
     let Some((owner, center, sight, detect_radius)) = entities.get(stable_id).and_then(|entity| {
         let object = interner.object_type(entity.type_ref(), rules)?;
-        if entity.category() != EntityCategory::Structure
+        if !entity.category().is_structure()
             || object.category != ObjectCategory::Building
         {
             return None;
@@ -578,7 +578,7 @@ pub(crate) fn remove_building_sensor_before_limbo(
     }
     let Some((owner, center, cloak_radius, detect_radius)) =
         entities.get_with_status(stable_id).and_then(|(entity, status)| {
-            if entity.category() != EntityCategory::Structure || status.in_limbo() {
+            if !entity.category().is_structure() || status.in_limbo() {
                 return None;
             }
             let object = interner.object_type(entity.type_ref(), rules)?;
@@ -781,7 +781,7 @@ pub(crate) fn update_ares_sensor_array(
     let Some((entity, status)) = entities.get_with_status(stable_id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || !interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.sensor_array)

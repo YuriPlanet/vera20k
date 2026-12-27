@@ -27,7 +27,12 @@ use std::sync::Arc;
 
 #[path = "unit_shadow_cache.rs"]
 mod shadow_cache;
-pub use shadow_cache::{UnitShadowPart, composite_mask_part};
+pub use shadow_cache::{ShadowBody, UnitShadowPart, composite_mask_part};
+
+#[path = "unit_hd.rs"]
+mod hd;
+use hd::Coverage;
+pub(super) use hd::write_hd_indices;
 
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::hva_file::HvaFile;
@@ -218,14 +223,8 @@ pub struct UnitAtlas {
     vpl: Option<Arc<VplFile>>,
     /// The device's 2D texture limit, which bounds pages and pictures.
     max_texture_dim: u32,
-    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): each page's
-    /// pictures at twice the resolution ([`vxl_raster::VxlHd`]), made with
-    /// the first HD picture placed on it and bound beside the page, which
-    /// the voxel blitters read while the camera zooms in.
+    /// Double-resolution pages grow by rows. The native UVs never move.
     hd_pages: Vec<Option<wgpu::TextureView>>,
-    /// VERA's HD voxels this frame ([`Self::set_hd_voxels`]): whether the
-    /// pictures drawn from now on also make their [`vxl_raster::VxlHd`]
-    /// picture.
     hd_voxels: bool,
 }
 
@@ -249,19 +248,21 @@ struct Resident {
     page_sizes: Vec<[u32; 2]>,
     /// Texels placed since the last upload, in the order they were placed.
     uploads: Vec<PendingTexels>,
+    /// One index per HD picture waiting for the first close view or a replacement.
+    hd_uploads: Vec<usize>,
     /// Sprites rasterized so far.
     rendered: u32,
 }
 
 /// One write in draw order. A first placement reads from the picture,
-/// a shadow replacement brings its own pixels and clears the HD rectangle.
+/// a shadow replacement brings its own masked pixels.
 struct PendingTexels {
     index: usize,
     write: AtlasWrite,
 }
 
 enum AtlasWrite {
-    Place { hd: Option<Vec<u8>> },
+    Place,
     Shadow(Vec<u8>),
 }
 
@@ -298,15 +299,14 @@ fn voxel_models<'a>(
     rules: Option<&'a RuleSet>,
     interner: Option<&'a crate::sim::intern::StringInterner>,
 ) -> impl Iterator<Item = VoxelModel<'a>> + 'a {
-    use crate::map::entities::EntityCategory;
     let mut asked = crate::util::lookup_hash::LookupSet::default();
     objects.filter_map(move |entity| {
         let voxel = entity.is_voxel();
         let category = entity.category();
-        if !voxel && category != EntityCategory::Structure {
+        if !voxel && !category.is_structure() {
             return None;
         }
-        let aircraft = category == EntityCategory::Aircraft;
+        let aircraft = category.is_aircraft();
         if !asked.insert((entity.type_ref(), voxel, aircraft)) {
             return None;
         }
@@ -481,7 +481,7 @@ impl UnitAtlas {
             &drawn,
             self.vpl.as_deref(),
             &mut model.pose,
-            self.hd_voxels,
+            self.max_texture_dim >= PAGE_SIZE * 2,
         )
         else {
             log::debug!("VXL {} produced no sprite for {drawn:?}", drawn.type_id);
@@ -497,12 +497,8 @@ impl UnitAtlas {
         resident.entries.get(key).copied()
     }
 
-    /// VERA's HD voxels, VERA-only, experimental: whether the pictures drawn
-    /// from now on (this frame's first draws included) also make their
-    /// [`vxl_raster::VxlHd`] picture. `render_game` sets it before each
-    /// frame's first draws, on once the camera has zoomed in or HD art has
-    /// been on during this run, so they show at once when it zooms in;
-    /// pictures drawn before it was on stay native.
+    /// Enable the queued HD uploads on first zoom. Earlier pictures
+    /// already have the same coverage as ones drawn after the zoom.
     pub fn set_hd_voxels(&mut self, on: bool) {
         self.hd_voxels = on;
     }
@@ -520,7 +516,6 @@ impl UnitAtlas {
             let texture = batch.create_blank_unit_atlas_texture(device, width, height);
             self.pages.push(texture);
         }
-        let mut clear = Vec::new();
         for PendingTexels { index, write } in resident.uploads.drain(..) {
             let picture = &resident.pictures[index];
             let entry = picture.entry;
@@ -532,65 +527,13 @@ impl UnitAtlas {
             let size = entry.pixel_size.map(|side| side as u32);
             let page = &mut self.pages[entry.page];
             let native = match &write {
-                AtlasWrite::Place { .. } => &picture.pixels,
+                AtlasWrite::Place => &picture.pixels,
                 AtlasWrite::Shadow(mask) => mask,
             };
             atlas_growth::write_texels(queue, page.view.texture(), origin, size, 1, native);
-            let hd_texels = match &write {
-                AtlasWrite::Place { hd: Some(hd) } => hd,
-                AtlasWrite::Place { hd: None } => continue,
-                AtlasWrite::Shadow(_) => {
-                    if self.hd_pages.get(entry.page).is_none_or(Option::is_none) {
-                        continue;
-                    }
-                    clear.resize(4 * picture.pixels.len(), 0);
-                    &clear
-                }
-            };
-            let [width, height] = [width * 2, height * 2];
-            if width > self.max_texture_dim || height > self.max_texture_dim {
-                continue;
-            }
-            if self.hd_pages.len() <= entry.page {
-                self.hd_pages.resize_with(entry.page + 1, || None);
-            }
-            let slot = &mut self.hd_pages[entry.page];
-            if slot.is_none() {
-                // A cleared picture on a page with no HD page clears nothing.
-                if hd_texels.iter().all(|&texel| texel == 0) {
-                    continue;
-                }
-                let view = device
-                    .create_texture(&wgpu::TextureDescriptor {
-                        texture_binding_view_dimension: None,
-                        label: Some("HD unit atlas page"),
-                        size: wgpu::Extent3d {
-                            width,
-                            height,
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::R8Uint,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    })
-                    .create_view(&Default::default());
-                batch.bind_unit_atlas_hd(device, page, &view);
-                *slot = Some(view);
-            }
-            let Some(view) = slot.as_ref() else {
-                continue;
-            };
-            atlas_growth::write_texels(
-                queue,
-                view.texture(),
-                origin.map(|v| v * 2),
-                size.map(|v| v * 2),
-                1,
-                hd_texels,
-            );
+        }
+        if self.hd_voxels && !resident.hd_uploads.is_empty() {
+            self.upload_hd_pages(device, queue, batch);
         }
     }
 
@@ -678,6 +621,9 @@ impl UnitAtlas {
 struct Picture {
     entry: UnitSpriteEntry,
     pixels: Vec<u8>,
+    // Only coverage is retained after upload, for masked shadow cache fills.
+    coverage: Option<Coverage>,
+    pending_hd: Option<Vec<u8>>,
     shadow_center: Option<[f32; 2]>,
     /// First source for this key. Geometry-only fixtures have no raster.
     source: Option<usize>,
@@ -687,6 +633,8 @@ struct Picture {
 
 #[derive(Clone, Copy)]
 struct MaskStamp {
+    /// A frame-local pose had only native pixels before the first zoom.
+    refresh_hd: bool,
     flushes: u32,
     pool_bytes: u32,
 }
@@ -769,9 +717,13 @@ impl Resident {
                 Ok(data) => data.palette_indices,
                 Err(shared) => shared.palette_indices.clone(),
             });
+        let coverage = hd.as_ref().map(|pixels| Coverage::new(pixels, width));
+        if hd.is_some() {
+            self.hd_uploads.push(index);
+        }
         self.uploads.push(PendingTexels {
             index,
-            write: AtlasWrite::Place { hd },
+            write: AtlasWrite::Place,
         });
         let source = if let Some(old) = self.entries.insert(key, index) {
             let previous = &self.pictures[old];
@@ -784,6 +736,8 @@ impl Resident {
         self.pictures.push(Picture {
             entry,
             pixels: sprite.palette_indices,
+            coverage,
+            pending_hd: hd,
             shadow_center,
             source: Some(source),
             pool_bytes,
@@ -1550,12 +1504,13 @@ impl UnitModel {
                 frame: if shadow.aircraft { key.frame } else { 0 },
                 ..params.clone()
             };
-            let sprite = vxl_raster::shadow::render_sections(
+            let sprite = vxl_raster::shadow::render_sections_with_hd(
                 body.vxl(),
                 body.hva(),
                 &shadow_params,
                 shadow.sections(),
                 shadow.base_scale(),
+                hd,
             );
             if (shadow.aircraft || (shadow.jumpjet && !shadow.ground)) && sprite.is_none() {
                 return None;
@@ -1579,7 +1534,7 @@ impl UnitModel {
                 VxlLayer::TurretShadow => turret?,
                 _ => barrel?,
             };
-            let sprite = vxl_raster::shadow::render_sections(
+            let sprite = vxl_raster::shadow::render_sections_with_hd(
                 part.vxl(),
                 part.hva(),
                 &params,
@@ -1588,6 +1543,7 @@ impl UnitModel {
                     frame: Some(key.frame),
                 }],
                 1.0,
+                hd,
             )?;
             let bounds = [
                 sprite.offset_x as i32,
@@ -2295,6 +2251,8 @@ impl UnitAtlas {
             resident.pictures.push(Picture {
                 entry,
                 pixels: Vec::new(),
+                coverage: None,
+                pending_hd: None,
                 shadow_center: None,
                 source: None,
                 pool_bytes: 0,

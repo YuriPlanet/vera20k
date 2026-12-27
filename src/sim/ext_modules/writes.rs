@@ -13,7 +13,6 @@
 use vera20k_wasm_ext::{Invalid, Status};
 
 use super::Host;
-use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
@@ -84,7 +83,7 @@ impl Host<'_, '_> {
         let Some(entity) = self.sim.entities().get(id) else {
             return Status::Gone;
         };
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return Status::Unsupported;
         }
         let online = value != 0;

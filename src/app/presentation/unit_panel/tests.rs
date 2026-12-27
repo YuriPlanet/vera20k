@@ -150,10 +150,10 @@ fn switching_trucks_cancels_aim_but_consumes_the_release() {
 fn compact_controls_use_the_full_width_and_the_gaps_ignore_clicks() {
     let mut v = panel(100);
     let dock = v.panel.layout.unwrap();
-    assert_eq!((dock.width(), dock.height()), (334., 110.));
+    assert_eq!((dock.width(), dock.height()), (384., 116.));
     click(&mut v, center(dock, dock.toggle_rect()));
     let window = v.panel.layout.unwrap();
-    assert_eq!((window.width(), window.height()), (352., 156.));
+    assert_eq!((window.width(), window.height()), (404., 164.));
     for l in [dock, window] {
         let first = l.action_rect(0);
         let last = l.action_rect(3);
@@ -181,8 +181,8 @@ fn group_controls_apply_to_selected_tracks_only_and_survive_reselection() {
         key(&mut v, 2);
         update(&mut v, 66, true);
         for id in [7, 9] {
-            assert_eq!(v.radio.arrays[&id].mode, Mode::Forward);
-            assert_eq!(v.radio.arrays[&id].bearing, 32768);
+            assert_eq!(v.radio.arrays[&id].mode, Mode::AirTrack);
+            assert!(v.radio.arrays[&id].scanning());
         }
         aim_up(&mut v);
         update(&mut v, 140, true);
@@ -217,7 +217,7 @@ fn selection_copies_the_first_trucks_command_and_width_in_both_orders() {
         v.radio.controls.current = None;
         v.resolve(&[99, first, second]);
         assert_eq!(v.radio.controls.current, Some(first));
-        assert_eq!(v.radio.arrays[&second].mode, Mode::Forward);
+        assert_eq!(v.radio.arrays[&second].mode, Mode::AirTrack);
         assert_eq!(v.radio.arrays[&second].width, Some(90));
         assert_eq!(v.radio.arrays[&12].mode, Mode::Auto);
         for width in [Some(60), None, Some(120), Some(90)] {
@@ -379,7 +379,7 @@ fn an_extended_button_list_and_collapsed_thumb_stay_clickable() {
             slots[5] = None;
             view.panel.reserve_strip(frame, Some(&(bar, slots)));
             let layout = view.panel.place(frame).unwrap();
-            assert!(layout.scale >= 1. && layout.width() >= docking::WIDTH - 1.);
+            assert!(layout.scale >= 1. && layout.width() >= docking::MIN_DOCK_WIDTH - 1.);
             if width == 1024 {
                 assert!(!layout.docked);
             }
@@ -641,8 +641,8 @@ fn drawer_with_no_room_to_expand_preserves_access_to_all_commands() {
     click(&mut v, center(l, l.toggle_rect()));
     assert!(!v.panel.layout.unwrap().expanded);
     click(&mut v, center(l, l.action_rect(2)));
-    assert_eq!(v.radio.arrays[&7].mode, Mode::Forward);
-    assert_eq!(v.radio.arrays[&9].mode, Mode::Forward);
+    assert_eq!(v.radio.arrays[&7].mode, Mode::AirTrack);
+    assert_eq!(v.radio.arrays[&9].mode, Mode::AirTrack);
 }
 
 #[test]

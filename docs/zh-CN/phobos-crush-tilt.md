@@ -83,7 +83,7 @@ VERA 目前只接入 Drive 分支；Ship 写入是残留差异。钩子替换原
 - `rules/object_type.rs`、`rules/object_type/reader.rs` — 每载具类型的可空值。
 - `rules/object_type/queries.rs` — 生效值及原版回退。
 - `rules/ruleset/config_hash.rs` — 全局值和每类型值进入多人规则摘要。
-- `sim/rocking/mod.rs` — 原版速率写入和额外叠加。
+- `sim/rocking/rocking_state.rs`, `sim/entity_store/rocking.rs` — 原版速率写入和额外叠加。
 - `sim/movement/per_cell.rs` — 每单元格的载具/覆盖物倾斜，以及原版无条件叠加。
 - `sim/movement/track_host.rs` — 基础倾斜写入和速率选择。
 - `sim/movement/drive_locomotion.rs`、`sim/movement/track_speed.rs` — 自定义减速上限和跳过分支。

@@ -1660,3 +1660,35 @@ fn ships_are_not_offered_when_the_loadout_lands_at_the_start() {
         assert_eq!(candidates.contains(&mtnk()), offered, "{delivery}");
     }
 }
+
+/// Game Options' Dropships box gives two dropships only where a mod, a mode
+/// and a map set no count: a map with its own dropship team and triggers must
+/// not sell more units than it brings.
+#[test]
+fn the_dropships_box_yields_to_every_count_a_mod_a_mode_or_a_map_sets() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    let count = |on: bool, root: &str, mode: &str, map: &str| {
+        let mut personal = crate::rules::personal_rules::PersonalRules::default();
+        personal.set_dropship_loadout(on);
+        let root = IniFile::from_str(&format!("{RULES}{root}"));
+        let mut layers = RulesLayerStack::new(personal.scenario_root(&root).into_owned());
+        let map = IniFile::from_str(map);
+        layers.push(RulesLayerKind::GameMode, IniFile::from_str(mode));
+        layers.push(RulesLayerKind::Scenario, map.clone());
+        let rules = RuleSet::from_rules_layers(&layers).unwrap();
+        DropshipLoadouts::from_basic(&parse_basic_section(&map), &rules, &[]).starting_dropships()
+    };
+    assert_eq!(count(false, "", "", ""), 0);
+    assert_eq!(count(true, "", "", ""), 2);
+    assert_eq!(count(true, "", "", "[Basic]\nName=Plain\n"), 2);
+    for ships in [0, 1, 3] {
+        let general = format!("[General]\nDropshipCount={ships}\n");
+        assert_eq!(count(true, &general, "", ""), ships, "a mod's");
+        assert_eq!(count(true, "", &general, ""), ships, "a mode's");
+        assert_eq!(count(true, "", "", &general), ships, "a map's");
+        for key in ["StartingDropships", "DropshipLoadout.StartingDropships"] {
+            let basic = format!("[Basic]\n{key}={ships}\n");
+            assert_eq!(count(true, "", "", &basic), ships, "a map's {key}");
+        }
+    }
+}

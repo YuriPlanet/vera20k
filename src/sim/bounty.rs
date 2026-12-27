@@ -75,7 +75,7 @@ pub(crate) fn flush_bounty_display(
     // building; its lift is the shared native Height*104 dimension.
     let coord =
         crate::sim::movement::ground_pose::object_get_coords(actor, status.on_bridge(), terrain);
-    let lift = if actor.category() == EntityCategory::Structure {
+    let lift = if actor.category().is_structure() {
         let Some(object) = interner.object_type(actor.type_ref(), rules) else {
             return;
         };
