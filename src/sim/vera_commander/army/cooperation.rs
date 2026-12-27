@@ -129,6 +129,7 @@ pub(super) fn reinforce<'a>(
                     .hunt
                     .as_ref()
                     .is_some_and(|hunt| hunt.units.contains(&unit.id))
+                && !fronts::committed(state, unit.id)
                 && profiles.get(unit.type_id).is_some_and(|p| {
                     p.speed >= 5
                         && p.hits_ground()

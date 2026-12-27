@@ -163,6 +163,7 @@ enum HostMove {
 enum LanGoWait {
     HostSending {
         pending: Vec<usize>,
+        reviewed: bool,
     },
     HostDrain {
         pending: Vec<usize>,
@@ -183,6 +184,9 @@ enum LanGoWait {
 impl LanGoWait {
     fn receive_mode(&self) -> LanGoReceiveMode {
         match self {
+            // A reviewed launch can still be withdrawn while GO is waiting
+            // for capacity. The drain begins only after transport admission.
+            Self::HostSending { reviewed: true, .. } => LanGoReceiveMode::Normal,
             Self::HostReplies { .. } => LanGoReceiveMode::RepliesOnly,
             _ => LanGoReceiveMode::Defer,
         }
@@ -191,7 +195,7 @@ impl LanGoWait {
     fn packets_queued(self, now: u32) -> anyhow::Result<Self> {
         use crate::app::match_runtime::session::WallBucketTimer;
         match self {
-            Self::HostSending { pending } => Ok(Self::HostDrain {
+            Self::HostSending { pending, .. } => Ok(Self::HostDrain {
                 pending,
                 timer: WallBucketTimer::start(now, 1200),
             }),
@@ -427,6 +431,18 @@ impl NetworkSetupProtocol {
         self.set_start_phase(StartPhase::Submitted);
         self.requests.push(NetworkSetupRequest::StartGame { users });
         true
+    }
+
+    fn reviewed_go_pending(&self) -> bool {
+        matches!(self.lan_go, Some(LanGoWait::HostSending { reviewed: true, .. }))
+    }
+
+    fn cancel_reviewed_go(&mut self) {
+        if self.reviewed_go_pending() {
+            self.lan_go = None;
+            self.locked = false;
+            self.requests.retain(|request| !matches!(request, NetworkSetupRequest::Go { .. }));
+        }
     }
 
     pub fn lan_go_send_pending(&self) -> bool {
@@ -1768,7 +1784,7 @@ mod tests {
             let start = case["start"].as_u64().unwrap() as u32;
             let now = case["now"].as_u64().unwrap() as u32;
             let queued = case["queued"].as_u64().unwrap() as usize;
-            let phase = LanGoWait::HostSending { pending: vec![1] }
+            let phase = LanGoWait::HostSending { pending: vec![1], reviewed: false }
                 .packets_queued(start)
                 .unwrap()
                 .observe(now, queued, true);
@@ -1797,9 +1813,38 @@ mod tests {
     }
 
     #[test]
+    fn reviewed_go_accepts_withdrawals_until_transport_admits_the_packets() {
+        let setup = || {
+            let mut room = NetworkSetupProtocol::new(
+                SetupDialog { host: true, flavor: SetupFlavor::Lan, modern: true }, false,
+            );
+            room.locked = true;
+            room.requests.push(NetworkSetupRequest::Go { agreed_seed: 7, max_ahead_frames: 2 });
+            room.lan_go = Some(LanGoWait::HostSending { pending: vec![1], reviewed: true });
+            room
+        };
+        let mut room = setup();
+        assert_eq!(lan_go_receive_mode(Some(&room)), LanGoReceiveMode::Normal);
+        assert!(room.lan_go_send_pending());
+        room.cancel_reviewed_go();
+        assert!(!room.locked);
+        assert!(!room.lan_go_send_pending());
+        assert!(!room.take_service_requests().iter().any(|r| matches!(r, NetworkSetupRequest::Go { .. })));
+
+        let mut protocol = Some(setup());
+        mark_lan_go_packets_queued(&mut protocol, 100).unwrap();
+        assert_eq!(lan_go_receive_mode(protocol.as_ref()), LanGoReceiveMode::Defer);
+        protocol.as_mut().unwrap().cancel_reviewed_go();
+        assert!(protocol.as_ref().unwrap().locked);
+        assert!(!observe_lan_go_transport(&mut protocol, 101, 0, true));
+        assert_eq!(lan_go_receive_mode(protocol.as_ref()), LanGoReceiveMode::RepliesOnly);
+    }
+
+    #[test]
     fn lan_go_admission_reply_and_timeout_phases_remain_separate() {
         let mut phase = LanGoWait::HostSending {
             pending: vec![1, 2],
+            reviewed: false,
         };
         phase.acknowledge(1);
         assert_eq!(phase.receive_mode(), LanGoReceiveMode::Defer);

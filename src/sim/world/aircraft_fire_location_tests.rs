@@ -516,10 +516,20 @@ fn aircraft_reengagement_matches_original_through_production_dispatch() {
     for row in rows {
         let (mut sim, rules) = reengagement_fixture(&row["input"]);
         check_aircraft_dispatch(&mut sim, &row, |world| {
-            crate::sim::aircraft::tick_aircraft_missions(world, &rules);
+            crate::sim::aircraft::dispatch_mission(
+                world,
+                1,
+                &rules,
+                &mut crate::sim::world::ObjectAiCtx::default(),
+            );
             let hash = world.state_hash();
             // A second same-frame call must respect the native returned delay.
-            crate::sim::aircraft::tick_aircraft_missions(world, &rules);
+            crate::sim::aircraft::dispatch_mission(
+                world,
+                1,
+                &rules,
+                &mut crate::sim::world::ObjectAiCtx::default(),
+            );
             assert_eq!(world.state_hash(), hash);
         });
     }
@@ -542,7 +552,14 @@ fn aircraft_reengagement_reserves_in_logic_order_and_ignores_inactive_objects() 
         }
         set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 10);
         sim.set_logic_order_for_test(order.clone());
-        crate::sim::aircraft::tick_aircraft_missions(&mut sim, &rules);
+        for id in sim.substrate.logic.snapshot() {
+            crate::sim::aircraft::dispatch_mission(
+                &mut sim,
+                id,
+                &rules,
+                &mut crate::sim::world::ObjectAiCtx::default(),
+            );
+        }
         let (first, first_hot) = sim.substrate.entities.get_with_hot(order[0]).unwrap();
         assert_eq!(selected(first.navigation.nav_com()), base["nav"]);
         assert_eq!(
