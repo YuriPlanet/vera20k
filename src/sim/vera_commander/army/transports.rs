@@ -321,6 +321,11 @@ pub(super) fn ferry(
             orders.move_to(state, &[transport], state.rally);
             continue;
         }
+        // Check the actual carrier before committing any passengers.
+        // A beach reachable from a different boat may be unsafe from here.
+        if transport.passengers > 0 || transport.mission == Some(MissionType::Unload) {
+            continue;
+        }
         let mut load = Vec::new();
         let mut used = 0;
         for unit in &candidates {
@@ -335,6 +340,9 @@ pub(super) fn ferry(
             load.push(unit.id);
         }
         if load.is_empty() || used * 2 < profile.passengers {
+            continue;
+        }
+        if safety.is_some_and(|s| s.turn(transport, landing, false).is_none()) {
             continue;
         }
         taken.extend(load.iter().copied());
@@ -485,9 +493,24 @@ fn sail(
                 if s.exposed(goal) {None} else if distance_sq(transport.cell,goal)<=9 {Some(goal)}
                 else {s.turn(transport,goal,false)}
             });
-        if outbound==Some(None)
-        {
-            state.landing=None;
+        if outbound == Some(None) {
+            // A temporarily blocked exit is not a failed landing. Keep the
+            // cargo briefly and retry without resetting the trip clock.
+            if trip.leg == Leg::Crossing && distance_sq(transport.cell, rally) <= 64
+                && frame.saturating_sub(trip.frame) < 450
+            {
+                if transport.mission == Some(MissionType::Move) {
+                    orders.push([Command::Stop { entity_id: transport.id }]);
+                    state.orders.remove(&transport.id);
+                }
+                continue;
+            }
+            // A single blocked ship cannot cancel another boat's route.
+            if !state.trips.iter().any(|t| t.transport != transport.id
+                && matches!(t.leg, Leg::Crossing | Leg::Landing))
+            {
+                state.landing = None;
+            }
             state.trips[index].leg=Leg::Returning;
             state.trips[index].frame=frame;
             state.trips[index].passengers.clear();
@@ -581,6 +604,9 @@ fn sail(
                 }
             }
             Leg::Returning => {
+                if transport.mission == Some(MissionType::Unload) {
+                    continue;
+                }
                 if transport.passengers > 0 && distance_sq(transport.cell, state.rally) <= 64 {
                     orders.unload(transport.id);
                 } else {
@@ -2384,6 +2410,28 @@ mod departure_tests {
             }],
             ..Default::default()
         };
+
+        // A temporary obstruction at departure must not dump the load or
+        // strand a second ship which already has a route to the beach.
+        let home = make_view(rally, 2, 130);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let safety = Crossing {
+            sim: &sim, profiles: &profiles, home: rally, flank: false, bases: vec![],
+            dangers: Dangers::new(&home, &Memory::default(), &profiles, &[]),
+            grouped: vec![(landing, 4)],
+        };
+        let mut retry = state.clone();
+        for frame in [130, 160, 520, 550] {
+            let mut orders = Orders::new(owner, 0, frame);
+            sail(&home, &mut retry, &mut orders, Some(landing), frame, Some(&safety));
+            if frame < 550 {
+                assert!(orders.groups().is_empty());
+                assert_eq!(retry.trips[0].leg, Leg::Crossing);
+                assert_eq!(retry.trips[0].passengers, vec![101, 102]);
+            } else {
+                assert_eq!(retry.trips[0].leg, Leg::Returning);
+            }
+        }
 
         // Simulate repeated blocked-shore Crossing <-> Landing retries every 350 frames.
         for step in 1..=9 {
