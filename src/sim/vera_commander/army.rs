@@ -85,7 +85,7 @@ use super::Dice;
 use super::team::TeamBrief;
 use super::groups::{self, EnemyGroup, Hunt};
 use super::model::{
-    Force, Kind, Part, Profile, Profiles, distance_sq, edge, isqrt, ratio, toward,
+    Force, Kind, Part, Profile, Profiles, TechSite, distance_sq, edge, isqrt, ratio, toward,
 };
 use super::route::{self, Dangers, Way};
 use super::view::{Memory, Own, Seen, View};
@@ -1474,7 +1474,7 @@ pub(crate) fn think_keeping(
             profiles
                 .get(object.type_id)
                 .is_some_and(|p| !p.is_wall && (!p.is_insignificant
-                    || tuning.next_gen && sim.interner().resolve(object.type_id).eq_ignore_ascii_case("CAOUTP")))
+                    || tuning.next_gen && p.tech_site == Some(TechSite::Outpost)))
         })
         .map(|(&id, object)| (id, object.cell, object.type_id))
         .collect();
@@ -1768,7 +1768,7 @@ pub(crate) fn think_keeping(
     }
 
     if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
-        bridges::deny_enemy_tech(sim, view, profiles, state, orders);
+        bridges::deny_enemy_tech(view, profiles, state, orders);
     }
 
     // Nearby garrisons get infantry from home (`RateGarrisons=`).
@@ -2632,7 +2632,7 @@ pub(crate) fn think_keeping(
         log,
     );
     if tuning.next_gen {
-        bridges::protect_recapture(sim, view, state, orders);
+        bridges::protect_recapture(view, profiles, state, orders);
     }
     let team_report = (tuning.team_command && team_brief.is_some()).then(|| {
         let mut distress_value = 0i64;

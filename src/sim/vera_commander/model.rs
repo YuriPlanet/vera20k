@@ -56,6 +56,13 @@ impl Kind {
     }
 }
 
+/// Benefits worth recapturing, and armed repair sites that threaten engineers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TechSite {
+    Support,
+    Outpost,
+}
+
 /// One type as the commander weighs it.
 #[derive(Clone, Debug)]
 pub(crate) struct Profile {
@@ -135,6 +142,7 @@ pub(crate) struct Profile {
     /// The kind of a building: a naval yard.
     pub naval_factory: bool,
     pub capturable_tech: bool,
+    pub tech_site: Option<TechSite>,
     /// A building that takes in ore ([`is_refinery`]).
     pub refinery: bool,
     /// A mobile/undeploying refinery (Yuri's Slave Miner, `YAREFN`).
@@ -537,6 +545,7 @@ impl Profile {
             capturable_tech: object.category == ObjectCategory::Building
                 && object.capturable
                 && object.needs_engineer,
+            tech_site: None,
             refinery: object.category == ObjectCategory::Building && is_refinery(rules, object),
             mobile_refinery: object.category == ObjectCategory::Building
                 && is_refinery(rules, object)
@@ -842,6 +851,27 @@ impl Profile {
         profile.refresh_cached_rates();
         let armed = profile.hits_ground() || profile.hits_air();
         let takes_manual_passengers = object.passengers > 0 && !profile.no_manual_enter;
+        if profile.capturable_tech && !profile.bridge_hut && !object.wall {
+            let paradrop = || {
+                object.super_weapon.iter()
+                    .chain(&object.super_weapon2)
+                    .chain(object.additional_super_weapons())
+                    .any(|name| rules.super_weapon(name).is_some_and(|weapon| {
+                        matches!(weapon.kind, SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop)
+                    }))
+            };
+            if object.unit_repair && profile.hits_land && !profile.only_submerged && profile.hits_ground() {
+                profile.tech_site = Some(TechSite::Outpost);
+            } else if object.produce_cash_amount > 0
+                || object.infantry_gain_self_heal > 0
+                || object.units_gain_self_heal > 0
+                || object.hospital
+                || object.unit_repair
+                || paradrop()
+            {
+                profile.tech_site = Some(TechSite::Support);
+            }
+        }
         profile.kind = match object.category {
             ObjectCategory::Building if object.wall => Kind::Other,
             ObjectCategory::Building if object.is_base_defense && armed => Kind::Defense,
