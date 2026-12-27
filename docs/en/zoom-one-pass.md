@@ -263,8 +263,8 @@ Left:
 The `hd_art` / `hd_terrain` / `hd_voxel` redraws over the magnified frame are
 gone (pipelines, piece types, colour-match gates, inferred light); the world
 blitters sample the HD art themselves. The pack, its loading, `HdArt=` and
-`hd_switch` stay. Light, Z, palette rows, house ramps and silhouettes are
-the 1x pixel's in every case; only the colour (or voxel index) is HD.
+`hd_switch` stay. Light, Z, palette rows and house ramps follow the 1x
+pixel. Voxel units can also use HD silhouettes and shadows.
 
 - **One hook.** `hd_art::bind_hd_twins(device, queue, batch, sprites, tiles,
   overlays, camera_zoom, hd_art_on)`, once a frame before the world's
@@ -305,12 +305,11 @@ the 1x pixel's in every case; only the colour (or voxel index) is HD.
   atlas binds the twin as an RGBA HD binding (`create_picture_hd_binding`
   with its own index plane and the page as the 1x page). A twin past the
   device's texture limit is left out (logged); the page stays 1x.
-- **Voxels**: the unit atlas and the pose cache bind their HD index pages
-  (`VxlHd`) at group 1 binding 1 beside the 1x page once they exist
-  (`BatchRenderer::bind_unit_atlas_hd`); `sprite_voxel_shader.wgsl`
-  `voxel_byte_at` (also the packed voxel raster) reads the HD index while
-  `camera.zoom > 1`, the 1x one where the HD index is 0 or the 1x one is.
-  Not tied to the HD switch, and no hook.
+- **Voxels** use group 1 binding 1 for double-resolution indices and a
+  presence channel. Above 100% zoom the ordinary and packed paths use the
+  same coverage. A zero index in an HD image is transparent. Missing images
+  and rows beyond the allocated texture use the native pixel. See
+  [HD voxels](hd-art.md#hd-voxels).
 - **Packed SHP sources** sample the twin texel under their UV
   (`source_color_at`); other texel-load callers (`terrain_edit`) read the
   twin texel at the index texel's top-left.
@@ -319,7 +318,7 @@ Visible differences from the redraw: HD art shows wherever the 1x frame
 draws, also under units, effects and fog edges that the colour gate used to
 skip; light comes from the blit's own palette light, not a ratio inferred
 from the composed pixel (so cell light and shadows step per world pixel, not
-between HD pixels); silhouettes are the 1x ones at HD resolution; no debug
+between HD pixels); SHP silhouettes stay at 1x; no debug
 tint on voxels. Residuals: bilinear filtering mixes neighbouring 1x indices'
 differences at index edges; overlay alpha is taken as coverage (opaque
 above half).
@@ -423,7 +422,7 @@ Left:
   `picture_hd_pages`, so `bind_one_pass_hd` leaves its binding alone.
   `PictureHdPage::from_views` and `SpriteAtlas::set_picture_hd_page` have no
   caller left (owned by the picture pages' change).
-- **Posed voxels** (`unit_pose_cache`, its `HdSwitches::poses`) keep their
+- **Posed voxels** (`unit_pose_cache`) keep their
   2x CPU raster. The same approach would fit them: the GPU voxel raster
   (`voxel_gpu`) already draws posed images every frame onto frame pages;
   drawing them at `ceil(zoom)` into an index page bound at group 1

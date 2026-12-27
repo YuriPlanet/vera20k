@@ -135,7 +135,11 @@ pub struct GameEntityWireRef<'a> {
 }
 
 impl<'a> GameEntityWireRef<'a> {
-    pub fn from_parts(entity: &'a GameEntity, hot: HotRow) -> Self {
+    pub fn from_parts(
+        entity: &'a GameEntity,
+        hot: HotRow,
+        damage_fires: &'a Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
+    ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
         Self {
@@ -181,7 +185,7 @@ impl<'a> GameEntityWireRef<'a> {
             unit_delivery_no_base: entity.unit_delivery_no_base,
             ares_super_weapon: attachments.rare_links.ares_super_weapon,
             ares_super_target: attachments.rare_links.ares_super_target,
-            damage_fires: &attachments.damage_fires,
+            damage_fires,
             on_bridge: status.on_bridge_state(),
             animation: hot.animation(),
             legacy_miner_wire: legacy_miner_wire::Slot,
@@ -400,7 +404,13 @@ pub struct GameEntityWire {
 }
 
 impl GameEntityWire {
-    pub fn into_parts(self) -> (GameEntity, HotRow) {
+    pub fn into_parts(
+        self,
+    ) -> (
+        GameEntity,
+        HotRow,
+        Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
+    ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
             // Recover the common latch once for worlds saved before it existed.
@@ -478,7 +488,6 @@ impl GameEntityWire {
             || self.gattling.is_stored()
             || self.low_bridge_tube_state.is_some()
             || self.temporal.is_stored()
-            || self.damage_fires.is_stored()
             || self.rocking.is_some()
             || self.kratos_aircraft_attitude.is_some();
         let attachments = linked.then(|| {
@@ -501,7 +510,6 @@ impl GameEntityWire {
                 gattling: self.gattling,
                 low_bridge_tube_state: self.low_bridge_tube_state,
                 temporal: self.temporal,
-                damage_fires: self.damage_fires,
                 rocking: self.rocking,
                 kratos_aircraft_attitude: self.kratos_aircraft_attitude,
             })
@@ -535,7 +543,7 @@ _kratos_aircraft_attitude: Default::default(),
             door: self.door,
             module_modifiers: None,
         };
-        (entity, hot)
+        (entity, hot, self.damage_fires)
     }
 }
 
@@ -548,12 +556,13 @@ mod tests {
     fn unloaded_controllers_need_no_storage_and_keep_wire_order() {
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let hot = HotRow::constructed(0, 100);
-        let encode =
-            |e: &GameEntity| save_codec::serialize(&GameEntityWireRef::from_parts(e, hot)).unwrap();
+        let encode = |e: &GameEntity| {
+            save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, &Sparse::EMPTY)).unwrap()
+        };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _) = restored.into_parts();
+            let (loaded, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -593,11 +602,12 @@ mod tests {
     /// encodes to the same bytes.
     fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
         let hot = HotRow::constructed(0, 100);
-        let encode =
-            |e: &GameEntity| save_codec::serialize(&GameEntityWireRef::from_parts(e, hot)).unwrap();
+        let encode = |e: &GameEntity| {
+            save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, &Sparse::EMPTY)).unwrap()
+        };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _) = restored.into_parts();
+        let (loaded, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -643,7 +653,6 @@ mod tests {
         assert!(entity.low_bridge_tube_state().is_none());
         assert!(!entity.temporal_is_stored());
         assert_eq!(*entity.temporal(), TemporalState::default());
-        assert!(!entity.damage_fires_is_stored() && !entity.damage_fires().is_active());
         assert!(entity.rocking().is_none());
         assert!(entity.attachments.is_none());
 
@@ -660,7 +669,7 @@ mod tests {
 
         let plain = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let (plain_bytes, _) = round_trip_bytes(&plain);
-        let cases: [(&str, fn(&mut GameEntity)); 13] = [
+        let cases: [(&str, fn(&mut GameEntity)); 12] = [
             ("paralysis", |e| e.parasite_mut().arm_paralysis(8, 9)),
             ("parasite class", |e| e.parasite_mut().allocate_class(36)),
             ("invulnerability", |e| {
@@ -697,7 +706,6 @@ mod tests {
                 ));
             }),
             ("temporal", |e| e.set_temporal(TemporalState::warped_by_for_test(5))),
-            ("damage fires", |e| e.damage_fires_mut().set_slot_for_test(2, Some(77))),
             ("rocking", |e| {
                 e.set_rocking(Some(
                     crate::sim::rocking::rocking_state::RockingState::default(),

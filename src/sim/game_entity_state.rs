@@ -2,7 +2,6 @@
 
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo_state::TechnoAmmo;
-use crate::sim::anim_class::damage_fire_state::DamageFires;
 use crate::sim::cloak_disguise_state::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::combat::parasite_state::{FootParasite, ParasiteState};
@@ -510,11 +509,6 @@ pub struct Attachments {
     /// written only by `temporal`.
     #[serde(default)]
     temporal: Sparse<TemporalState>,
-    /// The damage-fire transition cache and its eight animation slots, a
-    /// [`DamageFires`] that `sim::anim_class` owns. Kept only once written,
-    /// which only a Building does.
-    #[serde(default)]
-    damage_fires: Sparse<DamageFires>,
     /// Optional body-rocking state only. Drive/Ship slope transitions belong
     /// to their typed locomotor payloads. This defaults to `None` and becomes
     /// present only when an explicit body-rocking producer activates it.

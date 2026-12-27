@@ -790,9 +790,8 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
             5 => {
                 sim.substrate
                     .entities
-                    .get_mut(owner)
+                    .damage_fires_mut(owner)
                     .unwrap()
-                    .damage_fires_mut()
                     .set_slot_for_test(0, Some(999));
                 SnapshotRestoreError::MissingBuildingSlotAnim {
                     owner_id: owner,
@@ -803,9 +802,8 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
             6 => {
                 sim.substrate
                     .entities
-                    .get_mut(owner)
+                    .damage_fires_mut(owner)
                     .unwrap()
-                    .damage_fires_mut()
                     .set_slot_for_test(0, Some(anim));
                 SnapshotRestoreError::DuplicateBuildingSlotAnim {
                     anim_id: anim,
@@ -816,10 +814,22 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
                 }
             }
             _ => {
-                let entity = sim.substrate.entities.get_mut(owner).unwrap();
-                entity.building_art.anim_slots_mut_for_test()[3] = None;
-                entity.damage_fires_mut().set_slot_for_test(0, Some(anim));
-                entity.set_category_for_test(crate::map::entities::EntityCategory::Unit);
+                sim.substrate
+                    .entities
+                    .get_mut(owner)
+                    .unwrap()
+                    .building_art
+                    .anim_slots_mut_for_test()[3] = None;
+                sim.substrate
+                    .entities
+                    .damage_fires_mut(owner)
+                    .unwrap()
+                    .set_slot_for_test(0, Some(anim));
+                sim.substrate
+                    .entities
+                    .get_mut(owner)
+                    .unwrap()
+                    .set_category_for_test(crate::map::entities::EntityCategory::Unit);
                 SnapshotRestoreError::InvalidBuildingAnimSlotOwner {
                     owner_id: owner,
                     slot: 21,

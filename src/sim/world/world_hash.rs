@@ -535,6 +535,7 @@ impl Simulation {
             Some(entity_digest(
                 entity,
                 slot,
+                entities.damage_fires(slot.id()),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -1579,6 +1580,7 @@ fn hash_super_weapons(
 fn entity_digest(
     entity: &GameEntity,
     slot: LiveSlot<'_>,
+    damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1590,6 +1592,7 @@ fn entity_digest(
     hash_entity(
         entity,
         slot.hot(),
+        damage_fires,
         slave_managers,
         spawn_managers,
         miners,

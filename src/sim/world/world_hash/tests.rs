@@ -25,6 +25,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
             hash_entity(
                 entity,
                 store.hot_of(id).unwrap(),
+                store.damage_fires(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
