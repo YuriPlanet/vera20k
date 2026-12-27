@@ -8,9 +8,11 @@ type Cell = (u16, u16);
 
 // Keep a meaningful minimum even when broke. A smaller rules-defined
 // footprint can still be filled, but a blocked site cannot lower the floor.
-// A remembered site does not reserve a charged superweapon.
-const MUTATION_SITE: u8 = 35;
 const MIN_BATCH: usize = 48;
+// A remembered site does not reserve a charged superweapon.
+// A fallback worker cast has a collection point but no home camp.
+const MUTATION_SITE: u8 = 35;
+const COLLECT_WORKERS: u8 = 37;
 
 fn train_only(eta: i32, collecting: bool) -> bool {
     eta > 2700 || (collecting && eta > 0)
@@ -165,9 +167,21 @@ fn converter(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Option<(In
         .min_by_key(|r| r.1)
 }
 
-fn safe(view: &View, area: &Area, c: Cell) -> bool {
+// A scout passing overhead cannot attack the recruits. Only a ground
+// threat near the camp should make the whole group change destination.
+fn threatened(view:&View, profiles:&Profiles, c:Cell)->bool {
+    view.contacts().any(|u| {
+        let d = distance_sq(c,u.cell);
+        profiles.get(u.type_id).is_some_and(|p| {
+            (p.crusher && d <= 10*10)
+                || (p.hits_ground() && d <= (p.ground_range.clamp(0,120)+7).pow(2))
+        }) || (!u.cargo.is_empty() && d <= 15*15)
+    })
+}
+
+fn safe(view: &View, profiles:&Profiles, area: &Area, c: Cell) -> bool {
     !view.allies.iter().any(|u| area.covers(c, u.cell))
-        && !view.contacts().any(|u| distance_sq(c, u.cell) <= 15 * 15)
+        && !threatened(view, profiles, c)
 }
 
 fn clear(
@@ -182,7 +196,7 @@ fn clear(
     let Some(zone) = reach_at(sim, MovementZone::Infantry, c) else {
         return false;
     };
-    safe(view, area, c)
+    !view.allies.iter().any(|u| area.covers(c, u.cell))
         && reaches(sim, zone, plant, 3)
         && !view
             .own
@@ -224,7 +238,7 @@ pub(crate) fn manage(
     let old = state
         .orders
         .iter()
-        .find(|(_, o)| matches!(o.kind, STAGE_MUTATION | COLLECT_MUTANTS | MUTATION_SITE))
+        .find(|(_, o)| matches!(o.kind, STAGE_MUTATION | COLLECT_MUTANTS | COLLECT_WORKERS | MUTATION_SITE))
         .map(|(&id, &o)| (id, o));
     if let Some((id, _)) = old {
         state.orders.remove(&id);
@@ -258,11 +272,11 @@ pub(crate) fn manage(
         })?;
     let (id, home) = (plant.id, plant.cell);
     let frame = view.frame;
-    let prior = old.filter(|(plant,_)| *plant==id).map(|(_, o)| decode_cell_key(o.target));
+    let prior = old.filter(|(plant,o)| *plant==id && o.kind != COLLECT_WORKERS).map(|(_, o)| decode_cell_key(o.target));
     if let Some(c)=prior && charge.is_some() {
         state.orders.insert(id,LastOrder{kind:MUTATION_SITE,target:cell_key(c),frame});
     }
-    let collecting = old.filter(|(_, o)| o.kind == COLLECT_MUTANTS
+    let collecting = old.filter(|(_, o)| matches!(o.kind, COLLECT_MUTANTS | COLLECT_WORKERS)
         && frame.saturating_sub(o.frame) <= 900);
     let old = old.filter(|(_, o)| o.kind == STAGE_MUTATION);
     if let Some((_, o)) = collecting {
@@ -397,8 +411,9 @@ pub(crate) fn manage(
     // Replan only after a threat, lost access or a permanent obstruction.
     let usable_site = |c| reach_at(sim, MovementZone::Infantry, c)
         .is_some_and(|zone| reaches(sim, zone, home, 3))
-        && !view.contacts().any(|u| distance_sq(c, u.cell) <= 15 * 15)
+        && !threatened(view, profiles, c)
         && !view.own.iter().any(|u| u.kind.building() && area.covers(c,u.cell))
+        && !view.allies.iter().any(|u| u.category == crate::map::entities::EntityCategory::Structure && area.covers(c,u.cell))
         && open_cells(area, sim, &avoid, c).take(floor.div_ceil(3)).count() * 3 >= floor;
     let valid = |c| usable_site(c) && clear(area, sim, view, &avoid, c, home, &group);
     let center = prior.filter(|&c| usable_site(c))
@@ -486,7 +501,7 @@ pub(crate) fn manage(
             })
             .filter(|&(n, c)| {
                 n >= floor
-                    && safe(view, area, c)
+                    && safe(view, profiles, area, c)
                     && ground_connected(sim, home, c)
                     && !view.own.iter().any(|u| {
                         area.covers(c, u.cell)
@@ -502,7 +517,7 @@ pub(crate) fn manage(
             state.orders.insert(
                 id,
                 LastOrder {
-                    kind: COLLECT_MUTANTS,
+                    kind: COLLECT_WORKERS,
                     target: cell_key(c),
                     frame,
                 },
@@ -528,8 +543,8 @@ pub(crate) fn manage(
             arrived += 1;
         }
     }
-    if ready
-        && clear(area, sim, view, &avoid, c, home, &group)
+    let unobstructed = clear(area, sim, view, &avoid, c, home, &group);
+    if ready && unobstructed
         && cash_out(
             arrived,
             group.len(),
@@ -551,8 +566,9 @@ pub(crate) fn manage(
         return None;
     }
     // Give a ready batch the last think before releasing the weapon
-    // to normal targeting. Keep the site for the next cycle.
+    // to normal targeting. A parked bystander cannot veto every cycle.
     if frame.saturating_sub(started) >= MUTATION_TIMEOUT {
+        if !unobstructed { state.orders.remove(&id); }
         return None;
     }
     state.orders.insert(
@@ -561,7 +577,7 @@ pub(crate) fn manage(
             kind: STAGE_MUTATION,
             target: cell_key(c),
             // Renew only when real reinforcements join the assembly.
-            frame: if can_train && group.iter().any(|uid| view.unit(*uid).is_some_and(|u| !cells.contains(&u.cell))
+            frame: if unobstructed && can_train && group.iter().any(|uid| view.unit(*uid).is_some_and(|u| !cells.contains(&u.cell))
                 && state.orders.get(uid).is_none_or(|l| l.kind != MOVE)) {
                 frame
             } else { started },
@@ -866,6 +882,11 @@ RechargeTime=5
                 &PlayerBuildRoster::of(&sim,&rules,owner));
             assert_eq!(state.orders[&plant].target,cell_key((18,18)));
             assert!(pending.groups().is_empty());
+            let mut blocked = state.clone();
+            v.frame += MUTATION_TIMEOUT;
+            manage(&sim,&rules,&mut v,&profiles,&mut blocked,&mut pending,
+                &PlayerBuildRoster::of(&sim,&rules,owner));
+            assert!(!blocked.orders.contains_key(&plant));
         }
         let mut guarded = state.clone();
         let groups = run(&sim, &mut state);
