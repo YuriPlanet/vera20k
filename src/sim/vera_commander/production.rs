@@ -882,6 +882,21 @@ pub(crate) fn plan_with_roster(
         }
         // Infantry waits for money while vehicles can be built, but for
         // engineers, requested spies, and the seats free in the army's carriers.
+        // On islands, a fleet off the beach is not a land raid. Save
+        // for the next hull before adding more ordinary foot soldiers.
+        // Crew, engineers, detectors and infiltrators retain their slots.
+        let island_reserve = tuning.next_gen && kind == UnitChoiceKind::Infantry
+            && !situation.land_reach && !situation.income_inactive
+            && infantry_value >= 2000 && !plan.naval.is_empty()
+            && !land_raid(view, profiles)
+            && view.contacts().any(|e| e.kind == Kind::Naval && !e.invulnerable
+                && profiles.get(e.type_id).is_some_and(|p| p.hits_ships)
+                && yards.iter().any(|&at| super::army::counterbattery::same_sea(sim, at, e.cell)))
+            && plan.naval.iter().any(|&index| {
+                let Some(t) = rules.type_array_at(crate::rules::object_type::ObjectCategory::Vehicle, index) else {return false};
+                sim.interner().get(&t.id).and_then(|id| profiles.get(id)).is_some_and(|p|p.hits_ships)
+                    && money.saturating_sub(situation.building_reserve) < cost_of(sim.interner(),sim.houses(),owner,t,rules).saturating_mul(3)
+            });
         let infantry_waits = situation.approach != Approach::LastStand
             && kind == UnitChoiceKind::Infantry
             && factories.war_factories > 0
@@ -1237,6 +1252,10 @@ pub(crate) fn plan_with_roster(
                     // Flying bypasses the foot quota only. Keep saving for
                     // vehicles and give waiting passengers their seats first.
                     scored.retain(|entry| entry.4);
+                } else if !enough && island_reserve && !situation.wants_engineer
+                    && !situation.repair_engineer && !situation.wants_spy {
+                    scored.retain(|entry| profiles.get(entry.2).is_some_and(|p|
+                        p.flies || p.hits_air() || Some(entry.2) == situation.detector));
                 } else if enough {
                     scored.retain(|entry| {
                         build_fliers && profiles.get(entry.2).is_some_and(airborne_infantry)
