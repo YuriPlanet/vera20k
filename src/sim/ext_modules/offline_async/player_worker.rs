@@ -80,7 +80,7 @@ pub struct PlayerWorker {
 
 impl PlayerWorker {
     pub fn start(sim: &Simulation, bytes: &[u8], allowed: Permissions, config: Config) -> Result<Self, String> {
-        if !session_allowed(sim.session()) || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
+        if !session_allowed(sim.session()) || replaying(sim) || sim.session().outcome_request().is_some() {
             return Err("Copilot requires a live offline skirmish".into());
         }
         Self::start_bound(sim,bytes,allowed,config,Policy::OfflineOnly,None)
@@ -89,7 +89,7 @@ impl PlayerWorker {
     /// Starts the module every player of the room accepted. The lease comes
     /// from the match's own certified session, once per match.
     pub fn start_network(sim:&Simulation,live:&mut LiveCommandSession,bytes:&[u8],config:Config)->Result<Self,String> {
-        if !sim.session().is_lan_match() || sim.replay_presentation_enabled()
+        if !sim.session().is_lan_match() || replaying(sim)
             || sim.session().outcome_request().is_some() {
             return Err("Network Copilot requires live LAN".into());
         }
@@ -126,7 +126,7 @@ impl PlayerWorker {
     pub fn start_external_profile(sim:&Simulation,program:std::process::Command,config:Config,idle:Duration,
         profile:BridgeProfile)->Result<Self,String> {
         profile.check(sim)?;
-        if !session_allowed(sim.session()) || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
+        if !session_allowed(sim.session()) || replaying(sim) || sim.session().outcome_request().is_some() {
             return Err("External Bridge requires live offline skirmish".into());
         }
         let authority=PlayerAuthority::bind(sim,Policy::OfflineOnly).map_err(|e|format!("Bridge authority: {e:?}"))?;
@@ -174,7 +174,7 @@ impl PlayerWorker {
     fn editable(&self,sim:&Simulation)->Result<(),String> {
         if self.worker.shared.phase.load(Ordering::Acquire)>=FAULTED
             || self.lease.as_ref().is_some_and(|lease|!lease.valid())
-            || sim.replay_presentation_enabled() || sim.session().outcome_request().is_some() {
+            || replaying(sim) || sim.session().outcome_request().is_some() {
             return Err("Copilot no longer accepts player edits".into());
         }
         self.pilot.check_local(sim).map_err(|e|format!("Copilot authority: {e:?}"))
@@ -249,7 +249,7 @@ impl PlayerWorker {
     /// queued before that is an ordinary player order and still executes.
     fn session_current(&self, sim: &Simulation) -> bool {
         let session = sim.session();
-        !sim.replay_presentation_enabled() && session.outcome_request().is_none() && match &self.lease {
+        !replaying(sim) && session.outcome_request().is_none() && match &self.lease {
             None => session_allowed(session),
             Some(lease) => session.is_lan_match() && lease.valid(),
         }

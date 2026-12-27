@@ -41,8 +41,8 @@ impl BridgeProfile {
     pub fn hidden_positions(self)->bool {self.hidden_positions}
     pub fn stop(self)->bool {self.stop}
     pub fn check(self,sim:&Simulation)->Result<(),String> {
-        if sim.session().execution_topology().is_lockstep() || sim.replay_presentation_enabled()
-            || sim.session().replay_observer() || sim.session().outcome_request().is_some() {
+        if sim.session().execution_topology().is_lockstep() || super::offline_async::replaying(sim)
+            || sim.session().outcome_request().is_some() {
             return Err("Bridge profiles require live offline skirmish".into());
         }
         PlayerAuthority::bind(sim,Policy::OfflineOnly).map_err(|e|format!("Bridge profile authority: {e:?}"))?;

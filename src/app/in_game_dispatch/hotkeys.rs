@@ -2033,7 +2033,6 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
                 Refusal::AutomationNotAllowed => "Set AutomationAllowed=yes under [VERA] in VERA.INI first".to_owned(),
                 e => format!("Copilot unavailable: {e:?}"),
             })?;
-            if sim.replay_presentation_enabled() || sim.session().replay_observer() { return Err("Copilot is disabled during replay".into()); }
             // Environment configuration alone never starts a controller.
             // This path is reached only by the explicit local Copilot toggle.
             if let Some(path)=std::env::var_os("VERA20K_BRIDGE_PROGRAM") {

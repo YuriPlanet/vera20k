@@ -151,13 +151,20 @@ impl Drop for Controller {
 
 fn micros(start: Instant) -> u64 { start.elapsed().as_micros().min(u64::MAX as u128) as u64 }
 
+/// Whether the world plays back a replay, whose commands are the recorded
+/// ones. The app marks a replay's world before each frame.
+pub(super) fn replaying(sim: &Simulation) -> bool {
+    sim.debug_session_context() == crate::sim::cheats::DebugSessionContext::Replay
+        || sim.session().replay_observer()
+}
+
 pub(super) fn session_allowed(session: &ScenarioSession) -> bool {
     session.is_offline_skirmish()
         && !session.execution_topology().is_lockstep() && !session.replay_observer()
 }
 
 fn authority(sim: &Simulation, seat: u8) -> Option<usize> {
-    if !session_allowed(sim.session()) || sim.replay_presentation_enabled() { return None; }
+    if !session_allowed(sim.session()) || replaying(sim) { return None; }
     let claims = sim.ext_modules().claims();
     let house = claims.bot_house(seat)?;
     if !claims.bot_policy_of_seat(seat).is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player)

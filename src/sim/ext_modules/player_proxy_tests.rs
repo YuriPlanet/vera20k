@@ -16,6 +16,9 @@ fn local_scene(network: bool) -> Arena {
         session.install_network_command_timing(1, std::num::NonZeroU8::new(1).unwrap(), [1]);
     }
     scene.sim.ext_modules_mut().set_automation_allowed_for_test(true);
+    // A world the app plays: batched paths and scans, separate turn streams.
+    scene.sim.prepare_authored_replay_world();
+    assert!(scene.sim.replay_presentation_enabled());
     scene
 }
 

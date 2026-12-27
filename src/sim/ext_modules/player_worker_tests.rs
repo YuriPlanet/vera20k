@@ -65,6 +65,15 @@ fn player_worker_move_is_acknowledged_before_it_reaches_its_cell() {
     assert_eq!(e.navigation.nav_com(), None, "native destination must clear on arrival");
 }
 #[test]
+fn player_worker_is_refused_in_a_replay() {
+    let mut scene = local_scene(false);
+    let bytes = mover(&scene, scene.hidden_enemy, 4);
+    let mut worker = PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).unwrap();
+    scene.sim.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Replay);
+    assert!(PlayerWorker::start(&scene.sim, &bytes, Permissions::FORCES, config()).is_err());
+    assert!(worker.edit_intent(&scene.sim, crate::sim::ext_modules::player_proxy::PlayerEdit::All).is_err());
+}
+#[test]
 fn player_worker_foreign_actor_receives_refusal() {
     let mut scene = local_scene(false);
     let bytes = mover(&scene, scene.own, 5);
