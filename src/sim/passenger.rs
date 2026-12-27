@@ -819,10 +819,9 @@ pub(crate) fn building_can_be_occupied_by(
     if infantry.category() != EntityCategory::Infantry {
         return false;
     }
-    let (Some(building_core), Some(building_mission)) = (
-        entities.core_of(building_id),
-        entities.mission(building_id),
-    ) else {
+    let (Some(building_core), Some(building_mission)) =
+        (entities.core_of(building_id), entities.mission(building_id))
+    else {
         return false;
     };
     can_dock_occupier_garrison(
@@ -1078,6 +1077,21 @@ pub fn board_passenger(
         .entities
         .get(pax_id)
         .and_then(|pax| pax.passenger_role().transporter());
+    // Phobos `TechnoClass::EnterTransport` (`0x71067B`,
+    // `Ext/Techno/Hooks.Transport.cpp:66-89`) records the entry owner before
+    // `CargoClass::AddPassenger` (`0x710682`), so the original owner is in
+    // place throughout the add and any later transport owner change.
+    let prior_original_owner = if !arm.building()
+        && sync_owner_revert
+        && let Some(pax) = sim.substrate.entities.get_mut(pax_id)
+    {
+        let owner = pax.owner();
+        let prior = pax.seldom.phobos_original_passenger_owner;
+        pax.seldom.phobos_original_passenger_owner = Some(owner);
+        Some(prior)
+    } else {
+        None
+    };
     if arm == BoardingArm::InfantryTransport {
         mark_boarded_transport_passenger(&mut sim.substrate, pax_id, carrier_id, open_topped);
         sim.apply_call_follow_ups(rules, context.effects());
@@ -1115,21 +1129,14 @@ pub fn board_passenger(
             let role = passenger.passenger_role_mut();
             role.clear_carrier_relation();
             role.restore_transporter(prior_transporter);
+            if let Some(prior) = prior_original_owner {
+                passenger.seldom.phobos_original_passenger_owner = prior;
+            }
         }
         if let Some(request) = current_reveal_request(&sim.substrate.entities, pax_id) {
             let _ = sim.try_reveal_entity_with_context(pax_id, request, context);
         }
         return false;
-    }
-    // Phobos `TechnoClass::EnterTransport` (`0x71067B`,
-    // `Ext/Techno/Hooks.Transport.cpp:66-89`): record the entry owner before
-    // any later transport owner change can sync the passenger.
-    if !arm.building()
-        && sync_owner_revert
-        && let Some(pax) = sim.substrate.entities.get_mut(pax_id)
-    {
-        let owner = pax.owner();
-        pax.seldom.phobos_original_passenger_owner = Some(owner);
     }
     // Boarding keeps the passenger's TarCom and passive flag: neither arm
     // nor Limbo writes them.
@@ -2249,7 +2256,9 @@ ConditionYellow=50%
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x51A7);
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
-        let gi = sim.spawn_object("E1", "Americans", 10, 10, 0, &rules).unwrap();
+        let gi = sim
+            .spawn_object("E1", "Americans", 10, 10, 0, &rules)
+            .unwrap();
         let bld = sim
             .spawn_object("CAGARD", "Americans", 1, 1, 0, &rules)
             .unwrap();

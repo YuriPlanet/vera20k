@@ -637,6 +637,17 @@ fn finish_concrete_death(
             selected_by_player,
         };
         if rules.ares() {
+            // Phobos `UnitClass_ReceiveDamage_Cargo_SyncOwner` (`0x737F80`,
+            // `Ext/Techno/Hooks.Transport.cpp:124-145`) precedes Ares'
+            // survivor hook (`100464C0`); restore recorded passenger owners
+            // before any open-topped clear or crew/passenger release.
+            crate::sim::passenger::revert_dying_transport_passenger_owners(
+                world,
+                rules,
+                dead_id,
+                overlay_registry,
+                frame_effects,
+            );
             world.release_ares_vehicle_survivors(
                 rules,
                 overlay_registry,

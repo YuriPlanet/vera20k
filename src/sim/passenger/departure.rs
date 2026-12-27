@@ -152,22 +152,41 @@ pub fn depart_cargo_head(
     attempt: impl FnOnce(&mut Simulation, u64, &mut FrameEffects<'_>) -> Result<(), DepartureFailure>,
     effects: &mut FrameEffects<'_>,
 ) -> Result<(), DepartureFailure> {
-    let transport = sim
-        .substrate
-        .entities
-        .get_mut(transport_id)
-        .ok_or(DepartureFailure::NoCargo)?;
-    let cargo = transport
-        .passenger_role_mut()
-        .cargo_mut()
-        .ok_or(DepartureFailure::NoCargo)?;
-    let removed = cargo.unload_first();
-    // FUN_004DE710's empty-hold weapon reset occurs before placement for these
-    // callers. Paradrop does not call RemoveGunner.
-    let emptied = matches!(
-        route,
-        DepartureRoute::Vehicle | DepartureRoute::LandedAircraft | DepartureRoute::DeathEscape
-    ) && cargo.is_empty();
+    let (removed, emptied) = {
+        let transport = sim
+            .substrate
+            .entities
+            .get_mut(transport_id)
+            .ok_or(DepartureFailure::NoCargo)?;
+        let cargo = transport
+            .passenger_role_mut()
+            .cargo_mut()
+            .ok_or(DepartureFailure::NoCargo)?;
+        let removed = cargo.unload_first();
+        // FUN_004DE710's empty-hold weapon reset occurs before placement for
+        // these callers. Paradrop does not call RemoveGunner.
+        let emptied = matches!(
+            route,
+            DepartureRoute::Vehicle | DepartureRoute::LandedAircraft | DepartureRoute::DeathEscape
+        ) && cargo.is_empty();
+        (removed, emptied)
+    };
+    // Phobos `FootClass_LeaveTransport` (`0x4DE722`,
+    // `Ext/Techno/Hooks.Transport.cpp:91-122`) runs after
+    // `CargoClass::RemoveFirstPassenger` (`0x4DE71D -> 0x473430`) and before
+    // the native Gunner check / `RemoveGunner` call (`0x4DE724..0x4DE742`).
+    if let Some((passenger_id, _)) = removed
+        && matches!(
+            route,
+            DepartureRoute::Vehicle
+                | DepartureRoute::LandedAircraft
+                | DepartureRoute::Paradrop
+                | DepartureRoute::DeathEscape
+        )
+        && transport_sync_owner_revert(sim, rules, transport_id)
+    {
+        revert_passenger_to_original_owner(sim, rules, passenger_id, None, effects, true);
+    }
     if emptied {
         // Foot4DE710 also calls the empty-hold reset when RemoveFirst returns
         // null. Keep that lifecycle effect before reporting NoCargo.
@@ -184,19 +203,6 @@ pub fn depart_cargo_head(
         );
     }
     let (passenger_id, passenger_size) = removed.ok_or(DepartureFailure::NoCargo)?;
-    // Phobos `FootClass::LeaveTransport` (`0x4DE722`,
-    // `Ext/Techno/Hooks.Transport.cpp:91-122`): the Foot transport removal
-    // paths revert the exiting passenger under the revert-on-exit latch.
-    if matches!(
-        route,
-        DepartureRoute::Vehicle
-            | DepartureRoute::LandedAircraft
-            | DepartureRoute::Paradrop
-            | DepartureRoute::DeathEscape
-    ) && transport_sync_owner_revert(sim, rules, transport_id)
-    {
-        revert_passenger_to_original_owner(sim, rules, passenger_id, None, effects, true);
-    }
     if route == DepartureRoute::Hospital
         && let Some(passenger) = sim.substrate.entities.get_mut(passenger_id)
     {
