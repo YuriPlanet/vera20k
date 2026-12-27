@@ -38,7 +38,7 @@ fn useful(kind: Kind, p: &super::super::model::Profile) -> bool {
         || (kind != Kind::Infantry
             && p.passengers == 0
             && (p.hits_ground() || p.hits_air())
-            && (p.cost >= 600 || p.range >= 7))
+            && p.cost >= 1500)
 }
 
 fn retreat(
@@ -148,7 +148,8 @@ pub(crate) fn plan(
         let Some(p) = profiles.get(u.type_id) else {
             continue;
         };
-        let spare = controller.is_some() && !useful(u.kind, p);
+        let spare = controller.is_some() && !useful(u.kind, p)
+            && (u.category == EntityCategory::Infantry || plants.iter().any(|(_, grinder)| *grinder));
         if let Some(&id) = controller
             && !spare
         {

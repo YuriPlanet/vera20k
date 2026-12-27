@@ -19,6 +19,10 @@ fn rules() -> RuleSet {
 }
 
 fn disposal_rules(service:&str) -> RuleSet {
+    priced_rules(service,600)
+}
+
+fn priced_rules(service:&str, price:i32) -> RuleSet {
     RuleSet::from_ini_with_fixed_art_for_test(
         &clear_ground_ini(
             &"[Countries]\n0=Americans\n1=Russians\n\
@@ -41,7 +45,7 @@ fn disposal_rules(service:&str) -> RuleSet {
              [NAPOWR]\nStrength=600\nCost=800\nPower=200\nSight=14\n\
              [YAGRND]\nStrength=1000\nCost=800\nGrinding=yes\nPower=-50\n\
              [YAPOWR]\nStrength=750\nCost=600\nPower=150\nInfantryAbsorb=yes\nPassengers=5\n\
-             SizeLimit=15\nExtraPower=100\n".replace("Grinding=yes",service),
+             SizeLimit=15\nExtraPower=100\n".replace("Grinding=yes",service).replace("Cost=600\nSpeed=6", &format!("Cost={price}\nSpeed=6")),
         ),
         &crate::rules::ini_parser::IniFile::from_str(
             "[NAPOWR]\nFoundation=2x2\n[YAGRND]\nFoundation=2x2\n[YAPOWR]\nFoundation=2x2\n",
@@ -348,9 +352,9 @@ fn salvage_orders_only_quiet_units_below_half_health() {
 }
 
 #[test]
-fn salvage_spares_a_tank_and_moves_its_controller_home() {
+fn salvage_spares_an_exceptional_tank_and_moves_its_controller_home() {
     use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
-    let rules = rules();
+    let rules = priced_rules("Grinding=yes",1800);
     let mut a = arena(&rules, AiProfile::Adaptive);
     let controller = a.tanks[1];
     send_to_grinder(&mut a.sim, &rules, a.tanks[0]);
@@ -1090,6 +1094,7 @@ fn unload_before_firing_on_an_infested_transport() {
 
 #[test]
 fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
+    for infested in [false,true] {
     use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
     let rules = rules();
     let mut a = arena(&rules, AiProfile::Adaptive);
@@ -1105,9 +1110,11 @@ fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
     a.sim.entities_mut_for_test().get_mut(victims[0]).unwrap()
         .passenger_role_mut_for_test().cargo_mut().unwrap()
         .set_passengers_for_test(vec![a.infantry]);
+    if infested {
     let drone = a.sim.spawn_object("Biter", "Americans", 32, 32, 0, &rules).unwrap();
     a.sim.entities_mut_for_test().get_mut(a.tanks[0]).unwrap()
         .parasite_mut().set_eater_for_test(Some(drone));
+    }
     manager.enlist(ControlNode::new(
         a.tanks[0], a.sim.interner().get("Americans").unwrap(), Default::default(),
     ));
@@ -1120,4 +1127,5 @@ fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
         assert!(sold(id), "{id}: {commands:?}");
     }
     assert!(sold(a.tanks[0]), "{commands:?}");
+}
 }
