@@ -76,6 +76,39 @@ fn on_repair_berth(sim: &Simulation, rules: &RuleSet, target: &Seen) -> bool {
         })
 }
 
+pub(super) fn firing(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, ship: &Own) -> bool {
+    if ship.docked || ship.mission != Some(MissionType::Attack) {
+        return false;
+    }
+    let Some(gun) = profiles.get(ship.type_id) else { return false };
+
+    let Some(e) = sim.entities().attack_target_of(ship.id)
+        .and_then(|t| t.object_id()).and_then(|id| view.contact(id)) else { return false };
+    let Some(target) = profiles.get(e.type_id) else { return false };
+    // A short-range shore bombardment can be interrupted for a local
+    // launcher, but not for one across the map while this gun is firing.
+    if gun.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE {
+        if !e.kind.building() || !specialist(gun) { return false; }
+        if view.contacts().any(|threat| threat.kind == Kind::Naval && !threat.invulnerable
+            && profiles.get(threat.type_id).is_some_and(|p|
+                fleet_threat(threat, p, &[ship], profiles) && hunter(gun, p)
+                && same_sea(sim, ship.cell, threat.cell))) {
+            return false;
+        }
+    }
+    (e.kind.building() || e.kind == Kind::Naval)
+        && !crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
+        && objective::damage_in_reach(sim, ship, gun, e, target, distance_sq(ship.cell, e.cell)) > 0
+}
+
+// A launcher in reach of an advancing fleet matters even far from home.
+fn fleet_threat(e: &Seen, gun: &Profile, fleet: &[&Own], profiles: &Profiles) -> bool {
+    e.kind == Kind::Naval && gun.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE
+        && fleet.iter().any(|u| !u.docked && distance_sq(u.cell, e.cell)
+            <= (gun.ground_range.min(64) + 10).pow(2)
+            && profiles.get(u.type_id).is_some_and(|p| gun.rate_vs(p) > 0))
+}
+
 pub(super) fn respond(
     sim: &Simulation,
     rules: &RuleSet,
@@ -120,7 +153,7 @@ pub(super) fn respond(
         if on_repair_berth(sim, rules, e) {
             berths.insert(e.id, e.cell);
         }
-        let danger = urgency(e, view, profiles);
+        let danger = urgency(e, view, profiles).max(u8::from(fleet_threat(e, p, fleet, profiles)));
         let siege = danger > 0;
         if !siege
             && !(p.hits_ships
@@ -139,13 +172,20 @@ pub(super) fn respond(
     targets.sort_by_key(|t| t.0);
     let can_reach = |s: &Own, e: &Seen, p: &Profile, danger: u8| {
         let d = distance_sq(s.cell, e.cell);
-        d <= if danger > 0 || p.underwater { 64 * 64 } else { 32 * 32 }
+        (d <= if danger > 0 || p.underwater { 64 * 64 } else { 32 * 32 }
+            || (danger >= 2 && e.kind == Kind::Naval && same_sea(sim, s.cell, e.cell)))
             && (!p.underwater || same_sea(sim, s.cell, e.cell))
             && profiles.get(s.type_id).is_some_and(|gun| {
                 if berths.contains_key(&e.id) && grabs(s) {
                     return false;
                 }
                 let r = gun.ground_range.clamp(1, 32);
+                // Bombardment ships may return fire, but should not cross
+                // the sea chasing a moving escort instead of hitting shore.
+                if d > r * r && (r >= crate::sim::ai_tower_caps::SIEGE_RANGE
+                    || unsafe_screen_chase(gun, p)) {
+                    return false;
+                }
                 gun.rate_vs(p) > 0 && (d <= r * r || strikes::firing_water(s.cell, e.cell, r,
                     |at| same_sea(sim, s.cell, at)).is_some())
             })
@@ -155,7 +195,9 @@ pub(super) fn respond(
     let mut assigned = BTreeMap::new();
     for &ship in fleet.iter() {
         if let Some(o) = state.orders.get(&ship.id)
-            && o.kind == ATTACK && view.frame.saturating_sub(o.frame) < 180
+            && o.kind == ATTACK && (view.frame.saturating_sub(o.frame) < 180
+                || (ship.mission == Some(MissionType::Attack)
+                    && sim.entities().attack_target_of(ship.id).and_then(|t| t.object_id()) == Some(o.target)))
             && let Some((key, enemy, gun)) = targets.iter().find(|(_, e, _)| e.id == o.target)
             && can_reach(ship, enemy, gun, key.0.0)
         {
@@ -169,10 +211,13 @@ pub(super) fn respond(
                 && can_reach(s, e, p, danger)
         }).collect();
         ships.sort_by_key(|s| (
+            distance_sq(s.cell, e.cell) > 24 * 24,
             !assigned.get(&s.id).is_some_and(|&(id, _)| id == e.id),
             !profiles.get(s.type_id).is_some_and(specialist),
             distance_sq(s.cell, e.cell), s.id));
-        ships.truncate(3);
+        // Send nearby hunters before distant ones. Reinforce a base
+        // already under fire without stripping the fleet on a prediction.
+        ships.truncate(if danger >= 2 { 5 } else { 3 });
         if ships.is_empty() {
             continue;
         }
@@ -300,6 +345,12 @@ fn keep_the_intercept_until_the_ship_is_sheltered() {
         hp: 800, cell: (40,40), cargo: vec![], invulnerable: false, on_bridge: false,
     };
     assert_eq!(urgency(&enemy, &view, &profiles), 3);
+    let gun = profiles.get(enemy.type_id).unwrap();
+    assert!(fleet_threat(&enemy, gun, &[&ship], &profiles));
+    assert!(!fleet_threat(&enemy, gun, &[], &profiles));
+    let remote = Own { cell: (4, 4), ..ship.clone() };
+    assert!(!fleet_threat(&enemy, gun, &[&remote], &profiles));
+    assert!(!fleet_threat(&enemy, profiles.get(ship.type_id).unwrap(), &[&ship], &profiles));
     let mut far = enemy.clone();
     far.cell.0 = 25 + profiles.get(enemy.type_id).unwrap().ground_range as u16 + 10;
     assert_eq!(urgency(&far, &view, &profiles), 1);
@@ -381,4 +432,29 @@ fn a_passing_cruiser_is_a_target_and_a_friendly_carrier_gets_cover() {
         respond(&sim, r, &view, &ps, &mut state, &mut orders, &mut vec![&hunter]);
         assert!(state.orders.get(&24).is_some_and(|o|o.target == 100), "{name}");
     }
+}
+
+/// The air screen must not chase the same surface gun it just evaded.
+/// It can still fire in reach. Dedicated hunters can close the distance.
+fn unsafe_screen_chase(gun: &Profile, target: &Profile) -> bool {
+    gun.hits_air() && target.hits_ships && target.rate_vs(gun) > 0
+        && target.ground_range.saturating_add(2) >= gun.ground_range
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_screen_does_not_chase_a_launcher_that_outranges_it() {
+    let Some(retail)=crate::rules::retail_ini_fixture::retail_battle_rules() else {return};
+    let r=&retail.rules;
+    let mut sim=crate::sim::arena_fixture::rival_arena_with_size(r,7,64);
+    sim.intern_rule_type_ids(r);
+    sim.resolve_type_handles(r);
+    let profiles=Profiles::new(sim.interner(),r);
+    let profile=|name| profiles.get(sim.interner().get(name).unwrap()).unwrap();
+    let mut threat=profile("CARRIER").clone();
+    let screen=profile("HYD");
+    assert!(unsafe_screen_chase(screen,&threat));
+    assert!(!unsafe_screen_chase(profile("DEST"),&threat));
+    threat.hits_ships=false;
+    assert!(!unsafe_screen_chase(screen,&threat));
 }

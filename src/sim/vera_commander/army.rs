@@ -1450,6 +1450,15 @@ pub(crate) fn think_keeping(
             _ => {}
         }
     }
+    // Keep a live bombardment through the fleet and salvo planners.
+    // Recovery and immediate evasive orders have already had first choice.
+    if tuning.next_gen && !tuning.turtle {
+        for ship in &naval {
+            if counterbattery::firing(sim, rules, view, profiles, ship) {
+                orders.hold(ship.id);
+            }
+        }
+    }
     let mut transports: Vec<&Own> = view
         .own
         .iter()

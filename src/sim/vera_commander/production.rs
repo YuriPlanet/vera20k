@@ -1395,7 +1395,9 @@ pub(crate) fn plan_with_roster(
                 land_value += i64::from(p.cost);
             }
         }
-        let share = if situation.land_reach { 30 } else { 50 };
+        let share = if situation.land_reach { 30 } else if tuning.next_gen && !situation.save_for_mcv && !situation.wants_mcv
+            && money.saturating_sub(situation.building_reserve) >= 8000
+            && view.contacts().any(|e| e.kind == Kind::Naval) { 70 } else { 50 };
         plan.naval_first = if tuning.smart_macro && situation.land_reach {
             situation.transports_wanted > 0 || plan.unit.is_empty()
         } else {
@@ -1469,17 +1471,20 @@ pub(crate) fn plan_with_roster(
                 break;
             }
         }
-        // Keep emergency intercepts first. Otherwise replace missing support
-        // in the same sea as the ships that need it.
-        if !yards.is_empty() && !land_raid(view, profiles) && plan.lead[1] == 0 {
+        // A normal ship order should not starve the first rescuer.
+        // Active bombardment keeps priority until a ship is actually caught.
+        if !yards.is_empty() && !land_raid(view, profiles) {
             for &yard in &yards {
                 let here = |cell| same_sea(sim, yard, cell);
                 let fleet: Vec<_> = view.army().filter(|u| u.kind == Kind::Naval && here(u.cell)).collect();
-                let grabbed = fleet.iter().any(|u| sim.entities().get(u.id)
+                let grabbed = view.own.iter().any(|u| u.kind == Kind::Naval && here(u.cell) && sim.entities().get(u.id)
                     .is_some_and(|e| e.parasite().eater().is_some()));
                 let grapplers = view.contacts().any(|e| e.kind == Kind::Naval && here(e.cell)
                     && sim.entities().get(e.id).is_some_and(|s| s.parasite().class().is_some()));
-                let rescue = !fleet.is_empty() && (grabbed || grapplers) && !fleet.iter().any(|u| {
+                let rescue = need_rescuer(grabbed, grapplers, urgent) && !fleet.iter().any(|u| {
+                    if u.docked || sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_some()) {
+                        return false;
+                    }
                     sim.interner().object_type(u.type_id, rules).is_some_and(|ty|
                         sim.entities().get(u.id).is_some_and(|e| super::army::sonar::wave(ty, rules, e.veterancy.rank()).is_some()))
                 });
@@ -1487,7 +1492,7 @@ pub(crate) fn plan_with_roster(
                     p.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE)).count();
                 let guards = fleet.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p|
                     p.hits_air() && p.air_range > 0)).count();
-                let cover = guards < capitals && situation.enemy_air.value > 0;
+                let cover = plan.lead[1] == 0 && guards < capitals && situation.enemy_air.value > 0;
                 if !rescue && !cover { continue; }
                 let support = profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
                     .filter_map(|&(_, id, _)| {
@@ -1581,4 +1586,17 @@ fn gunship_wing_grows_past_a_third_without_crowding_out_the_army() {
     assert!(!wing_room(20, 22000, 34000, true));
     assert!(wing_room(20, 22000, 50000, true));
     assert!(!wing_room(24, 26400, 60000, false));
+}
+
+fn need_rescuer(grabbed: bool, grapplers: bool, bombardment: bool) -> bool {
+    grabbed || (grapplers && !bombardment)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn prepare_for_grapplers_without_displacing_an_emergency_intercept() {
+    assert!(need_rescuer(false, true, false));
+    assert!(!need_rescuer(false, true, true));
+    assert!(need_rescuer(true, false, true));
+    assert!(!need_rescuer(false, false, false));
 }
