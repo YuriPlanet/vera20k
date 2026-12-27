@@ -2034,8 +2034,13 @@ pub(crate) fn think_keeping(
             // there.
             pool.retain(|unit| {
                 !defenders.iter().any(|defender| defender.id == unit.id)
+                    && (!tuning.next_gen || state.mode == Mode::Retreat
+                        || distance_sq(unit.cell, cell) <= 12 * 12
+                        || profiles.get(unit.type_id).is_none_or(|p| unit.hp * 5 > p.hp * 3)
+                        || unit.kind != Kind::Vehicle)
                     && (!tuning.next_gen || alarm.approach.is_none() || state.mode == Mode::Retreat
-                        || orders.available_for_approach(state, unit, cell))
+                        || (orders.available_for_approach(state, unit, cell)
+                            && profiles.get(unit.type_id).is_some_and(|p| unit.hp > p.hp / 2)))
                     && fighting_profile(profiles, unit).is_some_and(|p| {
                         alarm.enemies.iter().any(|enemy| {
                             profiles
@@ -2147,6 +2152,8 @@ pub(crate) fn think_keeping(
             }
             if tuning.next_gen && alarm.approach.is_some() && state.mode != Mode::Retreat {
                 orders.intercept(state, &chosen, cell);
+            } else if tuning.next_gen && state.mode != Mode::Retreat {
+                orders.defend(state, &chosen, cell);
             } else {
                 orders.attack_move(state, &chosen, cell);
             }

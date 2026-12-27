@@ -229,6 +229,26 @@ impl<'a> Orders<'a> {
         self.move_with_kind(state, &free, INTERCEPT, cell);
     }
 
+    /// A confirmed raid needs immediate fire. Keep the same post while
+    /// its attackers shuffle between adjacent cells.
+    pub(super) fn defend(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
+        let mut free = Vec::new();
+        for &u in units {
+            if self.held(u.id) || u.docked { continue; }
+            if let Some(last) = state.orders.get_mut(&u.id)
+                && last.kind == INTERCEPT
+                && distance_sq(decode_cell_key(last.target), cell) <= 36
+                && self.frame.saturating_sub(last.frame) < 210
+                && (!self.repeat(u, last, Some(cell)) || distance_sq(u.cell, cell) <= 36)
+            {
+                last.frame = self.frame;
+            } else {
+                free.push(u);
+            }
+        }
+        self.move_with_kind(state, &free, INTERCEPT, cell);
+    }
+
     pub(super) fn withdraw(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
         self.move_with_kind(state, &[unit], WITHDRAW, cell);
     }
@@ -237,6 +257,16 @@ impl<'a> Orders<'a> {
     /// A forward extension, arrival, idle retry or obstacle escape can proceed.
     fn in_transit(&self, state: &ArmyState, unit: &Own, next: Cell) -> bool {
         if self.covering(state, unit) {
+            return true;
+        }
+        if matches!(unit.kind, super::Kind::Vehicle | super::Kind::Infantry)
+            && state.orders.get(&unit.id).is_some_and(|o| {
+                let age = self.frame.saturating_sub(o.frame);
+                (o.kind == ATTACK && unit.mission == Some(MissionType::Attack) && age < 180)
+                    || (o.kind == INTERCEPT && age < 360
+                        && distance_sq(unit.cell, decode_cell_key(o.target)) <= 64)
+            })
+        {
             return true;
         }
         if !unit.kind.fights() || unit.deployed || unit.deploy_transitioning
@@ -757,5 +787,29 @@ fn an_approach_survives_a_rally_and_a_competing_prediction_but_not_a_raid() {
         assert_eq!(state.orders[&9].frame, 420);
         turn(480).attack_move(&mut state, &[&unit], (50, 40));
         assert_eq!(state.orders[&9].kind, ATTACK_MOVE);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn defenders_finish_a_fight_before_returning_to_rally() {
+    for kind in [super::Kind::Vehicle, super::Kind::Infantry] {
+        let mut unit = Own { kind, mission: Some(MissionType::Move),
+            ..super::tests::engineer_at(9, (30, 40)) };
+        let mut state = ArmyState::default();
+        let turn = |frame| Orders::new(InternedId::default(), 0, frame);
+        turn(0).defend(&mut state, &[&unit], (40, 40));
+        unit.cell = (39, 40);
+        let mut next = turn(30);
+        next.defend(&mut state, &[&unit], (44, 40));
+        assert!(next.groups().is_empty());
+        turn(60).issue_attack(&mut state, &[&unit], 501);
+        unit.mission = Some(MissionType::Attack);
+        let mut rally = turn(90);
+        rally.march(&mut state, &[&unit], (10, 40), true);
+        assert!(rally.groups().is_empty());
+        unit.mission = Some(MissionType::AreaGuard);
+        turn(120).march(&mut state, &[&unit], (10, 40), true);
+        assert_eq!(state.orders[&unit.id].kind, ATTACK_MOVE);
     }
 }

@@ -262,7 +262,15 @@ pub(super) fn pull_back(
                 .map_or(Some(goal), |r| reach_cell(sim, r, goal, 5))
                 .filter(|&c| fire(c, p) < incoming)
             {
-                orders.withdraw(state, u, cell);
+                // Keep a safe destination instead of moving it ten cells
+                // further back on every think while the vehicle is escaping.
+                let escaping = recovering && u.mission == Some(MissionType::Move)
+                    && state.orders.get(&u.id).is_some_and(|o| {
+                        let at = decode_cell_key(o.target);
+                        distance_sq(u.cell, at) > 4 && fire(at, p) == 0
+                            && view.frame.saturating_sub(o.frame) < 150
+                    });
+                if !escaping { orders.withdraw(state, u, cell); }
             } else if !recovering {
                 continue;
             }
