@@ -25,19 +25,18 @@ fn safe(view: &View, cell: Cell) -> bool {
     })
 }
 
-fn priority(sim: &Simulation, rules: &RuleSet, id: u64) -> Option<u8> {
-    let site = sim
-        .interner()
-        .object_type(sim.entities().get(id)?.type_ref(), rules)?;
+fn priority(sim: &Simulation, rules: &RuleSet, owner: InternedId, id: u64) -> Option<u8> {
+    let site = sim.interner().object_type_in_category(
+        sim.entities().get(id)?.type_ref(),
+        crate::rules::object_type::ObjectCategory::Building,
+        rules,
+    )?;
     if !site.needs_engineer {
         return None;
     }
-    if [site.super_weapon.as_deref(), site.super_weapon2.as_deref()]
-        .into_iter()
-        .flatten()
-        .chain(site.additional_super_weapons().iter().map(String::as_str))
-        .any(|name| crate::sim::commander_bridge::commander_takes_paradrop(rules, name))
-    {
+    if crate::sim::superweapon::capture_grants_power(sim, rules, owner, site, |name| {
+        crate::sim::commander_bridge::commander_takes_paradrop(rules, name)
+    }) {
         Some(0)
     } else if site.produce_cash_amount > 0 && site.produce_cash_delay > 0 {
         Some(1)
@@ -71,7 +70,7 @@ pub(crate) fn needs_crossing(
         return false;
     };
     view.tech.iter().any(|&(id, c)| {
-        priority(sim, rules, id).is_some()
+        priority(sim, rules, view.owner, id).is_some()
             && safe(view, c)
             && !hut_given_up(state, id, view.frame)
             && !reaches(sim, home, c, 3)
@@ -352,10 +351,39 @@ fn plan(
         let Some(foot) = reach_of(sim, profiles, eng) else {
             continue;
         };
+        // The shuttle picks first. Leave this engineer free to walk to a
+        // useful local site instead of reserving a seat for a distant derrick.
+        let preferred = view
+            .tech
+            .iter()
+            .filter(|&&(id, cell)| {
+                super::super::prefers_tech_power(
+                    sim,
+                    rules,
+                    view.owner,
+                    id,
+                    distance_sq(eng.cell, cell),
+                ) && !hut_given_up(state, id, view.frame)
+                    && !state.hut_trips.values().any(|trip| trip.hut == id)
+                    && reaches(sim, foot, cell, 3)
+                    && super::super::safe_for_engineer(view, true, cell)
+            })
+            .min_by_key(|&&(id, cell)| {
+                (
+                    view.contact(id)
+                        .is_some_and(|e| view.enemies.contains(&e.owner)),
+                    distance_sq(eng.cell, cell),
+                    id,
+                )
+            })
+            .map(|&(id, _)| id);
         for &(id, c) in &view.tech {
+            if preferred.is_some_and(|best| best != id) {
+                continue;
+            }
             let walk = reaches(sim, foot, c, 3);
             let dist = distance_sq(eng.cell, c);
-            let rank = priority(sim, rules, id);
+            let rank = priority(sim, rules, view.owner, id);
             if (walk && dist < 35 * 35)
                 || (!walk && rank.is_none())
                 || !safe(view, c)

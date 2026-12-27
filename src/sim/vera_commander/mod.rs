@@ -882,6 +882,41 @@ fn think_and_route(
     groups
 }
 
+/// Use the same guards when training an engineer and sending one out.
+fn safe_for_engineer(view: &view::View, next_gen: bool, cell: (u16, u16)) -> bool {
+    let threat = |enemy: &view::Seen| {
+        let distance = model::distance_sq(enemy.cell, cell);
+        (enemy.kind.fights() && distance <= 64)
+            || ((enemy.kind == model::Kind::Defense || !enemy.cargo.is_empty()) && distance <= 100)
+    };
+    !view.seen.iter().any(threat) && (!next_gen || !view.formation_members().any(threat))
+}
+
+/// A tech site must grant a defined power to justify the longer walk.
+fn prefers_tech_power(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    id: u64,
+    distance_sq: i32,
+) -> bool {
+    if distance_sq > 96 * 96 {
+        return false;
+    }
+    let Some(building) = sim.entities().get(id).and_then(|entity| {
+        sim.interner().object_type_in_category(
+            entity.type_ref(),
+            crate::rules::object_type::ObjectCategory::Building,
+            rules,
+        )
+    }) else {
+        return false;
+    };
+    building.capturable
+        && building.needs_engineer
+        && crate::sim::superweapon::capture_grants_power(sim, rules, owner, building, |_| true)
+}
+
 fn can_train_for_power(money:i32,reserve:i32,cost:i32)->bool{
     money.saturating_sub(reserve)>=cost
 }
@@ -1202,17 +1237,10 @@ fn think_with_cache(
     let enemy_way =
         (state.army.land_reach.is_some() && tuning.mend_ways).then_some(state.army.reach_cell);
     let home_infantry_reach = army::infantry_reach_near(sim, view.base_center);
-    let safe_tech = |cell: (u16, u16)| {
-        !view.seen.iter().any(|enemy| {
-            (enemy.kind.fights() && model::distance_sq(enemy.cell, cell) <= 64)
-                || ((enemy.kind == model::Kind::Defense || !enemy.cargo.is_empty())
-                    && model::distance_sq(enemy.cell, cell) <= 100)
-        })
-    };
     let reachable_tech = |&(id, cell): &(u64, (u16, u16))| {
         !army::hut_given_up(&state.army, id, view.frame)
             && state.army.tech_ride.is_none_or(|r| r.returning || r.target != id)
-            && safe_tech(cell)
+            && safe_for_engineer(&view, tuning.next_gen, cell)
             && home_infantry_reach.is_none_or(|reach| army::reaches(sim, reach, cell, 3))
     };
     let wants_tech_engineer = if tuning.smart_macro {
@@ -1220,7 +1248,9 @@ fn think_with_cache(
             .tech
             .iter()
             .filter(|tech| {
-                model::distance_sq(tech.1, view.base_center) <= 65 * 65 && reachable_tech(tech)
+                let d = model::distance_sq(tech.1, view.base_center);
+                (d <= 65 * 65 || (tuning.next_gen && prefers_tech_power(sim, rules, owner, tech.0, d)))
+                    && reachable_tech(tech)
             })
             .count();
         free_engineers < nearby_tech.min(2)

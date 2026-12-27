@@ -510,13 +510,7 @@ pub(super) fn engineers(
     mends: &super::reach::Mends,
     log: &mut Vec<String>,
 ) {
-    let safe = |cell: (u16, u16)| {
-        !view.seen.iter().chain(view.formation_members().filter(|_| tuning.next_gen)).any(|enemy| {
-            (enemy.kind.fights() && distance_sq(enemy.cell, cell) <= 64)
-                || ((enemy.kind == Kind::Defense || !enemy.cargo.is_empty())
-                    && distance_sq(enemy.cell, cell) <= 100)
-        })
-    };
+    let safe = |cell| super::super::safe_for_engineer(view, tuning.next_gen, cell);
     let frame = view.frame;
     let cut_off = state.land_reach == Some(false);
     if tuning.next_gen {
@@ -602,11 +596,15 @@ pub(super) fn engineers(
                     && engineer_reaches(sim, profiles, engineer, tech.1, 3)
             })
             .collect();
-        tech_candidates.sort_by_key(|tech| {
+        tech_candidates.sort_by_cached_key(|tech| {
+            let distance = distance_sq(tech.1, engineer.cell);
             (
                 current_trip != Some(tech.0),
+                !(tuning.next_gen && super::super::prefers_tech_power(
+                    sim, rules, view.owner, tech.0, distance,
+                )),
                 tuning.next_gen && view.contact(tech.0).is_some_and(|o| view.enemies.contains(&o.owner)),
-                distance_sq(tech.1, engineer.cell),
+                distance,
                 tech.0,
             )
         });
