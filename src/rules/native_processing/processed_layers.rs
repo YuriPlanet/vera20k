@@ -26,10 +26,18 @@ use crate::rules::phobos_shields::ShieldTypeCatalog;
 use std::collections::HashSet;
 
 impl ProcessedRulesLayers {
+    /// An offline profile binds the save to its original rules digest.
+    /// The loader still validates the profile and its seat before use.
+    pub fn has_match_cheat_record(&self) -> bool {
+        self.ini.section_names().iter().any(|name| {
+            name.eq_ignore_ascii_case(crate::rules::personal_rules::MATCH_CHEAT_SECTION)
+        })
+    }
+
     pub(crate) fn install_match_cheat(&mut self,profile:Option<&crate::rules::personal_rules::MatchCheatProfile>)
         ->Result<(),RulesError> {
         use crate::rules::personal_rules::MATCH_CHEAT_SECTION;
-        if self.ini.section_names().iter().any(|name|name.eq_ignore_ascii_case(MATCH_CHEAT_SECTION)) {
+        if self.has_match_cheat_record() {
             return Err(RulesError::ExtModule("reserved match cheat section in fresh authored Rules".into()));
         }
         if let Some(profile)=profile {

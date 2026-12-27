@@ -17,7 +17,7 @@ const MIGRATION_ENVELOPE_VERSION: u32 = 2;
 /// The stock desktop v0.3.8 and v0.3.9 writers share this layout.
 const V0_3_8_AND_0_3_9: u32 = 0xFD30_A463;
 
-/// The rules digest a converted save carries: the loader takes the rules the
+/// The rules digest of an ordinary converted save: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
 /// recipe changes with most rules ports. The world keeps its saved processed
 /// rules; the next ordinary save records the current digest.
@@ -255,7 +255,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
 /// Keep all bytes following the metadata, including state the runtime resets
 /// when a player loads the result.
 pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, MigrationError> {
-    let tail = {
+    let (tail, keep_rules_hash) = {
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || snapshot_layout() != CURRENT {
@@ -269,22 +269,30 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let mut missing_fields = Vec::new();
         let mut removed_fields = Vec::new();
         let mut rewritten_fields = Vec::new();
-        let (_, tail) = save_codec::deserialize_previous_with_removals::<GameSnapshot>(
+        let (snapshot, tail) = save_codec::deserialize_previous_with_removals::<GameSnapshot>(
             &bytes,
             previous,
             &mut missing_fields,
             &mut removed_fields,
             &mut rewritten_fields,
         )?;
+        // The offline profile requires an exact match on load. Preserve
+        // the writer's digest, including any mismatch the loader must reject.
+        let keep_rules_hash = snapshot
+            .scenario_resources
+            .as_ref()
+            .is_some_and(|saved| saved.processed_rules().has_match_cheat_record());
         let body_len = bytes.len() - tail.len();
-        bytes.split_off(body_len)
+        (bytes.split_off(body_len), keep_rules_hash)
     };
     migrate(&mut bytes)?;
     let (mut header, world): (GameSnapshotHeader, _) =
         save_codec::deserialize_with_remainder(&bytes)?;
     let header_len = bytes.len() - world.len();
     header.description = description.to_owned();
-    header.rules_hash = CONVERTED_RULES_HASH;
+    if !keep_rules_hash {
+        header.rules_hash = CONVERTED_RULES_HASH;
+    }
     let replacement = save_codec::serialize(&header)?;
     // A longer name needs only a few extra bytes, even for a very large world.
     bytes.reserve_exact(replacement.len().saturating_sub(header_len));

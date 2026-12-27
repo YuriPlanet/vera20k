@@ -112,6 +112,10 @@ fn match_cheat_b1_native_economy_power_and_opening() {
 
 #[test]
 fn match_cheat_b1_saved_rules_and_world_restore() {
+    vera20k_util::test_fixture::on_game_stack(check_saved_profile_restore);
+}
+
+fn check_saved_profile_restore() {
     use crate::sim::{drivers::SimDrivers, snapshot::GameSnapshot};
     use crate::sim::snapshot::scenario_resources::{SavedScenarioResourcesRef, SavedMapMetadata};
     let (mut owner, rules, mut sim, refinery) = match_cheat_b1_world(true);
@@ -143,6 +147,32 @@ fn match_cheat_b1_saved_rules_and_world_restore() {
     let bytes = GameSnapshot::save_validated_with_presentation(
         &sim, 1, digest, "B1 saved profile", 0, &[], &[], None, None, Some(&local_view), Some(&saved),
     ).expect("production save envelope");
+    // Convert a save from the first writer with offline profiles through
+    // the same named conversion the player gets in the load menu.
+    for original_hash in [digest, digest ^ 1] {
+        use crate::sim::snapshot::{PlayerSaveCells, SnapshotRestoreError, migration};
+        use crate::sim::world::SnapshotProcessState;
+        let mut original = GameSnapshot::load_with_resources(&bytes).unwrap();
+        original.rules_hash = original_hash;
+        let old = original.serialize_previous_for_test(0xA26B_8549, &[])
+            .unwrap().expect("the original profile writer");
+        let converted = migration::migrate_named(old, "Converted skirmish").unwrap();
+        let mut loaded = GameSnapshot::load_with_resources(&converted).unwrap();
+        assert_eq!(loaded.rules_hash, original_hash);
+        loaded.attach_drivers(SimDrivers {
+            ext: Some(crate::sim::ext_modules::driver()), ..SimDrivers::NONE
+        });
+        let result = loaded.restore_player_world(
+            SnapshotProcessState::Live(&sim), &resources.rules, terrain.clone(),
+            speed.clone(), PlayerSaveCells::FixtureBaseline,
+        );
+        if original_hash == digest {
+            let (resumed, _) = result.expect("the original offline profile resumes");
+            assert_eq!(resumed.houses()[&house].economy().available_money(), balance);
+        } else {
+            assert!(matches!(result, Err(SnapshotRestoreError::InvalidMatchCheat(_))));
+        }
+    }
     let mut snapshot = GameSnapshot::load_with_resources(&bytes).expect("production resource decode");
     let saved = snapshot.take_scenario_resources().expect("retained Rules resources");
     owner.use_personal_rules(Default::default()); // cannot recover from the outgoing host profile
