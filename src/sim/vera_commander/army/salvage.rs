@@ -165,7 +165,7 @@ pub(crate) fn plan(
                 && reach.map_or_else(|| sim.zone_grid().is_none(), |r| reaches(sim, r, b.cell, 2)))
             .min_by_key(|(b, _)| (distance_sq(b.cell, u.cell), b.id))
         {
-            orders.recycle(state, u, plant.id);
+            route_salvage(sim, view, state, orders, u, plant, reach);
             reserve.insert(u.id);
         }
     }
@@ -262,7 +262,7 @@ pub(crate) fn plan(
             })
             .min_by_key(|(b, _)| (distance_sq(b.cell, u.cell), b.id))
         {
-            orders.recycle(state, u, building.id);
+            route_salvage(sim, view, state, orders, u, building, reach);
             reserve.insert(u.id);
         }
     }
@@ -416,4 +416,58 @@ fn neutrals(
             reserve.insert(u.id);
         }
     }
+}
+
+// Hovercraft can finish an Eaten order on a neighbouring cell after
+// pathfinding replaces the building destination. Sending the same click
+// from there leaves the vehicle parked across the entrance.
+const APPROACH_GRINDER: u8 = 40;
+
+fn lost_entrance(age: u32, distance: i32, navigating: bool, mission: Option<MissionType>) -> bool {
+    !navigating && age >= 90 && distance <= 36
+        && matches!(mission, Some(MissionType::Eaten | MissionType::Guard | MissionType::Hunt))
+}
+
+fn route_salvage(sim: &Simulation, view: &View, state: &mut ArmyState, orders: &mut Orders<'_>,
+    u: &Own, plant: &Own, reach: Option<super::Reach>) {
+    if u.category == EntityCategory::Unit && let Some(last) = state.orders.get(&u.id) {
+        let age = view.frame.saturating_sub(last.frame);
+        if last.kind == APPROACH_GRINDER && last.target == plant.id && age < 150
+            && (age < 30 || u.mission == Some(MissionType::Move)) {
+            return;
+        }
+        if last.kind == super::ENTER && last.target == plant.id
+            && lost_entrance(age, distance_sq(u.cell,plant.cell),
+                sim.entities().get(u.id).is_some_and(|e| e.navigation.nav_com().is_some()), u.mission)
+        {
+            let (x,y) = plant.cell;
+            let offsets = [(4,0),(0,4),(-4,0),(0,-4)];
+            let start = (view.frame / 180 + u.id as u32 % 4) as usize;
+            let at = (0..4).find_map(|n| {
+                let (dx,dy)=offsets[(start+n)%4];
+                let cell=(x.checked_add_signed(dx)?,y.checked_add_signed(dy)?);
+                (distance_sq(cell,u.cell) > 9 && !orders.blocks_ground_cell(cell,false)
+                    && reach.is_some_and(|r| reaches(sim,r,cell,0))
+                    && !view.own.iter().any(|other| other.cell == cell)).then_some(cell)
+            });
+            if let Some(cell)=at {
+                orders.move_to_exact(state,u,cell);
+                state.orders.insert(u.id,super::LastOrder{kind:APPROACH_GRINDER,target:plant.id,frame:view.frame});
+                return;
+            }
+            state.orders.remove(&u.id);
+        }
+    }
+    orders.recycle(state,u,plant.id);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn only_a_stranded_vehicle_retries_grinder_entry() {
+    let eaten=Some(MissionType::Eaten);
+    assert!(lost_entrance(120,2,false,eaten));
+    assert!(!lost_entrance(120,2,true,eaten));
+    assert!(!lost_entrance(30,2,false,eaten));
+    assert!(!lost_entrance(120,80,false,eaten));
+    assert!(!lost_entrance(120,2,false,Some(MissionType::Attack)));
 }
