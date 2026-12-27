@@ -215,6 +215,20 @@ mod tests {
             .collect();
         assert_eq!(outline_edges(&with_hole).len(), 16);
         assert!(outline_edges(&[]).is_empty());
+
+        let mut separated = with_hole;
+        separated.push((10, 10));
+        let outline = outline_edges(&separated);
+        let (vertices, indexed) = index_outline_edges(&outline);
+        let restored: Vec<_> = indexed
+            .iter()
+            .map(|edge| OutlineEdge {
+                from: vertices[edge.from],
+                to: vertices[edge.to],
+            })
+            .collect();
+        assert_eq!(restored.len(), 20);
+        assert_eq!(restored, outline);
     }
 
     #[test]
@@ -276,34 +290,32 @@ mod tests {
         assert_eq!(reused.edges, first_edges.as_slice());
         assert_eq!(cache.rebuild_count(), 1);
 
-        {
-            let moved = cache.geometry(power, &[(32, 10)], 64, 64);
-            assert_ne!(moved.vertices, first_vertices.as_slice());
+        // Start each comparison with the same cached geometry. Vary only
+        // one input so another changed field cannot mask a missing check.
+        for (why, object, cells, width, height) in [
+            ("provider", power, [(32, 10)], 64, 64),
+            ("adjacency", wide, providers, 64, 64),
+            ("foundation", big, providers, 64, 64),
+            ("map width", power, providers, 32, 64),
+            ("map height", power, providers, 64, 11),
+        ] {
+            let mut cache = BuildPerimeterCache::default();
+            cache.geometry(power, &providers, 64, 64);
+            let changed = cache.geometry(object, &cells, width, height);
+            assert_ne!(changed.vertices, first_vertices.as_slice(), "{why}");
+            let mut fresh = BuildPerimeterCache::default();
+            let expected = fresh.geometry(object, &cells, width, height);
+            assert_eq!(changed.vertices, expected.vertices, "{why}");
+            assert_eq!(changed.edges, expected.edges, "{why}");
+            assert_eq!(cache.rebuild_count(), 2, "{why}");
         }
-        assert_eq!(cache.rebuild_count(), 2);
 
-        {
-            let wider_adjacent = cache.geometry(wide, &providers, 64, 64);
-            assert_ne!(wider_adjacent.vertices, first_vertices.as_slice());
-        }
-        assert_eq!(cache.rebuild_count(), 3);
-
-        {
-            let bigger_foundation = cache.geometry(big, &providers, 64, 64);
-            assert_ne!(bigger_foundation.vertices, first_vertices.as_slice());
-        }
-        assert_eq!(cache.rebuild_count(), 4);
-
-        {
-            let clipped_map = cache.geometry(power, &providers, 32, 64);
-            assert_ne!(clipped_map.vertices, first_vertices.as_slice());
-        }
-        assert_eq!(cache.rebuild_count(), 5);
-
+        // No input changed since the cache hit above. Clearing alone
+        // must force another trace when a new world has the same layout.
         cache.clear();
         let after_clear = cache.geometry(power, &providers, 64, 64);
         assert_eq!(after_clear.vertices, first_vertices.as_slice());
         assert_eq!(after_clear.edges, first_edges.as_slice());
-        assert_eq!(cache.rebuild_count(), 6);
+        assert_eq!(cache.rebuild_count(), 2);
     }
 }

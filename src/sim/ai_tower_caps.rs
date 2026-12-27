@@ -289,11 +289,42 @@ fn land_range(rules: &RuleSet, unit: &ObjectType, target: &ObjectType) -> Option
                     .and_then(|name| rules.warhead(name))
                     .is_some_and(|wh| {
                         let armor = wh.interaction(target.armor_id());
-                        armor.can_fire() && f64::from_bits(armor.multiplier().bits()) > 0.0
+                        armor.can_fire()
+                            && (unit.category != ObjectCategory::Building
+                                || armor.can_passively_acquire())
+                            && f64::from_bits(armor.multiplier().bits()) > 0.0
                     })
         })
         .map(cells)
         .max()
+}
+
+/// Estimate the cell where the raider can start shooting. A tower on
+/// the far side of a yard may be unable to reach this approach.
+fn yard_approach(yard: (u16, u16), size: (u16, u16), from: (u16, u16), range: i32) -> (u16, u16) {
+    let nearest = |origin: u16, width: u16, at: u16| {
+        at.clamp(origin, origin.saturating_add(width.saturating_sub(1)))
+    };
+    let edge = (
+        nearest(yard.0, size.0, from.0),
+        nearest(yard.1, size.1, from.1),
+    );
+    let d = distance_sq(edge, from);
+    let reach = i64::from(range);
+    if d <= reach * reach {
+        return from;
+    }
+    let length = (d * 256 * 256).isqrt();
+    let project = |start: u16, end: u16| {
+        let delta = i64::from(start.abs_diff(end)) * reach * 256;
+        let step = ((delta + length / 2) / length) as u16;
+        if start < end {
+            start.saturating_add(step)
+        } else {
+            start.saturating_sub(step)
+        }
+    };
+    (project(edge.0, from.0), project(edge.1, from.1))
 }
 
 /// The nearest short-range attacker of each type at a remote yard.
@@ -327,54 +358,78 @@ pub fn yard_raiders(
     else {
         return Vec::new();
     };
+    let mut coverage = std::collections::BTreeMap::new();
     let mut closest = std::collections::BTreeMap::new();
     for (id, cell) in enemies {
         let distance = distance_sq(site, cell);
-        if distance <= 24 * 24 && distance < distance_sq(core, cell) {
-            let entry = closest.entry(id).or_insert((distance, cell));
-            *entry = (*entry).min((distance, cell));
+        if distance > 24 * 24 || distance >= distance_sq(core, cell) {
+            continue;
         }
+        let Some((reach, guns)) = coverage.entry(id).or_insert_with(|| {
+            let unit = interner.object_type(id, rules)?;
+            if !matches!(
+                unit.category,
+                ObjectCategory::Infantry | ObjectCategory::Vehicle
+            ) || unit.naval
+                || flies(unit)
+                || unit.harvester
+                || unit.resource_gatherer
+                || unit.slaved
+                || unit.engineer
+                || unit.spawned
+                || unit.missile_spawn
+            {
+                return None;
+            }
+            let reach = land_range(rules, unit, building).filter(|&r| r <= 7)?;
+            let guns: Vec<_> = entities
+                .owned_ids(owner, EntityCategory::Structure)
+                .iter()
+                .filter_map(|&id| {
+                    let (defense, hot) = entities.get_with_hot(id)?;
+                    let status = hot.status();
+                    let at = (defense.position.rx(), defense.position.ry());
+                    if distance_sq(at, site) > 10 * 10
+                        || !status.is_live_on_map(hot.is_alive())
+                        || status.is_dying()
+                        || defense.building_down(hot.mission())
+                        || hot.mission().queued().known()
+                            == Some(crate::sim::mission::MissionType::Selling)
+                        || status.is_warped_out()
+                        || status.is_offline()
+                        || defense.emp_remaining() > 0
+                        || !defense.building_online()
+                    {
+                        return None;
+                    }
+                    let ty = interner.object_type_in_category(
+                        defense.type_ref(),
+                        ObjectCategory::Building,
+                        rules,
+                    )?;
+                    let radius = i64::from(yard_gun_range(rules, ty, unit)?);
+                    let (w, h) = ty.foundation.dimensions();
+                    let center = (at.0.saturating_add(w / 2), at.1.saturating_add(h / 2));
+                    Some((center, radius * radius))
+                })
+                .collect();
+            Some((reach, guns))
+        }) else {
+            continue;
+        };
+        let approach = yard_approach(site, building.foundation.dimensions(), cell, *reach);
+        if guns
+            .iter()
+            .any(|&(center, radius_sq)| distance_sq(center, approach) <= radius_sq)
+        {
+            continue;
+        }
+        // A covered contact must not hide an uncovered one of its type.
+        let entry = closest.entry(id).or_insert((distance, cell));
+        *entry = (*entry).min((distance, cell));
     }
     let mut raids: Vec<_> = closest
         .into_iter()
-        .filter(|&(id, _)| {
-            let Some(unit) = interner.object_type(id, rules) else {
-                return false;
-            };
-            matches!(
-                unit.category,
-                ObjectCategory::Infantry | ObjectCategory::Vehicle
-            ) && !unit.naval
-                && !flies(unit)
-                && land_range(rules, unit, building).is_some_and(|reach| reach <= 7)
-                && !entities
-                    .owned_ids(owner, EntityCategory::Structure)
-                    .iter()
-                    .any(|&id| {
-                        let Some((defense, hot)) = entities.get_with_hot(id) else {
-                            return false;
-                        };
-                        let status = hot.status();
-                        let cell = (defense.position.rx(), defense.position.ry());
-                        status.is_live_on_map(hot.is_alive())
-                            && !status.is_dying()
-                            && !defense.building_down(hot.mission())
-                            && hot.mission().queued().known()
-                                != Some(crate::sim::mission::MissionType::Selling)
-                            && !status.is_warped_out()
-                            && !status.is_offline()
-                            && defense.emp_remaining() <= 0
-                            && defense.building_online()
-                            && distance_sq(cell, site) <= 10 * 10
-                            && interner
-                                .object_type_in_category(
-                                    defense.type_ref(),
-                                    ObjectCategory::Building,
-                                    rules,
-                                )
-                                .is_some_and(|ty| yard_gun(rules, ty, unit))
-                    })
-        })
         .map(|(id, (_, cell))| (id, cell))
         .collect();
     raids.sort_unstable_by_key(|&(id, cell)| (distance_sq(site, cell), cell, id));
@@ -383,22 +438,34 @@ pub fn yard_raiders(
 
 /// Both the advertised role and the weapon must fit the attacker.
 pub fn yard_gun(rules: &RuleSet, tower: &ObjectType, attacker: &ObjectType) -> bool {
-    tower.is_base_defense
-        && !tower.wall
-        && !tower.gate
-        && !tower.naval
-        && !tower.bunker
-        && !tower.refinery
-        && !tower.construction_yard
-        && crate::sim::superweapon::type_super_weapons(tower)
+    yard_gun_range(rules, tower, attacker).is_some()
+}
+
+fn yard_gun_range(rules: &RuleSet, tower: &ObjectType, attacker: &ObjectType) -> Option<i32> {
+    let fits = match attacker.category {
+        ObjectCategory::Infantry => tower.anti_infantry_value > 0,
+        ObjectCategory::Vehicle => tower.anti_armor_value > 0,
+        _ => false,
+    };
+    // The commander buys a standalone gun that acquires its own targets.
+    // Occupants supply their own weapons to a garrison.
+    if !fits
+        || !tower.is_base_defense
+        || !tower.can_passive_acquire
+        || tower.can_be_occupied
+        || tower.wall
+        || tower.gate
+        || tower.naval
+        || tower.bunker
+        || tower.refinery
+        || tower.construction_yard
+        || crate::sim::superweapon::type_super_weapons(tower)
             .next()
-            .is_none()
-        && land_range(rules, tower, attacker).is_some()
-        && match attacker.category {
-            ObjectCategory::Infantry => tower.anti_infantry_value > 0,
-            ObjectCategory::Vehicle => tower.anti_armor_value > 0,
-            _ => false,
-        }
+            .is_some()
+    {
+        return None;
+    }
+    land_range(rules, tower, attacker)
 }
 
 /// The enemy fliers its commander knows that threaten its buildings.

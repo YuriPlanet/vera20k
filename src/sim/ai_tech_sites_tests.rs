@@ -45,7 +45,6 @@ fn tech_rules_with_extra(mobile: bool, extra: &str) -> RuleSet {
          [NUKEDEATH]\nDamage=600\nRange=1\nWarhead=NUKE\n[NUKE]\nCellSpread=10\n\
          [GUN]\nDamage=10\nRange=5\nWarhead=AP\n[AP]\nCellSpread=0\n"
         .to_string();
-    text.push_str(extra);
     if mobile {
         text = text.replacen("[VehicleTypes]\n", "[VehicleTypes]\n0=TANK\n", 1);
         text.push_str(
@@ -54,8 +53,10 @@ fn tech_rules_with_extra(mobile: bool, extra: &str) -> RuleSet {
              BaseNormal=yes\n",
         );
     }
+    let mut ini = crate::sim::arena_fixture::clear_ground_ini(&text);
+    ini.merge(&IniFile::from_str(extra));
     RuleSet::from_ini_with_fixed_art_for_test(
-        &crate::sim::arena_fixture::clear_ground_ini(&text),
+        &ini,
         &IniFile::from_str(
             "[YARD]\nFoundation=3x3\n[REFN]\nFoundation=3x3\n[WEAP]\nFoundation=3x3\n\
              [LAB]\nFoundation=3x3\n[REACTOR]\nFoundation=4x4\n[POWR]\nFoundation=2x2\n\
@@ -1835,4 +1836,69 @@ fn a_forward_yard_faces_a_recent_land_raider_with_a_matching_tower() {
         .unwrap()
         .set_building_online_for_test(false);
     assert!(pick(&sim).is_some());
+}
+
+#[test]
+fn outpost_cover_must_reach_each_attackers_side_and_acquire_its_target() {
+    let rules = tech_rules_with_extra(
+        false,
+        "[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [InfantryTypes]\n0=RAIDER\n[RAIDER]\nStrength=100\nSpeed=5\nPrimary=GUN\n\
+         [VehicleTypes]\n0=MINER\n[MINER]\nStrength=300\nSpeed=4\nPrimary=GUN\nHarvester=yes\n\
+         [BuildingTypes]\n16=POST\n17=MANUAL\n\
+         [POST]\nStrength=500\nIsBaseDefense=yes\nCanBeOccupied=yes\nAntiInfantryValue=10\nPrimary=GUN\n\
+         [MANUAL]\nStrength=500\nIsBaseDefense=yes\nCanPassiveAquire=no\nAntiInfantryValue=10\nPrimary=GUN\n\
+         [PILL]\nAntiArmorValue=10\n",
+    );
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let enemy = sim.interner.get("Americans").unwrap();
+    let tower = rules.object("PILL").unwrap();
+    let pick = |sim: &Simulation| tech_site(sim, &rules, owner, tower);
+    sim.spawn_object("YARD", "Russians", 49, 30, 0, &rules)
+        .unwrap();
+    sim.spawn_object("PILL", "Russians", 42, 30, 0, &rules)
+        .unwrap();
+    let remember = |sim: &mut Simulation, id, ty: &str, cell| {
+        let type_id = sim.interner.get(ty).unwrap();
+        sim.vera_commander_mut(owner)
+            .unwrap()
+            .memory
+            .objects
+            .insert(
+                id,
+                Remembered {
+                    owner: enemy,
+                    type_id,
+                    cell,
+                    hp: 100,
+                    seen: 0,
+                    building: false,
+                    lost: false,
+                    cargo: vec![],
+                },
+            );
+    };
+    remember(&mut sim, 900_010, "RAIDER", (46, 31));
+    assert_eq!(pick(&sim), None);
+    // The tower could damage this vehicle, but a miner does not qualify
+    // as a raider when a tower is ordered or when it is placed.
+    assert!(crate::sim::ai_tower_caps::yard_gun(
+        &rules, tower, rules.object("MINER").unwrap(),
+    ));
+    remember(&mut sim, 900_011, "MINER", (55, 31));
+    assert_eq!(pick(&sim), None);
+    for (ty, y) in [("POST", 28), ("MANUAL", 34)] {
+        assert!(!crate::sim::ai_tower_caps::yard_gun(
+            &rules,
+            rules.object(ty).unwrap(),
+            rules.object("RAIDER").unwrap()
+        ));
+        sim.spawn_object(ty, "Russians", 54, y, 0, &rules).unwrap();
+    }
+    remember(&mut sim, 900_012, "RAIDER", (55, 31));
+    let east = pick(&sim).expect("the western gun cannot reach the second raider");
+    assert!(east.0 >= 52 && east.0 <= 55, "{east:?}");
+    sim.spawn_object("PILL", "Russians", east.0 as u16, east.1 as u16, 0, &rules)
+        .unwrap();
+    assert_eq!(pick(&sim), None);
 }
