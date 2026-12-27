@@ -1234,9 +1234,18 @@ fn lan_chat_row_matches_the_online_room_at_every_size() {
             let lan_dialog = dialog(host, SetupFlavor::Lan, true);
             let lan = MultiplayerSetupLayout::new(lan_dialog, w, h, true);
             let at = format!("{w}x{h} host={host}");
-            assert_eq!(lan.chat_log, online.chat_log, "{at}: log");
-            if let Some(review)=lan.lan_ai_rect(lan_dialog,LAN_AI_REVIEW) {
-                let input=lan.chat_text(lan_dialog);
+            let review = lan.lan_ai_rect(lan_dialog, LAN_AI_REVIEW);
+            let input = lan.chat_text(lan_dialog);
+            if let Some(review) = review.filter(|review| review.y != online.chat.y) {
+                // Their own row, off the foot of the log and over the edit.
+                assert_eq!(input, online.chat, "{at}: input");
+                let (log, whole) = (lan.chat_log, online.chat_log);
+                assert_eq!((log.x, log.y, log.w), (whole.x, whole.y, whole.w), "{at}: log");
+                assert!(log.y + log.h < review.y, "{at}: AI row clears the log");
+                assert!(review.y + review.h <= input.y, "{at}: AI row clears the input");
+                assert!(lan.chat_visible_rows() >= 3, "{at}: the log stays readable");
+            } else if let Some(review) = review {
+                assert_eq!(lan.chat_log, online.chat_log, "{at}: log");
                 assert_eq!(input.x,online.chat.x);
                 assert_eq!(input.y,online.chat.y);
                 assert!(input.x+input.w<=review.x,"{at}: AI controls clear input");
@@ -1856,12 +1865,14 @@ fn setup_retains_native_row_identity_across_columns() {
 #[test]
 fn lobby_automation_ui_controls_are_separate_from_ready_and_nonoverlapping() {
     if !cfg!(any(target_os="windows",target_os="linux",target_os="macos")) {return;}
-    for host in [true,false] {
+    for (host,(w,h)) in [true,false].into_iter()
+        .flat_map(|host|[(800,600),(1024,768),(1280,720),(1920,1080)].map(|size|(host,size))) {
         let mut view=vera_room_view();
         view.dialog=dialog(host,SetupFlavor::Lan,true);
-        let layout=MultiplayerSetupLayout::new(view.dialog,1280,720,true);
+        let layout=MultiplayerSetupLayout::new(view.dialog,w,h,true);
         let input=layout.chat_text(view.dialog);
-        let mut previous=input.x+input.w;
+        let review=layout.lan_ai_rect(view.dialog,LAN_AI_REVIEW).expect("shown at every size");
+        let mut previous=if review.y==input.y {input.x+input.w} else {layout.chat_log.x};
         for id in LAN_AI_CONTROLS {
             if id==LAN_AI_FILE && !host {
                 assert!(layout.lan_ai_rect(view.dialog,id).is_none());

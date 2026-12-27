@@ -74,6 +74,29 @@ fn player_worker_is_refused_in_a_replay() {
     assert!(worker.edit_intent(&scene.sim, crate::sim::ext_modules::player_proxy::PlayerEdit::All).is_err());
 }
 #[test]
+fn player_worker_fault_reaches_the_player_once() {
+    let mut scene = local_scene(false);
+    let bytes = wat::parse_str(r#"(module
+        (import "vera:copilot@1.0" "copilot_intents" (func (param i32 i32 i32) (result i32)))
+        (memory (export "memory") 1)
+        (func (export "on_frame") unreachable))"#).unwrap();
+    let mut session = crate::sim::ext_modules::player_proxy::Session::default();
+    session.start(&scene.sim, &bytes, Permissions::FORCES).unwrap();
+    assert_eq!(session.take_fault(), None);
+    wait(|| {
+        session.before_frame(&mut scene.sim, &scene.rules, Default::default(), false);
+        scene.sim.advance_app_frame(&[], &scene.rules, 67, TickLane::Ordinary, &mut FrameEffects::empty()).unwrap();
+        session.finish_frame(true);
+        !session.active()
+    });
+    let fault = session.take_fault().expect("the reason it stopped");
+    eprintln!("copilot fault: {fault}");
+    assert!(fault.starts_with("module stopped: ") && !fault.contains("backtrace"), "{fault}");
+    assert_eq!(session.take_fault(), None);
+    session.stop();
+    assert_eq!(session.take_fault(), None, "the player's own stop is no fault");
+}
+#[test]
 fn player_worker_foreign_actor_receives_refusal() {
     let mut scene = local_scene(false);
     let bytes = mover(&scene, scene.own, 5);

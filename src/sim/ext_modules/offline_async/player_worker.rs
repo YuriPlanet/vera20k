@@ -276,7 +276,7 @@ impl PlayerWorker {
         self.pilot.check_local(sim).map_err(|e| format!("Copilot authority: {e:?}"))?;
         if self.worker.shared.phase.load(Ordering::Acquire) >= FAULTED {
             let reason = self.worker.shared.failure.try_lock().ok().and_then(|r| r.clone());
-            return Err(format!("Copilot worker stopped: {reason:?}"));
+            return Err(format!("module stopped: {}", reason.as_deref().unwrap_or("no reason given")));
         }
         let frame = sim.session().binary_frame();
         // What the player has queued: neither another house's orders nor the

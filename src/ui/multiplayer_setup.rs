@@ -1785,6 +1785,9 @@ pub struct MultiplayerSetupLayout {
     send_key: Option<RectPx>,
     pub chat: RectPx,
     pub chat_log: RectPx,
+    /// The LAN AI buttons' own row over the chat edit, where the edit is too
+    /// narrow to hold them beside its text.
+    ai_row: Option<RectPx>,
     /// In the room, or in [`Self::game_options`] when it is `Some`, with
     /// the trackbars of [`OPTION_TRACKBARS`] and [`Self::option_labels`].
     pub checkboxes: [RectPx; 5],
@@ -1910,6 +1913,7 @@ impl MultiplayerSetupLayout {
             send_key: None,
             chat: at(CHAT),
             chat_log: at(CHAT_LOG),
+            ai_row: None,
             checkboxes: CHECKBOXES.map(at),
             session_checkboxes: [RectPx::new(0, 0, 0, 0); 5],
             room_checkboxes: [RectPx::new(0, 0, 0, 0); 10],
@@ -2000,10 +2004,11 @@ impl MultiplayerSetupLayout {
             || !cfg!(any(target_os="windows",target_os="linux",target_os="macos")) {
             return None;
         }
-        let rect=self.chat;
-        let unit=self.page.scale.scale_rect(RectPx::new(0,0,64,0)).w;
-        (unit>0 && rect.w>=unit*5).then_some((rect,unit))
+        if let Some(row)=self.ai_row {return Some((row,row.w/4));}
+        let unit=self.ai_button_width();
+        (unit>0 && self.chat.w>=unit*5).then_some((self.chat,unit))
     }
+    fn ai_button_width(&self)->i32 {self.page.scale.scale_rect(RectPx::new(0,0,64,0)).w}
     pub fn lan_ai_rect(&self,dialog:SetupDialog,id:u16)->Option<RectPx> {
         let (rect,unit)=self.lan_ai_row(dialog)?;
         if id==LAN_AI_FILE && !dialog.host {return None;}
@@ -2013,7 +2018,7 @@ impl MultiplayerSetupLayout {
     }
 
     pub fn chat_text(&self, dialog: SetupDialog) -> RectPx {
-        if let Some((rect,unit))=self.lan_ai_row(dialog) {
+        if let Some((rect,unit))=self.lan_ai_row(dialog).filter(|_|self.ai_row.is_none()) {
             return RectPx::new(rect.x,rect.y,rect.w-unit*4,rect.h);
         }
         // The room's chat row is the same online and on the LAN: `chat` is
@@ -2249,6 +2254,16 @@ impl MultiplayerSetupLayout {
         self.chat.w += input_extension + input_gap_rounding;
         if lan {
             self.send_key = self.emote.take();
+            // The host's team bar leaves a chat edit of about 270 authored
+            // pixels: the buttons take a row off the log's foot instead.
+            if cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos"))
+                && self.chat.w < self.ai_button_width() * 5
+            {
+                let gap = scale.scale_rect(RectPx::new(0, 0, 0, CHAT_INPUT_GAP)).h;
+                self.chat_log.h -= self.chat.h + gap;
+                let y = self.chat_log.y + self.chat_log.h + gap;
+                self.ai_row = Some(RectPx::new(self.chat_log.x, y, self.chat_log.w, self.chat.h));
+            }
         }
         // The status line along the bottom from the window's left edge.
         self.page.status_help = scale.derive_rect(self.page.status_help, |line| {

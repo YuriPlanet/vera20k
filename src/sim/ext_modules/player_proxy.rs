@@ -687,6 +687,8 @@ pub struct Session {
     retiring: Option<super::offline_async::player_worker::Retiring>,
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     external_profile_lock:Option<super::bridge_policy::BridgeProfile>,
+    /// Why it stopped by itself, until the player is told.
+    fault: Option<String>,
 }
 
 impl Session {
@@ -751,7 +753,9 @@ impl Session {
         log::info!(target:"copilot","LAN enabled: certified Move only");
         Ok(())
     }
+    pub fn take_fault(&mut self) -> Option<String> { self.fault.take() }
     pub fn stop(&mut self) {
+        self.fault = None;
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         if let Some(worker) = self.worker.take() {
             log::info!(target: "copilot", "disabled: {:?}", worker.diagnostics());
@@ -763,6 +767,8 @@ impl Session {
         if let Some(worker) = self.worker.as_mut() {
             if let Err(error) = worker.before_frame(sim, rules, selected, manual_busy) {
                 log::warn!(target: "copilot", "{error}; restoring manual control"); self.stop();
+                // The backtrace after the reason is for the log.
+                self.fault = error.split(';').next().map(str::to_owned);
             }
         }
         #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]

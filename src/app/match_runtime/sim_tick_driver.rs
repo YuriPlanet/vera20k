@@ -2565,6 +2565,40 @@ fn advance_one_simulation_frame(
     );
     let session_mode = state.match_state.session_mode();
     let other_local_pause = state.match_state.local_paused();
+    // Tell the player that the Copilot stopped by itself: the last message
+    // on the screen would otherwise still say it is on.
+    if let Some(reason) = state.match_state.sim_runtime.take_copilot_fault() {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        let mut sounds = crate::app::ui_sound::UiSounds::default();
+        crate::app::input::messages::post_module_message(
+            &mut state.match_state.message_ctx(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+            ),
+            &state.strings,
+            &mut sounds,
+            &format!("Copilot OFF: {reason} — manual control"),
+            None,
+        );
+        crate::app::ui_sound::play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
+            ),
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+    }
     let rules_owner = state.process_assets.native_rules();
     let initial_save = if !resuming && tick_lane == TickLane::Ordinary {
         crate::app::persistence::commands::prepare_initial_campaign_save(

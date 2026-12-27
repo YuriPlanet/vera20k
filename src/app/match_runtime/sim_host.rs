@@ -84,6 +84,8 @@ pub trait CopilotDriver: Send {
     fn active(&self) -> bool;
     fn start(&mut self, sim: &crate::sim::world::Simulation) -> Result<String, String>;
     fn stop(&mut self);
+    /// Why it stopped by itself, once.
+    fn take_fault(&mut self) -> Option<String> { None }
     fn start_network(&mut self, _sim:&crate::sim::world::Simulation,
         _live:&mut crate::net::live_commands::LiveCommandSession)->Result<String,String> {
         Err("Network Copilot unavailable".into())
@@ -729,6 +731,11 @@ impl SimHost {
 
     pub fn stop_copilot(&mut self) { self.copilot.stop(); }
 
+    /// Why the Copilot stopped by itself since the last call, for the player.
+    pub fn take_copilot_fault(&mut self) -> Option<String> {
+        self.copilot.driver.as_mut()?.take_fault()
+    }
+
     /// The same home-world frame owner, additionally lending the local
     /// Copilot boundary. Active Copilot frames are never lent/deferred.
     pub fn frame_parts_with_copilot(&mut self, threaded: bool) -> Option<(&mut SimRuntime,
@@ -1124,7 +1131,7 @@ mod tests {
     #[test]
     fn copilot_host_manual_route_and_match_retirement() {
         use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
-        struct Probe { active: bool, manual: Arc<AtomicBool>, stops: Arc<AtomicUsize> }
+        struct Probe { active: bool, fault: Option<String>, manual: Arc<AtomicBool>, stops: Arc<AtomicUsize> }
         impl CopilotDriver for Probe {
             fn active(&self) -> bool { self.active }
             fn edit_intent(&mut self,_:&Simulation,
@@ -1134,6 +1141,7 @@ mod tests {
                 Ok("beacon forwarded".into())
             }
             fn start(&mut self, _: &Simulation) -> Result<String, String> { self.active = true; Ok("on".into()) }
+            fn take_fault(&mut self) -> Option<String> { self.fault.take() }
             fn stop(&mut self) { if self.active { self.stops.fetch_add(1, Ordering::SeqCst); } self.active = false; }
             fn before_frame(&mut self, _: &mut Simulation, _: &crate::rules::ruleset::RuleSet,
                 _: std::collections::BTreeSet<u64>, manual: bool) { self.manual.store(manual, Ordering::SeqCst); }
@@ -1144,7 +1152,7 @@ mod tests {
         host.install(Some(SimRuntime::from_simulation(Simulation::new())));
         let manual = Arc::new(AtomicBool::new(false));
         let stops = Arc::new(AtomicUsize::new(0));
-        host.toggle_copilot(None, || Box::new(Probe { active: false, manual: Arc::clone(&manual), stops: Arc::clone(&stops) })).unwrap();
+        host.toggle_copilot(None, || Box::new(Probe { active: false, fault: Some("trap".into()), manual: Arc::clone(&manual), stops: Arc::clone(&stops) })).unwrap();
         assert!(host.copilot_active());
         assert_eq!(host.edit_copilot(CopilotEdit::SetCell(12,10)).unwrap(),"beacon forwarded");
         assert!(host.write_sim(SimWrite::Command).is_some());
@@ -1153,6 +1161,8 @@ mod tests {
         assert!(manual.load(Ordering::SeqCst));
         driver.before_frame(&mut runtime.simulation, &runtime.resources.rules, Default::default(), false);
         assert!(!manual.load(Ordering::SeqCst));
+        assert_eq!(host.take_copilot_fault().as_deref(), Some("trap"));
+        assert_eq!(host.take_copilot_fault(), None, "told once");
         drop(host.take_runtime());
         assert!(!host.copilot_active());
         assert_eq!(stops.load(Ordering::SeqCst), 1);

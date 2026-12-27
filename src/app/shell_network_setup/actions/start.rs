@@ -60,7 +60,12 @@ pub(super) fn request_start(
         anyhow::ensure!(crate::app::shell_wol::host_start_rules_ready(wol.as_ref(),session,process_assets),
             "Room rules are no longer ready");
         let service=lan_service.as_ref().expect("checked");
-        service.confirm_automation_review(session)?;
+        if let Err(error)=service.confirm_automation_review(session) {
+            log::warn!(target:"copilot","Start held: {error:#}");
+            let notice=format!("{}\n{}",crate::i18n::tr("VERA:LanAiStartHeld"),service.automation_review_text(session));
+            super::super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,&notice);
+            return Ok(());
+        }
         anyhow::ensure!(protocol.as_ref().is_some_and(|p| !p.requests.iter().any(|request|
             matches!(request,NetworkSetupRequest::PublishOptions | NetworkSetupRequest::PublishRoster))),
             "Final LAN settings publication still queued");

@@ -736,7 +736,8 @@ pub fn render_multiplayer_setup(
         let chat = paint_node(nodes.chat, chat_edit);
         controls.extend(chat.lane(Material::Controls).copied());
         texts.extend(chat.texts);
-        let ai=paint_ids(page_root,&LAN_AI_CONTROLS,scale,room_style);
+        let ai=paint_ids(page_root,&LAN_AI_CONTROLS,scale,
+            GuiStyle {buttons: ButtonArt::ModalSliced, ..room_style});
         controls.extend(ai.lane(Material::Controls).copied());
         texts.extend(ai.texts);
         let chat_rows = |_| {

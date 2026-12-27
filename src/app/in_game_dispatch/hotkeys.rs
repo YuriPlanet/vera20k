@@ -2097,6 +2097,7 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
         { let _=(sim,live); Err("Copilot requires a desktop runtime".into()) }
     }
     fn stop(&mut self) { self.0.stop(); }
+    fn take_fault(&mut self) -> Option<String> { self.0.take_fault() }
     fn before_frame(&mut self, sim: &mut crate::sim::world::Simulation, rules: &crate::rules::ruleset::RuleSet,
         selected: std::collections::BTreeSet<u64>, manual_busy: bool) { self.0.before_frame(sim, rules, selected, manual_busy); }
     fn observe_native(&mut self, sim: &crate::sim::world::Simulation, record: &crate::sim::command::CommandRecord, applied: bool) {
