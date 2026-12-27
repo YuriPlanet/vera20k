@@ -25,6 +25,10 @@
 //! lists, pre-placed units, carriers, look and sounds have VERA names alone:
 //! PR 2270's own names for them wait until it merges, as do its SuperWeapon
 //! keys (docs/en/phobos-dropship-loadout.md).
+//!
+//! Game Options' Dropships box writes `[General] DropshipDefaultCount`
+//! (`rules::personal_rules`), the count of a match whose `[General]` and
+//! `[Basic]` set none.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -50,6 +54,11 @@ const VERA_KEYS: [&str; 5] = [
     "DropshipOpenAtStart",
     "DropshipAddUnusedMoney",
 ];
+
+/// The count Game Options' Dropships box gives, below every other.
+const DEFAULT_COUNT: &str = "DropshipDefaultCount";
+/// The original `[Basic]` key, which `map::basic` reads for the match.
+const NATIVE_COUNT: &str = "StartingDropships";
 
 /// One layer's values: `[Basic]`, or a country's overrides. `None` is an
 /// absent key, which leaves the layer below (Phobos's nullable reads).
@@ -611,13 +620,26 @@ impl DropshipLoadoutRules {
                 })
                 .collect()
         };
+        let mut general = ini
+            .section("General")
+            .map(DropshipLoadoutLayer::read_vera)
+            .unwrap_or_default();
+        // The Phobos name counts by the layer already read: asking for it out
+        // of `phobos_read` here would leave Phobos off.
+        let basic_counts = basic.starting_dropships.is_some()
+            || ini
+                .section("Basic")
+                .is_some_and(|section| section.is_present(NATIVE_COUNT));
+        if general.starting_dropships.is_none() && !basic_counts {
+            general.starting_dropships = ini
+                .section("General")
+                .filter(|section| section.is_present(DEFAULT_COUNT))
+                .map(|section| section.read_int(DEFAULT_COUNT, 0));
+        }
         Self {
             basic,
             countries: by_country(DropshipLoadoutLayer::read),
-            general: ini
-                .section("General")
-                .map(DropshipLoadoutLayer::read_vera)
-                .unwrap_or_default(),
+            general,
             vera_countries: by_country(DropshipLoadoutLayer::read_vera),
             general_units: ini.section("General").and_then(DropshipUnitList::read),
             country_units: country_names

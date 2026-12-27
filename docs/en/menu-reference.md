@@ -53,7 +53,8 @@ Launch
     │   │   │     Longer Queues (Off, 50, 100, 250, 500, 1000)【[VERA] ProductionQueueLimit】, including the active order,
     │   │   │     Terrain Deformation【[VERA] TerrainDeformation】, Allow cheat codes【[VERA] SkirmishCheats】,
     │   │   │     Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】, Unit Rebalance【[VERA] UnitRebalance】, VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】,
-    │   │   │     Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】
+    │   │   │     Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】,
+    │   │   │     Dropships【[VERA] DropshipLoadout】
     │   │   │     Previous / Next page (or Left/Right/PageUp/PageDown/mouse wheel when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites and Online Maps on native builds), map list, search field, Add/Remove Favorite【MapFavorites.txt】
@@ -103,7 +104,7 @@ Launch
     │       ├─ speed, credits, unit count, Tech Level, the five retail checkboxes, Bases, Fog of War,
     │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack, VERA20K Pathfinding, More Options
     │       └─ Superweapon Limit, Destroyable Bridges, In-game Allying, No Yuri, No France, No Spy, No Stolen Tech,
-    │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance; Main Options
+    │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance, Dropships; Main Options
     │       【retail items in [LAN] or [WonlinePref]; VERA's additions this run only】
     │
     ├─ Movies & Credits: Sneak Peeks, Play Movies → movie list (Play Movie/Back), View Credits, Main Menu
@@ -155,6 +156,8 @@ In Extended local skirmishes, select a radar building or Skywarden to see its co
 Select Skywarden and drag **Hold** to aim. **Spin** keeps the array turning. **Auto** chooses a direction and an arc, switches to air tracking when it acquires aircraft and restores the ground display when it loses the last track.
 
 **Air Track** searches for aircraft at up to 1.5 times the ground range. Skywarden can track three aircraft at once. Each beam follows a live contact, and the panel shows how many tracks are in use. Ground coverage and ground contacts stay hidden in this mode, even while searching.
+
+In a local skirmish, the lamp on top of your Skywarden’s antenna shows its tilt: green when low, as for ground coverage, and amber when raised, as for aircraft. The **Tilt** arrows change it too. It goes dark when the radar is off or the antenna is level.
 
 Click **Arc** to cycle through Auto, 120° (30 cells on the ground), 90° (36 cells) and 60° (45 cells). The corresponding air ranges are 45, 54 and 67.5 cells. Expand the panel to see range and returns. **Pin map** keeps combined coverage visible after deselection. EMP, transport and loss of the radar link interrupt scanning.
 
@@ -239,7 +242,7 @@ Remove an item here once it is fixed.
 
 - Skirmish, LAN rooms and online rooms each keep their own Short Game, Crates, Credits and so on: in `[Skirmish]`, `[LAN]` and `[WonlinePref]`.
 - **VERA20K Pathfinding** is on by default. Turn it off for original RA2/YR movement. Skirmish remembers the choice. Each LAN or custom online room starts on VERA20K and the host chooses for everyone. Retail games are unranked. Quick Match uses VERA20K.
-- The room's own additions (country bans, bridges, allying, No Harvester Auto-Attack) and its Superweapon Limit, Terrain Deformation, Building Production Queue and Fix Original Gameplay Bugs are never saved when changed in the room.
+- The room's own additions (country bans, bridges, allying, No Harvester Auto-Attack) and its Superweapon Limit, Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance and Dropships are never saved when changed in the room.
 - Room name, ranked game, lobby watching and max players reset when the game restarts.
 
 **Changes not saved, or shown state out of date**

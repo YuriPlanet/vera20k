@@ -80,9 +80,9 @@ impl EntityStore {
         let stored = self.len();
         self.touched.note(id, stored);
         self.looks.note(id, stored);
-        let (index, changed_owner) = self
-            .cols
-            .put(id, entity, hot, Sparse::EMPTY, voxel_recoil, None);
+        let (index, changed_owner) =
+            self.cols
+                .put(id, entity, hot, Sparse::EMPTY, voxel_recoil, None);
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
         }
@@ -170,7 +170,7 @@ impl serde::Serialize for EntityStore {
                     self.hot_at(slot),
                     self.damage_fires_sparse_at(slot),
                     self.voxel_recoil_slot_at(slot).as_deref(),
-                    self.rocking_slot_at(slot).as_deref(),
+                    self.rocking_at(slot),
                 ),
             )?;
         }
@@ -185,7 +185,9 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
             let (entity, hot, damage_fires, voxel_recoil, rocking) = wire.into_parts();
-            store.cols.put(id, entity, hot, damage_fires, voxel_recoil, rocking);
+            store
+                .cols
+                .put(id, entity, hot, damage_fires, voxel_recoil, rocking);
         }
         Ok(store)
     }

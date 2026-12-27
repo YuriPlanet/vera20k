@@ -88,8 +88,6 @@ pub struct RendererState {
     /// gamemd's Z-buffer row seed, which lives as long as its Z buffer: one
     /// per process, until the view's size changes.
     pub native_z_seed: crate::render::native_z::ZSeed,
-    /// What the camera's zoom has done for HD art this run.
-    pub hd_art_zoom: HdArtZoom,
     /// Replay-video-only presentation gates and clock.
     #[cfg(feature = "video")]
     pub video: VideoCapture,
@@ -206,10 +204,9 @@ impl UnitFrameCaches {
         &mut self.models
     }
 
-    /// This frame's HD voxel switches for its posed bodies:
-    /// [`VxlPoseFrameCache::set_hd_switches`].
-    pub fn set_hd_switches(&mut self, hd: crate::render::unit_pose_cache::HdSwitches) {
-        self.poses.set_hd_switches(hd);
+    /// Whether posed bodies need HD coverage in this view.
+    pub fn set_hd_voxels(&mut self, hd: bool) {
+        self.poses.set_hd_voxels(hd);
     }
 
     /// Start the frame's models: [`ModelFrame::begin_frame`].
@@ -268,24 +265,6 @@ impl UnitFrameCaches {
     /// The new device owns fresh GPU pages, but the same CPU drawing state.
     pub fn recover_images(&mut self, previous: &mut Self) {
         std::mem::swap(&mut self.images, &mut previous.images);
-    }
-}
-
-/// What the camera's zoom has done for HD art (`render::hd_switch`) this run.
-pub struct HdArtZoom {
-    /// Whether the camera has zoomed in, or HD art has been on, during this
-    /// run: voxels then keep making their 2x pictures (`UnitAtlas::set_hd_voxels`,
-    /// `VxlPoseFrameCache::set_hd_switches`), so zooming in again shows them
-    /// at once.
-    voxels_seen: bool,
-}
-
-impl HdArtZoom {
-    /// Note whether the camera zooms in (or HD art is on) this frame; whether
-    /// voxels make their 2x pictures: once either has happened in this run.
-    pub fn note_camera_zoom(&mut self, zooms_in: bool) -> bool {
-        self.voxels_seen |= zooms_in;
-        self.voxels_seen
     }
 }
 
@@ -507,7 +486,6 @@ impl RendererState {
             retail_screenshot_frame_cache: Default::default(),
             terrain_picture: Default::default(),
             native_z_seed: Default::default(),
-            hd_art_zoom: HdArtZoom { voxels_seen: false },
             #[cfg(feature = "video")]
             video: Default::default(),
             #[cfg(feature = "telemetry-dashboard")]

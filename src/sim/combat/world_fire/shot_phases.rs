@@ -757,9 +757,9 @@ pub(super) fn arm_recoil(
     weapon: &WeaponType,
 ) {
     // Read-only admission: `has_turret` and the category gates are answered
-    // before the store arms anything, so a suppressed or non-alive shot
-    // wakes nothing. The store's fire/Phobos arms wake unconditionally
-    // once admitted, then gate on `has_turret` and presence.
+    // before the store arms anything, so a firer that is no longer alive is
+    // not woken. An admitted firer always wakes, even when its weapon
+    // suppresses recoil; the store then gates on `has_turret` and presence.
     let Some(entity) = entities.get_if_object_alive(firer_id) else {
         return;
     };
@@ -788,7 +788,7 @@ pub(super) fn arm_recoil(
             entities.fire_voxel_recoil(firer_id, has_turret);
         }
     } else {
-        // The old hand-out woke before the Suppress check; keep that.
+        // Firing wakes the actor whether or not its weapon recoils.
         entities.wake_voxel_recoil(firer_id);
     }
 }

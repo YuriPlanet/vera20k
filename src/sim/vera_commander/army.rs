@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod island_ore;
 mod transports;
+pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
 mod sorties;
@@ -73,6 +74,8 @@ pub(crate) mod reach;
 pub(crate) mod spy_watch;
 pub(crate) mod rewards;
 mod staging;
+pub(crate) mod insertion;
+pub(crate) mod captured_sites;
 mod superweapons;
 pub(crate) use superweapons::sphere_eta;
 pub(super) mod tactics;
@@ -100,7 +103,7 @@ use crate::sim::command::Command;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneId, ZoneMap};
+use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneGrid, ZoneId, ZoneMap};
 use crate::sim::world::Simulation;
 
 pub(crate) use crate::sim::commander_state::{
@@ -405,11 +408,15 @@ pub(crate) fn reach_at(sim: &Simulation, zone: MovementZone, cell: (u16, u16)) -
 
 /// `unit`'s reach; a unit on a bridge reaches what the bridge's ends do.
 pub(crate) fn reach_of(sim: &Simulation, profiles: &Profiles, unit: &Own) -> Option<Reach> {
+    reach_in_grid(sim.zone_grid()?, profiles, unit)
+}
+
+fn reach_in_grid(grid: &ZoneGrid, profiles: &Profiles, unit: &Own) -> Option<Reach> {
     let zone = profiles.get(unit.type_id)?.zone;
     if zone == MovementZone::Fly {
         return None;
     }
-    let map = sim.zone_grid()?.map_for(zone)?;
+    let map = grid.map_for(zone)?;
     let layers = if unit.on_bridge {
         [MovementLayer::Bridge, MovementLayer::Ground]
     } else {
@@ -494,8 +501,10 @@ pub(crate) fn ground_connected(sim: &Simulation, from: (u16, u16), to: (u16, u16
 
 /// A cell of `zone` near `around`, for a unit of that zone to start from.
 pub(super) fn zone_cell(sim: &Simulation, zone: MovementZone, around: (u16, u16)) -> Option<(u16, u16)> {
-    let grid = sim.zone_grid()?;
-    let map = grid.map_for(zone)?;
+    zone_cell_near(sim.zone_grid()?.map_for(zone)?, around)
+}
+
+fn zone_cell_near(map: &ZoneMap, around: (u16, u16)) -> Option<(u16, u16)> {
     for r in 0..=8i32 {
         for dy in -r..=r {
             for dx in -r..=r {
@@ -1393,6 +1402,33 @@ pub(crate) fn think_keeping(
     // Strike aircraft lost since the last think mark where (`AirLessons=`).
     note_strike_losses(view, memory, tuning, state, log);
     state.orders.retain(|id, _| view.unit(*id).is_some());
+    // A queued expansion vehicle gets first pick of unassigned landing
+    // craft. A shuttle already boarding an engineer stays with that crew.
+    let mut transports: Vec<&Own> = view
+        .own
+        .iter()
+        .filter(|unit| unit.kind == Kind::Transport && !unit.in_team && !orders.held(unit.id))
+        .filter(|unit| {
+            profiles.get(unit.type_id).is_some_and(|p| {
+                matches!(
+                    p.zone,
+                    MovementZone::Amphibious
+                        | MovementZone::AmphibiousCrusher
+                        | MovementZone::AmphibiousDestroyer
+                )
+            })
+        })
+        .collect();
+    if !tuning.turtle && tuning.early_expansion_enabled()
+        && let Some(ship) = island_ore::reserve(
+            sim, rules, view, memory, profiles, state, orders, &transports,
+        )
+    {
+        orders.hold(ship);
+    }
+    if tuning.next_gen && !tuning.turtle {
+        tech_rides::manage_tech_ride(sim, rules, view, profiles, state, orders);
+    }
     state.avoid.retain(|&(_, until)| frame < until);
     state.stalled.retain(|id| memory.objects.contains_key(id));
     state
@@ -1447,6 +1483,7 @@ pub(crate) fn think_keeping(
     }
     // Land units on the ground, fliers that stay with the army, aircraft
     // that strike from airfields, ships, and transports.
+    let shuttle = state.tech_ride.map(|r| r.carrier);
     let mut walkers = Vec::new();
     let mut fliers = Vec::new();
     let mut naval = Vec::new();
@@ -1454,33 +1491,19 @@ pub(crate) fn think_keeping(
     for unit in view.army() {
         // A charging crew cannot also board a transport this turn.
         if resting.contains(&unit.id)
+            || insertion::reserved(state, unit.id)
             || (orders.held(unit.id) && profiles.get(unit.type_id).is_some_and(|p| p.charges_buildings))
         {
             continue;
         }
         match unit.kind {
-            Kind::Infantry | Kind::Vehicle => walkers.push(unit),
+            Kind::Infantry | Kind::Vehicle if shuttle != Some(unit.id) => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
             Kind::Air => fliers.push(unit),
             Kind::Naval => naval.push(unit),
             _ => {}
         }
     }
-    let mut transports: Vec<&Own> = view
-        .own
-        .iter()
-        .filter(|unit| unit.kind == Kind::Transport && !unit.in_team)
-        .filter(|unit| {
-            profiles.get(unit.type_id).is_some_and(|p| {
-                matches!(
-                    p.zone,
-                    MovementZone::Amphibious
-                        | MovementZone::AmphibiousCrusher
-                        | MovementZone::AmphibiousDestroyer
-                )
-            })
-        })
-        .collect();
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
 
     let enemy_buildings: Vec<(u64, (u16, u16), InternedId)> = memory
@@ -2269,14 +2292,12 @@ pub(crate) fn think_keeping(
         .into_iter()
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
+    insertion::manage_raids(
+        sim, rules, view, profiles, dangers, state, orders, &free, tuning, !raided && !threatened,
+    );
+    let free: Vec<_> = free.into_iter().filter(|u| !orders.held(u.id)).collect();
     // A turtle (`Turtle=`) keeps every unit home.
-    if !tuning.turtle && tuning.early_expansion_enabled()
-        && let Some(ship) = island_ore::reserve(
-            sim, rules, view, memory, profiles, state, orders, &transports,
-        )
-    {
-        transports.retain(|unit| unit.id != ship);
-    }
+    transports.retain(|unit| !orders.held(unit.id));
     let boarding = if tuning.turtle {
         Vec::new()
     } else {
@@ -2311,7 +2332,7 @@ pub(crate) fn think_keeping(
     let lifts: Vec<&Own> = view
         .own
         .iter()
-        .filter(|unit| unit.kind == Kind::Transport && !unit.in_team)
+        .filter(|unit| unit.kind == Kind::Transport && !unit.in_team && !orders.held(unit.id))
         .filter(|unit| profiles.get(unit.type_id).is_some_and(|p| p.flies))
         .collect();
     let dropping = if tuning.turtle {
@@ -2361,7 +2382,7 @@ pub(crate) fn think_keeping(
         .filter(|unit| !air_guard.contains(&unit.id))
         .filter(|unit| !boarding.contains(&unit.id))
         .filter(|unit| !dropping.contains(&unit.id))
-        .filter(|unit| !crewing.contains(&unit.id))
+        .filter(|unit| !crewing.contains(&unit.id) && !insertion::reserved(state, unit.id))
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
     // Repairers keep with the vehicles and mend them.
@@ -4746,7 +4767,7 @@ fn fill_carriers(
     let engineers: Vec<&Own> = view
         .own
         .iter()
-        .filter(|unit| unit.kind == Kind::Engineer && !unit.in_team && !unit.docked)
+        .filter(|unit| unit.kind == Kind::Engineer && !unit.in_team && !unit.docked && !orders.held(unit.id))
         .filter(|unit| {
             state.boarding.contains_key(&unit.id)
                 || (!state.hut_trips.contains_key(&unit.id)

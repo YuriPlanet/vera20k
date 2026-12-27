@@ -282,7 +282,7 @@ fn terrain_radar_color_converts_with_empty_commander_team_state() {
     let (restored, rest): (CommanderState, _) =
         save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
     assert!(rest.is_empty());
-    assert_eq!(missing.last(), Some(&(old.len(), &[0, 0][..])));
+    assert!(missing.ends_with(&[(old.len(), &[0, 0][..]), (old.len(), &[0][..])]));
     assert_eq!(restored.team, TeamCoordState::default());
     assert_eq!(restored, empty);
     let mut converted = old;
@@ -1821,6 +1821,121 @@ fn older_armies_keep_the_first_hunt_and_start_without_a_second_flank() {
     assert!(rest.is_empty());
     assert_eq!(restored, army);
     army.far_flank = Some(Hunt { units: vec![25, 27], target: 66, cell: (62, 52), frame: 1050 });
+    let active = save_codec::serialize(&army).unwrap();
+    assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}
+
+#[test]
+fn older_commanders_keep_their_building_choice_without_an_outpost_reservation() {
+    use crate::sim::commander_state::{CommanderState, OutpostRefinery};
+
+    let mut state = CommanderState {
+        wanted_building: Some(12),
+        site_retry_frame: 2400,
+        ..Default::default()
+    };
+    // Check both the older commander and the branch that added bot policies.
+    for writer in [0x8C18_31BE, 0xB57C_11A3] {
+        let previous = previous_layout(writer).unwrap();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        let (restored, rest) =
+            save_codec::deserialize_previous::<CommanderState>(&old, previous, &mut Vec::new())
+                .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(restored, state);
+    }
+    state.outpost_refinery = Some(OutpostRefinery {
+        goal: (52, 42),
+        product: Some(101),
+        since: 1800,
+    });
+    let branch = previous_layout(0x9FEA_2C02).unwrap();
+    let reserved = save_codec::serialize_previous(&state, &branch).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<CommanderState>(&reserved, branch, &mut Vec::new())
+            .unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, state);
+    let active = save_codec::serialize(&state).unwrap();
+    assert_eq!(
+        save_codec::deserialize::<CommanderState>(&active).unwrap(),
+        state
+    );
+}
+
+#[test]
+fn older_armies_keep_landing_history_without_a_reserved_engineer_ride() {
+    use crate::sim::commander_state::{ArmyState, TechRide};
+
+    let mut army = ArmyState {
+        drop_fails: vec![((49, 33), 700)],
+        ..Default::default()
+    };
+    let previous = previous_layout(0x9DF2_FFC9).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, army);
+    army.tech_ride = Some(TechRide {
+        carrier: 23, engineer: 17, target: 66, since: 1000, loaded: true, returning: true,
+    });
+    let active = save_codec::serialize(&army).unwrap();
+    assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}
+
+#[test]
+fn older_armies_keep_their_transports_without_new_passenger_raids() {
+    use crate::sim::commander_state::{ArmyState, Insertion, TechRide};
+
+    let mut army = ArmyState {
+        tech_ride: Some(TechRide {
+            carrier: 17,
+            engineer: 21,
+            target: 99,
+            since: 600,
+            loaded: true,
+            returning: false,
+        }),
+        ..Default::default()
+    };
+    let previous = previous_layout(0x8C1D_CCA7).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, army);
+    army.spy_goals.insert(13, 28);
+    army.insertion_retry = 840;
+    army.insertions.push(Insertion {
+        passenger: 13,
+        carrier: 77,
+        target: 28,
+        spy: true,
+        since: 180,
+        boarded: true,
+        turning: Some((32, 26)),
+        released: None,
+        captor: None,
+    });
+    army.insertions.push(Insertion {
+        passenger: 18,
+        carrier: 78,
+        target: 37,
+        since: 180,
+        boarded: true,
+        released: Some(780),
+        captor: Some(4),
+        ..Default::default()
+    });
+    let previous = previous_layout(0xC301_EB3F).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (migrated, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(migrated, army);
+    army.note_engineer_capture(37, 18, 4, 790);
+    assert_eq!(army.pending_sales.get(&37), Some(&790));
     let active = save_codec::serialize(&army).unwrap();
     assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
 }

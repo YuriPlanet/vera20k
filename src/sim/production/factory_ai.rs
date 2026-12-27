@@ -69,7 +69,7 @@ use super::factory::FactoryHolder;
 use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, start_active_production,
 };
-use super::production_queue::exit_produced_object;
+use super::production_queue::{exit_paid_product, finish_match_clone};
 use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::{ProductionCancellation, ProductionCategory, ProductionSelection};
 use crate::sim::ai_observation;
@@ -200,6 +200,50 @@ pub(crate) fn factory_ai(
     );
 }
 
+/// Integration fixture: set one stock AI's retained vehicle choice and
+/// invoke the real BuildingClass::Factory_AI entry. Disable further AI
+/// starts after this visit so the fixture observes exactly one paid order.
+/// The fixture must supply IQ Production above CurrentIQ, and advance the
+/// actual world; normal paid stepping, completion and exit remain untouched.
+#[cfg(any(test, feature = "test-support"))]
+pub fn start_one_stock_ai_vehicle_for_test(
+    sim:&mut Simulation,rules:&RuleSet,building:u64,choice:i32,
+    effects:&mut FrameEffects<'_>,
+)->Option<u64> {
+    start_one_stock_ai_mobile_for_test(sim,rules,building,ProductionCategory::Vehicle,choice,effects)
+}
+
+/// Test-only retained choice input. All costs, holder construction,
+/// stepping and completion remain the production Factory_AI's work.
+#[cfg(any(test, feature = "test-support"))]
+pub fn start_one_stock_ai_mobile_for_test(
+    sim:&mut Simulation,rules:&RuleSet,building:u64,category:ProductionCategory,choice:i32,
+    effects:&mut FrameEffects<'_>,
+)->Option<u64> {
+    assert!(!rules.ares_form() && !rules.npatch());
+    let factory=sim.substrate.entities.get(building)?;
+    let ty=entity_object_type(&sim.interner,factory,rules)?;
+    assert_eq!(factory_category_for_building(ty),Some(category));
+    let owner=factory.owner();
+    let kind=match category {
+        ProductionCategory::Vehicle | ProductionCategory::Ship=>UnitChoiceKind::Unit,
+        ProductionCategory::Infantry=>UnitChoiceKind::Infantry,
+        ProductionCategory::Aircraft=>UnitChoiceKind::Aircraft,
+        _=>return None,
+    };
+    let house=sim.houses.get_mut(&owner)?;
+    assert!(!house.is_human());
+    house.set_current_iq_for_test(0);
+    house.set_ai_activation_for_test(crate::sim::house_state::HouseAiActivationLatches{
+        production:true,..Default::default()
+    });
+    house.ai_unit_choices_mut().set(kind,choice);
+    factory_ai(sim,rules,building,Some(rules.overlay_registry()),effects);
+    sim.houses.get_mut(&owner)?.set_ai_activation_for_test(Default::default());
+    sim.production.factories().building_factory(building)
+        .and_then(|f|f.object()).and_then(|o|o.entity_id)
+}
+
 /// `0x004500FA..0x00450242`: the finished object's exit once the wait is
 /// over, whatever the house.
 fn exit_finished_object(
@@ -257,9 +301,10 @@ fn exit_finished_object(
             return;
         }
     }
-    let exit = exit_produced_object(
+    let (exit, clone_ticket) = exit_paid_product(
         sim,
         rules,
+        holder,
         building,
         product,
         (0, 0),
@@ -280,6 +325,7 @@ fn exit_finished_object(
                     ProductionCancellation::Category(category),
                     effects,
                 );
+                finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
                 return;
             }
             // Ares' and Phobos' `BuildingClass_KickOutUnit_BuildingType`
@@ -307,6 +353,7 @@ fn exit_finished_object(
             sim.production
                 .edit_factories()
                 .remove_building_factory(building);
+            finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
         }
         BuildingExit::TryLater => {
             let frame = sim.session.binary_frame() as i32;

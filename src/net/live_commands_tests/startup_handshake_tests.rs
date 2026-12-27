@@ -862,3 +862,124 @@ fn initial_probe_repeats_only_at_the_native_wall_clock_boundary() {
     .unwrap();
     assert_eq!(live.take_service_report().unwrap().sent_datagrams, 1);
 }
+
+
+mod automation_i3 {
+    use super::*;
+    use crate::net::lan_messages::SessionScope;
+    use crate::net::live_commands::automation::{
+        AutomationPolicy, AutomationError,
+    };
+
+    const GUEST: &[u8] = b"\0asm\x01\0\0\0";
+
+    fn policy() -> AutomationPolicy {
+        AutomationPolicy {
+            room_nonce: [23; 16], room_revision: 7, authority_row: 0, sender: 0,
+            guest_sha256: crate::util::sha256::sha256_bytes(GUEST),
+        }
+    }
+
+    fn agreement() -> StartupAgreement {
+        StartupAgreement::new([(0,0), (1,1)], [0,1], 73, 10, 30,
+            NonZeroU32::new(5).unwrap(), 0, 0, "", "").unwrap()
+    }
+
+    #[test]
+    fn automation_i3_policy_default_and_full_roster() {
+        let base = agreement();
+        assert!(base.automation().is_none());
+        let enabled = base.clone().with_automation(policy()).unwrap();
+        assert!(enabled.automation().is_some());
+        assert!(base.clone().with_automation(AutomationPolicy { authority_row: 1, ..policy() }).is_err());
+        assert!(base.with_automation(AutomationPolicy { guest_sha256: [0;32], ..policy() }).is_err());
+        let narrowed = StartupAgreement::new([(0,0),(1,1),(2,2)], [0,1], 73, 10, 30,
+            NonZeroU32::new(5).unwrap(), 0, 0, "", "").unwrap();
+        assert!(narrowed.with_automation(policy()).is_err());
+    }
+
+    #[test]
+    fn automation_i3_handshake_refuses_policy_and_guest_mismatch() {
+        let enabled = agreement().with_automation(policy()).unwrap();
+        let rate = NonZeroU32::new(5).unwrap();
+        for other in [
+            agreement(),
+            agreement().with_automation(AutomationPolicy { guest_sha256: [91;32], ..policy() }).unwrap(),
+            agreement().with_automation(AutomationPolicy { room_revision: 8, ..policy() }).unwrap(),
+        ] {
+            let mut ours = startup::StartupHandshake::new(enabled.clone(), 0, [1], 73, rate).unwrap();
+            let theirs = startup::StartupHandshake::new(other, 1, [0], 73, rate).unwrap();
+            assert_eq!(ours.receive(1, &theirs.control(1), Delivery::Reliable), Err(StartupError::Mismatch));
+            assert!(ours.failed());
+            assert!(!ours.complete());
+        }
+        let mut ours = startup::StartupHandshake::new(enabled.clone(), 0, [1], 73, rate).unwrap();
+        let theirs = startup::StartupHandshake::new(enabled, 1, [0], 73, rate).unwrap();
+        assert_eq!(ours.receive(0, &theirs.control(1), Delivery::Reliable), Err(StartupError::Mismatch));
+    }
+
+    #[test]
+    fn automation_i3_real_lan_agreement_and_disconnect_retires_lease() {
+        let mut wires = [transport(), transport()];
+        let endpoints = wires.each_ref().map(|wire| wire.primary_addr().unwrap());
+        for (side, wire) in wires.iter_mut().enumerate() {
+            wire.set_lan_scope(SessionScope { epoch: policy().room_nonce, revision: policy().room_revision }).unwrap();
+            wire.connections_mut().add_peer((1-side) as i32, endpoints[1-side]).unwrap();
+        }
+        let agreed = agreement().with_automation(policy()).unwrap();
+        let mut clients = wires.into_iter().enumerate().map(|(side, wire)|
+            LiveCommandSession::new(agreed.clone(), wire, side as i8, 73,
+                NonZeroU32::new(5).unwrap(), LiveCommandMode::Lan, None).unwrap()
+        ).collect::<Vec<_>>();
+        assert!(matches!(clients[0].claim_automation_authority(GUEST), Err(AutomationError::Unreleased)));
+        assert_eq!(clients[1].install_local_automation_guest(GUEST.to_vec()),Err(AutomationError::Authority));
+        assert_eq!(clients[0].install_local_automation_guest(b"wrong guest".to_vec()),Err(AutomationError::GuestMismatch));
+        clients[0].install_local_automation_guest(GUEST.to_vec()).unwrap();
+        assert_eq!(clients[0].local_automation_guest(),Some(GUEST));
+        assert!(clients[1].local_automation_guest().is_none());
+        let mut worlds = [Simulation::with_seed(73), Simulation::with_seed(73)];
+        let context = NetworkQueueContext { frame: 0, checksum: 7 };
+        let mut passes = [NetworkQueuePass::Waiting; 2];
+        let start = Instant::now();
+        let mut now = 100;
+        while passes.contains(&NetworkQueuePass::Waiting) {
+            for side in 0..2 {
+                if passes[side] == NetworkQueuePass::Waiting {
+                    passes[side] = clients[side].poll(&mut worlds[side].network_command_queues(),
+                        context, 10, now, now * 16, 0).unwrap();
+                } else { clients[side].service_transport(now); }
+            }
+            now += 1;
+            assert!(start.elapsed() < STALL_LIMIT, "automation agreement stalled");
+            std::thread::yield_now();
+        }
+        assert_eq!(passes, [NetworkQueuePass::SkipDispatch;2]);
+        assert!(clients.iter().all(|client| !client.startup_pending()));
+        assert!(matches!(clients[1].claim_automation_authority(GUEST), Err(AutomationError::Authority)));
+        assert!(matches!(clients[0].claim_automation_authority(b"wrong guest"), Err(AutomationError::GuestMismatch)));
+        let lease = clients[0].claim_automation_authority(GUEST).unwrap();
+        assert!(lease.valid());
+        assert_eq!(lease.sender(), 0);
+        assert!(matches!(clients[0].claim_automation_authority(GUEST), Err(AutomationError::Revoked)));
+        assert!(clients[0].remove_peer(1));
+        assert!(!lease.valid());
+        assert!(matches!(clients[0].claim_automation_authority(GUEST), Err(AutomationError::Revoked)));
+        eprintln!("automation_i3 LAN: both READY, sender=0, nonauthority refused, disconnect lease retired");
+    }
+
+    #[test]
+    fn automation_i3_scope_and_lease_drop_fail_closed() {
+        let agreed = agreement().with_automation(policy()).unwrap();
+        assert!(LiveCommandSession::new(agreed.clone(), transport(), 0, 73,
+            NonZeroU32::new(5).unwrap(), LiveCommandMode::Lan, None).is_err());
+        assert!(LiveCommandSession::new(agreed, transport(), 0, 73,
+            NonZeroU32::new(5).unwrap(), LiveCommandMode::Wol, None).is_err());
+        let lease = {
+            let mut owner = crate::net::live_commands::automation::LeaseOwner::default();
+            let lease = owner.issue(policy(), 0, GUEST).unwrap();
+            assert!(lease.valid());
+            lease
+        };
+        assert!(!lease.valid());
+    }
+}

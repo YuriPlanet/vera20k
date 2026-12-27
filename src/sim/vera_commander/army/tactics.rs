@@ -1082,10 +1082,14 @@ pub(super) fn manage_spies(
         .filter(|unit| {
             !unit.in_team
                 && !unit.docked
+                && !orders.held(unit.id)
                 && profiles.get(unit.type_id).is_some_and(|p| p.spy)
         })
         .collect();
     let frame = view.frame;
+    // Rides have already consumed the previous choices. Rebuild the
+    // remaining goals in unit order, without stale reservations.
+    state.spy_goals.clear();
     if spies.is_empty() {
         return;
     }
@@ -1108,6 +1112,7 @@ pub(super) fn manage_spies(
     });
 
     for spy in spies {
+        state.spy_goals.remove(&spy.id);
         // Step 1: Must wear an enemy uniform before walking into enemy turrets.
         if !spy.disguised_as_enemy {
             if let Some(enemy_inf) = view
@@ -1140,7 +1145,16 @@ pub(super) fn manage_spies(
             let Some(profile) = profiles.get(type_id) else {
                 continue;
             };
-            if !profile.spyable || !unit_reaches(sim, profiles, spy, cell, 4) {
+            if tuning.next_gen
+                && (state.insertions.iter().any(|ride| ride.target == id)
+                    || state.spy_goals.values().any(|&goal| goal == id))
+            {
+                continue;
+            }
+            if !profile.spyable || (!unit_reaches(sim, profiles, spy, cell, 4)
+                && !(tuning.next_gen
+                    && insertion::can_fly(sim, rules, view, profiles, state, spy, id)))
+            {
                 continue;
             }
             if detectors
@@ -1201,6 +1215,13 @@ pub(super) fn manage_spies(
             }
             continue;
         };
+
+        if tuning.next_gen {
+            state.spy_goals.insert(spy.id, target_id);
+            if !unit_reaches(sim, profiles, spy, target_cell, 4) {
+                continue;
+            }
+        }
 
         // Step 3: Route around visible detectors (dogs / psychic sensors) en route.
         if !tuning.next_gen && let Some(&dog) = detectors.iter().find(|&&dog| {

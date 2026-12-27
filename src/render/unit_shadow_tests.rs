@@ -337,7 +337,7 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
     };
     let mut shadow = make(VxlLayer::Shadow, vec![1; 24], 6, 4, [-3., -2.]);
     let hd = std::sync::Arc::new(crate::render::vxl_raster::VxlHd {
-        palette_indices: vec![7; 96],
+        palette_indices: vec![1; 96],
         depth: Vec::new(),
     });
     shadow.sprite.hd = Some(hd.clone());
@@ -358,19 +358,32 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
     let read_hd = |atlas: &UnitAtlas| {
         let entry = atlas.get(&shadow_key).unwrap();
         let view = atlas.hd_pages[entry.page].as_ref().unwrap();
-        let origin = entry
-            .uv_origin
-            .map(|v| (v * view.texture().width() as f32).round() as u32);
+        let page = &atlas.pages[entry.page];
+        let size = [page.width, page.height];
+        let origin =
+            std::array::from_fn(|i| 2 * (size[i] as f32 * entry.uv_origin[i]).round() as u32);
         gpu.read_uint_texels(view, origin, [12, 8])
     };
     atlas.upload(&gpu.device, &gpu.queue, &batch);
+    assert!(
+        atlas.hd_pages.is_empty(),
+        "normal zoom allocated an HD texture"
+    );
+    atlas.set_hd_voxels(true);
+    atlas.upload(&gpu.device, &gpu.queue, &batch);
     assert_eq!(read_hd(&atlas), hd.palette_indices);
+    let first_height = atlas.hd_pages[0].as_ref().unwrap().texture().height();
+    assert!(first_height < 2 * atlas.pages[0].height);
     assert!(atlas.prepare_native_shadow(&shadow_key, 0, [(body, [0., 0.])]));
     atlas.upload(&gpu.device, &gpu.queue, &batch);
-    assert_eq!(read_hd(&atlas), [0; 96]);
+
     let expected = vec![
         1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1,
     ];
+    let expected_hd: Vec<_> = (0..96)
+        .map(|i| expected[(i / 24) * 6 + (i % 12) / 2])
+        .collect();
+    assert_eq!(read_hd(&atlas), expected_hd);
     assert_eq!(sample_indices(&gpu, &atlas, &shadow_key), expected);
     let pool_size = |pixels: &[u8]| {
         crate::render::voxel_image_cache::sprite_pool_bytes(pixels, [6, 4], [-3., -2.], None)
@@ -388,10 +401,28 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
     // moves nothing, so the uploaded mask stays where queued draws reference
     // it, and its own upload overwrites none of their texels.
     let resident_shadow = atlas.get(&shadow_key).unwrap();
-    let turret = make(VxlLayer::Turret, vec![57; 320], 40, 8, [-20., -4.]);
+    let mut turret = make(VxlLayer::Turret, vec![57; 320], 40, 8, [-20., -4.]);
+    turret.sprite.hd = Some(std::sync::Arc::new(crate::render::vxl_raster::VxlHd {
+        palette_indices: vec![57; 4 * 320],
+        depth: Vec::new(),
+    }));
     let turret_key = turret.key.clone();
     atlas.place_test_sprite(turret);
     atlas.upload(&gpu.device, &gpu.queue, &batch);
+    assert!(atlas.hd_pages[0].as_ref().unwrap().texture().height() > first_height);
+    assert_eq!(
+        read_hd(&atlas),
+        expected_hd,
+        "growth lost the earlier masked shadow"
+    );
+    assert!(
+        atlas
+            .resident
+            .borrow()
+            .pictures
+            .iter()
+            .all(|p| p.pending_hd.is_none())
+    );
     let grown_shadow = atlas.get(&shadow_key).unwrap();
     assert_eq!(
         (grown_shadow.page, grown_shadow.uv_origin),
@@ -417,6 +448,11 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
     assert!(atlas.prepare_native_shadow(&shadow_key, 1, [(body, [50., 50.])]));
     atlas.upload(&gpu.device, &gpu.queue, &batch);
     assert_eq!(sample_indices(&gpu, &atlas, &shadow_key), [1; 24]);
+    assert_eq!(
+        read_hd(&atlas),
+        hd.palette_indices,
+        "flush lost the stencil template"
+    );
     assert_eq!(
         atlas.shadow_pool_bytes(&shadow_key),
         Some(pool_size(&[1; 24]))
@@ -445,9 +481,10 @@ fn shadow_sources_are_found_by_placement_and_key() {
     ]);
     let shadow = atlas.get(&key(VxlLayer::Shadow)).unwrap();
 
-    let mut body = vec![0u8; 65536];
+    let mut body = ShadowBody::new(false);
     assert!(atlas.stamp_shadow_part(&mut body, &shadow, [10, 20]));
-    let stamped = [20 * 256 + 10, 20 * 256 + 11, 21 * 256 + 10, 21 * 256 + 11].map(|i| body[i]);
+    let stamped =
+        [20 * 256 + 10, 20 * 256 + 11, 21 * 256 + 10, 21 * 256 + 11].map(|i| body.native[i]);
     assert_eq!(stamped, [0, 1, 1, 0]);
     let elsewhere = UnitSpriteEntry {
         page: shadow.page + 1,
@@ -461,8 +498,120 @@ fn shadow_sources_are_found_by_placement_and_key() {
     assert_ne!(shadow.uv_origin, moved.uv_origin);
     assert!(!atlas.stamp_shadow_part(&mut body, &shadow, [0, 0]));
     assert!(atlas.stamp_shadow_part(&mut body, &moved, [0, 0]));
-    assert_eq!([body[0], body[1], body[256], body[257]], [0, 1, 1, 0]);
+    assert_eq!(
+        [
+            body.native[0],
+            body.native[1],
+            body.native[256],
+            body.native[257]
+        ],
+        [0, 1, 1, 0]
+    );
     let resident = atlas.resident.borrow();
     let template = resident.rendered_by_key(&key(VxlLayer::Body)).unwrap();
     assert_eq!(template.pixels, [7, 0, 0, 7]);
+}
+
+#[test]
+fn hd_shadow_keeps_subpixel_edges_through_a_deferred_first_upload() {
+    let part = |layer, pixels, samples| {
+        let key = UnitSpriteKey {
+            type_id: "generated".into(),
+            turret_index: 0,
+            facing: 0,
+            layer,
+            frame: 0,
+            slope_type: 0,
+            barrel_pitch: 0,
+        };
+        let mut raster = UnitRaster::from_pixels(key, pixels, [2, 1], [0., 0.]);
+        raster.sprite.hd = Some(std::sync::Arc::new(crate::render::vxl_raster::VxlHd {
+            palette_indices: samples,
+            depth: Vec::new(),
+        }));
+        raster
+    };
+    // A hole in the left native pixel, and a barrel extending into the
+    // transparent right one. Neither may be rounded to the native outline.
+    let body = part(VxlLayer::Body, vec![3, 0], vec![0, 2, 3, 0, 3, 0, 0, 4]);
+    let shadow = part(VxlLayer::Shadow, vec![1; 2], vec![1; 8]);
+    let key = shadow.key.clone();
+    let body_key = body.key.clone();
+    let atlas = UnitAtlas::from_test_sprites(vec![body, shadow]);
+    let entry = atlas.get(&body_key).unwrap();
+    assert!(atlas.prepare_native_shadow(&key, 0, [(entry, [0., 0.])]));
+    let masked = atlas
+        .masked_shadow(&key, [0, 0], true, |mask| {
+            atlas.stamp_shadow_part(mask, &entry, [128, 128])
+        })
+        .unwrap();
+    assert_eq!(masked.palette_indices, [0, 1]);
+    let expected = [1, 0, 0, 1, 0, 1, 1, 0];
+    assert_eq!(masked.hd.unwrap().palette_indices, expected);
+    assert_eq!(
+        atlas.picture(&key).unwrap().pending_hd.as_deref(),
+        Some(expected.as_slice())
+    );
+    assert!(atlas.prepare_native_shadow(&key, 1, [(entry, [50., 0.])]));
+    assert_eq!(atlas.resident.borrow().hd_uploads.len(), 2);
+    assert_eq!(
+        atlas.picture(&key).unwrap().pending_hd.as_deref(),
+        Some([1; 8].as_slice())
+    );
+}
+
+#[test]
+fn hd_shadow_refreshes_only_the_pose_coverage_on_first_zoom() {
+    let key = UnitSpriteKey {
+        type_id: "generated".into(),
+        turret_index: 0,
+        facing: 0,
+        layer: VxlLayer::Shadow,
+        frame: 0,
+        slope_type: 0,
+        barrel_pitch: 0,
+    };
+    let mut shadow = UnitRaster::from_pixels(key.clone(), vec![1], [1, 1], [0., 0.]);
+    shadow.sprite.hd = Some(std::sync::Arc::new(crate::render::vxl_raster::VxlHd {
+        palette_indices: vec![1; 4],
+        depth: Vec::new(),
+    }));
+    let mut atlas = UnitAtlas::from_test_sprites(vec![shadow]);
+    let native = |body: &mut ShadowBody| {
+        body.stamp_pose(&[3], None, [1, 1], [128, 128]);
+        true
+    };
+    let zoomed = |body: &mut ShadowBody| {
+        body.stamp_pose(&[3], Some(&[3, 0, 0, 3]), [1, 1], [128, 128]);
+        true
+    };
+    // A temporary native pose needs neither a second mask nor HD output.
+    let local = atlas
+        .masked_shadow(&key, [0, 0], false, |body| {
+            assert!(!body.needs_coverage());
+            native(body)
+        })
+        .unwrap();
+    assert_eq!(local.palette_indices, [0]);
+    assert!(local.hd.is_none());
+
+    assert!(atlas.prepare_native_shadow_with(&key, 0, native));
+    assert!(atlas.prepare_native_shadow_with(&key, 0, |_| panic!("native cache miss")));
+    let pending = atlas.resident.borrow().uploads.len();
+    let pool = atlas.shadow_pool_bytes(&key);
+    let first_zoom = atlas
+        .masked_shadow(&key, [0, 0], true, zoomed)
+        .unwrap()
+        .hd
+        .unwrap();
+    assert_eq!(first_zoom.palette_indices, [0, 1, 1, 0]);
+    atlas.set_hd_voxels(true);
+    assert!(atlas.prepare_native_shadow_with(&key, 0, zoomed));
+    assert_eq!(
+        atlas.picture(&key).unwrap().pending_hd.as_deref(),
+        Some(first_zoom.palette_indices.as_slice())
+    );
+    assert_eq!(atlas.resident.borrow().uploads.len(), pending);
+    assert_eq!(atlas.shadow_pool_bytes(&key), pool);
+    assert!(atlas.prepare_native_shadow_with(&key, 0, |_| panic!("repeated HD refresh")));
 }

@@ -146,7 +146,11 @@ fn rocking_tipover_uses_real_c4_receiver_before_the_alive_guard() {
         "vel_forwards": word("forward_velocity_bits"),
     }))
     .unwrap();
-    assert!(sim.substrate.entities.set_rocking_for_test(victim, Some(prior)));
+    assert!(
+        sim.substrate
+            .entities
+            .set_rocking_for_test(victim, Some(prior))
+    );
     sim.object_ai_visit_one(victim, Some(&rules), &mut ObjectAiCtx::default());
     assert!(
         sim.substrate
@@ -200,7 +204,7 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
         );
         let session = &mut sim.session;
         session.set_binary_frame_for_test(session.binary_frame() + 1);
-        sim.object_ai_stage_with(Some(&rules), &mut ObjectAiCtx::default());
+        sim.object_ai_stage(Some(&rules));
         let rocking = *sim.substrate.entities.rocking(victim).unwrap();
         assert_eq!(
             (rocking.angle_sideways(), rocking.angle_forwards()),
@@ -218,7 +222,11 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
         let (mut sim, mut rules, _, victim) = rocking_phase_fixture();
         let mut rocking = RockingState::default();
         rocking.set_angle_sideways(SimFixed::lit("0.1"));
-        assert!(sim.substrate.entities.set_rocking_for_test(victim, Some(rocking)));
+        assert!(
+            sim.substrate
+                .entities
+                .set_rocking_for_test(victim, Some(rocking))
+        );
         match gate {
             "unloaded" => {
                 // Replacing ART invalidates the previously supplied model.
@@ -265,7 +273,7 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
         // Tube owns its separate Process; this component test stops at
         // the AI shell, without fabricating a Tube map or calling it twice.
         if gate == "tube" {
-            sim.object_ai_stage_with(Some(&rules), &mut ObjectAiCtx::default());
+            sim.object_ai_stage(Some(&rules));
         } else {
             assert!(
                 sim.advance_tick(&[], Some(&rules), None, None, 33)
@@ -273,7 +281,11 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
             );
         }
         assert_eq!(
-            sim.substrate.entities.rocking(victim).unwrap().angle_sideways(),
+            sim.substrate
+                .entities
+                .rocking(victim)
+                .unwrap()
+                .angle_sideways(),
             SimFixed::lit("0.1"),
             "{gate}: Rocking slot was not reached"
         );

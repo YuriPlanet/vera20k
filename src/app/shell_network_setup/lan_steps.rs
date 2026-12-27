@@ -94,6 +94,14 @@ pub fn lan_go_step(
     now: u32,
     service_ok: bool,
 ) -> LanGoStep {
+    // The driver calls this between incoming packets. A withdrawal cancels
+    // even if a later packet in the same poll makes the player ready again.
+    if let Some(setup) = protocol.as_mut().filter(|p| p.reviewed_go_pending())
+        && !lan_service.as_ref().is_some_and(|service| service.validate_automation_start(session).is_ok())
+    {
+        setup.cancel_reviewed_go();
+        return LanGoStep::Wait;
+    }
     let Some(observation) = lan_service
         .as_ref()
         .and_then(|service| service.go_transport_observation(service_ok))
@@ -452,6 +460,21 @@ pub fn send_agreed_request(
                 })
                 .collect::<Result<Vec<_>>>()?;
             let service = lan_service.as_mut().ok_or_else(closed_visit)?;
+            if protocol.as_ref().is_some_and(|p| p.reviewed_go_pending()) || service.automation_offered() {
+                if service.queued_setup_count() != 0 {
+                    return Ok(false);
+                }
+                if let Err(error) = service.confirm_automation_review(session) {
+                    // A vote may have changed while GO waited for transport.
+                    // Nothing was sent. Consume this request and let the host
+                    // try again, rather than starting on a future Ready vote.
+                    log::warn!(target: "copilot", "LAN start canceled: {error}");
+                    if let Some(setup) = protocol.as_mut() {
+                        setup.cancel_reviewed_go();
+                    }
+                    return Ok(true);
+                }
+            }
             if !service.queue_go(&LanMessage::go(max_ahead_frames), &destinations)? {
                 return Ok(false);
             }

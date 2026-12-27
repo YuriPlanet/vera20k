@@ -706,7 +706,6 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
     let expansion = adjacent.saturating_add(1);
     let pad_min_x = size.0.saturating_sub(1).saturating_add(expansion);
     let pad_min_y = size.1.saturating_sub(1).saturating_add(expansion);
-    let owner_name = test.interner.resolve(test.owner);
     let has_mobile = test.rules.has_mobile_base_normal();
     let mut boxes = Vec::new();
     for category in [
@@ -735,7 +734,7 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
                 test.session,
                 &test.alliances,
                 test.rules,
-                owner_name,
+                test.owner,
             ) {
                 continue;
             }

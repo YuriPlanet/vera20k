@@ -146,6 +146,8 @@ pub(crate) struct Situation {
     pub repair_carrier: Option<InternedId>,
     /// A drop would pay with a flying transport the army lacks.
     pub lift_wanted: bool,
+    /// A type that can actually carry the engineer to the island.
+    pub tech_shuttle: Option<InternedId>,
     /// Open seats across staged flying transports waiting at home for combat
     /// drop infantry (`AirDrops=`).
     pub lift_seats: i64,
@@ -158,6 +160,8 @@ pub(crate) struct Situation {
     pub siege_pressure: bool,
     /// Commander wants one Allied Spy to infiltrate an enemy building (`MultiTactics=`).
     pub wants_spy: bool,
+    /// Over water, the requested spy must fit the available aircraft.
+    pub spy_passenger: Option<InternedId>,
     /// The unit that sees through disguises it wants one more of at home
     /// (`SpyWatch=`, [`super::army::spy_watch`]).
     pub detector: Option<InternedId>,
@@ -941,7 +945,10 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             if tuning.multi_tactics && profile.spy {
-                if situation.wants_spy && spy.is_none() && can_build_obj(object) {
+                if situation.wants_spy && spy.is_none()
+                    && situation.spy_passenger.is_none_or(|id| id == type_id)
+                    && can_build_obj(object)
+                {
                     spy = Some(index as i32);
                 }
                 continue;
@@ -965,6 +972,11 @@ pub(crate) fn plan_with_roster(
                 if situation.wants_mcv && mcv.is_none() && can_build_obj(object) {
                     mcv = Some(index as i32);
                 }
+                continue;
+            }
+            if profile.kind == Kind::Transport
+                && situation.tech_shuttle.is_some_and(|shuttle| shuttle != type_id)
+            {
                 continue;
             }
             if profile.kind == Kind::Transport && profile.flies && !profile.no_manual_enter {

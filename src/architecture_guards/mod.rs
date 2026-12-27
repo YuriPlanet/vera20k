@@ -257,7 +257,7 @@ fn raw_ini_walks_have_pinned_production_callers() {
             "registry_ids",
             &[
                 ("rules/ini_parser.rs", 1), // the definition
-                ("rules/ruleset/general.rs", 1),
+                ("rules/ruleset/general/from_ini.rs", 1),
                 // Includes parse_registry copying already resolved stored IDs.
                 ("rules/ruleset/loading.rs", 2),
                 // Finds registered SuperWeaponType sections for NPatch Action=.
@@ -562,6 +562,11 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // Player save-file timestamps and conversion backup ids; never
                 // read by simulation state, hashes or multiplayer checksums.
                 "sim/snapshot/repository.rs",
+                // An off-thread guest's timings for its log line, and how long
+                // the bridge waits on its program. An answer reaches the
+                // match only as an order the game thread checks and queues.
+                "sim/ext_modules/offline_async.rs",
+                "sim/ext_modules/offline_async/external_bridge.rs",
             ],
         ),
         (
@@ -589,7 +594,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // The listing owner. Archives and loose files register in NTFS
                 // or byte order.
                 "util/file_system.rs",
-                "assets/asset_manager.rs",
+                "assets/asset_manager/loose.rs",
+                "assets/asset_manager/mounting.rs",
                 "util/case_insensitive_path.rs",
                 // DLL filenames merge by resource slot in any order. Conflicts
                 // cancel the slot and exceeding the read budget rejects the scan.
@@ -1072,10 +1078,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
 /// Voxel recoil lives only in the `Columns` column
 /// (`sim/entity_store/voxel_recoil.rs`). `Attachments` no longer carries
 /// it, and no other production file defines a `voxel_recoil*` accessor:
-/// readers and writers go through the store. The `mod voxel_recoil;`
-/// declaration in `game_entity_state.rs` is the only `voxel_recoil` token
-/// tolerated there, so the check looks for a field/access shape, not the
-/// bare module name.
+/// readers and writers go through the store.
 #[test]
 fn voxel_recoil_is_owned_only_by_the_entity_store_column() {
     for file in source_files(src_root()) {
@@ -3862,6 +3865,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "set_unit_rebalance",
             "VERA's own switch with no native member: the skirmish and multiplayer Game Options' \
              Unit Rebalance box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_dropship_loadout",
+            "VERA's own switch with no native member: the skirmish and multiplayer Game Options' \
+             Dropships box, which the app passes in for the rules the next scenario reads",
         ),
         (
             "rules/personal_rules.rs",

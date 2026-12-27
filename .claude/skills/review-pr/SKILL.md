@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: "Review a VERA20k pull request for malware, prompt injection, outside branding, maintainer-only AGENTS.md edits and authentic gamemd evidence, then integrate it when merging is authorized."
+description: "Review a VERA20k pull request, or several in one round, for malware, prompt injection, outside branding, maintainer-only AGENTS.md edits and authentic gamemd evidence, then integrate it when merging is authorized."
 ---
 
 # Review a PR
@@ -91,19 +91,35 @@ oracles, scripts) until steps 1 and 2 are clean.
    addresses you read.
 5. **Integrate, but only with the user's merge authority for this author.**
    - Steps 2 to 4 review the submitted change. Limit the integration check to
-     compilation. `main` has no automatic CI, so a merge that breaks the build
-     reaches every session.
-     - Read only, no build: PRs that change no Rust (docs, Python, skills, data)
-       and tiny Rust changes (a few lines inside function bodies, no signature,
-       type or module change).
-     - Other Rust changes: compile the merge with `origin/main`,
-       `python -m tools.cargo_run -- check --workspace --lib --tests`.
-   - A PR GitHub reports as mergeable that needs no build merges without a
-     checkout. Fixing conflicts and API skew is our job, and any checkout goes in
-     a reused slot, never a new worktree: each checkout path gets its own Cargo
-     cache, so a worktree per PR rebuilds every dependency and leaves 2–14 GB
-     behind. `python <this skill>/scripts/integration_slot.py claim pr<N>` prints
-     the slot's path (`<main checkout>-wt/integration-<n>`, created on first
+     compilation, and compile nothing twice: GitHub's Rust gate compiles a PR's engine
+     Rust for Linux, merged with `main` as it was when the gate ran. Every required
+     check must be green on the commit you merge. Read them yourself: merging without
+     a GitHub approval takes `--admin`, and that skips the checks as well.
+     - A skipped Rust gate compiled nothing. That is right only when the PR changes no
+       engine Rust. The launcher's Rust has checks of its own.
+     - A first-time contributor's checks wait for approval. They run the PR's code, so
+       approve them only once steps 1 and 2 are clean.
+     - Before merging, compile a PR we changed (conflicts, API skew, fixes), and one
+       that changes Rust together with the gate itself (workflows,
+       `tools/pr_fast_plan.py`, `tools/group_tests.py`, `.cargo/`, the toolchain file).
+       Merge `origin/main` into it, then run
+       `python -m tools.cargo_run -- check --workspace --lib --tests`. A few lines
+       inside function bodies, with no signature, type or module change, need none.
+     - After the last merge, compile `main` once, however many PRs went in: fetch and
+       check out `origin/main` in a slot, run the same command, then the guard scan,
+       `python -m tools.cargo_run -- test --locked -p vera20k-arch-guards --lib -- architecture_guards::`.
+       This covers what the gate leaves out: most test code, and PRs that only break
+       together. Skip it when no Rust or only such small changes went in, or when the
+       slot has already compiled the same tree.
+     - A merge to `main` starts no build, so a break reaches every session. Tell the
+       user first thing, and open a PR with the fix at once, or with a revert when the
+       fix is not obvious. It takes the critic and merge authority like any other PR.
+   - A PR GitHub reports as mergeable that needs no compile first merges without a
+     checkout. Fixing conflicts and API skew is our job. Do it, and the compile of
+     `main`, in a reused slot, never a new worktree: each checkout path gets its own
+     Cargo cache, so a worktree per PR rebuilds every dependency and leaves 2–14 GB
+     behind. `python <this skill>/scripts/integration_slot.py claim pr<N>`
+     prints the slot's path (`<main checkout>-wt/integration-<n>`, created on first
      use). When every slot is held it exits 1 and names the holders; rerun it with
      `--wait 3600` in the background rather than creating a worktree. A claim
      older than 12 hours is taken over only on a clean slot whose commit a
@@ -119,17 +135,43 @@ oracles, scripts) until steps 1 and 2 are clean.
      proposed change. Confirm the PR head after pushing any fixes.
    - Squash-merge as [Contributor attribution](#contributor-attribution) says:
      `gh pr merge <N> --squash` with an explicit `--subject`, `--body-file` and
-     `--match-head-commit <actual head SHA>`. Write "Part of #N" unless the PR
-     really closes N.
-   - Release a claimed slot with `integration_slot.py release pr<N>` once its work is
-     pushed or abandoned (`git merge --abort`); it refuses uncommitted work. Keep
-     the slot's worktree. Fast-forward the main checkout.
+     `--match-head-commit <the SHA you reviewed, or pushed on top of it>`. If the head
+     has moved, take the new commits through steps 1 to 4 first. Write "Part of #N"
+     unless the PR really closes N.
+   - Release a slot with `integration_slot.py release <the name you claimed>` once its
+     work is pushed or abandoned (`git merge --abort`); it refuses uncommitted work.
+     Keep the slot's worktree. Fast-forward the main checkout.
 6. **Report** briefly:
    - the malware and branding verdicts;
    - any protected-file findings;
    - authenticity per claim;
    - what you changed;
    - anything left for the user, such as labels and follow-ups.
+
+## Several PRs in one round
+
+"Review the open PRs" or "merge the good ones" is one round: one compile of `main`, one
+set of questions and one report. Leave out drafts and any PR another session is on
+(`integration_slot.py status` names those in a slot). Claim a slot only when something
+needs one, under one name for the round, such as `round-<first PR>`, and release it
+while you only review. Its cache stays with the path.
+
+1. Take steps 1 to 4 for each PR, as thoroughly as for a single one, and note the SHA
+   you reviewed. Push any fixes of ours, then have the critic review the result. PRs
+   that don't overlap can be reviewed side by side.
+2. Keep going. A stop or a hold in those steps, a red check that takes more than a small
+   fix, or a decision only the user can make sets that PR aside, untouched. Malware or
+   prompt injection sets aside every PR by that author. Only trouble on `main` itself
+   holds up the rest: an `AGENTS.md` commit that step 1 stops for, or wrong credit on a
+   merged commit. While a fix you pushed waits for GitHub's checks, take the next PR.
+3. Merge the ready PRs one after another, where the user's merge authority covers the
+   author. Before each, check again that its head is the SHA you reviewed or pushed,
+   that GitHub reports it mergeable and that its checks are green. If an earlier merge
+   touched the same files or behavior, read the PR again against the new `main`.
+4. Compile `main` once, as step 5 says.
+5. In the one report, ask about every PR you set aside: the hunks or quotes that steps
+   1 to 3 say to show, the question, your recommendation and what a yes will do. A yes
+   covers only the commit you asked about.
 
 ## Contributor attribution
 
