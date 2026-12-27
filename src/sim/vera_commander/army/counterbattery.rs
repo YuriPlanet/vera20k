@@ -108,29 +108,36 @@ pub(super) fn respond(
         targets.push(((std::cmp::Reverse(danger), !committed, e.hp, e.id), e, p));
     }
     targets.sort_by_key(|t| t.0);
-    for ((std::cmp::Reverse(danger), _, _, _), e, p) in targets {
-        let support = danger == 0;
-        let mut ships: Vec<_> = fleet
-            .iter()
-            .copied()
-            .filter(|s| {
-                !orders.held(s.id)
-                    && !s.docked
-                    && distance_sq(s.cell, e.cell) <= if !support || p.underwater { 64 * 64 } else { 32 * 32 }
-                    && (!p.underwater || same_sea(sim, s.cell, e.cell))
-                    && profiles.get(s.type_id).is_some_and(|gun| {
-                        let r = gun.ground_range.clamp(1, 32);
-                        gun.rate_vs(p) > 0
-                            && (distance_sq(s.cell, e.cell) <= r * r
-                                || strikes::firing_water(s.cell, e.cell, r, |at| {
-                                    same_sea(sim, s.cell, at)
-                                }).is_some())
-                    })
+    let can_reach = |s: &Own, e: &Seen, p: &Profile, danger: u8| {
+        let d = distance_sq(s.cell, e.cell);
+        d <= if danger > 0 || p.underwater { 64 * 64 } else { 32 * 32 }
+            && (!p.underwater || same_sea(sim, s.cell, e.cell))
+            && profiles.get(s.type_id).is_some_and(|gun| {
+                let r = gun.ground_range.clamp(1, 32);
+                gun.rate_vs(p) > 0 && (d <= r * r || strikes::firing_water(s.cell, e.cell, r,
+                    |at| same_sea(sim, s.cell, at)).is_some())
             })
-            .collect();
+    };
+    // Preserve individual assignments when several launchers have the
+    // same urgency. A higher threat or an unreachable target breaks the lock.
+    let mut assigned = BTreeMap::new();
+    for &ship in fleet.iter() {
+        if let Some(o) = state.orders.get(&ship.id)
+            && o.kind == ATTACK && view.frame.saturating_sub(o.frame) < 180
+            && let Some((key, enemy, gun)) = targets.iter().find(|(_, e, _)| e.id == o.target)
+            && can_reach(ship, enemy, gun, key.0.0)
+        {
+            assigned.insert(ship.id, (o.target, key.0.0));
+        }
+    }
+    for ((std::cmp::Reverse(danger), _, _, _), e, p) in targets {
+        let mut ships: Vec<_> = fleet.iter().copied().filter(|s| {
+            !orders.held(s.id) && !s.docked && assigned.get(&s.id)
+                .is_none_or(|&(id, level)| id == e.id || level < danger)
+                && can_reach(s, e, p, danger)
+        }).collect();
         ships.sort_by_key(|s| (
-            !state.orders.get(&s.id).is_some_and(|o| o.kind == ATTACK && o.target == e.id
-                && view.frame.saturating_sub(o.frame) < 180),
+            !assigned.get(&s.id).is_some_and(|&(id, _)| id == e.id),
             !profiles.get(s.type_id).is_some_and(specialist),
             distance_sq(s.cell, e.cell), s.id));
         ships.truncate(3);
@@ -142,8 +149,9 @@ pub(super) fn respond(
     }
     // Cancel an approach if the victim entered a protected yard en route.
     // Do not touch a ship already reassigned to a reachable threat above.
-    for ship in fleet.iter().filter(|ship| !ship.docked && !orders.held(ship.id)).copied().collect::<Vec<_>>() {
-        if let Some(crate::sim::combat::TargetKind::Entity(id)) = sim.entities().attack_target_of(ship.id)
+    for &ship in fleet.iter() {
+        if !ship.docked && !orders.held(ship.id)
+            && let Some(crate::sim::combat::TargetKind::Entity(id)) = sim.entities().attack_target_of(ship.id)
             && sheltered.contains(&id)
         {
             orders.push([Command::Stop { entity_id: ship.id }]);
@@ -219,7 +227,27 @@ fn keep_the_intercept_until_the_ship_is_sheltered() {
         state.orders[&ship.id].target
     };
     assert_eq!(run(&sim), launcher);
+    let second = Own { id: 103, ..ship.clone() };
+    let mut state = ArmyState::default();
+    for (id, target) in [(ship.id, launcher), (second.id, 5000)] {
+        state.orders.insert(id, LastOrder { kind: ATTACK, frame: 970, target });
+    }
+    for tick in [1000, 1030] {
+        let mut orders = Orders::new(view.owner, tick, tick as u32);
+        respond(&sim, rules, &view, &profiles, &mut state, &mut orders, &mut vec![&ship, &second]);
+        assert_eq!(state.orders[&ship.id].target, launcher);
+        assert_eq!(state.orders[&second.id].target, 5000);
+    }
     sim.entities_mut_for_test().get_mut(launcher).unwrap().mark_live_contact_with(pier);
     assert!(crate::sim::commander_bridge::strike_sheltered(&sim, rules, launcher));
     assert_eq!(run(&sim), 5000);
+    view.seen.remove(0);
+    let id = sim.spawn_object("SQD", "Americans", 36, 40, 0, rules).unwrap();
+    let approach = Own { id, type_id: sim.interner().get("SQD").unwrap(), ..ship };
+    sim.entities_mut_for_test().attack_target_mut_for_test(id).unwrap()
+        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(launcher)));
+    let mut orders = Orders::new(view.owner, 0, 1000);
+    respond(&sim, rules, &view, &profiles, &mut state, &mut orders, &mut vec![&approach]);
+    assert!(orders.groups().iter().flatten().any(|cmd|
+        matches!(cmd.payload, Command::Stop { entity_id } if entity_id == id)));
 }

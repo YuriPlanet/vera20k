@@ -244,6 +244,12 @@ pub(super) fn strike_air(
                 hp,
                 score,
             );
+            if tuning.next_gen && ((below_quota(ready.len()) && (anti_air != 0 || score.0 < 2))
+                || (score.0 < 2 && ready.len() < strike.len()
+                    && strike.iter().any(|j| !j.airborne && !j.ammo_full)))
+            {
+                continue;
+            }
             let score = counterbattery::air_rank(object, view, profiles, score, tuning.next_gen);
             if best.is_none_or(|(s, other, _)| score > s || score == s && id < other.id) {
                 best = Some((score, object, anti_air == 0));
@@ -456,7 +462,8 @@ fn strike_by_ways(
         }
         let Some(plan) = sorties::plan(
             sim, rules, view, memory, profiles, tuning, state, dangers, ready, intruders, &marks,
-            &claimed,
+            &claimed, below_quota(ready.len()),
+            tuning.next_gen && strike.iter().any(|j| !j.airborne && !j.ammo_full),
         ) else {
             return;
         };

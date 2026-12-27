@@ -66,6 +66,8 @@ pub(super) fn plan<'a>(
     intruders: &[&Seen],
     marks: &[(u16, u16)],
     claimed: &std::collections::BTreeSet<u64>,
+    short_flight: bool,
+    rearming: bool,
 ) -> Option<StrikePlan<'a>> {
     let lead = profiles.get(ready.first()?.type_id)?;
     let air = force_of(ready, profiles);
@@ -117,6 +119,7 @@ pub(super) fn plan<'a>(
             worth = worth * 3 / 2;
         }
         let hp = i64::from(object.hp.max(1));
+        if (short_flight || rearming) && sortie < hp { continue; }
         let whole = broken(worth, sortie, hp);
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
         let rank = strikes::priority(
@@ -182,6 +185,10 @@ pub(super) fn plan<'a>(
         );
         let hp = i64::from(object.hp.max(1));
         let (gain, loss, damage) = weigh(worth, sortie, hp, air.value, way.lost, over);
+        if (short_flight || rearming) && damage < hp { continue; }
+        if short_flight && (loss > 0 || way.turns.first().is_some_and(|&at| at != object.cell)) {
+            continue;
+        }
         let required = loss.saturating_mul(1 + marks.len() as i64);
         if gain <= required {
             if marks.is_empty() && profile.kind==Kind::Defense && profile.hits_ground()
