@@ -1275,6 +1275,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x8FD1_415D],
         adds: &[Fields("ArmyState", &["fronts", "front_retry"])],
     },
+    // Allied reports without travel times use the existing distance estimate.
+    Writer {
+        layout: 0xAD06_FA87,
+        after: &[0x8BDD_67F2],
+        adds: &[Fields("TeamReport", &["approach_time"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

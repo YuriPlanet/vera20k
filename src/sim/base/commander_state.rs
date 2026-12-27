@@ -651,6 +651,9 @@ pub struct TeamReport {
     pub front_raw_odds: i64,
     /// Target valuation score of `front_ping`.
     pub front_score: i64,
+    /// Assigned sector and estimated travel frames at assembly, never a route or enemy ID.
+    #[serde(default)]
+    pub approach_time: Option<((u16, u16), u32)>,
     /// Member's current land army mode.
     pub mode: Mode,
     /// Frame when the current land army mode started (`ArmyState::mode_frame`).
