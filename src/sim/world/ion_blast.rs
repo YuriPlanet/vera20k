@@ -494,8 +494,8 @@ fn apply_ion_blast_forces(
                                 (spiral_point(i32::from(sample)).1 as i8).wrapping_mul(2),
                             );
                         }
-                        // The original hand-out woke unconditionally
-                        // (before both gates); keep that wake, then release
+                        // Wake the object before both gates, whether or not
+                        // either lets the blast through, then release
                         // the borrow for the rocking column call.
                         if let Some(entity) = entities.get_mut(id) {
                             if sample > 0 {

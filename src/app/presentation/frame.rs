@@ -141,7 +141,7 @@ pub struct ObjectRecord {
     pub(crate) crashing: bool,
     pub(crate) sinking: bool,
     pub(crate) inside_transport: bool,
-    /// Whether it rocks (`GameEntity::rocking`); its angles are the pose's.
+    /// Whether it rocks (`EntityStore::rocking`); its angles are the pose's.
     pub(crate) rocking: Option<()>,
     pub(crate) mission: Mission,
     pub(crate) tethered: bool,

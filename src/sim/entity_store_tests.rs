@@ -1930,6 +1930,28 @@ fn rocking_replace_resets_and_remove_deferred_compaction() {
 }
 
 #[test]
+fn rocking_follows_live_rows_through_holes_and_compaction() {
+    let third = rocking_state_for_test(0.25, -0.125, 0.0, 0.5);
+    let fifth = rocking_state_for_test(0.0, 0.5, -0.25, 0.0);
+    let mut store = store_of([1, 2, 3, 4, 5]);
+    assert!(store.set_rocking_for_test(3, Some(third)));
+    assert!(store.set_rocking_for_test(5, Some(fifth)));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.rocking(3), Some(&third), "holes keep live rows aligned");
+    assert_eq!(store.rocking(5), Some(&fifth));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.rocking(1).is_none());
+    assert_eq!(store.rocking(3), Some(&third), "compaction moves the column with its row");
+    assert_eq!(store.rocking(5), Some(&fifth));
+}
+
+#[test]
 fn rocking_clone_is_independent() {
     let mut store = EntityStore::new();
     store.insert(make_entity(1));
@@ -2073,7 +2095,7 @@ fn rocking_materialising_writers_and_stored_only_angle() {
     let mut store = EntityStore::new();
     store.insert(make_entity(1));
     store.insert(make_entity(2));
-    // tilt_after_unit_crush materialises even when the stock gate no-ops.
+    // tilt_after_unit_crush creates the state, and a new one takes the rate.
     store.tilt_after_unit_crush(1, NativeF32Bits::from_bits((-0.05f32).to_bits()), false);
     assert!(store.rocking(1).is_some());
     assert_eq!(store.rocking(1).unwrap().native_bits()[3], (-0.05f32).to_bits());

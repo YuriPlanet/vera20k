@@ -13,8 +13,9 @@
 //! `prepare_actor_edit` unconditionally, like the old `get_mut`
 //! hand-out, then lend the row to the pure function, whose gates run
 //! before `get_or_insert_with` — a rejected impulse/ion allocates
-//! nothing. Direct writers materialise first, even when their stock
-//! gate then no-ops (`tilt_after_unit_crush`). `update_rocking`
+//! nothing. Direct writers materialise first, then write
+//! (`tilt_after_unit_crush` through its stock gate, which a new state
+//! always passes). `update_rocking`
 //! evaluates the `updates()` predicate on reads only, before any
 //! hand-out; a sinking visit wakes and materialises.
 
@@ -210,9 +211,8 @@ impl EntityStore {
         }
     }
 
-    /// Per-cell unit crush. Materialises even when the stock gate
-    /// no-ops: the old `rocking_mut()` hand-out did, and the
-    /// `Some(default)` is hash/wire-visible. Absent ids do nothing.
+    /// Per-cell unit crush: replace the forwards rate if the stock gate
+    /// allows it. Materialises on first write. Absent ids do nothing.
     pub fn tilt_after_unit_crush(&mut self, id: u64, rate: NativeF32Bits, force: bool) {
         if let Some(state) = self.rocking_state_mut(id) {
             state.tilt_after_unit_crush(rate, force);
