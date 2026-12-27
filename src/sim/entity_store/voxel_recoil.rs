@@ -62,11 +62,11 @@ impl EntityStore {
         Self::moves_at_index(&self.cols.voxel_recoil[slot.index()])
     }
 
-    /// The recoil row at a live `slot`, for the wire. Store-internal:
+    /// The recoil row at a live `slot`, for the wire and sleep checks.
     /// `GameEntityWireRef::from_parts` takes the column value, not a
     /// dereferenced `VoxelRecoil`.
     #[inline]
-    pub(super) fn voxel_recoil_slot_at(
+    pub fn voxel_recoil_slot_at(
         &self,
         slot: EntitySlot,
     ) -> &Option<Box<VoxelRecoil>> {
@@ -114,6 +114,16 @@ impl EntityStore {
             && let Some(recoil) = self.cols.voxel_recoil[slot].as_mut()
         {
             recoil.record_phobos();
+        }
+    }
+
+    /// Wake an admitted row without arming recoil. The old `get_mut`
+    /// hand-out in `arm_recoil`/`emp_shot_report` woke before evaluating
+    /// `TurretRecoil.Suppress`, so a suppressed shot still touches/rest-wakes
+    /// the firer; this preserves that while arming nothing.
+    pub fn wake_voxel_recoil(&mut self, id: u64) {
+        if let Some(slot) = self.slot(id) {
+            self.prepare_actor_edit(id, slot);
         }
     }
 

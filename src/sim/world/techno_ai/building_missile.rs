@@ -1062,6 +1062,9 @@ fn emp_shot_report(
     // arm wakes unconditionally, then gates on `has_turret` and presence.
     if !report.weapon.turret_recoil_suppressed(rules.phobos()) {
         entities.fire_voxel_recoil(id, report.has_turret);
+    } else {
+        // The old `get_mut` woke before the Suppress check; keep that.
+        entities.wake_voxel_recoil(id);
     }
     // Native divides by a zero Report count; Ares hook 44D4CA (10014130)
     // skips the sound then.

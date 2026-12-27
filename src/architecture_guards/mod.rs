@@ -1094,15 +1094,23 @@ fn voxel_recoil_is_owned_only_by_the_entity_store_column() {
                 file.rel
             );
         }
-        // This guard's own test name contains the scanned substring.
+        // This guard's own test name contains the scanned substrings.
         if file.rel.as_str() != "sim/entity_store/voxel_recoil.rs"
             && file.rel.as_str() != "architecture_guards/mod.rs"
         {
-            assert!(
-                !production.contains("fn voxel_recoil"),
-                "{} defines a voxel_recoil accessor outside the store column",
-                file.rel
-            );
+            for accessor in [
+                "fn voxel_recoil",
+                "fn fire_voxel_recoil",
+                "fn record_phobos_voxel_recoil",
+                "fn update_voxel_recoil",
+                "fn initialize_voxel_recoil",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
         }
     }
 }

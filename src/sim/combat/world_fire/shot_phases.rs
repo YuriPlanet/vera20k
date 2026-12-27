@@ -787,6 +787,9 @@ pub(super) fn arm_recoil(
         } else {
             entities.fire_voxel_recoil(firer_id, has_turret);
         }
+    } else {
+        // The old hand-out woke before the Suppress check; keep that.
+        entities.wake_voxel_recoil(firer_id);
     }
 }
 

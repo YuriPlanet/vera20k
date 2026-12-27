@@ -132,6 +132,8 @@ pub(super) struct SleepCheck {
     expected_hot: crate::sim::entity_store::HotRow,
     /// The object's damage-fire column value the turn must leave.
     expected_damage_fires: vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    /// The object's voxel-recoil column value the turn must leave.
+    expected_voxel_recoil: Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>>,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -440,6 +442,11 @@ impl Simulation {
         hash: bool,
     ) -> SleepCheck {
         let expected_damage_fires = *self.substrate.entities.damage_fires(id);
+        let expected_voxel_recoil = self
+            .substrate
+            .entities
+            .get_in_hot_slot(id)
+            .and_then(|(slot, _)| self.substrate.entities.voxel_recoil_slot_at(slot).clone());
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
             let hash = self.state_hash_owners();
@@ -451,6 +458,7 @@ impl Simulation {
             expected,
             expected_hot,
             expected_damage_fires,
+            expected_voxel_recoil,
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -478,7 +486,16 @@ pub(super) fn finish_sleep_check(
     let after = substrate
         .entities
         .get_in_hot_slot(id)
-        .map(|(slot, entity)| (entity.clone(), substrate.entities.hot_at(slot)));
+        .map(|(slot, entity)| {
+            (
+                entity.clone(),
+                substrate.entities.hot_at(slot),
+                substrate
+                    .entities
+                    .voxel_recoil_slot_at(slot)
+                    .clone(),
+            )
+        });
     let name = substrate
         .entities
         .get(id)
@@ -504,17 +521,13 @@ pub(super) fn finish_sleep_check(
                  hot: crate::sim::entity_store::HotRow,
                  damage_fires: &crate::util::sparse::Sparse<
         vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
-    >| {
-        // Recoil lives in the store column, unreachable here: the
-        // store's `voxel_recoil_slot_at` is `pub(super)`. Serialize
-        // `None` on both sides, so a recoil-only change is not caught
-        // by this check (the state hash excludes recoil too); see
-        // E-CONSUMER-LIFECYCLE.md.
+    >,
+                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>| {
         serde_json::to_vec(&crate::sim::game_entity::GameEntityWireRef::from_parts(
             entity,
             hot,
             damage_fires,
-            None,
+            voxel_recoil,
         ))
         .expect("an entity serializes")
     };
@@ -524,47 +537,54 @@ pub(super) fn finish_sleep_check(
                  hot: crate::sim::entity_store::HotRow,
                  damage_fires: &crate::util::sparse::Sparse<
         vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
-    >| {
+    >,
+                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>| {
         serde_json::to_value(crate::sim::game_entity::GameEntityWireRef::from_parts(
             entity,
             hot,
             damage_fires,
-            None,
+            voxel_recoil,
         ))
         .expect("an entity serializes")
     };
-    let same = after.as_ref().is_some_and(|(after, hot)| {
+    let same = after.as_ref().is_some_and(|(after, hot, recoil)| {
         saved(
             after,
             *hot,
             &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+            recoil.as_deref(),
         ) == saved(
             &check.expected,
             check.expected_hot,
             &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+            check.expected_voxel_recoil.as_deref(),
         ) || value(
             after,
             *hot,
             &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+            recoil.as_deref(),
         ) == value(
             &check.expected,
             check.expected_hot,
             &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+            check.expected_voxel_recoil.as_deref(),
         )
     });
     if !same {
         let differing: Vec<String> = match (
-            after.as_ref().map(|(after, hot)| {
+            after.as_ref().map(|(after, hot, recoil)| {
                 value(
                     after,
                     *hot,
                     &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+                    recoil.as_deref(),
                 )
             }),
             value(
                 &check.expected,
                 check.expected_hot,
                 &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+                check.expected_voxel_recoil.as_deref(),
             ),
         ) {
             (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => before
