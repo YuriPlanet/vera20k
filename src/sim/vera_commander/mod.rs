@@ -988,6 +988,9 @@ fn think_with_cache(
             state.army.strategy.last_alarm = frame;
         }
     }
+    if !plans_strategy || state.army.strategy.approach == Approach::LastStand {
+        state.outpost_refinery = None;
+    }
     if plans_strategy && state.army.strategy.approach == Approach::LastStand {
         let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
             .with_commander_control(tuning.commander_control)
@@ -1143,7 +1146,9 @@ fn think_with_cache(
                 has_engineer = true;
                 if !object.in_team {
                     engineers += 1;
-                    if !state.army.boarding.contains_key(&object.id) {
+                    if !state.army.boarding.contains_key(&object.id)
+                        && state.army.tech_ride.is_none_or(|r| r.engineer != object.id)
+                    {
                         free_engineers += 1;
                     }
                 }
@@ -1196,6 +1201,7 @@ fn think_with_cache(
     };
     let reachable_tech = |&(id, cell): &(u64, (u16, u16))| {
         !army::hut_given_up(&state.army, id, view.frame)
+            && state.army.tech_ride.is_none_or(|r| r.returning || r.target != id)
             && safe_tech(cell)
             && home_infantry_reach.is_none_or(|reach| army::reaches(sim, reach, cell, 3))
     };
@@ -1502,6 +1508,7 @@ fn think_with_cache(
         repair_engineer,
         repair_carrier,
         lift_wanted: state.army.lift_wanted,
+        tech_shuttle: None,
         lift_seats: army::lift_seats_needed(&view, &state.memory, profiles, tuning, &state.army),
         balance: tuning.balance_fronts,
         incoming_siege: tuning.next_gen && groups::siege_inbound(&view, profiles, &state.army.groups),
@@ -1544,6 +1551,15 @@ fn think_with_cache(
                     || frame.saturating_sub(state.army.strategy.last_receipt) >= 600)
         },
     };
+    let remote_tech = plans_strategy
+        && !tuning.turtle
+        && (factories.war_factories > 0 || factories.naval_yards > 0 || factories.airfields > 0)
+        && state.army.tech_ride.is_none()
+        && army::tech_rides::needs_crossing(sim, rules, &view, &state.army);
+    let needs_shuttle_yard = remote_tech
+        && army::tech_rides::request_shuttle(
+            sim, rules, &view, profiles, &roster, &state.army, &factories, &mut situation,
+        );
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
     // first refineries and war factory (`RadarFrames=`, `LabFrames=`).
@@ -1581,13 +1597,25 @@ fn think_with_cache(
                 })
         })
     };
+    // Only the commander steering this MCV and building its refinery can reserve it.
+    let arriving = (per_field
+        && plans_strategy
+        && tuning.expand_bases
+        && has_yard
+        && (REFINERIES_FIRST..FIELD_REFINERIES_MOST).contains(&refineries)
+        && wanted_refinery
+            .and_then(|i| rules.building_type_at(i))
+            .is_some_and(crate::sim::commander_bridge::stationary_refinery))
+        .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
+        .flatten();
     let field_target = || {
         if refineries < REFINERIES_FIRST {
             REFINERIES_FIRST
         } else if refineries >= FIELD_REFINERIES_MOST {
             refineries
         } else {
-            refineries + u32::from(best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE))
+            let open = best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE);
+            refineries + u32::from(open || arriving.is_some())
         }
     };
     let ore_open = || best_ore_value().is_some();
@@ -1735,7 +1763,7 @@ fn think_with_cache(
                 &view,
                 profiles,
                 Some(&roster),
-                !land_reach || island,
+                !land_reach || island || needs_shuttle_yard,
                 wants_lab,
                 tuning.smart_macro,
                 wants_tactical_buildings,
@@ -1957,6 +1985,43 @@ fn think_with_cache(
             refinery().or(mcv_prerequisite).or_else(tech)
         }
     });
+    if arriving.is_some() || state.outpost_refinery.is_some() {
+        let active = sim
+            .production()
+            .factories()
+            .holders_insertion_ordered()
+            .filter(|(_, f)| {
+                f.owner() == owner
+                    && f.category() == crate::sim::production::ProductionCategory::Building
+            })
+            .filter_map(|(_, f)| f.object())
+            .find(|o| {
+                sim.interner()
+                    .object_type(o.type_id, rules)
+                    .is_some_and(crate::sim::commander_bridge::stationary_refinery)
+            })
+            .and_then(|o| o.entity_id);
+        let requesting = wanted_refinery.is_some() && state.wanted_building == wanted_refinery;
+        state.outpost_refinery = match (state.outpost_refinery, active) {
+            (Some(mut trip), Some(id)) if trip.product.is_none_or(|p| p == id) => {
+                trip.product = Some(id);
+                Some(trip)
+            }
+            (prior, None) if requesting && best_ore_value().is_none_or(|v| v < FIELD_MIN_VALUE) => {
+                arriving.map(|goal| {
+                    // Repeated requests while the yard is busy must not reset the deadline.
+                    prior.filter(|r| r.goal == goal && r.product.is_none()).unwrap_or(
+                        crate::sim::commander_state::OutpostRefinery {
+                            goal,
+                            product: None,
+                            since: frame,
+                        },
+                    )
+                })
+            }
+            _ => None,
+        };
+    }
     if log_on {
         if let Some(index) = mcv_prerequisite
             && state.wanted_building == Some(index)

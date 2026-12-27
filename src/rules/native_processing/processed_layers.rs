@@ -26,6 +26,36 @@ use crate::rules::phobos_shields::ShieldTypeCatalog;
 use std::collections::HashSet;
 
 impl ProcessedRulesLayers {
+    /// An offline profile binds the save to its original rules digest.
+    /// The loader still validates the profile and its seat before use.
+    pub fn has_match_cheat_record(&self) -> bool {
+        self.ini.section_names().iter().any(|name| {
+            name.eq_ignore_ascii_case(crate::rules::personal_rules::MATCH_CHEAT_SECTION)
+        })
+    }
+
+    pub(crate) fn install_match_cheat(&mut self,profile:Option<&crate::rules::personal_rules::MatchCheatProfile>)
+        ->Result<(),RulesError> {
+        use crate::rules::personal_rules::MATCH_CHEAT_SECTION;
+        if self.has_match_cheat_record() {
+            return Err(RulesError::ExtModule("reserved match cheat section in fresh authored Rules".into()));
+        }
+        if let Some(profile)=profile {
+            self.ini.merge_source_sections(&IniFile::from_str(&format!(
+                "[{MATCH_CHEAT_SECTION}]\nProfile={}\n",profile.audit())),true);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn saved_match_cheat(&self)->Result<Option<crate::rules::personal_rules::MatchCheatProfile>,RulesError> {
+        use crate::rules::personal_rules::{MATCH_CHEAT_SECTION,MatchCheatProfile};
+        let count=self.ini.section_names().iter().filter(|name|name.eq_ignore_ascii_case(MATCH_CHEAT_SECTION)).count();
+        if count==0{return Ok(None);}
+        let invalid=||RulesError::InvalidSavedState("invalid recorded match cheat profile");
+        let section=self.ini.section(MATCH_CHEAT_SECTION).ok_or_else(invalid)?;
+        if count!=1 || section.entry_count()!=1 || !section.is_present("Profile"){return Err(invalid());}
+        MatchCheatProfile::from_audit(&section.read_string("Profile","",256)).map(Some).map_err(|_|invalid())
+    }
     /// Resolve the agreed movement rule after the map and mode. Keep the
     /// saved INI and the simulation's pathfinder hash on the same choice.
     pub(crate) fn apply_match_pathfinder(&mut self, retail: bool) {

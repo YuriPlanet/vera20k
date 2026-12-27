@@ -121,7 +121,7 @@ pub(super) fn regroup(
 }
 
 // Ground reach alone cannot validate an airborne slot at a raised map edge.
-fn air_slot_in_play(sim: &Simulation, view: &View, (x, y): (u16, u16)) -> bool {
+pub(super) fn air_slot_in_play(sim: &Simulation, view: &View, (x, y): (u16, u16)) -> bool {
     x < view.map_size.0
         && y < view.map_size.1
         && sim

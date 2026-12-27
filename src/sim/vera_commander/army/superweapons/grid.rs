@@ -49,11 +49,11 @@ pub(super) fn gather(
                     .is_some_and(|p| !p.organic && !p.flies && p.speed > 0 && !p.naval)
         })
         .collect();
-    let prism = sim.interner().get("SREF");
+    let striker = |u: &Own| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker);
     tanks.sort_by_key(|u| {
         (
             saved(u).is_none(),
-            warp && Some(u.type_id) != prism,
+            warp && !striker(u),
             if warp {
                 0
             } else {
@@ -109,7 +109,7 @@ pub(super) fn gather(
                         .min(9),
                     warp && tanks
                         .iter()
-                        .any(|u| u.cell == c && Some(u.type_id) == prism),
+                        .any(|u| u.cell == c && striker(u)),
                     std::cmp::Reverse(c),
                 )
             })
@@ -244,11 +244,35 @@ pub(super) fn gather(
 fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::vera_commander::army::tests::{engineer_at, huts_view};
-    let rules=RuleSet::from_ini(&clear_ground_ini("[VehicleTypes]\n0=SREF\n1=TANK\n[SREF]\nStrength=200\nCost=1200\nSpeed=5\n[TANK]\nStrength=300\nCost=800\nSpeed=6\n")).unwrap();
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=LANCE\n1=SREF\n2=ORGANIC\n3=SHORT\n4=ARTY\n5=SWITCH\n6=MORTAR\n7=CARRIER\n8=RANKED\n\
+         [LANCE]\nStrength=200\nCost=1200\nSpeed=5\nTurretCount=4\nWeaponCount=1\nWeapon1=Beam\nEliteWeapon1=Beam\nIsChargeTurret=yes\n\
+         [SREF]\nStrength=300\nCost=800\nSpeed=6\nPrimary=Gun\n\
+         [ORGANIC]\nStrength=300\nSpeed=6\nPrimary=Beam\nOrganic=yes\n\
+         [SHORT]\nStrength=300\nSpeed=6\nPrimary=Close\nSecondary=Beam\n\
+         [ARTY]\nStrength=200\nSpeed=5\nPrimary=Beam\n\
+         [SWITCH]\nStrength=200\nSpeed=5\nPrimary=Beam\nSecondary=Close\nLandTargeting=2\n\
+         [MORTAR]\nStrength=200\nSpeed=5\nPrimary=Lob\n\
+         [CARRIER]\nStrength=200\nSpeed=5\nPrimary=Beam\nGunner=yes\nPassengers=1\n\
+         [RANKED]\nStrength=200\nSpeed=5\nPrimary=Beam\nElitePrimary=Close\n\
+         [Lob]\nDamage=100\nRange=20\nMinimumRange=15\nROF=100\nWarhead=Siege\n\
+         [Beam]\nDamage=100\nRange=10\nROF=100\nWarhead=Siege\n\
+         [Gun]\nDamage=100\nRange=10\nROF=100\nWarhead=AP\n\
+         [Close]\nDamage=100\nRange=4\nROF=100\nWarhead=Siege\n\
+         [Warheads]\n0=Siege\n1=AP\n\
+         [Siege]\nVerses=100%,100%,100%,75%,50%,50%,200%,200%,200%,100%,100%\n\
+         [AP]\nVerses=20%,20%,20%,100%,100%,100%,75%,50%,50%,100%,100%\n",
+    )).unwrap();
     let mut sim = rival_arena_with_size(&rules, 4, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
     let profiles = Profiles::new(sim.interner(), &rules);
+    for (name, preferred) in [
+        ("LANCE", true), ("ARTY", true), ("SREF", false), ("ORGANIC", false), ("SHORT", false),
+        ("SWITCH", false), ("MORTAR", false), ("CARRIER", false), ("RANKED", false),
+    ] {
+        assert_eq!(profiles.get(sim.interner().get(name).unwrap()).unwrap().chrono_striker, preferred, "{name}");
+    }
     let mut view = huts_view(
         100,
         (0..9)
@@ -257,7 +281,7 @@ fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
                 category: EntityCategory::Unit,
                 type_id: sim
                     .interner()
-                    .get(if i == 4 { "SREF" } else { "TANK" })
+                    .get(if i == 4 { "LANCE" } else { "SREF" })
                     .unwrap(),
                 ..engineer_at(i as u64 + 1, (20 + 3 * (i % 3), 20 + 3 * (i / 3)))
             })
@@ -350,6 +374,6 @@ fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
             .unwrap()
             .1
     };
-    assert_eq!(pick(None).len(), 6);
-    assert_eq!(pick(sim.interner().get("SREF")), vec![4, 5, 6]);
+    assert_eq!(pick(false).len(), 6);
+    assert_eq!(pick(true), vec![4, 5, 6]);
 }
