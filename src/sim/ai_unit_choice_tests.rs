@@ -775,9 +775,11 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
             .get(UnitChoiceKind::Unit)
     };
     assert_eq!(pick(&mut sim, 3000, -1), miner);
+    assert_eq!(pick(&mut sim, 3000, rig), miner);
     sim.spawn_object("MINER", "Russians", 12, 8, 0, &rules)
         .unwrap();
     assert_eq!(pick(&mut sim, 2999, -1), -1);
+    assert_eq!(pick(&mut sim, 2999, rig), -1);
     assert_eq!(pick(&mut sim, 3000, -1), rig);
     assert_eq!(pick(&mut sim, 4399, miner), rig);
     assert_eq!(pick(&mut sim, 4400, -1), miner);
@@ -794,6 +796,24 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
     plan.reserve = 850;
     assert_eq!(pick(&mut sim, 2249, miner), -1);
     assert_eq!(pick(&mut sim, 2250, -1), miner);
+    // Another vehicle finished before this cached order could start.
+    sim.spawn_object("RIG", "Russians", 21, 8, 0, &rules)
+        .unwrap();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .unwrap()
+        .plan_mut_for_test()
+        .reserve = 0;
+    assert_ne!(pick(&mut sim, 6000, rig), rig);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .unwrap()
+        .plan_mut_for_test()
+        .reserve = 850;
     sim.spawn_object("YARD", "Russians", 18, 8, 0, &rules)
         .unwrap();
     assert_eq!(pick(&mut sim, 1400, -1), miner);

@@ -722,13 +722,55 @@ fn mcv_prerequisite_with_roster(
     roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
     priority: McvPriority,
 ) -> Option<i32> {
-    use crate::rules::prerequisite::Prerequisite;
-    let owner = view.owner;
-    let house = sim.houses().get(&owner)?;
-    let mcv = house_mcv(sim, rules, owner)?;
+    let mcv = house_mcv(sim, rules, view.owner)?;
     if roster.can_build(sim, rules, mcv) {
         return None;
     }
+    missing_mcv_building(sim, rules, view, roster, mcv, priority)
+}
+
+/// A captured or alternate factory may already offer a replacement.
+/// Do not spend money unlocking a second choice or a disallowed one.
+fn replacement_prerequisite(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &view::View,
+    profiles: &model::Profiles,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+) -> Option<i32> {
+    use crate::rules::object_type::ObjectCategory;
+    use crate::sim::ai_unit_choice::UnitChoiceKind;
+    let mut missing = None;
+    for &(_, id, slot) in profiles.production_candidates(UnitChoiceKind::Unit) {
+        if profiles.profile_at(slot).kind != model::Kind::Mcv {
+            continue;
+        }
+        let Some(mcv) = sim
+            .interner()
+            .object_type_in_category(id, ObjectCategory::Vehicle, rules)
+        else {
+            continue;
+        };
+        if roster.can_build(sim, rules, mcv) {
+            return None;
+        }
+        if missing.is_none() && roster.prerequisites_can_unlock(sim, rules, mcv) {
+            missing = missing_mcv_building(sim, rules, view, roster, mcv, McvPriority::First);
+        }
+    }
+    missing
+}
+
+fn missing_mcv_building(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &view::View,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+    mcv: &crate::rules::object_type::ObjectType,
+    priority: McvPriority,
+) -> Option<i32> {
+    use crate::rules::prerequisite::Prerequisite;
+    let house = sim.houses().get(&view.owner)?;
     let on_map = |entry: Prerequisite| {
         crate::sim::production::prerequisite_on_map(
             sim.entities(),
@@ -1456,7 +1498,11 @@ fn think_with_cache(
     // including on islands where no new outpost calls for an MCV.
     let protect_yard = tuning.next_gen && yard_count == 1 && !committed_mcv
         && factories.war_factories > 0 && refineries >= REFINERIES_FIRST;
-    let mcv_prerequisite = if tuning.mcv_prerequisites && (wants_mcv || protect_yard) && has_yard {
+    let mcv_prerequisite = if !tuning.mcv_prerequisites || !has_yard {
+        None
+    } else if protect_yard {
+        replacement_prerequisite(sim, rules, &view, profiles, &roster)
+    } else if wants_mcv {
         mcv_prerequisite_with_roster(sim, rules, &view, &roster, McvPriority::First)
     } else {
         None
@@ -1573,6 +1619,7 @@ fn think_with_cache(
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
         save_for_mcv: early_mcv || (replace_yard && !committed_mcv),
+        replacing_yard: replace_yard,
         income_inactive: !army::strategy::income_active(
             &view,
             sim,

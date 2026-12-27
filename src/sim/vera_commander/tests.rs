@@ -2909,6 +2909,7 @@ fn next_gen_prepares_the_depot_without_an_expansion_order() {
     let (rules, mut sim, owner) = depot_arena();
     let tuning = BrainTuning {
         next_gen: true,
+        expand_bases: false,
         mcv_prerequisites: true,
         ..Default::default()
     };
@@ -6412,28 +6413,35 @@ fn yard_replacement_uses_the_cost_of_the_available_vehicle() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::house_state::HouseDifficulty;
     let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[General]\nBaseUnit=RIG\n[AI]\nBuildConst=YARD\nBuildWeapons=FACTORY\n\
+        "[General]\nBaseUnit=RIG\nPrerequisiteFactory=WORKS\n[AI]\nBuildConst=YARD\nBuildWeapons=WORKS\nBuildRefinery=REF\n\
          [Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [BuildingTypes]\n0=YARD\n1=FACTORY\n2=REPAIR\n\
+         [BuildingTypes]\n0=YARD\n1=WORKS\n2=REPAIR\n3=REF\n\
          [YARD]\nOwner=Russians\nStrength=700\nFactory=BuildingType\nConstructionYard=yes\nTechLevel=1\n\
-         [FACTORY]\nOwner=Russians\nStrength=900\nFactory=UnitType\nTechLevel=1\n\
+         [WORKS]\nOwner=Russians\nStrength=900\nFactory=UnitType\nTechLevel=1\n\
+         [REF]\nStrength=600\nOwner=Russians\nTechLevel=1\nRefinery=yes\n\
          [REPAIR]\nOwner=Russians\nStrength=500\nUnitRepair=yes\nTechLevel=1\n\
          [VehicleTypes]\n0=RIG\n1=SPARE\n\
-         [RIG]\nStrength=700\nCost=3000\nSpeed=4\nTechLevel=1\nOwner=Russians\nDeploysInto=YARD\nPrerequisite=FACTORY,REPAIR\n\
-         [SPARE]\nStrength=400\nCost=1750\nSpeed=5\nTechLevel=1\nOwner=Russians\nDeploysInto=YARD\nPrerequisite=FACTORY\n"
+         [RIG]\nStrength=700\nCost=3000\nSpeed=4\nTechLevel=5\nOwner=Russians\nDeploysInto=YARD\nPrerequisite=FACTORY,REPAIR\n\
+         [SPARE]\nStrength=400\nCost=1750\nSpeed=5\nTechLevel=9\nOwner=Russians\nDeploysInto=YARD\nPrerequisite=FACTORY\n"
     )).unwrap();
     let mut sim = rival_arena_with_size(&rules, 5, 48);
+    sim.session_mut_for_test()
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner().get("Russians").unwrap();
     let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
     house.set_country_for_test(Some(owner));
+    house.set_tech_level_for_test(10);
     house.set_difficulty_for_test(HouseDifficulty::Hard);
     house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
     house.set_base_center_for_test(Some((12, 14)));
     house.economy_mut_for_test().set_credits_for_test(2300);
-    sim.spawn_object("FACTORY", "Russians", 10, 13, 0, &rules)
+    sim.spawn_object("WORKS", "Russians", 10, 13, 0, &rules)
         .unwrap();
+    let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(&sim, &rules, owner);
+    assert!(roster.can_build(&sim, &rules, rules.object("SPARE").unwrap()));
+    assert!(!roster.can_build(&sim, &rules, rules.object("RIG").unwrap()));
     let spare = rules
         .type_array_index(ObjectCategory::Vehicle, "SPARE")
         .unwrap();
@@ -6448,4 +6456,44 @@ fn yard_replacement_uses_the_cost_of_the_available_vehicle() {
     );
     assert_eq!(state.plan.unit.first(), Some(&spare));
     assert_eq!(state.plan.reserve, 1750);
+
+    // A depot is unnecessary if another MCV is ready, and useless
+    // if the tech level excludes both vehicles.
+    let mut base = sim.clone();
+    for (id, x, y) in [("YARD", 15, 16), ("REF", 10, 22), ("REF", 20, 22)] {
+        base.spawn_object(id, "Russians", x, y, 0, &rules).unwrap();
+    }
+    let repair = rules.building_type_index("REPAIR").unwrap();
+    let protect = BrainTuning {
+        next_gen: true,
+        expand_bases: false,
+        mcv_prerequisites: true,
+        ..Default::default()
+    };
+    for (level, need) in [(10, false), (1, false), (5, true)] {
+        base.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .set_tech_level_for_test(level);
+        let state = depot_think(&rules, &base, owner, &protect);
+        assert_eq!(state.wanted_building == Some(repair), need, "level {level}");
+    }
+    // Both vehicles are now unlocked. There are no miners to make
+    // the first vehicle affordable.
+    sim.spawn_object("REPAIR", "Russians", 24, 16, 0, &rules)
+        .unwrap();
+    let plan = depot_think(&rules, &sim, owner, &protect).plan;
+    assert_eq!(plan.unit.first(), Some(&spare));
+    assert_eq!(plan.reserve, 1750);
+    sim.houses_mut_for_test()
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut_for_test()
+        .set_credits_for_test(3000);
+    let first = rules
+        .type_array_index(ObjectCategory::Vehicle, "RIG")
+        .unwrap();
+    let plan = depot_think(&rules, &sim, owner, &protect).plan;
+    assert_eq!(plan.unit.first(), Some(&first));
+    assert_eq!(plan.reserve, 3000);
 }

@@ -183,6 +183,8 @@ pub(crate) struct Situation {
     /// can build that MCV, its factories start no fighting unit, so the
     /// money gathers for it.
     pub save_for_mcv: bool,
+    /// With the yard gone, consider cheaper replacements if the first is unaffordable.
+    pub replacing_yard: bool,
 }
 
 /// How near its base's middle, in cells, enemy land units raid it
@@ -921,6 +923,7 @@ pub(crate) fn plan_with_roster(
         let mut transport = None;
         let mut lift = None;
         let mut mcv = None;
+        let mut mcv_price = i32::MAX;
         let type_ids = rules.type_array_ids(category);
         for &(index, type_id, profile_idx) in profiles.production_candidates(kind) {
             let Some(id) = type_ids.get(index) else {
@@ -964,8 +967,15 @@ pub(crate) fn plan_with_roster(
             }
             // A house without a construction yard builds one first.
             if profile.kind == Kind::Mcv {
-                if situation.wants_mcv && mcv.is_none() && can_build_obj(object) {
-                    mcv = Some(index as i32);
+                if situation.wants_mcv
+                    && (mcv.is_none() || (situation.replacing_yard && mcv_price > money))
+                    && can_build_obj(object)
+                {
+                    let price = cost_of(sim.interner(), sim.houses(), owner, object, rules);
+                    if mcv.is_none() || price < mcv_price {
+                        mcv = Some(index as i32);
+                        mcv_price = price;
+                    }
                 }
                 continue;
             }

@@ -288,23 +288,23 @@ pub(crate) fn choose(
         .is_some()
     };
     let last_stand = house.commander_last_stand();
-    // A choice made before the yard fell can still be waiting to start.
-    // Leave active products and the last miner's replacement alone.
-    let spends_reserve = |ty: &crate::rules::object_type::ObjectType| {
+    // A waiting MCV can outlive the plan or the house's last miner.
+    // Recheck idle orders without cancelling anything already in production.
+    let reconsider = |ty: &crate::rules::object_type::ObjectType| {
+        if kind == UnitChoiceKind::Unit
+            && ty.deploys_into.as_deref()
+                .and_then(|name| rules.object_in_category(ObjectCategory::Building, name))
+                .is_some_and(|yard| yard.construction_yard)
+            && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        {
+            return true;
+        }
         if (ty.harvester || ty.resource_gatherer) && house.tracking().resource_gatherers() <= 0 {
             return false;
         }
         let Some(plan) = yard_replacement(interner, house, rules) else {
             return false;
         };
-        if kind == UnitChoiceKind::Unit
-            && plan.unit.first() == Some(&current)
-            && ty.deploys_into.as_deref()
-                .and_then(|name| rules.object_in_category(ObjectCategory::Building, name))
-                .is_some_and(|yard| yard.construction_yard)
-        {
-            return false;
-        }
         let money = crate::sim::credit_income::available_money(houses, owner);
         cost_of(interner, houses, owner, ty, rules) > money.saturating_sub(plan.reserve)
     };
@@ -313,7 +313,7 @@ pub(crate) fn choose(
             || rules.type_array_at(kind.category(), current).is_some_and(|ty| {
                 production.factories().view(owner, crate::sim::production::category_for_object(ty))
                     .is_some_and(|factory| factory.object.is_some())
-                    || (!last_stand && available(ty) && !spends_reserve(ty))
+                    || (!last_stand && available(ty) && !reconsider(ty))
             }))
     {
         return;
@@ -660,12 +660,10 @@ fn smart_macro_defers_harvester(
     let Some(brain) = house
         .ai_rules(rules)
         .vera_brain_tuning()
-        .filter(|brain| brain.smart_macro)
+        .filter(|brain| brain.smart_macro || brain.next_gen)
     else {
         return false;
     };
-    // `ExpandEarly=`: its harvesters do not wait for fighting vehicles.
-    let waits_for_vehicles = !brain.early_expansion_enabled();
     let gatherers = house.tracking().resource_gatherers();
     if gatherers <= 0 {
         return false;
@@ -679,10 +677,17 @@ fn smart_macro_defers_harvester(
         .vera_commander()
         .map_or(0, |commander| commander.plan().reserve.max(0));
 
-    // A second miner must leave the replacement MCV affordable.
-    if money < reserve.saturating_add(harvester_cost) && yard_replacement(interner, house, rules).is_some() {
+    // Yard recovery is independent of SmartMacro.
+    if money < reserve.saturating_add(harvester_cost)
+        && yard_replacement(interner, house, rules).is_some()
+    {
         return true;
     }
+    if !brain.smart_macro {
+        return false;
+    }
+    // ExpandEarly harvesters do not wait for fighting vehicles.
+    let waits_for_vehicles = !brain.early_expansion_enabled();
 
     // Check if a refinery is actively under construction (giving its remaining
     // balance owed) or chosen as the next building.
