@@ -5,12 +5,64 @@ use crate::sim::commander_bridge::PlayerBuildRoster;
 use crate::sim::commander_state::{COLLECT_MUTANTS, MUTATION_TIMEOUT, STAGE_MUTATION};
 
 type Cell = (u16, u16);
-const CAPACITY: usize = 9 * 3;
+
 const MIN_BATCH: usize = 5;
 
-fn inside(c: Cell, p: Cell) -> bool {
-    c.0.abs_diff(p.0) <= 1 && c.1.abs_diff(p.1) <= 1
+fn warhead(rules: &RuleSet) -> Option<&crate::rules::warhead_type::WarheadType> {
+    rules.warhead(if rules.general.mutate_explosion {
+        &rules.general.mutate_explosion_warhead
+    } else {
+        &rules.general.mutate_warhead
+    })
 }
+
+// Use the whole engine sweep to exclude bystanders. Leave room for the
+// infantry subcell offset when picking positions inside the damage radius.
+struct Area {
+    sweep: Vec<(i16, i16)>,
+    places: Vec<(i16, i16)>,
+}
+impl Area {
+    fn read(rules: &RuleSet) -> Option<Self> {
+        if !rules.general.mutate_explosion {
+            let sweep: Vec<_> = (-1..=1)
+                .flat_map(|x| (-1..=1).map(move |y| (x, y)))
+                .collect();
+            return Some(Self {
+                places: sweep.clone(),
+                sweep,
+            });
+        }
+        use crate::sim::combat::cell_spread::{area_damage_cells, splash_threshold_leptons};
+        let spread = warhead(rules)?.cell_spread_f64;
+        if !(1.0..=10.0).contains(&spread) {
+            return None;
+        }
+        let sweep: Vec<_> = area_damage_cells(spread, false).collect();
+        let limit = splash_threshold_leptons(spread) - 128;
+        let places = sweep
+            .iter()
+            .copied()
+            .filter(|&(x, y)| {
+                (i64::from(x).pow(2) + i64::from(y).pow(2)) * 256 * 256 <= limit * limit
+            })
+            .collect();
+        Some(Self { sweep, places })
+    }
+    fn covers(&self, c: Cell, p: Cell) -> bool {
+        let (x, y) = (
+            i32::from(p.0) - i32::from(c.0),
+            i32::from(p.1) - i32::from(c.1),
+        );
+        x.abs() <= 11 && y.abs() <= 11 && self.sweep.contains(&(x as i16, y as i16))
+    }
+    fn cells(&self, c: Cell) -> impl Iterator<Item = Cell> + '_ {
+        self.places.iter().filter_map(move |&(x, y)| {
+            Some((c.0.checked_add_signed(x)?, c.1.checked_add_signed(y)?))
+        })
+    }
+}
+
 fn slots(c: Cell) -> impl Iterator<Item = Cell> {
     (c.0.saturating_sub(1)..=c.0.saturating_add(1))
         .flat_map(move |x| (c.1.saturating_sub(1)..=c.1.saturating_add(1)).map(move |y| (x, y)))
@@ -19,10 +71,10 @@ fn slots(c: Cell) -> impl Iterator<Item = Cell> {
 // The stock receiver uses the death animation for InfDeath=9, whose
 // MakeInfantry index selects the result. Other effects need their own model.
 fn product(rules: &RuleSet) -> Option<&crate::rules::object_type::ObjectType> {
-    if rules.ares_form() || rules.phobos() || rules.general.mutate_explosion {
+    if rules.ares_form() || rules.phobos() {
         return None;
     }
-    let death = rules.warhead(&rules.general.mutate_warhead)?.inf_death;
+    let death = warhead(rules)?.inf_death;
     if death != 9 {
         return None;
     }
@@ -68,12 +120,13 @@ fn converter(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Option<(In
         .min_by_key(|r| r.1)
 }
 
-fn safe(view: &View, c: Cell) -> bool {
-    !view.allies.iter().any(|u| inside(c, u.cell))
+fn safe(view: &View, area: &Area, c: Cell) -> bool {
+    !view.allies.iter().any(|u| area.covers(c, u.cell))
         && !view.contacts().any(|u| distance_sq(c, u.cell) <= 15 * 15)
 }
 
 fn clear(
+    area: &Area,
     sim: &Simulation,
     view: &View,
     avoid: &StructureAvoidance<'_>,
@@ -84,13 +137,13 @@ fn clear(
     let Some(zone) = reach_at(sim, MovementZone::Infantry, c) else {
         return false;
     };
-    safe(view, c)
+    safe(view, area, c)
         && reaches(sim, zone, plant, 3)
         && !view
             .own
             .iter()
-            .any(|u| inside(c, u.cell) && !eligible.contains(&u.id))
-        && slots(c).all(|p| {
+            .any(|u| area.covers(c, u.cell) && !eligible.contains(&u.id))
+        && area.cells(c).all(|p| {
             reaches(sim, zone, p, 0)
                 && !avoid.cell_has_ground_structure(p)
                 && !bridges::deck_at(sim, p)
@@ -134,6 +187,7 @@ pub(crate) fn manage(
         return None;
     }
     let result = product(rules)?;
+    let area = &Area::read(rules)?;
     let output = sim.interner().get(&result.id)?;
     let online = |u: &Own| {
         sim.entities()
@@ -171,12 +225,40 @@ pub(crate) fn manage(
                 .orders
                 .get(&u.id)
                 .is_some_and(|l| l.kind == ENTER && l.target == id);
-            if sent || (frame.saturating_sub(o.frame) <= 180 && inside(center, u.cell)) {
+            if sent || (frame.saturating_sub(o.frame) <= 180 && area.covers(center, u.cell)) {
                 if u.mission != Some(MissionType::Eaten) {
                     orders.send_mutant(state, u, id);
                 }
                 orders.hold(u.id);
                 u.in_team = true;
+            }
+        }
+        return None;
+    }
+    let eta = charge.map_or(1200, |r| r.1);
+    let rival = sim
+        .houses()
+        .order()
+        .iter()
+        .copied()
+        .filter(|&h| h != owner && !sim.house_alliances().is_allied(sim.interner(), owner, h))
+        .filter_map(|h| converter(sim, rules, h).map(|r| r.1))
+        .min();
+    if rival.is_some_and(|e| e <= eta.saturating_add(450)) {
+        if let Some((_, o)) = old {
+            let c = decode_cell_key(o.target);
+            for u in &mut view.own {
+                if !u.in_team
+                    && u.kind == Kind::Infantry
+                    && (area.covers(c, u.cell)
+                        || state.orders.get(&u.id).is_some_and(|l| {
+                            l.kind == MOVE && area.covers(c, decode_cell_key(l.target))
+                        }))
+                {
+                    orders.push([Command::Scatter { entity_id: u.id }]);
+                    orders.hold(u.id);
+                    u.in_team = true;
+                }
             }
         }
         return None;
@@ -196,33 +278,6 @@ pub(crate) fn manage(
     if frame.saturating_sub(started) >= MUTATION_TIMEOUT {
         return None;
     }
-    let rival = sim
-        .houses()
-        .order()
-        .iter()
-        .copied()
-        .filter(|&h| h != owner && !sim.house_alliances().is_allied(sim.interner(), owner, h))
-        .filter_map(|h| converter(sim, rules, h).map(|r| r.1))
-        .min();
-    if rival.is_some_and(|e| e <= eta + 450) {
-        if let Some((_, o)) = old {
-            let c = decode_cell_key(o.target);
-            for u in &mut view.own {
-                if !u.in_team
-                    && u.kind == Kind::Infantry
-                    && (inside(c, u.cell)
-                        || state.orders.get(&u.id).is_some_and(|l| {
-                            l.kind == MOVE && inside(c, decode_cell_key(l.target))
-                        }))
-                {
-                    orders.push([Command::Scatter { entity_id: u.id }]);
-                    orders.hold(u.id);
-                    u.in_team = true;
-                }
-            }
-        }
-        return None;
-    }
     let refund = crate::sim::production::prospective_refund(
         rules,
         result,
@@ -236,8 +291,13 @@ pub(crate) fn manage(
         .own
         .iter()
         .any(|u| u.kind.building() && ty(u).is_some_and(|t| t.cloning) && online(u));
+    let wh = warhead(rules)?;
+    let affected = |p: &Profile| {
+        !rules.general.mutate_explosion || wh.verses_f64.get(p.armor).is_some_and(|v| *v > 0.0)
+    };
     let usable = |p: &Profile| {
-        p.kind == Kind::Infantry
+        affected(p)
+            && p.kind == Kind::Infantry
             && !p.spy
             && !p.c4
             && !p.can_c4
@@ -278,19 +338,22 @@ pub(crate) fn manage(
                         u.mission == Some(MissionType::Move)
                             && state.orders.get(&u.id).is_some_and(|l| {
                                 l.kind == MOVE
-                                    && inside(decode_cell_key(o.target), decode_cell_key(l.target))
+                                    && area.covers(
+                                        decode_cell_key(o.target),
+                                        decode_cell_key(l.target),
+                                    )
                             })
                     }))
         })
         .map(|u| u.id)
         .collect();
     let avoid = StructureAvoidance::new(sim, rules, view, profiles);
-    let valid = |c| clear(sim, view, &avoid, c, home, &group);
+    let valid = |c| clear(area, sim, view, &avoid, c, home, &group);
     let center = old
         .map(|(_, o)| decode_cell_key(o.target))
         .filter(|&c| valid(c))
         .or_else(|| {
-            (3u16..=10)
+            (3u16..=16)
                 .flat_map(|r| {
                     (home.0.saturating_sub(r)..=home.0.saturating_add(r)).flat_map(move |x| {
                         (home.1.saturating_sub(r)..=home.1.saturating_add(r)).filter_map(move |y| {
@@ -323,6 +386,7 @@ pub(crate) fn manage(
                 !u.in_team
                     && !u.on_bridge
                     && ty(u).is_some_and(|t| t.slaved)
+                    && profiles.get(u.type_id).is_some_and(affected)
                     && distance_sq(u.cell, home) <= 32 * 32
             })
             .map(|u| u.cell)
@@ -331,15 +395,26 @@ pub(crate) fn manage(
             .iter()
             .copied()
             .flat_map(slots)
-            .map(|c| (workers.iter().filter(|&&p| inside(c, p)).count(), c))
+            .map(|c| {
+                (
+                    workers
+                        .iter()
+                        .filter(|&&p| area.cells(c).any(|q| q == p))
+                        .count(),
+                    c,
+                )
+            })
             .filter(|&(n, c)| {
                 n >= MIN_BATCH
-                    && safe(view, c)
+                    && safe(view, area, c)
                     && ground_connected(sim, home, c)
-                    && !view
-                        .own
-                        .iter()
-                        .any(|u| u.kind == Kind::Infantry && inside(c, u.cell))
+                    && !view.own.iter().any(|u| {
+                        area.covers(c, u.cell)
+                            && !ty(u).is_some_and(|t| t.slaved)
+                            && (u.category == crate::map::entities::EntityCategory::Infantry
+                                || rules.general.mutate_explosion
+                                    && profiles.get(u.type_id).is_some_and(affected))
+                    })
             })
             .max()
         {
@@ -356,11 +431,14 @@ pub(crate) fn manage(
         }
     }
     let c = center?;
-    if short && recruit.is_none_or(|(_, cost)| cost > money) {
+    if short
+        && (recruit.is_none_or(|(_, cost)| cost > money) || frame.saturating_sub(started) > 600)
+    {
         return None;
     }
-    let mut counts = [0usize; 9];
-    let cells: Vec<_> = slots(c).collect();
+    let cells: Vec<_> = area.cells(c).collect();
+    let mut counts = vec![0usize; cells.len()];
+    let capacity = cells.len() * 3;
     let mut arrived = 0;
     for &uid in &group {
         if let Some(i) = view
@@ -373,7 +451,7 @@ pub(crate) fn manage(
     }
     if ready
         && arrived >= MIN_BATCH
-        && (arrived >= CAPACITY
+        && (arrived >= capacity
             || frame.saturating_sub(started) >= 1050
             || (arrived == group.len() && recruit.is_none_or(|(_, cost)| cost > money)))
     {
@@ -400,10 +478,16 @@ pub(crate) fn manage(
         if !group.contains(&u.id) {
             continue;
         }
-        if !inside(c, u.cell) {
-            let Some(i) = (0..9)
+        if !cells.contains(&u.cell) {
+            let Some(i) = (0..cells.len())
                 .filter(|&i| counts[i] < 3)
-                .min_by_key(|&i| (counts[i], distance_sq(u.cell, cells[i])))
+                .min_by_key(|&i| {
+                    (
+                        counts[i],
+                        distance_sq(c, cells[i]),
+                        distance_sq(u.cell, cells[i]),
+                    )
+                })
             else {
                 continue;
             };
@@ -413,7 +497,7 @@ pub(crate) fn manage(
         orders.hold(u.id);
         u.in_team = true;
     }
-    (group.len() < CAPACITY).then_some(recruit).flatten()
+    (group.len() < capacity).then_some(recruit).flatten()
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -434,8 +518,15 @@ AnimToInfantry=HULK
 [SpecialWeapons]
 MutateWarhead=CHANGE
 MutateExplosion=no
+MutateExplosionWarhead=BURST
 [Warheads]
 0=CHANGE
+1=BURST
+[BURST]
+InfDeath=9
+CellSpread=5
+PercentAtMax=1
+Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
 [CHANGE]
 InfDeath=9
 [InfantryTypes]
@@ -491,13 +582,43 @@ RechargeTime=5
         assert!(!pays(200, 150, false));
         assert!(pays(200, 150, true));
         assert!(!pays(200, 100, true));
-        assert_eq!(slots((7, 8)).count() * 3, CAPACITY);
+        assert_eq!(Area::read(&rules).unwrap().places.len(), 9);
         rules.general.mutate_explosion = true;
+        assert_eq!(product(&rules).unwrap().id, "HULK");
+        assert!(Area::read(&rules).unwrap().places.len() > 50);
+        rules.general.mutate_explosion_warhead.clear();
         assert!(product(&rules).is_none());
     }
     #[test]
+    fn retail_uses_the_explosion_and_grinder_price() {
+        let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+        else {
+            return;
+        };
+        assert!(rules.general.mutate_explosion);
+        let output = product(&rules).unwrap();
+        assert_eq!(output.id, "BRUTE");
+        assert_eq!(output.soylent, 250);
+        assert!(pays(
+            rules.object("INIT").unwrap().cost,
+            output.soylent,
+            true
+        ));
+    }
+
+    #[test]
     fn converts_a_dense_batch_unless_rival_is_ready() {
-        let rules = fixture();
+        for burst in [true, false] {
+            run_conversion(burst, false);
+        }
+    }
+    #[test]
+    fn workers_need_no_training_or_move_orders() {
+        run_conversion(true, true);
+    }
+    fn run_conversion(burst: bool, workers: bool) {
+        let mut rules = fixture();
+        rules.general.mutate_explosion = burst;
         let mut sim = rival_arena_with_size(&rules, 5, 64);
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
@@ -524,8 +645,15 @@ RechargeTime=5
             .spawn_object("RECYCLE", "Russians", 12, 12, 0, &rules)
             .unwrap();
         for (x, y) in slots((18, 18)) {
-            sim.spawn_object("LINE", "Russians", x, y, 0, &rules)
-                .unwrap();
+            sim.spawn_object(
+                if workers { "WORK" } else { "LINE" },
+                "Russians",
+                x,
+                y,
+                0,
+                &rules,
+            )
+            .unwrap();
         }
         let profiles = Profiles::new(sim.interner(), &rules);
         let run = |sim: &Simulation, state: &mut ArmyState| {
@@ -551,6 +679,16 @@ RechargeTime=5
                 frame: 0,
             },
         );
+        if workers {
+            state.orders.clear();
+            let groups = run(&sim, &mut state);
+            assert_eq!(groups.iter().flatten().count(), 1);
+            assert!(matches!(
+                groups[0][0].payload,
+                Command::LaunchSuperWeapon { .. }
+            ));
+            return;
+        }
         let mut staging = ArmyState::default();
         assert!(
             run(&sim, &mut staging)
