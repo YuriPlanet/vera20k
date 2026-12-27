@@ -2466,7 +2466,33 @@ pub(super) fn hold_raid_targets(
             orders.assign_damage(e, damage);
             orders.hold(id);
         } else if !u.invulnerable && landing.is_some_and(|(_, c)| distance_sq(c, u.cell) <= 4) {
+            stop_pursuit(u, state, orders);
             orders.hold(id);
         }
     }
+}
+
+fn stop_pursuit(u: &Own, state: &mut ArmyState, orders: &mut Orders<'_>) {
+    // Reserving a raider alone would leave a previous chase running.
+    if matches!(u.mission, Some(MissionType::Move | MissionType::Attack)) {
+        orders.push([Command::Stop { entity_id: u.id }]);
+        state.orders.remove(&u.id);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn stop_a_chase_when_the_attacker_leaves_the_landing_zone() {
+    let mut u = super::tests::engineer_at(90, (20, 20));
+    u.kind = Kind::Vehicle;
+    u.mission = Some(MissionType::Attack);
+    let mut state = ArmyState::default();
+    state.orders.insert(u.id, LastOrder { kind: ATTACK, target: 101, frame: 0 });
+    let mut orders = Orders::new(InternedId::default(), 30, 30);
+    stop_pursuit(&u, &mut state, &mut orders);
+    assert!(!state.orders.contains_key(&90));
+    assert!(matches!(orders.groups()[0][0].payload, Command::Stop { entity_id: 90 }));
+    u.mission = Some(MissionType::Guard);
+    stop_pursuit(&u, &mut state, &mut orders);
+    assert_eq!(orders.groups().len(), 1);
 }
