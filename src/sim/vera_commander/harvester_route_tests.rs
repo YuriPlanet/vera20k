@@ -41,8 +41,9 @@ fn miner_rules(range:i32) -> RuleSet {
         "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPILL\n\
-         [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n3=FIELD\n[FIELD]\nStrength=2000\nArmor=heavy\nCost=1500\nSpeed=4\nEnslaves=WORKER\nDeploysInto=GAREFN\nOwner=Russians\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPILL\n4=PATCH\n\
+         [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n3=FIELD\n4=RIG\n[FIELD]\nStrength=2000\nArmor=heavy\nCost=1500\nSpeed=4\nEnslaves=WORKER\nDeploysInto=GAREFN\nOwner=Russians\n\
+         [InfantryTypes]\n0=HAND\n[HAND]\nSlaved=yes\n[PATCH]\nStrength=1000\nRefinery=yes\nUndeploysInto=RIG\nFoundation=2x2\n[RIG]\nStrength=1000\nSpeed=5\nEnslaves=HAND\nDeploysInto=PATCH\n\
          [Warheads]\n0=AP\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
@@ -2136,4 +2137,32 @@ fn a_mobile_refinery_escapes_without_a_harvest_trip(){
     options.next_gen=true;
     let commands=think_and_route(&sim,&rules,&profiles,&options,owner,&mut explored_state(),Dice::new(1),true,&mut Routes::default());
     assert!(commands.iter().flatten().any(|e|matches!(e.payload,Command::Move{entity_id,target_rx,..} if entity_id==id && target_rx<GEMS.0)),"{commands:?}");
+}
+
+#[test]
+fn a_deployed_miner_packs_to_escape_but_a_static_refinery_stays() {
+    let mut r = rules();
+    r.set_buildup_control_for_test("PATCH", [0, 17, 3]);
+    let (mut sim,owner) = arena(&r,&[],&[],&[]);
+    let id = sim.spawn_object("PATCH","Russians",29,31,0,&r).unwrap();
+    sim.spawn_object("HTNK","Americans",35,31,0,&r).unwrap();
+    let profiles = model::Profiles::new(sim.interner(),&r);
+    let mut options = tuning(true);
+    options.next_gen = true;
+    let groups = think_and_route(&sim,&r,&profiles,&options,owner,&mut explored_state(),
+        Dice::new(1),true,&mut Routes::default());
+    let orders: Vec<_> = groups.into_iter().filter(|g| g.iter().any(|e|
+        matches!(e.payload, Command::UndeployBuilding { .. }))).collect();
+    assert_eq!(orders.len(),1);
+    assert!(matches!(orders[0][0].payload, Command::SetRally { rx, .. } if rx < 29));
+    assert!(matches!(orders[0][1].payload, Command::UndeployBuilding { entity_id } if entity_id == id));
+    // Run just the issued commands without a second commander think.
+    sim.houses_mut_for_test().get_mut(&owner).unwrap().play_ai_profile(AiProfile::Original, &r, 0, 0);
+    sim.apply_house_order_groups(orders,&r,&mut crate::sim::world::FrameEffects::default());
+    for _ in 0..180 {
+        sim.advance_tick(&[],Some(&r),None,None,33);
+        if sim.entities().values().any(|u| sim.interner().resolve(u.type_ref()) == "RIG"
+            && u.position.rx() < 28) { return; }
+    }
+    panic!("the packed miner did not escape");
 }

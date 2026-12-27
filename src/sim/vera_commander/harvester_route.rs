@@ -1067,17 +1067,54 @@ pub(super) fn route(
     log: &mut Vec<String>,
 ) {
     let frame = view.frame;
-    // Mobile refineries have no ordinary ore cargo or SearchOre trip.
-    // Let them leave a threatened patch before the deployment animation.
+    // A deployed slave refinery has no ordinary SearchOre trip. Use the
+    // player's archived destination followed by explicit pack-up. Only a
+    // verified round trip to a mobile refinery qualifies, never a yard.
     if adaptive {
-        for u in view.own.iter().filter(|u| !u.in_team && !u.deployed && !u.docked
-            && !u.deploy_transitioning && !u.invulnerable && !u.kind.building()
-            && sim.interner().object_type(u.type_id,rules).is_some_and(|t|
-                t.enslaves.is_some() && t.speed > 0
-                    && profiles.get(u.type_id).is_some_and(|p| p.deploys_into_refinery))) {
-            if let Some(to) = shelter(sim, view, profiles, u) {
-                groups.push(vec![CommandEnvelope::new(view.owner,sim.session().tick(),
-                    Command::Move{entity_id:u.id,target_rx:to.0,target_ry:to.1})]);
+        for u in view.own.iter().filter(|u| !u.in_team && !u.docked
+            && !u.deploy_transitioning && !u.invulnerable)
+        {
+            let Some(p) = profiles.get(u.type_id) else { continue };
+            if !p.mobile_refinery && !p.deploys_into_refinery { continue; }
+            let Some(ty) = sim.interner().object_type(u.type_id, rules) else { continue };
+            let pack = p.mobile_refinery;
+            let mut mobile = u.clone();
+            if pack {
+                if ty.construction_yard || rules.buildup_control(&ty.id)[1] <= 0 { continue; }
+                let Some(name) = ty.undeploys_into.as_deref() else { continue };
+                let Some(id) = sim.interner().get(name) else { continue };
+                if !rules.object(name).is_some_and(|t| t.speed > 0 && t.enslaves.is_some()
+                    && t.deploys_into.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&ty.id)))
+                {
+                    continue;
+                }
+                mobile.type_id = id;
+                mobile.deployed = false;
+                // The building's occupied cells need not be passable.
+                let (w, h) = p.foundation;
+                let Some(exit) = (0..=w.saturating_add(1)).flat_map(|x| (0..=h.saturating_add(1)).map(move |y| (x,y)))
+                    .filter(|&(x,y)| x == 0 || y == 0 || x > w || y > h)
+                    .map(|(x,y)| (u.cell.0.saturating_add(x).saturating_sub(1),
+                                  u.cell.1.saturating_add(y).saturating_sub(1)))
+                    .filter(|&cell| {
+                        mobile.cell = cell;
+                        reach_of(sim, profiles, &mobile).is_some()
+                    })
+                    .min_by_key(|&cell| distance_sq(cell, view.base_center))
+                else { continue };
+                mobile.cell = exit;
+            } else if u.deployed || ty.enslaves.is_none() || ty.speed <= 0 {
+                continue;
+            }
+            let Some((rx, ry)) = shelter(sim, view, profiles, &mobile) else { continue };
+            let order = |command| CommandEnvelope::new(view.owner, sim.session().tick(), command);
+            if pack {
+                groups.push(vec![
+                    order(Command::SetRally { producer_ids: vec![u.id], rx, ry }),
+                    order(Command::UndeployBuilding { entity_id: u.id }),
+                ]);
+            } else {
+                groups.push(vec![order(Command::Move { entity_id: u.id, target_rx: rx, target_ry: ry })]);
             }
         }
     }
