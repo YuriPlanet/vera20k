@@ -42,7 +42,7 @@ fn miner_rules(range:i32) -> RuleSet {
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPILL\n\
-         [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n\
+         [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n3=FIELD\n[FIELD]\nStrength=2000\nArmor=heavy\nCost=1500\nSpeed=4\nEnslaves=WORKER\nDeploysInto=GAREFN\nOwner=Russians\n\
          [Warheads]\n0=AP\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
@@ -2123,4 +2123,17 @@ fn miner_can_take_a_partial_escape_step_inside_a_long_range_gun(){
     let u=v.unit(id).unwrap();
     let to=super::shelter(&sim,&v,&profiles,u).unwrap();
     assert!(to.0<u.cell.0);
+}
+
+#[test]
+fn a_mobile_refinery_escapes_without_a_harvest_trip(){
+    let rules=rules();
+    let (mut sim,owner)=arena(&rules,&[ORE],&[GEMS],&[]);
+    let id=sim.spawn_object("FIELD","Russians",GEMS.0,GEMS.1,0,&rules).unwrap();
+    sim.spawn_object("HTNK","Americans",38,31,0,&rules).unwrap();
+    let profiles=model::Profiles::new(sim.interner(),&rules);
+    let mut options=tuning(true);
+    options.next_gen=true;
+    let commands=think_and_route(&sim,&rules,&profiles,&options,owner,&mut explored_state(),Dice::new(1),true,&mut Routes::default());
+    assert!(commands.iter().flatten().any(|e|matches!(e.payload,Command::Move{entity_id,target_rx,..} if entity_id==id && target_rx<GEMS.0)),"{commands:?}");
 }

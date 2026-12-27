@@ -1056,6 +1056,19 @@ pub(super) fn route(
     log: &mut Vec<String>,
 ) {
     let frame = view.frame;
+    // Mobile refineries have no ordinary ore cargo or SearchOre trip.
+    // Let them leave a threatened patch before the deployment animation.
+    if adaptive {
+        for u in view.own.iter().filter(|u| !u.in_team && !u.deployed && !u.docked
+            && !u.deploy_transitioning && !u.invulnerable && !u.kind.building()
+            && sim.interner().object_type(u.type_id,rules).is_some_and(|t|
+                t.enslaves.is_some() && t.deploys_into.is_some() && t.speed > 0)) {
+            if let Some(to) = shelter(sim, view, profiles, u) {
+                groups.push(vec![CommandEnvelope::new(view.owner,sim.session().tick(),
+                    Command::Move{entity_id:u.id,target_rx:to.0,target_ry:to.1})]);
+            }
+        }
+    }
     let harvesters = own_harvesters(sim, rules, view, profiles);
     let lost = note_losses(sim, view.owner, routes, &harvesters, frame);
     let has_refinery = view.own.iter().any(|object| {
