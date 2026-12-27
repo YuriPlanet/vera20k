@@ -1,0 +1,49 @@
+name: PR blast radius
+
+# Generates the advisory blast-radius report on the pull request with read-only
+# repository access. The isolated workflow_run commenter downloads the report
+# artifact and posts it to the PR conversation.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-blast-radius-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  assess:
+    name: Code index summary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Summarize affected code in this run
+        continue-on-error: true
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/blast-radius"
+          printf '%s\n' "$PR_NUMBER" > "$RUNNER_TEMP/blast-radius/pr-number.txt"
+          python -m tools.code_index --no-cache pr-assess --pr-merge-head \
+            --summary-out "$GITHUB_STEP_SUMMARY" \
+            --json-out "$RUNNER_TEMP/blast-radius/blast-radius.json" \
+            > "$RUNNER_TEMP/blast-radius/blast-radius.md"
+      - name: Upload blast radius report
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blast-radius-report
+          path: ${{ runner.temp }}/blast-radius/
+          retention-days: 7
+          if-no-files-found: ignore

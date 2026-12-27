@@ -19,8 +19,12 @@ use crate::sim::world::Simulation;
 /// that drains 300, a power plant, and infantry at $100, $200 and $500, and
 /// a $100 spy.
 fn rules() -> RuleSet {
+    reactor_rules("")
+}
+
+fn reactor_rules(extra: &str) -> RuleSet {
     RuleSet::from_ini_with_fixed_art_for_test(
-        &clear_ground_ini(
+        &clear_ground_ini(&[
             "[Countries]\n0=Americans\n1=Russians\n\
              [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
              [Warheads]\n0=AP\n\
@@ -45,7 +49,8 @@ fn rules() -> RuleSet {
              [NARADR]\nStrength=1000\nCost=1000\nPower=-300\nSight=10\n\
              [YAPOWR]\nStrength=750\nCost=600\nPower=150\nInfantryAbsorb=yes\nPassengers=5\n\
              SizeLimit=15\nExtraPower=100\nSight=6\n",
-        ),
+            extra,
+        ].concat()),
         &crate::rules::ini_parser::IniFile::from_str(
             "[NAPOWR]\nFoundation=2x2\n[NARADR]\nFoundation=2x2\n[YAPOWR]\nFoundation=2x2\n",
         ),
@@ -373,4 +378,29 @@ fn a_reactor_offers_its_free_seats_at_its_health() {
     let americans = arena.sim.interner().get("Americans").unwrap();
     arena.sim.change_owner(arena.reactor, americans);
     assert!(read(&arena.sim).is_empty());
+}
+
+#[test]
+fn reactor_recruits_and_idle_infantry_must_fit_the_same_seat() {
+    for (extra, size) in [("Passengers.Disallowed=E1", 1.0), ("", 15.25)] {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let mut rules = reactor_rules(extra);
+        rules.object_mut_for_test("E1").unwrap().size = size;
+        let a = arena(&rules, AiProfile::Adaptive);
+        let profiles = Profiles::new(a.sim.interner(), &rules);
+        let view = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+        let mut state = ArmyState::default();
+        state.rally = (12, 12);
+        let demand = need(150, 250, 0);
+        let rifle = rules.object("E1").unwrap();
+        let initiate = rules.object("INIT").unwrap();
+        let chosen = super::train_for_power(
+            &a.sim, &rules, &view, &state, demand, [(0, rifle), (1, initiate)].into_iter(),
+        );
+        assert_eq!(chosen.map(|(index, _, enough)| (index, enough)), Some((1, true)));
+        assert!(super::train_for_power(
+            &a.sim, &rules, &view, &state, demand, std::iter::once((0, rifle)),
+        ).is_none());
+        assert_eq!(fill(&a, &rules, &mut state, demand), (None, vec![a.infantry[2]]));
+    }
 }

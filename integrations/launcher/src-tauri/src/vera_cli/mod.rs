@@ -2,6 +2,7 @@ mod settings;
 mod ipc_types;
 pub(crate) mod options;
 mod process;
+mod program;
 mod spawn_ini;
 #[cfg(test)]
 mod tests;
@@ -10,8 +11,10 @@ pub(crate) use settings::{game_directory, launch_settings};
 pub use ipc_types::{
     GeneratedMapResult, ProbeMapInfo, ProbeReport, ProbeRoomAgreement, VeraVersionReport,
 };
+pub use program::query_version;
+pub(crate) use program::require_game_program;
 pub use process::{
-    now_unix_ms, prune_old_runs, query_version, restore_main_window, run_generate_map, run_probe,
+    now_unix_ms, prune_old_runs, restore_main_window, run_generate_map, run_probe,
     run_probe_with_lang, run_probe_with_room, snapshot_engine_log, spawn_engine_managed,
     spawn_engine_managed_with_room, start_handoff_watcher, stop_running_process, EngineExitEvent,
     EngineRunningState, LaunchResponse, ProbeRoom, RunningEngine, ROOM_FILE,
