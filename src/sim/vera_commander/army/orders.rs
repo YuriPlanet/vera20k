@@ -215,8 +215,8 @@ impl<'a> Orders<'a> {
             }
             if let Some(last) = state.orders.get_mut(&unit.id)
                 && last.kind == INTERCEPT
-                && distance_sq(decode_cell_key(last.target), cell) <= 9
-                && !self.repeat(unit, last, Some(cell))
+                && distance_sq(decode_cell_key(last.target), cell) <= 64
+                && !self.repeat(unit, last, Some(decode_cell_key(last.target)))
             {
                 // Renew the assignment, not the engine order. Otherwise
                 // a single missed observation after expiry sends the
@@ -793,7 +793,7 @@ fn an_approach_survives_a_rally_and_a_competing_prediction_but_not_a_raid() {
         assert_eq!(state.orders[&9].frame, 210);
         unit.mission = Some(MissionType::Move);
         let mut renewed = turn(420);
-        renewed.intercept(&mut state, &[&unit], (21, 40));
+        renewed.intercept(&mut state, &[&unit], (27, 40));
         assert!(renewed.groups().is_empty());
         turn(450).march(&mut state, &[&unit], (50, 40), true);
         assert_eq!(state.orders[&9].frame, 420);

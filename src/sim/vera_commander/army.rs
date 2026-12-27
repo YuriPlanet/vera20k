@@ -4961,7 +4961,13 @@ fn repair_vehicles(
         front.retain(|unit| state.wave.contains(&unit.id));
     }
     let middle = centroid(&front).or_else(|| centroid(&vehicles));
-    let behind = middle.map(|cell| toward(cell, state.rally, REPAIR_BEHIND));
+    // Gathering splits the force between posts. Its centroid jumps
+    // whenever a responder leaves or rejoins, even with a stationary rally.
+    let behind = if state.mode == Mode::Gather {
+        middle.map(|_| state.rally)
+    } else {
+        middle.map(|cell| toward(cell, state.rally, REPAIR_BEHIND))
+    };
     let safe = |cell: (u16, u16)| {
         !view.seen.iter().any(|enemy| {
             enemy.kind.fights() && distance_sq(enemy.cell, cell) <= REPAIR_SAFE * REPAIR_SAFE
@@ -5015,7 +5021,10 @@ fn repair_vehicles(
             }
             orders.issue_attack(state, &[*repairer], vehicle.id);
         } else if let Some(spot) = behind
-            && distance_sq(repairer.cell, spot) > 36
+            && safe(spot)
+            && distance_sq(repairer.cell, spot) > 100
+            && !(state.mode == Mode::Gather && safe(repairer.cell)
+                && vehicles.iter().any(|u| distance_sq(u.cell, repairer.cell) <= 36))
         {
             orders.reposition(state, repairer, spot);
         }
