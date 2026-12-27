@@ -594,7 +594,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // The listing owner. Archives and loose files register in NTFS
                 // or byte order.
                 "util/file_system.rs",
-                "assets/asset_manager.rs",
+                "assets/asset_manager/loose.rs",
+                "assets/asset_manager/mounting.rs",
                 "util/case_insensitive_path.rs",
                 // DLL filenames merge by resource slot in any order. Conflicts
                 // cancel the slot and exceeding the read budget rejects the scan.
