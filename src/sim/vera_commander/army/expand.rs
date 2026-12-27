@@ -848,7 +848,14 @@ pub(crate) fn wants_expansion_mcv(
     // Slave Miners can move, but they do not extend a crowded build area.
     if tuning.next_gen && slave_miner_economy && money >= 6000 && own_army_value >= 4000
         && view.own.iter().filter(|u| u.kind.building()).count() >= 10
-        && view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "YAGRND")
+        && view.own.iter().any(|u| {
+            sim.interner()
+                .object_type(u.type_id, rules)
+                .is_some_and(|ty| {
+                    ty.category == crate::rules::object_type::ObjectCategory::Building
+                        && ty.grinding
+                })
+        })
         && deployable_mcv_cell(sim, rules, reach, None, building_ty, view.base_center, 12, 20)
             .is_some_and(|at| !view.contacts().any(|e| distance_sq(e.cell, at) < 12 * 12))
     {

@@ -1881,12 +1881,33 @@ fn think_with_cache(
     // Secure the PCV prerequisite before late-game structures consume
     // the remaining build area. A Slave Miner needs no refinery chain.
     let grinder = || {
-        if !tuning.next_gen || !slave_miner_economy || factories.war_factories == 0
-            || !has_yard || money < 2500 || view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "YAGRND")
-        { return None; }
-        let ty = rules.object("YAGRND")?;
-        (roster.can_build(sim, rules, ty) && !site_failed(sim.houses().get(&owner)?, ty.base_plan_type_index))
-            .then_some(ty.base_plan_type_index)
+        if !tuning.next_gen
+            || !slave_miner_economy
+            || factories.war_factories == 0
+            || !has_yard
+            || money < 2500
+            || view.own.iter().any(|u| {
+                sim.interner()
+                    .object_type(u.type_id, rules)
+                    .is_some_and(|ty| {
+                        ty.category == crate::rules::object_type::ObjectCategory::Building
+                            && ty.grinding
+                    })
+            })
+        {
+            return None;
+        }
+        let house = sim.houses().get(&owner)?;
+        rules
+            .all_objects()
+            .filter(|ty| {
+                ty.category == crate::rules::object_type::ObjectCategory::Building
+                    && ty.grinding
+                    && roster.can_build(sim, rules, ty)
+                    && !site_failed(house, ty.base_plan_type_index)
+            })
+            .min_by_key(|ty| (ty.cost, ty.base_plan_type_index))
+            .map(|ty| ty.base_plan_type_index)
     };
     state.wanted_building = power_plant(true)
         .or_else(opening)
