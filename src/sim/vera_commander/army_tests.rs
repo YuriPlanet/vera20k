@@ -5562,6 +5562,149 @@ fn a_grouped_gun_aborts_the_landing_and_the_passengers_return_home() {
 }
 
 #[test]
+fn ferry_waits_for_unloading_progress_before_moving_stalled_boats_apart() {
+    let mut f = FerryField::new();
+    let tuning = BrainTuning {
+        next_gen: true,
+        ..finishing()
+    };
+    let mut state = f.crossing();
+    state.trips[0].leg = Leg::Returning;
+    state.trips.push(Trip {
+        transport: 11,
+        ..state.trips[0].clone()
+    });
+    state.landing = None;
+    f.view.own[0].mission = Some(MissionType::Guard);
+    f.view.own[0].cell = state.rally;
+    f.view.own.push(Own {
+        id: 11,
+        cell: (13, 30),
+        ..f.view.own[0].clone()
+    });
+    f.view.own.push(engineer_at(20, (15, 30)));
+    f.view.frame = 1600;
+    // The voyage itself took much longer than the retry interval.
+    let first = f.think(&tuning, &mut state, &[]);
+    assert_eq!(first.len(), 2);
+    assert!(
+        first
+            .iter()
+            .all(|c| matches!(c, Command::UnloadPassengers { .. }))
+    );
+    for ship in &mut f.view.own[..2] {
+        ship.mission = Some(MissionType::Unload);
+    }
+    f.view.frame += 240;
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    f.view.frame += 30;
+    for ship in &mut f.view.own[..2] {
+        ship.passengers = 1;
+    }
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    f.view.frame += 299;
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    // Both ramps remain active with every exit blocked. Give each
+    // stranded boat a different free cell and leave the engineer alone.
+    f.view.frame += 1;
+    let moves = f.think(&tuning, &mut state, &[]);
+    let mut cells = Vec::new();
+    for command in moves {
+        let Command::Move {
+            entity_id,
+            target_rx,
+            target_ry,
+        } = command
+        else {
+            panic!("expected relocation");
+        };
+        assert!(matches!(entity_id, 10 | 11));
+        let cell = (target_rx, target_ry);
+        assert!(!f.view.own.iter().any(|u| u.cell == cell));
+        assert!(!cells.contains(&cell));
+        cells.push(cell);
+    }
+    assert_eq!(cells.len(), 2);
+    assert_eq!(state.trips.len(), 2);
+}
+
+#[test]
+fn ferry_without_the_route_planner_keeps_the_existing_unload_and_deadline() {
+    let mut field = FerryField::new();
+    let mut state = field.crossing();
+    state.landing = None;
+    field.view.own[0].cell = (14, 30);
+    field.view.own[0].mission = Some(MissionType::Move);
+    let unload = |commands: &[Command]| {
+        commands
+            .iter()
+            .any(|c| matches!(c, Command::UnloadPassengers { transport_id: 10 }))
+    };
+    let tuning = BrainTuning {
+        next_gen: false,
+        ..finishing()
+    };
+    let mut returning = state.clone();
+    returning.trips[0].leg = Leg::Returning;
+    assert!(unload(&field.think(&tuning, &mut returning, &[])));
+    // Loss of the destination does not restart the crossing deadline.
+    assert!(unload(&field.think(&tuning, &mut state, &[])));
+    assert_eq!(state.trips[0].leg, Leg::Crossing);
+    field.view.frame = state.trips[0].frame + 3000;
+    assert!(unload(&field.think(&tuning, &mut state, &[])));
+    field.view.frame += 1;
+    assert!(field.think(&tuning, &mut state, &[]).is_empty());
+    assert!(state.trips.is_empty());
+}
+
+#[test]
+fn ferry_recovers_an_unassigned_load_without_interrupting_a_busy_ship() {
+    let mut f = FerryField::new();
+    let tuning = BrainTuning {
+        next_gen: true,
+        ..finishing()
+    };
+    let mut state = ArmyState {
+        rally: (12, 30),
+        ..Default::default()
+    };
+    // The loading order completed after the destination disappeared.
+    let commands = f.think(&tuning, &mut state, &[]);
+    assert_eq!(state.trips.len(), 1);
+    assert_eq!(state.trips[0].leg, Leg::Returning);
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c, Command::Move { entity_id: 10, .. }))
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|c| matches!(c, Command::UnloadPassengers { .. }))
+    );
+    f.view.frame += 60;
+    f.view.own[0].cell = state.rally;
+    let home = f.think(&tuning, &mut state, &[]);
+    assert!(
+        home.iter()
+            .any(|c| matches!(c, Command::UnloadPassengers { transport_id: 10 }))
+    );
+    f.view.own[0].mission = Some(MissionType::Unload);
+    f.view.frame += 60;
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    f.view.own[0].passengers = 0;
+    f.view.frame += 60;
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    assert!(state.trips.is_empty());
+    f.view.own[0].passengers = 2;
+    f.view.own[0].in_team = true;
+    f.view.own[0].mission = Some(MissionType::Guard);
+    f.view.frame += 60;
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    assert!(state.trips.is_empty());
+}
+
+#[test]
 fn ferry_finishes_the_last_two_cells_after_an_idle_stop() {
     let mut f = FerryField::new();
     let mut state = f.crossing();
