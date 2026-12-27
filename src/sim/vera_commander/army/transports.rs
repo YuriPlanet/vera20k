@@ -2437,6 +2437,7 @@ pub(super) fn hold_raid_targets(
     sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
 ) {
     if state.raiders.is_empty() { return; }
+    let mut values = std::collections::BTreeMap::new();
     let landing = sim.houses().get(&view.owner).and_then(|h| h.vera_commander())
         .and_then(|s| s.team.report?.drop_request)
         .filter(|&(since, _)| view.frame.saturating_sub(since) <= 180);
@@ -2456,10 +2457,31 @@ pub(super) fn hold_raid_targets(
             let d = distance_sq(u.cell, e.cell);
             let damage = super::objective::damage_in_reach(sim, u, gun, e, p, d);
             if damage <= 0 { return None; }
-            let attacker = matches!(sim.entities().attack_target_of(e.id),
-                Some(crate::sim::combat::TargetKind::Entity(v)) if state.raiders.contains_key(&v));
-            let worth = if e.kind.building() { building_worth(profiles, e.type_id) } else { 0 };
-            Some(((attacker, worth, std::cmp::Reverse(d), std::cmp::Reverse(e.id)), e, damage))
+            let victim = sim.entities().attack_target_of(e.id)
+                .and_then(|t| t.object_id())
+                .filter(|v| state.raiders.contains_key(v))
+                .and_then(|v| view.unit(v));
+            let exposed = victim.unwrap_or(u);
+            let incoming = profiles.get(exposed.type_id).map_or(0, |armor| {
+                let range = p.ground_range.clamp(0, 512);
+                if range == 0 || distance_sq(e.cell, exposed.cell) > range * range { return 0; }
+                p.rate_vs(armor).max(0) * super::objective::VOLLEY_FRAMES / 1000
+            });
+            let protection = sim.entities().get(exposed.id).and_then(|v| v.invulnerability())
+                .map_or(0, |shield| shield.timer().remaining(sim.session().binary_frame() as i32));
+            let worth = *values.entry(e.id).or_insert_with(|| {
+                let spare = (p.construction_yard || p.is_tech_building || p.factory.is_some()
+                    || p.kind == Kind::Mcv)
+                    && view.contacts().any(|other| {
+                        other.owner == e.owner && other.id != e.id && other.hp > 0
+                            && profiles.get(other.type_id).is_some_and(|q| substitute(p, q))
+                    });
+                raid_value(p, spare)
+            });
+            let risk = raid_risk(incoming, exposed.hp, protection, victim.is_some());
+            let current = sim.entities().attack_target_of(id).and_then(|t| t.object_id()) == Some(e.id);
+            let score = raid_score(worth, orders.remaining_hp(e), damage, risk, current);
+            Some(((score, std::cmp::Reverse(d), std::cmp::Reverse(e.id)), e, damage))
         }).max_by_key(|x| x.0);
         if let Some((_, e, damage)) = best {
             orders.attack(state, &[u], e);
@@ -2495,4 +2517,105 @@ fn stop_a_chase_when_the_attacker_leaves_the_landing_zone() {
     u.mission = Some(MissionType::Guard);
     stop_pursuit(&u, &mut state, &mut orders);
     assert_eq!(orders.groups().len(), 1);
+}
+
+// Price the fraction of a raider's remaining life at risk over the next
+// two fire windows. A protected shooter can still save an exposed ally.
+fn raid_risk(incoming: i64, hp: i32, protection: i32, firing: bool) -> i64 {
+    let window = super::objective::VOLLEY_FRAMES;
+    let exposed = (2 * window - i64::from(protection.max(0))).max(0);
+    let fraction = (incoming * exposed * 100 / (window * i64::from(hp.max(1)))).clamp(0, 100);
+    fraction * if firing { 100 } else { 30 }
+}
+
+// Compare the value removed per time to kill. A small preference for
+// the current target avoids restarting shots on nearly equivalent targets.
+fn raid_score(worth: i64, hp: i64, damage: i64, risk: i64, current: bool) -> i64 {
+    let windows = (hp.max(1) + damage - 1) / damage;
+    (worth + risk) * if current { 110 } else { 100 } / windows
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_raid_weighs_a_finish_against_actual_exposure() {
+    let finish = raid_score(3000, 60, 100, 0, false);
+    let chip = raid_score(100, 50, 100, raid_risk(5, 200, 0, true), true);
+    assert!(finish > chip);
+    let threat = |shield| raid_score(800, 90, 100, raid_risk(85, 160, shield, true), false);
+    assert!(threat(0) > finish);
+    assert!(threat(120) < finish);
+    assert!(threat(10) > finish);
+    assert!(raid_score(12000, 100, 100, 0, false) > threat(0));
+    assert!(threat(0) > raid_score(12000, 1000, 100, 0, true));
+}
+
+// Losing the last known producer stops that line. A shipyard cannot
+// replace a land factory, but another chassis that deploys into a yard can.
+fn substitute(p: &Profile, q: &Profile) -> bool {
+    if p.construction_yard || p.kind == Kind::Mcv {
+        q.construction_yard || q.kind == Kind::Mcv
+    } else if p.is_tech_building {
+        q.is_tech_building
+    } else {
+        p.factory.is_some() && p.factory == q.factory && p.naval_factory == q.naval_factory
+    }
+}
+
+fn raid_value(p: &Profile, spare: bool) -> i64 {
+    let cost = i64::from(p.cost.max(1));
+    let mut value = if p.kind.building() { p.building_worth } else { cost };
+    if p.construction_yard || p.kind == Kind::Mcv {
+        value = cost * if spare { 4 } else { 6 };
+    } else if p.is_tech_building {
+        value = value.max(cost * if spare { 2 } else { 4 });
+    } else if p.factory.is_some() && !spare {
+        value += cost;
+    }
+    if p.boosts_ore || p.discounts_production {
+        value = value.max(cost * 3);
+    }
+    value
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn raid_values_follow_production_and_income_capabilities() {
+    let r = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[General]
+PurifierBonus=.25
+[BuildingTypes]
+0=CHEAP
+1=EXTRA
+2=OFF
+3=LAND
+4=SEA
+5=COPY
+[CHEAP]
+Cost=1000
+FactoryPlant=yes
+UnitsCostBonus=.75
+[EXTRA]
+Cost=1000
+OrePurifier=yes
+[OFF]
+Cost=1000
+FactoryPlant=yes
+[LAND]
+Cost=1000
+Factory=UnitType
+[SEA]
+Factory=UnitType
+Naval=yes
+[COPY]
+Factory=UnitType"
+    )).unwrap();
+    let profile = |id| Profile::of(r.object(id).unwrap(), &r);
+    let base = raid_value(&profile("OFF"), false);
+    for id in ["CHEAP", "EXTRA"] {
+        assert!(raid_value(&profile(id), false) > base);
+    }
+    let land = profile("LAND");
+    assert!(substitute(&land, &profile("COPY")));
+    assert!(!substitute(&land, &profile("SEA")));
+    assert!(raid_value(&land, false) > raid_value(&land, true));
 }

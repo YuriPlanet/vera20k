@@ -91,9 +91,8 @@ pub(crate) fn sphere_eta(sim: &Simulation, rules: &RuleSet, owner: InternedId) -
                 return None;
             }
             let instance = supers.get(&sim.interner().get(name)?)?;
-            (instance.is_active() && !instance.is_ready() && !instance.is_suspended())
-                .then(|| instance.charge_remaining(frame))
-                .filter(|&eta| eta > 0)
+            (instance.is_active() && !instance.is_suspended())
+                .then(|| if instance.is_ready() { 0 } else { instance.charge_remaining(frame).max(0) })
         })
         .min()
 }
@@ -323,7 +322,7 @@ fn try_chronosphere(
     else {
         state.pair_wait[1] = None;
         if tuning.next_gen && !enemy_buildings.is_empty()
-            && sphere_eta(sim,rules,view.owner).is_some_and(|eta| eta<=450)
+            && sphere_eta(sim,rules,view.owner).is_some_and(|eta| eta<=900)
             && state.mode != Mode::Retreat
         {
             let waiting: Vec<_> = main.iter().copied().filter(|u| {
@@ -331,7 +330,7 @@ fn try_chronosphere(
                     && distance_sq(u.cell, view.base_center) <= 32 * 32
             }).collect();
             if !grid::gather(sim,view,profiles,state,orders,&waiting,true)
-                && let Some((_,ids,_))=find_friendly_chrono_cluster(view,profiles,&waiting,sim.interner().get("SREF"))
+                && let Some((_,ids,_))=find_friendly_chrono_cluster(view,profiles,&waiting,true)
                 && ids.len()==9 {
                 for &id in &ids {
                     if view.unit(id).is_some_and(|u| u.mission == Some(MissionType::Move)) {
@@ -391,9 +390,16 @@ fn try_chronosphere(
     {
         return grid::assembling(main, state, orders);
     }
-    let Some((src, squad_ids, value)) = find_friendly_chrono_cluster(view, profiles, main, if tuning.next_gen { sim.interner().get("SREF") } else { None }) else {
+    let Some((src, squad_ids, value)) =
+        find_friendly_chrono_cluster(view, profiles, main, tuning.next_gen)
+    else {
         return remove_enemy(orders, log);
     };
+    // Avoid spending both powers on a small scouting party when
+    // terrain or attrition prevented a proper assembly.
+    if tuning.next_gen && squad_ids.len() < 6 {
+        return remove_enemy(orders, log);
+    }
     let offsets: Vec<_> = squad_ids
         .iter()
         .filter_map(|&id| view.unit(id))
@@ -609,7 +615,7 @@ fn find_friendly_chrono_cluster(
     view: &View,
     profiles: &Profiles,
     main: &[&Own],
-    preferred: Option<InternedId>,
+    preferred: bool,
 ) -> Option<((u16, u16), Vec<u64>, i64)> {
     let vehicles: Vec<&Own> = main
         .iter()
@@ -623,8 +629,10 @@ fn find_friendly_chrono_cluster(
         })
         .collect();
     let mut best: Option<(usize, i64, usize, (u16, u16), Vec<u64>)> = None;
-    for &anchor in &vehicles {
-        let center = anchor.cell;
+    // A ring with its middle slot still empty has no central anchor.
+    let centers: BTreeSet<_> = vehicles.iter().flat_map(|u| grid::square(u.cell))
+        .filter(|&c| preferred || vehicles.iter().any(|u| u.cell == c)).collect();
+    for center in centers {
         // CRITICAL: Chronosphere kills infantry and organic units in the 3x3 box!
         if friendly_infantry_in_3x3(view, profiles, center) {
             continue;
@@ -654,7 +662,9 @@ fn find_friendly_chrono_cluster(
         let mut value: i64 = 0;
         for &u in &vehicles {
             if (i32::from(u.cell.0) - cx).abs() <= 1 && (i32::from(u.cell.1) - cy).abs() <= 1 {
-                prisms += usize::from(Some(u.type_id) == preferred);
+                prisms += usize::from(
+                    preferred && profiles.get(u.type_id).is_some_and(|p| p.warp_artillery()),
+                );
                 ids.push(u.id);
                 value += i64::from(profiles.get(u.type_id).map_or(0, |p| p.cost));
             }
@@ -663,7 +673,8 @@ fn find_friendly_chrono_cluster(
         if ids.len() >= MIN_CHRONO_DROP_UNITS
             && value >= MIN_CLUSTER_VALUE
             && best.as_ref().is_none_or(|&(p, v, c, cell, _)| {
-                (prisms, value, ids.len(), std::cmp::Reverse(center)) > (p, v, c, std::cmp::Reverse(cell))
+                (preferred.then_some(ids.len()), prisms, value, ids.len(), std::cmp::Reverse(center))
+                    > (preferred.then_some(c), p, v, c, std::cmp::Reverse(cell))
             })
         {
             best = Some((prisms, value, ids.len(), center, ids));
@@ -838,6 +849,23 @@ fn find_chrono_landing(
 ) -> Option<(u64, (u16, u16), (u16, u16))> {
     let mut best: Option<(i64, u64, (u16, u16), (u16, u16))> = None;
     let obstacles = LandingObstacles::read(sim, rules, view, memory, tuning.next_gen && !rules.ares());
+    // Only occupied source offsets crush an enemy. An uncovered
+    // vehicle in a gap would block the allied curtain after landing.
+    let pair = tuning.next_gen && offsets.len() >= 2
+        && crate::sim::commander_bridge::strike_partners(sim, rules, view.owner)
+            .into_iter().any(|owner| {
+                find_ready_super(sim, rules, owner, SuperWeaponKind::IronCurtain).is_some()
+            });
+    let mut blockers = BTreeSet::new();
+    if pair {
+        for e in view.contacts().filter(|e| !e.kind.building()) {
+            if sim.entities().get(e.id).is_some_and(|u| u.category() == EntityCategory::Unit)
+                && !profiles.get(e.type_id).is_some_and(|p| p.organic)
+            {
+                blockers.insert(e.cell);
+            }
+        }
+    }
     for &(id, cell, type_id) in enemy_buildings {
         let Some(ty) = sim.interner().object_type(type_id, rules) else {
             continue;
@@ -890,7 +918,9 @@ fn find_chrono_landing(
                     }
                     let cand = (x as u16, y as u16);
                     let score = if tuning.next_gen {
+                        let blocked = !blockers.is_empty() && exposed_gap(cand, offsets, &blockers);
                         landing_score(&contacts, profiles, cand, offsets)
+                            - if blocked { squad_value } else { 0 }
                             - i64::from((dx * dx + dy * dy).saturating_sub(49)) * 4
                     } else {
                         0
@@ -930,7 +960,7 @@ pub(super) fn find_friendly_chrono_cluster_for_test(
     profiles: &Profiles,
     main: &[&Own],
 ) -> Option<((u16, u16), Vec<u64>, i64)> {
-    find_friendly_chrono_cluster(view, profiles, main, None)
+    find_friendly_chrono_cluster(view, profiles, main, false)
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -1057,4 +1087,20 @@ fn chrono_targets_warships_and_discounts_miners() {
     assert!(enemy_cluster(&v, &profiles, false, false).is_some());
     assert!(enemy_cluster(&v, &profiles, false, true).is_none());
     assert_eq!(enemy_cluster(&v, &profiles, true, true), Some(((10, 10), 2000, 1)));
+}
+
+fn exposed_gap(center: (u16, u16), offsets: &[(i32, i32)], blockers: &BTreeSet<(u16, u16)>) -> bool {
+    (-1i16..=1).any(|x| (-1i16..=1).any(|y| {
+        !offsets.contains(&(i32::from(x), i32::from(y)))
+            && blockers.contains(&(center.0.saturating_add_signed(x), center.1.saturating_add_signed(y)))
+    }))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn an_enemy_between_arrivals_can_block_the_curtain() {
+    let enemy = BTreeSet::from([(20, 21)]);
+    assert!(exposed_gap((20,20), &[(-1, 1), (1, 1)], &enemy));
+    assert!(!exposed_gap((20,20), &[(0, 1), (1, 1)], &enemy));
+    assert!(!exposed_gap((24,20), &[(0, 0)], &enemy));
 }

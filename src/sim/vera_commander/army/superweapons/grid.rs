@@ -49,11 +49,11 @@ pub(super) fn gather(
                     .is_some_and(|p| !p.organic && !p.flies && p.speed > 0 && !p.naval)
         })
         .collect();
-    let prism = sim.interner().get("SREF");
+    let artillery = |id| profiles.get(id).is_some_and(|p| p.warp_artillery());
     tanks.sort_by_key(|u| {
         (
             saved(u).is_none(),
-            warp && Some(u.type_id) != prism,
+            warp && !artillery(u.type_id),
             if warp {
                 0
             } else {
@@ -74,12 +74,7 @@ pub(super) fn gather(
         .filter_map(|u| saved(u))
         .min_by_key(|o| o.frame);
     // Allow normal combat orders between assembly attempts, even if they replace the saved move.
-    if previous.is_none()
-        && (if warp {
-            view.frame % 1200 >= 900
-        } else {
-            view.frame % 450 >= 150
-        })
+    if !warp && previous.is_none() && view.frame % 450 >= 150
     {
         return false;
     }
@@ -93,7 +88,7 @@ pub(super) fn gather(
                 .any(|u| inside(u.cell, cell) && !tanks.iter().any(|t| t.id == u.id))
     };
     let prior = previous.map(|o| decode_cell_key(o.target));
-    let center = prior.or_else(|| {
+    let center = prior.filter(|&c| !warp || (!blocked(c) && !danger(c))).or_else(|| {
         tanks
             .iter()
             .take(32)
@@ -102,6 +97,12 @@ pub(super) fn gather(
             .max_by_key(|&c| {
                 (
                     !danger(c),
+                    !warp || square(c).all(|cell| {
+                        !orders.blocks_ground_cell(cell, false)
+                            && !danger(cell)
+                            && tanks.iter().any(|u| inside(u.cell, c)
+                                && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, cell, 0)))
+                    }),
                     tanks
                         .iter()
                         .filter(|u| distance_sq(c, u.cell) <= 8 * 8)
@@ -109,7 +110,7 @@ pub(super) fn gather(
                         .min(9),
                     warp && tanks
                         .iter()
-                        .any(|u| u.cell == c && Some(u.type_id) == prism),
+                        .any(|u| u.cell == c && artillery(u.type_id)),
                     std::cmp::Reverse(c),
                 )
             })
@@ -122,7 +123,7 @@ pub(super) fn gather(
         >= if hot {
             45
         } else if warp {
-            720
+            1800
         } else {
             180
         }
@@ -138,7 +139,7 @@ pub(super) fn gather(
             <= if hot {
                 9
             } else if warp {
-                24 * 24
+                36 * 36
             } else {
                 64
             }
@@ -188,8 +189,9 @@ pub(super) fn gather(
         };
         moves.push((u, free.remove(i)));
     }
-    if (moves.is_empty()
-        && !(warp && previous.is_some() && present.len() >= 3 && present.len() < 9 && age < 450))
+    // A compact partial squad still needs a reservation while the
+    // factory supplies reinforcements. Leave a complete square free to fire.
+    if (moves.is_empty() && !(warp && present.len() < 9 && age < 1200))
         || present.len() + moves.len() < 3
         || present
             .iter()
@@ -241,10 +243,10 @@ pub(super) fn gather(
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
-fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
+fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::vera_commander::army::tests::{engineer_at, huts_view};
-    let rules=RuleSet::from_ini(&clear_ground_ini("[VehicleTypes]\n0=SREF\n1=TANK\n[SREF]\nStrength=200\nCost=1200\nSpeed=5\n[TANK]\nStrength=300\nCost=800\nSpeed=6\n")).unwrap();
+    let rules=RuleSet::from_ini(&clear_ground_ini("[VehicleTypes]\n0=LONG_GUN\n1=TANK\n[LONG_GUN]\nPrimary=Beam\nStrength=200\nCost=1200\nSpeed=5\n[TANK]\nStrength=300\nCost=800\nSpeed=6\n[Beam]\nRange=10\nROF=40\nDamage=100\nProjectile=Ray\nWarhead=Burn\n[Ray]\nAG=yes\n[Burn]\nWall=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n")).unwrap();
     let mut sim = rival_arena_with_size(&rules, 4, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
@@ -257,7 +259,7 @@ fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
                 category: EntityCategory::Unit,
                 type_id: sim
                     .interner()
-                    .get(if i == 4 { "SREF" } else { "TANK" })
+                    .get(if i == 4 { "LONG_GUN" } else { "TANK" })
                     .unwrap(),
                 ..engineer_at(i as u64 + 1, (20 + 3 * (i % 3), 20 + 3 * (i / 3)))
             })
@@ -319,7 +321,7 @@ fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
         &view.army().collect::<Vec<_>>(), true);
     assert!(!active.held(1));
     state.wave.clear();
-    view.frame = 950;
+    view.frame = 2000;
     let mut orders = Orders::new(view.owner, view.frame.into(), view.frame);
     assert!(!gather(
         &sim,
@@ -331,7 +333,7 @@ fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
         true
     ));
     assert!(!state.orders.values().any(|o| o.kind == WARP));
-    assert!(!gather(
+    assert!(gather(
         &sim,
         &view,
         &profiles,
@@ -350,6 +352,22 @@ fn spread_armor_takes_eight_unique_slots_and_waits_only_briefly() {
             .unwrap()
             .1
     };
-    assert_eq!(pick(None).len(), 6);
-    assert_eq!(pick(sim.interner().get("SREF")), vec![4, 5, 6]);
+    assert_eq!(pick(false).len(), 6);
+    assert_eq!(pick(true).len(), 6);
+    for (u, cell) in view.own.iter_mut().zip(square((25, 25))) {
+        u.cell = cell;
+    }
+    let main = view.army().collect::<Vec<_>>();
+    let choice = find_friendly_chrono_cluster(&view, &profiles, &main, true).unwrap();
+    assert_eq!((choice.0, choice.1.len()), ((25, 25), 9));
+    view.own.retain(|u| u.cell != (25, 25));
+    let ring = view.army().collect::<Vec<_>>();
+    let choice = find_friendly_chrono_cluster(&view, &profiles, &ring, true).unwrap();
+    assert_eq!((choice.0, choice.1.len()), ((25, 25), 8));
+}
+
+pub(super) fn square(center: Cell) -> impl Iterator<Item = Cell> {
+    (-1i16..=1).flat_map(move |x| (-1i16..=1).filter_map(move |y| {
+        Some((center.0.checked_add_signed(x)?, center.1.checked_add_signed(y)?))
+    }))
 }
