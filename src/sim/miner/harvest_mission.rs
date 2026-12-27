@@ -25,7 +25,8 @@ use crate::sim::world::Simulation;
 #[cfg(debug_assertions)]
 use super::MinerState;
 use super::miner_system::{
-    MinerAsk, MinerAt, MinerSnapshot, build_miner_snapshot, commit_miner_snapshot, process_miner,
+    HarvestCellThen, MinerAsk, MinerAt, MinerSnapshot, build_miner_snapshot, commit_miner_snapshot,
+    process_miner,
 };
 
 /// One Unit Mission_Harvest73E5E0 call. Timer admission and its epilogue
@@ -146,6 +147,16 @@ fn harvest_mission_step(
                     native,
                 )
                 .and_then(|ask| sim.decide(rules, ask).answer);
+                // An unrelated trigger may exist. Only an actual decision
+                // overrides the retry, including an explicit refusal.
+                let native = if answer.is_none()
+                    && native.is_none()
+                    && matches!(then, HarvestCellThen::Looking)
+                {
+                    sim.refinery_ore_after_miss(rules, overlay_registry, snap.entity_id)
+                } else {
+                    native
+                };
                 then.resume(crate::sim::ext_modules::harvest_cell_answer(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
