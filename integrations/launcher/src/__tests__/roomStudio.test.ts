@@ -3966,6 +3966,7 @@ describe('Online Room Studio & protocol parity', () => {
       wasm_budget: 123456,
     });
     expect(extractPreservedHostRules({ wasm_budget: 0, unit_rebalance: false })).toEqual({});
+    expect(extractPreservedHostRules({ dropship_loadout: true })).toEqual({ dropship_loadout: true });
     expect(extractPreservedHostRules({ wasm_budget: -1 })).toEqual({});
 
     const validSha = 'f'.repeat(64);

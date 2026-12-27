@@ -695,6 +695,7 @@ fn open_skirmish_game_options(
         terrain_deformation: options_profile.terrain_deformation(),
         fix_original_bugs: options_profile.fix_original_bugs(),
         unit_rebalance: options_profile.unit_rebalance(),
+        dropship_loadout: options_profile.dropship_loadout(),
         retail_pathfinding: options_profile.retail_pathfinding(),
         skirmish_cheats: options_profile.skirmish_cheats(),
         building_production_queue: options_profile.building_production_queue(),
@@ -753,6 +754,7 @@ pub fn close_skirmish_game_options(
         settings.terrain_deformation(),
         settings.fix_original_bugs(),
         settings.unit_rebalance(),
+        settings.dropship_loadout(),
         settings.retail_pathfinding(),
         settings.building_production_queue(),
     ) != (
@@ -761,6 +763,7 @@ pub fn close_skirmish_game_options(
         rules.terrain_deformation,
         rules.fix_original_bugs,
         rules.unit_rebalance,
+        rules.dropship_loadout,
         rules.retail_pathfinding,
         rules.building_production_queue,
     );
@@ -775,6 +778,7 @@ pub fn close_skirmish_game_options(
         rules.skirmish_cheats,
     );
     settings.set_unit_rebalance(rules.unit_rebalance);
+    settings.set_dropship_loadout(rules.dropship_loadout);
     settings.set_production_queue_limit(rules.production_queue_limit);
     settings.set_skirmish_rule_switches(rules.building_production_queue, rules.auto_repair);
     if shared_rules_changed {
@@ -782,6 +786,7 @@ pub fn close_skirmish_game_options(
         process_assets.set_terrain_deformation(rules.terrain_deformation);
         process_assets.set_fix_original_bugs(rules.fix_original_bugs);
         process_assets.set_unit_rebalance(rules.unit_rebalance);
+        process_assets.set_dropship_loadout(rules.dropship_loadout);
         process_assets.set_production_queue_limit(rules.production_queue_limit);
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
         process_assets.set_building_production_queue(rules.building_production_queue);

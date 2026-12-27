@@ -244,6 +244,55 @@ fn a_merge_holds_what_both_of_its_branches_added() {
 }
 
 #[test]
+fn bot_policy_and_coordinated_assault_saves_converge() {
+    use crate::sim::snapshot::frozen_saves;
+
+    const ASSAULTS: u32 = 0x8BDD_67F2;
+    const BOT_POLICY: u32 = 0xA26B_8549;
+    const BOTH: u32 = 0xC2A9_75C3;
+    const TRAVEL: u32 = 0xAD06_FA87;
+    const TRAVEL_WITH_BOTS: u32 = 0xDE37_F0BB;
+    const FLANKS: u32 = 0x8C18_31BE;
+    const MERGED: u32 = 0xB57C_11A3;
+    assert_eq!(added_between(ASSAULTS, BOTH), ["HouseClaim.bot_policy"]);
+    assert_eq!(
+        added_between(BOT_POLICY, BOTH),
+        ["ArmyState.front_retry", "ArmyState.fronts"]
+    );
+    assert_eq!(
+        added_between(TRAVEL, TRAVEL_WITH_BOTS),
+        ["HouseClaim.bot_policy"]
+    );
+    assert_eq!(
+        added_between(BOTH, TRAVEL_WITH_BOTS),
+        ["TeamReport.approach_time"]
+    );
+    assert_eq!(added_between(FLANKS, MERGED), ["HouseClaim.bot_policy"]);
+    assert_eq!(
+        added_between(TRAVEL_WITH_BOTS, MERGED),
+        ["ArmyState.far_flank"]
+    );
+
+    // These writers froze the same authored world. Convert each through
+    // the player-save migrator and compare every byte with the merged save.
+    crate::test_fixture::on_game_stack(|| {
+        let name = format!("{MERGED:08X}");
+        let convert = |layout: u32| {
+            let bytes = frozen_saves::decoded(&format!("{layout:08X}"));
+            if layout == CURRENT {
+                bytes
+            } else {
+                migrate_named(bytes, &name).expect("convert the frozen player save")
+            }
+        };
+        let merged = convert(MERGED);
+        for parent in [ASSAULTS, BOT_POLICY, BOTH, TRAVEL, TRAVEL_WITH_BOTS, FLANKS] {
+            assert!(convert(parent) == merged, "conversion from {parent:08X}");
+        }
+    });
+}
+
+#[test]
 fn phobos_team_wait_and_anim_death_fields_belong_to_their_writers() {
     assert_eq!(
         added_between(0x84A0_D500, PHOBOS_TEAM_WAIT_AND_FORCE),

@@ -160,10 +160,20 @@ fn aircraft_approach_matches_original_dispatch_and_restored_continuation() {
         check_aircraft_dispatch(&mut sim, &row, |world| {
             // GetFLH reads the headings before this visit changes SecondaryFacing.
             assert_flh(world, &rules, &row);
-            crate::sim::aircraft::tick_aircraft_missions(world, &rules);
+            crate::sim::aircraft::dispatch_mission(
+                world,
+                1,
+                &rules,
+                &mut crate::sim::world::ObjectAiCtx::default(),
+            );
             assert_facings(world, &row);
             let hash = world.state_hash();
-            crate::sim::aircraft::tick_aircraft_missions(world, &rules);
+            crate::sim::aircraft::dispatch_mission(
+                world,
+                1,
+                &rules,
+                &mut crate::sim::world::ObjectAiCtx::default(),
+            );
             assert_eq!(world.state_hash(), hash, "same-frame dispatch must wait");
         });
     }
@@ -181,7 +191,12 @@ fn aircraft_initial_attack_reaches_live_search_on_the_next_due_visit() {
     input["target_marked"] = json!(false); // same supplied Foot membership as search corpus
     let (mut sim, rules) = fixture(&input);
     let rng = sim.scenario_rng.logical_state();
-    crate::sim::aircraft::tick_aircraft_missions(&mut sim, &rules);
+    crate::sim::aircraft::dispatch_mission(
+        &mut sim,
+        1,
+        &rules,
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    );
     let (entity, hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     assert_eq!(
         crate::sim::aircraft::attack_state(entity, hot.mission()),
@@ -196,10 +211,20 @@ fn aircraft_initial_attack_reaches_live_search_on_the_next_due_visit() {
     restored.scenario_rng = sim.scenario_rng.clone();
     for world in [&mut sim, &mut restored] {
         let before = world.state_hash();
-        crate::sim::aircraft::tick_aircraft_missions(world, &rules);
+        crate::sim::aircraft::dispatch_mission(
+            world,
+            1,
+            &rules,
+            &mut crate::sim::world::ObjectAiCtx::default(),
+        );
         assert_eq!(world.state_hash(), before);
         world.session.set_binary_frame_for_test(101);
-        crate::sim::aircraft::tick_aircraft_missions(world, &rules);
+        crate::sim::aircraft::dispatch_mission(
+            world,
+            1,
+            &rules,
+            &mut crate::sim::world::ObjectAiCtx::default(),
+        );
         let (entity, hot) = world.substrate.entities.get_with_hot(1).unwrap();
         assert_eq!(
             crate::sim::aircraft::attack_state(entity, hot.mission()),

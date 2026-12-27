@@ -654,21 +654,14 @@ impl Reader<'_> {
     /// production plus the entries queued behind it. 0 for each without a
     /// factory.
     pub(super) fn factory_property(&self, house: InternedId, name: &str) -> (i64, Status) {
-        use crate::sim::production::{PRODUCTION_STEPS, ProductionCategory};
         let Some((kind, field)) = name
             .strip_prefix("Factory.")
             .and_then(|rest| rest.split_once('.'))
         else {
             return (0, Status::Unsupported);
         };
-        let category = match kind {
-            "Building" => ProductionCategory::Building,
-            "Defense" => ProductionCategory::Defense,
-            "Infantry" => ProductionCategory::Infantry,
-            "Vehicle" => ProductionCategory::Vehicle,
-            "Naval" => ProductionCategory::Ship,
-            "Aircraft" => ProductionCategory::Aircraft,
-            _ => return (0, Status::Unsupported),
+        let Some(category) = factory_category(kind) else {
+            return (0, Status::Unsupported);
         };
         if !matches!(field, "Type" | "Progress" | "Ready" | "Queued") {
             return (0, Status::Unsupported);
@@ -676,6 +669,17 @@ impl Reader<'_> {
         let Some(factory) = self.production.factories().owner_view(house, category) else {
             return (0, Status::Ok);
         };
+        self.factory_field(&factory, field)
+    }
+
+    /// `Type`, `Progress`, `Ready` or, for any other name, `Queued` of one
+    /// factory.
+    pub(super) fn factory_field(
+        &self,
+        factory: &crate::sim::production::FactoryView<'_>,
+        field: &str,
+    ) -> (i64, Status) {
+        use crate::sim::production::PRODUCTION_STEPS;
         let value = match field {
             "Type" => match factory.object {
                 None => 0,
@@ -694,6 +698,20 @@ impl Reader<'_> {
         };
         (value, Status::Ok)
     }
+}
+
+/// A `Factory.<Kind>` name's category.
+pub(super) fn factory_category(kind: &str) -> Option<crate::sim::production::ProductionCategory> {
+    use crate::sim::production::ProductionCategory;
+    Some(match kind {
+        "Building" => ProductionCategory::Building,
+        "Defense" => ProductionCategory::Defense,
+        "Infantry" => ProductionCategory::Infantry,
+        "Vehicle" => ProductionCategory::Vehicle,
+        "Naval" => ProductionCategory::Ship,
+        "Aircraft" => ProductionCategory::Aircraft,
+        _ => return None,
+    })
 }
 
 /// `Category` values (appendix 8.3, enum 10) of a TechnoType.

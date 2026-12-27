@@ -27,6 +27,7 @@
 
 mod client_host;
 mod client_module;
+mod copilot_host;
 mod decoder_host;
 mod decoder_module;
 mod host;
@@ -38,7 +39,7 @@ mod native;
 mod browser;
 
 pub use vera20k_wasm_ext_abi::{
-    ATOMIC_ACTIONS, ActionParams, Area, CLAUSE_COST, Clause, ClauseSubject, ClientEvent,
+    ATOMIC_ACTIONS, ActionParams, Area, CLAUSE_COST, COPILOT_IMPORT_MODULE, COPILOT_IMPORTS, Clause, ClauseSubject, ClientEvent,
     ClientEventRecord, ClientHost, DELIVERED_EVENTS, DOMAIN_ABILITIES, DOMAIN_ALL, DOMAIN_FORCES,
     DOMAIN_PRODUCTION, DOMAIN_SUPER_WEAPONS, DecideRecord, ENGAGE_ILLEGAL, ENGAGE_NO_DAMAGE,
     ENGAGE_OK, ENGAGE_OUT_OF_RANGE, ENTRY_COST, EventRecord, Export, FACTORY_KINDS,
@@ -56,6 +57,7 @@ pub use vera20k_wasm_ext_abi::{
     TABLE_ACTION, TABLE_NAME_KIND, TABLE_PROPERTY, TABLE_SCOPE, TriggerDef, VarDecl, VarScope,
     Visibility, action_kind_id, action_kind_name, client, command_issuer, decide, decoder,
     event_kind_id, ini_name_valid, notify_id, property_id, property_name, refuse_reason,
+    standard_only_property,
     routine_kind, triggers,
 };
 

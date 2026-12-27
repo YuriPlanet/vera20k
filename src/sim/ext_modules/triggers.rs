@@ -44,8 +44,8 @@
 use super::client_outbox::SimExtClientOutbox;
 use super::{SimExtModulesExt, SimExtRuntime, ext_runtime_mut, ext_slots, ext_slots_mut};
 use vera20k_wasm_ext::triggers::{
-    ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_TIMER, EventDef, FilterClause,
-    FilterSubject, VarTarget,
+    ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_COMMANDED, EVENT_ORDER_REFUSED,
+    EVENT_ORDER_SUCCEEDED, EVENT_TIMER, EventDef, FilterClause, FilterSubject, VarTarget,
 };
 use vera20k_wasm_ext::{
     EventRecord, Fault, Invalid, NAME_PROJECTILE, NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON,
@@ -146,6 +146,29 @@ impl Host<'_, '_> {
             && (def.decide_key != -1 || def.actions.iter().any(|a| a.kind != ACTION_MODULE))
         {
             return Ok((0, Status::Refused));
+        }
+        if self.is_standard_player() {
+            // StandardPlayer subscriptions are the bot's own command-outcome
+            // feed: Commanded on its own actors, and OrderRefused /
+            // OrderSucceeded on its own issuing house. Delivery is filtered
+            // again in offer_module_event, so a public type binding cannot
+            // observe another house's actor or house-wide outcome.
+            let Some(own_house) = self.seat_house() else {
+                return Ok((0, Status::Refused));
+            };
+            if !def.events.iter().all(|event| {
+                matches!(
+                    event.kind,
+                    EVENT_COMMANDED | EVENT_ORDER_REFUSED | EVENT_ORDER_SUCCEEDED
+                )
+            }) {
+                return Ok((0, Status::Refused));
+            }
+            if def.house != 0
+                && self.house_index(def.house)? != Some(own_house as u32)
+            {
+                return Ok((0, Status::Refused));
+            }
         }
         if let Some(status) = super::decide::check_decide_key(def, self.rules)? {
             return Ok((0, status));
@@ -626,6 +649,9 @@ impl SimExtTriggers for Simulation {
         if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
             return;
         }
+        if !standard_trigger_admits(self, trigger.source(), event) {
+            return;
+        }
         let (source, created, poll_start) =
             (trigger.source(), trigger.created(), trigger.poll_start());
         let fixed_house = trigger.house();
@@ -684,6 +710,40 @@ impl SimExtTriggers for Simulation {
     }
 }
 
+/// Whether a standard bot's trigger may be offered `event`. A standard
+/// subscription only hears its own actors' `Commanded`, `OrderRefused` and
+/// the global `OrderSucceeded` issued by its own house; event delivery is
+/// filtered here even when the trigger is bound to a public TechnoType (which
+/// would otherwise match another house's object).
+fn standard_trigger_admits(
+    sim: &Simulation,
+    source: ModuleSource,
+    event: &ModuleEvent,
+) -> bool {
+    let ModuleSource::Bot(seat) = source else {
+        return true;
+    };
+    if sim.ext_modules().claims().bot_policy_of_seat(seat)
+        != Some(crate::skirmish_launch::BotSeatPolicy::StandardPlayer)
+    {
+        return true;
+    }
+    let Some(index) = sim.ext_modules().claims().bot_house(seat) else {
+        return false;
+    };
+    let Some(&house) = sim.houses().order().get(index) else {
+        return false;
+    };
+    match event.kind {
+        EVENT_COMMANDED => sim
+            .entities()
+            .get(event.subject)
+            .is_some_and(|entity| entity.owner() == house),
+        EVENT_ORDER_REFUSED | EVENT_ORDER_SUCCEEDED => event.house == Some(index as u32),
+        _ => false,
+    }
+}
+
 /// The trigger house when the definition names none: the subject's
 /// current owner, else the Neutral house (RFC 6a).
 pub(super) fn module_trigger_house(
@@ -721,25 +781,44 @@ impl SimExtTriggersExtra for Simulation {
             return true;
         }
         // Viewpoint properties read for the trigger house (appendix 7).
-        let view = super::View::of_trigger_house(house);
+        let trigger_view = super::View::of_trigger_house(house);
         let house = house.map_or(0, |index| house_ref(index as usize));
         self.with_module_host(rules, source, |host| {
+            let standard = host.standard_view();
+            let trigger_house = if host.is_standard_player() {
+                host.seat_house().map(|index| index as u32)
+            } else {
+                None
+            };
+            let read_house = trigger_house.map_or(house, |index| house_ref(index as usize));
             let reader = host.reader();
             clauses.iter().all(|clause| {
                 let reading = match clause.subject {
-                    FilterSubject::Subject(prop) => {
-                        reader.read_in(event.subject as i64, prop, view)
-                    }
-                    FilterSubject::Other(prop) => reader.read_in(event.other as i64, prop, view),
-                    FilterSubject::House(prop) => reader.read_in(house, prop, view),
+                    FilterSubject::Subject(prop) => match standard {
+                        Some(view) => {
+                            view.read_gated(event.subject as i64, prop, view.own_view())
+                        }
+                        None => reader.read_in(event.subject as i64, prop, trigger_view),
+                    },
+                    FilterSubject::Other(prop) => match standard {
+                        Some(view) => view.read_gated(event.other as i64, prop, view.own_view()),
+                        None => reader.read_in(event.other as i64, prop, trigger_view),
+                    },
+                    FilterSubject::House(prop) => match standard {
+                        Some(view) => view.read_gated(read_house, prop, view.own_view()),
+                        None => reader.read_in(house, prop, trigger_view),
+                    },
                     FilterSubject::Var { var, target } => {
                         let scope = match target {
                             VarTarget::Global => 0,
                             VarTarget::Subject => event.subject as i64,
                             VarTarget::Other => event.other as i64,
-                            VarTarget::House => house,
+                            VarTarget::House => read_house,
                         };
-                        reader.read_var(scope, var)
+                        match standard {
+                            Some(view) => view.var_get(scope, var),
+                            None => reader.read_var(scope, var),
+                        }
                     }
                 };
                 matches!(reading, Ok((value, Status::Ok)) if clause.holds(value))

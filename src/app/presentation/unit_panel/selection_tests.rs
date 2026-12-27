@@ -318,10 +318,11 @@ fn a_manifest_can_reach_the_last_type_and_resets_after_unloading() {
     let panel = f.view.unit_panel_mut();
     panel.placement.toggle(panel.layout.unwrap());
     let group = &mut panel.selection.groups[0];
-    group.cargo = 6;
+    // Six types fit in the default floating panel. Eight require a second page.
+    group.cargo = 8;
     group.room = 12;
     let mut names = crate::sim::intern::StringInterner::new();
-    for i in 0..6 {
+    for i in 0..8 {
         let name = format!("Unit {i}");
         let cameo = Some(SidebarCameoEntry {
             uv_origin: [i as f32 / 8., 0.],
@@ -335,7 +336,7 @@ fn a_manifest_can_reach_the_last_type_and_resets_after_unloading() {
             .push((names.intern(&name), selection::Portrait { name, cameo }, 1));
     }
     f.paint();
-    let last = |panel: &UnitPanel| panel.cameos.iter().any(|c| c.uv_origin == [5. / 8., 0.]);
+    let last = |panel: &UnitPanel| panel.cameos.iter().any(|c| c.uv_origin == [7. / 8., 0.]);
     assert!(!last(f.view.unit_panel()));
     assert_eq!(f.click(Hit::Page(1)), None);
     f.paint();
@@ -419,6 +420,40 @@ fn six_orders_share_three_full_columns_below_the_title_buttons() {
         for command in commands {
             assert_eq!(f.click(Hit::Order(command)), Some(Action::Issue(command)));
         }
+    }
+}
+
+#[test]
+fn a_narrow_dock_shortens_attack_move_without_changing_the_order() {
+    use Command::{Advance, ForceFire, Guard, Scatter, Stop, Zone};
+    let mut f = fixture();
+    f.show(&[f.tanks[0]]);
+    let panel = f.view.unit_panel_mut();
+    panel.placement.commands_end = Some(340.);
+    panel.selection.orders.keys = vec![Stop, Guard, Scatter, Advance, Zone, ForceFire];
+    f.paint();
+
+    let hit = Hit::Order(Advance);
+    for (width, label) in [(384., "Attack move"), (334., "Atk move")] {
+        let l = f.view.unit_panel().layout.unwrap();
+        if l.width() > width {
+            let grip = (l.area.x + 2., l.area.y + 36.);
+            let end = (grip.0 + l.width() - width, grip.1);
+            assert!(f.view.unit_panel_button(grip, 0, true));
+            assert!(f.view.unit_panel_button(end, 0, false));
+            f.paint();
+        }
+        let panel = f.view.unit_panel();
+        let l = panel.layout.unwrap();
+        assert!(l.docked && l.width() == width);
+        let key = panel.slots.iter().find(|(_, h)| *h == hit).unwrap().0;
+        let letters = panel.labels.iter().filter(|glyph| {
+            let [x, y] = l.local(glyph.position.into());
+            key.contains(x, y)
+        });
+        // The fixture font emits a single sprite per non-space character.
+        assert_eq!(letters.count(), label.replace(' ', "").len());
+        assert_eq!(f.click(hit), Some(Action::Issue(Advance)));
     }
 }
 

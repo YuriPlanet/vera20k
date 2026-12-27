@@ -777,7 +777,8 @@ fn room(
 
 /// A policy refusal cannot be fixed by discarding the host's rules. A
 /// lobby advertising Auto-ready already accepts all six older host switches.
-/// Per-seat credits came later and still need their compatibility retry.
+/// Per-seat credits and Dropships came later and still need their
+/// compatibility retry.
 fn refused_publication(
     service: &mut LiveService,
     id: u64,
@@ -803,7 +804,10 @@ fn refused_publication(
     let Some(setup) = session.network_setup() else {
         return notice;
     };
-    if supports_auto_ready && setup.options.seat_credits.is_empty() {
+    if supports_auto_ready
+        && setup.options.seat_credits.is_empty()
+        && !setup.options.host_rules.dropship_loadout
+    {
         return notice;
     }
     // An edit can reach the session before the next publication is queued.
@@ -991,6 +995,27 @@ mod tests {
             options.launch.options
         );
         assert!(input.try_recv().is_err());
+
+        // Dropships came after Auto-ready, so a lobby with it may refuse
+        // them; the switches it knows stay.
+        let mut with_dropships = options.clone();
+        let rules = &mut with_dropships.launch.options.host_rules;
+        rules.dropship_loadout = true;
+        session
+            .set_network_options(with_dropships.launch.options.clone())
+            .unwrap();
+        service.publish_room_options(with_dropships);
+        let http::Request::Command { id: newest, .. } = input.try_recv().unwrap() else {
+            panic!("missing publication");
+        };
+        let result = refuse(&mut service, newest, InvalidOptions, true, &mut session);
+        assert!(
+            matches!(result.as_slice(), [Effect::Notice(text)] if *text == tr("VERA:DropshipLoadoutNotTaken"))
+        );
+        assert_eq!(
+            session.network_setup().unwrap().options,
+            options.launch.options
+        );
 
         // A lobby without Auto-ready may still predate these switches.
         let legacy = publish(&mut service);

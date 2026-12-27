@@ -309,3 +309,15 @@ fn control_point_event_numbers_match_the_event_kind_table() {
         assert!(!DECISION_ONLY_EVENTS.contains(&delivered));
     }
 }
+
+/// `OrderSucceeded` is a local provisional extension after RFC 0.0.22's
+/// delivered events, not a frozen RFC-assigned number.
+#[test]
+fn order_succeeded_has_its_provisional_number_and_name() {
+    use crate::triggers::EVENT_ORDER_SUCCEEDED;
+    assert_eq!(EVENT_ORDER_SUCCEEDED, 1056);
+    assert_eq!(
+        crate::event_kind_id("OrderSucceeded"),
+        Some(EVENT_ORDER_SUCCEEDED)
+    );
+}
