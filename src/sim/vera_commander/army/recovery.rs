@@ -244,8 +244,10 @@ pub(super) fn pull_back(
             prefer_mobile(distance_sq(m.cell, u.cell), bay.map(|(b, _, _)| distance_sq(b.cell, u.cell)),
                 quiet, crate::sim::credit_income::available_money(sim.houses(), view.owner))
         }) {
-            let range = fighting_profile(profiles, m).map_or(1, |kit| kit.repair_range.max(1));
-            if distance_sq(u.cell, m.cell) > range.saturating_pow(2) || incoming > 0 {
+            // Inside the last three cells let the repair mission close the
+            // gap. A one-cell step toward a diagonal neighbor can round
+            // back onto the patient's cell.
+            if distance_sq(u.cell, m.cell) > 9 {
                 orders.move_to(state, &[u], toward(m.cell, u.cell, 1));
             } else {
                 if !u.deployed && matches!(u.mission, Some(MissionType::Attack | MissionType::Move))
@@ -303,7 +305,7 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     use super::tests::{engineer_at, huts_view};
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[VehicleTypes]\n0=TANK\n1=SHIP\n[BuildingTypes]\n0=DEPOT\n1=YARD\n2=POST\n\
+        "[VehicleTypes]\n0=TANK\n1=SHIP\n2=FIX\n[FIX]\nStrength=200\nSpeed=8\nPrimary=Tool\n[Tool]\nDamage=-20\nRange=1\nROF=10\nProjectile=Shell\nWarhead=AP\n[BuildingTypes]\n0=DEPOT\n1=YARD\n2=POST\n\
         [POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
         [InfantryTypes]\n0=RIFLE\n[RIFLE]\nStrength=100\nSpeed=4\nOccupier=yes\nOccupyWeapon=Gun\nPrimary=Gun\n\
         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
@@ -355,6 +357,16 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert!(reserved.contains(&80));
     assert_eq!(state.orders[&80].target, depot);
     assert!(!state.orders.contains_key(&82));
+    view.own.pop();
+    let mut helper = obj(99,"FIX",Kind::Vehicle,26);
+    helper.hp = 200;
+    helper.cell.1 += 1;
+    view.own.push(helper);
+    let mut mobile = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 130, 130);
+    pull_back(&sim,&rules,&view,&profiles,&mut mobile,&mut orders);
+    assert_eq!(mobile.orders[&99].target,80);
+    assert!(!mobile.orders.contains_key(&80));
     view.own.pop();
     view.seen.push(Seen {
         id: 93,
