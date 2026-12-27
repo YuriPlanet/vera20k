@@ -1705,7 +1705,9 @@ impl App {
             &state.frontend,
             matched,
         )?;
-        if !live.buffered_frame_has_commands(frame) {
+        if !live.buffered_frame_has_commands(frame)
+            && !state.platform.frame_pacer.has_buffered_clock_anchor(frame)
+        {
             return None;
         }
         let timing = live.sequenced_timing()?;

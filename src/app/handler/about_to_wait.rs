@@ -121,6 +121,7 @@ impl App {
         {
             return;
         }
+        let before = live.committed_frontier();
         let sim = &mut matched.sim_runtime;
         let now = wall_clock_bucket();
         let ready = sim
@@ -134,6 +135,16 @@ impl App {
             live.service_pending_commands(&mut runtime.simulation.network_command_queues(), now);
         } else if ready {
             live.service_transport(now);
+        }
+        // The event already woke the thread. Only reconsider a pending
+        // probe when servicing it actually committed new frames.
+        if live.committed_frontier() > before {
+            let at = Instant::now();
+            if !state.platform.redraw_gate.probe_due(at)
+                && let Some(due) = Self::next_buffered_frame_wake(state, at)
+            {
+                state.platform.redraw_gate.advance_probe(due);
+            }
         }
     }
 
