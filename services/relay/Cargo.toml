@@ -10,5 +10,8 @@ rusqlite = { version = "=0.41.1", features = ["bundled"] }
 ureq = { version = "=3.5.0", default-features = false, features = ["rustls"] }
 vera20k-relay-protocol = { path = "../relay-protocol" }
 
+[features]
+federation-fec = ["vera20k-relay-protocol/federation-fec"]
+
 [lints]
 workspace = true

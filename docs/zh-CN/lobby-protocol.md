@@ -305,7 +305,7 @@ WatchGrant 是 `{address,ticket,packet_key,payload_key,ordering_certificate}`。
 
 对于使用三个或更多中继的对局，大厅可以要求这些中继确认它们是否维护了同一份命令历史。每个被选中的中继都必须配置为报告结果，并在大厅的中继集群中以 `settlement: true` 列出。若排位房间将使用三个或更多中继，而任一被选中继缺少该能力，大厅会选择普通的中央中继，并保持房间为排位。已创建的对局保留其开局时的授权和评分策略。
 
-带标记的 `VO1F` 名单使用与普通名单相同的表和包装链接键，只有每个中继的名单认证域改为 `VERA20k relay adjudicated federation roster v1\0`（最后一个字节为零）。已发布的游戏可以原样携带签名名单。带标记的中继使用 `VF2L` 协议。大厅和每个中继都保留大厅所发名单的身份。
+带标记的 `VO1F` 名单使用与普通名单相同的表和包装链接键，只有每个中继的名单认证域改为 `VERA20k relay adjudicated federation roster v1\0`（最后一个字节为零）。已发布的游戏可以原样携带签名名单。带标记的中继使用 `VF4L` 协议。大厅和每个中继都保留大厅所发名单的身份。
 
 每个中继通过 HTTPS 向大厅发送其不可变的最终回执，使用 `POST /v1/relay/outcome` 和 `Content-Type: application/octet-stream`。94 个字节为：
 

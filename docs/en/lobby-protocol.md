@@ -1471,7 +1471,7 @@ created keep the grants and scoring policy they started with.
 The marked `VO1F` roster uses the same table and wrapped link key as an ordinary roster.
 Only the per-relay roster authentication domain changes to
 `VERA20k relay adjudicated federation roster v1\0` (the final byte is zero).
-Released games can carry the signed roster unchanged. The marked relays speak `VF2L`.
+Released games can carry the signed roster unchanged. The marked relays speak `VF4L`.
 The lobby and each home retain the identity of the roster the lobby issued.
 
 Each home sends its immutable terminal receipt to the lobby over HTTPS with

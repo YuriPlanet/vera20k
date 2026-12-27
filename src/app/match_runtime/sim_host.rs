@@ -454,6 +454,11 @@ impl SimHost {
         self.wake.is_some()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn event_loop_wake(&self) -> Option<&SimWake> {
+        self.wake.as_ref()
+    }
+
     /// Whether no lent job is still running, without waiting for one. An
     /// ended job's runtime waits in the host, still lent: reads keep seeing
     /// the job's frame until a write or [`Self::take_job_result`] takes it

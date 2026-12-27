@@ -270,6 +270,10 @@ pub struct OnlinePacingInputs {
     pub timing: SequencedTiming,
     pub recovery: Option<NetworkRecoveryStatus>,
     pub frame_received_at: Option<Instant>,
+    /// Only a live player with tick headroom can use post-stall pacing.
+    pub smooth_recovery: bool,
+    /// All remaining frames through this receipt have no records or markers.
+    pub empty_tail: bool,
 }
 
 /// Window over which the minimum non-negative arrival offset must stay
@@ -298,6 +302,10 @@ const ORIGIN_DRIFT_STALL_RESET: Duration = Duration::from_secs(1);
 /// `origin_at`.
 const ORIGIN_DRIFT_MAX_TURN_SPAN: Duration = Duration::from_millis(150);
 
+/// Require this many consecutive, regularly arriving late turns before
+/// the empty tail of a turn can be spaced.
+const LATE_TURNS_FOR_SPACING: u8 = 3;
+
 /// A local playout schedule, never another simulation or relay timeline.
 /// Receipt frames are immutable network facts; `next_frame` always comes
 /// from Simulation. Transient late jitter changes only the bounded reserve;
@@ -312,6 +320,14 @@ struct OnlinePacer {
     reserve: Duration,
     decay_at: Instant,
     stable: Duration,
+    /// Consecutive late turns now arriving at the normal cadence.
+    regular_late_turns: u8,
+    /// Preserve the deadline used by an admitted, spaced frame for the
+    /// confirmed motion interval. It never advances the next frame.
+    spaced_frame: Option<(u32, Instant)>,
+    /// Socket time of a significant wait, to ease off the last tick of
+    /// jitter reserve more slowly while the link recovers.
+    last_stall: Option<Instant>,
     /// Peak arrival lateness (`received_at - scheduled(frame)`) seen during
     /// the current `stable` decay interval, so reserve decay returns unused
     /// headroom at 1 ms/s without decaying below active link jitter.
@@ -331,8 +347,9 @@ struct OnlinePacer {
     origin_advanced: Duration,
     underrun: Option<(u32, Instant)>,
     underruns: u64,
-    // Match diagnostics only. Playout never reads them.
+    // The start of a real wait, shared by stall recovery and diagnostics.
     blocked_since: Option<Instant>,
+    // Cumulative diagnostics only.
     blocked: Duration,
     underrun_wait: Duration,
     max_underrun_wait: Duration,
@@ -347,6 +364,9 @@ impl OnlinePacer {
             reserve: Duration::ZERO,
             decay_at: now,
             stable: Duration::ZERO,
+            regular_late_turns: 0,
+            spaced_frame: None,
+            last_stall: None,
             decay_peak_late: Duration::ZERO,
             floor_window_start: None,
             floor_min_late: None,
@@ -373,6 +393,11 @@ impl OnlinePacer {
     fn same_clock(&self, receipt: SequencedTiming) -> bool {
         self.receipt.frames_per_second == receipt.frames_per_second
             && self.receipt.clock_epoch == receipt.clock_epoch
+    }
+
+    fn single_turn(&self, receipt: SequencedTiming) -> bool {
+        receipt.turn_frames == self.receipt.turn_frames
+            && receipt.frame.checked_sub(self.receipt.frame) == Some(self.turn())
     }
 
     fn max_reserve(&self) -> Duration {
@@ -445,6 +470,11 @@ impl OnlinePacer {
     }
 
     fn deadline(&self, frame: u32) -> Instant {
+        if let Some((admitted, due)) = self.spaced_frame
+            && frame == admitted
+        {
+            return due;
+        }
         let base = self.base_deadline(frame);
         base.checked_add(self.reserve).unwrap_or(base)
     }
@@ -465,10 +495,18 @@ impl OnlinePacer {
             let interval = receipt
                 .received_at
                 .saturating_duration_since(self.receipt.received_at);
-            let interval_jitter =
-                interval.saturating_sub(self.span(receipt.frame - self.receipt.frame));
+            let expected = self.span(receipt.frame - self.receipt.frame);
+            let interval_jitter = interval.saturating_sub(expected);
             let late = receipt.received_at.saturating_duration_since(scheduled);
             if !recovering && !self.catching_up {
+                self.regular_late_turns = if late > self.max_reserve()
+                    && self.single_turn(receipt)
+                    && interval.abs_diff(expected) <= SERVICE_WAKE / 2
+                {
+                    self.regular_late_turns.saturating_add(1)
+                } else {
+                    0
+                };
                 self.decay_peak_late = self.decay_peak_late.max(late);
                 self.learn(interval_jitter.max(late), now);
             }
@@ -553,11 +591,13 @@ impl OnlinePacer {
             self.receipt = receipt;
         }
         if recovering || self.catching_up {
+            self.regular_late_turns = 0;
+            self.last_stall = None;
             self.reset_floor_window();
             self.decay_peak_late = Duration::ZERO;
         }
         if !recovering && !self.catching_up && self.underrun.is_none() {
-            // Stable delivery returns 1ms per second down to the recent
+            // Stable delivery normally returns 1ms per second down to the recent
             // second's observed peak lateness, so steady jitter or clock skew
             // does not sawtooth into repeated underruns. Accrue it between
             // observations: a slow renderer catches up after most passes, and
@@ -566,10 +606,15 @@ impl OnlinePacer {
             let seconds = self.stable.as_secs();
             if seconds > 0 {
                 let floor = self.decay_peak_late.min(self.reserve);
-                self.reserve = self
-                    .reserve
-                    .saturating_sub(Duration::from_millis(seconds))
-                    .max(floor);
+                // After a real gap, taper only the final tick of reserve
+                // for at most a minute. Never add reserve or raise its cap.
+                let taper = self.reserve <= self.span(1)
+                    && self.last_stall.is_some_and(|at| {
+                        now.saturating_duration_since(at) < Duration::from_secs(60)
+                    });
+                let decay = Duration::from_millis(seconds);
+                let decay = if taper { decay / 2 } else { decay };
+                self.reserve = self.reserve.saturating_sub(decay).max(floor);
                 self.stable -= Duration::from_secs(seconds);
                 self.decay_peak_late = Duration::ZERO;
             }
@@ -582,25 +627,32 @@ impl OnlinePacer {
         now: Instant,
         next_frame: u32,
         frontier: u32,
-        receipt: SequencedTiming,
-        recovering: bool,
+        input: OnlinePacingInputs,
     ) -> OnlineFrameDecision {
+        let receipt = input.timing;
+        let recovering = input.recovery.is_some();
+        self.spaced_frame = None;
+        if !input.smooth_recovery {
+            self.last_stall = None;
+        }
         self.observe(receipt, now, recovering);
         let available = if next_frame <= frontier {
             frontier - next_frame + 1
         } else {
             0
         };
-        let deadline = self.deadline(next_frame);
         if recovering {
             self.catching_up = true;
         }
         if available == 0 {
             if !recovering
                 && !self.catching_up
-                && now >= deadline
                 && self.underrun.is_none_or(|(frame, _)| frame != next_frame)
             {
+                let deadline = self.deadline(next_frame);
+                if now < deadline {
+                    return OnlineFrameDecision::WaitingForCanonical;
+                }
                 self.underrun = Some((next_frame, deadline));
                 self.blocked_since = Some(now);
                 self.underruns = self.underruns.saturating_add(1);
@@ -630,15 +682,17 @@ impl OnlinePacer {
         // already two frames past its reserve-aware deadline, is a backlog.
         let turn = self.turn();
         if !self.catching_up
+            && available > turn
             && (available >= turn + self.reserve_frames() + 2
-                || (available > turn
-                    && now.saturating_duration_since(self.deadline(next_frame)) > self.span(2)))
+                || now.saturating_duration_since(self.deadline(next_frame)) > self.span(2))
         {
             self.catching_up = true;
             self.reset_floor_window();
             self.decay_peak_late = Duration::ZERO;
         }
         if self.catching_up {
+            self.regular_late_turns = 0;
+            self.last_stall = None;
             if recovering || available > 1 {
                 return OnlineFrameDecision::CatchUp;
             }
@@ -650,7 +704,27 @@ impl OnlinePacer {
             self.reset_floor_window();
             self.decay_peak_late = Duration::ZERO;
         }
-        let deadline = self.deadline(next_frame);
+        let mut deadline = self.deadline(next_frame);
+        // Keep the first frame and any work at their usual deadline. Space
+        // only an already complete, empty suffix. A newer turn cancels
+        // this hold automatically; it never shifts the playout origin.
+        if input.smooth_recovery
+            && input.empty_tail
+            && self.regular_late_turns >= LATE_TURNS_FOR_SPACING
+            && self.reserve == self.max_reserve()
+            && frontier == self.receipt.frame
+            && available < turn
+            && let Some(spaced) = self
+                .receipt
+                .received_at
+                .checked_add(self.span(turn - available))
+            && let Some(limit) = deadline.checked_add(self.span(1))
+        {
+            deadline = deadline.max(spaced.min(limit));
+            if now >= deadline {
+                self.spaced_frame = Some((next_frame, deadline));
+            }
+        }
         if now >= deadline {
             OnlineFrameDecision::Run
         } else {
@@ -979,7 +1053,7 @@ impl LocalFramePacer {
     /// [`Self::another_pass_follows`] for sequenced online play, whose frames
     /// the relay's frontier and the online pacer admit, not the local timer:
     /// the service continues while the next frame is admitted
-    /// ([`Self::online_frame_decision`]), asked here of a copy.
+    /// ([`Self::online_input_decision`]), asked here of a copy.
     pub fn another_online_pass_follows(
         &self,
         now: Instant,
@@ -993,13 +1067,7 @@ impl LocalFramePacer {
                     inputs.timing.frames_per_second != 0
                         && self
                             .online_copy(now, inputs.timing)
-                            .decide(
-                                now,
-                                next_frame,
-                                frontier,
-                                inputs.timing,
-                                inputs.recovery.is_some(),
-                            )
+                            .decide(now, next_frame, frontier, inputs)
                             .admits()
                 }
                 _ => Self::admits_canonical_frame(next_frame, frontier),
@@ -1044,7 +1112,7 @@ impl LocalFramePacer {
     }
 
     /// Whether the pass may run `next_frame` online: the online pacer decides
-    /// ([`Self::online_frame_decision`]) with the inputs
+    /// ([`Self::online_input_decision`]) with the inputs
     /// `sim_tick::online_pacing_inputs` gives. Without them (a held match, or
     /// no relay timing yet) the committed frontier alone admits the frame, as
     /// in [`Self::another_online_pass_follows`].
@@ -1074,9 +1142,15 @@ impl LocalFramePacer {
                     if next_frame <= frontier {
                         online.blocked_since = None;
                         if let Some(at) = input.frame_received_at {
-                            online.blocked = online
-                                .blocked
-                                .saturating_add(at.min(now).saturating_duration_since(since));
+                            let waited = at.min(now).saturating_duration_since(since);
+                            online.blocked = online.blocked.saturating_add(waited);
+                            if input.smooth_recovery
+                                && input.recovery.is_none()
+                                && online.single_turn(input.timing)
+                                && waited >= online.span(1)
+                            {
+                                online.last_stall = Some(at.min(now));
+                            }
                         }
                     }
                 }
@@ -1085,28 +1159,21 @@ impl LocalFramePacer {
         }
         match inputs {
             Some(input) => self
-                .online_frame_decision(
-                    now,
-                    next_frame,
-                    frontier,
-                    input.timing,
-                    resuming,
-                    input.recovery.is_some(),
-                )
+                .online_input_decision(now, next_frame, frontier, input, resuming)
                 .admits(),
             None => Self::admits_canonical_frame(next_frame, frontier),
         }
     }
 
-    pub fn online_frame_decision(
+    fn online_input_decision(
         &mut self,
         now: Instant,
         next_frame: u32,
         frontier: u32,
-        receipt: SequencedTiming,
+        input: OnlinePacingInputs,
         resuming: bool,
-        recovering: bool,
     ) -> OnlineFrameDecision {
+        let receipt = input.timing;
         // A retained transaction already owns its pacing admission. Missing
         // canonical bytes still block it; a local reserve never does.
         if next_frame == 0 || resuming {
@@ -1127,7 +1194,96 @@ impl LocalFramePacer {
         self.online
             .as_mut()
             .unwrap()
-            .decide(now, next_frame, frontier, receipt, recovering)
+            .decide(now, next_frame, frontier, input)
+    }
+
+    /// Advance an idle service wake only for a frame with another committed
+    /// frame behind it. Advancing the last one would drain the buffer
+    /// sooner just before the next turn can arrive late.
+    pub fn buffered_frame_wake(
+        &self,
+        now: Instant,
+        next_frame: u32,
+        frontier: u32,
+        receipt: SequencedTiming,
+    ) -> Option<Instant> {
+        let online = self.online.as_ref()?;
+        if next_frame == 0
+            || next_frame >= frontier
+            || !online.same_clock(receipt)
+            || receipt.frame < online.receipt.frame
+            || online.catching_up
+            || self.expected_frame_cost() >= SERVICE_WAKE
+        {
+            return None;
+        }
+        // An observed deadline already includes the full jitter reserve.
+        // Polling for it would add up to another service interval.
+        if receipt.frame == online.receipt.frame {
+            let due = online.deadline(next_frame);
+            return (due > now).then_some(due);
+        }
+        if next_frame <= online.receipt.frame || online.reserve > SERVICE_WAKE {
+            return None;
+        }
+        // The socket wake may precede the next idle probe. Preview the
+        // new receipt without learning jitter or closing a wait twice.
+        let mut preview = online.clone();
+        let decision = preview.decide(
+            now,
+            next_frame,
+            frontier,
+            OnlinePacingInputs {
+                timing: receipt,
+                recovery: None,
+                frame_received_at: None,
+                smooth_recovery: true,
+                empty_tail: false,
+            },
+        );
+        if preview.reserve > SERVICE_WAKE {
+            return None;
+        }
+        match decision {
+            OnlineFrameDecision::HoldUntil(at) => Some(at),
+            OnlineFrameDecision::Run => Some(now),
+            OnlineFrameDecision::WaitingForCanonical | OnlineFrameDecision::CatchUp => None,
+        }
+    }
+
+    /// Skip looking through the frame queue until spacing is possible.
+    /// The receipt about to be observed can contribute at most one turn.
+    pub fn may_space_empty_tail(&self) -> bool {
+        self.online
+            .as_ref()
+            .is_some_and(|p| p.regular_late_turns >= LATE_TURNS_FOR_SPACING - 1)
+    }
+
+    /// A receipt closing a real wait can resume an idle loop immediately.
+    /// The normal service pass still owns the admission and stall accounting.
+    pub fn closes_frame_stall(&self, frame: u32, frontier: u32, receipt: SequencedTiming) -> bool {
+        self.online.as_ref().is_some_and(|p| {
+            p.underrun.is_some_and(|(missing, _)| missing == frame)
+                && p.receipt.frame.checked_add(1) == Some(frame)
+                && frame <= frontier
+                && frontier == receipt.frame
+                && p.single_turn(receipt)
+                && p.same_clock(receipt)
+                && !p.catching_up
+                && self.expected_frame_cost() < SERVICE_WAKE
+                && p.blocked_since.is_some_and(|since| {
+                    receipt.received_at.saturating_duration_since(since) >= p.span(1)
+                })
+        })
+    }
+
+    /// Catch-up can re-anchor playout on the last frame of the burst.
+    /// If another turn has arrived while that frame is still held, wake
+    /// at its deadline even when it carries no commands.
+    pub fn has_buffered_clock_anchor(&self, frame: u32) -> bool {
+        self.online
+            .as_ref()
+            .is_some_and(|online| frame == online.origin_frame && frame < online.receipt.frame)
     }
 
     /// Whether the next frame is admitted and its playout deadline has
@@ -1136,25 +1292,23 @@ impl LocalFramePacer {
     /// waiting would run ahead in bursts and then hold. Read-only
     /// continuation uses the same policy on a small derived copy; it cannot
     /// learn a second time or consume any simulation/network state.
-    pub fn online_frame_due(
+    pub fn online_input_due(
         &self,
         now: Instant,
         next_frame: u32,
         frontier: u32,
-        receipt: SequencedTiming,
-        recovering: bool,
+        input: OnlinePacingInputs,
     ) -> bool {
+        let receipt = input.timing;
         if next_frame == 0 || receipt.frames_per_second == 0 {
             return false;
         }
         let mut online = self.online_copy(now, receipt);
-        online
-            .decide(now, next_frame, frontier, receipt, recovering)
-            .admits()
+        online.decide(now, next_frame, frontier, input).admits()
             && now >= online.deadline(next_frame)
     }
 
-    /// The online pacer as [`Self::online_frame_decision`] would find it,
+    /// The online pacer as [`Self::online_input_decision`] would find it,
     /// for read-only questions.
     fn online_copy(&self, now: Instant, receipt: SequencedTiming) -> OnlinePacer {
         let mut online = self
@@ -1609,6 +1763,36 @@ mod tests {
         assert!(pacer.motion_interval(5).is_none());
     }
 
+    fn pacing_input(timing: SequencedTiming, recovering: bool) -> OnlinePacingInputs {
+        OnlinePacingInputs {
+            timing,
+            recovery: recovering.then_some(NetworkRecoveryStatus::Reconnecting),
+            frame_received_at: Some(timing.received_at),
+            smooth_recovery: false,
+            empty_tail: false,
+        }
+    }
+
+    impl LocalFramePacer {
+        fn online_frame_decision(
+            &mut self,
+            now: Instant,
+            next_frame: u32,
+            frontier: u32,
+            receipt: SequencedTiming,
+            resuming: bool,
+            recovering: bool,
+        ) -> OnlineFrameDecision {
+            self.online_input_decision(
+                now,
+                next_frame,
+                frontier,
+                pacing_input(receipt, recovering),
+                resuming,
+            )
+        }
+    }
+
     fn push_receipt(at: Instant, frame: u32) -> SequencedTiming {
         SequencedTiming {
             frame,
@@ -1617,6 +1801,264 @@ mod tests {
             clock_epoch: 0,
             turn_frames: crate::net::live_commands::turn_frames(45),
         }
+    }
+
+    #[test]
+    fn only_a_single_turn_closing_an_observed_stall_wakes_the_idle_loop() {
+        let start = Instant::now();
+        let initial = push_receipt(start, 3);
+        let at = start + Duration::from_millis(70);
+        let next = push_receipt(at + Duration::from_millis(40), 6);
+        let mut pacer = LocalFramePacer::new();
+        pacer.online_frame_decision(start, 1, 3, initial, false, false);
+        assert!(!pacer.closes_frame_stall(4, 6, next));
+        assert_eq!(
+            pacer.online_frame_decision(at, 4, 3, initial, false, false),
+            OnlineFrameDecision::WaitingForCanonical
+        );
+        assert!(!pacer.closes_frame_stall(4, 3, next));
+        assert!(!pacer.closes_frame_stall(5, 6, next));
+        assert!(!pacer.closes_frame_stall(4, 9, push_receipt(next.received_at, 9)));
+        assert!(!pacer.closes_frame_stall(4, 6, push_receipt(at, 6)));
+        assert!(!pacer.closes_frame_stall(
+            4,
+            6,
+            SequencedTiming {
+                clock_epoch: 1,
+                ..next
+            }
+        ));
+        pacer.record_frame_cost(SERVICE_WAKE, false);
+        assert!(!pacer.closes_frame_stall(4, 6, next));
+        pacer.record_frame_cost(Duration::from_millis(1), false);
+        assert!(pacer.closes_frame_stall(4, 6, next));
+        assert_eq!(pacer.online_pacing_status().unwrap().blocked_micros, 0);
+        let mut input = pacing_input(next, false);
+        input.smooth_recovery = true;
+        assert!(pacer.admits_online_frame(next.received_at, 4, 6, Some(input), false));
+        assert_eq!(pacer.online_pacing_status().unwrap().blocked_micros, 40_000);
+        assert!(!pacer.closes_frame_stall(4, 6, next));
+        assert_eq!(
+            pacer.online.as_ref().unwrap().last_stall,
+            Some(next.received_at)
+        );
+    }
+
+    #[test]
+    fn recovery_tapers_only_the_last_tick_and_expires() {
+        let start = Instant::now();
+        let receipt = push_receipt(start, 3);
+        let mut online = OnlinePacer::new(receipt, start);
+        online.last_stall = Some(start);
+        online.reserve = Duration::from_millis(23);
+        let second = Duration::from_secs(1);
+        online.observe(receipt, start + second, false);
+        assert_eq!(online.reserve, Duration::from_millis(22));
+        online.observe(receipt, start + second * 2, false);
+        assert_eq!(online.reserve, Duration::from_micros(21_500));
+        online.decay_at = start + second * 59;
+        online.observe(receipt, start + second * 60, false);
+        assert_eq!(online.reserve, Duration::from_micros(20_500));
+        online.reset_clock(receipt, start + second * 61);
+        assert!(online.last_stall.is_none());
+    }
+
+    #[test]
+    fn only_a_stable_late_turn_spaces_its_empty_tail_and_keeps_one_deadline() {
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        let turn = Duration::from_nanos(3 * 1_000_000_000 / 45);
+        let tick = Duration::from_nanos(1_000_000_000 / 45);
+        let mut input = pacing_input(push_receipt(start, 3), false);
+        input.smooth_recovery = true;
+        assert!(pacer.admits_online_frame(start, 1, 3, Some(input), false));
+        for n in 1..=4 {
+            let at = start + turn * n + Duration::from_millis(100);
+            let end = 3 + n * 3;
+            input.timing = push_receipt(at, end);
+            input.frame_received_at = Some(at);
+            input.empty_tail = false;
+            assert!(pacer.admits_online_frame(at, end - 2, end, Some(input), false));
+            assert_eq!(pacer.may_space_empty_tail(), n >= 3);
+            input.empty_tail = pacer.may_space_empty_tail();
+            if n < 4 {
+                assert!(pacer.admits_online_frame(at, end - 1, end, Some(input), false));
+            }
+        }
+        let at = input.timing.received_at;
+        let original = pacer.online.as_ref().unwrap().deadline(14);
+        assert_eq!(pacer.online.as_ref().unwrap().regular_late_turns, 3);
+        assert!(!pacer.online_input_due(at, 14, 15, input));
+        assert!(pacer.online_input_due(
+            at,
+            14,
+            15,
+            OnlinePacingInputs {
+                empty_tail: false,
+                ..input
+            }
+        ));
+        assert!(pacer.online_input_due(
+            at,
+            14,
+            15,
+            OnlinePacingInputs {
+                smooth_recovery: false,
+                ..input
+            }
+        ));
+        assert!(!pacer.admits_online_frame(at, 14, 15, Some(input), false));
+        let due = original + tick;
+        assert!(due > at && due < at + tick);
+        assert!(pacer.admits_online_frame(due, 14, 15, Some(input), false));
+        assert_eq!(pacer.online.as_ref().unwrap().deadline(14), due);
+        let newer = push_receipt(due + Duration::from_millis(1), 18);
+        input.timing = newer;
+        assert!(pacer.admits_online_frame(newer.received_at, 15, 18, Some(input), false));
+        assert_eq!(pacer.online.as_ref().unwrap().regular_late_turns, 0);
+        assert!(!pacer.may_space_empty_tail());
+    }
+
+    #[test]
+    fn idle_wake_uses_the_buffered_deadline_without_admitting_a_frame() {
+        let start = Instant::now();
+        let receipt = push_receipt(start, 3);
+        let mut pacer = LocalFramePacer::new();
+        assert_eq!(pacer.buffered_frame_wake(start, 2, 3, receipt), None);
+        assert!(
+            pacer
+                .online_frame_decision(start, 1, 3, receipt, false, false)
+                .admits()
+        );
+        let due = start + Duration::from_nanos(1_000_000_000 / 45);
+        let now = due - Duration::from_millis(3);
+        assert_eq!(pacer.buffered_frame_wake(now, 2, 3, receipt), Some(due));
+        assert_eq!(pacer.buffered_frame_wake(due, 2, 3, receipt), None);
+        assert_eq!(pacer.buffered_frame_wake(now, 0, 3, receipt), None);
+        assert_eq!(pacer.buffered_frame_wake(now, 3, 3, receipt), None);
+        assert_eq!(pacer.buffered_frame_wake(now, 4, 3, receipt), None);
+        assert_eq!(
+            pacer.online_frame_decision(now, 2, 3, receipt, false, false),
+            OnlineFrameDecision::HoldUntil(due)
+        );
+        assert_eq!(
+            pacer.online_frame_decision(due, 2, 3, receipt, false, false),
+            OnlineFrameDecision::Run
+        );
+        assert_eq!(pacer.online_pacing_status().unwrap().underruns, 0);
+    }
+
+    #[test]
+    fn fresh_command_wake_previews_the_turn_without_changing_the_clock() {
+        let start = Instant::now();
+        let initial = push_receipt(start, 3);
+        let mut pacer = LocalFramePacer::new();
+        pacer.online_frame_decision(start, 1, 3, initial, false, false);
+        let turn = Duration::from_nanos(3 * 1_000_000_000 / 45);
+        let due = start + turn;
+        let fresh = push_receipt(due, 6);
+        assert_eq!(pacer.buffered_frame_wake(due, 4, 6, fresh), Some(due));
+        // A later wake on the same event still needs just one admission.
+        let later = due + Duration::from_millis(2);
+        assert_eq!(pacer.buffered_frame_wake(later, 4, 6, fresh), Some(later));
+        assert_eq!(pacer.online.as_ref().unwrap().receipt.frame, 3);
+        assert_eq!(pacer.online_pacing_status().unwrap().underruns, 0);
+        assert_eq!(
+            pacer.online_frame_decision(later, 4, 6, fresh, false, false),
+            OnlineFrameDecision::Run
+        );
+        assert_eq!(pacer.buffered_frame_wake(later, 4, 6, fresh), None);
+        assert_eq!(pacer.buffered_frame_wake(later, 4, 6, initial), None);
+    }
+
+    #[test]
+    fn fresh_command_wake_honours_the_reserve_and_rejects_a_new_spike() {
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        pacer.online_frame_decision(start, 1, 3, push_receipt(start, 3), false, false);
+        let at = start + Duration::from_nanos(3 * 1_000_000_000 / 45);
+        let reserve = Duration::from_millis(5);
+        pacer.online.as_mut().unwrap().reserve = reserve;
+        let next = push_receipt(at, 6);
+        assert_eq!(
+            pacer.buffered_frame_wake(at, 4, 6, next),
+            Some(at + reserve)
+        );
+        let late = at + Duration::from_millis(30);
+        assert_eq!(
+            pacer.buffered_frame_wake(late, 4, 6, push_receipt(late, 6)),
+            None
+        );
+        assert_eq!(pacer.online.as_ref().unwrap().reserve, reserve);
+        assert_eq!(pacer.online.as_ref().unwrap().receipt.frame, 3);
+        assert_eq!(
+            pacer.online_frame_decision(at, 4, 6, next, false, false),
+            OnlineFrameDecision::HoldUntil(at + reserve)
+        );
+    }
+
+    #[test]
+    fn a_large_reserve_keeps_the_timed_wake_but_disables_receipt_previews() {
+        let start = Instant::now();
+        let receipt = push_receipt(start, 3);
+        let mut pacer = LocalFramePacer::new();
+        pacer.online_frame_decision(start, 1, 3, receipt, false, false);
+        let at = start + Duration::from_nanos(3 * 1_000_000_000 / 45);
+        let next = push_receipt(at, 6);
+        let reserve = SERVICE_WAKE + Duration::from_micros(1);
+        pacer.online.as_mut().unwrap().reserve = reserve;
+        assert_eq!(pacer.buffered_frame_wake(at, 4, 6, next), None);
+        let due = at + reserve;
+        assert_eq!(
+            pacer.online_frame_decision(at, 4, 6, next, false, false),
+            OnlineFrameDecision::HoldUntil(due)
+        );
+        assert_eq!(pacer.buffered_frame_wake(at, 4, 6, next), Some(due));
+        assert_eq!(pacer.buffered_frame_wake(due, 4, 6, next), None);
+        assert_eq!(pacer.online.as_ref().unwrap().reserve, reserve);
+    }
+
+    #[test]
+    fn held_clock_anchor_can_wake_only_after_another_turn_is_buffered() {
+        let start = Instant::now();
+        let initial = push_receipt(start, 3);
+        let mut pacer = LocalFramePacer::new();
+        pacer.online_frame_decision(start, 1, 3, initial, false, false);
+        let turn = Duration::from_nanos(3 * 1_000_000_000 / 45);
+        pacer.online.as_mut().unwrap().reserve = turn;
+        assert!(!pacer.has_buffered_clock_anchor(3));
+        assert_eq!(pacer.buffered_frame_wake(start, 3, 3, initial), None);
+        let at = start + turn;
+        let next = push_receipt(at, 6);
+        let due = at + Duration::from_nanos(2 * 1_000_000_000 / 45);
+        assert_eq!(
+            pacer.online_frame_decision(at, 3, 6, next, false, false),
+            OnlineFrameDecision::HoldUntil(due)
+        );
+        assert!(pacer.has_buffered_clock_anchor(3));
+        assert!(!pacer.has_buffered_clock_anchor(4));
+        assert_eq!(pacer.buffered_frame_wake(at, 3, 6, next), Some(due));
+        assert_eq!(pacer.buffered_frame_wake(due, 3, 6, next), None);
+    }
+
+    #[test]
+    fn idle_wake_defers_clock_changes_recovery_and_busy_clients() {
+        let start = Instant::now();
+        let receipt = push_receipt(start, 3);
+        let mut pacer = LocalFramePacer::new();
+        pacer.online_frame_decision(start, 1, 3, receipt, false, false);
+        let mut changed = receipt;
+        changed.clock_epoch += 1;
+        assert_eq!(pacer.buffered_frame_wake(start, 2, 3, changed), None);
+        assert_eq!(
+            pacer.buffered_frame_wake(start, 2, 6, push_receipt(start, 6)),
+            None
+        );
+        pacer.record_frame_cost(SERVICE_WAKE, false);
+        assert_eq!(pacer.buffered_frame_wake(start, 2, 3, receipt), None);
+        pacer.record_frame_cost(Duration::from_millis(1), false);
+        pacer.online.as_mut().unwrap().catching_up = true;
+        assert_eq!(pacer.buffered_frame_wake(start, 2, 3, receipt), None);
     }
 
     #[test]
@@ -1634,7 +2076,7 @@ mod tests {
         };
         // A frame, the reserve and the 45 Hz turn's two more frames.
         let due = resumed_at + tick * 3 + Duration::from_millis(15);
-        assert!(!pacer.online_frame_due(resumed_at, 3, 3, resumed, false));
+        assert!(!pacer.online_input_due(resumed_at, 3, 3, pacing_input(resumed, false)));
         for _ in 0..2 {
             assert_eq!(
                 pacer.online_frame_decision(resumed_at, 3, 3, resumed, false, false),
@@ -1664,8 +2106,8 @@ mod tests {
         }
         // Catch-up admits frame 19 before its deadline; only frames past
         // their deadlines hold the draw.
-        assert!(pacer.online_frame_due(bulk.received_at, 18, 20, bulk, true));
-        assert!(!pacer.online_frame_due(bulk.received_at, 19, 20, bulk, true));
+        assert!(pacer.online_input_due(bulk.received_at, 18, 20, pacing_input(bulk, true)));
+        assert!(!pacer.online_input_due(bulk.received_at, 19, 20, pacing_input(bulk, true)));
         let delayed_service = bulk.received_at + Duration::from_millis(80);
         assert_eq!(
             pacer.online_frame_decision(delayed_service, 20, 20, bulk, false, false),
@@ -2107,6 +2549,8 @@ mod tests {
                 timing,
                 recovery,
                 frame_received_at,
+                smooth_recovery: false,
+                empty_tail: false,
             })
         };
         pacer.admits_online_frame(at(310), 5, 8, input(next, None, Some(at(280))), false);
@@ -2151,6 +2595,8 @@ mod tests {
                 },
                 recovery,
                 frame_received_at: first,
+                smooth_recovery: false,
+                empty_tail: false,
             })
         };
         let mut pacer = LocalFramePacer::new();

@@ -24,6 +24,18 @@ impl App {
             ServiceWake::Return => return,
             ServiceWake::Wake(wake) => wake,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+        {
+            Self::service_relay_events(
+                &mut state.platform,
+                &state.diag.frame_step,
+                &state.frontend,
+                &mut state.match_state,
+            );
+        }
         #[cfg(target_os = "android")]
         if self.about_to_wait_android_without_surface(event_loop, shell_scroll_wake) {
             return;
@@ -96,6 +108,54 @@ impl App {
             }
         }
         false
+    }
+
+    /// Service the online command stream after the event batch, before a
+    /// redraw or sleep. Readiness never forces a lent simulation tick back.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn service_relay_events(
+        platform: &mut PlatformState,
+        frame_step: &crate::app::diagnostics::state::DebugFrameStep,
+        frontend: &FrontendState,
+        matched: &mut MatchState,
+    ) {
+        use crate::app::match_runtime::{frame_pacer::wall_clock_bucket, sim_host::SimWrite};
+
+        let Some(live) = matched.live_network.as_mut() else {
+            return;
+        };
+        if !live.uses_sequenced_lockstep()
+            || live.is_watching()
+            || *frontend.chrome.screen() != GameScreen::InGame
+        {
+            return;
+        }
+        let before = live.committed_frontier();
+        let sim = &mut matched.sim_runtime;
+        let now = wall_clock_bucket();
+        let ready = sim
+            .event_loop_wake()
+            .is_some_and(|wake| live.relay_event_ready(wake));
+        if sim.home_runtime().is_some_and(|rt| {
+            live.has_fresh_relay_input(rt.simulation.pending_local_command_count())
+        }) && let Some(runtime) = sim.write_sim(SimWrite::Network)
+        {
+            // This also drains the inbox and services the uplink timer.
+            live.service_pending_commands(&mut runtime.simulation.network_command_queues(), now);
+        } else if ready {
+            live.service_transport(now);
+        }
+        // The event already woke the thread. Only reconsider a pending
+        // probe when servicing it actually committed new frames.
+        if live.committed_frontier() > before {
+            let at = Instant::now();
+            if !platform.redraw_gate.probe_due(at)
+                && let Some(due) =
+                    Self::next_buffered_frame_wake(platform, frame_step, frontend, matched, at)
+            {
+                platform.redraw_gate.advance_probe(due);
+            }
+        }
     }
 
     /// Finishes a lent simulation tick, releases held window events and
@@ -833,7 +893,16 @@ impl App {
                         state.frontend.chrome.screen(),
                         &state.match_state,
                         now,
-                    );
+                    )
+                    .or_else(|| {
+                        Self::next_buffered_frame_wake(
+                            &state.platform,
+                            &state.diag.frame_step,
+                            &state.frontend,
+                            &state.match_state,
+                            now,
+                        )
+                    });
                     let wake = state.platform.redraw_gate.probe_wake(now, frame_due);
                     event_loop.set_control_flow(ControlFlow::WaitUntil(
                         shell_scroll_wake.map_or(wake, |service| service.min(wake)),

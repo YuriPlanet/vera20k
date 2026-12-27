@@ -104,6 +104,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .ok_or("relay journal requires STATE_DIRECTORY or VERA_RELAY_STATE_DIR")?;
     let mut server = RelayServer::with_journal(SecretKey::new(key), 1024, &state_dir)?;
+    #[cfg(feature = "federation-fec")]
+    if let Some(value) = std::env::var_os("VERA_RELAY_FEC") {
+        use vera20k_relay_protocol::FederationFec;
+        server.set_federation_fec(match value.to_str() {
+            Some("off") => FederationFec::Off,
+            Some("pair") => FederationFec::Pair,
+            Some("spaced") => FederationFec::Spaced,
+            Some("large") => FederationFec::Large,
+            _ => return Err("VERA_RELAY_FEC expects off, pair, spaced or large".into()),
+        });
+    }
     let mut reporter = vera20k_relay::Reporter::configured(&state_dir)?;
     if reporter.is_some() {
         server.enable_federation_outcomes();

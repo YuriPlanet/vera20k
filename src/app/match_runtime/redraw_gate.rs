@@ -420,6 +420,14 @@ impl RedrawGate {
         self.next_probe.is_none_or(|at| now >= at)
     }
 
+    /// A relay receipt can move a pending probe to this event-loop pass.
+    /// Without a pending deadline the probe is already due.
+    pub fn advance_probe(&mut self, due: Instant) {
+        if let Some(at) = self.next_probe.as_mut() {
+            *at = (*at).min(due);
+        }
+    }
+
     /// When a probing loop should wake: for its next service, or sooner when
     /// a limit passes. A service wake already past starts the next one.
     /// `frame_due` is when the match's next frame comes due, if its timer
@@ -626,6 +634,23 @@ mod tests {
         }
         gate.record_presented(None, t, LIMITS);
         assert_eq!(gate.next_pass(after_limit), NextPass::Draw);
+    }
+
+    #[test]
+    fn relay_receipt_only_shortens_a_pending_probe_and_never_arms_a_spin() {
+        let start = Instant::now();
+        let mut gate = RedrawGate::default();
+        let at = start + Duration::from_millis(3);
+        gate.advance_probe(at);
+        assert!(gate.probe_due(start));
+        let original = gate.probe_wake(start, None);
+        assert!(!gate.probe_due(at));
+        gate.advance_probe(at);
+        gate.advance_probe(original);
+        assert_eq!(gate.probe_wake(start, None), at);
+        assert!(gate.probe_due(at));
+        assert_eq!(gate.probe_wake(at, None), at + SERVICE_WAKE);
+        assert!(!gate.probe_due(at));
     }
 
     #[test]

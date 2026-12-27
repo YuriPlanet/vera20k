@@ -371,15 +371,162 @@ players nearest it. The lobby-signed `VO1F` roster (see `../../docs/en/lobby-pro
 rides in every CONFIRM after the cookie; a relay admits only the sources its
 own roster entry homes and recovers the match link key with its ticket key. It
 refuses Ready as an agreement mismatch unless the roster homes exactly the
-certificate's sources. Each
-relay seals its own players' entries at the shared frame deadlines and sends
-them, authenticated with the link key, to every other relay as `VF1L` or `VF2L` link
-packets at each new seal and otherwise every 50 ms. Each entry is sent once, in a
-packet that goes out twice, and is retained until acknowledged; it is sent
-again only after going unacknowledged for the measured round trip plus 100 ms.
-A relay that misses a packet ignores later ones until then. A
-frame is emitted once every relay sealed it, in the same canonical order, so
-every relay delivers the same stream and sequence numbers. Player DATA to a remote source
+certificate's sources. Each relay seals its own players' entries at the shared
+frame deadlines. It sends every seal to every other relay immediately. A frame
+is complete when all linked relays have sealed it and its entries have arrived
+in order. All relays then emit the same canonical stream and sequence numbers.
+
+**Federation FRAME format.** Deploy and roll back all relays together. The
+unmarked link uses `VF3L` and the marked link uses `VF4L`. The 32-byte
+authenticated envelope and 32-byte MAC are unchanged. Link kind 0 starts with
+`[flags u8][count u8]` followed by six shortest unsigned LEB128 integers
+(see [compaction §8](bandwidth-compaction/spec.md)). In order, these carry
+the next contribution wanted from the peer (u64), the first contribution in
+this body (u64), the frame sealed through (u32), the send time (u64), the
+echoed send time (u64) and the echo hold time (u32), all times in ms. Counters
+are absolute. A decoder needs no preceding datagram. The base header takes
+8–52 bytes depending on the counters.
+
+- Bit 0 requests startup cancellation. Bits 1 and 2 have meaning only on
+  marked links (below). Bits 6 and 7 are reserved.
+- Bit 3 adds `[ready LE u32][coordinator start LE u64][agreement 32 bytes]`
+  until both sides have sealed, and on cancellation.
+- Bit 4 adds a nonzero LE u64 selective acknowledgement after any setup
+  fields. Bit i reports entry `next + 1 + i` already buffered. The first
+  missing entry is `next`. Datagram sequence numbers serve replay protection
+  separately. Only the cumulative cursor releases the sender's history.
+- Bit 5 asks the peer to refresh seals more often. Each of the count entries
+  follows the optional fields as `[frame LE u32][source u8][batch LE u64]`
+  then `[length LE u16][data]`. The low 15 bits count data bytes on the
+  wire. Bit 15 marks a compressed ordering batch. Control entries and
+  departures always have that bit clear.
+
+Version 3/4 includes both the compact FRAME header and the command encoding
+below. Discard local prototypes that used the same digits for the header
+alone. They cannot detect this mismatch at startup.
+
+**Compressed commands.** Only a single matching run that shrinks is
+compressed. Otherwise, send the original bytes with the flag clear. Each
+run stands alone. Its body is `[tag u8][count u8][common fields][actor IDs]`.
+All integer fields described as variable use shortest unsigned LEB128.
+The upper six bits of the tag select the representation below. Count is
+positive. The relay preserves actor order, every original field and the
+client's batch boundaries.
+
+| Tag >> 2 | Common fields | Restored data |
+|---|---|---|
+| 0 | 18 literal bytes | One 0x04 run with the complete first mission tail |
+| 1 | Variable u32 cell | Standard move (action 2), null target, cell destination (kind 0x0b) |
+| 2 | Variable u32 target | Standard attack (action 1), object target (kind 0x34), null destination |
+| 3 | Variable u32 group, one 4-byte destination | 0x36 records sharing a destination |
+| 4 | Variable u32 group, count 4-byte destinations | 0x36 records with individual destinations |
+
+For forms 0–2 restore `[0x04][count][first actor LE u32][0x34]`, the
+18-byte tail, then the remaining actors as LE u32 followed by 0x34. Forms
+1 and 2 have slot and planning bytes zero. Their null target or destination
+is five zero bytes. The auxiliary token is the first actor LE u32 followed
+by zero. Forms 3 and 4 restore each record as `[0x36][actor LE u32][group
+LE u32][destination]`, keeping each pair of LE u16 coordinates verbatim.
+
+The first ID is a variable u32. The low two tag bits select absolute
+variable u32 IDs (0), ZigZag variable differences from the preceding ID
+(1), or a single ZigZag variable step for the whole run (2, count at least
+two). Decode an even step as half its value and an odd step as minus one
+minus half its value rounded down. Every reconstructed ID must fit a u32.
+The sender chooses the shortest ID list, preferring 0 then 1 on ties.
+
+Reject unknown forms, invalid integers, truncated or trailing bytes and
+compressed data that does not shrink. Each restored batch is at most 512
+bytes. A FRAME may expand to at most 16 KiB of entry data. Validate the
+entire FRAME before applying acknowledgements or retaining its original
+wire bytes for reordering. Ordering and journals see the original commands.
+
+A receiver holds at most 32 validated bodies per peer, one per first cursor.
+It preserves the longest span and newest seal for equal spans. Overflow is
+left unacknowledged. Closing a gap drains contiguous spans without sampling
+clocks or liveness again. Once per gap the next pass echoes the later FRAME
+with the unchanged cumulative ACK. A send at least 16 ms after the oldest
+outstanding flight echoed by the peer can trigger one early repair per cursor.
+Retries cover the oldest flight and known gaps, skipping selectively confirmed
+entries. The fallback timeout is one measured round trip plus 100 ms.
+
+New contributions and repairs have two immediate copies. At measured RTTs of
+100 ms or more, scheduled FRAMEs can also carry a contiguous suffix of
+unacknowledged contributions sent less than 150 ms ago. Each ordinary
+entry can be at most 150 bytes, including its 15-byte entry header. The
+suffix can total 300 bytes so two ordinary commands in one turn can both
+survive a burst. When the shared outgoing budget lacks room for a full
+pass or link FEC is active, the original 150-byte suffix limit applies.
+
+When the measured RTT rises by at least 64 ms above the recent minimum,
+the sender also checks that the oldest flight has waited at least that
+minimum RTT and the cumulative ACK did not advance. These conditions
+together, or a second repair of the same missing entry, limit the extra
+history on that direction for two minimum RTTs. During this interval the
+extra space beyond the newest 150-byte suffix can only finish the frame
+of the oldest included entry.
+
+When expanded history is enabled and that direction is under pressure,
+packets carrying new entries repeat only entries sent less than 108 ms
+ago (three fast refresh intervals). These packets go out twice. A refresh
+without new entries keeps the 150 ms window. New entries, repairs and
+their deadlines keep their usual priority.
+
+Eligibility uses original sizes before command compression. The threshold
+for large FEC stays at 150 bytes of original entries. Datagram space and
+large repeat credit use actual encoded bytes. Repeats never displace new
+work, add a datagram or restart retry timers.
+
+An entry above 150 bytes can ride one scheduled FRAME after 36 ms if a
+sequence hole or a retry indicated loss in the last four seconds. Only a
+FRAME without new work or repairs can use this extension. It carries a
+contiguous suffix of the latest flight that fits in one datagram and stops
+at a selective acknowledgement. It uses the current seal, ACK and packet
+sequence. There is no separate resend queue.
+
+Each direction has 1,500 bytes per second of credit for those extended
+suffixes, with at most one second saved. The relay waits two seconds after
+the first contribution and suspends the extension for four seconds if RTT
+rises more than 64 ms above the recent minimum. It also skips the extension
+when the shared outgoing budget lacks room for a full pass or when link FEC
+is active. The original copies and gap repairs still run.
+
+During startup, refresh every 50 ms. Once both peers are sealing, an unchanged
+seal needs a heartbeat after 100 ms when idle, or 50 ms with outstanding work.
+Use 36 ms while repeating recent work on a long link or while either end
+requests faster refresh. The requesting relay also refreshes its own seals,
+even when it has no orders. A relay requests refresh for two seconds when
+the peer's send times skip over 116 ms, a sequence is missing in the 32 slots
+preceding the latest four, or an RTT sample exceeds the recent minimum by
+more than 25 ms. Receiving a request alone never renews the local request.
+
+An unreported advance of the cumulative ACK also shortens the interval to
+36 ms from the last FRAME. The next FRAME carries the ACK and the current
+seal together. A new seal can carry it sooner. Duplicate contributions do
+not trigger another early ACK.
+
+An experimental option adds Reed-Solomon 2+1 parity between relays after
+the first seal. Build the relay with `--features federation-fec` and set
+`VERA_RELAY_FEC` on all participating relays. The default is `off`. There
+is no automatic capability negotiation. The client protocol is unchanged.
+
+| Value | Protected FRAMEs | Parity send time |
+|---|---|---|
+| `pair` | Successive disjoint pairs, counting immediate twins once | With the second FRAME |
+| `spaced` | The same pairs | 50 ms after the second FRAME |
+| `large` | A FRAME with over 150 bytes of original entries and an earlier FRAME 50–500 ms old | 50 ms after the large FRAME |
+
+Link kind 6 uses the usual authenticated envelope, sequence checks and
+traffic budgets. The payload contains two little-endian pairs of source
+sequence (u64) and body length (u16), followed by one parity shard over
+the zero-padded FRAME bodies. Originals go first. Bodies that leave less
+than 20 bytes for metadata are skipped. The receiver keeps up to 32
+originals and 12 pending repairs per link. One surviving original and
+parity can restore ordered entries and the seal. Restored data never
+supplies clock samples, liveness or acknowledgements. Normal gap repair
+and timeout retries remain enabled.
+
+Player DATA to a remote source
 crosses one link to its relay. Both paths forward to addressed peers other than the
 sender, through 30 seconds since each peer was last heard from. The first roster relay picks the start time from measured link round trips; the
 others follow its clock offset. It alone cancels a startup for an ordinary
@@ -400,17 +547,17 @@ coordinator as they arrive, as link kind 3, `[count]` then per report
 them, and its desync travels as a contribution of source 255 (batch ID
 `u64::MAX - 1`, the record's 14 bytes after its frame) for the frame after its
 seal, which every relay emits after that frame's end. Every relay also tells
-every other when it last heard its players (link kind 4, Silence below), and
-which of them it names as behind (link kind 5, Behind below). Link packets go to the roster
+every other when it last heard its players and which of them it names as
+behind in a single link kind 4 report (Silence and Behind below). Link packets go to the roster
 address on the relay's existing UDP port and are authenticated by their MAC,
 whatever address they arrive from. Deploy and roll back every relay at once,
 so all run one version: relays of different versions can end the same startup
 differently. The digit in the link magic carries the link version and the
-marking together: this version sends `VF1L` unmarked and `VF2L` marked. The
+marking together: this version sends `VF3L` unmarked and `VF4L` marked. The
 version is bumped whenever the layout or meaning of an existing link kind
 changes (the FRAME header and its entries, a coordinator control batch, DATA,
 pace, checksum or silence reports), and a bump moves both magics to digits no
-build has used (`VF3L` and `VF4L` next), so no two versions share a digit. A
+build has used (`VF5L` and `VF6L` next), so no two versions share a digit. A
 relay refuses a packet it cannot read: one refused FRAME stalls the
 merged stream, and refused reports leave desyncs and slow players unnoticed.
 Only a new kind whose loss changes no result needs none, as kind 4 did: an
@@ -466,8 +613,8 @@ the room merges on without it: the match continues among the remaining players
 or ends. A lobby can select adjudication for a match on three or more relays.
 Its VO1F wrap tags then use the domain `VERA20k relay adjudicated federation roster v1\0`;
 the admission and link key stay opaque to the game. The relay accepts such a grant
-only with its durable outcome reporter enabled. Each admitted member uses VF2L,
-where FRAME byte 4 keeps the pre-start cancellation bit 0, adds bit 1 for a
+only with its durable outcome reporter enabled. Each admitted member uses VF4L,
+where FRAME body byte 0 keeps the pre-start cancellation bit 0, adds bit 1 for a
 durably recorded federation failure, and bit 2 for a sender that has started this
 match. A startup-only heartbeat after a process restart cannot renew the old
 match. If any member is missing for the full ten-minute in-match grace, the
@@ -486,7 +633,7 @@ server failure; updated games say the match ended without a winner. A normal
 game signs its own ordinary close only after the ordered terminal frame.
 The lobby settles a marked game from the signed results, as described in the
 [federation outcome protocol](../../docs/en/lobby-protocol.md). Unmarked grants
-and two-relay matches continue to use VF1L. Enable the lobby's gate after all
+and two-relay matches continue to use VF3L. Enable the lobby's gate after all
 selected relays support the marked grants; disable it and drain marked matches
 before rolling relays back.
 
@@ -583,11 +730,10 @@ written, or a reader cannot tell the two apart.
 
 A relay hears only the players it homes. In a federated match every relay tells
 every other when it last heard each of its active players, every 500 ms, as link
-kind 4: `[count]` then per source `[source][LE age ms u32]`. A relay names
-another relay's players only once that relay has sent such a report. An older
-relay rejects the kind as malformed, which touches nothing else, and never sends
-it, so its players are never named. Once a relay stops reporting, its link
-down, its players count as silent from the time of its last report.
+kind 4. The body contains `[count]`, then `[source][LE age ms u32]` per
+source, then one `[LE sources behind u32]`. A relay names another relay's
+players only after receiving its first report. If reporting stops, silence
+continues from the last reported time.
 
 ## Behind
 
@@ -607,11 +753,9 @@ nobody is named, it ends as Silence says. The names include the player reading
 them. Released games ignore the extra field, as any appended field.
 
 A relay names its own players by their reports. In a federated match, each time a
-relay tells the others when it last heard its players (Silence), it also sends
-link kind 5, `[LE sources u32]`: those of its active players it names. A relay
-names another relay's players as that relay last told it, and never while they
-are silent. An older relay rejects the kind as malformed, which touches nothing
-else, and never sends it, so its players are never named.
+relay tells the others when it last heard its players (Silence), it includes
+the active sources it names in the same report. A relay names another relay's
+players as that relay last told it, and never while they are silent.
 
 ## Watchers
 

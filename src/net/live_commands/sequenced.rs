@@ -886,6 +886,22 @@ pub(super) struct SequencedSession {
 }
 
 impl super::LiveCommandSession {
+    /// Only a committed frame with work for the world merits an earlier
+    /// idle wake. Never inspect a partially assembled or out-of-order turn.
+    pub fn buffered_frame_has_commands(&self, frame: u32) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|session| session.buffered_frame_has_commands(frame))
+    }
+
+    /// Only space the empty remainder of one intact, contiguous turn.
+    /// Even a marker with no gameplay records must keep its normal timing.
+    pub fn buffered_tail_is_empty(&self, frame: u32, timing: SequencedTiming) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|session| session.buffered_tail_is_empty(frame, timing))
+    }
+
     /// When a buffered frame became contiguous, for stall diagnostics.
     pub fn frame_received_at(&self, frame: u32) -> Option<Instant> {
         self.sequenced.as_ref()?.frame_received_at(frame)
@@ -1181,6 +1197,29 @@ impl SequencedSession {
         self.sent_commands
     }
 
+    /// OutList retains the submitted prefix until its ACK arrives. Only a
+    /// suffix that can enter the window is new work for the input fast path.
+    pub(super) fn has_fresh_input(&self, local_count: usize, transport: &LanUdpTransport) -> bool {
+        local_count != 0
+            && self.started
+            && !self.failed()
+            && self.watch.is_none()
+            && !self.restoring
+            && self.current.is_some_and(|(context, _)| context.frame != 0)
+            && local_count
+                > self
+                    .submissions
+                    .iter()
+                    .map(|batch| batch.records.len())
+                    .sum::<usize>()
+            && (self.submissions.len()
+                < vera20k_relay_protocol::ClientSession::ORDERING_SUBMISSION_WINDOW
+                || self.submissions.front().is_some_and(|pending| {
+                    matches!(pending.batch, SubmissionBatch::Sealed(id)
+                        if id <= transport.ordering_accepted_through().unwrap_or(0))
+                }))
+    }
+
     pub(super) fn command_traces(&self) -> &VecDeque<CommandDeliveryTrace> {
         &self.command_traces
     }
@@ -1219,12 +1258,37 @@ impl SequencedSession {
         }
     }
 
-    fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+    fn buffered_frame(&self, frame: u32) -> Option<&CommittedFrame> {
         let offset = frame.checked_sub(self.frames.front()?.frame)?;
         self.frames
             .get(offset as usize)
-            .filter(|item| item.frame == frame)?
-            .received_at
+            .filter(|item| item.frame == frame)
+    }
+
+    fn buffered_tail_is_empty(&self, frame: u32, timing: SequencedTiming) -> bool {
+        let Some(offset) = timing.frame.checked_sub(frame) else {
+            return false;
+        };
+        offset < timing.turn_frames.saturating_sub(1)
+            && (frame..=timing.frame).all(|n| {
+                self.buffered_frame(n).is_some_and(|f| {
+                    f.received_at == Some(timing.received_at)
+                        && f.records.is_empty()
+                        && f.lost.is_empty()
+                        && f.speed.is_none()
+                        && f.pauses.is_empty()
+                        && f.desync.is_none()
+                })
+            })
+    }
+
+    fn buffered_frame_has_commands(&self, frame: u32) -> bool {
+        self.buffered_frame(frame)
+            .is_some_and(|item| !item.records.is_empty())
+    }
+
+    fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        self.buffered_frame(frame)?.received_at
     }
 
     pub(super) fn timing(&self) -> Option<SequencedTiming> {
@@ -3297,6 +3361,76 @@ mod stall_tests {
 mod delivery_counter_tests {
     use super::fixtures::session_for;
     use super::*;
+
+    #[test]
+    fn only_a_contiguous_frame_with_commands_requests_a_wake() {
+        let mut session = session_for(&[0, 1]);
+        let at = Instant::now();
+        let end = |sequence, frame| OrderEvent::Entry(OrderEntry::FrameEnd { sequence, frame });
+        let batch = OrderEvent::Entry(OrderEntry::Batch {
+            sequence: 2,
+            frame: 2,
+            source: 1,
+            batch_id: 1,
+            bytes: vec![crate::sim::command::DESTRUCT_OPCODE],
+        });
+        session.receive(batch, at).unwrap();
+        session.receive(end(3, 2), at).unwrap();
+        session.assemble().unwrap();
+        assert!(!session.buffered_frame_has_commands(2));
+        session.receive(end(1, 1), at).unwrap();
+        session.receive(end(4, 3), at).unwrap();
+        session.assemble().unwrap();
+        assert!(!session.buffered_frame_has_commands(1));
+        assert!(session.buffered_frame_has_commands(2));
+        assert!(!session.buffered_frame_has_commands(3));
+        assert_eq!(session.frame_received_at(2), Some(at));
+        let timing = SequencedTiming {
+            turn_frames: 3,
+            ..session.timing().unwrap()
+        };
+        assert!(!session.buffered_tail_is_empty(2, timing));
+        assert!(session.buffered_tail_is_empty(3, timing));
+        session.frames.drain(..2);
+        assert!(!session.buffered_frame_has_commands(2));
+        assert!(!session.buffered_tail_is_empty(2, timing));
+    }
+
+    #[test]
+    fn spacing_requires_an_intact_empty_suffix_without_control_markers() {
+        let mut session = session_for(&[0, 1]);
+        let at = Instant::now();
+        for frame in 1..=3 {
+            session
+                .receive(
+                    OrderEvent::Entry(OrderEntry::FrameEnd {
+                        sequence: frame.into(),
+                        frame,
+                    }),
+                    at,
+                )
+                .unwrap();
+        }
+        session.assemble().unwrap();
+        let timing = SequencedTiming {
+            turn_frames: 3,
+            ..session.timing().unwrap()
+        };
+        assert!(!session.buffered_tail_is_empty(1, timing));
+        assert!(session.buffered_tail_is_empty(2, timing));
+        assert!(!session.buffered_tail_is_empty(4, timing));
+        session.frames[2].pauses.push(MatchPauseChange {
+            house: 1,
+            paused: true,
+        });
+        assert!(!session.buffered_tail_is_empty(2, timing));
+        session.frames[2].pauses.clear();
+        session.frames[2].lost.push(1);
+        assert!(!session.buffered_tail_is_empty(2, timing));
+        session.frames[2].lost.clear();
+        session.frames[1].received_at = None;
+        assert!(!session.buffered_tail_is_empty(2, timing));
+    }
 
     #[test]
     fn one_drain_retains_each_contiguous_frame_receipt() {

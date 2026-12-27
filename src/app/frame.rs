@@ -1647,13 +1647,9 @@ impl App {
         }
     }
 
-    /// The next canonical frame and the committed frontier while that frame
-    /// is due now, so the draw may wait for it (`defer_online_render`).
-    /// The render continuation is allowed only outside every modal, focus
-    /// freeze, exact-step and terminal path. The sequencer remains frame
-    /// authority. A visible window without focus still catches up: it takes
-    /// no player input, and skipping its draws changes no simulation state.
-    pub(super) fn next_online_render_frame(
+    /// Share the modal and simulation gates between draw continuation and
+    /// an early wake for a buffered relay frame.
+    fn visible_online_frames(
         platform: &PlatformState,
         frame_step: &DebugFrameStep,
         frontend: &FrontendState,
@@ -1694,25 +1690,68 @@ impl App {
         }
         let frame = sim.session().binary_frame();
         let frontier = live.committed_frontier();
-        if let Some(inputs) =
-            crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
-                platform,
-                frame_step,
-                match_state,
-                frame,
-                crate::app::match_runtime::frame_pacer::wall_clock_ms(),
-            )
-            && !platform.frame_pacer.online_frame_due(
-                Instant::now(),
-                frame,
-                frontier,
-                inputs.timing,
-                inputs.recovery.is_some(),
-            )
+        (frame > 0).then_some((frame, frontier))
+    }
+
+    pub(super) fn next_buffered_frame_wake(
+        platform: &PlatformState,
+        frame_step: &DebugFrameStep,
+        frontend: &FrontendState,
+        matched: &MatchState,
+        now: Instant,
+    ) -> Option<Instant> {
+        let live = matched.live_network.as_ref()?;
+        if !live.uses_sequenced_lockstep() || live.is_watching() || matched.sim_runtime.is_lent() {
+            return None;
+        }
+        let (frame, frontier) =
+            Self::visible_online_frames(platform, frame_step, frontend, matched)?;
+        let timing = live.sequenced_timing()?;
+        let pacer = &platform.frame_pacer;
+        let resume = pacer.closes_frame_stall(frame, frontier, timing) && !live.restoring_match();
+        if !resume
+            && !live.buffered_frame_has_commands(frame)
+            && !pacer.has_buffered_clock_anchor(frame)
         {
             return None;
         }
-        (frame > 0).then_some((frame, frontier))
+        let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
+        if live.recovery_status(now_ms, frame).is_some() {
+            return None;
+        }
+        if resume {
+            return Some(now);
+        }
+        pacer.buffered_frame_wake(now, frame, frontier, timing)
+    }
+
+    /// The next canonical frame and the committed frontier while that frame
+    /// is due now, so the draw may wait for it (`defer_online_render`).
+    /// The render continuation is allowed only outside every modal, focus
+    /// freeze, exact-step and terminal path. The sequencer remains frame
+    /// authority. A visible window without focus still catches up: it takes
+    /// no player input, and skipping its draws changes no simulation state.
+    pub(super) fn next_online_render_frame(
+        platform: &PlatformState,
+        frame_step: &DebugFrameStep,
+        frontend: &FrontendState,
+        match_state: &MatchState,
+    ) -> Option<(u32, u32)> {
+        let (frame, frontier) =
+            Self::visible_online_frames(platform, frame_step, frontend, match_state)?;
+        if let Some(inputs) = crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
+            platform,
+            frame_step,
+            match_state,
+            frame,
+            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+        ) && !platform
+            .frame_pacer
+            .online_input_due(Instant::now(), frame, frontier, inputs)
+        {
+            return None;
+        }
+        Some((frame, frontier))
     }
 
     /// Whether a catching-up watcher has at least one committed online frame

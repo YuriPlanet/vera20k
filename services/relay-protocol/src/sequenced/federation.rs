@@ -13,7 +13,14 @@
 
 use super::*;
 
+mod commands;
+#[cfg(feature = "federation-fec")]
+mod fec;
+mod frame;
 mod outcome;
+#[cfg(feature = "federation-fec")]
+pub use fec::FederationFec;
+use frame::{Contribution, Header, Receipts, Setup};
 pub(super) use outcome::Terminal;
 pub use outcome::{FEDERATION_LOST, FederationOutcome};
 
@@ -26,10 +33,10 @@ const WRAP_DOMAIN: &[u8] = b"VERA20k relay federation wrap v1\0";
 const ADJUDICATED_DOMAIN: &[u8] = b"VERA20k relay adjudicated federation roster v1\0";
 const ROSTER_DOMAIN: &[u8] = b"VERA20k relay federation roster v1\0";
 // The magic's digit, `VF<digit>L`, carries the link version and the marking
-// together: this version is VF1L unmarked and VF2L marked. Bump the version
+// together: this version is VF3L unmarked and VF4L marked. Bump the version
 // whenever the layout or meaning of an existing link kind changes: the FRAME
 // header and its entries, a coordinator control batch, DATA, PACE, CHECKSUM or
-// SILENCE. A bump moves both magics to digits no build has used (VF3L and VF4L
+// SILENCE. A bump moves both magics to digits no build has used (VF5L and VF6L
 // next; docs/en/lobby-protocol.md names the marked one), so no two versions share
 // a digit. A relay refuses a packet it cannot read: one refused FRAME stalls
 // the merged stream, and refused reports leave desyncs and slow players
@@ -38,8 +45,8 @@ const ROSTER_DOMAIN: &[u8] = b"VERA20k relay federation roster v1\0";
 // 32-byte link header and LINK_DOMAIN stay the same in every version, so a
 // relay authenticates another version's packet and refuses the startup.
 const LINK_DOMAIN: &[u8] = b"VERA20k relay federation link v1\0";
-const LINK_MAGIC: &[u8; 4] = b"VF1L";
-const MARKED_LINK_MAGIC: &[u8; 4] = b"VF2L";
+const LINK_MAGIC: &[u8; 4] = b"VF3L";
+const MARKED_LINK_MAGIC: &[u8; 4] = b"VF4L";
 // They differ only in the digit: is_link_packet knows both by the rest.
 const _: () = assert!(
     LINK_MAGIC[0] == MARKED_LINK_MAGIC[0]
@@ -54,7 +61,7 @@ const CANCEL_START: u8 = 1;
 // match.
 const MATCH_FAILED: u8 = 2;
 const MATCH_STARTED: u8 = 4;
-// Link packets go out at least every 50 ms; a coordinator this quiet is gone.
+// During loading the coordinator sends every 50 ms.
 const COORDINATOR_SILENCE_MS: u64 = 10_000;
 const DATA_KIND: u8 = 1;
 // A follower's players' latest pace reports, for the coordinator.
@@ -69,26 +76,46 @@ const CHECKSUM_FORWARD_ENTRY: usize = 9;
 // Reports a follower holds for one link pass; 64 fit one link datagram.
 pub(super) const FORWARD_CHECKSUMS: usize = 64;
 // VERA: every relay tells every other when it last heard its active players
-// (README "Silence"): source, LE age u32. A relay that never sends this
-// kind, an older one, has its players' silence left untold.
+// (README "Silence"): source, LE age u32. VF3L/VF4L include Behind in
+// the same report. Kind 5 stays reserved.
 const SILENCE_KIND: u8 = 4;
 const SILENCE_FORWARD_MS: u64 = 500;
 const SILENCE_ENTRY: usize = 5;
-// VERA: with each silence report, every relay tells every other which of its
-// active players it names as unable to keep up (README "Behind"): LE sources
-// u32. A relay that never sends this kind, an older one, leaves its players'
-// lag untold.
-const BEHIND_KIND: u8 = 5;
-const FRAME_HEADER: usize = 86;
 const ENTRY_HEADER: usize = 15;
 // A seal sends at once; this only paces startup, acks and clock samples.
 const LINK_INTERVAL_MS: u64 = 50;
-// A packet carrying entries goes out twice, so one lost datagram costs no
-// frame. A bare seal goes once: the next seal, one frame later, covers it.
+// New entries and retries go out twice, so one lost datagram costs no
+// frame. A seal with no new work goes once, even if it carries a repeat.
 const LINK_COPIES: usize = 2;
 const LINK_PACKETS: usize = 4;
-// Entries go again once their acknowledgement is overdue: a round trip, the
-// link interval within which the peer sends it, and as much again for jitter.
+// Include entry headers in the history budget. Preserve space for new entries.
+const PIGGYBACK_BYTES: usize = 150;
+// Cover two maximum-size ordinary entries, but never let a single large
+// entry bypass its separate loss, timing and credit checks.
+const HISTORY_BYTES: usize = 2 * PIGGYBACK_BYTES;
+const REPEAT_WINDOW_MS: u64 = 150;
+const FRAME_ENTRY_BYTES: usize = MAX_DATAGRAM - LINK_HEADER - MAC_LEN - frame::MAX_HEADER;
+// Optional large history gets at most one second of credit per direction.
+const LARGE_REPEAT_BYTES_PER_SECOND: u64 = 1500;
+// Large history may outlast a request for faster seals. An RTT spike
+// suspends this extra traffic for the same window.
+const LARGE_REPEAT_HOLD_MS: u64 = 4000;
+// About one turn above the recent minimum suggests queueing.
+const HISTORY_RTT_RISE_MS: u64 = 64;
+const LONG_RTT_MS: u64 = 100;
+// A normal 15 Hz stream already provides a clock and ACK every 66-67 ms.
+// Between seals add a second chance near mid-turn on a fragile link.
+const IDLE_INTERVAL_MS: u64 = 100;
+const FAST_INTERVAL_MS: u64 = 36;
+const BUSY_REPEAT_WINDOW_MS: u64 = 3 * FAST_INTERVAL_MS;
+const REQUEST_REFRESH: u8 = 32;
+const REFRESH_HOLD_MS: u64 = 2000;
+// A round-trip excursion of half a startup heartbeat leaves little
+// slack to recover a missing seal within the next turn.
+const RTT_EXCURSION_MS: u64 = LINK_INTERVAL_MS / 2;
+// Ignore reordering within one send pass or between closely spaced seals.
+const GAP_REORDER_MS: u64 = 16;
+// Without a gap report, allow a round trip and up to one idle interval.
 const RESEND_MARGIN_MS: u64 = 2 * LINK_INTERVAL_MS;
 const CLOCK_SAMPLES: usize = 32;
 // Before the coordinator has a round trip to every relay.
@@ -204,6 +231,7 @@ fn sign_federation_roster(
 
 /// What a relay tells its peers about its own part of the match.
 pub(super) struct LinkView {
+    allow_extra_history: bool,
     pub ready: u32,
     pub agreement: [u8; 32],
     pub cancelled: bool,
@@ -220,6 +248,47 @@ pub(super) struct LinkView {
     pub behind: u32,
 }
 
+// Every retained body has already passed authentication, size and entry checks.
+// Keep one maximal contiguous span per starting cursor, including empty seals.
+const REORDER_LIMIT: usize = 32;
+
+struct BufferedFrame {
+    end: u64,
+    sealed: u32,
+    body: Box<[u8]>,
+}
+
+/// One optional extension of an already scheduled seal. Entries stay in
+/// the normal outbox and the original retry deadline never moves.
+#[derive(Default)]
+struct LargeRepeat {
+    loss_until: u64,
+    resume_at: u64,
+    // End cursor of the newest flight already considered for a repeat.
+    through: u64,
+    // Virtual finish time at the allowed byte rate, not a send deadline.
+    paid_until: u64,
+}
+
+impl LargeRepeat {
+    fn spend(&mut self, now: u64, bytes: usize) -> bool {
+        let cost = (bytes as u64 * 1000).div_ceil(LARGE_REPEAT_BYTES_PER_SECOND);
+        let finish = self.paid_until.max(now).saturating_add(cost);
+        if finish.saturating_sub(now) > 1000 {
+            return false;
+        }
+        self.paid_until = finish;
+        true
+    }
+}
+
+// Logical bytes determine which history is eligible. Wire bytes determine
+// what fits alongside new work and what an extension costs.
+enum RepeatBudget {
+    Ordinary { room: usize, expand: bool },
+    Extended,
+}
+
 struct Link {
     index: u8,
     endpoint: SocketAddrV4,
@@ -227,12 +296,25 @@ struct Link {
     sent: u64,
     received: ReplayWindow,
     // Our contributions this relay holds; theirs we hold.
-    acked: u64,
+    receipts: Receipts,
     inbox_next: u64,
+    pending_frames: BTreeMap<u64, BufferedFrame>,
     // Our first contribution not yet sent, and (end, time) of each send of
     // entries this relay has not acknowledged.
     sent_next: u64,
     flights: VecDeque<(u64, u64)>,
+    large_repeat: LargeRepeat,
+    // On a struggling direction keep the extra history for completing
+    // the frame at the original 150-byte boundary.
+    same_frame_until: u64,
+    // Our latest FRAME send time echoed by the peer, in our clock.
+    echoed_ms: u64,
+    // At most one early resend per missing outbound entry, and one prompt
+    // acknowledgement per missing inbound entry.
+    retried_at_ack: Option<u64>,
+    reported_gap: Option<u64>,
+    #[cfg(feature = "federation-fec")]
+    fec: Option<Box<fec::State>>,
     // Silent past a player's limit after the start; its sources departed.
     lost: bool,
     // It reports when it last heard its players.
@@ -253,11 +335,180 @@ struct Link {
     samples: Vec<(u64, i64)>,
     next_sample: usize,
     last_sent: Option<(u64, u32)>,
+    // Cumulative cursor carried by our last FRAME, including a piggybacked ACK.
+    last_ack_sent: u64,
+    // Local request deadline and the peer's last request flag. Only
+    // locally observed loss or jitter can extend our own request.
+    request_until: u64,
+    refresh: bool,
 }
 
 impl Link {
+    fn remember(&mut self, first: u64, end: u64, sealed: u32, body: &[u8]) {
+        if let Some(old) = self.pending_frames.get(&first) {
+            if (end, sealed) <= (old.end, old.sealed) {
+                return;
+            }
+        } else if self.pending_frames.len() >= REORDER_LIMIT {
+            // Never withdraw a selective acknowledgement. Overflow stays
+            // unacknowledged and recoverable through the normal retry path.
+            return;
+        }
+        self.pending_frames.insert(
+            first,
+            BufferedFrame {
+                end,
+                sealed,
+                body: body.into(),
+            },
+        );
+    }
+
+    fn interval(&self, now: u64, sealing: bool, rtt: Option<u64>) -> u64 {
+        if !sealing || self.sealed == 0 {
+            return LINK_INTERVAL_MS;
+        }
+        // Even a peer with no orders must keep its seals flowing. Refresh
+        // both ways during local trouble, and once for a newly advanced ACK.
+        if now < self.request_until
+            || self.inbox_next > self.last_ack_sent
+            || (self.refresh
+                && self
+                    .echo
+                    .is_some_and(|(_, at)| now.saturating_sub(at) < REFRESH_HOLD_MS))
+            || (rtt.is_some_and(|rtt| rtt >= LONG_RTT_MS)
+                && self
+                    .flights
+                    .back()
+                    .is_some_and(|&(_, at)| now.saturating_sub(at) < REPEAT_WINDOW_MS))
+        {
+            return FAST_INTERVAL_MS;
+        }
+        if !self.pending_frames.is_empty() || !self.flights.is_empty() {
+            return LINK_INTERVAL_MS;
+        }
+        IDLE_INTERVAL_MS
+    }
+
     fn best_sample(&self) -> Option<(u64, i64)> {
         self.samples.iter().copied().min_by_key(|&(rtt, _)| rtt)
+    }
+
+    fn limit_history(&mut self, now: u64, rtt: u64) {
+        self.same_frame_until = now.saturating_add(rtt.saturating_mul(2));
+    }
+
+    /// Only a FRAME with no new work can also carry large entries.
+    /// Stay inside the latest flight even if several older flights still fit.
+    fn extend_repeat(
+        &mut self,
+        outbox: &VecDeque<Contribution>,
+        base: u64,
+        now: u64,
+        normal: u64,
+    ) -> u64 {
+        let Some(&(end, sent)) = self.flights.back() else {
+            return normal;
+        };
+        if end <= self.large_repeat.through
+            || now < self.large_repeat.resume_at
+            || now >= self.large_repeat.loss_until
+            || !(FAST_INTERVAL_MS..REPEAT_WINDOW_MS).contains(&now.saturating_sub(sent))
+        {
+            return normal;
+        }
+        self.large_repeat.through = end;
+        let start = self
+            .flights
+            .iter()
+            .rev()
+            .nth(1)
+            .map_or(base, |&(end, _)| end);
+        let first = self
+            .repeat_from(outbox, base, now, RepeatBudget::Extended)
+            .max(start);
+        if first >= normal {
+            return normal;
+        }
+        let entries = outbox.range((first - base) as usize..(end - base) as usize);
+        if !entries
+            .clone()
+            .any(|entry| entry.original_len > PIGGYBACK_BYTES)
+        {
+            return normal;
+        }
+        let bytes = entries.map(|entry| entry.wire.len()).sum();
+        if self.large_repeat.spend(now, bytes) {
+            first
+        } else {
+            normal
+        }
+    }
+
+    /// Reuse a scheduled packet even when the next turn has new orders.
+    /// Include a contiguous suffix only. Never delay or split new data to
+    /// make room for a repeat, and never move the original retry deadline.
+    fn repeat_from(
+        &self,
+        outbox: &VecDeque<Contribution>,
+        base: u64,
+        now: u64,
+        budget: RepeatBudget,
+    ) -> u64 {
+        let mut first = self.sent_next;
+        let same_frame = now < self.same_frame_until
+            && matches!(budget, RepeatBudget::Ordinary { expand: true, .. });
+        // Packets with new entries go out twice. Under pressure, leave
+        // older repeats to the single-copy refreshes.
+        let window = if same_frame && self.sent_next < base + outbox.len() as u64 {
+            BUSY_REPEAT_WINDOW_MS
+        } else {
+            REPEAT_WINDOW_MS
+        };
+        let (mut wire, mut logical, max_entry) = match budget {
+            RepeatBudget::Ordinary { room, expand } => {
+                let total = if expand {
+                    HISTORY_BYTES
+                } else {
+                    PIGGYBACK_BYTES
+                };
+                (room, total, PIGGYBACK_BYTES)
+            }
+            RepeatBudget::Extended => (FRAME_ENTRY_BYTES, usize::MAX, usize::MAX),
+        };
+        for i in (0..self.flights.len()).rev() {
+            let (end, sent) = self.flights[i];
+            if now.saturating_sub(sent) >= window {
+                break;
+            }
+            let start = if i == 0 {
+                self.receipts.next
+            } else {
+                self.flights[i - 1].0.max(self.receipts.next)
+            };
+            for cursor in (start..end).rev() {
+                if self.receipts.includes(cursor) {
+                    return first;
+                }
+                let entry = &outbox[(cursor - base) as usize];
+                if entry.wire.len() > wire || entry.original_len > logical.min(max_entry) {
+                    return first;
+                }
+                // On an impaired link never cross a frame boundary with
+                // the extra allowance. Keep the ordinary byte budget.
+                if same_frame
+                    && logical - entry.original_len < HISTORY_BYTES - PIGGYBACK_BYTES
+                    && first < self.sent_next
+                    && entry.frame != outbox[(first - base) as usize].frame
+                {
+                    return first;
+                }
+                first = cursor;
+                wire -= entry.wire.len();
+                logical -= entry.original_len;
+            }
+        }
+        first
     }
 }
 
@@ -272,8 +523,8 @@ pub(crate) struct Federation {
     peer_failed: bool,
     link: SecretKey,
     links: Vec<Link>,
-    // This relay's sealed contributions, (frame, encoded entry), from `outbox_base`.
-    outbox: VecDeque<(u32, Vec<u8>)>,
+    // This relay's sealed contributions from `outbox_base`.
+    outbox: VecDeque<Contribution>,
     outbox_base: u64,
     // When a follower last moved its start toward the coordinator's.
     slewed_ms: u64,
@@ -332,10 +583,18 @@ impl Federation {
                 sources,
                 sent: 0,
                 received: ReplayWindow::default(),
-                acked: 0,
+                receipts: Receipts::default(),
                 inbox_next: 0,
+                pending_frames: BTreeMap::new(),
                 sent_next: 0,
                 flights: VecDeque::new(),
+                large_repeat: LargeRepeat::default(),
+                same_frame_until: 0,
+                echoed_ms: 0,
+                retried_at_ack: None,
+                reported_gap: None,
+                #[cfg(feature = "federation-fec")]
+                fec: None,
                 lost: false,
                 reports_silence: false,
                 behind: 0,
@@ -349,6 +608,9 @@ impl Federation {
                 samples: Vec::with_capacity(CLOCK_SAMPLES),
                 next_sample: 0,
                 last_sent: None,
+                last_ack_sent: 0,
+                request_until: 0,
+                refresh: false,
             })
             .collect();
         Ok(Self {
@@ -412,13 +674,8 @@ impl Federation {
     }
 
     pub(super) fn contribute(&mut self, frame: u32, source: u8, batch_id: u64, opaque: &[u8]) {
-        let mut entry = Vec::with_capacity(ENTRY_HEADER + opaque.len());
-        entry.extend_from_slice(&frame.to_le_bytes());
-        entry.push(source);
-        entry.extend_from_slice(&batch_id.to_le_bytes());
-        entry.extend_from_slice(&(opaque.len() as u16).to_le_bytes());
-        entry.extend_from_slice(opaque);
-        self.outbox.push_back((frame, entry));
+        self.outbox
+            .push_back(Contribution::new(frame, source, batch_id, opaque));
     }
 
     /// A frame is complete once every relay still linked has sealed it.
@@ -659,8 +916,7 @@ impl Federation {
     }
 
     /// Link packets due this pass: at each new seal, and otherwise paced.
-    /// Each entry goes once, and again only once its acknowledgement is
-    /// overdue; a relay that misses one ignores what follows until then.
+    /// Retry the unacknowledged prefix on evidence of a gap or on timeout.
     pub(super) fn frames(&mut self, view: &LinkView, now_ms: u64) -> Vec<ForwardDatagram> {
         let mut output = Vec::new();
         let outbox_end = self.outbox_base + self.outbox.len() as u64;
@@ -668,7 +924,7 @@ impl Federation {
             .links
             .iter()
             .filter(|link| !link.lost)
-            .map(|link| link.acked)
+            .map(|link| link.receipts.next)
             .min()
             .unwrap_or(outbox_end);
         while self.outbox_base < held && self.outbox.pop_front().is_some() {
@@ -682,21 +938,23 @@ impl Federation {
             while link
                 .flights
                 .front()
-                .is_some_and(|&(end, _)| end <= link.acked)
+                .is_some_and(|&(end, _)| end <= link.receipts.next)
             {
                 link.flights.pop_front();
             }
-            let overdue = link
-                .best_sample()
-                .map_or(UNMEASURED_LINK_MS, |(rtt, _)| rtt)
-                + RESEND_MARGIN_MS;
-            let resend = link
-                .flights
-                .front()
-                .is_some_and(|&(_, at)| now_ms.saturating_sub(at) >= overdue);
+            let rtt = link.best_sample().map(|(rtt, _)| rtt);
+            let overdue = rtt.unwrap_or(UNMEASURED_LINK_MS) + RESEND_MARGIN_MS;
+            // A later FRAME reached the peer, but its cumulative ACK still
+            // falls inside this flight. Reuse the normal ordered retry path.
+            let resend = link.flights.front().is_some_and(|&(_, at)| {
+                now_ms.saturating_sub(at) >= overdue
+                    || (link.retried_at_ack != Some(link.receipts.next)
+                        && link.echoed_ms.saturating_sub(at) >= GAP_REORDER_MS)
+            });
             if !resend
                 && link.last_sent.is_some_and(|(at, sealed)| {
-                    sealed == view.sealed && now_ms.saturating_sub(at) < LINK_INTERVAL_MS
+                    sealed == view.sealed
+                        && now_ms.saturating_sub(at) < link.interval(now_ms, view.sealed != 0, rtt)
                 })
             {
                 continue;
@@ -712,23 +970,84 @@ impl Federation {
                     now_ms.saturating_sub(received).min(u64::from(u32::MAX)) as u32,
                 )
             });
-            let acknowledged = link.inbox_next;
-            let mut first = if resend {
-                link.acked
+            let mut header = Header {
+                flags: (if view.cancelled { CANCEL_START } else { 0 })
+                    | if now_ms < link.request_until {
+                        REQUEST_REFRESH
+                    } else {
+                        0
+                    }
+                    | if self.adjudicated {
+                        view.adjudicated_flags
+                    } else {
+                        0
+                    },
+                ack: link.inbox_next,
+                sent: now_ms,
+                echo: echo_ms,
+                hold: echo_hold,
+                // Both peers have evidence of a running match before omitting
+                // the start time. A follower missing the start still gets it.
+                setup: (view.sealed == 0 || link.sealed == 0 || view.cancelled).then_some(Setup {
+                    ready: view.ready & self.local,
+                    start_at,
+                    agreement: view.agreement,
+                }),
+                sack: link.selective(),
+                ..Header::default()
+            };
+            // Splitting may change both the first cursor and the seal width.
+            // Reserve their largest encodings before packing any entries.
+            let capacity = FRAME_ENTRY_BYTES;
+            let receipts = link.receipts;
+            let sent_next = link.sent_next;
+            let sent_from = if resend { receipts.next } else { sent_next };
+            // Repair the oldest flight and holes proven by later receipts.
+            // Newer flights missing no known data retain their own timers.
+            let repair_end = if resend {
+                let covered = if receipts.bits == 0 {
+                    receipts.next
+                } else {
+                    receipts.next + u64::from(65 - receipts.bits.leading_zeros())
+                };
+                link.flights[0].0.max(covered)
             } else {
-                link.acked.max(link.sent_next)
+                0
+            };
+            let mut repaired_to = sent_from;
+            let mut first = sent_from;
+            if !resend && rtt.is_some_and(|rtt| rtt >= LONG_RTT_MS) && !link.flights.is_empty() {
+                let mut room = capacity;
+                for entry in self.outbox.range((sent_from - self.outbox_base) as usize..) {
+                    room = room.saturating_sub(entry.wire.len());
+                    if room == 0 {
+                        break;
+                    }
+                }
+                first = link.repeat_from(
+                    &self.outbox,
+                    self.outbox_base,
+                    now_ms,
+                    RepeatBudget::Ordinary {
+                        room,
+                        expand: view.allow_extra_history,
+                    },
+                );
+                if view.allow_extra_history && sent_next == outbox_end {
+                    first = link.extend_repeat(&self.outbox, self.outbox_base, now_ms, first);
+                }
             }
-            .max(self.outbox_base);
-            let sent_from = first;
             for _ in 0..LINK_PACKETS {
                 let mut entries = Vec::new();
                 let mut count = 0u8;
                 let mut next = first;
                 while next < outbox_end && count < u8::MAX {
-                    let entry = &self.outbox[(next - self.outbox_base) as usize].1;
-                    if LINK_HEADER + FRAME_HEADER + entries.len() + entry.len() + MAC_LEN
-                        > MAX_DATAGRAM
+                    if resend && next < sent_next && (next >= repair_end || receipts.includes(next))
                     {
+                        break;
+                    }
+                    let entry = &self.outbox[(next - self.outbox_base) as usize].wire;
+                    if entries.len() + entry.len() > capacity {
                         break;
                     }
                     entries.extend_from_slice(entry);
@@ -740,44 +1059,62 @@ impl Federation {
                 let sealed = if next == outbox_end {
                     view.sealed
                 } else {
-                    self.outbox[(next - self.outbox_base) as usize].0 - 1
+                    self.outbox[(next - self.outbox_base) as usize].frame - 1
                 };
-                let mut payload = Vec::with_capacity(FRAME_HEADER + entries.len());
-                payload.extend_from_slice(&(view.ready & self.local).to_le_bytes());
-                let mut flags = if view.cancelled { CANCEL_START } else { 0 };
-                if self.adjudicated {
-                    flags |= view.adjudicated_flags;
-                }
-                payload.push(flags);
-                payload.extend_from_slice(&start_at.to_le_bytes());
-                payload.extend_from_slice(&now_ms.to_le_bytes());
-                payload.extend_from_slice(&echo_ms.to_le_bytes());
-                payload.extend_from_slice(&echo_hold.to_le_bytes());
-                payload.extend_from_slice(&acknowledged.to_le_bytes());
-                payload.extend_from_slice(&first.to_le_bytes());
-                payload.extend_from_slice(&sealed.to_le_bytes());
-                payload.extend_from_slice(&view.agreement);
-                payload.push(count);
-                payload.extend_from_slice(&entries);
-                for _ in 0..if count == 0 { 1 } else { LINK_COPIES } {
+                header.first = first;
+                header.sealed = sealed;
+                header.count = count;
+                let payload = header.encode(&entries);
+                let copies = if next <= sent_from { 1 } else { LINK_COPIES };
+                for _ in 0..copies {
                     if let Ok(datagram) = self.packet(position, FRAME_KIND, &payload) {
                         output.push(datagram);
                     }
                 }
                 first = next;
-                if next == outbox_end {
+                if resend {
+                    repaired_to = first.min(repair_end);
+                    while first < repair_end && receipts.includes(first) {
+                        first += 1;
+                    }
+                    if first >= repair_end {
+                        first = first.max(sent_next);
+                    }
+                }
+                if first == outbox_end {
                     break;
                 }
             }
             let link = &mut self.links[position];
             if resend {
-                link.flights.clear();
+                if link.retried_at_ack == Some(receipts.next) {
+                    // A second repair at one cursor has already waited for
+                    // the normal timeout. Keep the repair itself unchanged.
+                    link.limit_history(now_ms, rtt.unwrap_or(UNMEASURED_LINK_MS));
+                }
+                link.retried_at_ack = Some(receipts.next);
+                link.large_repeat.loss_until = now_ms.saturating_add(LARGE_REPEAT_HOLD_MS);
+                link.large_repeat.through = sent_next;
+                for (end, sent) in &mut link.flights {
+                    *sent = now_ms;
+                    if *end >= repaired_to {
+                        break;
+                    }
+                }
             }
-            if first > sent_from {
+            if first > sent_next {
+                if sent_next == 0 {
+                    // Measure the loaded link before adding optional traffic.
+                    link.large_repeat.resume_at = link
+                        .large_repeat
+                        .resume_at
+                        .max(now_ms.saturating_add(REFRESH_HOLD_MS));
+                }
                 link.flights.push_back((first, now_ms));
+                link.sent_next = first;
             }
-            link.sent_next = first;
             link.last_sent = Some((now_ms, view.sealed));
+            link.last_ack_sent = header.ack;
         }
         if self.own != 0
             && !view.paces.is_empty()
@@ -818,17 +1155,13 @@ impl Federation {
         if !view.silence.is_empty() {
             let mut payload = vec![(view.silence.len() / SILENCE_ENTRY) as u8];
             payload.extend_from_slice(&view.silence);
+            payload.extend_from_slice(&view.behind.to_le_bytes());
             for position in 0..self.links.len() {
                 if self.links[position].lost {
                     continue;
                 }
-                for (kind, payload) in [
-                    (SILENCE_KIND, &payload[..]),
-                    (BEHIND_KIND, &view.behind.to_le_bytes()[..]),
-                ] {
-                    if let Ok(datagram) = self.packet(position, kind, payload) {
-                        output.push(datagram);
-                    }
+                if let Ok(datagram) = self.packet(position, SILENCE_KIND, &payload) {
+                    output.push(datagram);
                 }
             }
             self.silence_sent_ms = Some(now_ms);
@@ -853,30 +1186,22 @@ impl Federation {
     ) -> Result<(), RelayError> {
         let count = usize::from(*payload.first().ok_or(RelayError::Malformed)?);
         let link = &mut self.links[position];
-        if payload.len() != 1 + count * SILENCE_ENTRY
-            || payload[1..]
+        let end = 1 + count * SILENCE_ENTRY;
+        let behind = read_u32(payload, end)?;
+        if payload.len() != end + 4
+            || behind & !link.sources != 0
+            || payload[1..end]
                 .chunks_exact(SILENCE_ENTRY)
                 .any(|entry| entry[0] >= MAX_PEERS || link.sources & (1 << entry[0]) == 0)
         {
             return Err(RelayError::Malformed);
         }
-        for entry in payload[1..].chunks_exact(SILENCE_ENTRY) {
+        for entry in payload[1..end].chunks_exact(SILENCE_ENTRY) {
             let source = &mut ordering.sources[usize::from(entry[0])];
             let heard = now_ms.saturating_sub(u64::from(read_u32(entry, 1)?));
             source.heard_ms = source.heard_ms.max(heard);
         }
         link.reports_silence = true;
-        Ok(())
-    }
-
-    /// Another relay's players it names as unable to keep up, of those it
-    /// homes.
-    fn receive_behind(&mut self, position: usize, payload: &[u8]) -> Result<(), RelayError> {
-        let link = self.links.get_mut(position).ok_or(RelayError::Malformed)?;
-        let behind = read_u32(payload, 0)?;
-        if payload.len() != std::mem::size_of::<u32>() || behind & !link.sources != 0 {
-            return Err(RelayError::Malformed);
-        }
         link.behind = behind;
         Ok(())
     }
@@ -968,126 +1293,159 @@ impl Federation {
         position: usize,
         payload: &[u8],
         ordering: Option<&mut OrderingRoom>,
-        now_ms: u64,
+        received_at: Option<u64>,
     ) -> Result<(), RelayError> {
-        if payload.len() < FRAME_HEADER
-            || payload[4]
-                > (if self.adjudicated {
-                    CANCEL_START | MATCH_FAILED | MATCH_STARTED
-                } else {
-                    CANCEL_START
-                })
-        {
-            return Err(RelayError::Malformed);
-        }
-        let ack = read_u64(payload, 33)?;
-        let first = read_u64(payload, 41)?;
-        let sealed = read_u32(payload, 49)?;
-        let sources = self.links[position].sources;
-        let from_coordinator = self.links[position].index == 0;
-        let mut entries = Vec::with_capacity(usize::from(payload[85]));
-        let mut offset = FRAME_HEADER;
-        for _ in 0..payload[85] {
-            if payload.len() < offset + ENTRY_HEADER {
-                return Err(RelayError::Malformed);
-            }
-            let frame = read_u32(payload, offset)?;
-            let source = payload[offset + 4];
-            let batch_id = read_u64(payload, offset + 5)?;
-            let length = usize::from(u16::from_le_bytes([
-                payload[offset + 13],
-                payload[offset + 14],
-            ]));
-            let end = offset + ENTRY_HEADER + length;
-            // The coordinator's control entries: a rate change, LE rate u16
-            // and the slow source, or a desync record's tail.
-            let control = source == CONTROL_SOURCE && from_coordinator;
-            if payload.len() < end
-                || frame == 0
-                || if control {
-                    match batch_id {
-                        RATE_BATCH => length != RATE_TAIL,
-                        DESYNC_BATCH => length != DESYNC_TAIL,
-                        // A new control batch bumps the link version
-                        // (LINK_MAGIC and MARKED_LINK_MAGIC).
-                        _ => true,
-                    }
-                } else if source >= MAX_PEERS || sources & (1 << source) == 0 {
-                    true
-                } else if batch_id == 0 {
-                    // A departure carries nothing, or 1 when silence ended it.
-                    length > 1 || (length == 1 && payload[offset + ENTRY_HEADER] != 1)
-                } else {
-                    length == 0 || length > ORDERING_BATCH_CAPACITY
+        let mut ordering = ordering;
+        self.apply_frame(position, payload, ordering.as_deref_mut(), received_at)?;
+        if let Some(ordering) = ordering {
+            // A late original, timeout repair or parity may bridge several
+            // gaps. Never replay ACKs, timing samples or liveness.
+            loop {
+                let link = &mut self.links[position];
+                let Some(entry) = link.pending_frames.first_entry() else {
+                    break;
+                };
+                if *entry.key() > link.inbox_next {
+                    break;
                 }
-            {
-                return Err(RelayError::Malformed);
+                let cached = entry.remove();
+                self.apply_frame(position, &cached.body, Some(ordering), None)?;
             }
-            entries.push((frame, source, batch_id, offset + ENTRY_HEADER..end));
-            offset = end;
         }
-        if offset != payload.len() || ack > self.outbox_base + self.outbox.len() as u64 {
+        Ok(())
+    }
+
+    fn apply_frame(
+        &mut self,
+        position: usize,
+        payload: &[u8],
+        ordering: Option<&mut OrderingRoom>,
+        received_at: Option<u64>,
+    ) -> Result<(), RelayError> {
+        let (header, input) = Header::split(payload, self.adjudicated)?;
+        let first = header.first;
+        let sealed = header.sealed;
+        let link = &mut self.links[position];
+        let sources = link.sources;
+        let from_coordinator = link.index == 0;
+        // Validate and restore the whole batch before acknowledging anything.
+        // Keep payload itself in wire form for the bounded reorder cache.
+        let entries = frame::read_entries(input, header.count, sources, from_coordinator)?;
+        let end = first
+            .checked_add(entries.len() as u64)
+            .ok_or(RelayError::Malformed)?;
+        let next = link.inbox_next;
+        let fresh = next.saturating_sub(first).min(entries.len() as u64) as usize;
+        if ordering.as_ref().is_some_and(|room| {
+            entries
+                .iter()
+                .skip(fresh)
+                .any(|entry| entry.frame <= room.head)
+        }) {
             return Err(RelayError::Malformed);
         }
-        let link = &mut self.links[position];
-        link.ready = read_u32(payload, 0)? & sources;
-        let flags = payload[4];
-        link.cancelled |= flags & CANCEL_START != 0;
-        if flags & MATCH_STARTED != 0 {
-            link.heard_started = Some(now_ms);
-            self.peer_failed |= flags & MATCH_FAILED != 0;
-        }
-        link.agreement = field(payload, 53)?;
-        if link.index == 0 {
-            link.start_at = read_u64(payload, 5)?;
-        }
-        let sent_ms = read_u64(payload, 13)?;
-        let echo_ms = read_u64(payload, 21)?;
-        if echo_ms != 0 && echo_ms <= now_ms {
-            let hold = u64::from(read_u32(payload, 29)?);
-            let rtt = (now_ms - echo_ms).saturating_sub(hold);
-            // Their clock minus ours, from the midpoints of both legs.
-            let offset = (2 * i128::from(sent_ms)
-                - i128::from(hold)
-                - i128::from(echo_ms)
-                - i128::from(now_ms))
-                / 2;
-            let sample = (
-                rtt,
-                offset.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
-            );
-            if link.samples.len() < CLOCK_SAMPLES {
-                link.samples.push(sample);
-            } else {
-                link.samples[link.next_sample] = sample;
+        if let Some(now_ms) = received_at {
+            let previous_ack = link.receipts.next;
+            link.receipts
+                .acknowledge(header.ack, header.sack, link.sent_next)?;
+            let flags = header.flags;
+            link.cancelled |= flags & CANCEL_START != 0;
+            if flags & MATCH_STARTED != 0 {
+                link.heard_started = Some(now_ms);
+                self.peer_failed |= flags & MATCH_FAILED != 0;
             }
-            link.next_sample = (link.next_sample + 1) % CLOCK_SAMPLES;
+            let sent_ms = header.sent;
+            let echo_ms = header.echo;
+            if let Some(setup) = header.setup
+                && link.echo.is_none_or(|(sent, _)| sent_ms >= sent)
+            {
+                link.ready = setup.ready & sources;
+                link.agreement = setup.agreement;
+                if link.index == 0 {
+                    link.start_at = setup.start_at;
+                }
+            }
+            let mut unstable = false;
+            if echo_ms != 0 && echo_ms <= now_ms {
+                link.echoed_ms = link.echoed_ms.max(echo_ms);
+                let hold = u64::from(header.hold);
+                let rtt = (now_ms - echo_ms).saturating_sub(hold);
+                if let Some((best, _)) = link.best_sample() {
+                    let rise = rtt.saturating_sub(best);
+                    unstable = rise > RTT_EXCURSION_MS;
+                    // RTT covers both directions. Require an outstanding
+                    // flight at least a round trip old and no ACK progress.
+                    if rise >= HISTORY_RTT_RISE_MS
+                        && link.receipts.next == previous_ack
+                        && link.flights.front().is_some_and(|&(end, at)| {
+                            end > previous_ack && now_ms.saturating_sub(at) >= best
+                        })
+                    {
+                        link.limit_history(now_ms, best);
+                    }
+                    if rise > HISTORY_RTT_RISE_MS {
+                        link.large_repeat.resume_at = now_ms.saturating_add(LARGE_REPEAT_HOLD_MS);
+                    }
+                }
+                // Their clock minus ours, from the midpoints of both legs.
+                let offset = (2 * i128::from(sent_ms)
+                    - i128::from(hold)
+                    - i128::from(echo_ms)
+                    - i128::from(now_ms))
+                    / 2;
+                let sample = (
+                    rtt,
+                    offset.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
+                );
+                if link.samples.len() < CLOCK_SAMPLES {
+                    link.samples.push(sample);
+                } else {
+                    link.samples[link.next_sample] = sample;
+                }
+                link.next_sample = (link.next_sample + 1) % CLOCK_SAMPLES;
+            }
+            if link.echo.is_none_or(|(sent, _)| sent_ms > sent) {
+                // Ignore the latest four sequence slots to allow reordering.
+                // Keep refresh active on persistently lossy connections even
+                // when the extra packets are hiding gaps in the seal stream.
+                let missing =
+                    link.received.maximum >= 36 && (link.received.seen >> 4) as u32 != u32::MAX;
+                if sealed != 0 && missing {
+                    link.large_repeat.loss_until = now_ms.saturating_add(LARGE_REPEAT_HOLD_MS);
+                }
+                if sealed != 0
+                    && (missing
+                        || unstable
+                        || link.echo.is_some_and(|(last, _)| {
+                            sent_ms - last > IDLE_INTERVAL_MS + GAP_REORDER_MS
+                        }))
+                {
+                    link.request_until = now_ms.saturating_add(REFRESH_HOLD_MS);
+                }
+                link.refresh = flags & REQUEST_REFRESH != 0;
+                link.echo = Some((sent_ms, now_ms));
+            }
         }
-        if link.echo.is_none_or(|(sent, _)| sent_ms > sent) {
-            link.echo = Some((sent_ms, now_ms));
-        }
-        link.acked = link.acked.max(ack);
         let Some(ordering) = ordering else {
             return Ok(());
         };
         if first > link.inbox_next {
+            link.remember(first, end, sealed, payload);
+            // Echo this later FRAME with the unchanged ACK on the next pass.
+            // Further packets beyond the same hole keep the normal cadence.
+            if link.reported_gap != Some(link.inbox_next) {
+                link.reported_gap = Some(link.inbox_next);
+                link.last_sent = None;
+            }
             return Ok(());
-        }
-        let fresh = (link.inbox_next - first) as usize;
-        if entries
-            .iter()
-            .skip(fresh)
-            .any(|(frame, ..)| *frame <= ordering.head)
-        {
-            return Err(RelayError::Malformed);
         }
         // A finished room already has every entry it will archive.
         if ordering.finished_at.is_none() {
-            for (frame, source, batch_id, range) in entries.iter().skip(fresh).cloned() {
-                ordering.accept_remote(frame, source, batch_id, &payload[range]);
+            for entry in entries.into_iter().skip(fresh) {
+                ordering.accept_remote(entry.frame, entry.source, entry.batch, &entry.data);
             }
         }
-        link.inbox_next = link.inbox_next.max(first + entries.len() as u64);
+        link.inbox_next = link.inbox_next.max(end);
         link.sealed = link.sealed.max(sealed);
         Ok(())
     }
@@ -1131,14 +1489,39 @@ impl RelayServer {
         }
         match kind {
             FRAME_KIND => {
-                federation.receive_frame(position, payload, room.ordering.as_mut(), now_ms)?;
+                federation.receive_frame(
+                    position,
+                    payload,
+                    room.ordering.as_mut(),
+                    Some(now_ms),
+                )?;
+                #[cfg(feature = "federation-fec")]
+                federation.accept_fec(
+                    position,
+                    read_u64(bytes, 21)?,
+                    kind,
+                    payload,
+                    room.ordering.as_mut(),
+                )?;
                 // Only the coordinator's cancel binds; it honours any request.
-                if payload[4] & CANCEL_START != 0
+                if payload[0] & CANCEL_START != 0
                     && room.ordering.is_none()
                     && (federation.own == 0 || federation.links[position].index == 0)
                 {
                     self.closed_startups.close(id, now);
                 }
+                self.advance_ordering_room(id, now_ms);
+                Ok(Vec::new())
+            }
+            #[cfg(feature = "federation-fec")]
+            fec::KIND => {
+                federation.accept_fec(
+                    position,
+                    read_u64(bytes, 21)?,
+                    kind,
+                    payload,
+                    room.ordering.as_mut(),
+                )?;
                 self.advance_ordering_room(id, now_ms);
                 Ok(Vec::new())
             }
@@ -1199,10 +1582,6 @@ impl RelayServer {
                 }
                 Ok(Vec::new())
             }
-            BEHIND_KIND => {
-                federation.receive_behind(position, payload)?;
-                Ok(Vec::new())
-            }
             _ => Err(RelayError::Malformed),
         }
     }
@@ -1219,8 +1598,21 @@ impl RelayServer {
                 federation.coordinate(ordering, now_ms);
                 federation.settle(ordering, &self.key, now_ms, now);
             }
+            // Leave room for a full pass of originals, including pace,
+            // checksums and silence, before spending any unreserved bytes.
+            let full_pass =
+                federation.links.len() * (LINK_PACKETS * LINK_COPIES + 3) * MAX_DATAGRAM;
+            let allow_extra_history = self.outgoing.permits(
+                now,
+                self.outgoing.reserved + full_pass as u64,
+                TOTAL_BYTES_PER_SECOND,
+            );
+            #[cfg(feature = "federation-fec")]
+            let allow_extra_history =
+                allow_extra_history && self.federation_fec == FederationFec::Off;
             let view = match room.ordering.as_mut() {
                 Some(ordering) => LinkView {
+                    allow_extra_history,
                     adjudicated_flags: ordering.adjudicated_link_flags(now_ms),
                     ready: ordering.ready,
                     agreement: ordering.agreement,
@@ -1242,6 +1634,7 @@ impl RelayServer {
                     behind: ordering.local_behind(),
                 },
                 None => LinkView {
+                    allow_extra_history: false,
                     adjudicated_flags: 0,
                     ready: 0,
                     agreement: [0; 32],
@@ -1264,7 +1657,28 @@ impl RelayServer {
                 .admit_part(&mut room.outgoing, now, cost, TOTAL_BYTES_PER_SECOND)
             {
                 self.outgoing.charge_part(&mut room.outgoing, cost);
+                // Admit the original flight first. A repair can spend only
+                // remaining bandwidth and must never displace this flight.
+                #[cfg(feature = "federation-fec")]
+                let repairs = if self.federation_fec != FederationFec::Off && view.sealed != 0 {
+                    federation.repairs(self.federation_fec, now_ms, &datagrams)
+                } else {
+                    Vec::new()
+                };
                 output.extend(datagrams);
+                #[cfg(feature = "federation-fec")]
+                for repair in repairs {
+                    let bytes = repair.bytes.len() as u64;
+                    if self.outgoing.admit_part(
+                        &mut room.outgoing,
+                        now,
+                        bytes,
+                        TOTAL_BYTES_PER_SECOND,
+                    ) {
+                        self.outgoing.charge_part(&mut room.outgoing, bytes);
+                        output.push(repair);
+                    }
+                }
             }
         }
         output
@@ -1273,6 +1687,11 @@ impl RelayServer {
 
 #[cfg(test)]
 mod tests {
+    mod compression;
+    mod long_haul;
+    #[cfg(feature = "wan-compare")]
+    mod wan;
+
     use super::super::tests::{
         TestDirectory, certificate, client, connect, endpoint, events, probe_status, pull, renew,
         told_silent, unix,
@@ -1293,6 +1712,7 @@ mod tests {
         addresses: [SocketAddrV4; 2],
         links: Vec<(u64, usize, Vec<u8>)>,
         link_delay_ms: [u64; 2],
+        command: &'static [u8],
         delivered: Vec<ForwardDatagram>,
         drop_first_copies: bool,
         // When each relay sent a link datagram carrying entries, and how
@@ -1307,6 +1727,15 @@ mod tests {
     impl Match {
         fn new(drop_first_copies: bool) -> Self {
             Self::build(drop_first_copies, [true; 2])
+        }
+
+        /// These entries cannot ride a bare seal. Exercise the feedback and
+        /// timeout paths independently of long-link piggybacking.
+        fn large_batches() -> Self {
+            Self {
+                command: &[7; ORDERING_BATCH_CAPACITY],
+                ..Self::new(false)
+            }
         }
 
         /// A match whose players on unready relays connect but never send Ready.
@@ -1342,6 +1771,7 @@ mod tests {
                 addresses,
                 links: Vec::new(),
                 link_delay_ms: [LINK_MS; 2],
+                command: b"move",
                 delivered: Vec::new(),
                 drop_first_copies,
                 carried: [Vec::new(), Vec::new()],
@@ -1393,8 +1823,8 @@ mod tests {
                     let copied = datagrams
                         .peek()
                         .is_some_and(|next| body(&next.bytes) == body(&datagram.bytes));
-                    let carries = datagram.bytes[29] == FRAME_KIND
-                        && datagram.bytes[LINK_HEADER + FRAME_HEADER - 1] != 0;
+                    let carries =
+                        datagram.bytes[29] == FRAME_KIND && datagram.bytes[LINK_HEADER + 1] != 0;
                     if carries {
                         self.carried[from].push(self.now);
                     }
@@ -1415,11 +1845,16 @@ mod tests {
         }
 
         fn step(&mut self) {
+            self.step_with(|_, _, _| true);
+        }
+
+        fn step_with(&mut self, mut deliver: impl FnMut(usize, u64, &[u8]) -> bool) {
             self.now += 1;
             for relay in 0..2 {
                 let clock = self.clock(relay);
                 self.relays[relay].advance_clock(clock, unix(clock));
-                let datagrams = self.relays[relay].drain_federation(clock, unix(clock));
+                let mut datagrams = self.relays[relay].drain_federation(clock, unix(clock));
+                datagrams.retain(|packet| deliver(relay, self.now, &packet.bytes));
                 self.route(relay, datagrams);
             }
             let (due, later) = std::mem::take(&mut self.links)
@@ -1435,11 +1870,11 @@ mod tests {
             }
         }
 
-        fn submit(&mut self, relay: usize) -> u32 {
+        fn submit(&mut self, relay: usize, batch_id: u64) -> u32 {
             let clock = self.clock(relay);
             let mut bytes = Vec::new();
             self.clients[relay]
-                .test_submit(1, b"move", &mut bytes)
+                .test_submit(batch_id, self.command, &mut bytes)
                 .unwrap();
             let OrderEvent::Ack { frame, .. } = events(
                 &mut self.relays[relay],
@@ -1578,7 +2013,7 @@ mod tests {
                 self.step();
             }
             let submitted = self.now;
-            let frames = [self.submit(0), self.submit(1)];
+            let frames = [self.submit(0, 1), self.submit(1, 1)];
             let mut latency = [None; 2];
             while latency.iter().any(Option::is_none) {
                 assert!(self.now < submitted + 1000, "commands never merged");
@@ -1986,9 +2421,53 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "federation-fec")]
     #[test]
-    fn link_entries_cross_twice_and_go_again_only_once_overdue() {
-        let mut game = Match::new(false);
+    fn parity_recovers_a_missing_large_batch_before_a_round_trip() {
+        let run = |mode| {
+            let mut game = Match::new(false);
+            game.command = &[3; 240];
+            game.link_delay_ms = [110; 2];
+            for server in &mut game.relays {
+                server.set_federation_fec(mode);
+            }
+            game.lose = LINK_COPIES;
+            while game.ordering(0).sealed < 10 || game.ordering(1).sealed < 10 {
+                game.step();
+            }
+            let frame = game.submit(0, 1);
+            game.submit(1, 1);
+            let submitted = game.now;
+            while game.ordering(1).head < frame {
+                assert!(game.now < submitted + 1000);
+                game.step();
+            }
+            let waited = game.now - game.carried[0][0];
+            for _ in 0..500 {
+                game.step();
+            }
+            let stream = game.stream(0);
+            assert_eq!(stream, game.stream(1));
+            let commands: Vec<_> = stream.iter().filter_map(|(.., entry)| *entry).collect();
+            assert_eq!(commands, [(0, 1), (1, 1)]);
+            let state = &game.relays[1].rooms[&[5; 16]]
+                .federation
+                .as_ref()
+                .unwrap()
+                .links[0]
+                .fec;
+            if mode != FederationFec::Off {
+                assert!(state.as_ref().unwrap().useful > 0);
+            }
+            waited
+        };
+        assert!(run(FederationFec::Off) > 220);
+        assert_eq!(run(FederationFec::Large), 110 + LINK_INTERVAL_MS);
+    }
+
+    #[test]
+    fn a_later_seal_exposes_a_lost_pair_before_the_retry_timeout() {
+        let mut game = Match::large_batches();
         let healthy = game.play();
         for _ in 0..500 {
             game.step();
@@ -1998,9 +2477,9 @@ mod tests {
             [LINK_COPIES; 2],
             "one command each way"
         );
-        // Both copies of relay A's command are lost. B ignores A's later
-        // packets until A sends it again, a round trip and margin later.
-        let mut game = Match::new(false);
+        // Both copies of A's command are lost. B promptly echoes the next
+        // bare seal without acknowledging the missing command.
+        let mut game = Match::large_batches();
         game.lose = LINK_COPIES;
         let latency = game.play();
         for _ in 0..500 {
@@ -2008,14 +2487,103 @@ mod tests {
         }
         let sent = &game.carried[0];
         assert_eq!(sent.len(), 2 * LINK_COPIES);
-        let overdue = 2 * LINK_MS + RESEND_MARGIN_MS;
-        assert!(
-            (overdue..=overdue + 2).contains(&(sent[LINK_COPIES] - sent[0])),
-            "sent again {} ms later",
-            sent[LINK_COPIES] - sent[0]
-        );
+        let retry = sent[LINK_COPIES] - sent[0];
+        // One pass to echo the gap and one to send the repair.
+        assert_eq!(retry, FAST_INTERVAL_MS + 2 * LINK_MS + 2);
+        assert!(retry < 2 * LINK_MS + RESEND_MARGIN_MS);
         assert_eq!(latency[0], healthy[0]);
+        assert_eq!(latency[1], healthy[1] + retry);
+        let stream = game.stream(0);
+        assert_eq!(stream, game.stream(1));
+        let commands: Vec<_> = stream.iter().filter_map(|(.., entry)| *entry).collect();
+        assert_eq!(commands, [(0, 1), (1, 1)]);
+    }
+
+    #[test]
+    fn a_lost_gap_repair_waits_for_the_normal_timeout() {
+        let mut game = Match::large_batches();
+        game.lose = 2 * LINK_COPIES;
+        game.play();
+        for _ in 0..500 {
+            game.step();
+        }
+        let sent = &game.carried[0];
+        assert_eq!(sent.len(), 3 * LINK_COPIES);
+        let overdue = 2 * LINK_MS + RESEND_MARGIN_MS;
+        assert!(sent[LINK_COPIES] - sent[0] < overdue);
+        assert_eq!(sent[2 * LINK_COPIES] - sent[LINK_COPIES], overdue);
         assert_eq!(game.stream(0), game.stream(1));
+    }
+
+    #[test]
+    fn a_link_without_feedback_still_retries_on_timeout() {
+        let mut game = Match::large_batches();
+        while game.ordering(0).sealed < 10 {
+            game.step();
+        }
+        game.submit(0, 1);
+        for _ in 0..500 {
+            game.step();
+            // No subsequent FRAME reaches B to expose A's missing entries.
+            game.links.retain(|(_, to, _)| *to != 1);
+        }
+        let sent = &game.carried[0];
+        assert_eq!(sent.len(), 2 * LINK_COPIES);
+        assert_eq!(sent[LINK_COPIES] - sent[0], 2 * LINK_MS + RESEND_MARGIN_MS);
+    }
+
+    #[test]
+    fn late_originals_do_not_reorder_the_stream_or_disable_the_next_repair() {
+        // The second batch is still in flight. Repair only the missing
+        // flight, even when both could fit in one datagram.
+        check_late_originals(&[7; PIGGYBACK_BYTES + 1 - ENTRY_HEADER]);
+        check_late_originals(&[7; ORDERING_BATCH_CAPACITY]);
+    }
+
+    fn check_late_originals(command: &'static [u8]) {
+        let mut game = Match::new(false);
+        game.command = command;
+        while game.ordering(0).sealed < 10 {
+            game.step();
+        }
+        // Both originals arrive after their repair. The next batch crosses
+        // on time but must wait for the missing prefix.
+        game.link_delay_ms[0] = LINK_MS + 300;
+        let first = game.submit(0, 1);
+        while game.ordering(0).sealed < first {
+            game.step();
+        }
+        game.link_delay_ms[0] = LINK_MS;
+        let second = game.submit(0, 2);
+        for _ in 0..600 {
+            game.step();
+        }
+        let sent = &game.carried[0];
+        let end = 3 * LINK_COPIES;
+        assert_eq!(sent.len(), end);
+        assert_eq!(sent[2 * LINK_COPIES], sent[end - 1], "one repair pass");
+        assert!(sent[2 * LINK_COPIES] - sent[0] < 2 * LINK_MS + RESEND_MARGIN_MS);
+
+        // Once the first two batches are acknowledged a new gap can trigger
+        // its own early repair.
+        game.lose = LINK_COPIES;
+        let third = game.submit(0, 3);
+        for _ in 0..600 {
+            game.step();
+        }
+        let sent = &game.carried[0][end..];
+        assert_eq!(sent.len(), 2 * LINK_COPIES);
+        assert!(sent[LINK_COPIES] - sent[0] < 2 * LINK_MS + RESEND_MARGIN_MS);
+        let stream = game.stream(0);
+        assert_eq!(stream, game.stream(1));
+        let commands: Vec<_> = stream
+            .into_iter()
+            .filter_map(|(_, frame, entry)| Some((frame, entry?)))
+            .collect();
+        assert_eq!(
+            commands,
+            [(first, (0, 1)), (second, (0, 2)), (third, (0, 3))]
+        );
     }
 
     #[test]
@@ -2116,6 +2684,10 @@ mod tests {
         for (ready, digit) in [
             ([true; 2], MARKED_LINK_MAGIC[2]),
             ([true, false], MARKED_LINK_MAGIC[2]),
+            ([true; 2], b'1'),
+            ([true; 2], b'2'),
+            ([true; 2], b'5'),
+            ([true; 2], b'6'),
             ([true; 2], b'9'),
             ([true, false], b'9'),
         ] {
