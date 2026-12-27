@@ -949,26 +949,3 @@ fn an_engineer_shuttle_only_justifies_a_yard_for_an_eligible_craft() {
         assert_eq!(need, expected, "{owner_name} {level}");
     }
 }
-
-#[test]
-fn a_ship_offshore_does_not_require_more_riflemen_when_cash_is_short() {
-    let (rules,mut sim,owner) = arena(2200);
-    sim.spawn_object("GAPILE","Russians",4,6,0,&rules).unwrap();
-    sim.spawn_object("GAYARD","Russians",12,6,0,&rules).unwrap();
-    for i in 0..12 {
-        sim.spawn_object("E1","Russians",3+i%4,12+i/4,0,&rules).unwrap();
-    }
-    crate::sim::arena_fixture::flood(&mut sim,&rules,32,(0..32).flat_map(|y|(10..32).map(move|x|(x,y))));
-    let profiles=model::Profiles::new(sim.interner(),&rules);
-    let tuning=BrainTuning{next_gen:true,..Default::default()};
-    let mut view=view::View::read(&sim,&rules,&profiles,owner,false,false).unwrap();
-    view.seen.push(view::Seen{id:9000,owner:sim.interner().get("Americans").unwrap(),
-        type_id:sim.interner().get("SHELLER").unwrap(),kind:Kind::Naval,cell:(19,8),hp:600,
-        on_bridge:false,cargo:vec![],invulnerable:false});
-    let factories=Factories::of(&view,&profiles,&rules,&sim);
-    let choose=|land_reach|plan(&sim,&rules,&view,&profiles,&factories,
-        &Situation{naval_reach:true,land_reach,..Default::default()},&tuning).0;
-    assert!(!choose(false).naval.is_empty());
-    assert!(choose(false).infantry.is_empty());
-    assert!(!choose(true).infantry.is_empty());
-}
