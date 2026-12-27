@@ -46,7 +46,7 @@ NoQueueUpToEnter.BoardDistance= ; integer, default to [General].NoQueueUpToEnter
 
 When enabled, a passenger already in `Enter` with a transport or building as
 its destination boards on the same tick when it is within `BoardDistance`
-(native `IsCloseEnoughToEnter`: XY distance and Z `< 104`) and `CanEnterNow`
+(native `IsCloseEnoughToEnter`: XY distance and Z `< 208`) and `CanEnterNow`
 admits it. Otherwise the passenger is sent to a nearby cell with `Move`, or
 to the transport's cell for the no-queue unload path. Unloading ejects all
 passengers in one dispatch while keeping the turret/keep count rules; the
@@ -55,9 +55,14 @@ plays its leave sound once, resets to the pick-exit state and retries. Hover,
 the `LeaveTransportSound` one-per-unload rule, scatter on a blocked exit, the
 `EnteredBy` event and the `VoiceEnter` selection when clicking a no-queue
 absorber are also reproduced. When an existing priority link makes
-`CanEnterNow` refuse the boarding, the link's destination and both radio
-contacts are cleared and, under the `0x6F4C50` conditions, the former link is
-sent with `Move` to the transport's cell. A `Grinding=yes` building still keeps the per-cell no-queue entry path: when
+`CanEnterNow` refuse the boarding, `SetDestination(nullptr, true)` clears the
+link's destination before `NotifyUnlink` clears both radio contacts. The
+`0x6F4C50` hook's `Destination == transport` condition is therefore normally
+false and the link is not converted to `Move`; only when the destination
+survives the null setter and the other hook conditions hold does it set the
+transport's cell with `SetDestination(cell, false)` (mode 0, preserving
+NavQueue) and queue `Move`. A `Grinding=yes` building still keeps the per-cell
+no-queue entry path: when
 an `Eaten` vehicle arrives and its `CAN_LOAD` admits it, it boards the vehicle
 instead of grinding it; automatic `FindBioReactor` seeking skips that
 candidate as Phobos does, see below. Boarding leaves the passenger's
@@ -66,7 +71,11 @@ destination untouched while it still has remaining planning nodes, matching
 cleanup first, then clearing the destination when no planning nodes remain and
 clearing pending entry, then `AddPassenger`; Limbo therefore sends its BREAK
 to the transport first. Clicking an Ares tunnel keeps the tunnel's stock
-enter/action result; a Unit's click is not mistaken for Grind.
+enter/action result; a Unit's click is not mistaken for Grind. The NoQueue
+building cursor override replaces `Enter` with `Grind` (Repair) only when
+`CAN_LOAD` answers `ROGER`; `NEGATORY` still returns `NoEnter`, and an absent
+answer (for example `None` from a full absorber) leaves the base action, so
+`CAN_LOAD` is not bypassed.
 
 Phobos structure finding uses `0x4DFB28` (FindGrinder) and `0x4DFC39`
 (FindBioReactor) to filter no-queue candidates: a `NoQueueUpToEnter` candidate

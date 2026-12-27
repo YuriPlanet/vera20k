@@ -150,7 +150,7 @@ fn is_close_enough_to_enter(
 
 /// `Unsorted::CellHeight` (`+208` leptons in YR).
 fn candidate_cell_height() -> u32 {
-    104
+    208
 }
 
 fn passenger_size_i32(sim: &Simulation, id: u64, rules: &RuleSet) -> Option<i32> {
@@ -176,22 +176,17 @@ impl Simulation {
         if !rules.phobos() {
             return false;
         }
-        let target = {
+        let (target, passenger_category) = {
             let Some((passenger, hot)) = self.substrate.entities.get_with_hot(id) else {
                 return false;
             };
-            if !matches!(
-                passenger.category(),
-                EntityCategory::Infantry | EntityCategory::Unit
-            ) {
-                return false;
-            }
             let mission = hot.mission().current().known();
-            if mission == Some(MissionType::Enter) {
+            let target = if mission == Some(MissionType::Enter) {
                 passenger.seldom.radio_contacts.slot(0)
             } else {
                 passenger.pending_entry()
-            }
+            };
+            (target, passenger.category())
         };
         let Some(transport_id) = target.filter(|&target| target != id) else {
             return false;
@@ -216,7 +211,10 @@ impl Simulation {
             return false;
         }
         if is_close_enough_to_enter(self, rules, transport_id, id) {
-            return self.no_queue_enter_now(id, transport_id, rules, effects);
+            return matches!(
+                passenger_category,
+                EntityCategory::Infantry | EntityCategory::Unit
+            ) && self.no_queue_enter_now(id, transport_id, rules, effects);
         }
         // Phobos runs this branch only when neither object has a destination.
         let (passenger_has_destination, transport_on_bridge, transport_has_destination) = {
@@ -452,15 +450,15 @@ impl Simulation {
         )
     }
 
-    /// Phobos `NotifyUnlink` bug-fix hook (`0x6F4C50`, `Hooks.BugFixes.cpp`):
-    /// when a foot on its way to `transport_id` has its priority link
-    /// cancelled, send it back to Move instead of leaving it stuck in Enter
-    /// or overlapping the transport.
+    /// Phobos `NotifyUnlink` bug-fix hook (`0x6F4C50`, `Hooks.BugFixes.cpp`)
+    /// as reached from `CanEnterNow`'s `SendCommand(NotifyUnlink, transport)`.
     ///
-    /// `CanEnterNow` always clears the link's destination and unlinks the pair;
-    /// only the converted Move depends on the receiver hook's conditions
-    /// (non-limbo non-aircraft foot, `Enter`, destination still this transport,
-    /// transport type `Passengers > 0`).
+    /// `CanEnterNow` calls `SetDestination(nullptr, true)` before sending the
+    /// command. The hook therefore sees the post-setter state: once the null
+    /// setter has cleared the `Destination`, its `Destination == pThis`
+    /// condition is normally false, and only a setter that kept the
+    /// destination can still trigger the Move conversion. When it does, the
+    /// hook uses `SetDestination(cell, false)` (mode 0, keeping NavQueue).
     fn cancel_priority_radio_link(
         &mut self,
         link_id: u64,
@@ -468,6 +466,10 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
+        // `CanEnterNow` queues `Mission::None, false` (no queued mission) and
+        // clears the link's destination before sending NotifyUnlink.
+        self.assign_null_destination(link_id, rules);
+        self.apply_call_follow_ups(rules, effects);
         let receiver_hook_converts = {
             let Some((link, hot)) = self.substrate.entities.get_with_hot(link_id) else {
                 return;
@@ -485,17 +487,13 @@ impl Simulation {
                 && object_type_of_entity(self, transport_id, rules)
                     .is_some_and(|object| object.passengers > 0)
         };
-        // `CanEnterNow` clears the link's destination before sending
-        // NotifyUnlink. `NotifyUnlink` itself clears the radio contact on both
-        // ends; `QueueMission(Mission::None, false)` writes no queued mission.
-        self.assign_null_destination(link_id, rules);
+        // `NotifyUnlink` clears the radio contact on both ends.
         if let Some(link) = self.substrate.entities.get_mut(link_id) {
             link.clear_live_contact_with(transport_id);
         }
         if let Some(transport) = self.substrate.entities.get_mut(transport_id) {
             transport.clear_live_contact_with(link_id);
         }
-        self.apply_call_follow_ups(rules, effects);
         if !receiver_hook_converts {
             return;
         }
@@ -507,7 +505,7 @@ impl Simulation {
         else {
             return;
         };
-        let _ = self.assign_destination_represented(
+        let _ = self.assign_destination_keeping_queue(
             link_id,
             Some(NavTargetRef::cell(cell_x, cell_y)),
             rules,

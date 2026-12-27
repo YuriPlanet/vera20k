@@ -1877,7 +1877,8 @@ pub fn entry_click_action_with_modifiers(
 ///   answers NoEnter;
 /// - otherwise the target's CAN_LOAD decides (`vt+0x278(0x0F)`,
 ///   [`can_load_query`]): ROGER is Enter, NEGATORY NoEnter, any other
-///   answer leaves the base action (`None`).
+///   answer leaves the base action (`None`). On ROGER, a Phobos
+///   `NoQueueUpToEnter` building overrides Enter with Grind (Repair).
 ///
 /// Ares refuses a `NoManualEnter` target with the Passengers test. Its
 /// Infantry and Unit hooks also admit Ares tunnels; the NoQueueUpToEnter
@@ -1963,18 +1964,7 @@ fn passenger_click_action(
     {
         return Some(EntryClickAction::NoEnter);
     }
-    if rules.phobos()
-        && target.category() == EntityCategory::Structure
-        && target_obj.passengers > 0
-        && target_obj.phobos_no_queue_up_to_enter(rules)
-        && !ares_tunnel
-    {
-        // Phobos hooks 0x51EE36 / 0x740375: a NoQueueUpToEnter building
-        // answers Repair (0xB, VERA's Grind action) instead of the
-        // passenger row's CAN_LOAD result.
-        return Some(EntryClickAction::Grind);
-    }
-    match crate::sim::radio::receive::can_load_query(
+    let response = crate::sim::radio::receive::can_load_query(
         occupancy,
         entities,
         interner,
@@ -1983,8 +1973,25 @@ fn passenger_click_action(
         target_id,
         actor_id,
         rules,
-    ) {
-        crate::sim::radio::RadioResponse::Roger => Some(EntryClickAction::Enter),
+    );
+    match response {
+        crate::sim::radio::RadioResponse::Roger => {
+            if rules.phobos()
+                && target.category() == EntityCategory::Structure
+                && target_obj.passengers > 0
+                && target_obj.phobos_no_queue_up_to_enter(rules)
+                && !ares_tunnel
+            {
+                // Phobos hooks 0x51EE36 / 0x740375 run only inside the
+                // CAN_LOAD ROGER branch of the native mouse-over handler:
+                // a NoQueueUpToEnter building answers Repair there instead
+                // of Enter. NEGATORY / no answer keep NoEnter / the stock
+                // base action.
+                Some(EntryClickAction::Grind)
+            } else {
+                Some(EntryClickAction::Enter)
+            }
+        }
         crate::sim::radio::RadioResponse::Negatory => Some(EntryClickAction::NoEnter),
         _ => None,
     }

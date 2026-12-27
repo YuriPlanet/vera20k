@@ -315,6 +315,39 @@ fn no_queue_grinding_bio_absorber_is_skipped_by_find_bio_reactor() {
     );
 }
 
+#[test]
+fn no_queue_building_click_requires_can_load_before_repair_action() {
+    let rules = no_queue_rules();
+    let (mut sim, _) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "YAPOWR", "Americans", 16, 10);
+    let conscript = spawn(&mut sim, &rules, "E1", "Americans", 14, 10);
+    let tank = spawn(&mut sim, &rules, "LTNK", "Americans", 14, 12);
+    let click = |sim: &Simulation, actor| {
+        sim.entry_click_action_for_test(
+            actor,
+            building,
+            crate::sim::world::EntryBaseAction::Select,
+            &rules,
+        )
+    };
+    assert_eq!(
+        click(&sim, conscript),
+        Some(crate::sim::world::EntryClickAction::Grind),
+        "CAN_LOAD ROGER on an empty NoQueue infantry absorber is overridden to Grind"
+    );
+    assert_eq!(
+        click(&sim, tank),
+        Some(crate::sim::world::EntryClickAction::NoEnter),
+        "a unit CAN_LOAD cannot absorb in an infantry-only building is NoEnter, not Grind"
+    );
+    absorb(&mut sim, &rules, building, 5);
+    assert_eq!(
+        click(&sim, conscript),
+        None,
+        "a full NoQueue absorber's CAN_LOAD None leaves the base action instead of Grind"
+    );
+}
+
 /// The flat arena with the computer YuriCountry and the human Americans.
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = Simulation::with_seed(0x4DFB70);

@@ -46,7 +46,7 @@ NoQueueUpToEnter.BoardDistance= ; Integer, Standard aus [General].NoQueueUpToEnt
 
 Ist die Funktion aktiv, steigt ein Passagier mit `Enter`-Mission und
 Transporter oder Gebäude als Ziel im selben Tick ein, wenn die native
-`IsCloseEnoughToEnter`-Prüfung (XY-Abstand und Z `< 104`) innerhalb von
+`IsCloseEnoughToEnter`-Prüfung (XY-Abstand und Z `< 208`) innerhalb von
 `BoardDistance` liegt und `CanEnterNow` zustimmt. Andernfalls wird der
 Passagier zu einer nahen Zelle mit `Move` geschickt, beim Aussteigen ohne
 Warteschlange zur Zelle des Transporters. Das Aussteigen wirft alle
@@ -57,9 +57,14 @@ wechselt in den Pick-Exit-Zustand und versucht es später erneut. Hover-Aktion,
 `LeaveTransportSound` einmal je Aussteigen, Streuen bei blockiertem Ausgang,
 das `EnteredBy`-Ereignis und die `VoiceEnter`-Stimme beim Anklicken eines
 entsprechenden Absorbers werden wie in Phobos abgebildet. Lehnt `CanEnterNow`
-wegen einer bestehenden Prioritätsverknüpfung ab, werden Ziel und beidseitige
-Funkkontakte dieser Verknüpfung gelöscht und sie wird unter den Bedingungen von
-`0x6F4C50` mit `Move` zur Transporterzelle geschickt. Ein Gebäude mit `Grinding=yes` behält
+wegen einer bestehenden Prioritätsverknüpfung ab, wird deren Ziel zuerst mit
+`SetDestination(nullptr, true)` gelöscht und danach per `NotifyUnlink` die
+beidseitigen Funkkontakte entfernt. Die Bedingung `Destination == transport`
+des Hooks `0x6F4C50` ist danach normalerweise falsch, sodass die Verknüpfung
+nicht auf `Move` umgestellt wird; nur wenn das Ziel den Null-Setter überlebt
+und die übrigen Hook-Bedingungen gelten, setzt er die Transporterzelle mit
+`SetDestination(cell, false)` (Modus 0, NavQueue bleibt erhalten) und reiht
+`Move` ein. Ein Gebäude mit `Grinding=yes` behält
 den zellweisen Pfad für das Einsteigen ohne Warteschlange: Wenn ein
 `Eaten`-Fahrzeug ankommt und sein `CAN_LOAD` es zulässt, steigt es ein, statt
 gemahlen zu werden; die automatische `FindBioReactor`-Suche überspringt diesen
@@ -69,7 +74,11 @@ ist: zuerst Limbo und OnBridge-Bereinigung beim Einsteigen, dann das Löschen
 des Ziels ohne verbleibende Planungsknoten und von pending entry, danach
 `AddPassenger`; daher sendet Limbo den BREAK zuerst an den Transporter. Ein
 Klick auf einen Ares-Tunnel behält das ursprüngliche Betreten/Aktionsergebnis;
-der Klick einer Einheit wird nicht fälschlich zu Mahlen.
+der Klick einer Einheit wird nicht fälschlich zu Mahlen. Die Cursor-Übersteuerung
+für NoQueue-Gebäude ersetzt `Enter` nur dann durch `Grind` (Repair), wenn
+`CAN_LOAD` `ROGER` meldet; `NEGATORY` liefert weiterhin `NoEnter`, und eine
+fehlende Antwort (etwa `None` bei einem vollen Absorber) lässt die
+Basisaktion stehen, statt `CAN_LOAD` zu umgehen.
 
 Die Gebäudesuche in Phobos filtert Kandidaten ohne Warteschlange über
 `0x4DFB28` (FindGrinder) und `0x4DFC39` (FindBioReactor): Ein

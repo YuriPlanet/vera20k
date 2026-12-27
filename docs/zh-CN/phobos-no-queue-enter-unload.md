@@ -44,15 +44,19 @@ NoQueueUpToEnter.BoardDistance= ; 整数，默认继承 [General].NoQueueUpToEnt
 | `[BuildingTypes] NoQueueUpToEnter.BoardDistance` | 继承 `[General]` | 按建筑覆盖登车距离 |
 
 启用后，已处于 `Enter` 任务且以运输载具或建筑为目标的乘客，在同一帧内
-若满足原生 `IsCloseEnoughToEnter`（XY 距离与 Z `< 104` 均小于
+若满足原生 `IsCloseEnoughToEnter`（XY 距离与 Z `< 208` 均小于
 `BoardDistance`）且 `CanEnterNow` 允许，会直接登车/进入。距离不足时，
 乘客会被指派到附近格并进入 `Move`；免排队卸载则在同一帧弹出所有乘客，
 同时保留炮塔乘员/保留乘员计数规则；首次弹出发生在水面检查之前，在水域上
 会播放一次离开音效、切回 pick-exit 状态并在后续帧重试。悬停点击动作、每次
 卸载仅一次的 `LeaveTransportSound`、出口受阻时的散布、`EnteredBy` 事件，以及
 点击免排队吸收建筑时的 `VoiceEnter` 语音选择均按 Phobos 还原。若运输载具已有
-优先链接导致 `CanEnterNow` 拒绝登车，会清除该链接的目的地与双向无线电联系，
-并按 `0x6F4C50` 的条件令其改为前往运输载具所在格执行 `Move`。
+优先链接导致 `CanEnterNow` 拒绝登车，会先执行 `SetDestination(nullptr, true)`
+清除该链接的目的地，再发送 `NotifyUnlink` 清除双向无线电联系。`0x6F4C50`
+条件中的 `Destination == transport` 此时通常已不成立，因此不会改为 `Move`；
+只有清空后目的地仍保留（例如 setter 未清除）且条件成立时，才按该 hook 使用
+`SetDestination(cell, false)`（mode 0，保留 NavQueue）改为前往运输载具所在格
+执行 `Move`。
 `Grinding=yes` 的建筑仍保留逐格免排队进入路径：`Eaten` 载具到达且 `CAN_LOAD`
 允许时会登乘而不是被研磨；自动 `FindBioReactor` 寻路则按 Phobos 跳过该候选，
 见下。乘客仍有剩余规划节点时，登车不会清空其
@@ -60,6 +64,9 @@ NoQueueUpToEnter.BoardDistance= ; 整数，默认继承 [General].NoQueueUpToEnt
 与 OnBridge 清理，再在不保留规划节点时清空目的地并清除 pending entry，最后
 执行 `AddPassenger`；因此 Limbo 会按原版先向运输载具发送 BREAK。点击目标
 为 Ares 隧道建筑时保持隧道原有的进入/动作结果，车辆点击不会被误判为研磨。
+免排队建筑的光标覆盖只在 `CAN_LOAD` 返回 `ROGER` 时把 `Enter` 改为
+`Grind`（Repair）；`NEGATORY` 情况仍返回 `NoEnter`，无应答（例如满员吸收建筑
+返回 `None`）则保持基础动作，不会绕过 `CAN_LOAD`。
 
 Phobos 的建筑寻路按 `0x4DFB28`（FindGrinder）与 `0x4DFC39`
 （FindBioReactor）过滤免排队候选：启用 `NoQueueUpToEnter` 的候选若其类型

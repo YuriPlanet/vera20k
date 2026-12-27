@@ -1551,6 +1551,86 @@ fn no_queue_enter_negative_board_distance_never_boards() {
 }
 
 #[test]
+fn no_queue_enter_z_band_uses_native_cell_height_208() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("");
+    let transport = fx.spawn("BFRT", 20, 20, 0);
+    let passenger = fx.spawn("E1", 21, 21, 0);
+    fx.sim.foot_set_location_marked(
+        passenger,
+        crate::sim::components::DriveCoord::cell(21, 21, 150),
+        &fx.rules,
+        None,
+    );
+    arm_enter_passenger_to_transport(&mut fx, passenger, transport);
+    assert!(fx.sim.no_queue_after_locomotor_enter(
+        passenger,
+        &fx.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert_eq!(
+        fx.cargo_ids(transport),
+        vec![passenger],
+        "Z=150 is inside native CellHeight=208"
+    );
+
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("");
+    let transport = fx.spawn("BFRT", 20, 20, 0);
+    let passenger = fx.spawn("E1", 21, 21, 0);
+    fx.sim.foot_set_location_marked(
+        passenger,
+        crate::sim::components::DriveCoord::cell(21, 21, 220),
+        &fx.rules,
+        None,
+    );
+    arm_enter_passenger_to_transport(&mut fx, passenger, transport);
+    assert!(!fx.sim.no_queue_after_locomotor_enter(
+        passenger,
+        &fx.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert!(
+        fx.cargo_ids(transport).is_empty(),
+        "Z=220 is outside native CellHeight=208"
+    );
+}
+
+#[test]
+fn no_queue_enter_aircraft_far_from_transport_takes_nearby_location_branch() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("");
+    let transport = fx.spawn("BFRT", 20, 20, 0);
+    let aircraft = fx.spawn("SHAD", 25, 20, 0);
+    fx.sim
+        .substrate
+        .entities
+        .get_mut(aircraft)
+        .unwrap()
+        .set_pending_entry(Some(transport));
+    assert!(!fx.sim.no_queue_after_locomotor_enter(
+        aircraft,
+        &fx.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert_eq!(
+        fx.mission(aircraft),
+        MissionId::from_known(MissionType::Move),
+        "Phobos 0x4DA8A0 restricts Infantry/Unit only in the close branch"
+    );
+    assert!(matches!(
+        fx.sim
+            .substrate
+            .entities
+            .get(aircraft)
+            .unwrap()
+            .navigation
+            .nav_com(),
+        Some(crate::sim::components::NavTargetRef::Cell { .. })
+    ));
+}
+
+#[test]
 fn no_queue_enter_cancels_distant_priority_link_and_unlinks_it() {
     let mut fx = Fixture::new(|_, _| false);
     fx.rules = phobos_no_queue_rules("");
@@ -1582,11 +1662,15 @@ fn no_queue_enter_cancels_distant_priority_link_and_unlinks_it() {
     );
     let link_entity = fx.sim.substrate.entities.get(link).unwrap();
     assert!(!link_entity.has_live_contact_with(transport));
-    assert_eq!(fx.mission(link), MissionId::from_known(MissionType::Move));
+    assert_eq!(
+        fx.mission(link),
+        MissionId::from_known(MissionType::Enter),
+        "NotifyUnlink's 0x6F4C50 hook sees the cleared destination and does not queue Move"
+    );
     assert_eq!(
         link_entity.navigation.nav_com(),
-        Some(crate::sim::components::NavTargetRef::cell(20, 20)),
-        "the former priority link moves to the transport's cell"
+        None,
+        "SetDestination(nullptr, true) cleared the former priority link's destination"
     );
     assert!(!fx.sim.substrate.entities.in_limbo(link));
 }
@@ -1653,10 +1737,11 @@ fn no_queue_enter_empty_transport_cancels_oversize_priority_link_by_type_capacit
     );
     let link_entity = fx.sim.substrate.entities.get(link).unwrap();
     assert!(!link_entity.has_live_contact_with(transport));
-    assert_eq!(fx.mission(link), MissionId::from_known(MissionType::Move));
+    assert_eq!(fx.mission(link), MissionId::from_known(MissionType::Enter));
     assert_eq!(
         link_entity.navigation.nav_com(),
-        Some(crate::sim::components::NavTargetRef::cell(20, 20))
+        None,
+        "the type-capacity cancellation also clears before NotifyUnlink's hook checks Destination"
     );
 }
 
