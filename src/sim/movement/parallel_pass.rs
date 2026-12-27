@@ -42,13 +42,14 @@ use crate::sim::movement::track_fresh_dispatch::{
 };
 use crate::sim::movement::track_process::{TrackFamily, TrackPayment, TrackProcess};
 use crate::sim::occupancy::{
-    CellListInsertion, HiddenOccupationGrid, OccupancyGrid, RawCellKey, RawCellOccupationGrid,
-    VEHICLE_OCCUPATION_BIT, infantry_raw_occupation_mask,
+    AirSlotGrid, CellListInsertion, HiddenOccupationGrid, OccupancyGrid, RawCellKey,
+    RawCellOccupationGrid, VEHICLE_OCCUPATION_BIT, infantry_raw_occupation_mask,
 };
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::world::EnterOrderCounter;
 use crate::sim::world::EntryReadContext;
 use crate::sim::world::entity_object_type;
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -113,6 +114,7 @@ impl MoveCandidate {
 /// Read-only narrow-component view consumed by [`MovementScratch::plan`].
 pub(crate) struct ParallelMoveView<'a> {
     pub(crate) spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
+    pub(crate) miners: &'a crate::sim::miner::MinerStore,
     pub(crate) entry: EntryReadContext<'a>,
     pub(crate) path_grid: Option<&'a PathGrid>,
     pub(crate) zone_grid: Option<&'a ZoneGrid>,
@@ -122,6 +124,8 @@ pub(crate) struct ParallelMoveView<'a> {
     pub(crate) module_motion_active: bool,
     pub(crate) module_path_found_active: bool,
     pub(crate) structure_navigation_cells: &'a crate::sim::world::StructureNavigationCells,
+    pub(crate) particle_systems: &'a crate::sim::particles::ParticleSystemStore,
+    pub(crate) air_slots: &'a AirSlotGrid,
     pub(crate) dummy: &'a SharedCellDummy,
 }
 
@@ -387,6 +391,68 @@ impl TrackStop {
 enum PureMove {
     /// Admitted, no component mutations required.
     NoOp,
+    /// Idle Fly/Jumpjet/Rocket/Teleport/Tunnel whose Process gate or runtime
+    /// advances nothing. Kept distinct from NoOp so the commit can check
+    /// pending world call follow-ups before skipping the exclusive Process call.
+    ProcessRest,
+    /// Landed Fly rest whose only Process writes are commencing a ready queued
+    /// mission (clearing the Aircraft action latch), dropping cruise mode on
+    /// an effective Enter mission and/or queueing Move for a Guard with NavCom
+    /// that is not AirportBound.
+    FlyRest {
+        clear_spin: bool,
+        commence: bool,
+        drop_cruise: bool,
+        queue_move: bool,
+        enter_playfield: bool,
+    },
+    /// Stationary airborne Fly cruise frame: both facings aim at a far
+    /// destination, spin stops and the playfield latch promotes when needed.
+    FlyCruiseStep {
+        step: Box<crate::sim::world::FlyCruiseStepPlan>,
+    },
+    /// Rocket Process frame whose only writes are its runtime, one location
+    /// update and/or one body facing update; any host callback stayed deferred.
+    RocketStep {
+        step: Box<crate::sim::world::RocketStepPlan>,
+    },
+    /// Jumpjet translation frame that stays in its cell and has no callbacks.
+    JumpjetStep {
+        step: Box<crate::sim::world::JumpjetStepPlan>,
+    },
+    /// Stationary Hover Process: the altitude controller and unmarked height.
+    HoverIdle {
+        step: Box<super::hover::HoverIdlePlan>,
+    },
+    /// Moving Hover frame whose step stays in its cell and has no path or shove effects.
+    HoverMove {
+        step: Box<super::hover::HoverMovePlan>,
+    },
+    /// Mech frame whose head waits behind a rotating hull, or that starts a
+    /// hull turn toward its head: only speed fraction and body facing change.
+    MechTurn { body_facing: FacingClass },
+    /// Mech same-cell step after a completed or instant hull turn: speed
+    /// fraction, body facing, position/height and scold latch only.
+    MechStep {
+        body_facing: FacingClass,
+        position: Position,
+    },
+    /// Moving Tunnel frame whose only write is an underground/sink location,
+    /// or a timed phase with no side effects yet.
+    TunnelStep {
+        step: super::tunnel_process::TunnelStepPlan,
+    },
+    /// Teleport ChronoDelay wait: the warp timer is still running and the
+    /// wrapper leaves every component untouched.
+    TeleportWait,
+    /// Teleport ChronoDelay expiry whose only Process write is clearing the
+    /// ordinary adapter's warp.
+    TeleportExpire,
+    /// Teleport Relocate frame whose fields were planned in parallel and whose
+    /// wrapper callbacks publish in the deferred loop at slot order.
+    TeleportStep {
+        step: Box<super::teleport_movement::TeleportStepPlan>,
+    },
     /// Locomotor resting fast path (counts toward `idle_sleep.locomotor`).
     RestingSlope { slope: Option<u8> },
     /// Idle Walk tail (`walk_step::finish_idle`).
@@ -510,6 +576,27 @@ const COMMIT_AHEAD: usize = 4;
 pub(crate) struct MovementScratch {
     pages: Vec<stream::Page>,
     deferred: Vec<usize>,
+    /// Idle special-mover ids left for the serial loop because an earlier
+    /// deferred mover or a pending follow-up may need their Process wrapper.
+    deferred_process_rests: LookupSet<u64>,
+    /// Rocket steps whose host effects were planned in parallel and must be
+    /// published in the deferred loop at their slot order.
+    planned_rockets: Vec<(usize, Box<crate::sim::world::RocketStepPlan>)>,
+    /// Hover steps whose location-claim release must publish in the deferred
+    /// loop at their slot order.
+    planned_hovers: Vec<(usize, Box<super::hover::HoverMovePlan>)>,
+    /// Stationary Hover steps whose shove turn ends over water and must run
+    /// their deferred DropAsBomb in slot order.
+    planned_hover_idles: Vec<(usize, Box<super::hover::HoverIdlePlan>)>,
+    /// Tunnel steps whose Process tail must publish in the deferred loop at
+    /// their slot order.
+    planned_tunnels: Vec<(usize, super::tunnel_process::TunnelStepPlan)>,
+    /// Jumpjet steps whose cell-change visibility tail must publish in the
+    /// deferred loop at their slot order.
+    planned_jumpjets: Vec<(usize, Box<crate::sim::world::JumpjetStepPlan>)>,
+    /// Teleport steps whose wrapper callbacks and relocation fields must
+    /// publish in the deferred loop at their slot order.
+    planned_teleports: Vec<(usize, Box<super::teleport_movement::TeleportStepPlan>)>,
     ground_edits: Vec<u32>,
     claimed_vehicle_cells: LookupSet<(u16, u16)>,
 }
@@ -543,17 +630,33 @@ impl MovementScratch {
         resolved_terrain: Option<&ResolvedTerrainGrid>,
         overlay_grid: Option<&OverlayGrid>,
         ares_form: bool,
+        follow_ups_clear: bool,
         binary_frame: u32,
+        air_tracker_order: &mut EnterOrderCounter,
         candidates: &mut [MoveCandidate],
     ) {
         let Self {
             pages,
             deferred,
+            deferred_process_rests,
+            planned_rockets,
+            planned_hovers,
+            planned_hover_idles,
+            planned_tunnels,
+            planned_jumpjets,
+            planned_teleports,
             ground_edits,
             claimed_vehicle_cells,
         } = self;
         let mut local = GroundSteps::for_batch(entities, candidates.len(), ground_edits);
         deferred.clear();
+        deferred_process_rests.clear();
+        planned_rockets.clear();
+        planned_hovers.clear();
+        planned_hover_idles.clear();
+        planned_tunnels.clear();
+        planned_jumpjets.clear();
+        planned_teleports.clear();
         claimed_vehicle_cells.clear();
         for (page_idx, page) in pages.iter().enumerate() {
             *locomotor_rests += u64::from(page.rests);
@@ -641,6 +744,135 @@ impl MovementScratch {
                         let idx = base + usize::from(offset);
                         let candidate = &mut candidates[idx];
                         let (slot, update) = &page.ordered[ordered_pos];
+                        // An idle special mover skips Process only when no earlier
+                        // serial mover could have left world follow-ups for its
+                        // wrapper to apply. Otherwise keep it for the ordered
+                        // loop, where an unchanged actor may still skip after
+                        // the live follow-up check.
+                        if matches!(update, PureMove::ProcessRest | PureMove::FlyRest { .. })
+                            && (!follow_ups_clear || !deferred.is_empty())
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            deferred_process_rests.insert(candidate.id);
+                            deferred.push(idx);
+                            continue;
+                        }
+                        // The Tunnel, Teleport and Jumpjet wrappers apply pending call
+                        // follow-ups before or after Process, so leave the
+                        // step to the ordered loop when an earlier mover or the
+                        // caller may have left any.
+                        if matches!(
+                            update,
+                            PureMove::TunnelStep { .. }
+                                | PureMove::TeleportWait
+                                | PureMove::TeleportExpire
+                                | PureMove::JumpjetStep { .. }
+                                | PureMove::FlyCruiseStep { .. }
+                        ) && (!follow_ups_clear || !deferred.is_empty())
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            deferred.push(idx);
+                            continue;
+                        }
+                        // A Tunnel step with a shroud-deselect or damage-smoke tail, or DIG_OUT
+                        // surface effects, keeps its slot in the deferred loop, where the
+                        // tail and effects run after the planned state and pose commit.
+                        if let PureMove::TunnelStep { step } = update
+                            && step.has_ordered_effects()
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            planned_tunnels.push((idx, *step));
+                            deferred.push(idx);
+                            continue;
+                        }
+                        // Hover's Process wrapper runs complete_pending_order and
+                        // apply_call_follow_ups before hover_process_locomotor. A pure
+                        // Hover step committed ahead of pending call follow-ups or
+                        // earlier deferred movers can miss a destination setter they
+                        // drain (or apply it after this Hover already processed).
+                        if matches!(
+                            update,
+                            PureMove::HoverIdle { .. } | PureMove::HoverMove { .. }
+                        ) && (!follow_ups_clear || !deferred.is_empty())
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            deferred.push(idx);
+                            continue;
+                        }
+                        // A Hover step that releases its location claim keeps its slot in the
+                        // deferred loop. If an earlier mover may have left call follow-ups,
+                        // leave the whole wrapper to the serial loop instead.
+                        if let PureMove::HoverMove { step } = update
+                            && step.has_ordered_effects()
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            if follow_ups_clear && deferred.is_empty() {
+                                planned_hovers.push((idx, step.clone()));
+                            }
+                            deferred.push(idx);
+                            continue;
+                        }
+                        // A stationary Hover whose shove turn ends over water
+                        // keeps its slot for the deferred ordered DropAsBomb.
+                        // If an earlier mover may have left call follow-ups,
+                        // leave the whole wrapper to the serial loop instead.
+                        if let PureMove::HoverIdle { step } = update
+                            && step.has_ordered_effects()
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            if follow_ups_clear && deferred.is_empty() {
+                                planned_hover_idles.push((idx, step.clone()));
+                            }
+                            deferred.push(idx);
+                            continue;
+                        }
+                        // A Rocket step whose effects include detonation or a
+                        // tracker removal mutates shared world state. Leave any
+                        // Rocket after an earlier deferred mover or pending
+                        // call follow-up to the serial wrapper so its reads see
+                        // the ordered writes.
+                        if matches!(update, PureMove::RocketStep { .. })
+                            && (!follow_ups_clear || !deferred.is_empty())
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            deferred.push(idx);
+                            continue;
+                        }
+                        // A Rocket step with planned animations or sounds keeps its slot in the
+                        // deferred loop, where its effects replay in order.
+                        if let PureMove::RocketStep { step } = update
+                            && step.has_ordered_effects()
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            if follow_ups_clear && deferred.is_empty() {
+                                planned_rockets.push((idx, step.clone()));
+                            }
+                            deferred.push(idx);
+                            continue;
+                        }
+                        // A Jumpjet step whose cell-change visibility tail writes
+                        // keeps its slot for the deferred shroud/discovery pass.
+                        if let PureMove::JumpjetStep { step } = update
+                            && step.has_ordered_effects()
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            if follow_ups_clear && deferred.is_empty() {
+                                planned_jumpjets.push((idx, step.clone()));
+                            }
+                            deferred.push(idx);
+                            continue;
+                        }
+                        // A Teleport step's detach sweep, warp animations,
+                        // sounds, mark pair and PerCell work publish only in
+                        // the ordered deferred loop.
+                        if let PureMove::TeleportStep { step } = update {
+                            candidate.outcome = Motion::Skipped;
+                            if follow_ups_clear && deferred.is_empty() {
+                                planned_teleports.push((idx, step.clone()));
+                            }
+                            deferred.push(idx);
+                            continue;
+                        }
                         if !apply_pure_one(
                             entities,
                             occupancy,
@@ -653,6 +885,7 @@ impl MovementScratch {
                             overlay_grid,
                             ares_form,
                             binary_frame,
+                            air_tracker_order,
                             candidate.id,
                             *slot,
                             update,
@@ -676,6 +909,75 @@ impl MovementScratch {
 
     pub(crate) fn deferred(&self) -> &[usize] {
         &self.deferred
+    }
+
+    /// The planned Rocket step whose recorded effects publish in `idx`'s
+    /// deferred turn, if one was queued instead of committed directly.
+    pub(crate) fn planned_rocket(&self, idx: usize) -> Option<&crate::sim::world::RocketStepPlan> {
+        self.planned_rockets
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step.as_ref())
+    }
+
+    /// The planned Hover step whose location-claim release publishes in
+    /// `idx`'s deferred turn, if one was queued instead of committed directly.
+    pub(crate) fn planned_hover(&self, idx: usize) -> Option<&super::hover::HoverMovePlan> {
+        self.planned_hovers
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step.as_ref())
+    }
+
+    /// The planned stationary Hover step whose water-ending shove DropAsBomb
+    /// publishes in `idx`'s deferred turn, if one was queued.
+    pub(crate) fn planned_hover_idle(&self, idx: usize) -> Option<&super::hover::HoverIdlePlan> {
+        self.planned_hover_idles
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step.as_ref())
+    }
+
+    /// The planned Tunnel step whose Process tail publishes in `idx`'s
+    /// deferred turn, if one was queued instead of committed directly.
+    pub(crate) fn planned_tunnel(
+        &self,
+        idx: usize,
+    ) -> Option<&super::tunnel_process::TunnelStepPlan> {
+        self.planned_tunnels
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step)
+    }
+
+    /// The planned Jumpjet step whose visibility tail publishes in `idx`'s
+    /// deferred turn, if one was queued instead of committed directly.
+    pub(crate) fn planned_jumpjet(
+        &self,
+        idx: usize,
+    ) -> Option<&crate::sim::world::JumpjetStepPlan> {
+        self.planned_jumpjets
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step.as_ref())
+    }
+
+    /// The planned Teleport step whose wrapper callbacks publish in `idx`'s
+    /// deferred turn, if one was queued instead of left to the serial wrapper.
+    pub(crate) fn planned_teleport(
+        &self,
+        idx: usize,
+    ) -> Option<&super::teleport_movement::TeleportStepPlan> {
+        self.planned_teleports
+            .iter()
+            .find(|&&(queued, _)| queued == idx)
+            .map(|(_, step)| step.as_ref())
+    }
+
+    /// Whether `id` is an idle special mover left in the deferred list only
+    /// because an earlier mover or pending follow-up may need its wrapper.
+    pub(crate) fn deferred_process_rest(&self, id: u64) -> bool {
+        self.deferred_process_rests.contains(&id)
     }
 }
 
@@ -711,13 +1013,13 @@ pub(crate) fn apply_post_move_batch(
 // Per-entity pure movement classification
 // ---------------------------------------------------------------------------
 
-fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_file: bool) -> Decision {
+fn compute_one_mover(
+    view: &ParallelMoveView<'_>,
+    candidate: MoveCandidate,
+    in_file: bool,
+) -> Decision {
     let non_pure = |plan| {
-        if in_file {
-            MovePlan::Deferred
-        } else {
-            plan
-        }
+        if in_file { MovePlan::Deferred } else { plan }
     };
     let id = candidate.id;
     let Some((slot, entity)) = view.entry.entities.get_at_slot(candidate.slot, id) else {
@@ -751,7 +1053,16 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
     let kind = loco.active_kind();
     if !matches!(
         kind,
-        LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Walk | LocomotorKind::Mech
+        LocomotorKind::Drive
+            | LocomotorKind::Ship
+            | LocomotorKind::Walk
+            | LocomotorKind::Mech
+            | LocomotorKind::Fly
+            | LocomotorKind::Jumpjet
+            | LocomotorKind::Hover
+            | LocomotorKind::Rocket
+            | LocomotorKind::Teleport
+            | LocomotorKind::Tunnel
     ) {
         return Decision::Ordered(MovePlan::Deferred);
     }
@@ -780,8 +1091,22 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
     if !quiet && entity.navigation.destination_setter_owed() {
         return Decision::Ordered(MovePlan::Deferred);
     }
+    if matches!(
+        kind,
+        LocomotorKind::Fly
+            | LocomotorKind::Jumpjet
+            | LocomotorKind::Hover
+            | LocomotorKind::Rocket
+            | LocomotorKind::Teleport
+            | LocomotorKind::Tunnel
+    ) {
+        if let Some(update) = special_process_plan(view, id, slot, entity, &status, kind) {
+            return Decision::Ordered(MovePlan::Pure { slot, update });
+        }
+        return Decision::Ordered(MovePlan::Deferred);
+    }
     let plan = match kind {
-        LocomotorKind::Mech => MovePlan::Deferred,
+        LocomotorKind::Mech => compute_mech(view, id, slot, entity),
         LocomotorKind::Walk => {
             if loco.piggyback().is_some() {
                 return Decision::Ordered(MovePlan::Deferred);
@@ -802,6 +1127,288 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
         _ => MovePlan::Deferred,
     };
     Decision::Ordered(plan)
+}
+
+/// Whether an idle special locomotor, or a Rocket frame without host
+/// callbacks, has a pure Process update. Any phase transition, RNG consumer,
+/// world callback or playfield write returns None and stays deferred.
+fn special_process_plan(
+    view: &ParallelMoveView<'_>,
+    id: u64,
+    slot: EntitySlot,
+    entity: &GameEntity,
+    status: &HotStatus,
+    kind: LocomotorKind,
+) -> Option<PureMove> {
+    let loco = entity.locomotor.as_ref()?;
+    if entity.navigation.destination_setter_owed() && !view.entry.entities.is_quiet_at(slot) {
+        return None;
+    }
+    match kind {
+        LocomotorKind::Jumpjet => {
+            let runtime = loco.jumpjet_runtime()?;
+            if !runtime.moving()
+                && matches!(
+                    runtime.phase(),
+                    crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_GROUND
+                        | crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD
+                )
+            {
+                return Some(PureMove::ProcessRest);
+            }
+            crate::sim::world::plan_jumpjet_step(view, id, runtime).map(|step| {
+                PureMove::JumpjetStep {
+                    step: Box::new(step),
+                }
+            })
+        }
+        LocomotorKind::Fly => {
+            if let Some(step) =
+                crate::sim::world::plan_fly_cruise_step(view, id, slot, entity, status, loco)
+            {
+                return Some(PureMove::FlyCruiseStep {
+                    step: Box::new(step),
+                });
+            }
+            fly_process_rests(view, slot, id, entity, status, loco).map(|ops| {
+                if ops.is_noop() {
+                    PureMove::ProcessRest
+                } else {
+                    PureMove::FlyRest {
+                        clear_spin: ops.clear_spin,
+                        commence: ops.commence,
+                        drop_cruise: ops.drop_cruise,
+                        queue_move: ops.queue_move,
+                        enter_playfield: ops.enter_playfield,
+                    }
+                }
+            })
+        }
+        LocomotorKind::Hover => {
+            if let Some(step) = super::hover::plan_hover_idle_step(view.entry, id) {
+                return Some(PureMove::HoverIdle {
+                    step: Box::new(step),
+                });
+            }
+            super::hover::plan_hover_move_step(view.entry, id).map(|step| PureMove::HoverMove {
+                step: Box::new(step),
+            })
+        }
+        LocomotorKind::Rocket => {
+            let Some(runtime) = loco.rocket_runtime() else {
+                return Some(PureMove::ProcessRest);
+            };
+            if runtime.process_rests() {
+                return Some(PureMove::ProcessRest);
+            }
+            crate::sim::world::plan_rocket_step(view, id, runtime).map(|step| {
+                PureMove::RocketStep {
+                    step: Box::new(step),
+                }
+            })
+        }
+        LocomotorKind::Teleport => {
+            if entity.active_chrono_warp().is_some() {
+                return super::teleport_movement::plan_active_chrono_warp_step(view.entry, id).map(
+                    |step| PureMove::TeleportStep {
+                        step: Box::new(step),
+                    },
+                );
+            }
+            let Some(runtime) = loco.teleport_runtime() else {
+                return Some(PureMove::ProcessRest);
+            };
+            if runtime.warp().is_none() {
+                return Some(PureMove::ProcessRest);
+            }
+            if super::teleport_movement::teleport_chrono_delay_wait(view.entry, id) {
+                return Some(PureMove::TeleportWait);
+            }
+            if super::teleport_movement::teleport_chrono_delay_expiry_clears_warp_only(
+                view.entry, id,
+            ) {
+                return Some(PureMove::TeleportExpire);
+            }
+            super::teleport_movement::plan_teleport_step(view.entry, id).map(|step| {
+                PureMove::TeleportStep {
+                    step: Box::new(step),
+                }
+            })
+        }
+        LocomotorKind::Tunnel => {
+            let Some(runtime) = loco.tunnel_runtime() else {
+                return Some(PureMove::ProcessRest);
+            };
+            if !runtime.is_moving() {
+                return Some(PureMove::ProcessRest);
+            }
+            let presented_smoke = view.particle_systems.presented_damage_smoke(id).is_some();
+            super::tunnel_process::plan_tunnel_step(view.entry, id, runtime, presented_smoke)
+                .map(|step| PureMove::TunnelStep { step })
+        }
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct FlyRestOps {
+    clear_spin: bool,
+    commence: bool,
+    drop_cruise: bool,
+    queue_move: bool,
+    enter_playfield: bool,
+}
+
+impl FlyRestOps {
+    fn is_noop(self) -> bool {
+        !self.clear_spin
+            && !self.commence
+            && !self.drop_cruise
+            && !self.queue_move
+            && !self.enter_playfield
+    }
+}
+
+fn fly_process_rests(
+    view: &ParallelMoveView<'_>,
+    slot: EntitySlot,
+    id: u64,
+    entity: &GameEntity,
+    status: &HotStatus,
+    loco: &crate::sim::movement::locomotor::LocomotorState,
+) -> Option<FlyRestOps> {
+    let state = loco.fly_runtime()?;
+    // Unpowered Fly returns before Horizontal_Step, complete_fly_phase and
+    // fly_playfield_latch; leave that frame on the serial wrapper.
+    if !loco.is_powered() {
+        return None;
+    }
+    let rules = view.entry.rules;
+    let entities = view.entry.entities;
+    let mission = entities.mission_at(slot);
+    let enter = crate::sim::mission::MissionId::from_known(MissionType::Enter);
+    let guard = crate::sim::mission::MissionId::from_known(MissionType::Guard);
+    let retreat = crate::sim::mission::MissionId::from_known(MissionType::Retreat);
+    let current = mission.current();
+    let queued = mission.queued();
+    let action_latch = entity
+        .mission_leaf
+        .as_aircraft()
+        .map_or(0, |aircraft| aircraft.action_latch());
+    // Aircraft Ready_To_Commence reads only the mission leaf; other
+    // categories' readiness can depend on world moves and stay on the wrapper.
+    let ready = entity.category() == EntityCategory::Aircraft
+        && crate::sim::mission::authority::mission_ready_to_commence(
+            view.entry.occupancy,
+            entities,
+            view.miners,
+            view.entry.interner,
+            view.entry.houses,
+            view.entry.terrain,
+            view.entry.session.binary_frame(),
+            id,
+            rules,
+        );
+    let action_latch_cleared =
+        ready && action_latch != 0 && current != crate::sim::mission::MissionId::from_raw(0x1e);
+    let action_latch_after = if action_latch_cleared {
+        0
+    } else {
+        action_latch
+    };
+    // An unready queued mission or a surviving action latch stays on the
+    // exclusive path. A ready queued mission is promoted by Commence first.
+    if action_latch_after != 0 || (!ready && queued != crate::sim::mission::MissionId::NONE) {
+        return None;
+    }
+    let commence =
+        ready && (queued != crate::sim::mission::MissionId::NONE || action_latch_cleared);
+    let effective = if ready && queued != crate::sim::mission::MissionId::NONE {
+        queued
+    } else {
+        mission.effective()
+    };
+
+    // `ensure_fly_secondary_facing` inserts the secondary controller when an
+    // old/headless fixture lacks one; that insertion is a write.
+    if entity.barrel_facing.is_none()
+        || entities.core_at(slot).health().current() <= 0
+        || state.has_phase_callback()
+        || state.moving()
+        || state.is_moving_now()
+        || entity.flight_attitude().blocks_landing()
+    {
+        return None;
+    }
+    let object = view.entry.interner.object_type(entity.type_ref(), rules);
+    let flight_level = object.map_or(rules.general.flight_level, |object| {
+        object.flight_level(rules.general.flight_level)
+    });
+    if state.restore_flight_level_changes(flight_level) {
+        return None;
+    }
+    // Ares HunterSeeker Process can reacquire (RNG/assign target) and land.
+    if rules.ares() && object.is_some_and(|object| object.hunter_seeker) {
+        return None;
+    }
+    // Horizontal_Step needs a non-empty destination above the ground.
+    let null_destination = state.destination() == DriveCoord { x: 0, y: 0, z: 0 };
+    if !null_destination
+        && crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            view.entry.terrain,
+        ) > 0
+    {
+        return None;
+    }
+    // complete_fly_phase forces non-Landable aircraft back to their type
+    // FlightLevel before returning. Accept only the already-forced state.
+    let non_landable_aircraft = loco.is_powered()
+        && entity.category() == EntityCategory::Aircraft
+        && object.is_some_and(|object| !object.landable);
+    if non_landable_aircraft
+        && (!state.cruise_mode()
+            || state.landing()
+            || state.taking_off()
+            || state.flight_level() != flight_level)
+    {
+        return None;
+    }
+    // Enter drops cruise mode in prepare_process; a non-Landable aircraft's
+    // complete_fly_phase immediately forces it back, so that branch is a no-op.
+    let drop_cruise = effective == enter && state.cruise_mode() && !non_landable_aircraft;
+    // Guard with a NavCom queues Move unless AirportBound (the deferred queue
+    // helper applies AircraftClass's filter when the commit runs it).
+    let queue_move =
+        effective == guard && entity.navigation.nav_com().is_some() && !state.airport_bound();
+    // fly_playfield_latch promotes an inside object and pushes a teardown for
+    // a retreating one outside. Promotion is a pure status write committed
+    // after the rest actions; a retreat teardown stays on the wrapper.
+    let mut enter_playfield = false;
+    if let Some(bounds) = view.entry.playfield_bounds {
+        let location = crate::sim::movement::ground_pose::object_location(
+            entity,
+            status.on_bridge(),
+            view.entry.terrain,
+        );
+        if crate::sim::cell_rect::cell_is_in_playfield_leptons(
+            (location.x, location.y, location.z),
+            Some(bounds),
+            view.entry.terrain,
+        ) {
+            enter_playfield = !status.in_playfield();
+        } else if effective == retreat {
+            return None;
+        }
+    }
+    Some(FlyRestOps {
+        clear_spin: state.spin().is_some(),
+        commence,
+        drop_cruise,
+        queue_move,
+        enter_playfield,
+    })
 }
 
 fn sampled_slope_change(
@@ -902,17 +1509,13 @@ fn unit_turn_complete_per_cell_is_noop(
     let Some(list) = view.entry.occupancy.get(at.0, at.1) else {
         return true;
     };
-    let mut others = list
-        .iter_layer(layer)
-        .filter(|occ| occ.entity_id != id);
+    let mut others = list.iter_layer(layer).filter(|occ| occ.entity_id != id);
     let Some(first) = others.next() else {
         return true;
     };
     let facts = view.entry.entities.mover_facts_at(slot);
-    let capability = super::bump_crush::CrushCapability::new(
-        facts.regular_crusher(),
-        facts.omni_crusher(),
-    );
+    let capability =
+        super::bump_crush::CrushCapability::new(facts.regular_crusher(), facts.omni_crusher());
     if !capability.can_crush_units() {
         return true;
     }
@@ -1089,6 +1692,97 @@ fn track_ahead_cell_is_noop(
         return false;
     };
     code != 3 && code != 6
+}
+
+fn compute_mech(
+    view: &ParallelMoveView<'_>,
+    id: u64,
+    slot: EntitySlot,
+    entity: &GameEntity,
+) -> MovePlan {
+    let frame = view.entry.session.binary_frame();
+    let Some(loco) = entity.locomotor.as_ref() else {
+        return MovePlan::Deferred;
+    };
+    let body_facing = view.entry.entities.body_facing_at(slot);
+    // 0x005B01C0 waits for a rotating hull before reading the head.
+    if body_facing.is_rotating(frame) {
+        return MovePlan::Pure {
+            slot,
+            update: PureMove::NoOp,
+        };
+    }
+    let Some(head) = loco.step_head() else {
+        return MovePlan::Deferred;
+    };
+    if super::movement_step::completed_walk_head(&entity.position, &entity.locomotor).is_some() {
+        return MovePlan::Deferred;
+    }
+    let current = super::ground_pose::position_world_coord(&entity.position);
+    let facing = crate::util::direction_tables::facing16_from_delta(
+        head.x.wrapping_sub(current.x),
+        head.y.wrapping_sub(current.y),
+    );
+    let mut next_facing = body_facing;
+    super::drive_do_turn(&mut next_facing, facing, frame);
+    // Once the turn starts, Process returns before occupancy or movement.
+    if next_facing.is_rotating(frame) {
+        return MovePlan::Pure {
+            slot,
+            update: PureMove::MechTurn {
+                body_facing: next_facing,
+            },
+        };
+    }
+    if view.entry.entities.foot_occupation_enabled(id) {
+        return MovePlan::Deferred;
+    }
+    if (view.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
+        || entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| !cargo.passengers().is_empty())
+    {
+        return MovePlan::Deferred;
+    }
+    let object = view
+        .entry
+        .interner
+        .object_type(entity.type_ref(), view.entry.rules);
+    let adjusted = super::foot_speed::adjusted_speed(
+        entity,
+        object,
+        view.entry.rules.general.veteran_speed,
+        view.entry.houses,
+    );
+    let mut foot_speed = entity.foot_speed.clone();
+    foot_speed.set_speed_fraction(SIM_ONE);
+    let speed = super::foot_speed::owner_current_speed_from_native_fraction(
+        adjusted,
+        foot_speed.native_applied_fraction(),
+        entity.effect_speed_multiplier(),
+    );
+    let [x, y] =
+        crate::util::native_trig::facing_step_world_xy([current.x, current.y], facing, speed);
+    let step = DriveCoord { x, y, z: current.z };
+    if super::foot_path::coord_cell(current) != super::foot_path::coord_cell(step) {
+        return MovePlan::Deferred;
+    }
+    let on_bridge = view
+        .entry
+        .entities
+        .get_with_status(id)
+        .is_some_and(|(_, status)| status.on_bridge());
+    let mut position = entity.position;
+    position.put_location(step);
+    position.set_height(on_bridge, 0, view.entry.terrain, view.path_grid);
+    MovePlan::Pure {
+        slot,
+        update: PureMove::MechStep {
+            body_facing: next_facing,
+            position,
+        },
+    }
 }
 
 fn compute_walk(
@@ -1460,7 +2154,10 @@ fn compute_track(
                     let Some(terrain) = view.entry.terrain else {
                         return MovePlan::Deferred;
                     };
-                    if terrain.native_fixed_cell_index(rx as i16, ry as i16).is_none() {
+                    if terrain
+                        .native_fixed_cell_index(rx as i16, ry as i16)
+                        .is_none()
+                    {
                         return MovePlan::Deferred;
                     }
                     let cells = NativeCellQuery::canonical(terrain);
@@ -2449,7 +3146,10 @@ fn compute_track_fresh_accept(
                     // Second-stage code 2 retries the exact same first cell with
                     // `force_single = true`, taking the 1-cell straight track.
                     if install_batched_path
-                        && matches!(entity.navigation.nav_com(), Some(NavTargetRef::Object { .. }))
+                        && matches!(
+                            entity.navigation.nav_com(),
+                            Some(NavTargetRef::Object { .. })
+                        )
                     {
                         return MovePlan::Deferred;
                     }
@@ -2896,6 +3596,7 @@ fn apply_pure_one(
     overlay_grid: Option<&OverlayGrid>,
     ares_form: bool,
     binary_frame: u32,
+    air_tracker_order: &mut EnterOrderCounter,
     id: u64,
     slot: EntitySlot,
     update: &PureMove,
@@ -2904,7 +3605,222 @@ fn apply_pure_one(
         hidden_occupation.entry_count() == 0 || hidden_occupation.count(cell.0, cell.1) == 0
     };
     match update {
-        PureMove::NoOp => {}
+        PureMove::NoOp | PureMove::ProcessRest => {}
+        PureMove::FlyRest {
+            clear_spin,
+            commence,
+            drop_cruise,
+            queue_move,
+            enter_playfield,
+        } => {
+            if *clear_spin {
+                let Some(()) = entities.edit_movement(slot, id, true, |entity, _hot| {
+                    if let Some(state) = entity
+                        .locomotor
+                        .as_mut()
+                        .and_then(|locomotor| locomotor.fly_runtime_mut())
+                    {
+                        state.spin_step(true);
+                    }
+                }) else {
+                    return false;
+                };
+            }
+            if *commence {
+                let Some((entity, mission)) = entities.get_mut_with_mission(id) else {
+                    return false;
+                };
+                crate::sim::mission::authority::commence_entity_mission(
+                    entity,
+                    mission,
+                    binary_frame,
+                );
+            }
+            if *drop_cruise {
+                let Some(()) = entities.edit_movement(slot, id, true, |entity, _hot| {
+                    if let Some(state) = entity
+                        .locomotor
+                        .as_mut()
+                        .and_then(|locomotor| locomotor.fly_runtime_mut())
+                    {
+                        state.prepare_process(crate::sim::mission::MissionId::from_known(
+                            crate::sim::mission::MissionType::Enter,
+                        ));
+                    }
+                }) else {
+                    return false;
+                };
+            }
+            if *queue_move {
+                crate::sim::mission::authority::queue_mission(
+                    entities,
+                    id,
+                    crate::sim::mission::MissionType::Move,
+                );
+            }
+            if *enter_playfield {
+                let Some(status) = entities.status_mut(id) else {
+                    return false;
+                };
+                status.in_playfield_mut().enter();
+            }
+        }
+        PureMove::FlyCruiseStep { step } => {
+            let mut applied = false;
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                if let Some(state) = entity
+                    .locomotor
+                    .as_mut()
+                    .and_then(|locomotor| locomotor.fly_runtime_mut())
+                {
+                    if step.clear_spin {
+                        state.spin_step(true);
+                    }
+                    applied = true;
+                }
+                if !applied {
+                    return;
+                }
+                hot.body_facing_mut().set(step.facing, binary_frame);
+                if let Some(facing) = entity.barrel_facing.as_mut() {
+                    facing.set(step.facing, binary_frame);
+                }
+            }) else {
+                return false;
+            };
+            if !applied {
+                return false;
+            }
+            if step.enter_playfield {
+                let Some(status) = entities.status_mut(id) else {
+                    return false;
+                };
+                status.in_playfield_mut().enter();
+            }
+        }
+        PureMove::RocketStep { step } => {
+            let mut applied = false;
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                if let Some(loco) = entity.locomotor.as_mut()
+                    && let Some(installed) = loco.rocket_runtime_mut()
+                {
+                    *installed = step.runtime.clone();
+                    applied = true;
+                }
+                if let Some(location) = step.location {
+                    entity.position.put_location(location);
+                }
+                if let Some(facing) = step.facing {
+                    hot.body_facing_mut().set(facing, binary_frame);
+                }
+                if let Some(cell) = step.tracker_cell {
+                    entity.retain_air_tracker_cell(cell);
+                }
+            }) else {
+                return false;
+            };
+            if !applied {
+                return false;
+            }
+            if let Some(bucket) = step.tracker_bucket {
+                let order = air_tracker_order.next();
+                entities.set_air_membership(id, Some(bucket), order);
+            }
+        }
+        PureMove::JumpjetStep { step } => {
+            if !crate::sim::world::commit_jumpjet_step_fields(
+                entities,
+                slot,
+                id,
+                step,
+                binary_frame,
+            ) {
+                return false;
+            }
+            if let Some(bucket) = step.tracker_bucket {
+                let order = air_tracker_order.next();
+                entities.set_air_membership(id, Some(bucket), order);
+            }
+        }
+        PureMove::HoverIdle { step } => {
+            let mut applied = false;
+            let Some(()) = entities.edit_movement(slot, id, false, |entity, mut hot| {
+                if let Some(loco) = entity.locomotor.as_mut()
+                    && let Some(installed) = loco.hover_runtime_mut()
+                {
+                    *installed = step.runtime.clone();
+                    applied = true;
+                }
+                if let Some(facing) = step.facing {
+                    hot.body_facing_mut().snap(facing, binary_frame);
+                }
+                entity
+                    .position
+                    .set_height(step.on_bridge, step.height, resolved_terrain, None);
+            }) else {
+                return false;
+            };
+            if !applied {
+                return false;
+            }
+        }
+        PureMove::HoverMove { step } => {
+            return super::hover::commit_hover_move_fields(
+                entities,
+                slot,
+                id,
+                step,
+                resolved_terrain,
+                binary_frame,
+            );
+        }
+        PureMove::MechTurn { body_facing } => {
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                entity.foot_speed.set_speed_fraction(SIM_ONE);
+                *hot.body_facing_mut() = *body_facing;
+            }) else {
+                return false;
+            };
+        }
+        PureMove::MechStep {
+            body_facing,
+            position,
+        } => {
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                entity.foot_speed.set_speed_fraction(SIM_ONE);
+                *hot.body_facing_mut() = *body_facing;
+                entity.position = *position;
+                entity.navigation.path_runtime_mut().clear_scold_latch();
+            }) else {
+                return false;
+            };
+        }
+        PureMove::TunnelStep { step } => {
+            return super::tunnel_process::commit_tunnel_step_fields(
+                entities,
+                slot,
+                id,
+                step,
+                binary_frame,
+            );
+        }
+        PureMove::TeleportWait => {}
+        PureMove::TeleportStep { .. } => {
+            unreachable!("planned Teleport steps are published by the deferred loop")
+        }
+        PureMove::TeleportExpire => {
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, _| {
+                if let Some(runtime) = entity
+                    .locomotor
+                    .as_mut()
+                    .and_then(|locomotor| locomotor.teleport_runtime_mut())
+                {
+                    runtime.clear_warp();
+                }
+            }) else {
+                return false;
+            };
+        }
         &PureMove::RestingSlope { slope } => {
             *locomotor_rests += 1;
             if let Some(sampled) = slope {

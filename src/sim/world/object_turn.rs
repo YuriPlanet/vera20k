@@ -669,6 +669,31 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut techno_ai::ObjectAiCtx<'_>,
     ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
+        self.process_teleport_locomotor_inner(stable_id, rules, ctx, None)
+    }
+
+    pub(crate) fn process_planned_teleport_locomotor(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        ctx: &mut techno_ai::ObjectAiCtx<'_>,
+        plan: &teleport_movement::TeleportStepPlan,
+    ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
+        self.process_teleport_locomotor_inner(stable_id, rules, ctx, Some(plan))
+    }
+
+    fn process_teleport_locomotor_inner(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        ctx: &mut techno_ai::ObjectAiCtx<'_>,
+        planned: Option<&teleport_movement::TeleportStepPlan>,
+    ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
+        // A mismatch sends the ordered wrapper back through Process's live
+        // path before any side effect, so outside callers stay supported.
+        let planned = planned.filter(|plan| {
+            teleport_movement::teleport_plan_matches(self.entry_reads(rules), stable_id, plan)
+        });
         let overlay_registry = ctx.overlay_registry;
         if self
             .substrate
@@ -676,7 +701,13 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| entity.active_chrono_warp().is_some())
         {
-            let bridge_state_changed = self.process_chrono_warp(stable_id, rules, ctx)?;
+            let bridge_state_changed = if let Some(plan) = planned
+                && self.apply_planned_chrono_warp_step(stable_id, plan, rules, ctx)
+            {
+                false
+            } else {
+                self.process_chrono_warp(stable_id, rules, ctx)?
+            };
             return Ok(LocomotorProcess {
                 admitted: true,
                 bridge_state_changed,
@@ -785,13 +816,59 @@ impl Simulation {
                 rules,
             );
         }
-        if process_teleport(
-            &mut sim.substrate.entities,
-            &sim.map,
-            sim.session.binary_frame(),
-            stable_id,
-        ) {
-            sim.teleport_timer_check(stable_id, rules, ctx);
+        match planned {
+            Some(teleport_movement::TeleportStepPlan::Relocate {
+                destination,
+                bridge,
+                start_frame,
+                duration,
+            }) => {
+                let _ = teleport_movement::commit_planned_teleport_relocation(
+                    &mut sim.substrate.entities,
+                    sim.map.resolved_terrain.as_ref(),
+                    stable_id,
+                    *destination,
+                    *bridge,
+                    *start_frame,
+                    *duration,
+                );
+            }
+            Some(teleport_movement::TeleportStepPlan::Reached) => {
+                teleport_movement::clear_planned_teleport_reached(
+                    &mut sim.substrate.entities,
+                    stable_id,
+                );
+            }
+            Some(teleport_movement::TeleportStepPlan::ExpireReacquire) => {
+                sim.teleport_timer_check(stable_id, rules, ctx);
+            }
+            Some(
+                teleport_movement::TeleportStepPlan::ChronoStart { .. }
+                | teleport_movement::TeleportStepPlan::ChronoPending { .. }
+                | teleport_movement::TeleportStepPlan::ChronoWait
+                | teleport_movement::TeleportStepPlan::ChronoExpireReacquire
+                | teleport_movement::TeleportStepPlan::ChronoAdvance { .. }
+                | teleport_movement::TeleportStepPlan::ChronoFinish { .. },
+            ) => {
+                if process_teleport(
+                    &mut sim.substrate.entities,
+                    &sim.map,
+                    sim.session.binary_frame(),
+                    stable_id,
+                ) {
+                    sim.teleport_timer_check(stable_id, rules, ctx);
+                }
+            }
+            None => {
+                if process_teleport(
+                    &mut sim.substrate.entities,
+                    &sim.map,
+                    sim.session.binary_frame(),
+                    stable_id,
+                ) {
+                    sim.teleport_timer_check(stable_id, rules, ctx);
+                }
+            }
         }
         if teleport_relocating {
             sim.foot_mark_put(stable_id, rules, overlay_registry);

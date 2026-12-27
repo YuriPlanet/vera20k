@@ -229,7 +229,7 @@ pub(crate) use track_path::assign_null_destination;
 pub(crate) use track_path::complete_pending_order;
 pub(crate) use track_path::set_unit_null_destination;
 pub(crate) use track_path::unit_setter_receiver;
-pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;
+pub(crate) use tunnel_process::{apply_planned_tunnel_step, tunnel_cell_allows_burrowing};
 pub(crate) use tunnel_process::tunnel_move_to;
 pub(crate) use walk_host::run_walk_boundary;
 pub(crate) use walk_path::infantry_stop_driver;

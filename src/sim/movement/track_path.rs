@@ -175,7 +175,11 @@ fn jumpjet_unit(entity: &GameEntity) -> bool {
 /// A `Teleporter=` Unit (TechnoType+0xCD4): Unit 0x741970 runs its
 /// Teleporter arm, which swaps a Drive in over the Teleport primary or ends
 /// it, before the Foot tail.
-fn teleporter_unit(interner: &StringInterner, entity: &GameEntity, rules: &RuleSet) -> bool {
+pub(crate) fn teleporter_unit(
+    interner: &StringInterner,
+    entity: &GameEntity,
+    rules: &RuleSet,
+) -> bool {
     entity.category() == EntityCategory::Unit
         && entity_object_type(interner, entity, rules).is_some_and(|object| object.teleporter)
 }
@@ -2951,9 +2955,12 @@ pub(crate) fn balloon_hover_keeps_nav_com(
             terrain,
         )
         .is_some_and(|direction| {
-            let turn = direction
-                .wrapping_sub(substrate.entities.body_facing_current(id, frame).unwrap_or(0))
-                as i16;
+            let turn = direction.wrapping_sub(
+                substrate
+                    .entities
+                    .body_facing_current(id, frame)
+                    .unwrap_or(0),
+            ) as i16;
             i32::from(turn).abs() <= 0x4000
         });
     if !keeps {

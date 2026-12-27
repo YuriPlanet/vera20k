@@ -153,6 +153,7 @@ mod expiry_listeners;
 mod fly_landing;
 mod fly_orders;
 mod fly_process;
+pub(crate) use fly_process::{FlyCruiseStepPlan, plan_fly_cruise_step};
 mod follow_ups;
 mod frame_error;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -178,7 +179,14 @@ mod navigation;
 mod object_turn;
 mod playfield_membership;
 mod rally_cell_input;
+mod jumpjet_plan;
 mod rocket_flight;
+pub(crate) use jumpjet_plan::{
+    JumpjetStepPlan, apply_planned_jumpjet_step, commit_jumpjet_step_fields, plan_jumpjet_step,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use rocket_flight::RocketEffect;
+pub(crate) use rocket_flight::{RocketStepPlan, apply_planned_rocket_step, plan_rocket_step};
 pub use frame_error::FrameAdvanceError;
 pub use crate::sim::vehicle_theft::StockVehicleThiefAction;
 pub use world_orders::EngineerBuildingAction;
