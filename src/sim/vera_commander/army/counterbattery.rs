@@ -59,6 +59,23 @@ pub(super) fn air_rank(
     (if urgent { urgency(e, view, profiles).saturating_sub(1) } else { 0 }, rank)
 }
 
+// A grab can make an undamaged ship request repairs on the next think.
+// Once attached the attacker cannot be recalled with a Stop command.
+fn on_repair_berth(sim: &Simulation, rules: &RuleSet, target: &Seen) -> bool {
+    if rules.ares() || target.kind != Kind::Naval {
+        return false;
+    }
+    sim.occupancy()
+        .first_building_on_layer(target.cell.0, target.cell.1, MovementLayer::Ground)
+        .and_then(|id| sim.entities().get(id))
+        .is_some_and(|yard| {
+            (yard.owner() == target.owner
+                || sim.house_alliances().is_allied(sim.interner(), yard.owner(), target.owner))
+                && sim.interner().object_type(yard.type_ref(), rules)
+                    .is_some_and(|ty| ty.naval && ty.weapons_factory && ty.unit_repair)
+        })
+}
+
 pub(super) fn respond(
     sim: &Simulation,
     rules: &RuleSet,
@@ -78,8 +95,13 @@ pub(super) fn respond(
         let profile = profiles.get(unit.type_id)?;
         profile.hits_air().then_some((unit.cell, profile))
     }).collect();
+    // The engine allocates this class from the primary warhead. The
+    // profile's land-vehicle damage test misses water-only parasites.
+    let grabs = |ship: &Own| sim.entities().get(ship.id)
+        .is_some_and(|unit| unit.parasite().class().is_some());
     let mut targets = Vec::new();
     let mut sheltered = BTreeSet::new();
+    let mut berths = BTreeSet::new();
     for e in view
         .contacts()
         .filter(|e| !e.invulnerable && matches!(e.kind, Kind::Naval | Kind::Vehicle))
@@ -90,6 +112,9 @@ pub(super) fn respond(
         if crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id) {
             sheltered.insert(e.id);
             continue;
+        }
+        if on_repair_berth(sim, rules, e) {
+            berths.insert(e.id);
         }
         let danger = urgency(e, view, profiles);
         let siege = danger > 0;
@@ -113,6 +138,9 @@ pub(super) fn respond(
         d <= if danger > 0 || p.underwater { 64 * 64 } else { 32 * 32 }
             && (!p.underwater || same_sea(sim, s.cell, e.cell))
             && profiles.get(s.type_id).is_some_and(|gun| {
+                if berths.contains(&e.id) && grabs(s) {
+                    return false;
+                }
                 let r = gun.ground_range.clamp(1, 32);
                 gun.rate_vs(p) > 0 && (d <= r * r || strikes::firing_water(s.cell, e.cell, r,
                     |at| same_sea(sim, s.cell, at)).is_some())
@@ -152,10 +180,12 @@ pub(super) fn respond(
     for &ship in fleet.iter() {
         if !ship.docked && !orders.held(ship.id)
             && let Some(crate::sim::combat::TargetKind::Entity(id)) = sim.entities().attack_target_of(ship.id)
-            && sheltered.contains(&id)
+            && (sheltered.contains(&id) || (berths.contains(&id)
+                && grabs(ship)))
         {
             orders.push([Command::Stop { entity_id: ship.id }]);
             state.orders.remove(&ship.id);
+            orders.hold(ship.id);
         }
     }
 }
@@ -202,6 +232,7 @@ fn keep_the_intercept_until_the_ship_is_sheltered() {
     let pier = sim.spawn_object("NAYARD", "Russians", 40, 40, 0, rules).unwrap();
     let launcher = sim.spawn_object("DRED", "Russians", 48, 40, 0, rules).unwrap();
     sim.entities_mut_for_test().get_mut(launcher).unwrap().position.set_rx_for_test(40);
+    let id = sim.spawn_object("SQD", "Americans", 36, 40, 0, rules).unwrap();
     let profiles = Profiles::new(sim.interner(), rules);
     let key = |name| sim.interner().get(name).unwrap();
     let yard = Own { type_id: key("GACNST"), kind: Kind::Building, ..engineer_at(101, (25,40)) };
@@ -218,6 +249,15 @@ fn keep_the_intercept_until_the_ship_is_sheltered() {
     assert!(air_rank(&enemy, &view, &profiles, (1, 3), true)
         > air_rank(&far, &view, &profiles, (3, 90), true));
     let other = Seen { id: 5000, hp: 500, cell: (41,40), ..enemy.clone() };
+    assert!(on_repair_berth(&sim, rules, &enemy));
+    assert!(!on_repair_berth(&sim, rules, &far));
+    let grabber = Own { id, type_id: key("SQD"), ..ship.clone() };
+    view.seen = vec![enemy.clone()];
+    let mut probe = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 0, view.frame);
+    respond(&sim, rules, &view, &profiles, &mut probe, &mut orders, &mut vec![&grabber, &ship]);
+    assert!(!probe.orders.contains_key(&grabber.id));
+    assert_eq!(probe.orders[&ship.id].target, launcher);
     view.seen = vec![other, enemy];
     let run = |sim: &Simulation| {
         let mut state = ArmyState::default();
@@ -242,7 +282,6 @@ fn keep_the_intercept_until_the_ship_is_sheltered() {
     assert!(crate::sim::commander_bridge::strike_sheltered(&sim, rules, launcher));
     assert_eq!(run(&sim), 5000);
     view.seen.remove(0);
-    let id = sim.spawn_object("SQD", "Americans", 36, 40, 0, rules).unwrap();
     let approach = Own { id, type_id: sim.interner().get("SQD").unwrap(), ..ship };
     sim.entities_mut_for_test().attack_target_mut_for_test(id).unwrap()
         .set_for_test(Some(crate::sim::combat::TargetKind::Entity(launcher)));
