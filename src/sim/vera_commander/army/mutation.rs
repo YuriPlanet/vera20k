@@ -167,11 +167,13 @@ fn clear(
             .own
             .iter()
             .any(|u| area.covers(c, u.cell) && !eligible.contains(&u.id))
-        && area.cells(c).all(|p| {
-            reaches(sim, zone, p, 0)
-                && !avoid.cell_has_ground_structure(p)
-                && !bridges::deck_at(sim, p)
-        })
+        && open_cells(area,sim,avoid,c).take(9).count() == 9
+}
+
+fn open_cells<'a>(area:&'a Area, sim:&'a Simulation, avoid:&'a StructureAvoidance<'_>, c:Cell) -> impl Iterator<Item=Cell> + 'a {
+    let zone = reach_at(sim, MovementZone::Infantry, c);
+    area.cells(c).filter(move |&p| zone.is_some_and(|z| reaches(sim,z,p,0))
+        && !avoid.cell_has_ground_structure(p) && !bridges::deck_at(sim,p))
 }
 
 fn pays(price: i32, refund: i32, clone: bool) -> bool {
@@ -289,12 +291,9 @@ pub(crate) fn manage(
     }
     let (weapon, eta) = charge?;
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
-    if money >= if old.is_some() { 5000 } else { 3000 }
-        || eta > 2100
-        || matches!(
-            state.strategy.approach,
-            Approach::Defend | Approach::LastStand
-        )
+    if money >= if old.is_some() { 18000 } else { 12000 }
+        || eta > 2700
+        || state.strategy.approach == Approach::LastStand
     {
         return None;
     }
@@ -383,7 +382,7 @@ pub(crate) fn manage(
         .map(|(_, o)| decode_cell_key(o.target))
         .filter(|&c| valid(c))
         .or_else(|| {
-            (3u16..=16)
+            (3u16..=24)
                 .flat_map(|r| {
                     (home.0.saturating_sub(r)..=home.0.saturating_add(r)).flat_map(move |x| {
                         (home.1.saturating_sub(r)..=home.1.saturating_add(r)).filter_map(move |y| {
@@ -466,7 +465,7 @@ pub(crate) fn manage(
     {
         return None;
     }
-    let cells: Vec<_> = area.cells(c).collect();
+    let cells: Vec<_> = open_cells(area,sim,&avoid,c).collect();
     let mut counts = vec![0usize; cells.len()];
     let capacity = cells.len() * 3;
     let mut arrived = 0;
