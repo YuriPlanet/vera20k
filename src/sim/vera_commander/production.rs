@@ -1127,7 +1127,6 @@ pub(crate) fn plan_with_roster(
             }
             if build_fliers && kind == UnitChoiceKind::Infantry && airborne_infantry(profile) {
                 // The on-foot quota and ferry capacity do not apply to fliers.
-                entry.4 = true;
                 let trained = object.trainable && house.is_some_and(|h| h.veteran_infantry());
                 entry.0 = entry.0.saturating_mul(if trained { 6 } else { 4 });
             } else if needs_cover && profile.hits_air() && !profile.airport_bound {
@@ -1224,7 +1223,8 @@ pub(crate) fn plan_with_roster(
             if situation.approach != Approach::LastStand
                 && (enough || infantry_waits || scored.iter().any(|entry| entry.4))
             {
-                scored.retain(|entry| entry.4);
+                scored.retain(|entry| entry.4
+                    || (build_fliers && profiles.get(entry.2).is_some_and(airborne_infantry)));
             }
         }
         if want_ship
