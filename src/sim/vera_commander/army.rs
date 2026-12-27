@@ -63,6 +63,7 @@ mod liquidation;
 pub(super) mod strategy;
 mod objective;
 mod escorts;
+mod lift;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
@@ -1382,6 +1383,7 @@ pub(crate) fn think_keeping(
     } else {
         BTreeSet::new()
     };
+    if tuning.next_gen { lift::release(sim,rules,view,profiles,state,orders); }
     if tuning.next_gen && supports_coil_charging(rules) {
         for coil in view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == "TESLA") {
             let mut nearby: Vec<_> = view.army().filter(|u|
