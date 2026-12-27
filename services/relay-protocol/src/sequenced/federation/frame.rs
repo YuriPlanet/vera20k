@@ -83,7 +83,14 @@ impl Header {
         bytes
     }
 
+    #[cfg(test)]
     pub fn read(bytes: &[u8], marked: bool) -> Result<Self, RelayError> {
+        Self::split(bytes, marked).map(|(header, _)| header)
+    }
+
+    /// Keep the checked cursor at the first entry. The receiver never
+    /// reconstructs a byte offset from the decoded header.
+    pub(super) fn split(bytes: &[u8], marked: bool) -> Result<(Self, Reader<'_>), RelayError> {
         let mut reader = Reader(bytes);
         let wire = reader.u8()?;
         let flags = wire & !(SETUP | SELECTIVE);
@@ -122,7 +129,7 @@ impl Header {
                 return Err(RelayError::Malformed);
             }
         }
-        Ok(header)
+        Ok((header, reader))
     }
 }
 
@@ -249,10 +256,9 @@ pub(super) fn read_entries(
 /// still covers the actual (possibly compressed) body.
 #[cfg(feature = "federation-fec")]
 pub(super) fn over_repeat_budget(body: &[u8]) -> bool {
-    let Ok(header) = Header::read(body, true) else {
+    let Ok((header, mut input)) = Header::split(body, true) else {
         return false;
     };
-    let mut input = Reader(&body[header.len()..]);
     let mut total = input.0.len();
     if total > PIGGYBACK_BYTES {
         return true;

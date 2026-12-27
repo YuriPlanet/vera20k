@@ -1322,23 +1322,19 @@ impl Federation {
         ordering: Option<&mut OrderingRoom>,
         received_at: Option<u64>,
     ) -> Result<(), RelayError> {
-        let header = Header::read(payload, self.adjudicated)?;
+        let (header, input) = Header::split(payload, self.adjudicated)?;
         let first = header.first;
         let sealed = header.sealed;
-        let sources = self.links[position].sources;
-        let from_coordinator = self.links[position].index == 0;
+        let link = &mut self.links[position];
+        let sources = link.sources;
+        let from_coordinator = link.index == 0;
         // Validate and restore the whole batch before acknowledging anything.
         // Keep payload itself in wire form for the bounded reorder cache.
-        let entries = frame::read_entries(
-            Reader(&payload[header.len()..]),
-            header.count,
-            sources,
-            from_coordinator,
-        )?;
+        let entries = frame::read_entries(input, header.count, sources, from_coordinator)?;
         let end = first
             .checked_add(entries.len() as u64)
             .ok_or(RelayError::Malformed)?;
-        let next = self.links[position].inbox_next;
+        let next = link.inbox_next;
         let fresh = next.saturating_sub(first).min(entries.len() as u64) as usize;
         if ordering.as_ref().is_some_and(|room| {
             entries
@@ -1348,7 +1344,6 @@ impl Federation {
         }) {
             return Err(RelayError::Malformed);
         }
-        let link = &mut self.links[position];
         if let Some(now_ms) = received_at {
             let previous_ack = link.receipts.next;
             link.receipts

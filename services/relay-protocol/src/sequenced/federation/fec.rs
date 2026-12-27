@@ -80,21 +80,24 @@ impl Repair {
         if bytes.len() < META + frame::MIN_HEADER || bytes.len() > META + MAX_BODY {
             return Err(RelayError::Malformed);
         }
-        let ids = [read_u64(bytes, 0)?, read_u64(bytes, 10)?];
-        let lengths = [8, 18].map(|i| u16::from_le_bytes([bytes[i], bytes[i + 1]]) as usize);
+        let mut reader = Reader(bytes);
+        let first = reader.u64()?;
+        let first_len = usize::from(reader.u16()?);
+        let ids = [first, reader.u64()?];
+        let lengths = [first_len, usize::from(reader.u16()?)];
         if ids[0] == 0
             || ids[0] >= ids[1]
             || ids[1] >= seq
             || seq - ids[0] >= 128
             || lengths[0].min(lengths[1]) < frame::MIN_HEADER
-            || lengths[0].max(lengths[1]) != bytes.len() - META
+            || lengths[0].max(lengths[1]) != reader.0.len()
         {
             return Err(RelayError::Malformed);
         }
         Ok(Self {
             ids,
             lengths,
-            parity: bytes[META..].to_vec(),
+            parity: reader.0.to_vec(),
         })
     }
 
@@ -242,10 +245,15 @@ impl Federation {
             let state = link.fec.get_or_insert_with(Default::default);
             let mut last = None;
             for d in originals {
-                if d.endpoint != link.endpoint || d.bytes[29] != FRAME_KIND {
+                if d.endpoint != link.endpoint || d.bytes.get(29) != Some(&FRAME_KIND) {
                     continue;
                 }
-                let body = &d.bytes[LINK_HEADER..d.bytes.len() - MAC_LEN];
+                let Some(body) = d
+                    .bytes
+                    .get(LINK_HEADER..d.bytes.len().saturating_sub(MAC_LEN))
+                else {
+                    continue;
+                };
                 // The two immediate copies only differ in envelope sequence
                 // and tag. Pairing those together would waste the repair.
                 if last == Some(body) {

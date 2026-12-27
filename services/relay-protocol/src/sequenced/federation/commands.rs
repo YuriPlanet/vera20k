@@ -212,7 +212,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<u8>, RelayError> {
             out.push(TOGETHER);
             out.extend(actor);
             out.extend(value);
-            out.extend_from_slice(&destinations[at..at + 4]);
+            out.extend_from_slice(destinations.get(at..at + 4).ok_or(RelayError::Malformed)?);
         } else if i > 0 {
             out.extend(actor);
             out.push(OBJECT);
