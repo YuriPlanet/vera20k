@@ -99,19 +99,12 @@ pub(super) const KNOWN_NESTED_MIX_NAMES: &[&str] = &[
 /// Active Yuri's Revenge requires both masters, in this order.
 pub const MASTER_ARCHIVES: [&str; 2] = ["ra2md.mix", "ra2.mix"];
 
-/// Original Red Alert 2 mode (`-ra2`) mounts only the base, non-md member of
-/// each retail archive pair. Active YR registers both members with the md one
-/// first, so its data wins; RA2 never shipped the md members and reads the base
-/// names instead. This predicate decides which of the two a startup mount is
-/// allowed to register. It does not touch on-demand lookups: an explicitly
-/// requested name is still resolvable, this only shapes the startup stack.
-///
-/// A name is "md" when its stem ends in `md` before an optional numeric suffix
-/// (e.g. `ra2md`, `expandmd01`, `sidec02md`, `isogenmd`). Base counterparts are
-/// `ra2`, `expand01`, `sidec02`, `isogen`. `langmd` maps to `language`, handled
-/// separately below because it is not a simple suffix trim.
-
 impl<Room: RoomIniSources> AssetStore<Room> {
+    /// Register the loading-screen archive pair at the scenario-load boundary.
+    ///
+    /// Retail constructs the MD archive first and returns immediately when
+    /// either archive is unavailable.
+    ///
     /// Native mounts `LOADMD.MIX` then `LOAD.MIX`, so MD duplicates win the
     /// first-match scan. `-ra2` keeps that pair: the RA2 INI roots make the
     /// *data* come from ra2.mix, while the MD archives remain the fallback for

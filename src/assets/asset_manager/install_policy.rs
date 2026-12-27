@@ -17,6 +17,17 @@ use super::lookup::archive_name_matches;
 use super::mounting::MASTER_ARCHIVES;
 use super::{AssetStore, MediaArchiveMode, ResolvedAssetFile, RoomIniSources};
 
+/// Original Red Alert 2 mode (`-ra2`) mounts only the base, non-md member of
+/// each retail archive pair. Active YR registers both members with the md one
+/// first, so its data wins; RA2 never shipped the md members and reads the base
+/// names instead. This predicate decides which of the two a startup mount is
+/// allowed to register. It does not touch on-demand lookups: an explicitly
+/// requested name is still resolvable, this only shapes the startup stack.
+///
+/// A name is "md" when its stem ends in `md` before an optional numeric suffix
+/// (e.g. `ra2md`, `expandmd01`, `sidec02md`, `isogenmd`). Base counterparts are
+/// `ra2`, `expand01`, `sidec02`, `isogen`. `langmd` maps to `language`, handled
+/// separately below because it is not a simple suffix trim.
 pub fn is_md_startup_archive(name: &str) -> bool {
     let stem = name
         .rsplit_once('.')

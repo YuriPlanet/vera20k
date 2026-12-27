@@ -336,14 +336,6 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         Some(cache.entry(cache_key).or_insert(candidate).clone())
     }
 
-    /// Register the loading-screen archive pair at the scenario-load boundary.
-    ///
-    /// Retail constructs the MD archive first and returns immediately when
-    /// either archive is unavailable.
-    ///
-    /// Register the loading-screen archive pair at the scenario-load boundary.
-    ///
-
     /// Check the registered MIX and startup loose-file catalogs without loading
     /// payloads. Catalog presence does not guarantee a subsequent disk read.
     /// Retail provenance: MIX-then-raw availability — `CCFileClass__IsAvailable_MixThenRaw` @ `0x00473C50`.

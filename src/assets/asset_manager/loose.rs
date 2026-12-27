@@ -82,7 +82,7 @@ impl LooseAsset {
     /// and cannot safely coexist with truncation on other platforms. Snapshot
     /// only requested payloads; root indexing must not copy entire MIX archives.
     /// This is Rust storage policy, not native raw-file cache equivalence.
-    fn snapshot(&self) -> Option<&Arc<[u8]>> {
+    pub(super) fn snapshot(&self) -> Option<&Arc<[u8]>> {
         self.bytes
             .get_or_init(|| {
                 self.read_snapshot(None)

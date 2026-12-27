@@ -256,6 +256,7 @@ impl<'a> UnkeptAssetFile<'a> {
     }
 }
 
+/// The media-pack branch selected by active `Init_Mix_Files @ 0x00530460`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaArchiveMode {
     /// Normal startup uses the current media index plus one in `%02d` names.
