@@ -292,14 +292,18 @@ pub fn compose_in(
 }
 
 fn compose_title(sources: &[SourceMod]) -> String {
-    match sources {
+    let raw = match sources {
         [] => String::new(),
         [only] => only.title.clone(),
         [first, second] => format!("{} + {}", first.title, second.title),
         [first, second, rest @ ..] => {
             format!("{} + {} (+{})", first.title, second.title, rest.len())
         }
-    }
+    };
+    raw.chars()
+        .filter(|c| !matches!(c, '\0' | '\r' | '\n'))
+        .map(|c| if c == ';' { ',' } else { c })
+        .collect()
 }
 
 fn resolve_expansion_prefix(sources: &[SourceMod], is_ra2_stack: bool) -> String {
@@ -388,14 +392,19 @@ fn copy_tree(
         let rel = relative_dir.join(name);
         let rel_key = PathBuf::from(rel.to_string_lossy().to_ascii_lowercase());
         if file_system::is_dir(&entry) {
-            let target_dir = if let Some(existing) = name_index.get(&rel_key) {
-                dest_dir.join(existing.file_name().unwrap_or(entry.file_name().unwrap_or_default()))
+            let (target_dir, child_rel) = if let Some(existing) = name_index.get(&rel_key).cloned() {
+                let d = dest_dir.join(
+                    existing
+                        .file_name()
+                        .unwrap_or(entry.file_name().unwrap_or_default()),
+                );
+                (d, existing)
             } else {
                 let d = dest_dir.join(name);
                 name_index.insert(rel_key, rel.clone());
-                d
+                (d, rel)
             };
-            copy_tree(&entry, &target_dir, name_index, &rel)?;
+            copy_tree(&entry, &target_dir, name_index, &child_rel)?;
         } else if file_system::is_file(&entry) {
             if let Some(existing_rel) = name_index.get(&rel_key) {
                 let existing_path = if let Some(parent) = dest_dir.ancestors().nth(relative_dir.components().count()) {
@@ -462,6 +471,74 @@ fn normalize_ares_includes_to_phobos(bytes: &[u8]) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// Extract plain include filenames from `[#include]` entries in raw INI text.
+fn ares_include_names(bytes: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut in_ares = false;
+    let mut out = Vec::new();
+    for raw in text.trim_start_matches('\u{feff}').lines() {
+        let line = raw.split(';').next().unwrap_or_default().trim();
+        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            in_ares = header.trim().eq_ignore_ascii_case("#include");
+            continue;
+        }
+        if in_ares
+            && let Some((_, value)) = line.split_once('=')
+        {
+            let target = value.trim();
+            if !target.is_empty() && !target.contains(['/', '\\']) {
+                out.push(target.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// Normalize nested `[#include]` files reachable from an Ares mod root so they
+/// continue expanding after the wrapper switches the root load to `[$Include]`.
+fn normalize_nested_ares_includes(
+    source_dir: &Path,
+    stage_root: &Path,
+    root_bytes: &[u8],
+    handled: &mut HashSet<String>,
+) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    let mut queue = std::collections::VecDeque::from(ares_include_names(root_bytes));
+    let mut remaining = 64usize;
+    while let Some(name) = queue.pop_front() {
+        if remaining == 0 {
+            break;
+        }
+        let lower = name.to_ascii_lowercase();
+        if !seen.insert(lower.clone()) {
+            continue;
+        }
+        let Some(path) = case_insensitive_path::find(source_dir, &name) else {
+            continue;
+        };
+        if !file_system::is_file(&path) {
+            continue;
+        }
+        remaining -= 1;
+        let bytes = file_system::read(&path)
+            .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+        let (_, has_ares) = detect_include_dialects(&bytes);
+        if has_ares {
+            for child in ares_include_names(&bytes) {
+                queue.push_back(child);
+            }
+            let normalized = normalize_ares_includes_to_phobos(&bytes);
+            let actual = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&name);
+            write_staged_bytes(stage_root, actual, &normalized)?;
+            handled.insert(lower);
+        }
+    }
+    Ok(())
+}
+
 /// Merge `[Strings]` key=value lines in mod order (case-insensitive keys, later wins).
 fn merge_strings_inis(sources: &[PathBuf]) -> Result<Vec<u8>, String> {
     let mut order: Vec<String> = Vec::new();
@@ -471,7 +548,8 @@ fn merge_strings_inis(sources: &[PathBuf]) -> Result<Vec<u8>, String> {
     for path in sources {
         let bytes = file_system::read(path)
             .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-        let text = String::from_utf8_lossy(&bytes);
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|error| format!("{} must be valid UTF-8 to merge: {error}", path.display()))?;
         in_strings = false;
         for raw_line in text.trim_start_matches('\u{feff}').lines() {
             let trimmed = raw_line.trim();
@@ -529,7 +607,8 @@ fn merge_generic_inis(sources: &[PathBuf]) -> Result<Vec<u8>, String> {
     for path in sources {
         let bytes = file_system::read(path)
             .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-        let text = String::from_utf8_lossy(&bytes);
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|error| format!("{} must be valid UTF-8 to merge: {error}", path.display()))?;
         let mut current_lower: Option<String> = None;
         for raw_line in text.trim_start_matches('\u{feff}').lines() {
             let trimmed = raw_line.trim();
@@ -762,6 +841,12 @@ fn stage_stack(
                         orig_name.clone()
                     };
                     let final_bytes = if normalize_ares {
+                        normalize_nested_ares_includes(
+                            &sources[*mod_idx].dir,
+                            stage_root,
+                            &bytes,
+                            &mut handled_root_files[*mod_idx],
+                        )?;
                         normalize_ares_includes_to_phobos(&bytes)
                     } else {
                         bytes
@@ -921,17 +1006,23 @@ fn stage_stack(
     }
 
     // 5. Stage wildcard MIX archives (`ecache*.mix`, `elocal*.mix`).
+    // `mount_wildcard_archives` sorts ascending and indexes first-match-wins,
+    // so later mods MUST receive alphabetically earlier prefixes.
     for (_, group) in wildcard_items {
         if group.len() == 1 {
             let (_, orig_name, source_path) = &group[0];
             link_or_copy(source_path, &stage_root.join(orig_name))?;
         } else {
+            let max_mod = sources.len().saturating_sub(1);
+            let max_rank = group.len().saturating_sub(1);
             for (rank, (mod_idx, orig_name, source_path)) in group.iter().enumerate() {
                 let prefix = is_wildcard_mix(orig_name).unwrap_or("ecache");
                 let stem = orig_name
                     .get(prefix.len()..orig_name.len().saturating_sub(4))
                     .unwrap_or("mod");
-                let target_name = format!("{prefix}_{mod_idx:02}_{rank:02}_{stem}.mix");
+                let inv_mod = max_mod.saturating_sub(*mod_idx);
+                let inv_rank = max_rank.saturating_sub(rank);
+                let target_name = format!("{prefix}_{inv_mod:02}_{inv_rank:02}_{stem}.mix");
                 link_or_copy(source_path, &stage_root.join(target_name))?;
             }
         }
@@ -992,7 +1083,14 @@ fn stage_stack(
     }
     match ui_wasm_layers.as_slice() {
         [] => {}
-        [(_, path)] => link_or_copy(path, &stage_root.join("ui.wasm"))?,
+        [(entry, path)] => {
+            link_or_copy(path, &stage_root.join("ui.wasm"))?;
+            // Keep a [UI] manifest entry so the lone ui.wasm retains its
+            // original mod storage_key instead of falling back to `multimod:<hash>`.
+            let mut e = entry.clone();
+            e.relative_path = "ui.wasm".to_owned();
+            wasm_manifest.ui.push(e);
+        }
         many => {
             for (idx, (entry, path)) in many.iter().enumerate() {
                 let rel = format!("{DIR_NAME}/{idx:02}-ui.wasm");
@@ -1055,12 +1153,20 @@ fn stage_stack(
 
     // Preserve `declares_loading() == false` for a single ClientInstall mod so
     // `AssetManager` still discovers `Resources/ClientDefinitions.ini`. If any
-    // mod in the stack also requires synthesized `[Files]` or `[Archives]`
-    // declarations, refuse explicitly rather than silently dropping them.
-    if has_single_client_install && (emit_files_section || has_archive_overrides) {
+    // mod in the stack also requires synthesized `[Files]` or `[Archives]`,
+    // or a non-ClientInstall mod requires `[Extensions]`, refuse explicitly
+    // rather than silently dropping them.
+    let non_client_ext = sources.iter().any(|m| {
+        !m.has_client_install
+            && (m.resources.requires_ares
+                || m.resources.requires_kratos
+                || m.resources.requires_phobos)
+    });
+    if has_single_client_install && (emit_files_section || has_archive_overrides || non_client_ext)
+    {
         return Err(
             "Cannot combine an external client catalog mod (Resources/ClientDefinitions.ini) \
-             with a mod requiring custom [Files] or [Archives] overrides in Multi-Mod Mode."
+             with a mod requiring custom [Files], [Archives], or [Extensions] overrides in Multi-Mod Mode."
                 .to_owned(),
         );
     }
@@ -1339,5 +1445,87 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("ClientDefinitions.ini"), "{err}");
+    }
+
+    #[test]
+    fn critic_regressions_wildcard_order_lone_ui_storage_nested_ares_and_title_sanitize() {
+        // 1. Wildcard MIX rename puts later mod alphabetically first (first-match-wins).
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "Bad;Title/ecache99.mix", b"a");
+        write(root.path(), "B/ecache99.mix", b"b");
+        write(root.path(), "B/ui.wasm", b"ui-b");
+        let active = compose_in(
+            root.path(),
+            &["Bad;Title".into(), "B".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        assert!(active.dir.join("ecache_00_00_99.mix").exists());
+        assert_eq!(std::fs::read(active.dir.join("ecache_00_00_99.mix")).unwrap(), b"b");
+        assert!(active.dir.join("ecache_01_01_99.mix").exists());
+        assert_eq!(std::fs::read(active.dir.join("ecache_01_01_99.mix")).unwrap(), b"a");
+        // Lone ui.wasm in a 2-mod stack keeps its original storage key.
+        let manifest = WasmOrderManifest::read_from_mod_dir(&active.dir)
+            .unwrap()
+            .expect("ui manifest");
+        assert_eq!(manifest.ui.len(), 1);
+        assert_eq!(manifest.ui[0].relative_path, "ui.wasm");
+        assert_eq!(manifest.ui[0].storage_key, "B");
+        // Semicolon in folder name is sanitized so mod.ini does not truncate Name=.
+        let mod_ini = std::fs::read_to_string(active.dir.join("mod.ini")).unwrap();
+        assert!(mod_ini.contains("Name=Bad,Title + B"), "{mod_ini}");
+
+        // 2. Non-UTF-8 strings.ini fails cleanly instead of corrupting bytes.
+        let bad = tempfile::tempdir().unwrap();
+        write(bad.path(), "A/strings.ini", b"[Strings]\nX=\xff\xfe\n");
+        write(bad.path(), "B/strings.ini", b"[Strings]\nY=ok\n");
+        let err = compose_in(
+            bad.path(),
+            &["A".into(), "B".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap_err();
+        assert!(err.contains("UTF-8"), "{err}");
+
+        // 3. Nested [#include] in Ares mod is normalized when mixed with [$Include].
+        let mixed = tempfile::tempdir().unwrap();
+        write(
+            mixed.path(),
+            "PhobosMod/mod.ini",
+            b"[Mod]\nName=P\n[Files]\nRules=p.ini\n",
+        );
+        write(mixed.path(), "PhobosMod/p.ini", b"[$Include]\n1=rulesmd.ini\n");
+        write(mixed.path(), "AresMod/rulesmd.ini", b"[#include]\n1=sub.ini\n");
+        write(mixed.path(), "AresMod/sub.ini", b"[#include]\n1=leaf.ini\n");
+        write(mixed.path(), "AresMod/leaf.ini", b"[General]\n");
+        let m = compose_in(
+            mixed.path(),
+            &["PhobosMod".into(), "AresMod".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let sub = std::fs::read_to_string(m.dir.join("sub.ini")).unwrap();
+        assert!(sub.contains("[$Include]"));
+        assert!(!sub.contains("[#include]"));
+
+        // 4. ClientInstall + non-ClientInstall [Extensions] mod is refused.
+        let ext = tempfile::tempdir().unwrap();
+        write(
+            ext.path(),
+            "ClientMod/Resources/ClientDefinitions.ini",
+            b"[Settings]\n",
+        );
+        write(ext.path(), "ClientMod/INI/MPMaps.ini", b"[MultiMaps]\n");
+        write(
+            ext.path(),
+            "AresExt/mod.ini",
+            b"[Mod]\nName=AresExt\n[Extensions]\nAres=yes\n",
+        );
+        assert!(compose_in(
+            ext.path(),
+            &["ClientMod".into(), "AresExt".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .is_err());
     }
 }

@@ -131,11 +131,11 @@ impl VarStore {
             _ => (own?, name),
         };
         let index = if origin == ModuleSource::Mod {
-            // If the caller itself is a stacked mod layer and didn't use `mod.`,
-            // prefer its own declaration first, then search all mod layers in
-            // reverse load order so later mods win while engine callers
+            // A mod module (layer 0 or stacked ModLayer(k)) always resolves its
+            // own declaration first; otherwise search all mod layers in reverse
+            // load order so later mods win and engine callers
             // (`lookup(ModuleSource::Mod, ...)`) find variables at any layer.
-            own.filter(|s| matches!(s, ModuleSource::ModLayer(_)))
+            own.filter(|s| s.is_mod())
                 .and_then(|exact| {
                     self.decls.iter().position(|(source, decl)| {
                         *source == exact && decl.name.eq_ignore_ascii_case(name)

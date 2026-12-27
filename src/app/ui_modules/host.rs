@@ -220,8 +220,14 @@ impl ClientHost for FrameHost<'_, '_> {
     fn set_bytes(&mut self, reference: i64, prop: i32, bytes: &[u8]) -> Result<Status, Invalid> {
         match ref_route(reference) {
             RefRoute::Tree => {
-                self.tree
-                    .set_bytes(self.gui, self.source, self.map_ui, reference, prop, bytes)
+                self.tree.set_bytes_for_origin(
+                    self.gui,
+                    self.origin,
+                    self.map_ui,
+                    reference,
+                    prop,
+                    bytes,
+                )
             }
             // The camera and local settings have no string or bytes
             // property in API 1.0.
@@ -246,7 +252,7 @@ impl ClientHost for FrameHost<'_, '_> {
     }
 
     fn node_find(&mut self, name: &str) -> Result<(i64, Status), Invalid> {
-        Ok(self.tree.find(self.gui, self.source, name))
+        Ok(self.tree.find_for_origin(self.gui, self.origin, name))
     }
 
     fn action(

@@ -254,7 +254,6 @@ impl Owner {
         }
     }
 
-    #[cfg(test)]
     fn source(source: Source) -> Self {
         Self::for_slot_origin(super::SlotOrigin::of_source(source))
     }
@@ -707,6 +706,9 @@ pub(crate) struct UiTree {
     /// node slice out of the non-host share without shrinking mod/map limits
     /// in matches without a co-pilot.
     player_loaded: bool,
+    /// Active stacked Multi-Mod `ui.wasm` layer indices (`k >= 1`) that receive
+    /// `Owner::Engine` and `MAP_CLICK` events.
+    active_mod_layers: Vec<u8>,
 }
 
 /// How one of the tree's buttons looks now ([`UiTree::button_look`]).
@@ -745,6 +747,7 @@ impl UiTree {
             attached: 0,
             now_ms: 0,
             player_loaded: false,
+            active_mod_layers: Vec::new(),
         }
     }
 
@@ -1070,11 +1073,30 @@ impl UiTree {
     /// nodes); for player co-pilots, only their own nodes. Among one source's
     /// nodes, the first made. A `veraui.ini` or `[VeraUI]` part is named by
     /// its part name, a module's node by the `Name` it gave it ([`name`]).
+    /// Record active stacked Multi-Mod `ui.wasm` layer indices (`k >= 1`).
+    pub(crate) fn set_active_mod_layers(&mut self, layers: Vec<u8>) {
+        self.active_mod_layers = layers;
+    }
+
     pub(crate) fn find(&mut self, gui: &Gui, source: Source, name: &str) -> (i64, Status) {
-        let order: &[Owner] = match source {
-            Source::Player => &[Owner::Player],
-            Source::Mod => &[Owner::Mod, Owner::Engine, Owner::Map],
-            Source::Map => &[Owner::Map, Owner::Engine, Owner::Mod],
+        self.find_for_origin(gui, super::SlotOrigin::of_source(source), name)
+    }
+
+    pub(crate) fn find_for_origin(
+        &mut self,
+        gui: &Gui,
+        slot_origin: super::SlotOrigin,
+        name: &str,
+    ) -> (i64, Status) {
+        let storage: [Owner; 3];
+        let order: &[Owner] = match slot_origin {
+            super::SlotOrigin::Player => &[Owner::Player],
+            super::SlotOrigin::Mod(0) => &[Owner::Mod, Owner::Engine, Owner::Map],
+            super::SlotOrigin::Mod(k) => {
+                storage = [Owner::ModLayer(k), Owner::Engine, Owner::Map];
+                &storage
+            }
+            super::SlotOrigin::Map => &[Owner::Map, Owner::Engine, Owner::Mod],
         };
         let table = &mut self.table;
         for &owner in order {
@@ -1507,6 +1529,26 @@ impl UiTree {
         prop: i32,
         bytes: &[u8],
     ) -> Result<Status, Invalid> {
+        self.set_bytes_for_origin(
+            gui,
+            super::SlotOrigin::of_source(source),
+            map_ui,
+            reference,
+            prop,
+            bytes,
+        )
+    }
+
+    pub(crate) fn set_bytes_for_origin(
+        &mut self,
+        gui: &mut Gui,
+        slot_origin: super::SlotOrigin,
+        map_ui: MapUi,
+        reference: i64,
+        prop: i32,
+        bytes: &[u8],
+    ) -> Result<Status, Invalid> {
+        let source = slot_origin.abi_source();
         let serial = match target(reference) {
             Some(Target::Node(serial)) => serial,
             Some(Target::Cursor | Target::OtherGlobal) => {
@@ -1526,7 +1568,7 @@ impl UiTree {
             return Ok(Status::Refused);
         }
         if prop == Some(NodeProp::Name) {
-            return Ok(name(gui, table, source, serial, text));
+            return Ok(name_for_origin(gui, table, slot_origin, serial, text));
         }
         let Some(record) = table.records.get_mut(&serial) else {
             return Ok(Status::Gone);
@@ -1665,6 +1707,11 @@ impl UiTree {
         self.events.remove(&origin);
         if origin.is_player() {
             self.player_loaded = false;
+        }
+        if let super::SlotOrigin::Mod(k) = origin
+            && k > 0
+        {
+            self.active_mod_layers.retain(|&layer| layer != k);
         }
         if self
             .hovered
@@ -1821,6 +1868,15 @@ impl UiTree {
             Owner::ModLayer(k) => {
                 self.push_for_origin(super::SlotOrigin::Mod(k), kind, handle(serial), value);
             }
+            Owner::Engine => {
+                for &source in listeners(Owner::Engine) {
+                    self.push_for(source, kind, handle(serial), value);
+                }
+                let layers = self.active_mod_layers.clone();
+                for k in layers {
+                    self.push_for_origin(super::SlotOrigin::Mod(k), kind, handle(serial), value);
+                }
+            }
             other => {
                 for &source in listeners(other) {
                     self.push_for(source, kind, handle(serial), value);
@@ -1851,6 +1907,14 @@ impl UiTree {
         };
         match drag.owner {
             Owner::ModLayer(k) => push_one(&mut self.events, super::SlotOrigin::Mod(k)),
+            Owner::Engine => {
+                for &source in listeners(Owner::Engine) {
+                    push_one(&mut self.events, super::SlotOrigin::of_source(source));
+                }
+                for &k in &self.active_mod_layers {
+                    push_one(&mut self.events, super::SlotOrigin::Mod(k));
+                }
+            }
             other => {
                 for &source in listeners(other) {
                     push_one(&mut self.events, super::SlotOrigin::of_source(source));
@@ -2070,6 +2134,15 @@ impl UiTree {
             let button = i32::from(button);
             let captured = self.capture.values().copied().any(|on| on);
             self.push_for(Source::Mod, client_event::MAP_CLICK, reference, button);
+            let layers = self.active_mod_layers.clone();
+            for k in layers {
+                self.push_for_origin(
+                    super::SlotOrigin::Mod(k),
+                    client_event::MAP_CLICK,
+                    reference,
+                    button,
+                );
+            }
             self.push_for(Source::Map, client_event::MAP_CLICK, reference, button);
             if !captured {
                 self.push_for(Source::Player, client_event::MAP_CLICK, reference, button);
@@ -2378,16 +2451,25 @@ impl UiTree {
 /// name taken, or a node of the engine, of `veraui.ini` or of the other
 /// module: `Refused`. `veraui.ini` and `[VeraUI]` parts keep their part
 /// names, read only.
-fn name(gui: &mut Gui, table: &Table, source: Source, serial: u64, text: &str) -> Status {
+fn name_for_origin(
+    gui: &mut Gui,
+    table: &Table,
+    slot_origin: super::SlotOrigin,
+    serial: u64,
+    text: &str,
+) -> Status {
     let Some(record) = table.records.get(&serial) else {
         return Status::Gone;
     };
     let node = record.node;
     let named = |node: NodeId| matches!(gui.get(node, Prop::Name), Ok(Some(Value::Text(_))));
-    if text.is_empty() || made_by(gui, node) != Some(source) || named(node) {
+    let node_origin = gui.origin(node).ok().and_then(slot_origin_of);
+    let owned_here = node_origin == Some(slot_origin)
+        || (slot_origin == super::SlotOrigin::Map && gui.origin(node) == Ok(MAP_LAYOUT));
+    if text.is_empty() || !owned_here || named(node) {
         return Status::Refused;
     }
-    let own = Owner::source(source);
+    let own = Owner::for_slot_origin(slot_origin);
     let taken = table.records.values().any(|other| {
         other.owner == own
             && matches!(

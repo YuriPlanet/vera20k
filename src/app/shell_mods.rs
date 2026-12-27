@@ -97,6 +97,7 @@ pub fn refresh_mods_page(
                 })
             })
             .collect();
+        mods.set_multi_draft(kept.clone());
         crate::app::mods::ordered_rows_for_multi(&installed, &kept)
     } else {
         installed

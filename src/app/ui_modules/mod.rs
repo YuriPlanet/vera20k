@@ -1168,8 +1168,16 @@ pub fn install(
     }
     let active_origins: Vec<SlotOrigin> = ui.slots.iter().map(|slot| slot.origin).collect();
     let player_loaded = active_origins.contains(&SlotOrigin::Player);
+    let mod_layers: Vec<u8> = active_origins
+        .iter()
+        .filter_map(|origin| match origin {
+            SlotOrigin::Mod(k) if *k > 0 => Some(*k),
+            _ => None,
+        })
+        .collect();
     ui.local.set_active_origins(&active_origins);
     ui.tree.set_player_loaded(player_loaded);
+    ui.tree.set_active_mod_layers(mod_layers);
     let map_layout = sources.map_layout.filter(|_| map_allowed);
     if let Some(layout) = map_layout.as_ref() {
         let gui = ctx.match_state.match_presentation.dialog_ui_mut().gui_mut();
@@ -2710,5 +2718,53 @@ mod tests {
             &effects.commands[1].command,
             crate::sim::command::Command::ModuleMessage { source: 129, data } if data == b"b"
         ));
+
+        // Re-create layer 0 and verify find_for_origin, set_bytes_for_origin(Name),
+        // and MAP_CLICK capture/delivery for ModLayer(1).
+        let name_prop = vera20k_wasm_ext::property_id("Name").unwrap();
+        let (h0, _) = tree
+            .create_for_origin(&mut gui, m0, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .unwrap();
+        tree.set_active_mod_layers(vec![1]);
+        // Layer 0 cannot name layer 1's node; layer 1 can name its own.
+        assert_eq!(
+            tree.set_bytes_for_origin(&mut gui, m0, MapUi::Full, h1, name_prop, b"shared")
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(
+            tree.set_bytes_for_origin(&mut gui, m1, MapUi::Full, h1, name_prop, b"shared")
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            tree.set_bytes_for_origin(&mut gui, m0, MapUi::Full, h0, name_prop, b"shared")
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(tree.find_for_origin(&gui, m0, "shared"), (h0, Status::Ok));
+        assert_eq!(tree.find_for_origin(&gui, m1, "shared"), (h1, Status::Ok));
+        let capture_prop = vera20k_wasm_ext::property_id("CaptureMapClick").unwrap();
+        let cursor_ref = (vera20k_wasm_ext::client::REF_KIND_CLIENT_GLOBAL << 48)
+            | vera20k_wasm_ext::client::CLIENT_CURSOR;
+        assert_eq!(
+            tree.set_with_origin(
+                &mut gui,
+                m1,
+                MapUi::Full,
+                cursor_ref,
+                capture_prop,
+                1,
+                None,
+            )
+            .unwrap(),
+            Status::Ok
+        );
+        assert!(tree.pointer_down(&mut gui, 10, 10, 0, Some((1, 2))));
+        let evs = tree.take_events_by_origin();
+        assert!(
+            evs.get(&m1)
+                .is_some_and(|list| list.iter().any(|e| e.kind == vera20k_wasm_ext::client::client_event::MAP_CLICK))
+        );
     }
 }

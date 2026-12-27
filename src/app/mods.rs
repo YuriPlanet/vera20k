@@ -261,6 +261,10 @@ impl Mods {
         self.multi_draft = None;
     }
 
+    pub fn set_multi_draft(&mut self, draft: Vec<String>) {
+        self.multi_draft = Some(draft);
+    }
+
     pub fn multi_draft(&self) -> Option<&[String]> {
         self.multi_draft.as_deref()
     }
@@ -999,7 +1003,7 @@ pub fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> M
         },
         ..Mods::default()
     };
-    if !hidden && HAS_FOLDER {
+    if !hidden && HAS_FOLDER && mods.record.is_none() {
         prepare_folder(&paths.mods_dir());
     }
     let (active, resolved_multi) = if switch.is_none() && !hidden && paths.multi_mod_mode() {
@@ -1015,17 +1019,38 @@ pub fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> M
                     return mods;
                 }
             },
-            many => match crate::app::multi_mod::compose(
-                paths,
-                many,
-                MediaArchiveMode::STOCK_DIGITAL,
-            ) {
-                Ok(active) => (active, many.to_vec()),
-                Err(notice) => {
-                    mods.notice = Some(notice);
-                    return mods;
+            many => {
+                // Check crash-recovery start record before staging the full stack.
+                if !hidden && HAS_FOLDER {
+                    let key = crate::util::multi_mod_manifest::composite_folder_key(many);
+                    let record = paths.settings_dir().join(START_RECORD);
+                    match claim(&record, &key) {
+                        Ok(Claim::Held(held)) => mods.record = Some(held),
+                        Ok(Claim::Elsewhere) => {}
+                        Ok(Claim::Died) => {
+                            log::warn!(
+                                "Multi-mod stack {key} did not finish its last start; playing without it once"
+                            );
+                            mods.notice = Some(crate::i18n::tr_fill(
+                                "VERA:ModSkipped",
+                                &[("mod", &key)],
+                            ));
+                            return mods;
+                        }
+                        Err(error) => {
+                            log::warn!("Could not keep {}: {error}", record.display())
+                        }
+                    }
                 }
-            },
+                match crate::app::multi_mod::compose(paths, many, MediaArchiveMode::STOCK_DIGITAL) {
+                    Ok(active) => (active, many.to_vec()),
+                    Err(notice) => {
+                        mods.mark_started();
+                        mods.notice = Some(notice);
+                        return mods;
+                    }
+                }
+            }
         }
     } else {
         let Some(wanted) = wanted(paths, switch, !hidden) else {
@@ -1044,7 +1069,7 @@ pub fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> M
         };
         (active, Vec::new())
     };
-    if !hidden && HAS_FOLDER {
+    if !hidden && HAS_FOLDER && mods.record.is_none() {
         let record = paths.settings_dir().join(START_RECORD);
         match claim(&record, &active.folder) {
             Ok(Claim::Held(held)) => mods.record = Some(held),

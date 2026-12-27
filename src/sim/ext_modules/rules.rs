@@ -322,7 +322,8 @@ impl PreparedExtModules {
                 ModuleSource::ModLayer(idx as u8)
             };
             // A controller mod's module gets memory for each "mod AI" seat
-            // of the room (RFC 0001 15.2, 6i).
+            // of the room (RFC 0001 15.2, 6i). Only layer 0 receives these
+            // seats so controller mods should sit first in Multi-Mod order.
             let seats = if policy.controller && idx == 0 {
                 mod_ai_seats
             } else {
@@ -969,6 +970,30 @@ mod tests {
         assert!(vars.lookup(ModuleSource::Mod, "FuelUsed").is_some());
         assert!(vars.lookup(ModuleSource::Mod, "mod.FuelUsed").is_some());
         assert!(vars.lookup(ModuleSource::Map, "FuelUsed").is_none());
+
+        // Layer 0 (Mod) must still resolve its own variable even when ModLayer(1)
+        // declares the same name; engine lookup(Mod, "OnlyInLayer1") still finds it.
+        let shared = vera20k_wasm_ext::VarDecl {
+            name: "Shared".into(),
+            scope: vera20k_wasm_ext::VarScope::Object,
+            default: 0,
+            visibility: vera20k_wasm_ext::Visibility::Public,
+        };
+        let mut layered_vars = crate::sim::ext_state::vars::VarStore::default();
+        layered_vars.declare(
+            [
+                (ModuleSource::Mod, std::slice::from_ref(&shared)),
+                (ModuleSource::ModLayer(1), std::slice::from_ref(&shared)),
+                (ModuleSource::ModLayer(1), std::slice::from_ref(&decl)),
+            ]
+            .into_iter(),
+        );
+        let mod_shared = layered_vars.lookup(ModuleSource::Mod, "Shared").unwrap();
+        let layer_shared = layered_vars
+            .lookup(ModuleSource::ModLayer(1), "Shared")
+            .unwrap();
+        assert_ne!(mod_shared, layer_shared);
+        assert!(layered_vars.lookup(ModuleSource::Mod, "FuelUsed").is_some());
 
         // Two minimal valid rules.wasm modules loaded via PreparedExtModules::load_many.
         use crate::sim::ext_modules::SimExtModulesExt;
