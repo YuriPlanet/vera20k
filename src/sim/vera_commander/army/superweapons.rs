@@ -12,7 +12,6 @@
 mod grid;
 use super::tactics::friendly_infantry_in_3x3;
 use super::*;
-use crate::map::entities::EntityCategory;
 use crate::rules::superweapon_type::SuperWeaponKind;
 
 /// Minimum vehicle cluster worth before launching Iron Curtain or Chronosphere.

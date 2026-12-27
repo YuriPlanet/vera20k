@@ -4,6 +4,7 @@
 //! Construction produces both parts together. The wire view owns save order
 //! independently of the in-memory layout.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 #[cfg(test)]
 use crate::sim::ammo::TechnoAmmo;

@@ -1,6 +1,5 @@
 //! Current-player base view selection, shared by TAction145 and the H command.
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;

@@ -1,6 +1,7 @@
 //! IFlyControl's landing queries: the live landing base in leptons
 //! (`0x0041B6A0`) and the landing direction (`0x0041B760`).
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;

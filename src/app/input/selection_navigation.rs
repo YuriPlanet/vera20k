@@ -11,6 +11,7 @@ use crate::app::strings::Strings;
 use crate::app::types::CategoryNavigationKind;
 use crate::app::ui_sound::UiSounds;
 use crate::assets::csf_file::{CsfArg, format_csf};
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::health_category;
 use crate::ui::sidebar::gadget_flash::SidebarGadgetState;

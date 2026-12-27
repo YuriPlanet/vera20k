@@ -81,7 +81,6 @@ pub use departure::{depart_cargo_head_at_for_test, reveal_unloaded_passenger};
 
 use vera20k_wasm_ext_abi::triggers::{EVENT_PASSENGER_ADDED, EVENT_TRANSPORT_ENTERED};
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;

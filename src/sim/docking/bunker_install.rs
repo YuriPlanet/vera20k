@@ -12,6 +12,7 @@
 //! Original entry and state3 waiting controls: `tools/spatial_oracle/bunker_entry.md`.
 //!
 //! sim/ only — never render/ui/audio/net.
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;

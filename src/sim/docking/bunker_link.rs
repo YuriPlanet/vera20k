@@ -5,7 +5,6 @@
 //! predicate. Radio contacts own the pre-install approach.
 //!
 //! sim/ only — never render/ui/audio/net.
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tunnel::AresTunnels;

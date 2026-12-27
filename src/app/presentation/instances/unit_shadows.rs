@@ -1,7 +1,7 @@
 //! Ground, lifted and aircraft shadows emitted in body draw order.
 use super::super::{foot_depth, model_units};
 use super::{
-    DrawState, EntityCategory, EntityDrawBand, LocomotorKind, ObjectPieceInstance, ObjectRecord,
+    DrawState, EntityDrawBand, LocomotorKind, ObjectPieceInstance, ObjectRecord,
     ObjectTexture, SpriteInstance, UnitRenderSlopeState, UnitScene, UnitSpriteEntry, UnitSpriteKey,
     UnitTextureSource, VehicleGeometry, VoxelDrawer, VxlLayer, VxlPoseFrameCache,
     atlas_get_with_frame_fallback, body_sort_depth, canonical_unit_facing, compute_sprite_depth,

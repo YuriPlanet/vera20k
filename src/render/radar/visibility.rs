@@ -4,6 +4,7 @@
 //! player, that player's shroud/sensor plane, and fresh mutable MapClass bounds.
 
 use crate::map::cell_index::NativeCellIdentity;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::Ability;
 use crate::rules::ruleset::RuleSet;

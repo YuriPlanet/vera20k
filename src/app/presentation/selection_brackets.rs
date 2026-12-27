@@ -4,6 +4,7 @@
 //! and surface A/Z owners. There is no bracket raster or retained state here.
 
 use crate::app::presentation::world::PresentationMatch;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::render::surface_line::{SurfaceLine, SurfaceLineBlend};
 use crate::util::lepton::absolute_leptons_to_screen;

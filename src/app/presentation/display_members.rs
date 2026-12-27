@@ -14,7 +14,6 @@
 use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::app::presentation::instances::PassByWindow;
 use crate::app::presentation::instances::{AnimDrawPoint, anim_screen_point};
-use crate::map::entities::EntityCategory;
 use crate::sim::particles::DisplayParticlePlace;
 use crate::sim::world::Simulation;
 use crate::sim::world::display_layers::{DisplayLayer, DrawSlot};

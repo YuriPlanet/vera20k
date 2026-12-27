@@ -40,6 +40,7 @@
 //! Does NOT depend on render/ui/audio/net.
 
 use crate::map::cell_index::NativeCellIdentity;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::projectile_type::ProjectileType;

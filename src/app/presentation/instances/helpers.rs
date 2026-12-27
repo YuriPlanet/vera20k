@@ -21,6 +21,7 @@ use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::terrain;
 use crate::render::batch::DepthAxis;

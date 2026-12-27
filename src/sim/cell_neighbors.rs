@@ -2,6 +2,7 @@
 //! cannot reconstruct these counters: airborne Unlimbo and owner changes have
 //! deliberately asymmetric native writes. The live byte plane stays on OverlayGrid.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;

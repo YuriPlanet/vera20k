@@ -9,6 +9,7 @@
 
 use super::Simulation;
 use super::display_layers::{DisplayLayer, DrawSlot};
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;

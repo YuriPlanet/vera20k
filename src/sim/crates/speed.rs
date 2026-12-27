@@ -4,6 +4,7 @@
 //! supplies the crate center after selection, removal and replacement, and
 //! plays the arm's EVA line and sound.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::sim::components::DriveCoord;
 use crate::sim::houses::Houses;

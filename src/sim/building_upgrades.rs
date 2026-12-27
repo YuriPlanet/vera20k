@@ -2,6 +2,7 @@
 //! Native452670/4408DF/451400/451690; controls:
 //! tools/spatial_oracle/building_upgrades.{json,md}.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;

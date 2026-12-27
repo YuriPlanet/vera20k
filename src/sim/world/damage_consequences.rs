@@ -5,6 +5,7 @@
 //! damage callbacks, radiation targets, death sounds, or shared object IDs.
 
 use super::{FrameEffects, SimFireEvent, SimSoundEvent, Simulation, UninitContext};
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
