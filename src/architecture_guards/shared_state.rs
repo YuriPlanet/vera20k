@@ -341,6 +341,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         1,
         "never looks a cell up: a mod's download pauses between its tries",
     ),
+    (
+        "util/mod_package.rs",
+        1,
+        "never looks a cell up: an install waits while a program has one of its files open",
+    ),
 ];
 
 #[test]

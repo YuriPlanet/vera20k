@@ -103,7 +103,7 @@ mod download {
     use std::time::Duration;
 
     use super::LibraryMod;
-    use crate::util::mod_package::{ModImport, PreparedModImport};
+    use crate::util::mod_package::{ModImport, PreparedModImport, discard_abandoned};
     use crate::util::sha256::{Sha256, digest_hex};
 
     /// The download in the Mods folder, named after its SHA-256. Like the
@@ -115,9 +115,12 @@ mod download {
     const TRIES: u32 = 4;
     const PAUSE: Duration = Duration::from_secs(1);
     /// How long a new download waits for one that was just cancelled, which
-    /// may still be waiting for its connection.
-    const LOCK_WAIT: Duration = Duration::from_secs(35);
+    /// may still be waiting for its connection: up to 45 seconds and a name
+    /// lookup (`app::lobby_http`).
+    const LOCK_WAIT: Duration = Duration::from_secs(60);
     const STEP: Duration = Duration::from_millis(100);
+    /// After this long, no copy of the game is still at work on an install.
+    const ABANDONED: Duration = Duration::from_secs(24 * 60 * 60);
 
     /// A server's answer: the file from byte `from` on. That is where the
     /// download stopped, or 0 from a server that sends the whole file again.
@@ -143,6 +146,7 @@ mod download {
         let _lock = lock(mods_dir, stop)?;
         let archive = mods_dir.join(format!("{PARTIAL}{}", offered.sha256));
         discard_others(mods_dir, &archive);
+        discard_abandoned(mods_dir, ABANDONED);
         let prepared = download(offered, &archive, received, stop, open, PAUSE).and_then(|()| {
             ModImport::downloaded(&archive, &offered.file_name)?.prepare(mods_dir, stop)
         });

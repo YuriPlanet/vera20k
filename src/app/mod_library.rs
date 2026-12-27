@@ -7,6 +7,7 @@
 //! for the run and read again each time the page opens, which costs one small
 //! answer while nothing has changed.
 
+use std::cmp::Ordering;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -18,7 +19,7 @@ use crate::app::mods::Listed;
 use crate::app::worker::Phase;
 use crate::util::mod_library::{LibraryMod, read_catalog};
 use crate::util::time::{Duration, Instant};
-use crate::util::version::{GAME_VERSION, version_is_newer, version_serves};
+use crate::util::version::{GAME_VERSION, compare_versions, version_serves};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -45,20 +46,17 @@ pub enum Standing {
 
 impl Standing {
     pub fn of(offered: &LibraryMod, installed: &[Listed]) -> Self {
-        let mine: Vec<&str> = installed
+        let mine: Vec<Option<Ordering>> = installed
             .iter()
             .filter(|row| row.name.as_ref() == Some(&offered.name))
-            .map(|row| row.version.as_deref().unwrap_or_default())
+            .map(|row| compare_versions(row.version.as_deref()?, &offered.version))
             .collect();
-        let newer = |mine: &&str| version_is_newer(&offered.version, mine);
-        let here =
-            |mine: &&str| *mine == offered.version || version_is_newer(mine, &offered.version);
         let needs = offered.needs.as_deref();
-        if mine.iter().any(here) {
+        if mine.iter().any(|mine| mine.is_some_and(Ordering::is_ge)) {
             Self::Installed
         } else if needs.is_some_and(|needs| !version_serves(GAME_VERSION, needs)) {
             Self::Unplayable
-        } else if !mine.is_empty() && mine.iter().all(newer) {
+        } else if !mine.is_empty() && mine.iter().all(|mine| *mine == Some(Ordering::Less)) {
             Self::Newer
         } else {
             Self::Available
@@ -234,6 +232,10 @@ mod tests {
             ("1.2.0", None, vec!["1.1.0", "1.2.0"], Standing::Installed),
             ("1.2.0", None, vec!["1.3.0"], Standing::Installed),
             ("1.2.0", None, vec!["1.1.0", "1.3.0"], Standing::Installed),
+            // As VERA20k Extended counts its versions.
+            ("3.2", None, vec!["3.1"], Standing::Newer),
+            ("3.2", None, vec!["3.2.0"], Standing::Installed),
+            ("3.2", None, vec!["3.10"], Standing::Installed),
             // Versions that are not numbers claim nothing.
             ("1.2b", None, vec!["1.1.0"], Standing::Available),
             ("1.2.0", None, vec!["beta"], Standing::Available),

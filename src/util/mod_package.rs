@@ -27,7 +27,7 @@ pub use native::import::install_bundled_mod;
     target_os = "macos",
     target_os = "android"
 ))]
-pub use native::import::{ModImport, PreparedModAppend, PreparedModImport};
+pub use native::import::{ModImport, PreparedModAppend, PreparedModImport, discard_abandoned};
 
 /// Whether `name`, a file in a mod's folder itself, is one of its text files:
 /// `strings.ini` or `strings.<tag>.ini` (where `<tag>` is a BCP-47 language
@@ -672,6 +672,11 @@ mod native {
     ))]
     pub(super) mod import {
         use super::*;
+        use std::time::{Duration, SystemTime};
+
+        /// How the folders in `Mods` start whose files are not in place yet.
+        /// Like every name with a dot in front, no list shows them.
+        const STAGING: &str = ".vera20k-import-";
 
         /// The same ordered parts the Add Mod dialog shows and imports.
         #[derive(Debug)]
@@ -883,7 +888,7 @@ mod native {
                         merge.in_part.len(),
                     )
                 } else {
-                    let staged = staging_directory(".vera20k-import-").tempdir_in(mods)?;
+                    let staged = staging_directory(STAGING).tempdir_in(mods)?;
                     let mut originals = Vec::new();
                     snapshot(&target, staged.path(), 0, stop, &mut originals)?;
                     if crate::util::case_insensitive_path::find(staged.path(), "mod.ini").is_some()
@@ -932,7 +937,7 @@ mod native {
                     }
                 }
                 // Stage next to the install so publishing is a single rename.
-                let staged = staging_directory(".vera20k-import-").tempdir_in(mods_dir)?;
+                let staged = staging_directory(STAGING).tempdir_in(mods_dir)?;
                 Merge::new(staged.path(), stop).apply(&self.parts)?;
                 if standalone && !is_game_root(staged.path())? {
                     return Err(invalid(
@@ -1001,7 +1006,7 @@ mod native {
                     }
                     // Exclusive rename also protects a folder another program
                     // may have made between our lookup and publication.
-                    match rename_new(self.staged.path(), &mods_dir.join(&folder)) {
+                    match move_into_place(self.staged.path(), &mods_dir.join(&folder)) {
                         Ok(()) => {
                             let _ = self.staged.keep();
                             if let Some(archive) = self.download {
@@ -1018,6 +1023,47 @@ mod native {
                     io::ErrorKind::AlreadyExists,
                     "every mod folder name is taken",
                 ))
+            }
+        }
+
+        /// [`rename_new`] for a folder of new files. Windows moves none while a
+        /// program has one of its files open, as a virus scanner does with new
+        /// files for a moment. The game's window waits too, so a second at most.
+        fn move_into_place(from: &Path, to: &Path) -> io::Result<()> {
+            const ACCESS_DENIED: i32 = 5;
+            const SHARING_VIOLATION: i32 = 32;
+            const WAITS: u32 = 10;
+            let in_use = |error: &io::Error| {
+                let code = error.raw_os_error();
+                cfg!(windows) && matches!(code, Some(ACCESS_DENIED | SHARING_VIOLATION))
+            };
+            for _ in 0..WAITS {
+                match rename_new(from, to) {
+                    Err(error) if in_use(&error) => {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    done => return done,
+                }
+            }
+            rename_new(from, to)
+        }
+
+        /// Delete what an install left in `mods_dir` when the game was closed
+        /// during it. What changed within `age` stays: another copy of the game
+        /// may be at work on it.
+        pub fn discard_abandoned(mods_dir: &Path, age: Duration) {
+            let now = SystemTime::now();
+            let is_old = |path: &Path| {
+                let changed = fs::symlink_metadata(path).and_then(|facts| facts.modified());
+                changed
+                    .is_ok_and(|changed| now.duration_since(changed).is_ok_and(|past| past >= age))
+            };
+            let listing = crate::util::case_insensitive_path::native_listing(mods_dir);
+            for path in listing.unwrap_or_default() {
+                let name = path.file_name().and_then(|name| name.to_str());
+                if name.is_some_and(|name| name.starts_with(STAGING)) && is_old(&path) {
+                    let _ = fs::remove_dir_all(path);
+                }
             }
         }
 
@@ -1447,6 +1493,79 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error.to_string().contains("unsafe mod package path"));
         assert_eq!(fs::read_dir(package.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn what_a_closed_game_left_of_an_install_goes_once_it_is_old() {
+        use std::time::Duration;
+
+        let downloads = tempfile::tempdir().unwrap();
+        let mods = tempfile::tempdir().unwrap();
+        let package = downloads.path().join("Snow Rhino.zip");
+        write_zip(
+            &package,
+            &[("rules.ini", b"rules")],
+            zip::CompressionMethod::Stored,
+        );
+        let prepared = ModImport::plan(&[package])
+            .unwrap()
+            .prepare(mods.path(), &AtomicBool::new(false))
+            .unwrap();
+        // Closing the game runs no cleanup.
+        std::mem::forget(prepared);
+        write_files(&mods.path().join("Snow Rhino"), &[("rules.ini", b"mine")]);
+        fs::write(mods.path().join(".vera20k-import.lock"), b"").unwrap();
+        let in_mods = || fs::read_dir(mods.path()).unwrap().count();
+        assert_eq!(in_mods(), 3);
+        discard_abandoned(mods.path(), Duration::from_secs(3600));
+        assert_eq!(in_mods(), 3);
+        discard_abandoned(mods.path(), Duration::ZERO);
+        assert_eq!(in_mods(), 2);
+        assert!(mods.path().join("Snow Rhino/rules.ini").is_file());
+        assert!(mods.path().join(".vera20k-import.lock").is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_install_waits_for_a_program_that_still_reads_the_new_files() {
+        use std::time::Duration;
+
+        let downloads = tempfile::tempdir().unwrap();
+        let package = downloads.path().join("Snow Rhino.zip");
+        write_zip(
+            &package,
+            &[("rules.ini", b"rules")],
+            zip::CompressionMethod::Stored,
+        );
+        for lets_go in [true, false] {
+            let mods = tempfile::tempdir().unwrap();
+            let prepared = ModImport::plan(std::slice::from_ref(&package))
+                .unwrap()
+                .prepare(mods.path(), &AtomicBool::new(false))
+                .unwrap();
+            let new_file = fs::read_dir(mods.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path().join("rules.ini"))
+                .find(|path| path.is_file())
+                .unwrap();
+            let reading = File::open(new_file).unwrap();
+            let installed = std::thread::scope(|scope| {
+                let kept = if lets_go {
+                    scope.spawn(move || {
+                        std::thread::sleep(Duration::from_millis(300));
+                        drop(reading);
+                    });
+                    None
+                } else {
+                    Some(reading)
+                };
+                let installed = prepared.install();
+                drop(kept);
+                installed
+            });
+            assert_eq!(installed.is_ok(), lets_go, "{installed:?}");
+        }
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
