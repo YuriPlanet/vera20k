@@ -140,6 +140,7 @@ lang: zh-CN
 - [火焰粒子目标与气体漂浮](phobos-particle-rotation-gas.md)（粒子系统的 `AdjustTargetCoordsOnRotation`，以及气体粒子类型上的 `Gas.MaxDriftSpeed`）
 - [武装建筑警戒重试延迟](phobos-guard-retry-delay.md)（`BuildingGuardRetryDelay` 全局与 `GuardRetryDelay` 按建筑类型替换武装 `Mission_Guard` 的 AARate 等待）
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)（`TeamMember.ConsideredAs` 让地图上已有的单位在 AI 与“创建作战小队”招募时顶替列表类型的 TaskForce 条目）
+- [建造上限组](phobos-build-limit-group.md)（`BuildLimitGroup.Types`、`Nums`、`Factor`、`ContentIfAnyMatch`、`NotBuildableIfQueueMatch` 与 `ExtraLimit.*`）
 - [矿车控制](phobos-harvester.md)（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload` 控制矿车的警戒、卸矿与采矿）
 - [储存的矿石类型](phobos-harvester.md#储存的矿石类型)（`Storage.TiberiumIndex` 让 `Refinery.UseStorage` 建筑存入指定矿石槽）
 - [部署方向与动画](phobos-deploy-direction.md)（`DeployDir`、`DeployingAnims`、`DeployingAnim.*` 与 `IsSimpleDeployer.*` 控制载具部署）

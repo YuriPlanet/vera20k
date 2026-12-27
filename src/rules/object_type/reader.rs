@@ -748,6 +748,7 @@ impl ObjectType {
             prerequisite_override: Vec::new(),
             // ReadInt over the constructor's 0x7FFFFFFF (`0x00713152`).
             build_limit: section.read_int("BuildLimit", i32::MAX),
+            build_limit_group: crate::rules::build_limit_group::BuildLimitGroupRules::read(section),
             aibuild_limit: crate::rules::npatch_switch::npatch_read(|| {
                 section.read_int("AIBuildLimit", i32::MAX)
             }),

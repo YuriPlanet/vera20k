@@ -13,6 +13,7 @@
 //! - `production_sell`: building sale
 //! - `production_tech`: the player's build options and factory matching
 
+mod build_limit_group;
 mod can_build;
 mod factory_ai;
 mod factory_lifecycle;
@@ -138,6 +139,9 @@ pub use self::production_types::*;
 // Re-exports for external consumers (files outside production/ that previously
 // imported private submodules directly).
 pub use self::can_build::ares_build_limit_remaining;
+pub(crate) use self::build_limit_group::{
+    build_limit_group_reached, trim_build_limit_group_queues,
+};
 pub use self::can_build::can_build;
 pub use self::can_build::find_factory;
 pub(crate) use self::can_build::{

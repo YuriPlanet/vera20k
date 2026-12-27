@@ -948,6 +948,9 @@ pub(in crate::sim) fn cancel_production_notes<'k>(
             let abandonment = abandonment.expect("admitted House abandon has a Factory");
             abandonment.begin(session, lifecycle_outputs);
             abandonment.finish(session, lifecycle_outputs);
+            super::trim_build_limit_group_queues(
+                entities, interner, production, houses, rules, owner_id, category,
+            );
             finish_house_abandon(
                 call_follow_ups,
                 interner,
@@ -972,6 +975,9 @@ pub(in crate::sim) fn cancel_production_notes<'k>(
                 owner_id,
                 FactoryHolder::House(owner_id, category),
                 object,
+            );
+            super::trim_build_limit_group_queues(
+                entities, interner, production, houses, rules, owner_id, category,
             );
             call_follow_ups.push(crate::sim::world::CallFollowUp::FinishHouseAbandon {
                 owner: owner_id,
@@ -1136,6 +1142,15 @@ pub(in crate::sim) fn release_delivered_mobile(
         owner,
         category,
         sim.session.binary_frame(),
+    );
+    trim_build_limit_group_queues(
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &sim.houses,
+        rules,
+        owner,
+        category,
     );
     if cancel_production_notes(
         &sim.substrate.entities,
@@ -1433,6 +1448,8 @@ pub(in crate::sim) fn construct_active_factory_fixture(
     )
 }
 
+use super::trim_build_limit_group_queues;
+
 /// HouseUpdateFactoryQueue509140, synchronously called by the represented
 /// Building Unlimbo/Limbo/ReadINI/ChangeOwner sites. Reverse tail pruning
 /// precedes the held-object query, synchronous Abandon/StartNext, and finally
@@ -1561,6 +1578,9 @@ pub(in crate::sim) fn update_single_factory_queue(
     owner: InternedId,
     category: ProductionCategory,
 ) {
+    super::trim_build_limit_group_queues(
+        entities, interner, production, houses, rules, owner, category,
+    );
     let queued = production.queued_types(owner, category);
     let lost_queued_indices_desc: Vec<usize> = queued
         .into_iter()

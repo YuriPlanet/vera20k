@@ -2576,6 +2576,33 @@ impl RuleSet {
                 b"phobos-allow-berzerk-on-allies-v1".hash(&mut hasher);
             }
             if self.phobos() {
+                // `BuildLimitGroup.*` changes what a house may produce, so
+                // every authored block and the two `[General]` defaults get a
+                // tagged block; a game that never sets a key keeps the old
+                // digest.
+                let groups = Self::by_upper_id(
+                    self.object_list
+                        .iter()
+                        .filter(|object| object.build_limit_group.authored)
+                        .map(|object| (&object.id, &object.build_limit_group)),
+                );
+                if self.phobos_globals.build_limit_group_content_if_any_match
+                    || self
+                        .phobos_globals
+                        .build_limit_group_not_buildable_if_queue_match
+                    || !groups.is_empty()
+                {
+                    b"phobos-build-limit-group-v1".hash(&mut hasher);
+                    self.phobos_globals
+                        .build_limit_group_content_if_any_match
+                        .hash(&mut hasher);
+                    self.phobos_globals
+                        .build_limit_group_not_buildable_if_queue_match
+                        .hash(&mut hasher);
+                    groups.hash(&mut hasher);
+                }
+            }
+            if self.phobos() {
                 // Nonprovocative suppresses alerts, AI defense and retaliation
                 // for a hit; keep it in the rules digest like the other
                 // Phobos warhead behavior keys.
