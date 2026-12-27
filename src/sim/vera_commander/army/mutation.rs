@@ -173,9 +173,9 @@ fn threatened(view:&View, profiles:&Profiles, c:Cell)->bool {
     view.contacts().any(|u| {
         let d = distance_sq(c,u.cell);
         profiles.get(u.type_id).is_some_and(|p| {
-            (p.crusher && d <= 10*10)
-                || (p.hits_ground() && d <= (p.ground_range.clamp(0,120)+7).pow(2))
-        }) || (!u.cargo.is_empty() && d <= 15*15)
+            !p.flies && ((p.crusher && d <= 10*10)
+                || (p.hits_ground() && d <= (p.ground_range.clamp(0,120)+7).pow(2)))
+        }) || (u.kind.building() && !u.cargo.is_empty() && d <= 15*15)
     })
 }
 
