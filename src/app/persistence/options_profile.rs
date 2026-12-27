@@ -575,6 +575,10 @@ pub struct RetailOptionsProfile {
     /// `[VERA] PlacementPreview=`: draw a translucent preview of the selected
     /// building when placing buildings. Client presentation only; default off.
     placement_preview: bool,
+    /// `[VERA] MultiModMode=`: combine multiple installed mods in a chosen load
+    /// order in memory from the Mods screen, while `experimental_master` holds.
+    /// Default off.
+    multi_mod_mode: bool,
     /// `[VERA] UpgradeSymbols=`: symbols of a unit's upgrade crate levels
     /// under it and a pop-up when it gains one. Client presentation only.
     /// Default on.
@@ -734,6 +738,7 @@ impl Default for RetailOptionsProfile {
             chat_box_top_left: ChatBoxTopLeft::default(),
             build_perimeter: true,
             placement_preview: false,
+            multi_mod_mode: false,
             upgrade_symbols: true,
             active_profile: String::new(),
             play_profiles_enabled: false,
@@ -754,7 +759,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 92 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 93 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1156,6 +1161,7 @@ impl RetailOptionsProfile {
             self.build_perimeter =
                 vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
             self.placement_preview = vera.read_bool("PlacementPreview", self.placement_preview);
+            self.multi_mod_mode = vera.read_bool("MultiModMode", self.multi_mod_mode);
             self.upgrade_symbols = vera.read_bool("UpgradeSymbols", self.upgrade_symbols);
             let active_profile = vera.read_string("ActiveProfile", &self.active_profile, 64);
             self.set_active_profile_id(&active_profile);
@@ -1517,6 +1523,10 @@ impl RetailOptionsProfile {
                 (
                     "PlacementPreview",
                     format_bool(self.placement_preview).to_string(),
+                ),
+                (
+                    "MultiModMode",
+                    format_bool(self.multi_mod_mode).to_string(),
                 ),
                 (
                     "UpgradeSymbols",
@@ -2203,6 +2213,16 @@ impl RetailOptionsProfile {
         self.experimental_master && self.placement_preview
     }
 
+    pub fn multi_mod_mode(&self) -> bool {
+        self.multi_mod_mode
+    }
+
+    /// Whether experimental Multi-Mod Mode is active while its master switch
+    /// and its own tick are both on.
+    pub fn effective_multi_mod_mode(&self) -> bool {
+        self.experimental_master && self.multi_mod_mode
+    }
+
     /// `[VERA] UpgradeSymbols=`: upgrade crate symbols under units.
     pub fn upgrade_symbols(&self) -> bool {
         self.upgrade_symbols
@@ -2369,6 +2389,7 @@ macro_rules! stored_box {
             C::BuildPerimeter => $($borrow)+ $profile.build_perimeter,
             C::ChatBox => $($borrow)+ $profile.chat_box,
             C::PlacementPreview => $($borrow)+ $profile.placement_preview,
+            C::MultiModMode => $($borrow)+ $profile.multi_mod_mode,
             C::AllowCheats => $($borrow)+ $profile.skirmish_cheats,
         })
     }};
@@ -4417,6 +4438,30 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             profile.tick_box(LauncherCheckboxId::PlacementPreview, on);
             let reloaded = read(&profile.transform_settings(b""));
             assert_eq!(reloaded.placement_preview(), on);
+        }
+    }
+
+    #[test]
+    fn multi_mod_mode_requires_experimental_master_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        let mut profile = RetailOptionsProfile::default();
+        assert!(!profile.multi_mod_mode());
+        assert!(!profile.effective_multi_mod_mode());
+        profile.tick_box(LauncherCheckboxId::MultiModMode, true);
+        assert!(profile.multi_mod_mode());
+        assert!(!profile.effective_multi_mod_mode());
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(profile.effective_multi_mod_mode());
+        profile.tick_box(LauncherCheckboxId::MultiModMode, false);
+        assert!(!profile.effective_multi_mod_mode());
+
+        assert!(!read(b"").multi_mod_mode());
+        for on in [false, true] {
+            let mut profile = read(b"");
+            profile.tick_box(LauncherCheckboxId::MultiModMode, on);
+            let reloaded = read(&profile.transform_settings(b""));
+            assert_eq!(reloaded.multi_mod_mode(), on);
         }
     }
 }

@@ -165,6 +165,12 @@ pub struct PathsConfig {
     /// from `[Paths] Mod`. The text as written: `app::mods` decides whether
     /// it names a usable folder, so a wrong name never stops the config load.
     mod_name: Option<String>,
+    /// Experimental: whether `[VERA] ExperimentalMaster` and
+    /// `[VERA] MultiModMode` are both enabled at startup.
+    multi_mod_mode: bool,
+    /// Ordered list of enabled mod folder names from `[MultiMod]` (`0=`, `1=`, ...),
+    /// capped at 32 entries.
+    multi_mod_order: Vec<String>,
     saved_game_dir: bool,
     migration: Option<legacy::Migration>,
 }
@@ -215,6 +221,16 @@ impl PathsConfig {
     /// The mod folder's name this launch asks for; `None` is the original game.
     pub fn mod_name(&self) -> Option<&str> {
         self.mod_name.as_deref().filter(|name| !name.is_empty())
+    }
+
+    /// Whether experimental Multi-Mod Mode is active (`ExperimentalMaster` && `MultiModMode`).
+    pub fn multi_mod_mode(&self) -> bool {
+        self.multi_mod_mode
+    }
+
+    /// Ordered mod folder names from `[MultiMod]` (`0=`, `1=`, ...), capped at 32 entries.
+    pub fn multi_mod_order(&self) -> &[String] {
+        &self.multi_mod_order
     }
 
     /// Client extension modules' local key-value stores, one folder per mod
@@ -1923,5 +1939,54 @@ mod tests {
                 .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn multi_mod_config_order_quoting_and_master_gate() {
+        let ini = b"\
+[Paths]
+Mod=SingleMod
+
+[VERA]
+ExperimentalMaster=yes
+MultiModMode=yes
+
+[MultiMod]
+2=\"Mod; With Semicolon\"
+0=FirstMod
+bad=Ignored
+1=  Spaced  
+0=DuplicateIgnored
+";
+        let cfg = StartupIni::new(ini)
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(cfg.paths.mod_name(), Some("SingleMod"));
+        assert!(cfg.paths.multi_mod_mode());
+        assert_eq!(
+            cfg.paths.multi_mod_order(),
+            &["FirstMod", "Spaced", "Mod; With Semicolon"]
+        );
+
+        let gated = StartupIni::new(
+            b"[Paths]\nMod=SingleMod\n[VERA]\nExperimentalMaster=no\nMultiModMode=yes\n[MultiMod]\n0=A\n",
+        )
+        .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+        .unwrap();
+        assert!(!gated.paths.multi_mod_mode());
+        assert_eq!(gated.paths.mod_name(), Some("SingleMod"));
+        assert_eq!(gated.paths.multi_mod_order(), &["A"]);
+
+        // Capped at 32 non-empty entries in numeric order.
+        let mut many = String::from("[MultiMod]\n");
+        for i in (0..40).rev() {
+            many.push_str(&format!("{i}=Mod{i:02}\n"));
+        }
+        let capped = StartupIni::new(many.as_bytes())
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(capped.paths.multi_mod_order().len(), 32);
+        assert_eq!(capped.paths.multi_mod_order()[0], "Mod00");
+        assert_eq!(capped.paths.multi_mod_order()[31], "Mod31");
     }
 }

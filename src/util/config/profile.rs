@@ -74,14 +74,7 @@ impl<'a> StartupIni<'a> {
             .retain(|(section, _, _)| !section.eq_ignore_ascii_case("Paths"));
     }
 
-    pub(super) fn get(&self, section: &str, key: &str) -> Result<Option<&'a str>> {
-        let Some((_, _, raw)) = self
-            .entries
-            .iter()
-            .find(|(s, k, _)| s.eq_ignore_ascii_case(section) && k.eq_ignore_ascii_case(key))
-        else {
-            return Ok(None);
-        };
+    fn decode_value(&self, section: &str, key: &str, raw: &'a [u8]) -> Result<&'a str> {
         let raw = if let Some(quoted) = raw.strip_prefix(b"\"") {
             quoted
                 .rsplitn(2, |b| *b == b'"')
@@ -96,7 +89,43 @@ impl<'a> StartupIni<'a> {
         let value =
             std::str::from_utf8(raw).with_context(|| format!("[{section}] {key} must be UTF-8"))?;
         ensure!(!value.contains('\0'), "invalid [{section}] {key}");
-        Ok(Some(value))
+        Ok(value)
+    }
+
+    pub(super) fn get(&self, section: &str, key: &str) -> Result<Option<&'a str>> {
+        let Some((_, _, raw)) = self
+            .entries
+            .iter()
+            .find(|(s, k, _)| s.eq_ignore_ascii_case(section) && k.eq_ignore_ascii_case(key))
+        else {
+            return Ok(None);
+        };
+        self.decode_value(section, key, raw).map(Some)
+    }
+
+    fn multi_mod_order(&self) -> Result<Vec<String>> {
+        let mut by_index = std::collections::BTreeMap::<usize, (&'a str, &'a [u8])>::new();
+        for &(section, key, raw) in &self.entries {
+            if !section.eq_ignore_ascii_case("MultiMod") {
+                continue;
+            }
+            let Ok(index) = key.parse::<usize>() else {
+                continue;
+            };
+            by_index.entry(index).or_insert((key, raw));
+        }
+        let mut order = Vec::new();
+        for (_, (key, raw)) in by_index {
+            let value = self.decode_value("MultiMod", key, raw)?;
+            if value.is_empty() {
+                continue;
+            }
+            order.push(value.to_owned());
+            if order.len() >= crate::util::multi_mod_manifest::MAX_MOD_LAYERS {
+                break;
+            }
+        }
+        Ok(order)
     }
 
     pub(super) fn flag(&self, section: &str, key: &str, default: bool) -> Result<bool> {
@@ -158,6 +187,10 @@ impl<'a> StartupIni<'a> {
         };
         ini.validate().map_err(anyhow::Error::msg)?;
         let replay = ReplayConfig::default();
+        let experimental_master = self.flag("VERA", "ExperimentalMaster", false)?;
+        let multi_mod_flag = self.flag("VERA", "MultiModMode", false)?;
+        let multi_mod_mode = experimental_master && multi_mod_flag;
+        let multi_mod_order = self.multi_mod_order()?;
         Ok(GameConfig {
             ini,
             paths: PathsConfig {
@@ -166,6 +199,8 @@ impl<'a> StartupIni<'a> {
                 ra2_dir,
                 saved_game_dir: game.is_some(),
                 mod_name: self.get("Paths", "Mod")?.map(str::to_owned),
+                multi_mod_mode,
+                multi_mod_order,
                 migration: None,
             },
             graphics: GraphicsConfig {

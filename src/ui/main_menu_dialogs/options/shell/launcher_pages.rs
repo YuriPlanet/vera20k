@@ -338,7 +338,8 @@ pub(super) fn controls(
             // The experimental features, under their master switch.
             heading(&mut row, "VERA:ExperimentalFeaturesHeading", 224);
             check_with_width(&mut row, Check::ExperimentalMaster, x, 250, 420);
-            check_with_width(&mut row, Check::SidebarSixTabs, x, 276, 420);
+            check_with_width(&mut row, Check::SidebarSixTabs, x, 276, 200);
+            check_with_width(&mut row, Check::MultiModMode, right, 276, 200);
             #[cfg(target_os = "android")]
             check_with_width(&mut row, Check::TouchHudCompactDrawers, x, 302, 420);
             let below = if cfg!(target_os = "android") {
