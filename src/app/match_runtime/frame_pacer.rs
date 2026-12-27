@@ -302,6 +302,10 @@ const ORIGIN_DRIFT_STALL_RESET: Duration = Duration::from_secs(1);
 /// `origin_at`.
 const ORIGIN_DRIFT_MAX_TURN_SPAN: Duration = Duration::from_millis(150);
 
+/// Require this many consecutive, regularly arriving late turns before
+/// the empty tail of a turn can be spaced.
+const LATE_TURNS_FOR_SPACING: u8 = 3;
+
 /// A local playout schedule, never another simulation or relay timeline.
 /// Receipt frames are immutable network facts; `next_frame` always comes
 /// from Simulation. Transient late jitter changes only the bounded reserve;
@@ -343,8 +347,9 @@ struct OnlinePacer {
     origin_advanced: Duration,
     underrun: Option<(u32, Instant)>,
     underruns: u64,
-    // Match diagnostics only. Playout never reads them.
+    // The start of a real wait, shared by stall recovery and diagnostics.
     blocked_since: Option<Instant>,
+    // Cumulative diagnostics only.
     blocked: Duration,
     underrun_wait: Duration,
     max_underrun_wait: Duration,
@@ -490,23 +495,18 @@ impl OnlinePacer {
             let interval = receipt
                 .received_at
                 .saturating_duration_since(self.receipt.received_at);
-            // After a route delay step, the reserve can saturate. Require
-            // three intact, evenly spaced turns before spreading their tails.
-            let turn = self.turn();
-            self.regular_late_turns = if !recovering
-                && !self.catching_up
-                && self.single_turn(receipt)
-                && interval.abs_diff(self.span(turn)) <= SERVICE_WAKE / 2
-                && receipt.received_at.saturating_duration_since(scheduled) > self.max_reserve()
-            {
-                self.regular_late_turns.saturating_add(1)
-            } else {
-                0
-            };
-            let interval_jitter =
-                interval.saturating_sub(self.span(receipt.frame - self.receipt.frame));
+            let expected = self.span(receipt.frame - self.receipt.frame);
+            let interval_jitter = interval.saturating_sub(expected);
             let late = receipt.received_at.saturating_duration_since(scheduled);
             if !recovering && !self.catching_up {
+                self.regular_late_turns = if late > self.max_reserve()
+                    && self.single_turn(receipt)
+                    && interval.abs_diff(expected) <= SERVICE_WAKE / 2
+                {
+                    self.regular_late_turns.saturating_add(1)
+                } else {
+                    0
+                };
                 self.decay_peak_late = self.decay_peak_late.max(late);
                 self.learn(interval_jitter.max(late), now);
             }
@@ -641,16 +641,18 @@ impl OnlinePacer {
         } else {
             0
         };
-        let deadline = self.deadline(next_frame);
         if recovering {
             self.catching_up = true;
         }
         if available == 0 {
             if !recovering
                 && !self.catching_up
-                && now >= deadline
                 && self.underrun.is_none_or(|(frame, _)| frame != next_frame)
             {
+                let deadline = self.deadline(next_frame);
+                if now < deadline {
+                    return OnlineFrameDecision::WaitingForCanonical;
+                }
                 self.underrun = Some((next_frame, deadline));
                 self.blocked_since = Some(now);
                 self.underruns = self.underruns.saturating_add(1);
@@ -680,9 +682,9 @@ impl OnlinePacer {
         // already two frames past its reserve-aware deadline, is a backlog.
         let turn = self.turn();
         if !self.catching_up
+            && available > turn
             && (available >= turn + self.reserve_frames() + 2
-                || (available > turn
-                    && now.saturating_duration_since(self.deadline(next_frame)) > self.span(2)))
+                || now.saturating_duration_since(self.deadline(next_frame)) > self.span(2))
         {
             self.catching_up = true;
             self.reset_floor_window();
@@ -708,7 +710,7 @@ impl OnlinePacer {
         // this hold automatically; it never shifts the playout origin.
         if input.smooth_recovery
             && input.empty_tail
-            && self.regular_late_turns >= 3
+            && self.regular_late_turns >= LATE_TURNS_FOR_SPACING
             && self.reserve == self.max_reserve()
             && frontier == self.receipt.frame
             && available < turn
@@ -1249,18 +1251,26 @@ impl LocalFramePacer {
         }
     }
 
+    /// Skip looking through the frame queue until spacing is possible.
+    /// The receipt about to be observed can contribute at most one turn.
+    pub fn may_space_empty_tail(&self) -> bool {
+        self.online
+            .as_ref()
+            .is_some_and(|p| p.regular_late_turns >= LATE_TURNS_FOR_SPACING - 1)
+    }
+
     /// A receipt closing a real wait can resume an idle loop immediately.
     /// The normal service pass still owns the admission and stall accounting.
     pub fn closes_frame_stall(&self, frame: u32, frontier: u32, receipt: SequencedTiming) -> bool {
         self.online.as_ref().is_some_and(|p| {
-            p.receipt.frame.checked_add(1) == Some(frame)
+            p.underrun.is_some_and(|(missing, _)| missing == frame)
+                && p.receipt.frame.checked_add(1) == Some(frame)
                 && frame <= frontier
                 && frontier == receipt.frame
                 && p.single_turn(receipt)
                 && p.same_clock(receipt)
                 && !p.catching_up
                 && self.expected_frame_cost() < SERVICE_WAKE
-                && p.underrun.is_some_and(|(missing, _)| missing == frame)
                 && p.blocked_since.is_some_and(|since| {
                     receipt.received_at.saturating_duration_since(since) >= p.span(1)
                 })
@@ -1869,7 +1879,8 @@ mod tests {
             input.frame_received_at = Some(at);
             input.empty_tail = false;
             assert!(pacer.admits_online_frame(at, end - 2, end, Some(input), false));
-            input.empty_tail = true;
+            assert_eq!(pacer.may_space_empty_tail(), n >= 3);
+            input.empty_tail = pacer.may_space_empty_tail();
             if n < 4 {
                 assert!(pacer.admits_online_frame(at, end - 1, end, Some(input), false));
             }
@@ -1905,6 +1916,7 @@ mod tests {
         input.timing = newer;
         assert!(pacer.admits_online_frame(newer.received_at, 15, 18, Some(input), false));
         assert_eq!(pacer.online.as_ref().unwrap().regular_late_turns, 0);
+        assert!(!pacer.may_space_empty_tail());
     }
 
     #[test]

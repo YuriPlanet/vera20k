@@ -1707,7 +1707,7 @@ impl App {
         )?;
         let timing = live.sequenced_timing()?;
         let pacer = &state.platform.frame_pacer;
-        let resume = !live.restoring_match() && pacer.closes_frame_stall(frame, frontier, timing);
+        let resume = pacer.closes_frame_stall(frame, frontier, timing) && !live.restoring_match();
         if !resume
             && !live.buffered_frame_has_commands(frame)
             && !pacer.has_buffered_clock_anchor(frame)

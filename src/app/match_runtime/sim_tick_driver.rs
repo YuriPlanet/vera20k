@@ -2131,7 +2131,9 @@ pub(crate) fn online_pacing_inputs(
     Some(super::frame_pacer::OnlinePacingInputs {
         timing,
         smooth_recovery,
-        empty_tail: smooth_recovery && live.buffered_tail_is_empty(frame, timing),
+        empty_tail: smooth_recovery
+            && platform.frame_pacer.may_space_empty_tail()
+            && live.buffered_tail_is_empty(frame, timing),
         recovery: live.recovery_status(now_ms as u32, frame),
         frame_received_at: live.frame_received_at(frame),
     })
