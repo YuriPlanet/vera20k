@@ -240,9 +240,30 @@ pub(super) fn manage_raids(
     s: &mut ArmyState,
     o: &mut Orders<'_>,
     free: &[&Own],
+    tuning: &BrainTuning,
     launch: bool,
 ) {
     let frame = v.frame;
+    let enabled = tuning.next_gen
+        && tuning.multi_tactics
+        && !tuning.turtle
+        && !module_claims(
+            sim.houses(),
+            sim.ext_modules(),
+            v.owner,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
+        );
+    if !enabled {
+        // A module can take over abilities during a trip. End any
+        // capture or sale, cancel boarding and take passengers home
+        // with the movement orders the commander still controls.
+        s.spy_goals.clear();
+        s.insertions.retain(|r| r.released.is_none());
+        for r in &mut s.insertions {
+            r.target = 0;
+        }
+    }
+    let launch = launch && enabled;
     let mut raids = std::mem::take(&mut s.insertions);
     if launch && frame >= s.insertion_retry && s.mode != Mode::Retreat {
         for rider in &v.own {
@@ -301,11 +322,13 @@ pub(super) fn manage_raids(
                 .filter(|e| {
                     v.enemies.contains(&e.owner)
                         && !raids.iter().any(|r| r.target == e.id)
-                        && distance_sq(e.cell, rider.cell) > 15 * 15
                         && if spy {
+                            // A short flight can be the only way across a channel.
                             s.spy_goals.get(&rider.id) == Some(&e.id)
+                                && (distance_sq(e.cell, rider.cell) > 15 * 15
+                                    || !unit_reaches(sim, p, rider, e.cell, 4))
                         } else {
-                            prize(sim, rules, p, e)
+                            distance_sq(e.cell, rider.cell) > 15 * 15 && prize(sim, rules, p, e)
                         }
                 })
                 .collect();
@@ -578,6 +601,11 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
          [BuildingTypes]\n0=WAR\n\
          [WAR]\nStrength=1000\nCapturable=yes\nSpyable=yes\nCost=2000\nFactory=UnitType\n",
     )).unwrap();
+    let tuning = BrainTuning {
+        next_gen: true,
+        multi_tactics: true,
+        ..Default::default()
+    };
     let mut sim = rival_arena_with_size(&rules, 3, 64);
     crate::sim::arena_fixture::flood(
         &mut sim,
@@ -655,6 +683,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         &mut shared,
         &mut busy,
         &[&v.own[2], &v.own[3]],
+        &tuning,
         true,
     );
     assert!(shared.insertions.is_empty());
@@ -670,6 +699,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         &mut shared,
         &mut shared_orders,
         &[&v.own[2], &v.own[3]],
+        &tuning,
         true,
     );
     assert_eq!(shared.insertions.len(), 1);
@@ -686,6 +716,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         &mut s,
         &mut o,
         &[&v.own[2], &v.own[3]],
+        &tuning,
         true,
     );
     assert_eq!(s.insertions.len(), 2);
@@ -711,6 +742,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         &mut covert,
         &mut flight,
         &[],
+        &tuning,
         true,
     );
     assert_eq!(covert.insertions.len(), 1);
@@ -718,6 +750,100 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     assert_eq!(covert.insertions[0].carrier, 5);
     assert_eq!(covert.orders[&6].target, 5);
     assert!(flight.held(5) && flight.held(6));
+    // On a narrow channel, the commander must be able to book the
+    // very flight it relies on when it tells the spy to wait.
+    let mut shore = huts_view(v.frame, v.own[4..].to_vec(), vec![]);
+    shore.owner = v.owner;
+    shore.map_size = v.map_size;
+    shore.enemies = v.enemies.clone();
+    shore.seen.push(v.seen[2].clone());
+    shore.own[0].cell = (46, 31);
+    shore.own[1].cell = (47, 30);
+    let far = &v.seen[2];
+    assert!(!unit_reaches(&sim, &p, &shore.own[1], far.cell, 4));
+    let mut cross = ArmyState::default();
+    let mut wait = Orders::new(v.owner, 3, v.frame);
+    tactics::manage_spies(
+        &sim,
+        &rules,
+        &shore,
+        &Memory::default(),
+        &p,
+        &tuning,
+        &mut cross,
+        &mut wait,
+        &[(far.id, far.cell, far.type_id)],
+        &mut Vec::new(),
+    );
+    assert_eq!(cross.spy_goals.get(&6), Some(&far.id));
+    assert!(wait.groups().is_empty());
+    shore.frame += 60;
+    let mut board = Orders::new(v.owner, 4, shore.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &shore,
+        &p,
+        None,
+        &mut cross,
+        &mut board,
+        &[],
+        &tuning,
+        true,
+    );
+    assert_eq!(cross.insertions.len(), 1);
+    assert_eq!(cross.insertions[0].target, far.id);
+    assert_eq!(cross.orders[&6].target, 5);
+    assert!(board.held(5) && board.held(6));
+    // The first target stays reserved. A second spy and lift should
+    // choose another factory instead of waiting for the first one.
+    shore.own.push(Own {
+        id: 7,
+        ..shore.own[0].clone()
+    });
+    shore.own.push(Own {
+        id: 8,
+        ..shore.own[1].clone()
+    });
+    let other = Seen {
+        id: 69,
+        cell: (60, 35),
+        ..far.clone()
+    };
+    shore.seen.push(other.clone());
+    tactics::manage_spies(
+        &sim,
+        &rules,
+        &shore,
+        &Memory::default(),
+        &p,
+        &tuning,
+        &mut cross,
+        &mut board,
+        &[
+            (far.id, far.cell, far.type_id),
+            (other.id, other.cell, other.type_id),
+        ],
+        &mut Vec::new(),
+    );
+    assert_eq!(cross.spy_goals.get(&8), Some(&other.id));
+    shore.frame += 60;
+    let mut together = Orders::new(v.owner, 5, shore.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &shore,
+        &p,
+        None,
+        &mut cross,
+        &mut together,
+        &[],
+        &tuning,
+        true,
+    );
+    assert_eq!(cross.insertions.len(), 2);
+    assert_eq!(cross.insertions[1].target, other.id);
+    assert_eq!(cross.orders[&8].target, 7);
     v.own.pop();
     assert!(has_spy_lift(&sim, &rules, &v, &p, &s, agent));
     v.own.last_mut().unwrap().passengers = 1;
@@ -772,6 +898,35 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         }],
         ..Default::default()
     };
+    let mut handed_off = sim.clone();
+    assert_eq!(
+        handed_off.claim_for_test(
+            "Americans",
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES as u8,
+            &rules
+        ),
+        vera20k_wasm_ext_abi::Status::Ok,
+    );
+    let mut paused = delayed.clone();
+    paused.insertions[0].since = v.frame - 90;
+    paused.spy_goals.insert(6, 60);
+    let mut home = Orders::new(owner, 3, v.frame);
+    manage_raids(
+        &handed_off,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut paused,
+        &mut home,
+        &[],
+        &tuning,
+        true,
+    );
+    assert!(home.held(car) && paused.spy_goals.is_empty());
+    assert_eq!(paused.insertions[0].target, 0);
+    assert!(home.groups().iter().flatten().any(|e| matches!(e.payload,
+        Command::Move { entity_id, target_rx, .. } if entity_id == car && target_rx < 20)));
     let mut back = Orders::new(owner, 3, v.frame);
     manage_raids(
         &sim,
@@ -782,6 +937,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         &mut delayed,
         &mut back,
         &[],
+        &tuning,
         false,
     );
     assert!(back.held(car));
@@ -801,6 +957,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         &mut delayed,
         &mut repairing,
         &[],
+        &tuning,
         true,
     );
     assert!(repairing.groups().is_empty());
@@ -816,19 +973,38 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         &mut delayed,
         &mut unload,
         &[],
+        &tuning,
         true,
     );
     assert!(unload.groups().iter().flatten().any(|e| matches!(e.payload,
         Command::UnloadPassengers { transport_id } if transport_id == car)));
-    sim.entities_mut_for_test()
-        .get_mut(car)
-        .unwrap()
-        .passenger_role_mut_for_test()
-        .cargo_mut()
-        .unwrap()
-        .set_passengers_for_test(vec![]);
+    for world in [&mut sim, &mut handed_off] {
+        world
+            .entities_mut_for_test()
+            .get_mut(car)
+            .unwrap()
+            .passenger_role_mut_for_test()
+            .cargo_mut()
+            .unwrap()
+            .set_passengers_for_test(vec![]);
+    }
     v.own[0].passengers = 0;
     v.frame += 60;
+    let mut free = Orders::new(owner, 6, v.frame);
+    manage_raids(
+        &handed_off,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut paused,
+        &mut free,
+        &[],
+        &tuning,
+        true,
+    );
+    assert!(paused.insertions.is_empty() && !free.held(car));
+    assert!(free.groups().is_empty());
     let mut finish = Orders::new(owner, 6, v.frame);
     manage_raids(
         &sim,
@@ -839,6 +1015,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         &mut delayed,
         &mut finish,
         &[],
+        &tuning,
         false,
     );
     assert!(delayed.insertions.is_empty());
@@ -861,6 +1038,11 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
          [BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=600\nCost=2000\nSoylent=300\nCapturable=yes\nRepairable=yes\n"
     )).unwrap();
     rules.set_buildup_control_for_test("PLANT", [0, 17, 3]);
+    let tuning = BrainTuning {
+        next_gen: true,
+        multi_tactics: true,
+        ..Default::default()
+    };
     let mut sim = rival_arena_with_size(&rules, 8, 48);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
@@ -914,6 +1096,7 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
             state,
             &mut orders,
             &[],
+            &tuning,
             launching,
         );
         orders
@@ -1029,6 +1212,18 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
     assert!(step(&delegated, &mut delegated_state, frame + 240).is_empty());
     assert!(delegated_state.insertions.is_empty());
     assert!(!delegated_state.strategy.expecting_refund);
+    let mut delegated = sim.clone();
+    assert_eq!(
+        delegated.claim_for_test(
+            "Americans",
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES as u8,
+            &rules
+        ),
+        vera20k_wasm_ext_abi::Status::Ok,
+    );
+    let mut decided = state.clone();
+    assert!(step(&delegated, &mut decided, frame + 240).is_empty());
+    assert!(decided.insertions.is_empty() && !decided.strategy.expecting_refund);
     let mut mismatched = state.clone();
     mismatched.insertions[0].captor = Some(9);
     assert!(step(&sim, &mut mismatched, frame + 240).is_empty());

@@ -2291,20 +2291,9 @@ pub(crate) fn think_keeping(
         .into_iter()
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
-    if tuning.next_gen
-        && tuning.multi_tactics
-        && !tuning.turtle
-        && !module_claims(
-            sim.houses(),
-            sim.ext_modules(),
-            view.owner,
-            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
-        )
-    {
-        insertion::manage_raids(
-            sim, rules, view, profiles, dangers, state, orders, &free, !raided && !threatened,
-        );
-    }
+    insertion::manage_raids(
+        sim, rules, view, profiles, dangers, state, orders, &free, tuning, !raided && !threatened,
+    );
     let free: Vec<_> = free.into_iter().filter(|u| !orders.held(u.id)).collect();
     // A turtle (`Turtle=`) keeps every unit home.
     transports.retain(|unit| !orders.held(unit.id));

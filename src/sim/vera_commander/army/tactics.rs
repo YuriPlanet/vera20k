@@ -1087,7 +1087,9 @@ pub(super) fn manage_spies(
         })
         .collect();
     let frame = view.frame;
-    state.spy_goals.retain(|id, _| view.unit(*id).is_some());
+    // Rides have already consumed the previous choices. Rebuild the
+    // remaining goals in unit order, without stale reservations.
+    state.spy_goals.clear();
     if spies.is_empty() {
         return;
     }
@@ -1143,6 +1145,12 @@ pub(super) fn manage_spies(
             let Some(profile) = profiles.get(type_id) else {
                 continue;
             };
+            if tuning.next_gen
+                && (state.insertions.iter().any(|ride| ride.target == id)
+                    || state.spy_goals.values().any(|&goal| goal == id))
+            {
+                continue;
+            }
             if !profile.spyable || (!unit_reaches(sim, profiles, spy, cell, 4)
                 && !(tuning.next_gen
                     && insertion::can_fly(sim, rules, view, profiles, state, spy, id)))
