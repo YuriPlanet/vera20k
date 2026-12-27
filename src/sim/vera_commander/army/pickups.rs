@@ -128,6 +128,10 @@ pub(super) fn dispatch<'a>(
             || state.boarding.values().any(|&(carrier, _)| carrier == u.id)
             || state.raiders.contains_key(&u.id)
             || state.trips.iter().any(|t| t.passengers.contains(&u.id))
+            || state.scout == Some(u.id)
+            || state.guard.contains(&u.id)
+            || state.hunt.iter().any(|h| h.units.contains(&u.id))
+            || state.drops.iter().any(|d| d.passengers.contains(&u.id))
             || state.wave.contains(&u.id)
             || state.relief.contains(&u.id)
             || state.trips.iter().any(|trip| trip.transport == u.id)
@@ -203,9 +207,10 @@ pub(super) fn dispatch<'a>(
     runs.sort_unstable_by_key(|r| r.0);
     let mut sent = Vec::new();
     let mut claimed = Vec::new();
+    let mut long_trips = 0;
     for ((local_distance, _, _, _, _, _, cell), u) in runs {
         // Only long trips need a dispatch limit.
-        if local_distance == i32::MAX && sent.len() >= 2 {
+        if local_distance == i32::MAX && long_trips >= 2 {
             break;
         }
         if sent.contains(&u.id) || claimed.contains(&cell) {
@@ -223,6 +228,7 @@ pub(super) fn dispatch<'a>(
         orders.hold(u.id);
         sent.push(u.id);
         claimed.push(cell);
+        long_trips += usize::from(local_distance == i32::MAX);
     }
     sent
 }

@@ -640,10 +640,11 @@ fn crate_runs_use_live_overlay_flags_and_take_the_nearest_free_unit() {
     let view = a.view();
     let tank = a.own(92, "TANK", Kind::Vehicle, (21, 30));
     let scout = a.own(93, "SCOUT", Kind::Vehicle, (17, 30));
-    for (name, at, wanted) in [
-        ("PRIZE", (21, 30), vec![92]),
-        ("PRIZE", (26, 30), vec![93]),
-        ("EMPTY", (21, 30), vec![]),
+    for (name, at, scout_id, wanted) in [
+        ("PRIZE", (21, 30), None, vec![92]),
+        ("PRIZE", (21, 30), Some(92), vec![93]),
+        ("PRIZE", (26, 30), None, vec![93]),
+        ("EMPTY", (21, 30), None, vec![]),
     ] {
         let tank = Own {
             cell: at,
@@ -657,7 +658,7 @@ fn crate_runs_use_live_overlay_flags_and_take_the_nearest_free_unit() {
             &a.sim,
             &view,
             &a.profiles,
-            &mut ArmyState::default(),
+            &mut ArmyState { scout: scout_id, ..Default::default() },
             &mut orders,
             [&tank, &scout].into_iter(),
             &crate::sim::vera_commander::army::pickups::live(&a.sim, &a.rules),
