@@ -205,10 +205,317 @@ pub fn flier_worth(rules: &RuleSet, ty: &ObjectType) -> i64 {
 
 // Both a full map diagonal and a modded weapon range can exceed
 // i32 when squared. Widen before either multiplication.
-fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i64 {
+pub(crate) fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i64 {
     let dx = i64::from(a.0) - i64::from(b.0);
     let dy = i64::from(a.1) - i64::from(b.1);
     dx * dx + dy * dy
+}
+
+/// Use the same yard for planning a new defense and placing it after
+/// construction. A single yard leaves the existing base center alone.
+pub fn industrial_center(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> Option<(u16, u16)> {
+    let mut yards = Vec::new();
+    let mut industry = Vec::new();
+    for &id in entities.owned_ids(owner, EntityCategory::Structure) {
+        let Some((entity, hot)) = entities.get_with_hot(id) else {
+            continue;
+        };
+        if !hot.status().is_live_on_map(hot.is_alive())
+            || hot.status().is_dying()
+            || entity.building_down(hot.mission())
+            || hot.mission().queued().known() == Some(crate::sim::mission::MissionType::Selling)
+        {
+            continue;
+        }
+        let Some(ty) =
+            interner.object_type_in_category(entity.type_ref(), ObjectCategory::Building, rules)
+        else {
+            continue;
+        };
+        let pos = (entity.position.rx(), entity.position.ry());
+        if ty.construction_yard {
+            yards.push((id, pos));
+        } else if ty.factory_type().is_some()
+            || crate::sim::commander_bridge::is_refinery(rules, ty)
+        {
+            industry.push(pos);
+        }
+    }
+    if yards.len() < 2 {
+        return None;
+    }
+    yards
+        .into_iter()
+        .min_by_key(|&(id, yard)| {
+            let count = industry
+                .iter()
+                .filter(|&&cell| distance_sq(yard, cell) <= 16 * 16)
+                .count();
+            (std::cmp::Reverse(count), id)
+        })
+        .map(|(_, pos)| pos)
+}
+
+/// The normal opening shot against a land contact. A primary that
+/// cannot reach the target does not by itself select the secondary.
+fn land_weapon<'a>(
+    rules: &'a RuleSet,
+    unit: &ObjectType,
+    target: Option<&ObjectType>,
+) -> Option<&'a crate::rules::weapon_type::WeaponType> {
+    if unit.land_targeting == 1 {
+        return None;
+    }
+    let primary = rules.weapon(unit.primary()?)?;
+    let secondary = unit
+        .weapon_at(crate::rules::object_type::WEAPON_SLOT_SECONDARY)
+        .and_then(|name| rules.weapon(name))
+        .filter(|w| !w.never_use);
+    if unit.land_targeting == 2 && secondary.is_none() {
+        return None;
+    }
+    let immune = |weapon| {
+        target.is_some_and(|t| {
+            crate::sim::combat::combat_weapon::verses_is_zero(
+                rules.weapon_warhead(weapon),
+                t.armor_id(),
+            )
+        })
+    };
+    let gun = secondary
+        .filter(|w| {
+            !unit.is_gattling && !immune(w) && (unit.land_targeting == 2 || immune(primary))
+        })
+        .unwrap_or(primary);
+    let projectile = gun
+        .projectile
+        .as_deref()
+        .and_then(|name| rules.projectile(name));
+    (!gun.never_use
+        && cells(gun) > 0
+        && projectile.is_none_or(|p| p.ag && !(rules.kratos() && p.aa && p.aa_only)))
+    .then_some(gun)
+}
+
+fn damaging_land_weapon<'a>(
+    rules: &'a RuleSet,
+    unit: &ObjectType,
+    target: &ObjectType,
+) -> Option<&'a crate::rules::weapon_type::WeaponType> {
+    let gun = land_weapon(rules, unit, Some(target))?;
+    let armor = rules.weapon_warhead(gun)?.interaction(target.armor_id());
+    (gun.damage > 0
+        && armor.can_fire()
+        && (unit.category != ObjectCategory::Building || armor.can_passively_acquire())
+        && f64::from_bits(armor.multiplier().bits()) > 0.0)
+        .then_some(gun)
+}
+
+/// Estimate the cell where the raider can start shooting. A tower on
+/// the far side of a yard may be unable to reach this approach.
+fn yard_approach(yard: (u16, u16), size: (u16, u16), from: (u16, u16), range: i32) -> (u16, u16) {
+    let nearest = |origin: u16, width: u16, at: u16| {
+        at.clamp(origin, origin.saturating_add(width.saturating_sub(1)))
+    };
+    let edge = (
+        nearest(yard.0, size.0, from.0),
+        nearest(yard.1, size.1, from.1),
+    );
+    let d = distance_sq(edge, from);
+    let reach = i64::from(range);
+    if d <= reach * reach {
+        return from;
+    }
+    let length = (d * 256 * 256).isqrt();
+    let project = |start: u16, end: u16| {
+        let delta = i64::from(start.abs_diff(end)) * reach * 256;
+        let step = ((delta + length / 2) / length) as u16;
+        if start < end {
+            start.saturating_add(step)
+        } else {
+            start.saturating_sub(step)
+        }
+    };
+    (project(edge.0, from.0), project(edge.1, from.1))
+}
+
+/// A contact and the approach a new defense must cover.
+#[derive(Clone, Copy)]
+pub struct YardRaid {
+    pub type_id: InternedId,
+    pub cell: (u16, u16),
+    pub(crate) center: (i32, i32),
+    pub(crate) approach: (u16, u16),
+}
+
+/// The nearest short-range attacker of each type at a remote yard.
+/// Decide which guns work once per type, even in a large formation.
+pub fn yard_raiders(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+    core: (u16, u16),
+    yard: &crate::sim::game_entity::GameEntity,
+    enemies: impl Iterator<Item = (InternedId, (u16, u16))>,
+) -> Vec<YardRaid> {
+    let site = (yard.position.rx(), yard.position.ry());
+    if distance_sq(site, core) <= 14 * 14 {
+        return Vec::new();
+    }
+    let Some((_, hot)) = entities.get_with_hot(yard.stable_id()) else {
+        return Vec::new();
+    };
+    if !hot.status().is_live_on_map(hot.is_alive())
+        || hot.status().is_dying()
+        || yard.building_down(hot.mission())
+        || hot.mission().queued().known() == Some(crate::sim::mission::MissionType::Selling)
+    {
+        return Vec::new();
+    }
+    let Some(building) = interner
+        .object_type_in_category(yard.type_ref(), ObjectCategory::Building, rules)
+        .filter(|b| b.construction_yard)
+    else {
+        return Vec::new();
+    };
+    let mut coverage = std::collections::BTreeMap::new();
+    let mut closest = std::collections::BTreeMap::new();
+    for (id, cell) in enemies {
+        let distance = distance_sq(site, cell);
+        if distance > 24 * 24 || distance >= distance_sq(core, cell) {
+            continue;
+        }
+        let Some((reach, guns)) = coverage.entry(id).or_insert_with(|| {
+            let unit = interner.object_type(id, rules)?;
+            if !matches!(
+                unit.category,
+                ObjectCategory::Infantry | ObjectCategory::Vehicle
+            ) || unit.naval
+                || flies(unit)
+                || unit.harvester
+                || unit.resource_gatherer
+                || unit.slaved
+                || unit.engineer
+                || unit.spawned
+                || unit.missile_spawn
+            {
+                return None;
+            }
+            let reach = damaging_land_weapon(rules, unit, building)
+                .map(cells)
+                .filter(|&r| r <= 7)?;
+            let guns: Vec<_> = entities
+                .owned_ids(owner, EntityCategory::Structure)
+                .iter()
+                .filter_map(|&id| {
+                    let (defense, hot) = entities.get_with_hot(id)?;
+                    let status = hot.status();
+                    let at = (defense.position.rx(), defense.position.ry());
+                    if distance_sq(at, site) > 10 * 10
+                        || !status.is_live_on_map(hot.is_alive())
+                        || status.is_dying()
+                        || defense.building_down(hot.mission())
+                        || hot.mission().queued().known()
+                            == Some(crate::sim::mission::MissionType::Selling)
+                        || status.is_warped_out()
+                        || status.is_offline()
+                        || defense.emp_remaining() > 0
+                        || !defense.building_online()
+                    {
+                        return None;
+                    }
+                    let ty = interner.object_type_in_category(
+                        defense.type_ref(),
+                        ObjectCategory::Building,
+                        rules,
+                    )?;
+                    let range = yard_gun_range(rules, ty, unit)?;
+                    let (w, h) = ty.foundation.dimensions();
+                    let center = (at.0.saturating_add(w / 2), at.1.saturating_add(h / 2));
+                    Some((center, range))
+                })
+                .collect();
+            Some((reach, guns))
+        }) else {
+            continue;
+        };
+        let approach = yard_approach(site, building.foundation.dimensions(), cell, *reach);
+        if guns
+            .iter()
+            .any(|(center, range)| range.contains(&distance_sq(*center, approach)))
+        {
+            continue;
+        }
+        // A covered contact must not hide an uncovered one of its type.
+        let entry = closest.entry(id).or_insert((distance, cell, approach));
+        *entry = (*entry).min((distance, cell, approach));
+    }
+    let (w, h) = crate::sim::ai_base_site::foundation_size(building);
+    let center = (i32::from(site.0) + w / 2, i32::from(site.1) + h / 2);
+    let mut raids: Vec<_> = closest
+        .into_iter()
+        .map(|(type_id, (_, cell, approach))| YardRaid {
+            type_id,
+            cell,
+            center,
+            approach,
+        })
+        .collect();
+    raids.sort_unstable_by_key(|raid| (distance_sq(site, raid.cell), raid.cell, raid.type_id));
+    raids
+}
+
+/// Both the advertised role and the weapon must fit the attacker.
+pub fn yard_gun(rules: &RuleSet, tower: &ObjectType, attacker: &ObjectType) -> bool {
+    yard_gun_range(rules, tower, attacker).is_some()
+}
+
+/// Legal squared distances in cells for the selected gun.
+pub(crate) fn yard_gun_range(
+    rules: &RuleSet,
+    tower: &ObjectType,
+    attacker: &ObjectType,
+) -> Option<std::ops::RangeInclusive<i64>> {
+    let fits = match attacker.category {
+        ObjectCategory::Infantry => tower.anti_infantry_value > 0,
+        ObjectCategory::Vehicle => tower.anti_armor_value > 0,
+        _ => false,
+    };
+    // The commander buys a standalone gun that acquires its own targets.
+    // Occupants supply their own weapons to a garrison.
+    if !fits
+        || !tower.is_base_defense
+        || !tower.can_passive_acquire
+        || tower.can_be_occupied
+        || tower.wall
+        || tower.gate
+        || tower.naval
+        || tower.bunker
+        || tower.refinery
+        || tower.construction_yard
+        || crate::sim::superweapon::type_super_weapons(tower)
+            .next()
+            .is_some()
+    {
+        return None;
+    }
+    const CELL_SQUARED: i64 = 256 * 256;
+    let w = damaging_land_weapon(rules, tower, attacker)?;
+    let near = i64::from(w.minimum_range_leptons.max(0));
+    let far = if w.range_leptons < 0 {
+        i64::from(cells(w)) * 256
+    } else {
+        i64::from(w.range_leptons)
+    };
+    let inner = (near * near + CELL_SQUARED - 1) / CELL_SQUARED;
+    let outer = far * far / CELL_SQUARED;
+    (inner <= outer).then_some(inner..=outer)
 }
 
 /// The enemy fliers its commander knows that threaten its buildings.
@@ -437,6 +744,17 @@ pub fn siege_threatens(
 }
 
 impl Towers {
+    /// A damaged or disabled plant may provide less than its listed power.
+    pub fn limit_to_grid(&mut self, power: &crate::sim::power_system::PowerState, frame: u32) {
+        let (out, drain) = power.effective_totals();
+        let available = if power.has_drained_power_source() || power.blackout_remaining(frame) > 0 {
+            0
+        } else {
+            i64::from(out) - i64::from(drain)
+        };
+        self.spare_power = self.spare_power.min(available);
+    }
+
     /// House `owner`'s, as its commander's `memory` and recent `raid`
     /// ([`recent_raid`]) weigh the threat.
     pub fn of(

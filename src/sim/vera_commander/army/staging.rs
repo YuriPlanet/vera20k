@@ -1,6 +1,30 @@
 //! Briefly close up a stretched column before the next step enters fire.
 use super::*;
 
+/// Include the gunner, open-topped passengers and visible occupants
+/// when judging exposure to fire.
+pub(super) fn contact_range(e: &Seen, profiles: &Profiles, ground: bool, air: bool) -> Option<i32> {
+    let hull = profiles.get(e.type_id)?;
+    let p = e
+        .cargo
+        .first()
+        .filter(|_| hull.gunner)
+        .and_then(|&g| profiles.part(Part::Gunner(e.type_id, g)))
+        .unwrap_or(hull);
+    let weapon_reach = |p: &Profile| {
+        (if ground { p.ground_range } else { 0 }).max(if air { p.air_range } else { 0 })
+    };
+    let mut range = weapon_reach(p);
+    if hull.occupy_fire || hull.open_topped {
+        for &rider in &e.cargo {
+            if let Some(gun) = profiles.part(Part::Rider(e.type_id, rider)) {
+                range = range.max(weapon_reach(gun));
+            }
+        }
+    }
+    Some(range)
+}
+
 pub(super) fn regroup(
     sim: &Simulation,
     view: &View,
@@ -37,24 +61,7 @@ pub(super) fn regroup(
     let guns: Vec<_> = view
         .contacts()
         .filter_map(|e| {
-            let hull = profiles.get(e.type_id)?;
-            let p = e
-                .cargo
-                .first()
-                .filter(|_| hull.gunner)
-                .and_then(|&g| profiles.part(Part::Gunner(e.type_id, g)))
-                .unwrap_or(hull);
-            let weapon_reach = |p: &Profile| {
-                (if ground { p.ground_range } else { 0 }).max(if air { p.air_range } else { 0 })
-            };
-            let mut range = weapon_reach(p);
-            if hull.occupy_fire || hull.open_topped {
-                for &rider in &e.cargo {
-                    if let Some(gun) = profiles.part(Part::Rider(e.type_id, rider)) {
-                        range = range.max(weapon_reach(gun));
-                    }
-                }
-            }
+            let range = contact_range(e, profiles, ground, air)?;
             let reach = range.saturating_add(radius).saturating_add(3);
             (range > 0 && distance_sq(center, e.cell) <= reach.saturating_mul(reach))
                 .then_some((e.cell, range))

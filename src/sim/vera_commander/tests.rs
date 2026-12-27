@@ -6497,3 +6497,124 @@ fn yard_replacement_uses_the_cost_of_the_available_vehicle() {
     assert_eq!(plan.unit.first(), Some(&first));
     assert_eq!(plan.reserve, 3000);
 }
+
+#[test]
+fn expansion_defense_checks_weapon_power_and_spending_limits() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+    let ini = clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [AI]\nBuildConst=HUB\nBuildRefinery=REFN\nBuildWeapons=WORKS\n\
+         [BuildingTypes]\n0=HUB\n1=REFN\n2=WORKS\n3=POWER\n4=WEAK\n5=TOWER\n6=SHORT\n\
+         [HUB]\nBaseNormal=yes\nConstructionYard=yes\nFactory=BuildingType\nStrength=800\nArmor=wood\nTechLevel=1\nOwner=Russians\n\
+         [REFN]\nRefinery=yes\nStrength=800\nTechLevel=1\nOwner=Russians\n\
+         [WORKS]\nFactory=UnitType\nStrength=900\nTechLevel=1\nOwner=Russians\n\
+         [POWER]\nPower=200\nStrength=400\nOwner=Russians\nTechLevel=1\n\
+         [WEAK]\nIsBaseDefense=yes\nAntiArmorValue=5\nPower=-5\nStrength=500\nCost=100\nPrimary=Blank\nOwner=Russians\nTechLevel=1\n\
+         [TOWER]\nAdjacent=4\nIsBaseDefense=yes\nAntiArmorValue=5\nPower=-60\nStrength=500\nCost=1100\nPrimary=Gun\nOwner=Russians\nTechLevel=1\n\
+         [SHORT]\nAdjacent=4\nIsBaseDefense=yes\nAntiArmorValue=5\nStrength=500\nCost=100\nPrimary=ShortGun\nOwner=Russians\nTechLevel=1\n[VehicleTypes]\n0=RAIDER\n[RAIDER]\nArmor=heavy\nStrength=200\nCost=700\nSpeed=6\nPrimary=RaidGun\n\
+         [Warheads]\n0=AP\n1=NOARMOR\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [NOARMOR]\nVerses=100%,100%,100%,0%,0%,0%,100%,100%,100%,100%,100%\n\
+         [RaidGun]\nDamage=45\nROF=30\nRange=7\nWarhead=AP\nProjectile=SHELL\n[ShortGun]\nDamage=45\nROF=30\nRange=1\nWarhead=AP\nProjectile=SHELL\n[Gun]\nDamage=45\nROF=30\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [Blank]\nDamage=45\nROF=30\nRange=5\nWarhead=NOARMOR\nProjectile=SHELL\n[SHELL]\nAG=yes\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &crate::rules::ini_parser::IniFile::from_str(
+            "[HUB]\nFoundation=3x3\n[WEAK]\nFoundation=1x1\n[TOWER]\nFoundation=1x1\n[SHORT]\nFoundation=1x1\n"
+        ),
+    ).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 17, 80);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(80, 80));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(80, 80);
+    let owner = sim.interner().get("Russians").unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.set_country_for_test(Some(owner));
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    house.set_base_center_for_test(Some((10, 20)));
+    for (name, x, y) in [
+        ("HUB", 10, 20),
+        ("HUB", 45, 20),
+        ("REFN", 8, 14),
+        ("REFN", 8, 26),
+        ("WORKS", 16, 20),
+        ("POWER", 18, 14),
+    ] {
+        sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap();
+    }
+    // The two vehicles share a sector. The first is outside the
+    // response radius, but the second is on the outpost's doorstep.
+    let leader = sim
+        .spawn_object("RAIDER", "Americans", 70, 4, 0, &rules)
+        .unwrap();
+    let near = sim
+        .spawn_object("RAIDER", "Americans", 57, 20, 0, &rules)
+        .unwrap();
+    let tower = rules.building_type_index("TOWER").unwrap();
+    let decide = |sim: &mut Simulation, money, spare, next_gen| {
+        sim.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut_for_test()
+            .set_credits_for_test(money);
+        let mut power = crate::sim::power_system::PowerState::default();
+        power.set_total_output_for_test(spare);
+        sim.power_states_mut_for_test().insert(owner, power);
+        depot_think(
+            &rules,
+            sim,
+            owner,
+            &BrainTuning {
+                next_gen,
+                ..Default::default()
+            },
+        )
+        .wanted_building
+    };
+    // A cheaper gun cannot reach the firing line from a legal site.
+    assert_eq!(decide(&mut sim, 2200, 60, true), Some(tower));
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut index = view::FrameWorldIndex::default();
+    index.rebuild(&sim, &rules, &profiles, true);
+    let view =
+        view::View::read_with_index(&sim, &rules, &profiles, owner, false, false, &index).unwrap();
+    assert!(view.seen.iter().any(|e| e.id == leader));
+    assert!(view.formation_members().any(|e| e.id == near));
+    let mut grouped = CommanderState::default();
+    grouped.army.land_reach = Some(false);
+    let _ = think_with_cache(
+        &sim,
+        &rules,
+        &profiles,
+        &BrainTuning {
+            next_gen: true,
+            ..Default::default()
+        },
+        owner,
+        &mut grouped,
+        Dice::new(1),
+        true,
+        &mut HouseScratch::default(),
+        &Default::default(),
+        Some(&index),
+        None,
+    );
+    assert_eq!(grouped.wanted_building, Some(tower));
+    assert_eq!(
+        grouped.memory.objects.get(&near).map(|e| e.cell),
+        Some((57, 20))
+    );
+    for (money, power, next_gen) in [(2199, 60, true), (2200, 59, true), (2200, 60, false)] {
+        let choice = decide(&mut sim, money, power, next_gen);
+        assert_ne!(choice, Some(tower));
+        assert_ne!(choice, rules.building_type_index("WEAK"));
+        assert_ne!(choice, rules.building_type_index("SHORT"));
+    }
+    sim.spawn_object("TOWER", "Russians", 50, 20, 0, &rules)
+        .unwrap();
+    assert_ne!(decide(&mut sim, 2200, 60, true), Some(tower));
+}

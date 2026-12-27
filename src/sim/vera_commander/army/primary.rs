@@ -70,29 +70,36 @@ impl LandFactories<'_> {
                         )
                 })
                 .map_or(default_zone, |p| p.zone);
-            let Some(map) = self.zones.map_for(zone) else {
+            // The primary outlasts the current order. An amphibious
+            // product must not move subsequent land units across a channel.
+            let access = |zone| {
+                let map = self.zones.map_for(zone)?;
+                let component = map.zone_at(rally.0, rally.1, MovementLayer::Ground);
+                (component != ZONE_INVALID).then_some((map, component))
+            };
+            let Some((land, land_component)) = access(default_zone) else {
                 continue;
             };
-            let component = map.zone_at(rally.0, rally.1, MovementLayer::Ground);
-            if component == ZONE_INVALID {
+            let Some((map, component)) = access(zone) else {
                 continue;
-            }
+            };
             let primary = |id| self.production.is_primary_factory(id);
             let best = group
                 .filter(|u| allowed.as_ref().is_none_or(|ids| ids.contains(&u.id)))
                 .filter(|u| {
                     self.ready(u.id, primary(u.id)).is_some_and(|ty| {
-                        exit_reaches(ty, u.cell, map, component)
+                        exit_reaches(ty, u.cell, land, land_component)
+                            && (zone == default_zone || exit_reaches(ty, u.cell, map, component))
                             && !view.contacts().any(|e| {
                                 e.hp > 0
                                     && view.enemies.contains(&e.owner)
-                                    && profiles.get(e.type_id).is_some_and(|p| {
-                                        p.ground_range > 0
-                                            && distance_sq(u.cell, e.cell)
-                                                <= p.ground_range
-                                                    .saturating_add(3)
-                                                    .saturating_pow(2)
-                                    })
+                                    && staging::contact_range(e, profiles, true, false).is_some_and(
+                                        |r| {
+                                            r > 0
+                                                && distance_sq(u.cell, e.cell)
+                                                    <= r.saturating_add(3).saturating_pow(2)
+                                        },
+                                    )
                             })
                     })
                 })
@@ -168,16 +175,18 @@ fn exit_reaches(ty: &ObjectType, origin: (u16, u16), map: &ZoneMap, component: Z
 mod tests {
     use super::*;
     use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
-
     use crate::sim::world::FrameEffects;
 
     fn arena() -> (RuleSet, Simulation) {
         let rules = RuleSet::from_ini(&clear_ground_ini(
-            "[Water]\nFloat=100%\n[BuildingTypes]\n0=B\n1=W\n2=HIDDEN\n\
+            "[Water]\nFloat=100%\n[BuildingTypes]\n0=B\n1=W\n2=HIDDEN\n3=POST\n\
+             [POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
+             [InfantryTypes]\n0=RIFLE\n[RIFLE]\nStrength=100\nSpeed=4\nOccupier=yes\nPrimary=GUN\nOccupyWeapon=GUN\n\
              [B]\nStrength=500\nFactory=InfantryType\n\
              [W]\nStrength=1000\nFactory=UnitType\n\
              [HIDDEN]\nStrength=900\nFactory=UnitType\nInvisibleInGame=yes\n\
-             [VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=GUN\n\
+             [VehicleTypes]\n0=TANK\n1=HOVER\n\
+             [HOVER]\nStrength=200\nMovementZone=Amphibious\nSpeedType=Hover\nSpeed=6\nPrimary=GUN\n[TANK]\nStrength=100\nPrimary=GUN\n\
              [GUN]\nDamage=50\nROF=20\nRange=4\nProjectile=SHOT\nWarhead=AP\n\
              [SHOT]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
         )).unwrap();
@@ -185,6 +194,33 @@ mod tests {
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
         (rules, sim)
+    }
+
+    fn choices(
+        sim: &Simulation,
+        rules: &RuleSet,
+        profiles: &Profiles,
+        view: &View,
+        rally: (u16, u16),
+        ids: &[u64],
+    ) -> Vec<Vec<crate::sim::command::CommandEnvelope>> {
+        let mut orders = Orders::new(view.owner, sim.session().tick(), 0);
+        LandFactories {
+            entities: sim.entities(),
+            interner: sim.interner(),
+            production: sim.production(),
+            zones: sim.zone_grid().unwrap(),
+            rules,
+        }
+        .select(view, profiles, rally, ids, &mut orders, |cat, id| {
+            crate::sim::production::factories_able_to_take(
+                sim,
+                rules,
+                sim.interner().resolve(view.owner),
+                cat.build_type(id),
+            )
+        });
+        orders.into_groups()
     }
 
     #[test]
@@ -196,30 +232,7 @@ mod tests {
         let profiles = Profiles::new(sim.interner(), &rules);
         let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
         let run = |sim: &Simulation, rally, producers: &[u64]| {
-            let mut orders = Orders::new(owner, sim.session().tick(), 0);
-            LandFactories {
-                entities: sim.entities(),
-                interner: sim.interner(),
-                production: sim.production(),
-                zones: sim.zone_grid().unwrap(),
-                rules: &rules,
-            }
-            .select(
-                &view,
-                &profiles,
-                rally,
-                producers,
-                &mut orders,
-                |cat, id| {
-                    crate::sim::production::factories_able_to_take(
-                        sim,
-                        &rules,
-                        sim.interner().resolve(owner),
-                        cat.build_type(id),
-                    )
-                },
-            );
-            orders.into_groups()
+            choices(sim, &rules, &profiles, &view, rally, producers)
         };
         assert!(run(&sim, (12, 24), &ids).is_empty());
         let groups = run(&sim, (40, 24), &ids);
@@ -274,24 +287,8 @@ mod tests {
         let unit = sim.interner().get("TANK").unwrap();
         let profiles = Profiles::new(sim.interner(), &rules);
         let choose = |sim: &Simulation| {
-            let mut orders = Orders::new(owner, sim.session().tick(), 0);
             let view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
-            LandFactories {
-                entities: sim.entities(),
-                interner: sim.interner(),
-                production: sim.production(),
-                zones: sim.zone_grid().unwrap(),
-                rules: &rules,
-            }
-            .select(&view, &profiles, (42, 24), &ids, &mut orders, |cat, id| {
-                crate::sim::production::factories_able_to_take(
-                    sim,
-                    &rules,
-                    "Russians",
-                    cat.build_type(id),
-                )
-            });
-            let groups = orders.into_groups();
+            let groups = choices(sim, &rules, &profiles, &view, (42, 24), &ids);
             assert_eq!(groups.len(), 1);
             groups[0][0].payload.clone()
         };
@@ -309,14 +306,18 @@ mod tests {
     }
 
     #[test]
-    fn reject_an_exit_across_water_or_under_grouped_fire() {
+    fn an_amphibious_order_cannot_strand_later_tanks() {
         let (rules, mut sim) = arena();
         let owner = sim.interner().get("Russians").unwrap();
-        let ids = [("W", 48), ("W", 30), ("HIDDEN", 34)]
-            .map(|(ty, x)| sim.spawn_object(ty, "Russians", x, 24, 0, &rules).unwrap());
+        let ids = [48, 30].map(|x| sim.spawn_object("W", "Russians", x, 24, 0, &rules).unwrap());
+        let hover = sim.interner().get("HOVER").unwrap();
         let profiles = Profiles::new(sim.interner(), &rules);
-        let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
-        let run = |sim: &Simulation, view: &View| {
+        assert_eq!(profiles.get(hover).unwrap().zone, MovementZone::Amphibious);
+        sim.production_mut_for_test()
+            .factories_mut()
+            .test_enqueue_kernel(owner, ProductionCategory::Vehicle, hover, 1, 900);
+        let run = |sim: &Simulation| {
+            let view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
             let mut orders = Orders::new(owner, sim.session().tick(), 0);
             LandFactories {
                 entities: sim.entities(),
@@ -325,22 +326,68 @@ mod tests {
                 zones: sim.zone_grid().unwrap(),
                 rules: &rules,
             }
-            .select(view, &profiles, (33, 24), &ids, &mut orders, |cat, id| {
-                crate::sim::production::factories_able_to_take(
-                    sim,
-                    &rules,
-                    sim.interner().resolve(owner),
-                    cat.build_type(id),
-                )
+            .select(&view, &profiles, (33, 24), &ids, &mut orders, |cat, id| {
+                assert_eq!(cat, ProductionCategory::Vehicle);
+                assert_eq!(id, hover);
+                ids.to_vec()
             });
             orders.into_groups()
         };
+        assert_eq!(
+            run(&sim)[0][0].payload,
+            Command::TogglePrimaryFactory { entity_id: ids[1] }
+        );
+        flood(&mut sim, &rules, 64, (0..64).map(|y| (31, y)));
+        let water = sim
+            .zone_grid()
+            .unwrap()
+            .map_for(MovementZone::Amphibious)
+            .unwrap();
+        let near = water.zone_at(29, 24, MovementLayer::Ground);
+        assert_ne!(near, ZONE_INVALID);
+        assert_eq!(near, water.zone_at(33, 24, MovementLayer::Ground));
+        assert!(run(&sim).is_empty());
+    }
+
+    #[test]
+    fn reject_an_exit_across_water_or_under_grouped_fire() {
+        let (rules, mut sim) = arena();
+        let owner = sim.interner().get("Russians").unwrap();
+        let ids = [("W", 48), ("W", 30), ("HIDDEN", 34)]
+            .map(|(ty, x)| sim.spawn_object(ty, "Russians", x, 24, 0, &rules).unwrap());
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let run =
+            |sim: &Simulation, view: &View| choices(sim, &rules, &profiles, view, (33, 24), &ids);
         let choice = run(&sim, &view);
         assert_eq!(choice.len(), 1);
         assert_eq!(
             choice[0][0].payload,
             Command::TogglePrimaryFactory { entity_id: ids[1] }
         );
+        let mut post = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let enemy = sim.interner().get("Americans").unwrap();
+        if !post.enemies.contains(&enemy) {
+            post.enemies.push(enemy);
+        }
+        post.seen.push(Seen {
+            id: 201,
+            owner: enemy,
+            type_id: sim.interner().get("POST").unwrap(),
+            kind: Kind::Building,
+            cell: (31, 24),
+            hp: 500,
+            on_bridge: false,
+            cargo: Vec::new(),
+            invulnerable: false,
+        });
+        assert_eq!(run(&sim, &post), choice);
+        post.seen
+            .last_mut()
+            .unwrap()
+            .cargo
+            .push(sim.interner().get("RIFLE").unwrap());
+        assert!(run(&sim, &post).is_empty());
         let mut danger = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
         let tank = sim.interner().get("TANK").unwrap();
         let enemy = sim.interner().get("Americans").unwrap();
