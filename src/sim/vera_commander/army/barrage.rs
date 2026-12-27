@@ -172,8 +172,13 @@ pub(super) fn coordinate(
     if units.is_empty() {state.barrage=None;return;}
     // A timed-out wing should try a softer target before staging again.
     let wing = units.iter().filter(|u| bomber(u)).count();
-    let retry = wing > 0 && state.barrage_retry > 0 && frame >= state.barrage_retry
-        && state.barrage.is_none();
+    // If the wing is already waiting, look for a softer objective before
+    // the whole plan times out. Keep the old target if no safer one exists.
+    let waiting = state.barrage.as_ref().is_some_and(|b| {
+        b.fired.is_none() && frame.saturating_sub(b.since) >= 600
+    });
+    let retry = wing > 0 && (waiting || (state.barrage_retry > 0
+        && frame >= state.barrage_retry && state.barrage.is_none()));
     let screens: Vec<_> = view.contacts().filter(|_| retry).filter_map(|e| {
         let gun = profiles.get(e.type_id)?;
         gun.hits_air().then(|| (e.cell, (gun.air_range.clamp(1, 64) + 6).pow(2), gun.value(e.hp)))
@@ -195,10 +200,15 @@ pub(super) fn coordinate(
                 })
         })
         .max_by_key(|e| {
+            let feasible = retry && needed(screens.iter()
+                .filter(|(c, r, _)| distance_sq(*c, e.cell) <= *r)
+                .map(|(_, _, v)| *v).sum()) <= wing
+                && profiles.get(e.type_id).is_some_and(|target| units.iter().any(|u| {
+                    bomber(u) && profiles.get(u.type_id).is_some_and(|g| g.rate_vs(target) > 0)
+                }));
             (
+                feasible,
                 state.barrage.as_ref().is_some_and(|b| b.target == e.id),
-                retry && needed(screens.iter().filter(|(c,r,_)| distance_sq(*c,e.cell) <= *r)
-                    .map(|(_,_,v)| *v).sum()) <= wing,
                 state.mode == Mode::Advance && distance_sq(e.cell, state.target_cell) <= 16 * 16,
                 building_worth(profiles, e.type_id),
                 std::cmp::Reverse(e.id),
@@ -338,7 +348,9 @@ pub(super) fn coordinate(
                         .is_some_and(|e| distance_sq(e.cell, goal) <= 14 * 14)
             })
     });
-    let enough = bombers >= needed(cover) || (bombers > 0 && (close || armed >= 2 || jet_support));
+    let support = close || armed >= 2 || jet_support;
+    let required = if support { 1 } else { needed(cover) };
+    let enough = bombers >= required;
     let staged = positions
         .iter()
         .filter(|(u, pos)| bomber(u) && distance_sq(u.cell, *pos) <= 25)
@@ -346,7 +358,7 @@ pub(super) fn coordinate(
     if plan.fired.is_none()
         && ((bombers > 0
             && enough
-            && wave_ready(staged, bombers, needed(cover), age)
+            && wave_ready(staged, bombers, required, age)
             && (guns < 2 || armed >= 2 || close || jet_support || age >= 450))
             || (armed >= 2 && (bombers == 0) && (armed == guns || age >= 180)))
     {
@@ -379,6 +391,17 @@ pub(super) fn coordinate(
                 continue;
             }
             if distance_sq(u.cell, pos) > 4 {
+                // Leaving a factory can replace the staging order with
+                // an exit move. The Move mission alone is not evidence
+                // that the aircraft is heading to its assigned lane.
+                if fly && state.orders.get(&u.id).is_some_and(|last| {
+                    last.kind == MOVE && last.target == cell_key(pos)
+                        && frame.saturating_sub(last.frame) >= 90
+                }) && sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
+                    != Some(crate::sim::components::NavTargetRef::cell(pos.0, pos.1))
+                {
+                    state.orders.remove(&u.id);
+                }
                 orders.move_to_exact(state, u, pos);
             } else if matches!(u.mission, Some(MissionType::Attack | MissionType::Move)) {
                 orders.push([Command::Stop { entity_id: u.id }]);
@@ -395,11 +418,14 @@ pub(super) fn coordinate(
 // New bombers may keep joining after the first group has reached its
 // launch points. A late reinforcement must not reset a ready wave.
 fn wave_ready(staged: usize, total: usize, required: usize, age: u32) -> bool {
-    staged == total || (age >= 450 && staged >= required)
+    staged > 0 && (staged == total || (age >= 450 && staged >= required))
 }
 
 #[test]
 fn late_reinforcements_do_not_hold_a_ready_bomber_wave() {
+    assert!(wave_ready(1, 3, 1, 450));
+    assert!(!wave_ready(1, 3, 3, 450));
+    assert!(!wave_ready(0, 0, 1, 600));
     assert!(!wave_ready(2, 3, 3, 600));
     assert!(!wave_ready(3, 4, 3, 449));
     assert!(wave_ready(3, 4, 3, 450));
