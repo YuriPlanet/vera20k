@@ -285,6 +285,15 @@ impl MatchSession {
         startup.carry_over().copied()
     }
 
+    pub fn network_continuation_locals(
+        &self,
+    ) -> Option<crate::sim::trigger_runtime::RetainedLocalVariables> {
+        let NetworkPhase::Frozen { startup, .. } = &self.network.as_ref()?.phase else {
+            return None;
+        };
+        startup.continuation_locals().cloned()
+    }
+
     pub fn set_network_start_seed(&mut self, seed: u32) -> anyhow::Result<()> {
         let network = self
             .network

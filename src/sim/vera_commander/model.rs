@@ -75,6 +75,7 @@ pub(crate) struct Profile {
     /// The widest splash of its weapons that hit the ground, in cells,
     /// rounded up (`CellSpread=`).
     pub splash: i32,
+    pub air_splash: i32,
     /// Damage per 1000 frames against a ground (or naval) object of each
     /// armor.
     pub vs_ground: [i32; ARMORS],
@@ -493,6 +494,7 @@ impl Profile {
             ground_range: 0,
             air_range: 0,
             splash: 0,
+            air_splash: 0,
             vs_ground: [0; ARMORS],
             vs_plain: [0; ARMORS],
             immune_psionics: object.immune_to_psionics
@@ -773,6 +775,7 @@ impl Profile {
                 profile.range = profile.range.max(range);
                 if aa {
                     profile.air_range = profile.air_range.max(range);
+                    profile.air_splash=profile.air_splash.max(warhead.cell_spread_f64.clamp(0.0,10.0).ceil() as i32);
                 }
                 if ag {
                     profile.ground_range = profile.ground_range.max(range);
@@ -968,6 +971,24 @@ impl Profile {
     #[inline]
     pub(crate) fn hits_ground(&self) -> bool {
         self.hits_ground
+    }
+
+    /// A gunship kept in flight cannot supply its deployed artillery range.
+    pub(crate) fn stays_mobile(&self, tuning: &crate::rules::vera_ai::BrainTuning) -> bool {
+        tuning.next_gen && tuning.kite_air && self.mobile_gunship()
+    }
+
+    pub(crate) fn mobile_gunship(&self) -> bool {
+        self.simple_deployer
+            && self.deployed_range > 0
+            && self.flies
+            && self.walking_vs.iter().any(|&rate| rate > 0)
+    }
+
+    pub(crate) fn siege_breaker(&self, tuning: &crate::rules::vera_ai::BrainTuning) -> bool {
+        !self.stays_mobile(tuning)
+            && (self.siege_range >= 8 || self.drains_buildings)
+            && self.rate_vs_buildings() > 0
     }
 
     /// Whether it mends anything.
@@ -1273,7 +1294,7 @@ impl Profiles {
                     aa_defense_plan_indices.push(plan_idx);
                 }
             }
-            if building.ore_purifier || building.factory_plant {
+            if building.ore_purifier || building.factory_plant || building.cloning {
                 econ_multiplier_plan_indices.push(plan_idx);
             }
             if let Some(sw) = building

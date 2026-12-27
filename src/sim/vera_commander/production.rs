@@ -101,6 +101,7 @@ pub(crate) fn buildable(
 /// What the army stands against when it chooses what to build.
 #[derive(Default)]
 pub(crate) struct Situation {
+    pub building_reserve: i32,
     pub approach: Approach,
     /// The enemy as one force, for the report.
     pub enemy: Force,
@@ -123,6 +124,8 @@ pub(crate) struct Situation {
     pub ferry: bool,
     /// How many more transports it wants.
     pub transports_wanted: i32,
+    /// One construction vehicle needs a ferry during this production decision.
+    pub island_load: i32,
     /// More land units wait at home than its transports carry in two trips.
     pub ferry_full: bool,
     /// It has neither a construction yard nor a vehicle that deploys into one.
@@ -149,6 +152,7 @@ pub(crate) struct Situation {
     /// Each front weighs by the root of the army's edge there
     /// (`BalanceFronts=`).
     pub balance: bool,
+    pub incoming_siege: bool,
     /// Enemy defenses are heavy or prior attacks stalled/repulsed (`MultiTactics=`):
     /// shift factory priority toward siege/artillery units.
     pub siege_pressure: bool,
@@ -661,9 +665,7 @@ pub(crate) fn plan_with_roster(
     let base = edges(army, situation, profiles);
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     let want_notes = super::logging_enabled();
-    let is_siege_breaker = |profile: &Profile| {
-        (profile.siege_range >= 8 || profile.drains_buildings) && profile.rate_vs_buildings() > 0
-    };
+    let is_siege_breaker = |profile: &Profile| profile.siege_breaker(tuning);
     let drone = |profile: &Profile| profile.parasite && !profile.naval;
     let mut aa_cover_cost: i64 = 0;
     let mut line_vehicle_cost: i64 = 0;
@@ -699,6 +701,28 @@ pub(crate) fn plan_with_roster(
             drones += 1;
         }
     }
+    let incoming: Vec<_> = if tuning.next_gen && !tuning.turtle {
+        view.contacts().filter(|e| e.kind == Kind::Naval
+            && super::army::counterbattery::threatens(e, view, profiles)).collect()
+    } else {
+        Vec::new()
+    };
+    let air_target = incoming.first().and_then(|e| profiles.get(e.type_id));
+    // Restrict both the normal naval score and priority builds to seas
+    // reached by a friendly shipyard. Aircraft can cross between seas.
+    let yards: Vec<_> = if !incoming.is_empty() && factories.naval_yards > 0 {
+        view.own.iter()
+            .filter(|u| profiles.get(u.type_id).is_some_and(|p| p.naval_factory))
+            .filter_map(|u| super::army::zone_cell(
+                sim, crate::rules::locomotor_type::MovementZone::Water, u.cell,
+            )).collect()
+    } else {
+        Vec::new()
+    };
+    let incoming: Vec<_> = incoming.into_iter().filter(|e| {
+        yards.iter().any(|&cell| super::army::counterbattery::same_sea(sim, cell, e.cell))
+    }).collect();
+    let naval_target = incoming.first().and_then(|e| profiles.get(e.type_id));
     let needs_cover = tuning.next_gen
         && situation.enemy_air.value >= 1200
         && aa_cover_cost * 2 < situation.enemy_air.value;
@@ -710,23 +734,33 @@ pub(crate) fn plan_with_roster(
     // When scouting shows a substantial base but little protection
     // against aircraft, add a flying wing. Stop investing as soon as the
     // opponent responds, or a third of the army can already fly.
-    let open_sky = tuning.next_gen
+    let weak_aa = tuning.next_gen
         && !needs_cover
         && situation.enemy_static.value >= 1500
-        && air_wing_cost * 3 < army.value.max(4500)
-        && situation
-            .enemy
-            .parts()
-            .filter_map(|(part, count, _)| {
-                let p = profiles.part(part)?;
-                p.hits_air().then_some(count * i64::from(p.cost) / 100)
-            })
-            .sum::<i64>()
-            < 1200;
+        && situation.enemy.parts().filter_map(|(part, count, _)| {
+            let p = profiles.part(part)?;
+            p.hits_air().then_some(count * i64::from(p.cost) / 100)
+        }).sum::<i64>() < 1200;
+    let open_sky = weak_aa && air_wing_cost * 3 < army.value.max(4500);
+    // A grounded army still needs armor. Over water the same factory can
+    // invest more of its budget in gunships that can reach the target.
+    let gunship = |id| profiles.get(id).is_some_and(|p| p.mobile_gunship());
+    let build_wing = weak_aa && tuning.kite_air && !situation.hold_jets
+        && !situation.income_inactive && !needs_armor
+        && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
+        && wing_room(view.army().filter(|u| gunship(u.type_id)).count(),
+            air_wing_cost, army.value, situation.land_reach);
     let mut plan = Plan::default();
     let mut notes = Vec::new();
     // Infantry's share of the army's worth, in percent: cheap infantry
     // crowd, die to splash and crushing, and cannot break a base alone.
+    let prism = sim.interner().get("SREF");
+    let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle
+        && !situation.income_inactive && !needs_cover && !situation.wants_mcv
+        && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
+        && prism.is_some() && sim.session().game_options().super_weapons
+        && super::army::sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 1800)
+        && view.army().filter(|u|Some(u.type_id)==prism).count()<9;
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);
     // Infantry the barracks may build for the carriers that fire with it
@@ -773,6 +807,36 @@ pub(crate) fn plan_with_roster(
     let mut kind_kept_affordable: [bool; 4] = [false; 4];
     // `ExpandEarly=`: the war factory may build the MCV it saves for.
     let mut saving_for_mcv = false;
+    // A shared queue with land access otherwise always serves the war
+    // factory first. Reserve one affordable shore bombardment ship.
+    let bombardment = |p: &Profile| {
+        p.kind == Kind::Naval && p.ground_range >= 14 && p.rate_vs_buildings() > 0
+    };
+    let raid_coast = tuning.next_gen && !tuning.turtle && factories.naval_yards > 0 && !land_raid(view,profiles)
+        && !situation.save_for_mcv && situation.approach!=Approach::LastStand
+        && !view.army().any(|u|u.kind==Kind::Naval)
+        ;
+    let raider = raid_coast.then(|| profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
+        .filter_map(|&(_,id,_)|sim.interner().object_type(id,rules))
+        .filter(|ty|ty.naval && can_build_obj(ty))
+        .filter_map(|ty| {
+            let id = sim.interner().get(&ty.id)?;
+            let ship=profiles.get(id)?;
+            let cost=cost_of(sim.interner(),sim.houses(),owner,ty,rules);
+            if cost > money.saturating_sub(situation.building_reserve) {return None;}
+            super::army::coastal_raid(sim,view,profiles,ship,None)?;
+            Some((cost,id))
+        }).min().map(|(_,id)|id)).flatten();
+    let raid_coast = raider.is_some();
+    let mut want_ship = tuning.next_gen
+        && !rules.npatch()
+        && (situation.naval_reach || raid_coast)
+        && factories.naval_yards > 0
+        && !situation.save_for_mcv
+        && situation.approach != Approach::LastStand
+        && !land_raid(view, profiles)
+        && !view.army().any(|u| profiles.get(u.type_id).is_some_and(bombardment));
+    let mut first_ship = None;
     for kind in [
         UnitChoiceKind::Unit,
         UnitChoiceKind::NavalUnit,
@@ -782,7 +846,7 @@ pub(crate) fn plan_with_roster(
         let has_factory = match kind {
             UnitChoiceKind::Unit => factories.war_factories > 0,
             UnitChoiceKind::NavalUnit => {
-                factories.naval_yards > 0 && (situation.naval_reach || situation.ferry)
+                factories.naval_yards > 0 && (situation.naval_reach || situation.ferry || raid_coast)
             }
             UnitChoiceKind::Infantry => factories.barracks > 0,
             UnitChoiceKind::Aircraft => factories.airfields > 0,
@@ -840,6 +904,9 @@ pub(crate) fn plan_with_roster(
                 continue;
             };
             let profile = profiles.profile_at(profile_idx);
+            if tuning.next_gen && super::national::skip(rules, object, profile) {
+                continue;
+            }
             if profile.kind == Kind::Engineer {
                 if (situation.wants_engineer || situation.repair_engineer)
                     && engineer.is_none()
@@ -885,6 +952,8 @@ pub(crate) fn plan_with_roster(
             }
             if profile.kind == Kind::Transport && !profile.no_manual_enter {
                 if situation.transports_wanted > 0
+                    && (situation.island_load == 0 || super::house_mcv(sim, rules, owner)
+                        .is_some_and(|mcv| super::army::island_ore::carries(rules, profile, object, mcv)))
                     && transport.is_none()
                     && matches!(
                         profile.zone,
@@ -905,7 +974,7 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             // Warships only where water reaches the enemy.
-            if profile.kind == Kind::Naval && !situation.naval_reach {
+            if profile.kind == Kind::Naval && !situation.naval_reach && !(Some(type_id) == raider) {
                 continue;
             }
             // Land units only where they reach the enemy or transports carry
@@ -913,6 +982,7 @@ pub(crate) fn plan_with_roster(
             // (a Navy SEAL, a Robot Tank) gets there by itself.
             if matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
                 && !situation.land_reach
+                && !(prep && Some(type_id) == prism)
                 && !crosses_water(profile)
                 && (!situation.ferry || situation.ferry_full)
                 && army.value > home_army_most(situation)
@@ -1029,8 +1099,22 @@ pub(crate) fn plan_with_roster(
                     entry.4 = true;
                 }
             }
+            // The normal build check above must first confirm that a spy
+            // actually unlocked this infantry and all prerequisites hold.
+            if tuning.next_gen && tuning.multi_tactics && !needs_cover
+                && profile.kind==Kind::Infantry
+                && (object.requires_stolen_allied_tech || object.requires_stolen_soviet_tech || object.requires_stolen_third_tech)
+                && !view.own.iter().any(|u|u.type_id==type_id) {
+                entry.0=entry.0.saturating_mul(2);
+            }
             if needs_cover && profile.hits_air() && !profile.airport_bound {
                 entry.0 = entry.0.saturating_mul(3);
+            } else if build_wing
+                && gunship(type_id)
+                && profile.flies
+                && profile.walking_vs.iter().any(|&rate| rate > 0)
+            {
+                entry.0 = entry.0.saturating_mul(4);
             } else if open_sky
                 && profile.flies
                 && !profile.airport_bound
@@ -1046,8 +1130,24 @@ pub(crate) fn plan_with_roster(
             } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
                 entry.0 = entry.0.saturating_mul(2);
             }
+            if prep && Some(type_id)==prism && money >= cost {
+                entry.0=entry.0.saturating_mul(4);
+            }
             // Mobility pays more on short-lived openings. Cheap units can
             // get out of a threatened factory before the enemy reaches it.
+            if situation.incoming_siege && !needs_cover
+                && ((line_vehicle(profile) && profile.speed >= 5 && profile.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE)
+                    || (profile.airport_bound && profile.hits_ground() && !situation.hold_jets)) {
+                entry.0 = entry.0.saturating_mul(3);
+            }
+            if (profile.naval && profile.hits_ships && naval_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
+                || (profile.flies && !situation.hold_jets && air_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
+            {
+                entry.0 = entry.0.saturating_mul(3);
+            }
+            if tuning.next_gen && super::national::strike_jet(object,profile) && !needs_cover && !situation.hold_jets {
+                entry.0=entry.0.saturating_mul(3)/2;
+            }
             let speed = i128::from(profile.speed.clamp(3, 10) - 3);
             let bonus = match situation.approach {
                 Approach::Raid if profile.hits_ground() => speed * speed,
@@ -1104,6 +1204,19 @@ pub(crate) fn plan_with_roster(
                 scored.retain(|entry| entry.4);
             }
         }
+        if want_ship
+            && kind == UnitChoiceKind::NavalUnit
+            && transport.is_none()
+            && let Some(at) = scored.iter().position(|entry| {
+                (if raid_coast {Some(entry.2)==raider} else {profiles.get(entry.2).is_some_and(bombardment)})
+                    && rules.type_array_at(category, entry.1).is_some_and(|ty| {
+                        cost_of(sim.interner(), sim.houses(), owner, ty, rules)
+                            <= money.saturating_sub(situation.building_reserve)
+                    })
+            })
+        {
+            first_ship = Some(scored.remove(at).1);
+        }
         let best = scored.first().map_or(0, |entry| entry.0);
         kind_best[kind_slot(kind)] = best;
         let kept_affordable = scored.iter().any(|entry| {
@@ -1123,6 +1236,9 @@ pub(crate) fn plan_with_roster(
                 .unwrap_or(0);
         }
         if kind == UnitChoiceKind::Unit {
+            // The land queue is planned first. A buildable replacement MCV
+            // has priority even when the house is not saving for expansion.
+            want_ship &= mcv.is_none();
             // Keep payable combat choices if saving cannot make progress.
             saving_for_mcv = situation.save_for_mcv
                 && mcv.is_some_and(|index| {
@@ -1142,6 +1258,7 @@ pub(crate) fn plan_with_roster(
             .chain(detector)
             .chain(repairer)
             .chain(transport)
+            .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
             .collect();
         plan.lead[kind_slot(kind)] = list.len() as u8;
@@ -1286,10 +1403,90 @@ pub(crate) fn plan_with_roster(
                 || plan.unit.is_empty()
                 || naval_value * 100 < (naval_value + land_value).max(1) * share
         };
+        if first_ship.is_some() {
+            plan.naval_first = true;
+        }
         // `RaidLandFirst=`: while enemy land units raid its base, a land
         // unit goes before a ship.
         if under_raid {
             plan.naval_first = false;
+        }
+    }
+    if !situation.save_for_mcv && !situation.wants_mcv && !situation.income_inactive {
+        for e in incoming {
+            let Some(target) = profiles.get(e.type_id) else {continue};
+            let hunter = |p:&Profile| p.kind==Kind::Naval && p.rate_vs(target)>0
+                && (!p.only_submerged || target.underwater);
+            let response_range = if target.underwater { 64 } else { 32 };
+            if view.army().any(|u| !u.docked && profiles.get(u.type_id).is_some_and(hunter)
+                && distance_sq(u.cell, e.cell) <= response_range * response_range
+                && super::army::counterbattery::same_sea(sim,u.cell,e.cell)) {continue;}
+            let best = profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
+                .filter_map(|&(_,id,_)|sim.interner().object_type(id,rules))
+                .filter(|ty|can_build_obj(ty))
+                .filter_map(|ty|{
+                    let p=profiles.get(sim.interner().get(&ty.id)?)?;
+                    let cost=cost_of(sim.interner(),sim.houses(),owner,ty,rules).max(1);
+                    if !hunter(p) || money < situation.building_reserve.saturating_add(cost) {return None;}
+                    let index=rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle,&ty.id)?;
+                    Some((!target.underwater || ty.sensors, p.rate_vs(target).saturating_mul(1000)/i64::from(cost),std::cmp::Reverse(index)))
+                }).max();
+            if let Some((_,_,std::cmp::Reverse(index)))=best {
+                plan.naval.retain(|&id| id != index);
+                plan.naval.insert(0, index);
+                plan.lead[1] = 1;
+                plan.near[1] = 0;
+                plan.naval_first = !(tuning.raid_land_first
+                    && !rules.npatch()
+                    && !plan.unit.is_empty()
+                    && land_raid(view, profiles));
+                break;
+            }
+        }
+    }
+    if tuning.next_gen && !situation.wants_mcv && !situation.income_inactive
+        && !needs_cover
+        // Keep requested engineers, spies and detectors ahead of coil crews.
+        && plan.lead[kind_slot(UnitChoiceKind::Infantry)] == 0
+        && super::army::supports_coil_charging(rules)
+        && let Some(trooper) = rules.object("SHK")
+        && can_build_obj(trooper)
+        && money >= situation.building_reserve.saturating_add(cost_of(sim.interner(), sim.houses(), owner, trooper, rules))
+        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "SHK")
+    {
+        let count = |name| view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == name).count();
+        if count("SHK") < 2 * count("TESLA") {
+            plan.infantry.retain(|&id| id != index);
+            plan.infantry.insert(0, index);
+            plan.lead[2] = 1;
+            plan.near[2] = 0;
+        }
+    }
+    // Advertise the first amphibious tank only when there is a factory,
+    // a surface target and enough money for the unlock and the tank.
+    // The chooser checks prerequisites again before starting production.
+    if tuning.next_gen && !situation.land_reach && !situation.wants_mcv
+        && !needs_cover && !situation.income_inactive && factories.war_factories > 0
+        && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
+        && situation.enemy_static.value > 0
+        && let (Some(center), Some(robot)) = (rules.object("GAROBO"), rules.object("ROBO"))
+        && center.powers_unit.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("ROBO"))
+        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "ROBO")
+        && !view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "ROBO")
+    {
+        let ready = can_build_obj(robot);
+        let cost = |ty| cost_of(sim.interner(), sim.houses(), owner, ty, rules);
+        let extra = if ready { situation.building_reserve } else { cost(center) };
+        if (ready || can_build_obj(center)) && money >= cost(robot).saturating_add(extra) {
+            plan.unit.retain(|&id| id != index);
+            if ready {
+                plan.unit.insert(0, index);
+                plan.lead[0] = 1;
+                plan.near[0] = 0;
+                plan.naval_first = false;
+            } else {
+                plan.unit.push(index);
+            }
         }
     }
     (plan, notes)
@@ -1302,3 +1499,18 @@ mod tests;
 #[cfg(all(test, tests_sim_commander))]
 #[path = "raid_land_first_tests.rs"]
 mod raid_land_first_tests;
+
+/// Stop the extra preference at two dozen. This is neither a quota nor a
+/// minimum group size for an attack.
+fn wing_room(count: usize, air: i64, army: i64, land: bool) -> bool {
+    count < 24 && air * 100 < army.max(4500) * if land { 50 } else { 70 }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn gunship_wing_grows_past_a_third_without_crowding_out_the_army() {
+    assert!(wing_room(20, 22000, 34000, false));
+    assert!(!wing_room(20, 22000, 34000, true));
+    assert!(wing_room(20, 22000, 50000, true));
+    assert!(!wing_room(24, 26400, 60000, false));
+}

@@ -2010,13 +2010,14 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[AI]\nBuildRadar=GAAIRC\nBuildTech=GATECH\n\
          [Countries]\n0=Americans\n1=Russians\n\
-         [BuildingTypes]\n0=GACNST\n1=GAPILE\n2=GAAIRC\n3=GATECH\n4=GAOREP\n\
+         [BuildingTypes]\n0=GACNST\n1=GAPILE\n2=GAAIRC\n3=GATECH\n4=GAOREP\n5=NACLON\n\
          [InfantryTypes]\n0=E1\n1=ENGINEER\n\
          [Warheads]\n0=SA\n\
          [GACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
          [GAPILE]\nStrength=500\nCost=500\nOwner=Americans,Russians\nFactory=InfantryType\nTechLevel=1\n\
          [GAAIRC]\nStrength=600\nCost=1000\nOwner=Americans,Russians\nTechLevel=1\n\
          [GATECH]\nStrength=600\nCost=2000\nOwner=Americans,Russians\nTechLevel=1\n\
+         [NACLON]\nStrength=700\nCost=2500\nOwner=Russians\nPrerequisite=GATECH\nCloning=yes\nTechLevel=1\n\
          [GAOREP]\nStrength=800\nCost=2500\nOwner=Americans,Russians\nPrerequisite=GATECH\nOrePurifier=yes\nTechLevel=1\n\
          [E1]\nStrength=125\nCost=200\nSpeed=4\nSight=6\nOwner=Americans,Russians\nTechLevel=1\nPrimary=M60\n\
          [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nSight=6\nOwner=Americans,Russians\nTechLevel=1\nEngineer=yes\n\
@@ -2060,6 +2061,21 @@ fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
         wanted_building(&sim, &rules, &view, false, true, false, false, false, 0),
         None,
         "SmartMacro=no keeps legacy wanted_building without OrePurifier"
+    );
+
+    // Once the purifier stands, a buildable cloning facility also earns
+    // its place. The same type flag serves Soviet and Yuri rules.
+    sim.spawn_object("GAOREP", "Russians", 18, 10, 0, &rules).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    assert_eq!(
+        wanted_building(&sim, &rules, &view, false, true, true, false, false, 0),
+        Some(rules.object("NACLON").unwrap().base_plan_type_index)
+    );
+    sim.spawn_object("NACLON", "Russians", 18, 14, 0, &rules).unwrap();
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    assert_eq!(
+        wanted_building(&sim, &rules, &view, false, true, true, false, false, 0),
+        None
     );
 
     // With 0 war factories and 8 infantry standing, Barracks still trains defenders

@@ -59,8 +59,7 @@ Die Listen werden nur durch Kommas getrennt (`VectorNames::Tokenize`): Leere Ein
 | `0x5A6619` | `1006AB70` | MapSeedClass_Generate_PlaceUrbanStructures_Loop | Portiert: gleich |
 | `0x5A66B0` | `1006AB90` | MapSeedClass_Generate_PlaceUrbanStructures_SanityCheck | Portiert: gleich |
 | `0x5A6998` | `1006AAD0` | MapSeedClass_Generate_PlaceUrbanFoots | Portiert: `urban_areas.rs` `place_foots` |
-
-`0x5FED00` (OverlayTypeClass_GetRadarColor, `1006ACC0`) ist nicht Teil dieser Kette; siehe [remaining work](ares-remaining.md).
+| `0x5FED00` | `1006ACC0` | OverlayTypeClass_GetRadarColor | Portiert: `render/overlay_atlas.rs` `compute_overlay_radar_colors` (gibt für jeden Frame `OverlayTypeClass::RadarColor` sowohl im Spielradar als auch in der RMG-Vorschau zurück; der Tiberium-`CellAnim`-Zweig von `CellClass::GetRadarColor` umgeht `0x5FED00`) |
 
 ## Wo VERA20K es besitzt
 

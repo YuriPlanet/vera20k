@@ -303,3 +303,38 @@ fn its_plants_that_found_no_site_are_forgiven_with_the_key() {
         );
     }
 }
+
+#[test]
+fn large_power_totals_keep_the_plant_cap_and_defense_floor() {
+    let rules = rules();
+    let (sim, owner) = base(&rules, 2, true, &["NAPOWR"], 200, 100_000_000);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view =
+        super::super::view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let tuning = BrainTuning {
+        power_margin: true,
+        ..BrainTuning::default()
+    };
+    let need = super::need(&sim, &rules, &view, &tuning, 1, 2, false).unwrap();
+    assert_eq!(need.reserve, 200);
+
+    use super::reserve_power;
+    // Exactly 30% still wants one plant. Just above it wants two.
+    assert_eq!(
+        reserve_power(100_000_000, 30_000_000, 10_000_000, false),
+        10_000_000
+    );
+    assert_eq!(
+        reserve_power(100_000_000, 30_000_001, 10_000_000, false),
+        20_000_000
+    );
+    assert_eq!(reserve_power(100_000_000, 0, i32::MAX, true), 25_000_000);
+    assert_eq!(
+        reserve_power(100_000_000, 80_000_000, 200, false),
+        20_000_000
+    );
+    assert_eq!(
+        reserve_power(i32::MAX, 10_000_000_000, 200, false),
+        i32::MAX
+    );
+}

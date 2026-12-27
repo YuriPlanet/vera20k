@@ -436,3 +436,53 @@ fn ra2_cloak_generator_keys_sites_from_the_centre() {
         }
     }
 }
+
+#[test]
+fn a_ground_tower_prefers_an_approach_over_an_empty_rear_quadrant() {
+    let key = SiteKey::Approach {
+        gates: &[(42, 30), (30, 44)],
+        grid: None,
+    };
+    let rear = key.key(0, (20, 30), (30, 30));
+    assert!(key.key(1, (40, 30), (30, 30)) < rear);
+    assert!(key.key(2, (30, 40), (30, 30)) < rear);
+}
+
+#[test]
+fn known_approaches_respect_inner_base_placement_and_pure_air_defense() {
+    use crate::sim::house_state::{HouseDifficulty, HouseState};
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[BuildingTypes]\n0=FRONT\n1=INNER\n2=AA\n\
+         [FRONT]\nIsBaseDefense=yes\nAntiArmorValue=10\n\
+         [INNER]\nIsBaseDefense=yes\nAntiArmorValue=10\nAIInnerBase=yes\n\
+         [AA]\nIsBaseDefense=yes\nAntiAirValue=10\n",
+    ))
+    .unwrap();
+    let owner = crate::sim::intern::StringInterner::new().intern("House");
+    let mut house = HouseState::new(owner, 0, None, false, 0, 10);
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    house.set_base_center((20, 20));
+    let grid = CoverageGrid::new((0, 0, 40, 40));
+    let key = SiteKey::Defense { grid: &grid, argument: 2 };
+    let front = rules.object("FRONT").unwrap();
+    assert!(matches!(
+        placement_key(key, &rules, front, &house, None),
+        SiteKey::Defense { argument: 2, .. }
+    ));
+    house.vera_commander_mut().unwrap().army.gates.push((33, 20));
+    assert!(matches!(
+        placement_key(key, &rules, front, &house, None),
+        SiteKey::Approach { grid: Some(_), .. }
+    ));
+    assert!(matches!(
+        placement_key(key, &rules, rules.object("INNER").unwrap(), &house, None),
+        SiteKey::InnerBase { .. }
+    ));
+    assert!(matches!(
+        placement_key(key, &rules, rules.object("AA").unwrap(), &house, None),
+        SiteKey::Defense { argument: 2, .. }
+    ));
+}

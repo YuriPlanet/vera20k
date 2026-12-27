@@ -819,6 +819,59 @@ fn authored_stock_skirmish_replays_an_in_place_cutscene_and_terminal_score() {
 }
 
 #[test]
+#[ignore = "requires the retail co-op stage for independent lockstep playback"]
+fn lan_continuation_replays_its_inherited_locals_from_a_cold_start() {
+    crate::test_fixture::on_game_stack(|| {
+        const MAP: &str = "C1A01MD.MAP";
+        let (root, assets) =
+            crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");
+        let directory = TestDirectory::new("lan-continuation-replay");
+        let map = set_ini_values(
+            assets.resolve_ref(MAP).unwrap().bytes,
+            "VariableNames",
+            &[("97", "Inherited"), ("98", "Cleared,0"), ("99", "Set,1")],
+        );
+        directory.write(MAP, &map);
+        let path = directory.path().join(MAP);
+        let file = path.to_str().unwrap();
+        let mut launch = battle_session(
+            MAP,
+            &[
+                (LaunchCountry::Russia, AiDifficulty::Normal),
+                (LaunchCountry::Libya, AiDifficulty::Normal),
+            ],
+        );
+        add_partner(&mut launch);
+        launch.mode = SkirmishLaunchMode::stock(3).unwrap();
+        let locals = crate::sim::trigger_runtime::RetainedLocalVariables::try_from(vec![97, 98])
+            .unwrap();
+        let descriptor = MatchLaunchDescriptor::from_resolved(launch)
+            .unwrap()
+            .with_continuation_locals(Some(locals.clone()));
+        let mut recording = AuthoredReplay::begin(
+            &root,
+            file,
+            descriptor,
+            ScenarioGameMode::Lan,
+            ReplayStartOptions {
+                campaign_carry_over: Some(crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED),
+                continuation_locals: Some(locals),
+                ..Default::default()
+            },
+        );
+        let flags = recording.scene.sim().trigger_runtime();
+        assert!(flags.local_variable_is_set(97));
+        assert!(!flags.local_variable_is_set(98));
+        assert!(flags.local_variable_is_set(99));
+        for _ in 0..4 {
+            recording.frame(&[]);
+        }
+        let decoded = recording.roundtrip();
+        recording.verify(&root, file, &decoded);
+    });
+}
+
+#[test]
 #[ignore = "slow; retail Cooperative stage startup and independent lockstep verification"]
 fn authored_stock_cooperative_restores_stage_and_keeps_the_native_no_score_outcome() {
     // CoopCampMD.ini Allied stage 1, also the stock WOL Quick Co-op stage.

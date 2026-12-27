@@ -40,6 +40,9 @@ pub struct PlanningInputState {
     /// (0x0063B02F) for Delete (0x00731A10). Local display state, never
     /// synchronized; a destroyed node's id no longer resolves.
     highlighted_node: Option<u64>,
+    /// The last valid node under the cursor. Only a change
+    /// of node checks the selection again. Independent of the Del highlight.
+    hovered_node: Option<u64>,
     /// AC4C90: the append's message for the next frame pass (0x006383BF).
     frame_pass_message: Option<PlanningAppendMessage>,
     /// AC4BF4..AC4C04: the help counters 0x0063A120 (0 Intro1Button,
@@ -49,18 +52,10 @@ pub struct PlanningInputState {
     /// AC4C68/AC4C6C: the right press point 0x0063AAC0 keeps for the
     /// highlight's release test, -1 when it keeps none.
     right_press: [i32; 2],
-    /// AC4CB0 set by the right press 0x0063AAC0, holding the hover AC4CCC
-    /// that 0x00638E60 then stops updating, until the release 0x0063AB00.
-    right_hover: Option<Option<u64>>,
-    /// Node under the cursor when the left button was pressed while in Planning
-    /// Mode: `None` when no press was recorded, `Some(None)` when the press
-    /// landed off any node, `Some(Some(id))` when it latched node `id`.
-    pressed_node: Option<Option<u64>>,
-    /// The hover node last found with the world home, which a draw beside
-    /// a lent tick reads (docs/en/sim-thread.md): the hover asks the selection,
-    /// which reads the live objects. A `RefCell`: the draw asks through
-    /// `&AppState`.
-    hover_seen: std::cell::RefCell<Option<u64>>,
+    /// Hold the hover until the right mouse button is released.
+    right_down: bool,
+    /// Only a left press on an admitted node can connect on release.
+    pressed_node: Option<u64>,
 }
 
 impl PlanningInputState {
@@ -74,6 +69,11 @@ impl PlanningInputState {
     /// the deleted node's first member successor (0x006380EE); the node's
     /// destructor clears a highlight on the node itself.
     pub fn node_deleted(&mut self, node_id: u64, next_node: Option<u64>) {
+        if self.hovered_node == Some(node_id) {
+            self.hovered_node = None;
+        }
+        // Keep the press id until release. Ids are never reused; the mismatch
+        // consumes the release instead of issuing an order on the exposed ground.
         if next_node.is_some() {
             self.highlighted_node = next_node;
         } else if self.highlighted_node == Some(node_id) {
@@ -123,10 +123,8 @@ impl PlanningInputState {
         if !active {
             self.commit_after_drag = false;
             self.highlighted_node = None;
+            self.hovered_node = None;
             self.pressed_node = None;
-            if let Some(held) = self.right_hover.as_mut() {
-                *held = None;
-            }
         }
         self.active = active;
         selection.cancel_drag();
@@ -144,11 +142,78 @@ impl PlanningInputState {
         commit
     }
 
-    fn note_left_press(&mut self, node: Option<u64>) {
-        self.pressed_node = Some(node);
+    /// Hover runs before the frame's forced deselection. A rejected
+    /// node leaves the cache empty, so the next pass may admit it. Changing
+    /// selection over an admitted node does not invalidate the hover.
+    fn update_hover(
+        &mut self,
+        sim: &crate::sim::world::Simulation,
+        selected: &[u64],
+        point: Option<[i32; 2]>,
+    ) {
+        if !self.active || self.right_down {
+            return;
+        }
+        let hit = point.and_then(|point| {
+            let owner = sim.control_projection().local_command_house()?;
+            sim.planning_input_node_at_screen(owner, selected.first().copied(), point)
+        });
+        if hit != self.hovered_node {
+            self.hovered_node = hit.filter(|&node| {
+                self.pressed_node.is_none_or(|held| held == node)
+                    && sim.planning_accepts_hover(selected, node)
+            });
+        }
     }
 
-    fn take_pressed_node(&mut self) -> Option<Option<u64>> {
+    /// A cached hover still needs a live hit test.
+    pub(super) fn hover_hit(
+        &self,
+        sim: &crate::sim::world::Simulation,
+        actor: Option<u64>,
+        point: [i32; 2],
+    ) -> Option<u64> {
+        let node = self.hovered_node?;
+        let owner = sim.control_projection().local_command_house()?;
+        let hit = sim.planning_input_node_at_screen(owner, actor, point)?;
+        (node == hit).then_some(node)
+    }
+
+    // Pointer moves, presses and releases can all arrive between logic frames.
+    // Only a held right button freezes admission; still check the live position.
+    fn left_edge_hit(
+        &mut self,
+        sim: &crate::sim::world::Simulation,
+        selected: &[u64],
+        point: [i32; 2],
+    ) -> Option<u64> {
+        if self.right_down {
+            return self.hover_hit(sim, selected.first().copied(), point);
+        }
+        self.update_hover(sim, selected, Some(point));
+        self.hovered_node
+    }
+
+    fn prepare_left_press(
+        &mut self,
+        sim: &crate::sim::world::Simulation,
+        selected: &[u64],
+        point: [i32; 2],
+        rules: Option<&RuleSet>,
+    ) -> Option<PlanningPressRefusal> {
+        if let Some(hit) = self.left_edge_hit(sim, selected, point)
+            && self.pressed_node != Some(hit)
+        {
+            return None;
+        }
+        sim.planning_press_refusal(selected, point, rules)
+    }
+
+    fn note_left_press(&mut self, node: Option<u64>) {
+        self.pressed_node = node;
+    }
+
+    fn take_pressed_node(&mut self) -> Option<u64> {
         self.pressed_node.take()
     }
 
@@ -205,8 +270,8 @@ impl PlanningInputState {
 
     /// FUN_0063AAC0: hold the current hover (AC4CB0) and keep `point` only
     /// while planning with nothing selected, else -1.
-    fn right_press(&mut self, hover: Option<u64>, empty_selection: bool, point: [i32; 2]) {
-        self.right_hover = Some(hover);
+    fn right_press(&mut self, empty_selection: bool, point: [i32; 2]) {
+        self.right_down = true;
         self.right_press = if self.active && empty_selection {
             point
         } else {
@@ -218,7 +283,7 @@ impl PlanningInputState {
     /// release within 3 pixels of the press, planning with nothing selected,
     /// drops the retained highlight.
     fn right_release(&mut self, empty_selection: bool, point: [i32; 2]) {
-        self.right_hover = None;
+        self.right_down = false;
         if self.active
             && empty_selection
             && self.highlighted_node.is_some()
@@ -453,16 +518,41 @@ pub fn append_output(
     }
 }
 
+// A release in the map border or over a modal can bypass the tactical
+// click handler. Only a live gesture may constrain the next hover.
+fn clear_ended_gestures(input: &mut MatchInputState) {
+    if !input.tactical_mouse().left_held() || !input.tactical_mouse().is_captured() {
+        input.planning_mut().pressed_node = None;
+    }
+    if !input.tactical_mouse().right_held() {
+        input.planning_mut().right_down = false;
+    }
+}
+
 /// Per-logic-frame planning pass: clears the retained highlight once a
 /// selection exists, unselects units (without clearing selected tactical
 /// beacons) when an append message queued a forced unselect, and resets the
 /// per-frame refusal latch.
-pub fn frame_pass(ctx: &mut SelectionCtx<'_>, strings: &Strings, sounds: &mut UiSounds) {
+pub fn frame_pass(
+    ctx: &mut SelectionCtx<'_>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    point: Option<[i32; 2]>,
+) {
     // Canceled drags and short clicks can end without sending an order.
     finish_released_drag(ctx.input, &mut ctx.bus, ctx.match_audio, strings);
-    let empty =
-        selected_planning_actors(ctx.input, ctx.bus.sim_runtime, ctx.bus.rules()).is_empty();
-    if let Some(message) = ctx.input.planning_mut().begin_frame_pass(empty) {
+    clear_ended_gestures(ctx.input);
+    let selected = selected_planning_actors(ctx.input, ctx.bus.sim_runtime, ctx.bus.rules());
+    if let Some(rt) = ctx.bus.sim_runtime.runtime() {
+        ctx.input
+            .planning_mut()
+            .update_hover(&rt.simulation, &selected, point);
+    }
+    if let Some(message) = ctx
+        .input
+        .planning_mut()
+        .begin_frame_pass(selected.is_empty())
+    {
         crate::app::input::dispatch::unselect_all_keeping_beacons(ctx, sounds);
         refuse_bus(
             ctx.input.planning_mut(),
@@ -712,9 +802,8 @@ fn selected_planning_actors(
     selected
 }
 
-/// The hover node AC4CCC (0x00638E60): an own node under the cursor the
-/// selection may connect to. While a right press holds AC4CB0 it keeps the
-/// node it had at the press (0x00638E60's early return).
+/// Read the frame's admitted node at the current pointer. Drawing and
+/// polling the cursor never re-run the selection gate.
 #[allow(
     clippy::too_many_arguments,
     reason = "disjoint narrow borrows for planning hover query"
@@ -729,69 +818,7 @@ pub fn hover_node(
     rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
-    if let Some(held) = input.planning().right_hover {
-        // Planning nodes are not objects: the presentation copy keeps them.
-        let sim = &sim_runtime.runtime()?.simulation;
-        return held.filter(|&node| sim.planning_node_exists(node));
-    }
-    live_hover_node(
-        platform,
-        renderer,
-        screen,
-        input,
-        sim_runtime,
-        sidebar_layout_spec,
-        rules,
-        settings,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "disjoint narrow borrows for planning hover query"
-)]
-fn live_hover_node(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    input: &MatchInputState,
-    sim_runtime: &SimHost,
-    sidebar_layout_spec: &SidebarChromeLayoutSpec,
-    rules: Option<&RuleSet>,
-    settings: &RetailOptionsProfile,
-) -> Option<u64> {
-    crate::app::match_runtime::sim_host::home_answer(
-        sim_runtime,
-        &input.planning().hover_seen,
-        || {
-            find_hover_node(
-                platform,
-                renderer,
-                screen,
-                input,
-                sim_runtime,
-                sidebar_layout_spec,
-                rules,
-                settings,
-            )
-        },
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "disjoint narrow borrows for planning hover query"
-)]
-fn find_hover_node(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    input: &MatchInputState,
-    sim_runtime: &SimHost,
-    sidebar_layout_spec: &SidebarChromeLayoutSpec,
-    rules: Option<&RuleSet>,
-    settings: &RetailOptionsProfile,
-) -> Option<u64> {
+    input.planning().hovered_node?;
     let point = hover_native_screen(
         platform,
         renderer,
@@ -800,16 +827,20 @@ fn find_hover_node(
         sidebar_layout_spec,
         settings,
     )?;
+    // While the world is lent, draw the last committed hover. Input itself
+    // runs with the world home and checks the live position and authority.
+    if sim_runtime.is_lent() {
+        return input.planning().hovered_node;
+    }
     let sim = &sim_runtime.runtime()?.simulation;
-    let owner = sim.control_projection().local_command_house()?;
-    // Only a node under the cursor reads the selection, which walks every
-    // object: the cursor asks this at every draw.
-    sim.planning_input_node_at_screen(owner, None, point)?;
-    sim.planning_hover_node(
-        owner,
-        &selected_planning_actors(input, sim_runtime, rules),
-        point,
-    )
+    let actor = if sim.session().has_custom_control_grants() {
+        selected_planning_actors(input, sim_runtime, rules)
+            .first()
+            .copied()
+    } else {
+        None
+    };
+    input.planning().hover_hit(sim, actor, point)
 }
 
 /// Planning__UpdateNodeHoverCursor 0x0063AB60 answers the planning cursor
@@ -828,10 +859,10 @@ pub fn node_at_cursor(
     rules: Option<&RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
-    if input.planning().right_hover.is_some() {
+    if input.planning().right_down {
         return None;
     }
-    live_hover_node(
+    hover_node(
         platform,
         renderer,
         screen,
@@ -872,10 +903,12 @@ pub fn refuse_press_at_cursor(
     ) else {
         return false;
     };
+    clear_ended_gestures(input);
     let selected = selected_planning_actors(input, bus.sim_runtime, bus.rules());
     let Some(refusal) = bus.sim_runtime.runtime().and_then(|rt| {
-        rt.simulation
-            .planning_press_refusal(&selected, point, bus.rules())
+        input
+            .planning_mut()
+            .prepare_left_press(&rt.simulation, &selected, point, bus.rules())
     }) else {
         return false;
     };
@@ -951,18 +984,11 @@ pub fn note_left_press(input: &mut MatchInputState, node: Option<u64>) {
 /// press node: returns `Ok(node)` to connect/highlight, `Err(true)` when a
 /// press-or-release node mismatch swallows the release without connecting, and
 /// `Err(false)` when neither press nor release touched a connectable node.
-fn resolve_release_node(pressed: Option<Option<u64>>, hit: Option<u64>) -> Result<u64, bool> {
-    match pressed {
-        Some(latched) => {
-            if let Some(node) = latched
-                && hit == Some(node)
-            {
-                Ok(node)
-            } else {
-                Err(latched.is_some() || hit.is_some())
-            }
-        }
-        None => hit.ok_or(false),
+fn resolve_release_node(pressed: Option<u64>, hit: Option<u64>) -> Result<u64, bool> {
+    match (pressed, hit) {
+        (Some(node), Some(released)) if node == released => Ok(node),
+        (None, None) => Err(false),
+        _ => Err(true),
     }
 }
 
@@ -986,30 +1012,24 @@ pub fn connect_at_cursor(
 ) -> bool {
     let rules = bus.rules();
     let selected = selected_planning_actors(input, bus.sim_runtime, rules);
-    let pressed = input.planning_mut().take_pressed_node();
-    let hit = hover_node(
+    let point = hover_native_screen(
         platform,
         renderer,
         screen,
         input,
-        bus.sim_runtime,
         sidebar_layout_spec,
-        rules,
         settings,
     );
+    let hit = point.and_then(|point| {
+        let sim = &bus.sim_runtime.runtime()?.simulation;
+        input.planning_mut().left_edge_hit(sim, &selected, point)
+    });
+    let pressed = input.planning_mut().take_pressed_node();
     let node = match resolve_release_node(pressed, hit) {
         Ok(node) => node,
         Err(swallowed) => {
             return swallowed
-                || hover_native_screen(
-                    platform,
-                    renderer,
-                    screen,
-                    input,
-                    sidebar_layout_spec,
-                    settings,
-                )
-                .is_some_and(|point| {
+                || point.is_some_and(|point| {
                     bus.sim_runtime
                         .runtime()
                         .is_some_and(|rt| rt.simulation.planning_release_refused(&selected, point))
@@ -1056,7 +1076,7 @@ pub fn connect_at_cursor(
 /// (Planning__QueueNodeDeleteEvent 0x00637D00); false without one, where
 /// Delete turns to the selected beacon (0x00731A24).
 pub fn delete_highlighted(input: &MatchInputState, sim_runtime: &mut SimHost) -> bool {
-    let Some(node) = input.planning().highlighted_node else {
+    let Some(node) = input.planning().highlighted_node() else {
         return false;
     };
     let Some(rt) = sim_runtime.write_sim(SimWrite::Command) else {
@@ -1087,33 +1107,10 @@ fn tactical_point(input: &MatchInputState) -> [i32; 2] {
 
 /// FUN_0063AAC0, called on every tactical right press (0x006932D0) before
 /// the capture test.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "disjoint narrow borrows for planning right press"
-)]
-pub fn right_press(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    input: &mut MatchInputState,
-    sim_runtime: &SimHost,
-    sidebar_layout_spec: &SidebarChromeLayoutSpec,
-    rules: Option<&RuleSet>,
-    settings: &RetailOptionsProfile,
-) {
-    let hover = hover_node(
-        platform,
-        renderer,
-        screen,
-        input,
-        sim_runtime,
-        sidebar_layout_spec,
-        rules,
-        settings,
-    );
+pub fn right_press(input: &mut MatchInputState, sim_runtime: &SimHost, rules: Option<&RuleSet>) {
     let empty = selected_planning_actors(input, sim_runtime, rules).is_empty();
     let point = tactical_point(input);
-    input.planning_mut().right_press(hover, empty, point);
+    input.planning_mut().right_press(empty, point);
 }
 
 /// 0x0063AB00, called on every tactical right release (0x0069338A) before
@@ -1185,6 +1182,222 @@ mod tests {
     }
 
     #[test]
+    fn quick_click_closes_a_triangle_and_retargets_delete_before_the_next_hover_pass() {
+        let (mut sim, owner) = populated_sim();
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        for (target_rx, target_ry) in [(5, 7), (9, 7), (9, 11)] {
+            let record = sim
+                .encode_planning_order_record(
+                    owner,
+                    &Command::Move {
+                        entity_id: 42,
+                        target_rx,
+                        target_ry,
+                    },
+                    None,
+                )
+                .unwrap();
+            let cmd = sim.decode_native_command_record(&record, 0).unwrap();
+            assert!(sim.apply_command("Local", &cmd.payload, None));
+        }
+        let graph = sim.planning_draw_graph(owner, None, None);
+        let point = |i: usize| {
+            let c = graph.nodes[i].coord;
+            let (x, y) = crate::util::lepton::absolute_leptons_to_screen(c.x, c.y, c.z);
+            [x as i32, y as i32]
+        };
+        let mut input = PlanningInputState::default();
+        input.restore_active(true);
+        let a = point(0);
+        // A two-pixel slip from the ground into the marker must neither
+        // connect nor append an ordinary move, even without a frame pass.
+        let outside = [a[0] + 9, a[1]];
+        let inside = [a[0] + 7, a[1]];
+        assert_eq!(input.prepare_left_press(&sim, &[42], outside, None), None);
+        input.note_left_press(input.hover_hit(&sim, Some(42), outside));
+        let hit = input.left_edge_hit(&sim, &[42], inside);
+        assert_eq!(
+            resolve_release_node(input.take_pressed_node(), hit),
+            Err(true)
+        );
+
+        input.update_hover(&sim, &[42], Some(outside));
+        assert_eq!(input.prepare_left_press(&sim, &[42], a, None), None);
+        input.note_left_press(input.hover_hit(&sim, Some(42), a));
+        let hit = input.left_edge_hit(&sim, &[42], a);
+        assert_eq!(
+            resolve_release_node(input.take_pressed_node(), hit),
+            Ok(graph.nodes[0].id)
+        );
+        let close = sim
+            .encode_plan_connect_record_at_screen(owner, 42, a)
+            .unwrap();
+        let cmd = sim.decode_native_command_record(&close, 0).unwrap();
+        assert!(sim.apply_command("Local", &cmd.payload, None));
+        assert_eq!(sim.planning_paths(owner)[0].loop_start, Some(0));
+
+        // A is still hovered and highlighted when the user presses B.
+        input.retain_clicked_node(graph.nodes[0].id);
+        let b = point(1);
+        assert_eq!(input.prepare_left_press(&sim, &[], b, None), None);
+        input.note_left_press(input.hover_hit(&sim, None, b));
+        input.update_hover(&sim, &[], Some(b));
+        let hit = input.left_edge_hit(&sim, &[], b);
+        let clicked = resolve_release_node(input.take_pressed_node(), hit).unwrap();
+        input.retain_clicked_node(clicked);
+        assert_eq!(input.highlighted_node(), Some(graph.nodes[1].id));
+    }
+
+    #[test]
+    fn admitted_hover_closes_one_or_two_nodes_until_the_pointer_leaves() {
+        for len in [1, 2] {
+            let (mut sim, owner) = populated_sim();
+            sim.session_mut_for_test()
+                .set_current_house_for_test(Some(owner));
+            let apply = |sim: &mut Simulation, record| {
+                let cmd = sim.decode_native_command_record(&record, 0).unwrap();
+                assert!(sim.apply_command("Local", &cmd.payload, None));
+            };
+            for index in 0..len {
+                let record = sim
+                    .encode_planning_order_record(
+                        owner,
+                        &Command::Move {
+                            entity_id: 42,
+                            target_rx: 5 + index * 4,
+                            target_ry: 7,
+                        },
+                        None,
+                    )
+                    .unwrap();
+                apply(&mut sim, record);
+            }
+            let graph = sim.planning_draw_graph(owner, None, None);
+            let node = &graph.nodes[0];
+            let coord = node.coord;
+            let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+            let point = [x as i32, y as i32];
+            let off = [point[0] + 8, point[1]];
+            let mut input = PlanningInputState::default();
+            input.restore_active(true);
+            input.update_hover(&sim, &[42], Some(point));
+            assert_eq!(
+                input.prepare_left_press(&sim, &[42], point, None),
+                Some(PlanningPressRefusal::InvalidNode)
+            );
+
+            // Neither a click nor a team key is required. Only an admitted
+            // hover survives changing the selection over the same marker.
+            input.update_hover(&sim, &[], Some(point));
+            input.update_hover(&sim, &[42], Some(point));
+            assert_eq!(input.highlighted_node(), None);
+            assert_eq!(input.prepare_left_press(&sim, &[42], point, None), None);
+            assert_eq!(input.hover_hit(&sim, Some(42), off), None);
+            input.right_press(false, point);
+            input.update_hover(&sim, &[42], Some(off));
+            assert_eq!(input.hovered_node, Some(node.id));
+            input.right_release(false, off);
+            input.update_hover(&sim, &[42], Some(off));
+            input.update_hover(&sim, &[42], Some(point));
+            assert_eq!(
+                input.prepare_left_press(&sim, &[42], point, None),
+                Some(PlanningPressRefusal::InvalidNode)
+            );
+
+            input.update_hover(&sim, &[], Some(point));
+            input.retain_clicked_node(node.id);
+            input.begin_frame_pass(false);
+            assert_eq!(input.highlighted_node(), None);
+            input.update_hover(&sim, &[42], Some(point));
+            let hit = input.hover_hit(&sim, Some(42), point);
+            input.note_left_press(hit);
+            input.update_hover(&sim, &[42], Some(point));
+            let release = input.hover_hit(&sim, Some(42), point);
+            assert_eq!(
+                resolve_release_node(input.take_pressed_node(), release),
+                Ok(node.id)
+            );
+            let close = sim
+                .encode_plan_connect_record_at_screen(owner, 42, point)
+                .unwrap();
+            apply(&mut sim, close);
+            assert_eq!(sim.planning_paths(owner)[0].loop_start, Some(0));
+            assert_eq!(
+                sim.planning_draw_graph(owner, None, None).nodes.len(),
+                len as usize
+            );
+        }
+    }
+
+    #[test]
+    fn offset_clicks_inside_the_same_cell_can_close_a_stationary_or_straight_patrol() {
+        for middle_x in [5, 9] {
+            let (mut sim, owner) = populated_sim();
+            sim.session_mut_for_test()
+                .set_current_house_for_test(Some(owner));
+            for (frame, x) in [5, middle_x, middle_x].into_iter().enumerate() {
+                sim.session_mut_for_test()
+                    .set_binary_frame_for_test(frame as u32);
+                if frame > 0 && (frame == 2 || middle_x == 5) {
+                    let graph = sim.planning_draw_graph(owner, None, None);
+                    let last = graph.nodes.last().unwrap().coord;
+                    let (px, py) =
+                        crate::util::lepton::absolute_leptons_to_screen(last.x, last.y, last.z);
+                    let offset = [px as i32 + 9, py as i32];
+                    assert_eq!(sim.planning_press_refusal(&[42], offset, None), None);
+                    assert!(!sim.planning_release_refused(&[42], offset));
+                }
+                let record = sim
+                    .encode_planning_order_record(
+                        owner,
+                        &Command::Move {
+                            entity_id: 42,
+                            target_rx: x,
+                            target_ry: 7,
+                        },
+                        Some((x, 7)),
+                    )
+                    .unwrap();
+                let cmd = sim.decode_native_command_record(&record, 0).unwrap();
+                assert!(sim.apply_command("Local", &cmd.payload, None));
+            }
+            let graph = sim.planning_draw_graph(owner, None, None);
+            assert_eq!(graph.nodes.len(), 3);
+            let first = graph.nodes[0].coord;
+            let (x, y) = crate::util::lepton::absolute_leptons_to_screen(first.x, first.y, first.z);
+            let point = [x as i32, y as i32];
+            assert_eq!(
+                sim.planning_hover_node(owner, &[42], point),
+                Some(graph.nodes[0].id)
+            );
+            let close = sim
+                .encode_plan_connect_record_at_screen(owner, 42, point)
+                .unwrap();
+            let cmd = sim.decode_native_command_record(&close, 0).unwrap();
+            assert!(sim.apply_command("Local", &cmd.payload, None));
+            assert_eq!(sim.planning_paths(owner)[0].loop_start, Some(0));
+        }
+    }
+
+    #[test]
+    fn deleting_a_pressed_node_does_not_redirect_the_click_to_the_ground_or_successor() {
+        let mut input = PlanningInputState::default();
+        input.restore_active(true);
+        input.hovered_node = Some(4);
+        input.note_left_press(Some(4));
+        input.node_deleted(4, Some(5));
+        assert_eq!(input.highlighted_node(), Some(5));
+        assert_eq!(input.hovered_node, None);
+        assert_eq!(resolve_release_node(input.pressed_node, None), Err(true));
+        assert_eq!(
+            resolve_release_node(input.take_pressed_node(), Some(5)),
+            Err(true)
+        );
+        assert_eq!(resolve_release_node(None, Some(5)), Err(true));
+    }
+
+    #[test]
     fn empty_selection_click_retains_node_until_a_selection_or_right_click() {
         let mut input = PlanningInputState::default();
         input.restore_active(true);
@@ -1195,17 +1408,19 @@ mod tests {
         assert_eq!(input.retain_clicked_node(5), None, "DeleteHelp is once");
         assert_eq!(input.highlighted_node(), Some(5));
         // 63AB00 compares |dx|,|dy| <= 3 against the 63AAC0 press point.
-        input.right_press(Some(9), true, [10, 10]);
-        assert_eq!(input.right_hover, Some(Some(9)));
+        input.hovered_node = Some(9);
+        input.right_press(true, [10, 10]);
+        assert!(input.right_down);
+        assert_eq!(input.hovered_node, Some(9));
         input.right_release(true, [14, 10]);
-        assert_eq!(input.right_hover, None);
+        assert!(!input.right_down);
         assert_eq!(input.highlighted_node(), Some(5));
-        input.right_press(None, true, [10, 10]);
+        input.right_press(true, [10, 10]);
         input.right_release(true, [13, 7]);
         assert_eq!(input.highlighted_node(), None);
         // A press with a selection keeps -1, so its release keeps the node.
         input.retain_clicked_node(5);
-        input.right_press(None, false, [10, 10]);
+        input.right_press(false, [10, 10]);
         input.right_release(true, [10, 10]);
         assert_eq!(input.highlighted_node(), Some(5));
         assert_eq!(input.begin_frame_pass(true), None);
@@ -1767,7 +1982,7 @@ mod tests {
             beacons: &mut beacons,
             show_flash_on_selecting: false,
         };
-        frame_pass(&mut ctx, &Strings::new(None), &mut sounds);
+        frame_pass(&mut ctx, &Strings::new(None), &mut sounds, None);
         assert!(
             ctx.input.selection_order().is_empty(),
             "planning frame pass must unselect units"

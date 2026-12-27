@@ -1306,13 +1306,13 @@ fn queue_context_order(
                 }
             }
 
-            // The passenger rows take Alt's Move too, and Ctrl's tail for an
-            // unarmed receiver; the objects they leave take the force-move or
-            // the forced click below.
+            // The passenger rows take Alt's Move too, Ctrl's tail for an
+            // unarmed receiver, and Ctrl+Alt where its guard rung refuses or
+            // the campaign shroud rung rewrites it (plus RA2's Unit building
+            // arm); the objects they leave take the force-move, guard-area, or
+            // forced click below.
             let mut consumed_entry_action = false;
-            let ra2_guard_entry = modifier == OrderModifier::GuardArea && resources.rules.ra2();
-            if (context_actions_enabled || force_move || force_fire || ra2_guard_entry)
-                && let Some(target) = hover.as_ref()
+            if let Some(target) = hover.as_ref()
                 && let Some(orders) = entry_orders(
                     sim,
                     &resources.rules,

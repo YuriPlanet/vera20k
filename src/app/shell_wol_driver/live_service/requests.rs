@@ -247,7 +247,10 @@ pub(super) fn request_service(
             json!({"text":String::from_utf16_lossy(&text),"to":to,"action":true}),
         ),
         WolServiceRequest::RequestLocales { names } => {
-            service.command("locales", json!({"names":names}))
+            let id = service.command_with_id("locales", json!({"names":names}));
+            if let Some(visit) = frontend.wol.as_mut() {
+                visit.bind_locale_request(&names, id);
+            }
         }
         WolServiceRequest::SetLocale(locale) => {
             service.command("set_locale", json!({"locale":locale}))

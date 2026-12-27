@@ -24,6 +24,35 @@ const RULES: &str = "\
 [VehicleTypes]
 0=AEGIS
 1=DEST
+2=HYD
+3=TANK
+4=DRED
+[DRED]
+Strength=800
+Naval=yes
+Speed=4
+Cost=2000
+Primary=Siege
+[Siege]
+Damage=100
+ROF=60
+Range=20
+Projectile=Cannon
+Warhead=AP
+[HYD]
+Strength=400
+Cost=600
+Speed=8
+Naval=yes
+MovementZone=Water
+SpeedType=Float
+Primary=Gun
+Secondary=Medusa
+[TANK]
+Strength=400
+Cost=800
+Speed=6
+Primary=Gun
 [AircraftTypes]
 0=ZEP
 [Warheads]
@@ -349,7 +378,13 @@ fn an_idle_navy_waits_on_the_side_towards_the_threat() {
         "remembered aircraft within reach beat a closer enemy building"
     );
     assert_eq!(
-        threat_from(&view, &Memory::default(), &arena.profiles, &on(), &near_building),
+        threat_from(
+            &view,
+            &Memory::default(),
+            &arena.profiles,
+            &on(),
+            &near_building
+        ),
         Some((25, 20)),
         "without remembered aircraft, fall back to the nearest enemy building"
     );
@@ -410,4 +445,124 @@ fn through_a_think_a_small_navy_keeps_one_cruiser_home() {
     for ship in [4, 5, 6] {
         assert_eq!(sent_to(&commands, ship), vec![target], "{commands:?}");
     }
+}
+
+#[test]
+fn aa_ships_intercept_and_break_off_under_surface_fire() {
+    use crate::sim::vera_commander::view::Seen;
+    let arena = arena();
+    let mut view = arena.view();
+    view.own[3] = arena.own(4, "HYD", Kind::Naval, (47, 16));
+    let tuning = BrainTuning {
+        next_gen: true,
+        ..on()
+    };
+    view.seen.push(Seen {
+        id: 60,
+        owner: arena.enemy,
+        type_id: arena.key("ZEP"),
+        kind: Kind::Air,
+        cell: (44, 38),
+        hp: 1500,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    let orders = arena.think(&view, &Memory::default(), &tuning);
+    assert!(
+        sent_to(&orders, 3)
+            .iter()
+            .any(|&cell| distance_sq(cell, (44, 38)) <= 144)
+    );
+    view.seen[0].cell = (44, 22);
+    let orders = arena.think(&view, &Memory::default(), &tuning);
+    assert!(orders.iter().any(|c| matches!(
+        c,
+        Command::Attack {
+            attacker_id: 3,
+            target_id: 60
+        }
+    )));
+    assert!(orders.iter().any(|c| matches!(
+        c,
+        Command::Attack {
+            attacker_id: 4,
+            target_id: 60
+        }
+    )));
+    for at in [(45, 19), (52, 16)] {
+        view.seen.truncate(1);
+        view.seen.push(Seen {
+            id: 61,
+            owner: arena.enemy,
+            type_id: arena.key(if at.0 > 50 { "TANK" } else { "DEST" }),
+            kind: if at.0 > 50 {
+                Kind::Vehicle
+            } else {
+                Kind::Naval
+            },
+            cell: at,
+            hp: 800,
+            on_bridge: false,
+            cargo: Vec::new(),
+            invulnerable: false,
+        });
+        let orders = arena.think(&view, &Memory::default(), &tuning);
+        assert!(
+            orders.iter().any(
+                |c| matches!(c,Command::Move {entity_id:3,target_rx:x,target_ry:y}
+            if (30..=50).contains(x) && distance_sq((*x,*y),at) >= 100)
+            ),
+            "{orders:?}"
+        );
+        assert!(
+            !orders
+                .iter()
+                .any(|c| matches!(c, Command::Attack { attacker_id: 3, .. }))
+        );
+    }
+
+    view.seen.remove(0);
+    let hybrid = &view.own[3];
+    let mut naval = vec![&view.own[2], hybrid];
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    super::super::strikes::screen_air(
+        &arena.sim, &view, &arena.profiles, &mut ArmyState::default(), &mut orders, &mut naval,
+    );
+    assert_eq!(naval.iter().map(|u| u.id).collect::<Vec<_>>(), [4]);
+    assert!(orders.into_groups().into_iter().flatten().any(|order| {
+        matches!(order.payload, Command::Move { entity_id: 3, .. })
+    }));
+}
+
+#[test]
+fn ships_relieve_a_screen_and_counter_shore_bombardment(){
+    use crate::sim::vera_commander::view::Seen;
+    let arena=arena();
+    let mut v=arena.view();
+    v.seen.push(Seen{id:70,owner:arena.enemy,type_id:arena.key("DRED"),kind:Kind::Naval,cell:(37,40),
+        hp:800,on_bridge:false,cargo:vec![],invulnerable:false});
+    let tuning=BrainTuning{next_gen:true,..on()};
+    assert!(crate::sim::vera_commander::army::counterbattery::threatens(&v.seen[0],&v,&arena.profiles));
+    for (ty,cell) in [("DRED",(37,40)),("DEST",(45,19))] {
+        v.seen[0].type_id=arena.key(ty);
+        v.seen[0].cell=cell;
+        let commands=arena.think(&v,&Memory::default(),&tuning);
+        assert!(commands.iter().any(|c|matches!(c,Command::Attack{attacker_id:5..=9,target_id:70})),"{commands:?}");
+    }
+}
+#[test]
+fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {
+    use crate::sim::vera_commander::view::Seen;
+    let a = arena();
+    let mut view = a.view();
+    let raid = |v:&View|super::super::coastal_raid(&a.sim,v,&a.profiles,a.profiles.get(a.key("DEST")).unwrap(),Some((42,40)));
+    view.seen.push(Seen {id:60,owner:a.enemy,type_id:a.key("POWR"),kind:Kind::Building,
+        cell:(65,40),hp:750,on_bridge:false,cargo:vec![],invulnerable:false});
+    assert!(raid(&view).is_none());
+    view.seen[0].cell=(53,40);
+    assert_eq!(raid(&view).unwrap().0,60);
+    view.seen.push(Seen {id:61,owner:a.enemy,type_id:a.key("DEST"),kind:Kind::Naval,
+        cell:(45,40),hp:800,on_bridge:false,cargo:vec![],invulnerable:false});
+    assert!(raid(&view).is_none());
 }
