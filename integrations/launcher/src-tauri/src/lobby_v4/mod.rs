@@ -640,8 +640,9 @@ impl LobbyManager {
             })?;
 
         let st = res.status();
-        let txt = res.text().await.unwrap_or_default();
+        let body = res.text().await;
         if !st.is_success() {
+            let txt = body.unwrap_or_default();
             let message = extract_api_error(st, &txt);
             emit_lobby_status_alert(app, st, &txt, &message);
             return Err(CommandError {
@@ -650,6 +651,10 @@ impl LobbyManager {
             });
         }
 
+        let txt = body.map_err(|e| CommandError {
+            message: format!("Lobby command '{operation}' failed: {e}"),
+            temporary: true,
+        })?;
         let parsed: Value = serde_json::from_str(&txt)
             .map_err(|e| CommandError::lasting(format!("Invalid command reply JSON: {e}")))?;
         let mut events = parsed

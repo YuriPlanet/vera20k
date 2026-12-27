@@ -114,7 +114,11 @@ export interface EngineControllerDeps {
   applyLobbyEvents: (payload: LobbyEventsPayload) => void;
   applyLobbySnapshot: (snap: LobbySnapshotEvent) => void;
   ensureMyProfileLoaded: (force?: boolean) => Promise<void>;
+  abandonUnstartedMatch: (matchId: string) => Promise<boolean>;
 }
+
+/** The lobby gives a started match this long for every game to connect. */
+const CONNECTION_WINDOW_SECONDS = 60;
 
 export function createEngineController(deps: EngineControllerDeps) {
   const {
@@ -131,6 +135,7 @@ export function createEngineController(deps: EngineControllerDeps) {
     applyLobbyEvents,
     applyLobbySnapshot,
     ensureMyProfileLoaded,
+    abandonUnstartedMatch,
   } = deps;
 
   function addSkirmishAiToTeam(teamIdx: number, maxSeats: number, difficulty: AiDifficultyCode = 1): void {
@@ -977,9 +982,7 @@ export function createEngineController(deps: EngineControllerDeps) {
           state.online.room.isQuickMatch &&
           (cleanlyFinished || ev.result === 'disconnected');
         const prevResumable = state.online.resumableMatch;
-        if (cleanlyFinished) {
-          state.online.resumableMatch = null;
-        } else if (state.online.resumableMatch) {
+        const offerReconnect = () =>
           showToast(
             L(
               'Match exited abnormally — click "Reconnect to Match" to resume',
@@ -990,8 +993,20 @@ export function createEngineController(deps: EngineControllerDeps) {
             ),
             'warning'
           );
+        // A game that closed before play began leaves the others waiting for it.
+        const unstarted =
+          !cleanlyFinished && Boolean(prevResumable) && !prevResumable?.pingsConfirmed &&
+          !ev.frames && ev.durationSeconds <= CONNECTION_WINDOW_SECONDS;
+        if (cleanlyFinished) {
+          state.online.resumableMatch = null;
+        } else if (prevResumable && unstarted) {
+          void abandonUnstartedMatch(prevResumable.matchId).then((abandoned) => {
+            if (!abandoned && state.online.resumableMatch === prevResumable) offerReconnect();
+          });
+        } else if (prevResumable) {
+          offerReconnect();
         }
-        if (qmFinishedOrDisconnected) {
+        if (qmFinishedOrDisconnected && !unstarted) {
           clearLiveRoomState();
           renderAll();
           if (state.online.connected) {

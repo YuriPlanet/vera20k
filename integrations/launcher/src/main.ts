@@ -562,6 +562,7 @@ const engineCtrl = createEngineController({
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
   applyLobbySnapshot: (snap) => onlineCtrl.applyLobbySnapshot(snap),
   ensureMyProfileLoaded: (force) => onlineCtrl.ensureMyProfileLoaded(force),
+  abandonUnstartedMatch: (matchId) => onlineCtrl.abandonUnstartedMatch(matchId),
 });
 
 const dropAndStartupCtrl = createFileDropAndStartupController({

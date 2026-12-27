@@ -322,6 +322,99 @@ describe('Host room settings', () => {
       expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
     });
 
+    it('leaves an announced mismatch to the lobby, which never says when it is fixed', async () => {
+      const rm = app.state.online.room;
+      rm.readyMap.Tanya = true;
+      rm.compatibility.set('Tanya', 'rulesMismatch');
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
+    });
+
+    it('lets a host start alone against the computer, but waits for a spectator', async () => {
+      const rm = app.state.online.room;
+      const r = app.state.activeRoom;
+      Object.assign(r.seats[1], { name: 'Brutal AI', isAi: true });
+      rm.members = rm.members.slice(0, 1);
+      rm.mapStatusMap = { Halvor: 1 };
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
+
+      rm.startPending = false;
+      mocks.sendLobbyCommand.mockClear();
+      rm.members = [...rm.members, { name: 'Kai', flags: 0, player_id: 'Kai' }];
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+      r.spectators = [{ ...r.seats[0], id: 'kai', name: 'Kai', isHost: false, isMe: false } as never];
+      rm.mapStatusMap.Kai = 1;
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+      rm.readyMap.Kai = true;
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
+    });
+
+    describe('when the game closes early', () => {
+      const exit = (over: Record<string, unknown> = {}) =>
+        app.handleEngineExit({
+          pid: 7778, mode: 'online', label: 'Online', exitCode: 1, result: 'failed', reason: null, failure: null,
+          rulesParts: null, durationSeconds: 3, frames: 0, watch: false, logTail: null, runDir: '/tmp/run', ...over,
+        });
+      const start = async () => {
+        event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+        await flushAsync();
+      };
+
+      it('gives the start back if the match had not begun', async () => {
+        await start();
+        exit();
+        await flushAsync();
+        expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('finish', { match_id: matchId, back_to_room: true });
+        expect(app.state.online.resumableMatch).toBeNull();
+        expect(toasts()).not.toContain('Reconnect to Match');
+      });
+
+      it.each([
+        ['the lobby confirmed play', async () => {
+          event('timing_confirmed', { match_id: matchId, pings: [20, 30] });
+        }, {}],
+        ['the game kept a record of play', async () => {
+          mocks.fetchRejoinOffer.mockResolvedValueOnce({ matchId, mapName: 'Ice', expiresEpochMs: Date.now() + 60_000 });
+        }, {}],
+        ['that record could not be read', async () => {
+          mocks.fetchRejoinOffer.mockRejectedValueOnce(new Error('locked'));
+        }, {}],
+        ['frames were played', async () => {}, { frames: 900 }],
+        ['it ran past the connection window', async () => {}, { durationSeconds: 61 }],
+      ])('keeps the place in the match if %s', async (_why, arrange, over) => {
+        await start();
+        await arrange();
+        exit(over);
+        await flushAsync();
+        expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('finish', expect.anything());
+        expect(app.state.online.resumableMatch?.matchId).toBe(matchId);
+        expect(toasts()).toContain('Reconnect to Match');
+      });
+    });
+
+    it.each([
+      ['another player cancelled first', 'No matching active game. (unknown_match)', false],
+      ['the lobby could not be reached', 'Lobby command failed: offline', true],
+    ])('does not strand a Quick Match player when %s', async (_why, error, waits) => {
+      const rm = app.state.online.room;
+      rm.isQuickMatch = true;
+      mocks.launchOnlineMatch.mockRejectedValueOnce(new Error('Game file is missing'));
+      mocks.sendLobbyCommand.mockRejectedValueOnce(new Error(error));
+      event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+      await flushAsync();
+      expect(rm.inRoom).toBe(waits);
+      if (waits) event('start_rejected', { message: 'A player did not connect.' });
+      await flushAsync();
+      expect(rm.inRoom).toBe(false);
+      expect(rm.activeMatchId).toBeNull();
+      expect(app.state.online.resumableMatch).toBeNull();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+    });
+
     it('gives the start back when this player\'s game cannot open', async () => {
       const rm = app.state.online.room;
       mocks.launchOnlineMatch.mockRejectedValueOnce(new Error('Game file is missing'));
