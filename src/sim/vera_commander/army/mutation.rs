@@ -17,13 +17,18 @@ fn cash_out(arrived: usize, total: usize, capacity: usize, elapsed: u32, can_tra
     if can_train {
         return arrived >= capacity;
     }
-    arrived >= capacity || (arrived == total && (arrived >= capacity.min(24) || elapsed >= 900))
+    // A congested entrance can strand the last few recruits indefinitely.
+    // When cash runs out, bank a dense crowd before the site becomes unsafe.
+    arrived >= capacity || (arrived >= 24 && arrived * 5 >= total * 4)
+        || (arrived == total && (arrived >= capacity.min(24) || elapsed >= 900))
         || elapsed >= MUTATION_TIMEOUT - 180
 }
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn a_small_wave_waits_for_more_training_or_emergency_cash() {
+    assert!(cash_out(158, 186, 207, 30, false));
+    assert!(!cash_out(158, 186, 207, 30, true));
     assert!(!cash_out(9, 9, 207, 300, false));
     assert!(!cash_out(30, 30, 207, 1500, true));
     assert!(!cash_out(30, 44, 207, 1500, false));
@@ -380,6 +385,18 @@ pub(crate) fn manage(
         .map(|(_, o)| decode_cell_key(o.target))
         .filter(|&c| valid(c))
         .or_else(|| {
+            // A passer-by can obstruct one edge of a crowded site. Shift
+            // the blast locally before marching the entire group elsewhere.
+            let prior = decode_cell_key(old?.1.target);
+            slots(prior).flat_map(slots).collect::<BTreeSet<_>>().into_iter()
+                .filter(|&c| valid(c))
+                .max_by_key(|&c| {
+                    let inside = group.iter().filter_map(|&id| view.unit(id))
+                        .filter(|u| area.cells(c).any(|p| p == u.cell)).count();
+                    (inside, open_cells(area,sim,&avoid,c).count(), std::cmp::Reverse(distance_sq(c,prior)))
+                })
+        })
+        .or_else(|| {
             (3u16..=24)
                 .flat_map(|r| {
                     (home.0.saturating_sub(r)..=home.0.saturating_add(r)).flat_map(move |x| {
@@ -404,7 +421,7 @@ pub(crate) fn manage(
     let can_train = recruit.is_some_and(|(_,cost)| cost <= money);
     let short = group.len() < MIN_BATCH;
     if ready
-        && (center.is_none() || (short && !can_train))
+        && short && !can_train
     {
         let workers: Vec<_> = view
             .own
@@ -432,7 +449,7 @@ pub(crate) fn manage(
                 )
             })
             .filter(|&(n, c)| {
-                n >= MIN_BATCH
+                n >= MIN_BATCH * 2
                     && safe(view, area, c)
                     && ground_connected(sim, home, c)
                     && !view.own.iter().any(|u| {
@@ -732,6 +749,13 @@ RechargeTime=5
         );
         if workers {
             state.orders.clear();
+            assert!(run(&sim, &mut state).iter().flatten().all(|e| !matches!(e.payload, Command::LaunchSuperWeapon { .. })));
+            state.orders.clear();
+            for (x, y) in slots((18, 18)) {
+                sim.spawn_object("WORK", "Russians", x, y, 0, &rules).unwrap();
+            }
+            let balance = available_money(sim.houses(), owner);
+            add_credits(sim.houses_mut_for_test(), owner, -balance);
             let groups = run(&sim, &mut state);
             assert_eq!(groups.iter().flatten().count(), 1);
             assert!(matches!(
