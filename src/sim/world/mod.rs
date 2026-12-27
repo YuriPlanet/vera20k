@@ -1996,6 +1996,7 @@ const WAKE_DRAW_FLAGS: u32 = 0x600;
 /// `TechnoTypeExt::Wake`, else `[General] Wake`.
 pub(crate) fn wake_anchor_for<'a>(
     entity: &crate::sim::game_entity::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     body_facing: crate::sim::movement::FacingClass,
     on_bridge: bool,
     object: &'a crate::rules::object_type::ObjectType,
@@ -2016,7 +2017,7 @@ pub(crate) fn wake_anchor_for<'a>(
         // Hover Process 514705..514717 exits before its wake on entering
         // a tube. The Drive/Ship tails have no such check.
         crate::rules::locomotor_type::LocomotorKind::Hover => {
-            binary_frame.is_multiple_of(10) && entity.active_tube().is_none()
+            binary_frame.is_multiple_of(10) && active_tube.is_none()
         }
         crate::rules::locomotor_type::LocomotorKind::Ship => {
             binary_frame.is_multiple_of(8) && !underwater

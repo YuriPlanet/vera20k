@@ -618,6 +618,7 @@ pub(crate) fn spawn_wakes_for_frame(
             ) && !slot.status().on_bridge()
         })
         .filter_map(|slot| {
+            let active_tube = substrate.entities.active_tube(slot.id());
             let entity = slot.entity()?;
             // Check cell water and bridge before loading ObjectType or
             // evaluating locomotor speed: 99%+ of ground units are on land.
@@ -637,6 +638,7 @@ pub(crate) fn spawn_wakes_for_frame(
             let underwater = object.underwater;
             let (world, name) = wake_anchor_for(
                 entity,
+                active_tube,
                 slot.body_facing(),
                 false,
                 object,

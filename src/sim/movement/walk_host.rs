@@ -37,6 +37,7 @@ fn walk_arrived(
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> Result<bool, String> {
+    let active_tube = entities.active_tube(id);
     let Some((actor, status)) = entities.get_with_status(id) else {
         return Ok(false);
     };
@@ -55,7 +56,7 @@ fn walk_arrived(
     let destination = loco.walk_destination();
     let arrived = if let Some(destination) = destination {
         // A retained step head or tube exit can still supply the navigation height.
-        let current = super::foot_coordinate::navigation_coordinate(actor, terrain)?;
+        let current = super::foot_coordinate::navigation_coordinate(actor, active_tube, terrain)?;
         let position = if loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech {
             // A mech compares its physical cell and its navigation height.
             ground_pose::position_world_coord(&actor.position)

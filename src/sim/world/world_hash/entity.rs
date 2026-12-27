@@ -99,6 +99,7 @@ pub(super) fn hash_entity(
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
     berserk: vera20k_sim_world::sim::combat::BerserkState,
+    low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -767,7 +768,9 @@ pub(super) fn hash_entity(
         .spotlight_capable()
         .hash(hasher);
     entity.building.building_light.light().hash(hasher);
-    entity.low_bridge_tube_state().hash(hasher);
+    // Unconditional: the Some-vs-None discriminant is load-bearing, and
+    // the raw column value is folded, never the signed-byte gate.
+    low_bridge_tube_state.hash(hasher);
     entity.stealth_ability.granted().hash(hasher);
     // The Ares attached cloak, folded only while set, so a stock game's
     // stream stays as it was.

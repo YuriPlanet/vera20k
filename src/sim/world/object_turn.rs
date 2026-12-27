@@ -129,13 +129,14 @@ impl PassScratchState {
 fn tube_active(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
 ) -> bool {
     !status.is_dying()
         && matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry
         )
-        && entity.active_tube().is_some()
+        && active_tube.is_some()
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -938,7 +939,13 @@ impl Simulation {
             .substrate
             .entities
             .get_with_status(stable_id)
-            .is_some_and(|(entity, status)| tube_active(entity, status))
+            .is_some_and(|(entity, status)| {
+                tube_active(
+                    entity,
+                    status,
+                    self.substrate.entities.active_tube(stable_id),
+                )
+            })
         {
             return self
                 .tube_object_turn(
@@ -2781,6 +2788,7 @@ impl Simulation {
                 // A quiet unit holds no tube (`world::quiet_units`). The mark only
                 // clears during a turn, so a turn that starts loud stays loud and
                 // asks no more; one that starts quiet asks the live mark.
+                let active_tube = sim.substrate.entities.active_tube(stable_id);
                 let (tube_active_at_entry, was_structure, entered_quiet) = sim
                     .substrate
                     .entities
@@ -2789,7 +2797,7 @@ impl Simulation {
                         let quiet = sim.substrate.entities.is_quiet_at(slot);
                         let status = sim.substrate.entities.status_at(slot);
                         (
-                            !quiet && tube_active(entity, status),
+                            !quiet && tube_active(entity, status, active_tube),
                             entity.category().is_structure(),
                             quiet,
                         )

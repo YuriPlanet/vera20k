@@ -341,26 +341,31 @@ fn original_smoke_follows_owner_offset_leaves_trail_and_suppresses_tube_births()
             .iter()
             .zip(case["visits"].as_array().unwrap())
         {
-            let entity = sim.substrate.entities.get_mut(owner).unwrap();
             let c = coords(&step["coords"]);
-            entity
-                .position
-                .put_location(crate::sim::components::DriveCoord {
-                    x: c.x,
-                    y: c.y,
-                    z: c.z,
-                });
-            entity.set_low_bridge_tube_state((step["tube"] == true).then(|| {
-                crate::sim::movement::tube_movement::LowBridgeTubeMovementState::for_test(
-                    crate::map::tube_facts::TubeId(0),
-                    0,
-                    crate::sim::components::DriveCoord {
+            {
+                let entity = sim.substrate.entities.get_mut(owner).unwrap();
+                entity
+                    .position
+                    .put_location(crate::sim::components::DriveCoord {
                         x: c.x,
                         y: c.y,
                         z: c.z,
-                    },
-                )
-            }));
+                    });
+            }
+            sim.substrate.entities.set_low_bridge_tube_state(
+                owner,
+                (step["tube"] == true).then(|| {
+                    crate::sim::movement::tube_movement::LowBridgeTubeMovementState::for_test(
+                        crate::map::tube_facts::TubeId(0),
+                        0,
+                        crate::sim::components::DriveCoord {
+                            x: c.x,
+                            y: c.y,
+                            z: c.z,
+                        },
+                    )
+                }),
+            );
             sim.session.set_binary_frame_for_test(0);
             assert!(super::super::system_ai::tick_particle_system(
                 &mut sim,

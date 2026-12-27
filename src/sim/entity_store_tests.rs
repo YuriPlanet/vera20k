@@ -390,6 +390,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // This store never installed berserk.
                     crate::sim::combat::BerserkState::CALM,
+                    // This store never installed low-bridge tube state.
+                    None,
                 ),
             )
         })
@@ -2343,4 +2345,266 @@ fn berserk_count_down_no_wake_inactive_wake_active_and_expiry_resets() {
     assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 1)));
     assert!(store.count_down_berserk(3));
     assert_eq!(store.berserk(3), BerserkState::CALM);
+}
+
+fn low_bridge_tube_state_for_test(
+    tube_id: u16,
+    cursor: u8,
+) -> crate::sim::movement::state::LowBridgeTubeMovementState {
+    use crate::map::tube_facts::TubeId;
+    use crate::sim::components::DriveCoord;
+    crate::sim::movement::state::LowBridgeTubeMovementState::for_test(
+        TubeId(tube_id),
+        cursor,
+        DriveCoord::cell(5, 6, 0),
+    )
+}
+
+#[test]
+fn low_bridge_tube_interleaved_some_and_none_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert!(store.low_bridge_tube_state(5).is_none());
+    assert!(store.low_bridge_tube_state(42).is_none());
+    assert!(store.active_tube(1).is_none());
+    assert!(store.active_tube(42).is_none());
+
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    store.set_low_bridge_tube_state(5, None);
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert_eq!(
+        store.active_tube(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert!(store.low_bridge_tube_state(5).is_none());
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    store.set_low_bridge_tube_state(3, Some(low_bridge_tube_state_for_test(3, 1)));
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert_eq!(
+        store.low_bridge_tube_state(3),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+    assert!(store.low_bridge_tube_state(5).is_none());
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(
+        store.low_bridge_tube_state_at(slot),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+    assert_eq!(
+        store.active_tube_at(slot),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+    assert_eq!(
+        store.low_bridge_tube_slot_at(slot).as_deref().map(|state| state.cursor()),
+        Some(1)
+    );
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(
+        live.low_bridge_tube_state(),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+}
+
+#[test]
+fn low_bridge_tube_replace_resets_and_remove_deferred_compaction() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.set_low_bridge_tube_state(2, Some(low_bridge_tube_state_for_test(2, 0)));
+    store.set_low_bridge_tube_state(4, Some(low_bridge_tube_state_for_test(4, 0)));
+    assert!(store.low_bridge_tube_state(2).is_some());
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(
+        store.low_bridge_tube_state(2).is_none(),
+        "replace resets low-bridge tube state to None"
+    );
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert!(store.low_bridge_tube_state(4).is_none());
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert!(store.low_bridge_tube_state(3).is_none());
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert!(store.low_bridge_tube_state(4).is_none());
+
+    // Re-inserting a removed id starts from `None`, not the hole.
+    store.insert(make_entity(4));
+    assert!(store.low_bridge_tube_state(4).is_none());
+}
+
+#[test]
+fn low_bridge_tube_follows_live_rows_through_holes_and_compaction() {
+    let third = low_bridge_tube_state_for_test(3, 1);
+    let fifth = low_bridge_tube_state_for_test(5, 2);
+    let mut store = store_of([1, 2, 3, 4, 5]);
+    store.set_low_bridge_tube_state(3, Some(third));
+    store.set_low_bridge_tube_state(5, Some(fifth));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.remove(4).is_some());
+    assert_eq!(
+        store.low_bridge_tube_state(3),
+        Some(third),
+        "holes keep live rows aligned"
+    );
+    assert_eq!(store.low_bridge_tube_state(5), Some(fifth));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert_eq!(
+        store.low_bridge_tube_state(3),
+        Some(third),
+        "compaction moves the column with its row"
+    );
+    assert_eq!(store.low_bridge_tube_state(5), Some(fifth));
+}
+
+#[test]
+fn low_bridge_tube_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    let mut clone = store.clone();
+    clone.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 7)));
+    clone.set_low_bridge_tube_state(2, Some(low_bridge_tube_state_for_test(3, 0)));
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert_eq!(
+        clone.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 7))
+    );
+    assert!(store.low_bridge_tube_state(2).is_none());
+    assert!(clone.low_bridge_tube_state(2).is_some());
+}
+
+#[test]
+fn low_bridge_tube_round_trip_some_none_and_tube_only_load_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    // `Some` with `cursor: 0` is a real saved state, distinct from
+    // `None`; 3 stays `None`.
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    store.set_low_bridge_tube_state(2, Some(low_bridge_tube_state_for_test(3, 4)));
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for id in [1, 2, 3] {
+        assert_eq!(restored.low_bridge_tube_state(id), store.low_bridge_tube_state(id));
+        // A tube-only load materialises no `Attachments` box.
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn low_bridge_tube_write_wakes_and_exit_no_alloc_on_absent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake, allocate or touch.
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert!(store.active_tube(1).is_none());
+    assert!(store.low_bridge_tube_state_at(slot).is_none());
+    assert!(store.active_tube_at(slot).is_none());
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // Clearing an already-`None` row wakes nothing.
+    store.set_low_bridge_tube_state(1, None);
+    assert_eq!(
+        store.hand_outs(),
+        hand_outs,
+        "exit on an unwritten row hands nothing out"
+    );
+    assert_eq!(
+        store.sleeps_until(1),
+        Some((50, 0)),
+        "exit on an unwritten row wakes nothing"
+    );
+
+    // Installing `Some` wakes unconditionally.
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "write wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    // Clearing a `Some` row wakes.
+    store.set_low_bridge_tube_state(1, None);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "clearing a stored row wakes");
+    assert!(store.low_bridge_tube_state(1).is_none());
+
+    // Absent ids are no-ops either way.
+    store.set_low_bridge_tube_state(42, None);
+    store.set_low_bridge_tube_state(42, Some(low_bridge_tube_state_for_test(2, 0)));
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn low_bridge_tube_some_vs_none_distinction_and_gated_vs_raw() {
+    use crate::map::tube_facts::TubeId;
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::state::LowBridgeTubeMovementState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    // Raw presence, not the signed-byte gate: `TubeId(128)` is stored
+    // but not active.
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(128, 0)));
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(128, 0))
+    );
+    assert!(store.active_tube(1).is_none(), "128 exceeds the signed-byte gate");
+    let slot = store.slot_of(1).unwrap();
+    assert!(store.active_tube_at(slot).is_none());
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(127, 0)));
+    assert_eq!(
+        store.active_tube(1),
+        Some(low_bridge_tube_state_for_test(127, 0))
+    );
+
+    // The `Option` discriminant is saved: `Some` (even `cursor: 0`)
+    // differs from `None` on the wire, as the hash fold requires.
+    let some_bytes = save(&store);
+    store.set_low_bridge_tube_state(1, None);
+    assert_ne!(save(&store), some_bytes, "`None` vs `Some` must differ");
+    // `entered()` yields `None` only on the `u8::MAX` byte.
+    assert!(LowBridgeTubeMovementState::entered(
+        TubeId(u16::from(u8::MAX)),
+        DriveCoord::cell(5, 6, 0),
+    )
+    .is_none());
 }
