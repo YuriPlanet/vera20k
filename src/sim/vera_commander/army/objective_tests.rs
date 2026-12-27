@@ -734,6 +734,8 @@ fn an_occupied_post_keeps_the_column_behind_its_battery() {
     let f = Field::new();
     let truck = Own { type_id: f.key("ARTYTRUCK"), ..f.tank(1) };
     let mut view = huts_view(1000, vec![truck, f.tank(2), f.tank(3), f.tank(4)], vec![]);
+    // The trailing battery comes first in unit order but is out of range.
+    view.own.insert(0, Own { type_id: f.key("ARTYTRUCK"), cell:(5,10), ..f.tank(9) });
     let mut post = f.enemy(55, "POST", (21,10), 500);
     post.cargo.push(f.key("RIFLE"));
     view.seen.push(post);

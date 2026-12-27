@@ -93,9 +93,12 @@ fn screen(
     }
     // When the battery can clear a garrison, do not send the rest
     // of the local column through the occupants' fire.
-    let pinned = goal.is_some()
-        && group.iter().any(|gun| {
-            firing.contains(&gun.id)
+    let anchors: BTreeSet<_> = group
+        .iter()
+        .copied()
+        .filter(|gun| {
+            goal.is_some()
+                && firing.contains(&gun.id)
                 && orders.held(gun.id)
                 && state
                     .orders
@@ -106,7 +109,10 @@ fn screen(
                         !e.cargo.is_empty()
                             && profiles.get(e.type_id).is_some_and(|p| p.occupy_fire)
                     })
-        });
+        })
+        .map(|gun| gun.id)
+        .collect();
+    let pinned = !anchors.is_empty();
     let mut reserve = if pinned {
         line
     } else {
@@ -119,10 +125,13 @@ fn screen(
         view.contacts()
             .filter(|e| e.kind.fights() && !e.invulnerable && e.hp > 0),
     );
-    for &gun in group
+    let mut battery: Vec<_> = group
         .iter()
+        .copied()
         .filter(|u| matches!(u.kind, Kind::Vehicle | Kind::Naval) && firing.contains(&u.id))
-    {
+        .collect();
+    battery.sort_by_key(|gun| (!anchors.contains(&gun.id), !orders.held(gun.id)));
+    for gun in battery {
         if reserve == 0 {
             break;
         }
@@ -189,7 +198,8 @@ fn screen(
             if let Some((enemy, damage)) = shot {
                 orders.assign_damage(enemy, damage);
                 orders.attack(state, &[u], enemy);
-            } else if !orders.held(gun.id)
+            } else if !pinned
+                && !orders.held(gun.id)
                 && let Some(goal) = goal
             {
                 // Follow a moving launcher in short steps. Do not send the
