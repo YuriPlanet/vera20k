@@ -53,7 +53,7 @@ pub use prepare::prepare_sprite_atlas;
 #[path = "sprite_atlas_budget.rs"]
 mod budget;
 
-/// Edge of a growth page: 16 MiB of newly needed physical frame indices.
+/// Shelf size for new physical frames. Only occupied rows get GPU storage.
 /// New palette/context aliases reuse their existing rectangles.
 const GROWTH_PAGE_SIZE: u32 = 4096;
 const INFANTRY_FACING_STEP: u8 = crate::util::direction::FACING_UNITS_PER_DIRECTION;
@@ -1634,7 +1634,11 @@ impl SpriteAtlas {
                 hd.rebind(device, batch, &mut self.pages, &palette_rows);
             }
         }
-        let (pages, growth_indices) = (&mut self.pages, &mut self.growth_indices);
+        // Plan the same shelves as a full page before allocating backing.
+        // A short texture must never force a second page or use up extra
+        // page IDs. A large first batch needs only one allocation per page.
+        let first_new = self.pages.len();
+        let mut sizes = Vec::new();
         let (placed, unplaced) = atlas_growth::place_on_growth_pages(
             &mut self.growth,
             sprites,
@@ -1642,26 +1646,60 @@ impl SpriteAtlas {
             max_dim,
             |[width, height]| {
                 let size = [width, height].map(|side| GROWTH_PAGE_SIZE.max(side).min(max_dim));
-                let (texture, source_indices) =
-                    batch.create_indexed_page(device, size[0], size[1], &palette_rows);
-                pages.push(texture);
-                let page = pages.len() - 1;
-                growth_indices.insert(page, source_indices);
-                log::info!("Sprite atlas growth page {page} ({}x{})", size[0], size[1]);
+                let page = first_new + sizes.len();
+                sizes.push(size);
                 (page, size)
             },
         );
         for group in placed {
-            let texture = &self.pages[group.page];
+            let page = group.page;
+            let used = group
+                .sprites
+                .iter()
+                .map(|([_, y], sprite)| y + sprite.height)
+                .max()
+                .unwrap_or(0);
+            if page >= first_new {
+                let [width, limit] = sizes[page - first_new];
+                let height = growth_page_rows(used, limit);
+                let (texture, indices) =
+                    batch.create_indexed_page(device, width, height, &palette_rows);
+                debug_assert_eq!(page, self.pages.len());
+                self.pages.push(texture);
+                self.growth_indices.insert(page, indices);
+            } else if used > self.pages[page].height {
+                // Only power-of-two pages start short, so scaling the
+                // normalized V coordinates is exact. Texel origins never move.
+                let old = &self.pages[page];
+                let height = growth_page_rows(used, GROWTH_PAGE_SIZE.min(max_dim));
+                let (texture, indices) =
+                    batch.create_indexed_page(device, old.width, height, &palette_rows);
+                atlas_growth::copy_rows(device, queue, &self.growth_indices[&page], &indices);
+                let ratio = old.height as f32 / height as f32;
+                for entry in self
+                    .entries
+                    .values_mut()
+                    .filter(|e| e.page as usize == page)
+                {
+                    entry.uv_origin[1] *= ratio;
+                    entry.uv_size[1] *= ratio;
+                }
+                // A later palette or house alias resolves the same physical rectangle.
+                for rect in self.physical_frames.values_mut().filter(|r| r.page == page) {
+                    rect.page_size[1] = height;
+                }
+                self.pages[page] = texture;
+                self.growth_indices.insert(page, indices);
+            }
             write_sprite_band(
                 queue,
-                &self.growth_indices[&group.page],
+                &self.growth_indices[&page],
                 group
                     .sprites
                     .iter()
                     .map(|(origin, sprite)| (*origin, sprite)),
             );
-            let page_size = [texture.width, texture.height];
+            let page_size = [self.pages[page].width, self.pages[page].height];
             for (origin, sprite) in group.sprites {
                 self.admit_placed_sprite(
                     &sprite,
@@ -1684,6 +1722,15 @@ impl SpriteAtlas {
             self.unrenderable.insert(sprite.key);
         }
         self.admit_aliases(aliases);
+    }
+}
+
+/// Oversized frames and odd device limits retain their original dimensions.
+fn growth_page_rows(used: u32, limit: u32) -> u32 {
+    if limit > GROWTH_PAGE_SIZE || !limit.is_power_of_two() {
+        limit
+    } else {
+        used.max(256).next_power_of_two().min(limit)
     }
 }
 

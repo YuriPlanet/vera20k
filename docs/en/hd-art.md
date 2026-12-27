@@ -129,12 +129,14 @@ turret and barrel mask the shadow at each sample so the shadow can reach
 the tracks without darkening them. Native lighting, team colours and
 depth still apply. At 100% and below the game uses the original image.
 
-The unit atlas keeps the HD indices until the first close view. The GPU
-texture starts with the rows that contain pictures and grows by doubling
-its height. After upload the CPU only needs four coverage bits per native
-pixel to mask shadows again. Stable poses drawn before zooming in get
-the same detail as later ones. A sprite without an HD image, or a page
-too wide for the device, uses its native image.
+The unit atlas keeps the HD indices until the first close view. Both
+stable and animated images use GPU textures that grow by rows. Each HD
+sample takes one byte. Native-only images use separate bindings so that a
+zero on an HD page always means a transparent pixel. After upload the
+CPU keeps four coverage bits per native pixel, packed two pixels per
+byte, to mask shadows again. Stable poses drawn before zooming in get
+the same detail as later ones. A page too wide for the device uses its
+native image.
 
 ## Voxel pictures
 
