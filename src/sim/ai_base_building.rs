@@ -3000,7 +3000,6 @@ fn open_site(
         provider_bounds,
     );
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
-    let name = interner.resolve(owner);
     let search = |anchor: (u16, u16), max_reach: i32| {
         if anchor == (0, 0) {
             return None;
@@ -3054,7 +3053,7 @@ fn open_site(
             session,
             alliances,
             rules,
-            name,
+            owner,
         ) {
             return None;
         }
