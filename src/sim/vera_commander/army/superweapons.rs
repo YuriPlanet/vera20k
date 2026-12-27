@@ -10,6 +10,8 @@
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
 mod grid;
+mod relocation;
+use relocation::{removal, sea_transfer};
 use super::tactics::friendly_infantry_in_3x3;
 use super::*;
 use crate::map::entities::EntityCategory;
@@ -26,9 +28,7 @@ const MIN_IC_PUSH_UNITS: usize = 2;
 
 /// Runs Iron Curtain and Chronosphere tactics.
 ///
-/// Returns unit IDs newly warped into `state.raiders` on this think (excluded
-/// from `main` immediately; `transports::air_drops` leads `state.raiders` on
-/// subsequent thinks).
+/// Returns reserved or transferred units to exclude from regular land and naval orders.
 #[allow(
     clippy::too_many_arguments,
     reason = "commander superweapon pass inputs, kept explicit"
@@ -43,6 +43,7 @@ pub(super) fn manage_superweapons(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     main: &[&Own],
+    naval: &[&Own],
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     log: &mut Vec<String>,
 ) -> Vec<u64> {
@@ -70,6 +71,7 @@ pub(super) fn manage_superweapons(
         state,
         orders,
         main,
+        naval,
         enemy_buildings,
         log,
     )
@@ -313,6 +315,7 @@ fn try_chronosphere(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     main: &[&Own],
+    naval: &[&Own],
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     log: &mut Vec<String>,
 ) -> Vec<u64> {
@@ -351,26 +354,14 @@ fn try_chronosphere(
     let armor = enemy_cluster(view, profiles, false, tuning.next_gen)
         .filter(|&(cell, _, _)| !tuning.next_gen || !pure_terrain(sim, cell, true));
     let navy = tuning.next_gen.then(|| enemy_cluster(view, profiles, true, true)).flatten();
+    let target = if tuning.next_gen {
+        [(armor, true), (navy, false)].into_iter()
+            .filter_map(|(cluster, water)| removal(sim, rules, view, memory, profiles, cluster?, water))
+            .max_by_key(|&((src, value, _), _, _)| (distance_sq(src, view.base_center) <= 16 * 16, value))
+    } else {
+        armor.zip(find_water_3x3(sim, view)).map(|(cluster, dest)| (cluster, dest, "sinks"))
+    };
     let remove_enemy = |orders: &mut Orders<'_>, log: &mut Vec<String>| {
-        let beach = || {
-            let cluster = navy?;
-            let obstacles = LandingObstacles::read(sim, rules, view, memory, false);
-            let land = find_square(view, |cell| {
-                !grid::inside(cell, cluster.0) && is_clear_land_3x3(sim, rules, view, &obstacles, cell)
-                    && pure_terrain(sim, cell, false)
-            })?;
-            Some((cluster, land, "beaches"))
-        };
-        let sink = || {
-            let cluster = armor?;
-            let water = find_water_3x3(sim, view)?;
-            (!tuning.next_gen || !grid::inside(water, cluster.0)).then_some((cluster, water, "sinks"))
-        };
-        let target = if navy.map(|c| c.1) > armor.map(|c| c.1) {
-            beach().or_else(sink)
-        } else {
-            sink().or_else(beach)
-        };
         if let Some(((src, value, count), dest, action)) = target {
             orders.launch_super_weapon(sphere_id, src);
             orders.launch_super_weapon(warp_id, dest);
@@ -378,7 +369,13 @@ fn try_chronosphere(
         }
         Vec::new()
     };
-    if (!tuning.next_gen && armor.is_some() && find_water_3x3(sim, view).is_some()) || (tuning.next_gen && state.mode == Mode::Retreat) {
+    // A ready defensive cast or a large immediate kill should not wait
+    // behind factory production, squad assembly or an allied curtain.
+    if !tuning.next_gen && target.is_some() || tuning.next_gen && (state.mode == Mode::Retreat
+        || target.is_some_and(|((src, value, _), _, _)| {
+            value >= 2 * MIN_CLUSTER_VALUE || distance_sq(src, view.base_center) <= 16 * 16
+        }))
+    {
         return remove_enemy(orders, log);
     }
     let available: Vec<_> = main.iter().copied()
@@ -390,9 +387,17 @@ fn try_chronosphere(
     {
         return grid::assembling(main, state, orders);
     }
-    let Some((src, squad_ids, value)) =
-        find_friendly_chrono_cluster(view, profiles, main, tuning.next_gen)
-    else {
+    let drop = find_friendly_chrono_cluster(view, profiles, main, tuning.next_gen);
+    if tuning.next_gen && target.is_none() && drop.as_ref().is_none_or(|(_, ids, _)| ids.len() < 6)
+        && let Some((id, src, dest)) = sea_transfer(sim, view, profiles, tuning, orders, naval)
+    {
+        orders.launch_super_weapon(sphere_id, src);
+        orders.launch_super_weapon(warp_id, dest);
+        orders.hold(id);
+        log.push(format!("superweapon: Chronosphere moves ship {id} from {src:?} to {dest:?}"));
+        return vec![id];
+    }
+    let Some((src, squad_ids, value)) = drop else {
         return remove_enemy(orders, log);
     };
     // Avoid spending both powers on a small scouting party when

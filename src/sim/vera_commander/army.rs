@@ -2395,10 +2395,12 @@ pub(crate) fn think_keeping(
         state,
         orders,
         &main,
+        &naval,
         &enemy_buildings,
         log,
     );
     if !chrono_taken.is_empty() {
+        naval.retain(|ship| !chrono_taken.contains(&ship.id));
         main.retain(|unit| !chrono_taken.contains(&unit.id));
         state.wave.retain(|id| !chrono_taken.contains(id));
         state.relief.retain(|id| !chrono_taken.contains(id));
