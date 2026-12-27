@@ -1051,6 +1051,15 @@ pub struct WeaponSlots {
     /// weapon slot indices treated as secondary weapons during selection.
     #[serde(default)]
     pub(super) multi_weapon_is_secondary: Vec<i32>,
+    /// Phobos `ParseVoiceWeaponAttacks` state retained across rules passes:
+    /// zero-based weapon slot -> resolved `VoiceWeaponNAttack` /
+    /// `VoiceEliteWeaponNAttack` cue. Named `None` keeps the slot's prior
+    /// value on an absent later layer; a new slot inherits the normal cue
+    /// into the elite slot only when the elite key itself is absent.
+    #[serde(default)]
+    pub(super) phobos_voice_weapon_attacks: Vec<Option<String>>,
+    #[serde(default)]
+    pub(super) phobos_voice_elite_weapon_attacks: Vec<Option<String>>,
     /// Whether a successful selection puts this actor first. A missing value
     /// means the type has never been read or the save predates this flag.
     #[serde(default)]
@@ -1107,6 +1116,14 @@ impl WeaponSlots {
 
     pub fn multi_weapon_is_secondary(&self) -> &[i32] {
         &self.multi_weapon_is_secondary
+    }
+
+    pub fn phobos_voice_weapon_attacks(&self) -> &[Option<String>] {
+        &self.phobos_voice_weapon_attacks
+    }
+
+    pub fn phobos_voice_elite_weapon_attacks(&self) -> &[Option<String>] {
+        &self.phobos_voice_elite_weapon_attacks
     }
 
     pub(crate) fn uses_numbered_weapons(&self) -> bool {

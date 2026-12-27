@@ -46,6 +46,7 @@ lang: zh-CN
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike 目标资格](phobos-airstrike-targets.md)
 - [AlternateFLH 空间选择](phobos-alternate-flh.md)
+- [多武器系统与多武器攻击语音](phobos-multiweapon.md)（`MultiWeapon`、`MultiWeapon.SelectCount`、`MultiWeapon.IsSecondary`、`VoiceWeaponNAttack`、`VoiceEliteWeaponNAttack` 与 `VoiceIFVRepair`）
 - [建筑提供的自愈](phobos-self-heal.md)
 - [弹头自伤](phobos-allow-damage-on-self.md)
 - [建筑类型选择](phobos-building-type-selectable.md)
@@ -171,6 +172,7 @@ lang: zh-CN
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md)（`Locomotor=Drive` 和带括号的 CLSID 旁边的朋友）
 - [Airstrike target eligibility](phobos-airstrike-targets.md)（每个TechnoType`AllowAirstrike`，每个弹头`AirstrikeTargets`，以及非建筑物的物体目标）
 - [AlternateFLH 空间选择](phobos-alternate-flh.md)（`AlternateFLH5` 及以后的 Phobos 端口列表、`AlternateFLH.OnTurret` 与 `AlternateFLH.ApplyVehicle`、Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`，以及嵌套开顶运输递归）
+- [多武器系统与多武器攻击语音](phobos-multiweapon.md)（`MultiWeapon`、`MultiWeapon.SelectCount`、`MultiWeapon.IsSecondary`、`VoiceWeaponNAttack`、`VoiceEliteWeaponNAttack` 与 `VoiceIFVRepair`）
 - [建筑提供的自愈](phobos-self-heal.md)（上限、玩家控制/盟友共享、`SelfHealGainType` 和自定义 `Pips.SelfHeal.*` 帧/偏移）
 - [按所属方雷达隐形](phobos-radar-invisible-to-house.md)（`RadarInvisibleToHouse` 把原版 `RadarInvisible` 的隐藏像素限制到指定的所属方组合）
 - [建筑的初始朝向](phobos-building-start-facing.md)（全局 `BuildingStartFacing`/`BuildingStartFacing.Random`，按建筑类型 `StartFacing`/`StartFacing.Random`）

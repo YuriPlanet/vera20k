@@ -1114,10 +1114,7 @@ impl ObjectType {
     /// Phobos `BuildingRadioLink.SyncOwner`: the type's nullable value, else
     /// `[General]`'s. True keeps the stock take-along. Only a game with Phobos
     /// switched on reads the key; the stock answer is true.
-    pub fn building_radio_link_sync_owner(
-        &self,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
+    pub fn building_radio_link_sync_owner(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         if !rules.phobos() {
             return true;
         }
@@ -2021,12 +2018,66 @@ impl ObjectType {
             .as_deref()
     }
 
+    /// Phobos `VoiceWeaponNAttack` / `VoiceEliteWeaponNAttack` for the
+    /// zero-based weapon slot. `None` keeps the primary/secondary override.
+    pub fn voice_weapon_attack(&self, weapon_index: i32, elite: bool) -> Option<&str> {
+        let index = usize::try_from(weapon_index).ok()?;
+        let voices = if elite {
+            &self.voice_elite_weapon_attacks
+        } else {
+            &self.voice_weapon_attacks
+        };
+        voices.get(index).and_then(Option::as_deref)
+    }
+
+    /// Phobos `TechnoTypeExt::IsSecondary(int nWeaponIndex)`: a non-empty
+    /// `MultiWeapon.IsSecondary=` list classifies the listed zero-based slots
+    /// while `MultiWeapon=` is on; otherwise only slot 0 is primary.
+    pub fn phobos_voice_is_secondary(&self, weapon_index: i32) -> bool {
+        if self.is_gattling {
+            return weapon_index != 0 && weapon_index % 2 != 0;
+        }
+        if self.multi_weapon && weapon_index >= 0 && !self.multi_weapon_is_secondary.is_empty() {
+            return self.multi_weapon_is_secondary.contains(&weapon_index);
+        }
+        weapon_index != 0
+    }
+
+    /// Phobos `TechnoClass_SelectFiringVoice` primary/secondary fallback with
+    /// the `IsSecondary` classification and elite-to-rookie override fallback.
+    pub fn phobos_voice_attack_override(&self, weapon_index: i32, elite: bool) -> Option<&str> {
+        let base = if self.phobos_voice_is_secondary(weapon_index) {
+            2
+        } else {
+            0
+        };
+        if elite {
+            self.voice_attack_overrides[base + 1]
+                .as_deref()
+                .or_else(|| self.voice_attack_overrides[base].as_deref())
+        } else {
+            self.voice_attack_overrides[base].as_deref()
+        }
+    }
+
+    /// Bind the existing native type reader's list and scalar slots against
+    /// the one fixed catalog and its reached processed-section history.
+    pub(crate) fn install_phobos_voice_weapon_states(
+        &mut self,
+        normal: Vec<Option<String>>,
+        elite: Vec<Option<String>>,
+    ) {
+        self.voice_weapon_attacks = normal;
+        self.voice_elite_weapon_attacks = elite;
+    }
+
     /// Bind the existing native type reader's list and scalar slots against
     /// the one fixed catalog and its reached processed-section history.
     pub(crate) fn bind_order_voice_references(
         &mut self,
         section: Option<&IniSection>,
         sounds: &SoundRegistry,
+        phobos: bool,
     ) {
         self.voice_move = section.map_or_else(Vec::new, |section| {
             sounds.read_rules_sound_list(section, "VoiceMove")
@@ -2051,10 +2102,77 @@ impl ObjectType {
             "VoiceSecondaryEliteWeaponAttack",
         ]
         .map(|key| section.and_then(|section| sounds.read_rules_reference(section, key, None)));
+        let numbered_voice_shape =
+            self.turret_count > 0 || (self.multi_weapon && self.weapon_count > 0);
+        let has_processed_voice_state =
+            !self.voice_weapon_attacks.is_empty() || !self.voice_elite_weapon_attacks.is_empty();
+        if phobos && numbered_voice_shape && !has_processed_voice_state {
+            // Direct section projection fallback; the normal rules passes
+            // populate pass-retained state through `ParseVoiceWeaponAttacks`.
+            let count = usize::try_from(
+                self.weapon_count
+                    .clamp(0, crate::rules::object_type::WEAPON_COUNT_LIMIT),
+            )
+            .unwrap_or(0);
+            let mut normal = Vec::with_capacity(count);
+            let mut elite = Vec::with_capacity(count);
+            for index in 0..count {
+                let base_key = format!("VoiceWeapon{}Attack", index + 1);
+                let elite_key = format!("VoiceEliteWeapon{}Attack", index + 1);
+                let base = section
+                    .and_then(|section| {
+                        SoundRegistry::read_nullable_reference(Some(sounds), section, &base_key)
+                    })
+                    .unwrap_or(None);
+                let elite_cue = match section.and_then(|section| {
+                    SoundRegistry::read_nullable_reference(Some(sounds), section, &elite_key)
+                }) {
+                    Some(Some(id)) => Some(id),
+                    Some(None) => None,
+                    None => base.clone(),
+                };
+                normal.push(base);
+                elite.push(elite_cue);
+            }
+            self.voice_weapon_attacks = normal;
+            self.voice_elite_weapon_attacks = elite;
+        } else if !phobos || !numbered_voice_shape {
+            self.voice_weapon_attacks.clear();
+            self.voice_elite_weapon_attacks.clear();
+        }
+        // Rules passes store resolved cues when SOUNDMD was already fixed, and
+        // raw names when a fixture deferred sound binding. Reconcile both
+        // against the one catalog being bound now.
+        for voices in [
+            &mut self.voice_weapon_attacks,
+            &mut self.voice_elite_weapon_attacks,
+        ] {
+            for cue in voices {
+                *cue = cue
+                    .as_deref()
+                    .and_then(|name| sounds.get(name).map(|entry| entry.id.clone()));
+            }
+        }
+        if phobos {
+            self.voice_ifv_repair = section
+                .and_then(|section| {
+                    SoundRegistry::read_nullable_reference(Some(sounds), section, "VoiceIFVRepair")
+                })
+                .flatten();
+        } else {
+            self.voice_ifv_repair = None;
+        }
         if crate::rules::ares_switch::ares_way() {
             self.ares_voice_repair = section
                 .and_then(|section| sounds.read_rules_reference(section, "VoiceRepair", None));
         }
+    }
+
+    /// Phobos `TechnoTypeExt::VoiceIFVRepair`: the repairing-weapon attack cue
+    /// for any type. `None` falls back to the global `FV` cue, numbered
+    /// voices and the primary/secondary override.
+    pub fn phobos_voice_ifv_repair(&self) -> Option<&str> {
+        self.voice_ifv_repair.as_deref()
     }
 
     /// Ares `VoiceRepair`, see [`Self::ares_voice_repair`]'s field.
@@ -2202,6 +2320,7 @@ impl ObjectType {
             &self.voice_capture,
             &self.voice_pickup,
             &self.ares_voice_repair,
+            &self.voice_ifv_repair,
             &self.create_sound,
             &self.damage_sound,
             &self.crashing_sound,
@@ -2250,6 +2369,8 @@ impl ObjectType {
                 scalars
                     .into_iter()
                     .chain(&self.voice_attack_overrides)
+                    .chain(self.voice_weapon_attacks.iter())
+                    .chain(self.voice_elite_weapon_attacks.iter())
                     .chain(&self.vehicle_thief_sounds)
                     .chain(overrides)
                     .filter_map(|name| name.as_deref()),

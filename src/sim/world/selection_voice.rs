@@ -304,27 +304,46 @@ fn attack_voice_request<'a>(
     );
     // Ares 3.0 TechnoClass_SelectFiringVoice (1004B1D0, hook 0x7090A8):
     // a repairing weapon takes `VoiceRepair`, else the case-sensitive
-    // `FV` VoiceIFVRepair; then the rank's slot override, an elite one
-    // falling back to the rookie one; then a `RandomRanged(0, n - 1)`
-    // Main draw over VoiceAttack. Each unset tier falls through.
+    // `FV` VoiceIFVRepair. Phobos `GetVoiceAttack`
+    // (`Hooks.MultiWeapon.cpp:82`, hook 0x7090A0) instead takes the type's
+    // `VoiceIFVRepair`, else the case-sensitive `FV` global cue; then
+    // numbered voices, then the rank's slot override, an elite one falling
+    // back to the rookie one, then a `RandomRanged(0, n - 1)` Main draw over
+    // VoiceAttack. Each unset tier falls through. With Ares and Phobos both
+    // on, Ares's type `VoiceRepair` stays first, then Phobos's cue.
+    let elite = veterancy::raw_is_elite(entity.veterancy.raw());
+    let phobos = rules.phobos();
+    let numbered_voice = phobos
+        .then(|| object.voice_weapon_attack(index, elite))
+        .flatten()
+        .filter(|voice| !voice.is_empty());
+    let set = |voice: Option<&'a str>| voice.filter(|voice| !voice.is_empty());
     if rules.ares() {
-        let set = |voice: Option<&'a str>| voice.filter(|voice| !voice.is_empty());
-        let repair = weapon.is_some_and(|weapon| weapon.damage < 0);
-        let voice = repair
-            .then(|| {
-                set(object.ares_voice_repair()).or_else(|| {
+        let repair_voice = if weapon.is_some_and(|weapon| weapon.damage < 0) {
+            set(object.ares_voice_repair())
+                .or_else(|| {
+                    phobos
+                        .then(|| set(object.phobos_voice_ifv_repair()))
+                        .flatten()
+                })
+                .or_else(|| {
                     (object.id == "FV")
                         .then(|| set(rules.general.voice_ifv_repair()))
                         .flatten()
                 })
-            })
-            .flatten()
-            .or_else(|| {
-                veterancy::raw_is_elite(entity.veterancy.raw())
+        } else {
+            None
+        };
+        let voice = repair_voice.or_else(|| numbered_voice).or_else(|| {
+            if phobos {
+                set(object.phobos_voice_attack_override(index, elite))
+            } else {
+                elite
                     .then(|| set(object.voice_attack_override(index, true)))
                     .flatten()
-            })
-            .or_else(|| set(object.voice_attack_override(index, false)));
+                    .or_else(|| set(object.voice_attack_override(index, false)))
+            }
+        });
         if let Some(sound) = voice {
             return crate::sim::world::Simulation::queue_voice_request(
                 Some(sound),
@@ -343,20 +362,44 @@ fn attack_voice_request<'a>(
             audible_owner,
         );
     }
-    let scalar =
-        if weapon.is_some_and(|weapon| weapon.damage < 0) && object.id.eq_ignore_ascii_case("FV") {
-            //7090D0..7090EB: native literal FV, MatchesTypeID5F3E50/410A40.
-            // This jumps past all four overrides even when Rules+230 is -1.
-            rules.general.voice_ifv_repair()
+    if phobos {
+        let repair_voice = if weapon.is_some_and(|weapon| weapon.damage < 0) {
+            set(object.phobos_voice_ifv_repair()).or_else(|| {
+                // Phobos `GetVoiceAttack` is a case-sensitive `FV` match.
+                (object.id == "FV")
+                    .then(|| set(rules.general.voice_ifv_repair()))
+                    .flatten()
+            })
         } else {
-            object.voice_attack_override(index, veterancy::raw_is_elite(entity.veterancy.raw()))
+            None
         };
-    if let Some(sound) = scalar {
-        return crate::sim::world::Simulation::queue_voice_request(
-            Some(sound),
-            voices_enabled,
-            audible_owner,
-        );
+        let scalar = repair_voice
+            .or_else(|| numbered_voice)
+            .or_else(|| set(object.phobos_voice_attack_override(index, elite)));
+        if let Some(sound) = scalar {
+            return crate::sim::world::Simulation::queue_voice_request(
+                Some(sound),
+                voices_enabled,
+                audible_owner,
+            );
+        }
+    } else {
+        let scalar = if weapon.is_some_and(|weapon| weapon.damage < 0)
+            && object.id.eq_ignore_ascii_case("FV")
+        {
+            // Native FV repair-weapon jump skips the overrides even when the
+            // global slot is unset; an unset cue falls through to VoiceAttack.
+            set(rules.general.voice_ifv_repair())
+        } else {
+            set(object.voice_attack_override(index, elite))
+        };
+        if let Some(sound) = scalar {
+            return crate::sim::world::Simulation::queue_voice_request(
+                Some(sound),
+                voices_enabled,
+                audible_owner,
+            );
+        }
     }
     //70918D..7091C4: unsigned raw draw/modulo, including a singleton.
     voice_request_from_list(

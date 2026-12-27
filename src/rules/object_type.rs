@@ -1295,6 +1295,17 @@ pub struct ObjectType {
     /// reads each exact key through ReadString128/Voc7514D0, retaining a
     /// valid current ID on missing/empty/unknown text.
     voice_attack_overrides: [Option<String>; 4],
+    /// Phobos `VoiceWeaponNAttack=` (`NullableIdx<VocClass>` for WeaponN,
+    /// N = slot + 1). Populated only while the type reads numbered weapons
+    /// (`TurretCount > 0` or `MultiWeapon=` with `WeaponCount > 0`), matching
+    /// Phobos `TechnoTypeExt::ParseVoiceWeaponAttacks`. `None` falls through to
+    /// the primary/secondary override.
+    voice_weapon_attacks: Vec<Option<String>>,
+    /// Phobos `VoiceEliteWeaponNAttack=`; a newly created slot inherits the
+    /// same slot's `voice_weapon_attacks` entry when this key is absent,
+    /// unknown or empty. An existing slot keeps its prior elite cue on those
+    /// reads; explicit `none`/`<none>` records no elite cue.
+    voice_elite_weapon_attacks: Vec<Option<String>>,
     /// Registered scalar `VoiceHarvest=` (TechnoType+57C). Constructor710F4F
     /// starts at -1; ReadINI stores at713696 after ReadString128/Voc7514D0.
     /// The fixed SOUNDMD reader retains the prior valid slot across passes.
@@ -1323,6 +1334,11 @@ pub struct ObjectType {
     /// the attack voice of a repairing weapon (TechnoClass_SelectFiringVoice
     /// 1004B1D0, hook 0x7090A8).
     ares_voice_repair: Option<String>,
+    /// Phobos TechnoTypeExt `VoiceIFVRepair` (`ValueableIdx<VocClass>`, unset
+    /// -1): the repairing-weapon voice of any type (`GetVoiceAttack`,
+    /// `Hooks.MultiWeapon.cpp:82`, hook `0x7090A0`). `None` falls back to the
+    /// case-sensitive `FV` global cue, then numbered voices and overrides.
+    voice_ifv_repair: Option<String>,
     /// `PreventAttackMove=` — the type refuses attack-move orders even when it
     /// carries a real `Primary=`.
     ///

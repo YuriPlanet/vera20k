@@ -39,7 +39,7 @@ impl RulesPassProcessor {
                 let native_stored_id = member.native_stored_id.clone();
                 let effective = member.body.clone();
                 self.family_mut(family)[index].read_object_sound(&raw, fixed_sounds);
-                self.process_techno_base(family, index, &raw);
+                self.process_techno_base(family, index, &raw, fixed_sounds);
                 // Ares TechnoTypeClass_LoadFromINI_EarlyReader10041DC0
                 // replaces lea edi,[ebp+CB8] at715320, then resumes715326.
                 // Reading its isolated pointer in either mode also lets a
@@ -972,7 +972,13 @@ impl RulesPassProcessor {
         self.family_mut(family)[index].factory_owners = Some(state);
     }
 
-    fn process_techno_base(&mut self, family: RulesTypeFamily, index: usize, raw: &IniSection) {
+    fn process_techno_base(
+        &mut self,
+        family: RulesTypeFamily,
+        index: usize,
+        raw: &IniSection,
+        fixed_sounds: &SoundRegistry,
+    ) {
         let ares_way = crate::rules::ares_switch::ares_way();
         // Phobos `BuildingTypeExt::ExtData::LoadFromINIFile` reads
         // `Grinding.Weapon=` through `Valueable<WeaponTypeClass*>`; its
@@ -1043,17 +1049,45 @@ impl RulesPassProcessor {
             .min(crate::rules::object_type::WEAPON_COUNT_LIMIT);
         slots.clear_all_weapons = raw.read_bool("ClearAllWeapons", slots.clear_all_weapons);
         // Final launch and INI switches also govern the weapon key layout.
+        // Phobos `Hooks.MultiWeapon.cpp` reads `SelectCount` and
+        // `IsSecondary` only while `MultiWeapon=yes`; `IsSecondary` itself is
+        // read only with numbered weapons (`WeaponCount > 0`). Clearing
+        // `MultiWeapon` clears the secondary mask but keeps `SelectCount`'s
+        // `Valueable<int>`.
         if self.phobos_art_image_swap {
             slots.multi_weapon = crate::rules::phobos_switch::phobos_read(|| {
                 raw.read_phobos_bool("MultiWeapon", slots.multi_weapon)
             });
-            slots.multi_weapon_select_count = crate::rules::phobos_switch::phobos_read(|| {
-                raw.read_phobos_nullable_int("MultiWeapon.SelectCount", slots.multi_weapon_select_count)
-            });
-            if let Some(indices) = crate::rules::phobos_switch::phobos_read(|| {
-                raw.read_phobos_int_list("MultiWeapon.IsSecondary")
-            }) {
-                slots.multi_weapon_is_secondary = indices;
+            if slots.multi_weapon {
+                let previous_select_count = slots.multi_weapon_select_count;
+                let current_select_count = previous_select_count.unwrap_or(2);
+                slots.multi_weapon_select_count = crate::rules::phobos_switch::phobos_read(|| {
+                    let parsed =
+                        raw.read_phobos_int("MultiWeapon.SelectCount", current_select_count);
+                    (parsed != current_select_count || previous_select_count.is_some())
+                        .then_some(parsed)
+                });
+                if slots.weapon_count > 0 {
+                    if let Some(indices) = crate::rules::phobos_switch::phobos_read(|| {
+                        raw.read_phobos_int_list("MultiWeapon.IsSecondary")
+                    }) {
+                        if !indices.is_empty() {
+                            let limit = slots.weapon_count;
+                            slots
+                                .multi_weapon_is_secondary
+                                .retain(|&index| (0..limit).contains(&index));
+                            for index in indices {
+                                if (0..limit).contains(&index)
+                                    && !slots.multi_weapon_is_secondary.contains(&index)
+                                {
+                                    slots.multi_weapon_is_secondary.push(index);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                slots.multi_weapon_is_secondary.clear();
             }
         } else {
             slots.multi_weapon = false;
@@ -1133,6 +1167,54 @@ impl RulesPassProcessor {
                     array[slot] = weapon;
                 }
             }
+        }
+        // Phobos `TechnoTypeExt::ParseVoiceWeaponAttacks`: gated by
+        // `Hooks.MultiWeapon.cpp` `ReadMultiWeapon`, the voice vectors retain
+        // earlier layers, trim to WeaponCount, and only a newly created slot
+        // inherits the current normal cue into the elite cue; an explicit
+        // `none`/`<none>` records -1 and suppresses inheritance.
+        if self.phobos_art_image_swap {
+            crate::rules::phobos_switch::phobos_read(|| {
+                if !uses_numbered {
+                    slots.phobos_voice_weapon_attacks.clear();
+                    slots.phobos_voice_elite_weapon_attacks.clear();
+                    return;
+                }
+                let voice_count = usize::try_from(slots.weapon_count.max(0)).unwrap_or(0);
+                slots.phobos_voice_weapon_attacks.truncate(voice_count);
+                slots
+                    .phobos_voice_elite_weapon_attacks
+                    .truncate(voice_count);
+                // Rules-only fixtures may defer SOUNDMD binding; retain their
+                // names for `bind_type_sound_references`, which resolves them
+                // against the real catalog when production loads the rules.
+                let sound_catalog = (!fixed_sounds.is_empty()).then_some(fixed_sounds);
+                for slot in 0..voice_count {
+                    let normal_key = format!("VoiceWeapon{}Attack", slot + 1);
+                    let elite_key = format!("VoiceEliteWeapon{}Attack", slot + 1);
+                    let normal =
+                        SoundRegistry::read_nullable_reference(sound_catalog, raw, &normal_key);
+                    let elite =
+                        SoundRegistry::read_nullable_reference(sound_catalog, raw, &elite_key);
+                    if slots.phobos_voice_weapon_attacks.len() > slot {
+                        if let Some(value) = normal {
+                            slots.phobos_voice_weapon_attacks[slot] = value;
+                        }
+                        if let Some(value) = elite {
+                            slots.phobos_voice_elite_weapon_attacks[slot] = value;
+                        }
+                    } else {
+                        let normal_value = normal.unwrap_or(None);
+                        slots.phobos_voice_weapon_attacks.push(normal_value.clone());
+                        slots
+                            .phobos_voice_elite_weapon_attacks
+                            .push(elite.unwrap_or(normal_value));
+                    }
+                }
+            });
+        } else {
+            slots.phobos_voice_weapon_attacks.clear();
+            slots.phobos_voice_elite_weapon_attacks.clear();
         }
         // The airfield fits only one weapon. Register the alternatives
         // without equipping them as additional combat slots.

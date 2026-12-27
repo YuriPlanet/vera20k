@@ -1268,6 +1268,18 @@ const HISTORY: &[Writer] = &[
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
     },
+    // Phobos numbered weapon attack voices retained across rules passes.
+    Writer {
+        layout: 0xDAAF_ED50,
+        after: &[0x8FD1_415D],
+        adds: &[Fields(
+            "WeaponSlots",
+            &[
+                "phobos_voice_weapon_attacks",
+                "phobos_voice_elite_weapon_attacks",
+            ],
+        )],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

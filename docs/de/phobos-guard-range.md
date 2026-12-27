@@ -32,6 +32,4 @@ Quelle: Phobos ersetzt `TechnoClass::GetGuardRange @ 0x00707E60` durch einen Hoo
 - `sim/combat/greatest_threat.rs` — entscheidet anhand desselben effektiven Wachwerts, ob die live Waffenreichweiten gelesen werden müssen; der Phobos-Zieltyp `AreaThreats` fragt denselben Besitzer nach `GetGuardRange(1)`.
 - `sim/world/techno_ai/foot_patrol.rs` — Patrouille übergibt ihren Auftrag an denselben Reichweitenbesitzer.
 
-## Abweichungen
-
-- Die `MultiWeapon`-Erweiterung von Phobos fügt eine zweite Form des Waffen-Fallbacks hinzu: Bei einem Typ *ohne* Mehrfachtürme nimmt `GetMultiWeaponRange` die größte der `MultiWeapon.SelectCount` Slots, und dasselbe Maximum ersetzt bei `0x6F90DE` die Nullradius-Suchgrenze (`src/Ext/Techno/Hooks.MultiWeapon.cpp`). VERA hat `MultiWeapon`, `MultiWeapon.SelectCount` und `MultiWeapon.IsSecondary` nicht portiert; dieser Zweig bleibt daher ruhend und ein solcher Typ behält die größere von Slot 0 und 1. Auslöser: ein modifizierter `MultiWeapon`-Typ ohne ausdrückliches `GuardRange=`; Retail-Daten setzen keinen `MultiWeapon`-Schlüssel.
+Der `MultiWeapon`-Waffen-Fallback von Phobos nimmt bei einem Typ *ohne* Mehrfachtürme die größte der `MultiWeapon.SelectCount` Slots, und dasselbe Maximum ersetzt bei `0x6F90DE` die Nullradius-Suchgrenze (`sim/combat/threat_range.rs`, [MultiWeapon](phobos-multiweapon.md)).

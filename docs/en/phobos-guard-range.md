@@ -67,13 +67,7 @@ cells) in `src/Ext/TechnoType/Body.h`; both are read in
 - `sim/world/techno_ai/foot_patrol.rs` — Patrol passes its mission to the same
   range owner.
 
-## Residuals
-
-- Phobos' `MultiWeapon` extension adds a second weapon-fallback shape: for a
-  type *without* multiple turrets, `GetMultiWeaponRange` takes the widest of
-  `MultiWeapon.SelectCount` slots, and the same maximum replaces the
-  zero-radius walk bound at `0x6F90DE` (`src/Ext/Techno/Hooks.MultiWeapon.cpp`).
-  VERA has not ported `MultiWeapon`, `MultiWeapon.SelectCount` or
-  `MultiWeapon.IsSecondary`, so that arm is dormant and such a type keeps the
-  wider of slots 0 and 1. Trigger: a modded `MultiWeapon` type with no explicit
-  `GuardRange=`; retail data sets no `MultiWeapon` key.
+Phobos' `MultiWeapon` weapon-fallback arm takes the widest of
+`MultiWeapon.SelectCount` slots for a type *without* multiple turrets, and the
+same maximum replaces the zero-radius walk bound at `0x6F90DE`
+(`sim/combat/threat_range.rs`, [MultiWeapon](phobos-multiweapon.md)).
