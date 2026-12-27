@@ -2648,3 +2648,52 @@ fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
         "stock/no-rules atlas key collection does not add AltPalette variants"
     );
 }
+
+#[test]
+fn new_sprite_pages_use_short_bands_until_demand_grows() {
+    let small = [[42, 32], [80, 60]];
+    assert_eq!(growth_page_rows(small.into_iter(), 0, 8192), 256);
+    assert_eq!(growth_page_rows(small.into_iter(), 1, 8192), 512);
+    assert_eq!(growth_page_rows(small.into_iter(), 4, 8192), 4096);
+    assert_eq!(growth_page_rows([[6, 513]].into_iter(), 0, 8192), 1024);
+    assert_eq!(growth_page_rows([[4096, 2048]].into_iter(), 0, 8192), 4096);
+    assert_eq!(growth_page_rows([[8193, 4096]].into_iter(), 0, 8192), 256);
+}
+
+#[test]
+#[ignore = "requires GPU texture readback"]
+fn small_sprite_refresh_keeps_pixels_when_another_page_opens() {
+    use crate::render::batch::BatchRenderer;
+    let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+    let batch = BatchRenderer::new_with_device(
+        &gpu.device,
+        &gpu.queue,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+    );
+    let mut atlas = SpriteAtlas::from_test_entries(HashMap::new());
+    let palette = Palette::from_rgb(|i| [i, i, i]);
+    let mut add = |name: &str, height, value| {
+        let key = make_shp_key(name, 0);
+        let bytes = raw_shp(&[([4, height], value)]);
+        let source = ShpSource::decode(
+            std::sync::Arc::<[u8]>::from(bytes).into(),
+            format!("{name}.SHP").into(),
+            (0, 0),
+        )
+        .unwrap();
+        let mut palettes = atlas.palettes.clone();
+        let sprite = render_shp_key(&source, &palette, false, &key, None, &mut palettes).unwrap();
+        atlas.append_sprites(&gpu.device, &gpu.queue, &batch, vec![sprite], palettes);
+        key
+    };
+    let first = add("SMALL", 70, 10);
+    let second = add("TALL", 215, 20);
+    let a = atlas.get(&first).unwrap();
+    let b = atlas.get(&second).unwrap();
+    assert_ne!(a.page, b.page);
+    for (entry, height, value) in [(a, 256, 10), (b, 512, 20)] {
+        let view = &atlas.pages[entry.page as usize].source_indices;
+        assert_eq!(view.texture().height(), height);
+        assert_eq!(gpu.read_uint_texels(view, [0, 0], [4, 1]), [value; 4]);
+    }
+}
