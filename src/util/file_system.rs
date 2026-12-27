@@ -33,6 +33,24 @@ pub fn is_link(metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+/// An anonymous scratch file for tools. Closing the handle releases its storage.
+pub fn temporary_file() -> std::io::Result<std::fs::File> {
+    #[cfg(target_os = "wasi")]
+    {
+        // WASI has no system temp directory. The benchmark runner grants
+        // write access to /out. Missing access becomes a normal I/O error.
+        tempfile::tempfile_in("/out")
+    }
+    #[cfg(not(any(target_os = "wasi", all(target_arch = "wasm32", target_os = "unknown"))))]
+    {
+        tempfile::tempfile()
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// Open a regular file from its directory entry and recheck the opened handle.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {

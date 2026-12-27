@@ -1,3 +1,4 @@
+import { gameProgramStatus } from '../state/gameProgram';
 import { gameText } from '../features/gameOptionsText';
 import { playText as t } from '../features/playText';
 import {
@@ -15,7 +16,7 @@ interface HomeActions {
 }
 
 export function renderHome(stage: HTMLElement, install: PreflightEngineSnapshot, setup: PreflightBannerHandlers, actions: HomeActions) {
-  const ready = Boolean(install.veraBin && gameFilesReady(install));
+  const ready = gameProgramStatus(install) === 'ready' && gameFilesReady(install);
   const modes = [
     ['campaign', tr().nav.campaign, t('missions'), 'missions/all01umd'],
     ['skirmish', tr().nav.skirmish, t('computer'), 'theaters/desert'],

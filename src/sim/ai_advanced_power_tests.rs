@@ -146,7 +146,7 @@ fn the_advanced_plant_follows_its_prerequisites_under_fix_original_bugs() {
 #[test]
 fn a_soviet_computer_short_of_power_plans_a_nuclear_reactor_under_fix_original_bugs() {
     for profile in [AiProfile::Original, AiProfile::Adaptive] {
-        for (fix, lab) in [(false, true), (true, true), (true, false)] {
+        for (fix, lab) in [(false, false), (false, true), (true, true), (true, false)] {
             let rules = reactor_rules(fix, false);
             let owned: &[&str] = if lab {
                 &["NACNST", "NATECH"]
@@ -205,7 +205,11 @@ fn a_soviet_computer_short_of_power_plans_a_nuclear_reactor_under_fix_original_b
                 .iter()
                 .map(|node| node.type_or_control)
                 .collect();
-            let plant = index(if (fix || profile == AiProfile::Adaptive) && lab { "NANRCT" } else { "NAPOWR" });
+            let plant = index(if (fix || profile == AiProfile::Adaptive) && lab {
+                "NANRCT"
+            } else {
+                "NAPOWR"
+            });
             let mut expected = vec![index("NACNST"), plant, index("RADAR")];
             if lab {
                 expected.insert(1, index("NATECH"));
@@ -316,4 +320,50 @@ fn owner_and_build_limit_gates_fall_back_to_regular_plant() {
         Some("NAPOWR"),
         "BuildLimit=1 already met falls back to NAPOWR"
     );
+}
+
+#[test]
+fn an_advanced_plant_without_room_does_not_block_power_recovery() {
+    let mut rules = reactor_rules(false, false);
+    let reactor = rules.building_type_index("NANRCT").unwrap();
+    let (mut sim, owner) = soviet_house(&rules, 1, AiProfile::Adaptive, &["NACNST", "NATECH"]);
+    let limit = crate::sim::commander_state::FAILED_SITES;
+    for (retry_count, side, expected) in [
+        (limit - 1, 1, "NANRCT"),
+        (limit, 1, "NAPOWR"),
+        (0, 1, "NANRCT"),
+        (0, 0, "NAPOWR"),
+    ] {
+        rules
+            .object_mut_for_test("NANRCT")
+            .unwrap()
+            .ai_base_planning_side = side;
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .base_plan_mut()
+            .set_nodes_for_test(vec![BasePlanNode {
+                type_or_control: reactor,
+                packed_cell: 0,
+                filled: false,
+                retry_count,
+            }]);
+        let chosen = power_plant_to_splice(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            rules.object("RADAR").unwrap(),
+        );
+        assert_eq!(chosen, rules.building_type_index(expected));
+    }
 }
