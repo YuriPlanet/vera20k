@@ -895,6 +895,17 @@ fn shelter(sim:&Simulation,view:&View,profiles:&Profiles,miner:&Own)->Option<(u1
     let reach=reach_of(sim,profiles,miner)?;
     let exposure=|cell|threats.iter().map(|&(c,r,_)|i64::from((r*r-distance_sq(cell,c)).max(0))).sum::<i64>();
     let here=exposure(from);
+    // Retain a mobile refinery's current escape while its route still
+    // leads out of fire. Replan if enemies cut off the destination.
+    if hull.deploys_into_refinery && miner.mission == Some(MissionType::Move)
+        && let Some(NavTargetRef::Cell {rx,ry}) = sim.entities().get(miner.id)?.navigation.nav_com()
+        && distance_sq(from,(rx,ry))>1 && exposure((rx,ry))==0
+        && super::army::reach_cell(sim,reach,(rx,ry),0).is_some()
+        && threats.iter().all(|&(c,r,_)| super::army::distance_to_way_sq(c,from,(rx,ry))
+            >= distance_sq(c,from).min(r*r))
+    {
+        return None;
+    }
     let mut best=None;
     for dy in -10i32..=10 {
         for dx in -10i32..=10 {
@@ -1062,7 +1073,8 @@ pub(super) fn route(
         for u in view.own.iter().filter(|u| !u.in_team && !u.deployed && !u.docked
             && !u.deploy_transitioning && !u.invulnerable && !u.kind.building()
             && sim.interner().object_type(u.type_id,rules).is_some_and(|t|
-                t.enslaves.is_some() && t.deploys_into.is_some() && t.speed > 0)) {
+                t.enslaves.is_some() && t.speed > 0
+                    && profiles.get(u.type_id).is_some_and(|p| p.deploys_into_refinery))) {
             if let Some(to) = shelter(sim, view, profiles, u) {
                 groups.push(vec![CommandEnvelope::new(view.owner,sim.session().tick(),
                     Command::Move{entity_id:u.id,target_rx:to.0,target_ry:to.1})]);
