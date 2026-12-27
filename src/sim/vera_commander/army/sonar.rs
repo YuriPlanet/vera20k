@@ -30,6 +30,17 @@ fn footprint(at: Cell, size: (u16, u16)) -> impl Iterator<Item = Cell> {
     })
 }
 
+// Intersect a center-to-center ray with the open square of each cell.
+// Rounding a projected point to whole cells misses shallow diagonals.
+// Ignore a corner-only touch. Actual wave damage remains engine-owned.
+fn crosses(from: Cell, to: Cell, cell: Cell) -> bool {
+    let (dx, dy) = (i64::from(to.0) - i64::from(from.0), i64::from(to.1) - i64::from(from.1));
+    let (x, y) = (i64::from(cell.0) - i64::from(from.0), i64::from(cell.1) - i64::from(from.1));
+    let along = x * dx + y * dy;
+    along > 0 && along <= dx * dx + dy * dy
+        && 2 * (x * dy - y * dx).abs() < dx.abs() + dy.abs()
+}
+
 fn best_ray(
     from: Cell,
     min: i32,
@@ -52,12 +63,12 @@ fn best_ray(
             }
             let hits = targets
                 .iter()
-                .filter(|&&p| distance_to_way_sq(p, from, at) == 0)
+                .filter(|&&p| crosses(from, at, p))
                 .count();
             if hits >= 2
                 && !friends
                     .iter()
-                    .any(|&p| distance_to_way_sq(p, from, at) <= 1)
+                    .any(|&p| crosses(from, at, p) || distance_to_way_sq(p, from, at) <= 1)
             {
                 let key = (hits, d, at);
                 if best.is_none_or(|old| key > old) {
@@ -133,7 +144,7 @@ pub(super) fn direct(
                 && d >= min * min
                 && !friendly
                     .iter()
-                    .any(|&at| at != u.cell && distance_to_way_sq(at, s.cell, u.cell) <= 1)
+                    .any(|&at| at != u.cell && (crosses(s.cell, u.cell, at) || distance_to_way_sq(at, s.cell, u.cell) <= 1))
             {
                 orders.cell_shot(state, &[s], u.cell, WAVE_SHOT);
                 victims.remove(i);
@@ -249,4 +260,19 @@ fn rescue_targets_the_grabbed_hull_then_stops() {
             grabbed.then_some((WAVE_SHOT, cell_key((41, 40))))
         );
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn wave_counts_oblique_rows_but_not_corner_touches_or_cells_behind_the_target() {
+    let a = (10, 10);
+    let b = (15, 12);
+    for c in [(11,10), (11,11), (12,11), (13,11), (14,11), (14,12)] {
+        assert!(crosses(a, b, c) && crosses(b, a, c));
+    }
+    assert!(!crosses(a, b, (16,12)));
+    assert!(!crosses(a, (12,12), (11,10)));
+    let aim = |friends: &[Cell]| best_ray(a, 1, 6, &[(11,11), (12,11)], friends, |c| c == b);
+    assert_eq!(aim(&[]), Some(b));
+    assert_eq!(aim(&[(14,11)]), None);
 }
