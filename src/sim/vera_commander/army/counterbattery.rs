@@ -170,6 +170,9 @@ pub(super) fn respond(
         targets.push(((std::cmp::Reverse(danger), !committed, e.hp, e.id), e, p));
     }
     targets.sort_by_key(|t| t.0);
+    // Do not peel single fresh ships off a growing wave to chase a
+    // distant prediction. An actual bombardment still needs a response.
+    flotilla::assemble(sim, view, profiles, state, orders, fleet);
     let can_reach = |s: &Own, e: &Seen, p: &Profile, danger: u8| {
         let d = distance_sq(s.cell, e.cell);
         (d <= if danger > 0 || p.underwater { 64 * 64 } else { 32 * 32 }

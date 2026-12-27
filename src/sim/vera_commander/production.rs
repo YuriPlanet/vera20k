@@ -1437,7 +1437,7 @@ pub(crate) fn plan_with_roster(
         }
         let share = if situation.land_reach { 30 } else if tuning.next_gen && !situation.save_for_mcv && !situation.wants_mcv
             && money.saturating_sub(situation.building_reserve) >= 8000
-            && view.contacts().any(|e| e.kind == Kind::Naval) { 70 } else { 50 };
+            && view.contacts().any(|e| e.kind == Kind::Naval) { 85 } else { 50 };
         plan.naval_first = if tuning.smart_macro && situation.land_reach {
             situation.transports_wanted > 0 || plan.unit.is_empty()
         } else {
@@ -1471,8 +1471,11 @@ pub(crate) fn plan_with_roster(
             let Some(target) = profiles.get(e.type_id) else {continue};
             if checked.iter().any(|&(at, ty)| ty == e.type_id && same_sea(sim, at, e.cell)) {continue;}
             checked.push((e.cell,e.type_id));
-            let demand = threats.iter().filter(|other| same_sea(sim, other.cell,e.cell)).take(4).count();
-            let needed = if urgent { 2*demand } else { demand.min(2) };
+            let demand = threats.iter().filter(|other| same_sea(sim, other.cell,e.cell)).take(8).count();
+            let funded = money.saturating_sub(situation.building_reserve) >= 8000;
+            let needed = if urgent { (2*demand).min(8) }
+                else if funded && demand >= 2 { (demand+1).clamp(4,8) }
+                else { demand.min(2) };
             let fleet: Vec<_> = view.army().filter(|u| u.kind==Kind::Naval && !u.docked
                 && (!urgent || distance_sq(u.cell,e.cell)<=64*64)
                 && same_sea(sim,u.cell,e.cell)).filter_map(|u| profiles.get(u.type_id).filter(|p| u.hp > p.hp/3))
@@ -1491,7 +1494,9 @@ pub(crate) fn plan_with_roster(
                     let escorts = fleet.iter().filter(|q| specialist(q));
                     let total = escorts.clone().count();
                     let peers = escorts.filter(|q| (q.ground_range <= 2)==close).count();
-                    let diversity = if close {peers*2 < total} else {peers==0};
+                    // Keep ranged hunters in the screen as contact weapons
+                    // commit to individual hulls.
+                    let diversity = if close {peers*3 < total} else {peers*3 <= 2*total};
                     let rank = (specialist(p), !target.underwater || ty.sensors,
                         diversity, rate.saturating_mul(1000)/i64::from(cost),std::cmp::Reverse(index));
                     Some((rank, p, index))
