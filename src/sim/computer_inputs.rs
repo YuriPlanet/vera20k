@@ -201,6 +201,13 @@ impl ComputerInputs {
     }
 }
 
+fn admits_commander(houses: &Houses, modules: &ExtModules, owner: InternedId, domain: i64) -> bool {
+    houses
+        .get(&owner)
+        .is_some_and(|h| h.recorded_commander().is_some() && h.plays_commander())
+        && !module_claims(houses, modules, owner, domain)
+}
+
 impl Simulation {
     /// Capture every controller's actions while an older recording plays.
     pub fn begin_action_capture(&mut self) -> Result<()> {
@@ -424,13 +431,6 @@ impl Simulation {
         }
     }
 
-    fn admits_commander(&self, owner: InternedId, domain: i64) -> bool {
-        self.houses
-            .get(&owner)
-            .is_some_and(|h| h.recorded_commander().is_some() && h.plays_commander())
-            && !module_claims(&self.houses, &self.ext_modules, owner, domain)
-    }
-
     fn admits_order(&self, c: &CommandEnvelope) -> bool {
         use crate::sim::combat::TargetKind::{Cell, Entity};
         use crate::sim::mission::MissionType;
@@ -494,7 +494,7 @@ impl Simulation {
             _ => return false,
         };
         c.execute_tick == self.session.tick()
-            && self.admits_commander(c.owner, domain)
+            && admits_commander(&self.houses, &self.ext_modules, c.owner, domain)
             && c.payload
                 .interned_ids()
                 .all(|id| (id.index() as usize) < self.interner.len())
@@ -508,6 +508,9 @@ impl Simulation {
         let mut spawned = false;
         let mut thinkers = Vec::new();
         while let Some(input) = self.computer_inputs.pending.pop_front() {
+            let admits = |owner, domain| {
+                admits_commander(&self.houses, &self.ext_modules, owner, domain)
+            };
             match input {
                 Input::Production { .. } | Input::Refused { .. } | Input::Site { .. } => {
                     self.computer_inputs.pending.push_front(input);
@@ -524,14 +527,14 @@ impl Simulation {
                 {
                     spawned |= self.apply_house_order_groups(groups, rules, effects);
                 }
-                Input::Naval { owner } if self.admits_commander(owner, DOMAIN_PRODUCTION) => {
+                Input::Naval { owner } if admits(owner, DOMAIN_PRODUCTION) => {
                     self.allow_naval_production(owner);
                 }
                 Input::Retry {
                     owner,
                     tries,
                     types,
-                } if self.admits_commander(owner, DOMAIN_PRODUCTION)
+                } if admits(owner, DOMAIN_PRODUCTION)
                     && (1..=1024).contains(&tries)
                     && types.len() <= MAX_NODES
                     && types.iter().all(|&ty| rules.building_type_at(ty).is_some()) =>
@@ -539,13 +542,13 @@ impl Simulation {
                     self.forgive_failed_base_sites(owner, tries, |ty| types.contains(&ty));
                 }
                 Input::Reopen { owner, building }
-                    if self.admits_commander(owner, DOMAIN_PRODUCTION)
+                    if admits(owner, DOMAIN_PRODUCTION)
                         && rules.building_type_at(building).is_some() =>
                 {
                     self.reopen_lost_base_node(owner, building)
                 }
                 Input::Prioritize { owner, building }
-                    if self.admits_commander(owner, DOMAIN_PRODUCTION)
+                    if admits(owner, DOMAIN_PRODUCTION)
                         && self.houses[&owner].base_plan().nodes().len() < MAX_NODES
                         && rules.building_type_at(building).is_some() =>
                 {
@@ -553,8 +556,8 @@ impl Simulation {
                 }
                 Input::Think { owner }
                     if !thinkers.contains(&owner)
-                        && (self.admits_commander(owner, DOMAIN_PRODUCTION)
-                            || self.admits_commander(owner, DOMAIN_FORCES)) =>
+                        && (admits(owner, DOMAIN_PRODUCTION)
+                            || admits(owner, DOMAIN_FORCES)) =>
                 {
                     thinkers.push(owner);
                     self.draw_commander_dice_seed();
@@ -985,7 +988,7 @@ impl Simulation {
                 && (site.is_none_or(safe_cell)
                     || (site == Some(HOLD_SITE)
                         && selection.empty()
-                        && self.admits_commander(owner, DOMAIN_PRODUCTION)
+                        && admits_commander(&self.houses, &self.ext_modules, owner, DOMAIN_PRODUCTION)
                         && self.substrate.entities.get(product)
                             .filter(|entity| entity.owner() == owner)
                             .and_then(|entity| self.object_type(entity.type_ref(), rules))

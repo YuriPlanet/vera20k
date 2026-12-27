@@ -1834,17 +1834,31 @@ fn older_commanders_keep_their_building_choice_without_an_outpost_reservation() 
         site_retry_frame: 2400,
         ..Default::default()
     };
-    let previous = previous_layout(0x8C18_31BE).unwrap();
-    let old = save_codec::serialize_previous(&state, &previous).unwrap();
-    let (restored, rest) =
-        save_codec::deserialize_previous::<CommanderState>(&old, previous, &mut Vec::new()).unwrap();
-    assert!(rest.is_empty());
-    assert_eq!(restored, state);
+    // Check both the older commander and the branch that added bot policies.
+    for writer in [0x8C18_31BE, 0xB57C_11A3] {
+        let previous = previous_layout(writer).unwrap();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        let (restored, rest) =
+            save_codec::deserialize_previous::<CommanderState>(&old, previous, &mut Vec::new())
+                .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(restored, state);
+    }
     state.outpost_refinery = Some(OutpostRefinery {
         goal: (52, 42),
         product: Some(101),
         since: 1800,
     });
+    let branch = previous_layout(0x9FEA_2C02).unwrap();
+    let reserved = save_codec::serialize_previous(&state, &branch).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<CommanderState>(&reserved, branch, &mut Vec::new())
+            .unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, state);
     let active = save_codec::serialize(&state).unwrap();
-    assert_eq!(save_codec::deserialize::<CommanderState>(&active).unwrap(), state);
+    assert_eq!(
+        save_codec::deserialize::<CommanderState>(&active).unwrap(),
+        state
+    );
 }

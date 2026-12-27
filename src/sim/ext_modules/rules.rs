@@ -36,6 +36,7 @@ use vera20k_wasm_ext::{
     SimHost, SimModule, Status, property_name,
 };
 
+use crate::skirmish_launch::BotSeatPolicy;
 use super::vars::VarStore;
 use super::{
     BOT_FRAME_BUDGET, FRAME_BUDGET, MAP_FRAME_BUDGET, MIN_BUDGET, ModuleSource, ONCE_BUDGET,
@@ -321,7 +322,7 @@ impl PreparedExtModules {
         }
         for (seat, _) in launch.bot_houses() {
             let bytes = crate::bot_files::read_verified(seat)?;
-            self.add_bot(seat.raw_slot_index, &seat.file, &bytes)?;
+            self.add_bot_with_policy(seat.raw_slot_index, &seat.file, &bytes, seat.policy)?;
         }
         Ok(())
     }
@@ -332,13 +333,23 @@ impl PreparedExtModules {
     /// exports `on_rules` or has `vera.vars` entries cannot be seated. An
     /// error is what the player is told; the match must not start.
     pub fn add_bot(&mut self, seat: u8, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.add_bot_with_policy(seat, name, bytes, BotSeatPolicy::Compatibility)
+    }
+
+    fn add_bot_with_policy(
+        &mut self,
+        seat: u8,
+        name: &str,
+        bytes: &[u8],
+        policy: BotSeatPolicy,
+    ) -> Result<(), String> {
         let source = ModuleSource::Bot(seat);
         let label = super::module_label(source, Some(name));
         if self.modules.iter().any(|m| m.source == source) {
             return Err(format!("{label}: the seat already has a bot"));
         }
-        let module =
-            SimModule::load(bytes, source.limits()).map_err(|e| format!("{label}: {e}"))?;
+        let module = super::load_bot(policy, bytes, source.limits())
+            .map_err(|e| format!("{label}: {e}"))?;
         if module.has_export(Export::Rules) {
             return Err(format!(
                 "{label} exports on_rules; a bot does not run at the rules stage"
@@ -721,6 +732,41 @@ impl SimHost for RulesHost<'_> {
 #[cfg(all(test, tests_sim_ext))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bot_init_obeys_launch_policy_before_house_assignment() {
+        use crate::sim::ext_modules::{ExtModulesSlotExt, SimExtModulesExt};
+        use crate::sim::world::Simulation;
+
+        let guest = wat::parse_str(r#"(module
+            (import "vera:sim@1.0" "rules_get"
+                (func $read (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 32) "HousesPublic0")
+            (func (export "vera_init")
+                (i32.store (i32.const 0) (call $read (i32.const 32) (i32.const 6)
+                    (i32.const 44) (i32.const 1) (i32.const 64) (i32.const 32) (i32.const 8)))
+                (i32.store (i32.const 4) (call $read (i32.const 38) (i32.const 6)
+                    (i32.const 44) (i32.const 1) (i32.const 96) (i32.const 32) (i32.const 12)))))"#)
+            .unwrap();
+        let rules = RuleSet::from_ini(&IniFile::empty()).unwrap();
+        for (policy, hidden) in [
+            (BotSeatPolicy::Compatibility, Status::Ok),
+            (BotSeatPolicy::StandardPlayer, Status::Refused),
+        ] {
+            let mut prepared = PreparedExtModules::default();
+            prepared.add_bot_with_policy(0, "probe.wasm", &guest, policy).unwrap();
+            let mut sim = Simulation::with_seed(7);
+            sim.install_scenario_ext_modules(
+                &rules, prepared, IniFile::from_str("[Houses]\n0=Private\n[Public]\n0=Open\n"),
+            ).unwrap();
+            assert!(sim.ext_modules().claims().bot_house(0).is_none());
+            let bytes = sim.ext_modules().slot_memory_for_test(0);
+            assert_eq!(&bytes[..4], &(hidden as i32).to_le_bytes());
+            assert_eq!(&bytes[4..8], &(Status::Ok as i32).to_le_bytes());
+            assert_eq!(&bytes[96..100], b"Open");
+        }
+    }
 
     fn policy(text: &str) -> Result<WasmPolicy, String> {
         WasmPolicy::read(&IniFile::from_str(text), 0)
