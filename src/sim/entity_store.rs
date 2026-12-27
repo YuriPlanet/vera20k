@@ -39,6 +39,7 @@ use vera20k_sim_storage::sim::slots::Slots;
 mod blocker_changes;
 mod classes;
 mod components;
+mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
 mod ground_motion;
@@ -67,9 +68,11 @@ pub use rest::{RestDecision, RestState};
 pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
+use crate::sim::anim_class::damage_fire_state::DamageFires;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::touch_log::{TouchLog, Touched};
+use crate::util::sparse::Sparse;
 
 pub use crate::sim::authority_tokens::{
     AirMembershipAuthority, AnimHolderAuthority, OwnerChangeAuthority, UnreadNamesAuthority,
@@ -146,6 +149,10 @@ struct Columns {
     /// Dense slot-indexed SoA hot per-frame component columns (authoritative,
     /// joined to each actor when saving). Row placement keeps the columns aligned.
     hot: components::HotComponents,
+    /// Damage-fire transition cache and animation slots, slot-aligned with
+    /// `slots.ids()`. An absent row reads as the default; `insert` stores
+    /// `Sparse::EMPTY` and a load transfers the wire's value by move.
+    damage_fires: Vec<Sparse<DamageFires>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

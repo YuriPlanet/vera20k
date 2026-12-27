@@ -130,6 +130,8 @@ pub(super) struct SleepCheck {
     expected: GameEntity,
     /// The object's hot SoA components the turn must leave.
     expected_hot: crate::sim::entity_store::HotRow,
+    /// The object's damage-fire column value the turn must leave.
+    expected_damage_fires: vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -437,6 +439,7 @@ impl Simulation {
         expected_hot: crate::sim::entity_store::HotRow,
         hash: bool,
     ) -> SleepCheck {
+        let expected_damage_fires = *self.substrate.entities.damage_fires(id);
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
             let hash = self.state_hash_owners();
@@ -447,6 +450,7 @@ impl Simulation {
             what,
             expected,
             expected_hot,
+            expected_damage_fires,
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -495,28 +499,62 @@ pub(super) fn finish_sleep_check(
         (check.logic_len, check.entities),
         "{what}: {name:?} {id} changed the object lists on frame {frame}"
     );
-    let saved = |entity: &GameEntity, hot: crate::sim::entity_store::HotRow| {
+    let after_damage_fires = substrate.entities.damage_fires(id);
+    let saved = |entity: &GameEntity,
+                 hot: crate::sim::entity_store::HotRow,
+                 damage_fires: &crate::util::sparse::Sparse<
+        vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    >| {
         serde_json::to_vec(&crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity, hot,
+            entity, hot, damage_fires,
         ))
         .expect("an entity serializes")
     };
     // The bytes answer most checks; a map in the record may serialize in
     // another order, so a difference is settled by value.
-    let value = |entity: &GameEntity, hot: crate::sim::entity_store::HotRow| {
+    let value = |entity: &GameEntity,
+                 hot: crate::sim::entity_store::HotRow,
+                 damage_fires: &crate::util::sparse::Sparse<
+        vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    >| {
         serde_json::to_value(crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity, hot,
+            entity, hot, damage_fires,
         ))
         .expect("an entity serializes")
     };
     let same = after.as_ref().is_some_and(|(after, hot)| {
-        saved(after, *hot) == saved(&check.expected, check.expected_hot)
-            || value(after, *hot) == value(&check.expected, check.expected_hot)
+        saved(
+            after,
+            *hot,
+            &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+        ) == saved(
+            &check.expected,
+            check.expected_hot,
+            &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+        ) || value(
+            after,
+            *hot,
+            &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+        ) == value(
+            &check.expected,
+            check.expected_hot,
+            &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+        )
     });
     if !same {
         let differing: Vec<String> = match (
-            after.as_ref().map(|(after, hot)| value(after, *hot)),
-            value(&check.expected, check.expected_hot),
+            after.as_ref().map(|(after, hot)| {
+                value(
+                    after,
+                    *hot,
+                    &crate::util::sparse::Sparse::from_value(*after_damage_fires),
+                )
+            }),
+            value(
+                &check.expected,
+                check.expected_hot,
+                &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
+            ),
         ) {
             (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => before
                 .iter()
@@ -714,8 +752,8 @@ fn building_sleep(
         // the power health sample (`0x00440042`), the damage fire
         // cache (`0x0043FC92`) and the relight sample (`0x00450A47`).
         && entity.building_power_health_sample() == Some(health)
-        && !entity.damage_fires().is_active()
-        && entity.damage_fires().anim_ids().iter().all(Option::is_none)
+        && !entities.damage_fires_at(slot).is_active()
+        && entities.damage_fires_at(slot).anim_ids().iter().all(Option::is_none)
         && airstrike_tint == Default::default()
         // Its building's airstrike flag reads `airstrike_link`, empty
         // below.

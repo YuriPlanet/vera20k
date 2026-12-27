@@ -292,7 +292,7 @@ fn validate_building_anim_slots(
             .building_art
             .anim_slots()
             .iter()
-            .chain(entity.damage_fires().anim_ids().iter())
+            .chain(entities.damage_fires(owner_id).anim_ids().iter())
             .enumerate()
         {
             let Some(anim_id) = *anim_id else { continue };

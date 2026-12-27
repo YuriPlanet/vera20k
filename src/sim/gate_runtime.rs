@@ -777,12 +777,16 @@ mod tests {
             );
             let entity = sim.substrate.entities.get(GATE).unwrap();
             let hot = sim.substrate.entities.hot_of(GATE).unwrap();
+            let damage_fires = crate::util::sparse::Sparse::from_value(
+                *sim.substrate.entities.damage_fires(GATE),
+            );
             // GameSnapshot serializes this entity through EntityStore's
             // GameEntityWireRef/GameEntityWire adapter. This focused wire
             // check deliberately excludes load's process RNG reset/caches.
-            let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(entity, hot);
+            let wire =
+                crate::sim::game_entity::GameEntityWireRef::from_parts(entity, hot, &damage_fires);
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()
