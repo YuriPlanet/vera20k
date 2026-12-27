@@ -262,7 +262,11 @@ pub(super) fn pull_back(
             bay.is_none_or(|(b, _, _)| distance_sq(m.cell, u.cell) < distance_sq(b.cell, u.cell))
         }) {
             if distance_sq(u.cell, m.cell) > 9 || incoming > 0 {
-                if m.mission == Some(MissionType::Move) && !treating.contains_key(&u.id) {
+                // A single moving endpoint prevents both parties from
+                // chasing each other. Stop an old march or repair pursuit.
+                if m.mission == Some(MissionType::AreaGuard) {
+                    tasks::settle(sim, state, orders, m);
+                } else if matches!(m.mission, Some(MissionType::Move | MissionType::Attack)) {
                     orders.push([Command::Stop { entity_id: m.id }]);
                     state.orders.remove(&m.id);
                 }

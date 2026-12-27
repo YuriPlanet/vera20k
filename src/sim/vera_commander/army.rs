@@ -47,6 +47,7 @@ mod bridges;
 mod claims;
 mod cooperation;
 mod formation;
+mod tasks;
 #[cfg(all(test, tests_sim_commander))]
 use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
@@ -2087,7 +2088,9 @@ pub(crate) fn think_keeping(
                     let distance = distance_sq(unit.cell, cell);
                     let turn = tuning.next_gen && alarm.approach.is_some()
                         && orders.reversing_march(state, unit, cell);
-                    (!approaching(unit, state, cell), distance + if turn { 100 } else { 0 }, unit.id)
+                    let busy = tuning.next_gen && alarm.approach.is_some()
+                        && tasks::current(state, unit).defer_prediction(unit, cell);
+                    (busy, !approaching(unit, state, cell), distance + if turn { 100 } else { 0 }, unit.id)
             });
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();
@@ -2178,12 +2181,12 @@ pub(crate) fn think_keeping(
         && brief.role == TeamRole::Responder
         && !raided
     {
-        // Pivot an outbound push immediately to stabilize a threatened ally
-        // when just launched or close enough to save a collapsing base.
+        // Interrupt an active push only for a nearby ally in serious trouble.
+        // Older profiles can still pivot a newly launched wave.
         if state.mode == Mode::Advance {
             let near_anchor = centroid(&land)
                 .is_none_or(|c| distance_sq(c, brief.defend_cell) <= 85 * 85);
-            if frame.saturating_sub(state.mode_frame) < 450
+            if (!tuning.next_gen && frame.saturating_sub(state.mode_frame) < 450)
                 || (brief.defend_need >= 3000 && near_anchor)
             {
                 log.push(format!(
@@ -2401,7 +2404,7 @@ pub(crate) fn think_keeping(
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
     // Repairers keep with the vehicles and mend them.
-    let repairers = repair_vehicles(sim, view, profiles, state, orders, &free, &main, log);
+    let repairers = repair_vehicles(sim, view, profiles, state, orders, &free, &main, tuning.next_gen, log);
     let main: Vec<&Own> = main
         .into_iter()
         .filter(|unit| !repairers.contains(&unit.id))
@@ -2415,7 +2418,11 @@ pub(crate) fn think_keeping(
     });
     hold_drones(memory, profiles, state, orders, &held, &main);
 
-    // Units called away leave the attack.
+    // Patients are absent from the active wave and its strength estimates.
+    // Carry only membership through the interruption, never old waypoints.
+    let paused: Vec<_> = state.wave.iter().chain(&state.relief).copied()
+        .filter(|&id| tuning.next_gen && tasks::resume(state, view, &resting, id))
+        .collect();
     state.wave.retain(|id| main.iter().any(|unit| unit.id == *id));
     state.relief.retain(|id| main.iter().any(|unit| unit.id == *id));
 
@@ -2564,6 +2571,16 @@ pub(crate) fn think_keeping(
             });
             if home || frame.saturating_sub(state.mode_frame) > 900 {
                 set_mode(state, Mode::Gather, frame);
+            }
+        }
+    }
+
+    // Advance rebuilds both lists. Rejoin as reinforcements so a distant
+    // patient cannot drag the column center back to its repair site.
+    if state.mode == Mode::Advance && !state.wave.is_empty() {
+        for id in paused {
+            if !state.wave.contains(&id) && !state.relief.contains(&id) {
+                state.relief.push(id);
             }
         }
     }
@@ -3412,7 +3429,9 @@ fn advance_with_team(
     for unit in fresh {
         if distance_sq(unit.cell, wave_center) <= JOIN_CELLS * JOIN_CELLS {
             state.wave.push(unit.id);
-            if let Some(record) = state.attack.as_mut() {
+            if let Some(record) = state.attack.as_mut()
+                && !record.units.contains(&unit.id)
+            {
                 record.units.push(unit.id);
                 record.value += super::model::unit_value(profiles, unit.type_id, unit.hp, &unit.cargo);
             }
@@ -4934,6 +4953,7 @@ fn repair_vehicles(
     orders: &mut Orders<'_>,
     units: &[&Own],
     main: &[&Own],
+    coordinated: bool,
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let repairers: Vec<(&Own, &Profile)> = units
@@ -4981,6 +5001,9 @@ fn repair_vehicles(
     let mut mended: Vec<u64> = Vec::new();
     for (repairer, kit) in &repairers {
         let current = state.orders.get(&repairer.id).filter(|o| o.kind == ATTACK).map(|o| o.target);
+        if coordinated && orders.held(repairer.id) {
+            continue;
+        }
         let hurt = vehicles
             .iter()
             .copied()
@@ -5025,6 +5048,10 @@ fn repair_vehicles(
                 ));
             }
             orders.issue_attack(state, &[*repairer], vehicle.id);
+        } else if coordinated && state.mode == Mode::Gather && safe(repairer.cell)
+            && vehicles.iter().any(|u| distance_sq(u.cell, repairer.cell) <= 36)
+        {
+            tasks::settle(sim, state, orders, repairer);
         } else if let Some(spot) = behind
             && safe(spot)
             && distance_sq(repairer.cell, spot) > 100
@@ -5032,6 +5059,9 @@ fn repair_vehicles(
                 && vehicles.iter().any(|u| distance_sq(u.cell, repairer.cell) <= 36))
         {
             orders.reposition(state, repairer, spot);
+        }
+        if coordinated {
+            orders.hold(repairer.id);
         }
     }
     repairers.iter().map(|(repairer, _)| repairer.id).collect()

@@ -190,6 +190,10 @@ pub(super) fn gather_with_team(
         .copied()
         .filter(|unit| distance_sq(unit.cell, post) > tuning.rally_radius * tuning.rally_radius)
         .filter(|unit| !tuning.next_gen || !keep_heading(state, unit, post, frame))
+        // Keep guards available for launch, but never bounce them back
+        // to routine staging between two alarms on the same approach.
+        .filter(|unit| !tuning.next_gen || post != state.rally
+            || !tasks::current(state, unit).keep_post(unit, view, tuning.guard_radius))
         .collect();
     // Choose the target and weigh the attack.
     let main_force = force_of(main, profiles);

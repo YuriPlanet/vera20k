@@ -216,7 +216,11 @@ impl<'a> Orders<'a> {
             if let Some(last) = state.orders.get_mut(&unit.id)
                 && last.kind == INTERCEPT
                 && distance_sq(decode_cell_key(last.target), cell) <= 64
-                && !self.repeat(unit, last, Some(decode_cell_key(last.target)))
+                // A prediction is an area, not a moving waypoint. A guard
+                // already covering it need not chase the new center.
+                && ((matches!(unit.mission, Some(MissionType::Guard | MissionType::AreaGuard))
+                    && distance_sq(unit.cell, cell) <= 5 * 5)
+                    || !self.repeat(unit, last, Some(decode_cell_key(last.target))))
             {
                 // Renew the assignment, not the engine order. Otherwise
                 // a single missed observation after expiry sends the
@@ -269,7 +273,7 @@ impl<'a> Orders<'a> {
         })
     }
 
-    fn in_transit(&self, state: &ArmyState, unit: &Own, next: Cell) -> bool {
+    pub(super) fn in_transit(&self, state: &ArmyState, unit: &Own, next: Cell) -> bool {
         if self.covering(state, unit) {
             return true;
         }
@@ -800,11 +804,17 @@ fn an_approach_survives_a_rally_and_a_competing_prediction_but_not_a_raid() {
         assert_eq!(responders.len(), 1);
         assert_eq!(responders[0].id, spare.id);
         assert!(turn(60).available_for_approach(&state, &unit, (41,40)));
+        unit.cell = (35, 40);
+        let mut nearby = turn(60);
+        nearby.intercept(&mut state, &[&unit], (36, 40));
+        assert!(nearby.groups().is_empty());
+        assert_eq!(state.orders[&9].target, cell_key((40, 40)));
+        unit.cell = (39, 40);
         turn(60).march(&mut state, &[&unit], (20, 40), true);
         turn(120).intercept(&mut state, &[&unit], (20, 40));
         assert_eq!(state.orders[&9].target, cell_key((40,40)));
-        turn(210).intercept(&mut state, &[&unit], (20, 40));
-        assert_eq!(state.orders[&9].frame, 210);
+        turn(270).intercept(&mut state, &[&unit], (20, 40));
+        assert_eq!(state.orders[&9].frame, 270);
         unit.mission = Some(MissionType::Move);
         let mut renewed = turn(420);
         renewed.intercept(&mut state, &[&unit], (27, 40));

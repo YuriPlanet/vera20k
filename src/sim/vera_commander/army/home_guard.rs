@@ -175,8 +175,20 @@ pub(super) fn post_air_guard(
         .iter()
         .copied()
         .filter(|unit| distance_sq(unit.cell, post) > AIR_GUARD_STAND * AIR_GUARD_STAND)
+        // A remembered flier alone cannot pull a guard off a live post.
+        .filter(|unit| !tuning.next_gen
+            || !super::tasks::current(state, unit).keep_post(unit, view, tuning.guard_radius))
         .collect();
-    orders.march(state, &away, post, tuning.next_gen);
+    if tuning.next_gen && state.mode != super::Mode::Retreat {
+        // Remember the reason for moving. If the aircraft disappears
+        // before arrival, this is still a defensive post, not a rally.
+        let available: Vec<_> = away.into_iter()
+            .filter(|unit| !orders.in_transit(state, unit, post))
+            .collect();
+        orders.intercept(state, &available, post);
+    } else {
+        orders.march(state, &away, post, tuning.next_gen);
+    }
     if !kept.is_empty() && view.frame % 900 < tuning.think_frames.max(1) as u32 {
         log.push(format!(
             "{} anti-aircraft units worth {} guard its base at {:?} against {} remembered enemy aircraft worth {}",
