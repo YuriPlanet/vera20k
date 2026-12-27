@@ -1481,31 +1481,94 @@ pub(crate) fn plan_with_roster(
     // Advertise the first amphibious tank only when there is a factory,
     // a surface target and enough money for the unlock and the tank.
     // The chooser checks prerequisites again before starting production.
-    if tuning.next_gen && !situation.land_reach && !situation.wants_mcv
+    if tuning.next_gen && !situation.land_reach && !situation.wants_mcv && !situation.save_for_mcv
         && !needs_cover && !situation.income_inactive && factories.war_factories > 0
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
-        && situation.enemy_static.value > 0
-        && let (Some(center), Some(robot)) = (rules.object("GAROBO"), rules.object("ROBO"))
-        && center.powers_unit.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("ROBO"))
-        && let Some(index) = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, "ROBO")
-        && !view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "ROBO")
+        && situation.enemy_static.value > 0 && plan.lead[0] == 0
+        && let Some((ready, index)) = first_powered_tank(
+            sim, rules, view, profiles, money, situation.building_reserve, can_build_obj,
+        )
     {
-        let ready = can_build_obj(robot);
-        let cost = |ty| cost_of(sim.interner(), sim.houses(), owner, ty, rules);
-        let extra = if ready { situation.building_reserve } else { cost(center) };
-        if (ready || can_build_obj(center)) && money >= cost(robot).saturating_add(extra) {
-            plan.unit.retain(|&id| id != index);
-            if ready {
-                plan.unit.insert(0, index);
-                plan.lead[0] = 1;
-                plan.near[0] = 0;
-                plan.naval_first = false;
-            } else {
-                plan.unit.push(index);
-            }
+        plan.unit.retain(|&id| id != index);
+        if ready {
+            plan.unit.insert(0, index);
+            plan.lead[0] = 1;
+            plan.near[0] = 0;
+            plan.naval_first = false;
+        } else {
+            plan.unit.push(index);
         }
     }
     (plan, notes)
+}
+
+/// Prefer an existing control center, then the least expensive pair.
+/// A missing center may be the only thing stopping a legal order.
+fn first_powered_tank(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    money: i32,
+    reserve: i32,
+    can_build: impl Fn(&ObjectType) -> bool,
+) -> Option<(bool, i32)> {
+    use crate::rules::object_type::ObjectCategory;
+    let house = sim.houses().get(&view.owner)?;
+    let cost = |ty| cost_of(sim.interner(), sim.houses(), view.owner, ty, rules);
+    let mut best = None;
+    for &(site, index) in profiles.powered_vehicles() {
+        let Some(center) = rules.building_type_at(site) else { continue };
+        let Some(tank) = rules.type_array_at(ObjectCategory::Vehicle, index) else { continue };
+        let Some(id) = sim.interner().get(&tank.id) else { continue };
+        let Some(p) = profiles.get(id) else { continue };
+        if !tank.powered_unit || tank.naval || p.kind != Kind::Vehicle || p.speed <= 0
+            || !crosses_water(p) || !p.hits_land || p.only_submerged || p.rate_vs_buildings() <= 0
+            || super::national::skip(rules, tank, p)
+        {
+            continue;
+        }
+        if view.own.iter().any(|u| u.type_id == id) {
+            return None;
+        }
+        let Some(center_id) = sim.interner().get(&center.id) else { continue };
+        let ready = view.own.iter().any(|u| u.kind.building() && u.type_id == center_id);
+        let needed = cost(tank).saturating_add(if ready { reserve } else { reserve.max(cost(center)) });
+        if needed > money {
+            continue;
+        }
+        if ready {
+            if !can_build(tank) {
+                continue;
+            }
+        } else if house.planned_robot_center(sim.entities(), sim.interner(), rules, tank) != Some(site)
+            || !can_build(center) || !center_unlocks(rules, site, tank, &can_build)
+        {
+            continue;
+        }
+        let candidate = (!ready, needed, index);
+        best = Some(best.map_or(candidate, |old| std::cmp::min(old, candidate)));
+    }
+    best.map(|(missing, _, index)| (!missing, index))
+}
+
+/// Check the same country, factory, build limits and other prerequisites
+/// as a real purchase, assuming just this one center has been built.
+fn center_unlocks(
+    rules: &RuleSet,
+    site: i32,
+    tank: &ObjectType,
+    can_build: impl Fn(&ObjectType) -> bool,
+) -> bool {
+    super::mcv_prerequisite_lists(rules, tank).any(|list| {
+        let supplied = |entry| super::prerequisite_buildings(rules, entry).contains(&site);
+        if !list.iter().copied().any(supplied) {
+            return false;
+        }
+        let mut after = tank.clone();
+        after.prerequisite = list.iter().copied().filter(|&entry| !supplied(entry)).collect();
+        can_build(&after)
+    })
 }
 
 #[cfg(all(test, tests_sim_commander))]
