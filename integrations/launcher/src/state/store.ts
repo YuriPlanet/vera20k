@@ -168,6 +168,8 @@ export interface LauncherOnlineRoomState {
   localSync: 'syncing' | 'downloading' | 'mapNeeded' | 'checkFailed' | 'syncFailed' | 'mapMismatch' | null;
   compatibility: Map<string, 'versionMismatch' | 'rulesMismatch'>;
   mapUploading: boolean;
+  /** The host's map file whose upload failed and can be retried. */
+  mapUploadFailed: string | null;
   activeMatchId: string | null;
   startPending: boolean;
   isQuickMatch: boolean;
@@ -690,6 +692,7 @@ export function createInitialLauncherState(): LauncherState {
         localSync: null,
         compatibility: new Map(),
         mapUploading: false,
+        mapUploadFailed: null,
         activeMatchId: null,
         startPending: false,
         isQuickMatch: false,

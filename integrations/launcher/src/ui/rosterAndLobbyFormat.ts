@@ -626,6 +626,7 @@ export function clearLiveRoomState(): void {
   resetRoomReports(rm);
   rm.hostOptions = null;
   rm.officialMapFileName = null;
+  rm.mapUploadFailed = null;
   rm.officialRuleset = null;
   rm.roomEdition = 'yr';
   rm.roomProbe = null;
