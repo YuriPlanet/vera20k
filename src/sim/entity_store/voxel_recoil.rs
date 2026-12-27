@@ -13,6 +13,17 @@
 //! row, as the old `get_mut` hand-out did), then gate on `has_turret` and
 //! `Some`. The per-frame update evaluates `is_moving` before any hand-out,
 //! so an absent, `None` or at-rest row is neither woken nor touched.
+//!
+//! Techno's turret/barrel recoil (+3D8/+3F8) is copied from type controls by
+//! InitManagers6F4277..6F42E3, armed after successful FireAt6FF0B7, and
+//! advanced before ChargeTurret by Techno AI6FA4D1..6FA4FB.
+//!
+//! Recoil changes drawing only: no RNG, clock timer, detach, targeting or shot
+//! coordinate consumer. It is saved for visual continuity and excluded from
+//! simulation hashes, as is the neighboring turret animation frame. Use f32
+//! presentation arithmetic; stock 8/3 travel differs from native x87 chop by
+//! at most 0.00002 model units in the pinned histories (recoil.json). State and
+//! countdown transitions match exactly. No gameplay math reads these values.
 
 use super::{EntitySlot, EntityStore};
 use crate::sim::game_entity::voxel_recoil_state::{Recoil, VoxelRecoil};
@@ -62,14 +73,10 @@ impl EntityStore {
         Self::moves_at_index(&self.cols.voxel_recoil[slot.index()])
     }
 
-    /// The recoil row at a live `slot`, for the wire and sleep checks.
-    /// `GameEntityWireRef::from_parts` takes the column value, not a
-    /// dereferenced `VoxelRecoil`.
+    /// The recoil row at a live `slot`, for the wire and sleep checks;
+    /// `GameEntityWireRef::from_parts` takes it through `as_deref`.
     #[inline]
-    pub fn voxel_recoil_slot_at(
-        &self,
-        slot: EntitySlot,
-    ) -> &Option<Box<VoxelRecoil>> {
+    pub fn voxel_recoil_slot_at(&self, slot: EntitySlot) -> &Option<Box<VoxelRecoil>> {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         &self.cols.voxel_recoil[slot.index()]
     }
@@ -96,9 +103,7 @@ impl EntityStore {
             return;
         };
         self.prepare_actor_edit(id, slot);
-        if has_turret
-            && let Some(recoil) = self.cols.voxel_recoil[slot].as_mut()
-        {
+        if has_turret && let Some(recoil) = self.cols.voxel_recoil[slot].as_mut() {
             recoil.fire();
         }
     }
@@ -110,9 +115,7 @@ impl EntityStore {
             return;
         };
         self.prepare_actor_edit(id, slot);
-        if has_turret
-            && let Some(recoil) = self.cols.voxel_recoil[slot].as_mut()
-        {
+        if has_turret && let Some(recoil) = self.cols.voxel_recoil[slot].as_mut() {
             recoil.record_phobos();
         }
     }
@@ -145,3 +148,7 @@ impl EntityStore {
         true
     }
 }
+
+#[cfg(all(test, tests_sim_world))]
+#[path = "voxel_recoil_tests.rs"]
+mod tests;

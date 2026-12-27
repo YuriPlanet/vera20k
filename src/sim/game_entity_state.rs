@@ -3068,8 +3068,6 @@ mod legacy_spawn_wire;
 mod save_order;
 #[path = "game_entity/simple_deploy.rs"]
 mod simple_deploy;
-#[path = "game_entity/voxel_recoil.rs"]
-mod voxel_recoil;
 #[path = "game_entity/wire.rs"]
 mod wire;
 

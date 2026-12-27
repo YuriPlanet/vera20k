@@ -41,9 +41,6 @@ mod pip_fill;
 mod type_conversion;
 #[cfg(all(test, tests_sim_c_g))]
 mod wire_world_tests;
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "game_entity/voxel_recoil_tests.rs"]
-mod voxel_recoil_tests;
 
 pub use pip_fill::rounded_pip_quantity;
 

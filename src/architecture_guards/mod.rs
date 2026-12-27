@@ -1078,10 +1078,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
 /// Voxel recoil lives only in the `Columns` column
 /// (`sim/entity_store/voxel_recoil.rs`). `Attachments` no longer carries
 /// it, and no other production file defines a `voxel_recoil*` accessor:
-/// readers and writers go through the store. The `mod voxel_recoil;`
-/// declaration in `game_entity_state.rs` is the only `voxel_recoil` token
-/// tolerated there, so the check looks for a field/access shape, not the
-/// bare module name.
+/// readers and writers go through the store.
 #[test]
 fn voxel_recoil_is_owned_only_by_the_entity_store_column() {
     for file in source_files(src_root()) {

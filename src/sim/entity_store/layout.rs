@@ -77,9 +77,7 @@ impl EntityStore {
         let stored = self.len();
         self.touched.note(id, stored);
         self.looks.note(id, stored);
-        let (index, changed_owner) = self
-            .cols
-            .put(id, entity, hot, Sparse::EMPTY, voxel_recoil);
+        let (index, changed_owner) = self.cols.put(id, entity, hot, Sparse::EMPTY, voxel_recoil);
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
         }

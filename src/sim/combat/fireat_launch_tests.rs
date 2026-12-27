@@ -483,10 +483,12 @@ fn grand_cannon_recoil_state_cannot_change_simulation_hash_or_rng() {
     let hash = duel.sim.state_hash();
     let rng = duel.sim.scenario_rng.logical_state();
     duel.sim.substrate.entities.fire_voxel_recoil(cannon, true);
-    assert!(duel.sim
-        .substrate
-        .entities
-        .update_voxel_recoil_if_moving(cannon));
+    assert!(
+        duel.sim
+            .substrate
+            .entities
+            .update_voxel_recoil_if_moving(cannon)
+    );
     assert!(duel.sim.substrate.entities.voxel_recoil(cannon).1);
     assert_eq!(duel.sim.state_hash(), hash);
     assert_eq!(duel.sim.scenario_rng.logical_state(), rng);
