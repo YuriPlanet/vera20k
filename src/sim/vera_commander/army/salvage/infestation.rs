@@ -18,7 +18,7 @@ enum Rescue {
 
 // Use the travel estimate from allied response planning. This is a lower
 // bound on route length, not a promise that a unit will reach its bay.
-fn travel(d: i32, range: i32, speed: i32) -> i32 {
+pub(super) fn travel(d: i32, range: i32, speed: i32) -> i32 {
     (isqrt(d) - range).max(0).saturating_mul(60) / speed.max(1)
 }
 

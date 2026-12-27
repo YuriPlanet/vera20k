@@ -125,8 +125,11 @@ pub(crate) fn plan(
             continue;
         }
         let reach = reach_of(sim, profiles, u);
+        let Some(p) = profiles.get(u.type_id) else { continue };
+        let budget = crate::sim::commander_bridge::bite_budget(sim, rules, u.id, u.hp, p.armor);
         if let Some((plant, _)) = plants.iter()
             .filter(|(b, grinder)| *grinder
+                && budget.is_none_or(|(life, _)| infestation::travel(distance_sq(u.cell, b.cell), 1, p.speed) < life)
                 && crate::sim::commander_bridge::accepts_salvage(sim, rules, b.id, u.id)
                 && reach.map_or_else(|| sim.zone_grid().is_none(), |r| reaches(sim, r, b.cell, 2)))
             .min_by_key(|(b, _)| (distance_sq(b.cell, u.cell), b.id))
