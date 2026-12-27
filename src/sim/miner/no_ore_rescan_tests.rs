@@ -439,33 +439,57 @@ fn a_parked_harvester_needs_its_own_route_to_the_refinery_field() {
     scene.ore(&[(24, 12)]);
     scene.rescan_now();
     assert!(!scene.latched(), "the refinery can reach the field");
-    assert_eq!(
-        scene.sim.refinery_ore_after_miss(
+    let retry = |scene: &Scene, id| {
+        let sim = &scene.sim;
+        super::no_ore_rescan::OreReach::new(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            &sim.map,
             &scene.rules,
             Some(overlay_registry_with_land()),
-            miner,
-        ),
-        None,
-        "the miner is across water"
-    );
-    // Both miners resumed, then the stranded one missed first.
-    scene.latch();
-    let retry = |scene: &Scene| {
-        scene.sim.refinery_ore_after_miss(
-            &scene.rules,
-            Some(overlay_registry_with_land()),
-            reachable,
+        )
+        .refinery_ore_after_miss(
+            &sim.houses,
+            sim.session.rule_policy(),
+            &*sim.team_script_vm,
+            &sim.ext_modules,
+            id,
         )
     };
-    assert_eq!(retry(&scene), Some((24, 12)));
-    scene.rules.object_mut_for_test("NAREFN").unwrap().dock_unload = false;
-    assert_eq!(retry(&scene), None, "a refinery that cannot accept cargo");
-    scene.rules.object_mut_for_test("NAREFN").unwrap().dock_unload = true;
-    assert_eq!(retry(&scene), Some((24, 12)));
+    assert_eq!(retry(&scene, miner), None, "the miner is across water");
+    // Both miners resumed, then the stranded one missed first.
+    scene.latch();
+    assert_eq!(retry(&scene, reachable), Some((24, 12)));
+    scene
+        .rules
+        .object_mut_for_test("NAREFN")
+        .unwrap()
+        .dock_unload = false;
+    assert_eq!(
+        retry(&scene, reachable),
+        None,
+        "a refinery that cannot accept cargo"
+    );
+    scene
+        .rules
+        .object_mut_for_test("NAREFN")
+        .unwrap()
+        .dock_unload = true;
+    assert_eq!(retry(&scene, reachable), Some((24, 12)));
     use vera20k_wasm_ext_abi::{DOMAIN_PRODUCTION, Status};
     assert_eq!(
-        scene.sim.claim_for_test("Russians", DOMAIN_PRODUCTION as u8, &scene.rules),
+        scene
+            .sim
+            .claim_for_test("Russians", DOMAIN_PRODUCTION as u8, &scene.rules),
         Status::Ok
     );
-    assert_eq!(retry(&scene), None, "the module directs this economy");
+    assert_eq!(
+        retry(&scene, reachable),
+        None,
+        "the module directs this economy"
+    );
 }

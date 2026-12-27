@@ -50,7 +50,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::Simulation;
+use crate::sim::world::{Simulation, WorldMap};
 
 use super::ore_scan::{
     HarvesterKey, cell_is_structural_bridge, cell_is_tiberium_land, harvester_value, scan_cells,
@@ -109,7 +109,7 @@ struct Centre<'r> {
 }
 
 /// The world the scan reads.
-struct OreReach<'a> {
+pub(super) struct OreReach<'a> {
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     entities: &'a EntityStore,
@@ -308,23 +308,29 @@ impl OreReach<'_> {
     }
 }
 
-impl Simulation {
-    fn ore_reach<'a>(
-        &'a self,
+impl<'a> OreReach<'a> {
+    pub(super) fn new(
+        playfield_bounds: Option<PlayfieldBounds>,
+        playfield_size_height: Option<i32>,
+        entities: &'a EntityStore,
+        interner: &'a StringInterner,
+        occupancy: &'a OccupancyGrid,
+        terrain_objects: &'a TerrainObjectStore,
+        map: &'a WorldMap,
         rules: &'a RuleSet,
         overlay_registry: Option<&'a OverlayTypeRegistry>,
-    ) -> OreReach<'a> {
-        OreReach {
-            playfield_bounds: self.playfield_bounds(),
-            playfield_size_height: self.playfield_size_height(),
-            entities: &self.substrate.entities,
-            interner: &self.interner,
-            zone_grid: self.map.zone_grid.as_ref(),
-            terrain: self.map.resolved_terrain.as_ref(),
-            overlays: self.map.overlay_grid.as_ref(),
+    ) -> Self {
+        Self {
+            playfield_bounds,
+            playfield_size_height,
+            entities,
+            interner,
+            zone_grid: map.zone_grid.as_ref(),
+            terrain: map.resolved_terrain.as_ref(),
+            overlays: map.overlay_grid.as_ref(),
             overlay_registry,
-            occupancy: &self.substrate.occupancy,
-            terrain_objects: &self.terrain_objects,
+            occupancy,
+            terrain_objects,
             rules,
         }
     }
@@ -335,31 +341,32 @@ impl Simulation {
     /// the house latch again while this miner is looking.
     pub(super) fn refinery_ore_after_miss(
         &self,
-        rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
+        houses: &crate::sim::houses::Houses,
+        policy: RulePolicy,
+        teams: &dyn crate::sim::teams::TeamRoster,
+        modules: &crate::sim::ext_modules::ExtModules,
         id: u64,
     ) -> Option<(u16, u16)> {
-        let (unit, status) = self.substrate.entities.get_with_status(id)?;
+        let (unit, status) = self.entities.get_with_status(id)?;
         let owner = unit.owner();
-        let house = self.houses.get(&owner)?;
-        let policy = self.session.rule_policy();
+        let house = houses.get(&owner)?;
         if !unit.is_useless()
             || unit.archive_target().is_some()
             || !unit.seldom.radio_contacts.is_empty()
-            || self.team_script_vm.team_of(id).is_some()
+            || teams.team_of(id).is_some()
             || house.is_defeated()
             || house.is_controlled_by_human(policy)
-            || !takes_no_ore_fixes(house, rules, policy)
+            || !takes_no_ore_fixes(house, self.rules, policy)
             || crate::sim::ext_modules::module_claims(
-                &self.houses,
-                &self.ext_modules,
+                houses,
+                modules,
                 owner,
                 vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
             )
         {
             return None;
         }
-        let harvester = self.interner.object_type(unit.type_ref(), rules)?;
+        let harvester = self.interner.object_type(unit.type_ref(), self.rules)?;
         if !harvester.harvester || harvester.weeder {
             return None;
         }
@@ -368,10 +375,11 @@ impl Simulation {
             on_bridge: status.on_bridge(),
             harvester,
         };
-        self.ore_reach(rules, overlay_registry)
-            .find_ore(owner, house, Some(miner))
+        self.find_ore(owner, house, Some(miner))
     }
+}
 
+impl Simulation {
     /// The rescan of house `owner`, at position `index` of the house array,
     /// in its update before its production choices (see the module doc).
     pub(crate) fn rescan_no_ore(
@@ -388,10 +396,19 @@ impl Simulation {
         if !rescan_due(house, index, frame, rules, self.session.rule_policy()) {
             return;
         }
-        let found = self
-            .ore_reach(rules, overlay_registry)
-            .find_ore(owner, house, None)
-            .is_some();
+        let found = OreReach::new(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            &self.map,
+            rules,
+            overlay_registry,
+        )
+        .find_ore(owner, house, None)
+        .is_some();
         if found && let Some(house) = self.houses.get_mut(&owner) {
             house.clear_harvester_no_ore();
             log::info!(

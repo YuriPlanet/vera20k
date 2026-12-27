@@ -153,7 +153,24 @@ fn harvest_mission_step(
                     && native.is_none()
                     && matches!(then, HarvestCellThen::Looking)
                 {
-                    sim.refinery_ore_after_miss(rules, overlay_registry, snap.entity_id)
+                    super::no_ore_rescan::OreReach::new(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.substrate.occupancy,
+                        &sim.terrain_objects,
+                        &sim.map,
+                        rules,
+                        overlay_registry,
+                    )
+                    .refinery_ore_after_miss(
+                        &sim.houses,
+                        sim.session.rule_policy(),
+                        &*sim.team_script_vm,
+                        &sim.ext_modules,
+                        snap.entity_id,
+                    )
                 } else {
                     native
                 };
