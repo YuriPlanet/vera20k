@@ -282,7 +282,7 @@ fn terrain_radar_color_converts_with_empty_commander_team_state() {
     let (restored, rest): (CommanderState, _) =
         save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
     assert!(rest.is_empty());
-    assert_eq!(missing.last(), Some(&(old.len(), &[0, 0][..])));
+    assert!(missing.ends_with(&[(old.len(), &[0, 0][..]), (old.len(), &[0][..])]));
     assert_eq!(restored.team, TeamCoordState::default());
     assert_eq!(restored, empty);
     let mut converted = old;
@@ -1823,4 +1823,42 @@ fn older_armies_keep_the_first_hunt_and_start_without_a_second_flank() {
     army.far_flank = Some(Hunt { units: vec![25, 27], target: 66, cell: (62, 52), frame: 1050 });
     let active = save_codec::serialize(&army).unwrap();
     assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}
+
+#[test]
+fn older_commanders_keep_their_building_choice_without_an_outpost_reservation() {
+    use crate::sim::commander_state::{CommanderState, OutpostRefinery};
+
+    let mut state = CommanderState {
+        wanted_building: Some(12),
+        site_retry_frame: 2400,
+        ..Default::default()
+    };
+    // Check both the older commander and the branch that added bot policies.
+    for writer in [0x8C18_31BE, 0xB57C_11A3] {
+        let previous = previous_layout(writer).unwrap();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        let (restored, rest) =
+            save_codec::deserialize_previous::<CommanderState>(&old, previous, &mut Vec::new())
+                .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(restored, state);
+    }
+    state.outpost_refinery = Some(OutpostRefinery {
+        goal: (52, 42),
+        product: Some(101),
+        since: 1800,
+    });
+    let branch = previous_layout(0x9FEA_2C02).unwrap();
+    let reserved = save_codec::serialize_previous(&state, &branch).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<CommanderState>(&reserved, branch, &mut Vec::new())
+            .unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, state);
+    let active = save_codec::serialize(&state).unwrap();
+    assert_eq!(
+        save_codec::deserialize::<CommanderState>(&active).unwrap(),
+        state
+    );
 }

@@ -1287,6 +1287,12 @@ const HISTORY: &[Writer] = &[
         after: &[0xAD06_FA87],
         adds: &[Fields("ArmyState", &["far_flank"])],
     },
+    // An older commander has no factory product reserved for a new outpost.
+    Writer {
+        layout: 0x9FEA_2C02,
+        after: &[0x8C18_31BE],
+        adds: &[Fields("CommanderState", &["outpost_refinery"])],
+    },
     // The host contract selected for a bot's house: old claims keep the
     // Compatibility policy.
     Writer {
@@ -1310,6 +1316,12 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xB57C_11A3,
         after: &[0x8C18_31BE, 0xDE37_F0BB],
+        adds: &[],
+    },
+    // Preserve the outpost reservation and bot policies from their respective branches.
+    Writer {
+        layout: 0x9DF2_FFC9,
+        after: &[0x9FEA_2C02, 0xB57C_11A3],
         adds: &[],
     },
 ];
