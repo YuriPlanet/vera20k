@@ -46,7 +46,7 @@ impl DamageFires {
     }
 }
 
-/// An object that never lit a fire keeps no slots (`GameEntity::damage_fires`).
+/// An object that never lit a fire keeps no slots in the `EntityStore` damage-fires column.
 impl crate::util::sparse::SparseDefault for DamageFires {
     fn sparse_default() -> &'static Self {
         static DEFAULT: std::sync::LazyLock<DamageFires> =
