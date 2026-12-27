@@ -80,8 +80,9 @@ import {
   type RoomSeat,
 } from '../state/catalog';
 import { persistConfig, recordRecentMap } from '../state/persistence';
-import { allParticipantsReady, participantReadiness, resetRoomReports } from '../features/roomReadiness';
+import { allParticipantsReady, participantReadiness, resetRoomReports, withoutNotices } from '../features/roomReadiness';
 import { createRoomNotices } from '../features/roomNotices';
+import { playText } from '../features/playText';
 import {
   L,
   getActiveRoomMode,
@@ -688,6 +689,43 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   // until the lobby accepts settings for that same room and local file.
   let pendingHostUpload: ReturnType<typeof hostMapTarget> | null = null;
 
+  /** Send the room's own map to the lobby. A failed upload stays pending, so
+   * the next accepted settings or the room's Retry button sends it again. */
+  async function uploadPendingMap(): Promise<void> {
+    const rm = state.online.room;
+    const upload = pendingHostUpload;
+    const path = upload?.mapPath;
+    const wanted = () => Boolean(upload?.current()) && rm.localMapPath === path;
+    if (!upload || !path || !wanted()) return;
+    pendingHostUpload = null;
+    rm.mapUploading = true;
+    rm.mapUploadFailed = null;
+    applyLiveTickDomPatches({ roomLiveDirty: true });
+    try {
+      await uploadRoomMap(path);
+    } catch (err) {
+      // Choosing another map ends an upload on purpose. So does the match's
+      // start, after which the room can still come back needing this map.
+      if (wanted()) {
+        pendingHostUpload ??= upload;
+        rm.mapUploadFailed = path;
+        if (!rm.startPending && !rm.activeMatchId) {
+          showToast(playText('mapUploadFailed').replace('{error}', () => String(err)), 'warning');
+        }
+      }
+    } finally {
+      rm.mapUploading = false;
+      applyLiveTickDomPatches({ roomLiveDirty: true });
+    }
+  }
+
+  async function retryMapUpload(): Promise<void> {
+    const target = hostMapTarget();
+    if (state.online.room.mapUploading || !target.mapPath || target.isOfficialTarget) return;
+    pendingHostUpload = target;
+    await uploadPendingMap();
+  }
+
   async function publishHostOptions(
     uploadMapIfNeeded = false,
     publishOpts?: { omitAutoReady?: boolean }
@@ -724,19 +762,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         throw err;
       }
       applyLobbyEvents(res);
-      if (upload?.mapPath && pendingHostUpload === upload && upload.current() && rm.localMapPath === upload.mapPath) {
-        pendingHostUpload = null;
-        state.online.room.mapUploading = true;
-        applyLiveTickDomPatches({ roomLiveDirty: true });
-        try {
-          await uploadRoomMap(upload.mapPath);
-        } catch {
-          // Library maps or already uploaded maps may already be available
-        } finally {
-          state.online.room.mapUploading = false;
-          applyLiveTickDomPatches({ roomLiveDirty: true });
-        }
-      }
+      if (upload && pendingHostUpload === upload) await uploadPendingMap();
     } catch (err) {
       showToast(String(err), 'warning');
     }
@@ -1024,8 +1050,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       !payload ||
       payload.revision !== rm.revision ||
       rm.localSync !== null ||
-      rm.mapStatusMap[localName] !== 1 ||
-      rm.compatibility.has(localName)
+      rm.mapStatusMap[localName] !== 1
     ) {
       return;
     }
@@ -1393,11 +1418,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
 
-    if (!rm.isQuickMatch && !rm.autoReady) {
-      const participants = participantReadiness(rm, r, true);
+    // The lobby refuses a start until every player has reported ready, also
+    // when their launchers do it for them.
+    if (!rm.isQuickMatch) {
+      const participants = participantReadiness(withoutNotices(rm), r, true);
       const accounted = new Set([...participants.keys()].map((name) => name.toLowerCase()));
       const everyoneReady =
-        rm.compatibility.size === 0 &&
         [...participants.values()].every((status) => status === 'ready') &&
         rm.members.every(
           (member) =>
@@ -1475,6 +1501,62 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  // The start this launcher is giving back. Its own `start_rejected` must not
+  // replace the reason already on screen.
+  let returningStart: { rejected: boolean } | null = null;
+  // A start it could not give back. The lobby's own `start_rejected` ends it.
+  let unreturnedStart: { matchId: string; channelId: string } | null = null;
+
+  /** The lobby has committed this match for everyone. Without this player's
+   * game the others would wait out the whole connection window, so finish the
+   * match: the lobby then cancels a start that is still connecting and frees
+   * the room. Never for a match in play, which it would end for this player. */
+  async function abandonStart(matchId: string): Promise<void> {
+    const rm = state.online.room;
+    const { channelId } = rm;
+    const held = () => rm.activeMatchId === matchId || state.online.resumableMatch?.matchId === matchId;
+    if (!matchId || !held()) return;
+    const returning = { rejected: false };
+    returningStart = returning;
+    try {
+      applyLobbyEvents(await sendLobbyCommand('finish', { match_id: matchId, back_to_room: !rm.isQuickMatch }));
+    } catch (err) {
+      // Another player, or this player's own game, can have cancelled it first.
+      if (!returning.rejected && !String(err).includes('unknown_match')) {
+        if (held()) unreturnedStart = { matchId, channelId };
+        return;
+      }
+    } finally {
+      if (returningStart === returning) returningStart = null;
+    }
+    dropStart(matchId, channelId);
+    renderAll();
+  }
+
+  /** Forget a start that is over before it became a match. */
+  function dropStart(matchId: string, channelId: string): void {
+    const rm = state.online.room;
+    if (rm.activeMatchId === matchId) rm.activeMatchId = null;
+    if (state.online.resumableMatch?.matchId === matchId) state.online.resumableMatch = null;
+    // A newer match or room is none of its business.
+    if (!rm.isQuickMatch || rm.activeMatchId || rm.channelId !== channelId) return;
+    // The pair would start again as soon as both were ready, and fail again.
+    clearLiveRoomState();
+    void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
+      .then((r) => applyLobbyEvents(r))
+      .catch(() => {});
+  }
+
+  /** The game closed without a sign that the match had begun. Its own record
+   * of a match in play settles it, as the lobby's word can have been missed. */
+  async function abandonUnstartedMatch(matchId: string): Promise<boolean> {
+    const recorded = await fetchRejoinOffer().then((offer) => offer?.matchId === matchId, () => true);
+    const match = state.online.resumableMatch;
+    if (recorded || (match?.matchId === matchId && match.pingsConfirmed)) return false;
+    await abandonStart(matchId);
+    return true;
+  }
+
   async function handleGameStartedEvent(payload: Record<string, unknown>): Promise<void> {
     const rm = state.online.room;
     rm.startPending = false;
@@ -1482,6 +1564,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     rm.visitingLobby = false;
     rm.visitLobbyPending = false;
     const matchId = String(payload.match_id || '');
+    // A repeated start fails because this match's own game is already open.
+    const alreadyOpen = Boolean(state.engine.running) && state.online.resumableMatch?.matchId === matchId;
+    unreturnedStart = null;
+    rm.rejectedMatchId = null;
     rm.activeMatchId = matchId;
     rm.compatibility.clear();
     triggerLobbyCue(
@@ -1515,6 +1601,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         'warning'
       );
       openAccountModal();
+      await abandonStart(matchId);
       return;
     }
     const hostOpts = rm.hostOptions || buildHostOptionsPayload();
@@ -1580,6 +1667,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ),
         'warning'
       );
+      if (!alreadyOpen) await abandonStart(matchId);
     }
   }
 
@@ -1666,6 +1754,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         }
       }
       state.online.rejoinOffer = null;
+      // A place the lobby gave back is worth keeping, whatever happens next.
+      if (rmMatch) rmMatch.pingsConfirmed = true;
       state.online.room.activeMatchId = match.matchId;
       showToast(
         L(
@@ -1942,6 +2032,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           structuralDirty = true;
         } else if (chKind === 41 && chName) {
           pendingHostUpload = null;
+          state.online.room.mapUploadFailed = null;
           pendingHostPublish = 'none';
           leaveQuickMatchQueueIfActive(false);
           const rm = state.online.room;
@@ -2703,13 +2794,25 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           rm.startSuppressedAutoReady = false;
           scheduleHostPublish(false);
         }
-        const reason = String(p.message || 'Match start was rejected.');
-        triggerLobbyCue(
-          'roomAlert',
-          L('Match Start Rejected', '比赛启动被拒绝', 'Match-Start abgelehnt', 'การเริ่มแมตช์ถูกปฏิเสธ', 'Bắt đầu trận bị từ chối'),
-          reason
-        );
-        showToast(reason, 'warning');
+        // The match is gone, so nothing is left to reconnect to. A Quick Match
+        // room keeps its match until the game closes, or it would start again
+        // while that game is still open.
+        if (state.online.resumableMatch || unreturnedStart) structuralDirty = true;
+        state.online.resumableMatch = null;
+        if (returningStart) returningStart.rejected = true;
+        if (unreturnedStart) dropStart(unreturnedStart.matchId, unreturnedStart.channelId);
+        else if (rm.isQuickMatch) rm.rejectedMatchId = rm.activeMatchId;
+        else rm.activeMatchId = null;
+        unreturnedStart = null;
+        if (!returningStart) {
+          const reason = String(p.message || 'Match start was rejected.');
+          triggerLobbyCue(
+            'roomAlert',
+            L('Match Start Rejected', '比赛启动被拒绝', 'Match-Start abgelehnt', 'การเริ่มแมตช์ถูกปฏิเสธ', 'Bắt đầu trận bị từ chối'),
+            reason
+          );
+          showToast(reason, 'warning');
+        }
         roomLiveDirty = true;
       } else if (ev.kind === 'buddies') {
         if (Array.isArray(p.names)) {
@@ -3548,6 +3651,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     publishHostOptions,
     sendGuestChoice,
     syncGuestMapAndReady,
+    retryMapUpload,
+    abandonUnstartedMatch,
     toggleGuestReady,
     hydrateActiveRoomFromHostOptions,
     resolveRoomRandomPicksBeforeStart,
