@@ -544,4 +544,10 @@ fn a_derrick_can_open_a_different_sea_from_the_first_yard() {
     assert!(useful && at.0 >= 45, "should prefer the unserved sea at the derrick, got {at:?}");
     sim.spawn_object("GAYARD", "Russians", at.0 as u16, at.1 as u16, 0, &rules).unwrap();
     assert!(!shore_choice(&sim, &rules, owner, ty).is_some_and(|(_, useful)| useful));
+
+    let memory = std::mem::take(&mut sim.vera_commander_mut(owner).unwrap().memory);
+    let plan = |capacity| crate::sim::commander_bridge::planned_sea(
+        &sim, &rules, owner, ty, capacity, &memory);
+    assert_ne!(plan(false), Some(true));
+    assert_eq!(plan(true), Some(true));
 }

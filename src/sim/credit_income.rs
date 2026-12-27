@@ -386,6 +386,7 @@ pub(crate) fn produce_cash_step(
     binary_frame: u32,
     stable_id: u64,
     rules: &RuleSet,
+    match_cheat_active: bool,
 ) {
     if rules.ares_form() {
         ares_produce_cash_step(
@@ -406,6 +407,7 @@ pub(crate) fn produce_cash_step(
             binary_frame,
             stable_id,
             rules,
+            match_cheat_active,
         );
     }
 }
@@ -430,6 +432,7 @@ fn stock_produce_cash_step(
     binary_frame: u32,
     stable_id: u64,
     rules: &RuleSet,
+    match_cheat_active: bool,
 ) {
     let Some(entity) = entities.get(stable_id) else {
         return;
@@ -474,6 +477,15 @@ fn stock_produce_cash_step(
         return;
     }
     if amount > 0 {
+        let multiplier = if match_cheat_active {
+            rules.match_cheat_for_owner(interner.resolve(owner)).map_or(1, |p| p.income())
+        } else { 1 };
+        let amount = if multiplier == 1 { amount } else {
+            let balance = houses.get(&owner).map_or(0, |h| h.economy().credits());
+            (i64::from(amount) * i64::from(multiplier))
+                .min(i64::from(i32::MAX))
+                .min(i64::from(i32::MAX) - i64::from(balance)) as i32
+        };
         add_credits(&mut *houses, owner, amount);
     } else {
         spend_money(&mut *houses, owner, amount.wrapping_neg());
@@ -1465,6 +1477,7 @@ mod tests {
                 sim.session.binary_frame(),
                 id,
                 &rules,
+                false,
             );
             assert_eq!(
                 credits(&sim.houses, owner) - before,

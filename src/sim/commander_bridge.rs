@@ -209,6 +209,14 @@ pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     })
 }
 
+/// Only a fixed land refinery can wait for a new construction yard.
+pub fn stationary_refinery(ty: &ObjectType) -> bool {
+    ty.category == crate::rules::object_type::ObjectCategory::Building
+        && ty.refinery
+        && !ty.naval
+        && ty.undeploys_into.is_none()
+}
+
 /// Whether `building` counts as a refinery in VERA AI rules.
 #[inline]
 pub fn is_refinery(rules: &RuleSet, building: &ObjectType) -> bool {
@@ -263,6 +271,7 @@ pub fn refinery_field_site(
     crate::sim::ai_base_building::refinery_ore_site_and_value(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
+        None,
         &sim.substrate,
         &sim.interner,
         &sim.terrain_objects,
@@ -1203,6 +1212,8 @@ pub fn safe_shore_power(rules: &RuleSet, ty: &ObjectType) -> bool {
 }
 
 /// A safe site with reachable targets. Prefer opening another sea.
-pub fn productive_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType) -> Option<bool> {
-    crate::sim::ai_base_building::yard_site(sim, rules, owner, ty, true).map(|(_, useful)| useful)
+pub fn planned_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType,
+    capacity: bool, memory: &crate::sim::commander_state::Memory) -> Option<bool> {
+    // A running commander job owns the observations until it commits.
+    crate::sim::ai_base_building::yard_site(sim, rules, owner, ty, capacity, Some(memory)).map(|(_, useful)| useful)
 }

@@ -850,11 +850,6 @@ pub struct FogState {
     /// Per-viewer hostile admission receipts; preserved across save/load so a
     /// continuing generator does not become a fresh write after restoration.
     gap_sources: BTreeMap<InternedId, std::collections::BTreeSet<GapGeneratorSource>>,
-    /// Synthetic input latches for tests that supply sources without Buildings.
-    /// Production admission remains Building+269; these drive its event owner.
-    #[cfg(any(test, feature = "test-support"))]
-    #[serde(skip)]
-    gap_source_inputs: BTreeMap<InternedId, std::collections::BTreeSet<GapGeneratorSource>>,
     /// Bumps each time presentation prepares a view (F10); the fog mask
     /// renderer and minimap dirty-gate on it. Runtime only: never saved or
     /// hashed, so it restarts at 0 after a load.
@@ -2646,7 +2641,6 @@ impl FogState {
             #[cfg(any(test, feature = "test-support"))]
             {
                 frame.sized = true;
-                self.gap_source_inputs.clear();
             }
             self.by_owner.clear();
             self.gap_sources.clear();
@@ -3815,95 +3809,6 @@ pub fn allied_viewers(
     viewers.sort_unstable();
     viewers.dedup();
     viewers
-}
-
-/// Materialize selected GapGenerator coverage after ordinary sight.
-/// Native6FB170 preserves cells with a sustained reveal contribution; fire-only
-/// and Psychic-only mapping does not provide that immunity. Native6FB470 leaves
-/// already-concealed knowledge erased unless the House577A SpySatActive gate restores
-/// it. Leaving sight under a gap schedules the578100 periodic conceal instead of
-/// immediately destroying knowledge. See PHASE3_SHROUD_CURRENT_SIGHT_NATIVE_REPORT.
-///
-/// Radius/power/owner admission is supplied by the existing production collector;
-/// this does not certify its entire Building4555D0 operational policy. Friendly
-/// gap fog remains the existing separate projection of native Cell+13C.
-#[cfg(any(test, feature = "test-support"))]
-pub fn apply_gap_generators(
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    gap_generators: &[(InternedId, u16, u16, i32)],
-    interner: &StringInterner,
-) {
-    let sources: Vec<_> = gap_generators
-        .iter()
-        .enumerate()
-        .map(|(index, &(owner, rx, ry, radius))| GapGeneratorSource {
-            stable_id: index as u64,
-            owner,
-            rx,
-            ry,
-            radius,
-        })
-        .collect();
-    apply_gap_generator_sources(fog, alliances, &sources, interner);
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn apply_gap_generator_sources(
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    gap_generators: &[GapGeneratorSource],
-    interner: &StringInterner,
-) {
-    apply_gap_generator_sources_with_spy_sat(
-        fog,
-        alliances,
-        gap_generators,
-        interner,
-        &std::collections::BTreeSet::new(),
-        &std::collections::BTreeSet::new(),
-    );
-}
-
-/// Synthetic source edges use the same event owner as Building+269. A viewer's
-/// defeat alone is not an edge and must not reclassify an existing deposit.
-#[cfg(any(test, feature = "test-support"))]
-pub fn apply_gap_generator_sources_with_spy_sat(
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    gap_generators: &[GapGeneratorSource],
-    interner: &StringInterner,
-    spy_sat_active_owners: &std::collections::BTreeSet<InternedId>,
-    defeated_viewers: &std::collections::BTreeSet<InternedId>,
-) {
-    let current: std::collections::BTreeSet<_> = gap_generators
-        .iter()
-        .copied()
-        .filter(|source| source.radius > 0)
-        .collect();
-    let viewers: Vec<_> = fog.by_owner.keys().copied().collect();
-    for viewer in viewers {
-        let previous = fog
-            .gap_source_inputs
-            .insert(viewer, current.clone())
-            .unwrap_or_default();
-        for (&source, active) in previous
-            .difference(&current)
-            .map(|source| (source, false))
-            .chain(current.difference(&previous).map(|source| (source, true)))
-        {
-            publish_gap_generator_event(
-                fog,
-                alliances,
-                viewer,
-                source,
-                active,
-                defeated_viewers.contains(&viewer),
-                interner,
-                spy_sat_active_owners,
-            );
-        }
-    }
 }
 
 impl GapGeneratorSource {

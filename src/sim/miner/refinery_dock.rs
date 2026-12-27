@@ -63,7 +63,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tiberium_storage::ares_deposit_tiberium;
-use crate::sim::ares_tiberium_storage::give_tiberium;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
@@ -1110,11 +1109,11 @@ pub(crate) fn pay_refinery_owner(
     } else {
         use crate::util::native_x87::MaskedX87Ordering;
         let slot = usize::from(slot.0);
-        give_tiberium(
+        crate::sim::ares_tiberium_storage::give_stock_harvest(
             entities, interner, session, houses, owner, amount, slot, rules,
         );
         if X87::compare(X87::load_f32(bonus), X87::load_i32(0)) == MaskedX87Ordering::Greater {
-            give_tiberium(
+            crate::sim::ares_tiberium_storage::give_stock_harvest(
                 entities, interner, session, houses, owner, bonus, slot, rules,
             );
         }

@@ -31,6 +31,8 @@ mod bridge_wood_damage_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod bridge_wood_occupant_tests;
 #[cfg(all(test, tests_sim_headless_world))]
+mod dropship_option_retail_tests;
+#[cfg(all(test, tests_sim_headless_world))]
 mod ice_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod jumpjet_cruise_retail_tests;

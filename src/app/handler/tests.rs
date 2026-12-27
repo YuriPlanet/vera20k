@@ -147,3 +147,40 @@ fn wheel_scroll_normalizes_pixel_deltas_by_scale_factor_and_caps_zoom_bursts() {
     );
     assert_eq!(overflow_scale, WheelScroll { ui_lines: 0.0, zoom_lines: 0.0 });
 }
+
+#[test]
+fn sealed_capture_window_input_classification_preserves_splash_and_file_drop_policy() {
+    use std::path::PathBuf;
+    use winit::event::{Ime, Modifiers, WindowEvent};
+
+    let player_events = [
+        WindowEvent::ModifiersChanged(Modifiers::default()),
+        WindowEvent::Ime(Ime::Enabled),
+    ];
+    for event in &player_events {
+        assert!(window_events::is_splash_suppressed_input(event));
+        assert!(window_events::is_sealed_capture_input(event));
+    }
+
+    let file_drop_events = [
+        WindowEvent::DroppedFile(PathBuf::from("map.mpr")),
+        WindowEvent::HoveredFile(PathBuf::from("map.mpr")),
+        WindowEvent::HoveredFileCancelled,
+    ];
+    for event in &file_drop_events {
+        assert!(!window_events::is_splash_suppressed_input(event));
+        assert!(window_events::is_sealed_capture_input(event));
+    }
+
+    let lifecycle_events = [
+        WindowEvent::CloseRequested,
+        WindowEvent::Focused(true),
+        WindowEvent::Focused(false),
+        WindowEvent::RedrawRequested,
+        WindowEvent::Resized(winit::dpi::PhysicalSize::new(800, 600)),
+    ];
+    for event in &lifecycle_events {
+        assert!(!window_events::is_splash_suppressed_input(event));
+        assert!(!window_events::is_sealed_capture_input(event));
+    }
+}
