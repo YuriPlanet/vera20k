@@ -2171,7 +2171,34 @@ fn power_plant_to_splice(
             _ => index(plants.nod_advanced_power.as_deref())
                 .filter(|&advanced| {
                     rules.building_type_at(advanced).is_some_and(|advanced| {
-                        if rules.fixes_original_ai_advanced_power() {
+                        let commander = houses.get(&owner).filter(|house| {
+                            house.plays_commander()
+                                && house
+                                    .ai_rules(rules)
+                                    .vera_brain_tuning()
+                                    .is_some_and(|t| t.power_margin)
+                        });
+                        if commander.is_some_and(|house| {
+                            use crate::sim::ai_buildable::{CountryBuildMasks, candidate_allowed};
+                            let country = interner.resolve(house.house_type_id());
+                            advanced.power <= 0
+                                || (advanced.naval && !house.ai_production().naval_allowed())
+                                || !candidate_allowed(
+                                    advanced,
+                                    CountryBuildMasks::for_country(rules, country),
+                                    side,
+                                    session.game_options().super_weapons,
+                                    rules,
+                                )
+                                || house.base_plan().nodes().iter().any(|node| {
+                                    node.type_or_control == advanced.base_plan_type_index
+                                        && node.retry_count
+                                            >= crate::sim::commander_state::FAILED_SITES
+                                })
+                        }) {
+                            return false;
+                        }
+                        if rules.fixes_original_ai_advanced_power() || commander.is_some() {
                             can_splice_advanced_power(
                                 entities,
                                 interner,
@@ -2196,7 +2223,8 @@ fn power_plant_to_splice(
     }
 }
 
-/// Under [`RuleSet::fixes_original_ai_advanced_power`]: whether house `owner`
+/// For a commander maintaining a power reserve or a game with the original
+/// advanced power fix enabled, check whether house `owner`
 /// owns every `Prerequisite=` of `advanced` ([`prerequisites_satisfied`]) and
 /// can legally construct `advanced` (tech level, country/owner gates, build
 /// limits, and NPatch limits), falling back to `NodRegularPower=` otherwise so
@@ -2541,6 +2569,9 @@ fn exit_building_placement(
     let commander = house.plays_commander();
     let player_rules = house.commander_uses_player_rules(policy);
     // A replay of recorded actions takes the site its commander chose.
+    // Reserve an impossible site in the recorded decision for a placement
+    // retry. Playback does not run the live commander.
+    use crate::sim::computer_inputs::HOLD_SITE as HOLD;
     let Some(site) = sim.computer_site(rules, owner, product, |sim| {
         // A capture or another yard can finish the same technology after
         // production started. Record the refusal like any other failed site.
@@ -2581,6 +2612,20 @@ fn exit_building_placement(
         let vera_site = if locked_wall_site.is_some() {
             None
         } else {
+            let house = &sim.houses[&owner];
+            let brain = house.vera_commander();
+            let reservation = brain
+                .and_then(|s| s.outpost_refinery)
+                .filter(|r| {
+                    crate::sim::commander_bridge::stationary_refinery(ty)
+                        && r.product.is_none_or(|p| p == product)
+                        && !module_claims(
+                            &sim.houses,
+                            &sim.ext_modules,
+                            owner,
+                            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+                        )
+                });
             let ore_site = refinery_ore_site(
                 sim.playfield_bounds(),
                 sim.object_placement_scope_depth(),
@@ -2596,7 +2641,22 @@ fn exit_building_placement(
                 owner,
                 ty,
                 crate::sim::ai_ore_sites::SITE_MIN_VALUE,
+                reservation.map(|r| r.goal),
             );
+            if let Some(trip) = reservation
+                && ore_site.is_none()
+            {
+                let blocked = !house.ai_production().queued_buildings().is_empty()
+                    || brain
+                        .and_then(|s| s.wanted_building)
+                        .and_then(|i| rules.building_type_at(i))
+                        .is_some_and(|t| !t.refinery);
+                let age = sim.session.battle_frame().checked_sub(trip.since);
+                if blocked || age.is_none_or(|frames| frames >= 1200) {
+                    return None;
+                }
+                return Some(HOLD);
+            }
             // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
             // AI's commander plays puts a tech building where it is safest from what
             // it knows (`sim::ai_tech_sites`).
@@ -2741,6 +2801,9 @@ fn exit_building_placement(
     }) else {
         return BuildingExit::Failed;
     };
+    if site == HOLD {
+        return BuildingExit::TryLater;
+    }
     // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a tech wall that
     // would stand, or fill, at the door or dock of a building that came
     // beside its ring first is dropped.
@@ -2965,7 +3028,6 @@ fn open_site(
         provider_bounds,
     );
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
-    let name = interner.resolve(owner);
     let search = |anchor: (u16, u16), max_reach: i32| {
         if anchor == (0, 0) {
             return None;
@@ -3019,7 +3081,7 @@ fn open_site(
             session,
             alliances,
             rules,
-            name,
+            owner,
         ) {
             return None;
         }
@@ -3205,10 +3267,12 @@ pub(crate) fn refinery_ore_site(
     owner: InternedId,
     ty: &ObjectType,
     min_value: i64,
+    goal: Option<(u16, u16)>,
 ) -> Option<(i16, i16)> {
     refinery_ore_site_and_value(
         bounds,
         placement_depth,
+        goal,
         substrate,
         interner,
         terrain_objects,
@@ -3233,6 +3297,7 @@ pub(crate) fn refinery_ore_site(
 pub(crate) fn refinery_ore_site_and_value(
     bounds: Option<PlayfieldBounds>,
     placement_depth: u32,
+    goal: Option<(u16, u16)>,
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -3248,7 +3313,7 @@ pub(crate) fn refinery_ore_site_and_value(
     mut field_centers: Option<&mut Vec<(u16, u16)>>,
 ) -> Option<((i16, i16), i64)> {
     use crate::sim::ai_ore_sites::{OreSites, OreWorld};
-    if !ty.refinery || ty.undeploys_into.is_some() || ty.naval {
+    if !crate::sim::commander_bridge::stationary_refinery(ty) {
         return None;
     }
     let house = houses.get(&owner)?;
@@ -3282,6 +3347,7 @@ pub(crate) fn refinery_ore_site_and_value(
         terrain,
         crate::sim::ai_base_site::foundation_size(ty),
         min_value,
+        goal,
     );
     if candidates.is_empty() {
         return None;

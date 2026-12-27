@@ -965,6 +965,7 @@ mod tests {
         options.host_rules.superweapon_limit = 5;
         options.host_rules.retail_pathfinding = true;
         options.host_rules.unit_rebalance = true;
+        options.host_rules.dropship_loadout = true;
         options
             .set_seat_credits(vec![crate::skirmish_launch::SeatCredits {
                 row: 0,

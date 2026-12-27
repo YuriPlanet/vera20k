@@ -2248,6 +2248,18 @@ impl GameEntity {
         self.seldom.production_start_price
     }
 
+    /// The retained price wire already survives owner changes, hashing and
+    /// snapshots. Reserve the otherwise non-payable i32::MIN quote for
+    /// approved free land-vehicle copies, without a new save field.
+    pub fn is_match_free_clone(&self)->bool {
+        self.seldom.production_start_price==i32::MIN
+    }
+
+    /// Trusted native completion code only, before the copy leaves limbo.
+    pub fn record_match_free_clone(&mut self) {
+        self.seldom.production_start_price=i32::MIN;
+    }
+
     /// Factory StartProduction4C9DED writes this once on a newly created
     /// product. Hold/resume, placement and owner changes retain it (gamemd).
     pub fn record_production_start_price(&mut self, price: i32) {

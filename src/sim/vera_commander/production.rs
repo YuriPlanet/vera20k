@@ -146,6 +146,8 @@ pub(crate) struct Situation {
     pub repair_carrier: Option<InternedId>,
     /// A drop would pay with a flying transport the army lacks.
     pub lift_wanted: bool,
+    /// A type that can actually carry the engineer to the island.
+    pub tech_shuttle: Option<InternedId>,
     /// Open seats across staged flying transports waiting at home for combat
     /// drop infantry (`AirDrops=`).
     pub lift_seats: i64,
@@ -965,6 +967,11 @@ pub(crate) fn plan_with_roster(
                 if situation.wants_mcv && mcv.is_none() && can_build_obj(object) {
                     mcv = Some(index as i32);
                 }
+                continue;
+            }
+            if profile.kind == Kind::Transport
+                && situation.tech_shuttle.is_some_and(|shuttle| shuttle != type_id)
+            {
                 continue;
             }
             if profile.kind == Kind::Transport && profile.flies && !profile.no_manual_enter {
