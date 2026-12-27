@@ -673,3 +673,152 @@ fn renamed_chargers_are_planned_and_sent_only_to_chargeable_buildings() {
         assert!(orders.held(id));
     }
 }
+
+#[test]
+fn airborne_recruits_remain_available_when_foot_infantry_must_wait() {
+    for (fly, restriction, eligible) in [
+        ("yes", "", true),
+        ("no", "", false),
+        ("yes", "LandTargeting=1", false),
+        ("yes", "NavalTargeting=2", false),
+    ] {
+        let (rules, mut sim, owner) = arena_with(
+            12000,
+            &format!(
+                "[InfantryTypes]\n1=LIGHT\n[LIGHT]\nStrength=150\nSpeed=8\nJumpJet={fly}\n{restriction}\nCost=600\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAPILE\nPrimary=Rifle\n"
+            ),
+        );
+        sim.spawn_object("GAPILE", "Russians", 12, 6, 0, &rules)
+            .unwrap();
+        sim.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .grant_veteran_infantry();
+        for x in 8..18 {
+            sim.spawn_object("E1", "Russians", x, 14, 0, &rules)
+                .unwrap();
+        }
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, &sim);
+        let buildings = enemy(&sim, &profiles, "GAWEAP", 2);
+        let situation = Situation {
+            enemy: buildings.clone(),
+            enemy_static: buildings,
+            stranded_army: 1,
+            ..Situation::default()
+        };
+        let tuning = BrainTuning {
+            next_gen: true,
+            ..Default::default()
+        };
+        let (p, _) = plan(
+            &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+        );
+        assert_eq!(
+            p.infantry
+                .contains(&index(&rules, ObjectCategory::Infantry, "LIGHT")),
+            eligible,
+            "{fly}, {restriction}: {:?}",
+            p.infantry
+        );
+        if eligible {
+            let mut waiting = situation;
+            waiting.lift_seats = 1;
+            let mut saving = tuning;
+            saving.infantry_credits = 100_000;
+            sim.spawn_object("GAWEAP", "Russians", 20, 6, 0, &rules)
+                .unwrap();
+            let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+            let factories = Factories::of(&view, &profiles, &rules, &sim);
+            assert!(factories.war_factories > 0);
+            let (p, _) = plan(
+                &sim, &rules, &view, &profiles, &factories, &waiting, &saving,
+            );
+            assert!(
+                !p.infantry
+                    .contains(&index(&rules, ObjectCategory::Infantry, "LIGHT"))
+            );
+            // Keep actual seats ahead of flying recruits, even if the latter
+            // score higher with the barracks promotion and the flight bonus.
+            for x in [12, 14] {
+                sim.spawn_object("GOOD", "Russians", x, 20, 0, &rules)
+                    .unwrap();
+            }
+            waiting.land_reach = true;
+            let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+            let factories = Factories::of(&view, &profiles, &rules, &sim);
+            for threshold in [0, 50] {
+                saving.save_for_best = threshold;
+                let (plan, _) = plan(
+                    &sim, &rules, &view, &profiles, &factories, &waiting, &saving,
+                );
+                assert_eq!(
+                    plan.infantry,
+                    vec![index(&rules, ObjectCategory::Infantry, "E1")]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn gunships_and_flying_infantry_share_one_recruitment_bonus() {
+    let (rules, mut sim, owner) = arena_with(
+        12000,
+        "[InfantryTypes]\n1=LIGHT\n[LIGHT]\nStrength=150\nSpeed=8\nJumpJet=yes\nCost=60\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAPILE\nPrimary=Rifle\n\
+         [FLYER]\nCost=60\nIsSimpleDeployer=yes\nDeployFire=yes\nSecondary=Cannon\n\
+         [VehicleTypes]\n6=PLAIN\n[PLAIN]\nStrength=300\nCost=60\nSpeed=8\nJumpJet=yes\nPrimary=PeaGun\n",
+    );
+    sim.spawn_object("GAPILE", "Russians", 12, 6, 0, &rules)
+        .unwrap();
+    for x in 8..18 {
+        sim.spawn_object("E1", "Russians", x, 14, 0, &rules)
+            .unwrap();
+    }
+    for x in 6..24 {
+        sim.spawn_object("LIGHT", "Russians", x, 16, 0, &rules)
+            .unwrap();
+        if x != 23 {
+            sim.spawn_object("FLYER", "Russians", x, 18, 0, &rules)
+                .unwrap();
+        }
+    }
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let gunship = sim.interner().get("FLYER").unwrap();
+    assert!(profiles.get(gunship).unwrap().mobile_gunship());
+    let buildings = enemy(&sim, &profiles, "GAWEAP", 2);
+    let mut situation = Situation {
+        enemy: buildings.clone(),
+        enemy_static: buildings,
+        stranded_army: 1,
+        ..Situation::default()
+    };
+    let tuning = BrainTuning {
+        next_gen: true,
+        kite_air: true,
+        ..Default::default()
+    };
+    let recruits = |sim: &Simulation, situation: &Situation| {
+        let view = view::View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        plan(
+            sim, &rules, &view, &profiles, &factories, situation, &tuning,
+        )
+        .0
+        .infantry
+        .contains(&index(&rules, ObjectCategory::Infantry, "LIGHT"))
+    };
+    assert!(recruits(&sim, &situation));
+    situation.hold_jets = true;
+    assert!(!recruits(&sim, &situation));
+    situation.hold_jets = false;
+    let plain = profiles.get(sim.interner().get("PLAIN").unwrap()).unwrap();
+    assert!(!plain.mobile_gunship() && plain.rate_vs_buildings() > 0);
+    for name in ["FLYER", "PLAIN"] {
+        let mut full = sim.clone();
+        full.spawn_object(name, "Russians", 23, 18, 0, &rules)
+            .unwrap();
+        assert!(!recruits(&full, &situation), "{name}");
+    }
+}

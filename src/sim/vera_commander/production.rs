@@ -669,6 +669,13 @@ pub(crate) fn plan_with_roster(
     let drone = |profile: &Profile| profile.parasite && !profile.naval;
     let mut aa_cover_cost: i64 = 0;
     let mut line_vehicle_cost: i64 = 0;
+    let can_raid_land = |p: &Profile| {
+        p.flies && !p.airport_bound && p.hits_land && !p.only_submerged && p.hits_ground()
+    };
+    let airborne_infantry = |p: &Profile| {
+        can_raid_land(p) && p.passengers == 0 && !p.repairs() && p.speed > 0
+    };
+    let mut mobile_air_count = 0;
     let mut air_wing_cost: i64 = 0;
     let mut airport_bound: i32 = 0;
     let mut infantry_value: i64 = 0;
@@ -686,6 +693,15 @@ pub(crate) fn plan_with_roster(
             line_vehicle_cost += c;
         }
         if p.flies && !p.airport_bound {
+            // Count every flier eligible for either recruitment bonus once.
+            if can_raid_land(p)
+                && (p.mobile_gunship()
+                    || p.rate_vs_buildings() > 0
+                    || (object.category == crate::map::entities::EntityCategory::Infantry
+                        && airborne_infantry(p)))
+            {
+                mobile_air_count += 1;
+            }
             air_wing_cost += c;
         }
         if p.airport_bound {
@@ -731,25 +747,32 @@ pub(crate) fn plan_with_roster(
         && !needs_cover
         && situation.enemy_air.value * 2 < situation.enemy_units.value
         && line_vehicle_cost < (army.value / 2).max(3500);
-    // When scouting shows a substantial base but little protection
-    // against aircraft, add a flying wing. Stop investing as soon as the
-    // opponent responds, or a third of the army can already fly.
-    let weak_aa = tuning.next_gen
-        && !needs_cover
-        && situation.enemy_static.value >= 1500
-        && situation.enemy.parts().filter_map(|(part, count, _)| {
+    // A larger army can afford to fly against more anti-air cover.
+    // Keep the broader preference for fliers under a third of army value.
+    let air_defense = if tuning.next_gen {
+        situation.enemy.parts().filter_map(|(part, count, _)| {
             let p = profiles.part(part)?;
             p.hits_air().then_some(count * i64::from(p.cost) / 100)
-        }).sum::<i64>() < 1200;
-    let open_sky = weak_aa && air_wing_cost * 3 < army.value.max(4500);
+        }).sum::<i64>()
+    } else {
+        0
+    };
+    let room = tuning.next_gen
+        && !needs_cover
+        && !situation.hold_jets
+        && situation.enemy_static.value >= 1500
+        && wing_room(mobile_air_count, air_wing_cost, army.value, situation.land_reach);
+    let open_sky = room && air_defense < 1200 && air_wing_cost * 3 < army.value.max(4500);
     // A grounded army still needs armor. Over water the same factory can
     // invest more of its budget in gunships that can reach the target.
-    let gunship = |id| profiles.get(id).is_some_and(|p| p.mobile_gunship());
-    let build_wing = weak_aa && tuning.kite_air && !situation.hold_jets
-        && !situation.income_inactive && !needs_armor
-        && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
-        && wing_room(view.army().filter(|u| gunship(u.type_id)).count(),
-            air_wing_cost, army.value, situation.land_reach);
+    let build_fliers = room
+        && air_defense < (army.value / 8).clamp(1200, 4000)
+        && !situation.income_inactive
+        && !situation.save_for_mcv
+        && !situation.wants_mcv
+        && !matches!(situation.approach, Approach::Defend | Approach::LastStand);
+    let build_wing = build_fliers && tuning.kite_air && (!needs_armor || line_vehicle_cost >= 3500);
+    let house = sim.houses().get(&owner);
     let mut plan = Plan::default();
     let mut notes = Vec::new();
     // Infantry's share of the army's worth, in percent: cheap infantry
@@ -1108,19 +1131,22 @@ pub(crate) fn plan_with_roster(
                 && !view.own.iter().any(|u|u.type_id==type_id) {
                 entry.0=entry.0.saturating_mul(2);
             }
-            if needs_cover && profile.hits_air() && !profile.airport_bound {
+            // Only units that actually receive the infiltration promotion.
+            if tuning.next_gen && object.trainable && !profile.naval
+                && kind == UnitChoiceKind::Unit && line_vehicle(profile)
+                && house.is_some_and(|h| h.veteran_units())
+            {
+                entry.0 = entry.0.saturating_mul(3) / 2;
+            }
+            if build_fliers && kind == UnitChoiceKind::Infantry && airborne_infantry(profile) {
+                // The on-foot quota and ferry capacity do not apply to fliers.
+                let trained = object.trainable && house.is_some_and(|h| h.veteran_infantry());
+                entry.0 = entry.0.saturating_mul(if trained { 6 } else { 4 });
+            } else if needs_cover && profile.hits_air() && !profile.airport_bound {
                 entry.0 = entry.0.saturating_mul(3);
-            } else if build_wing
-                && gunship(type_id)
-                && profile.flies
-                && profile.walking_vs.iter().any(|&rate| rate > 0)
-            {
+            } else if build_wing && can_raid_land(profile) && profile.mobile_gunship() {
                 entry.0 = entry.0.saturating_mul(4);
-            } else if open_sky
-                && profile.flies
-                && !profile.airport_bound
-                && profile.rate_vs_buildings() > 0
-            {
+            } else if open_sky && can_raid_land(profile) && profile.rate_vs_buildings() > 0 {
                 entry.0 = entry.0.saturating_mul(3);
             } else if tuning.next_gen
                 && situation.siege_pressure
@@ -1199,10 +1225,16 @@ pub(crate) fn plan_with_roster(
                     && infantry_share >= INFANTRY_SHARE
                     && (!rich || (tuning.smart_macro && infantry_share >= 45))
             };
-            if situation.approach != Approach::LastStand
-                && (enough || infantry_waits || scored.iter().any(|entry| entry.4))
-            {
-                scored.retain(|entry| entry.4);
+            if situation.approach != Approach::LastStand {
+                if infantry_waits || scored.iter().any(|entry| entry.4) {
+                    // Flying bypasses the foot quota only. Keep saving for
+                    // vehicles and give waiting passengers their seats first.
+                    scored.retain(|entry| entry.4);
+                } else if enough {
+                    scored.retain(|entry| {
+                        build_fliers && profiles.get(entry.2).is_some_and(airborne_infantry)
+                    });
+                }
             }
         }
         if want_ship
@@ -1579,10 +1611,10 @@ mod tests;
 #[path = "raid_land_first_tests.rs"]
 mod raid_land_first_tests;
 
-/// Stop the extra preference at two dozen. This is neither a quota nor a
+/// Stop the extra preference at three dozen. This is neither a quota nor a
 /// minimum group size for an attack.
 fn wing_room(count: usize, air: i64, army: i64, land: bool) -> bool {
-    count < 24 && air * 100 < army.max(4500) * if land { 50 } else { 70 }
+    count < 36 && air * 100 < army.max(4500) * if land { 50 } else { 70 }
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -1591,5 +1623,6 @@ fn gunship_wing_grows_past_a_third_without_crowding_out_the_army() {
     assert!(wing_room(20, 22000, 34000, false));
     assert!(!wing_room(20, 22000, 34000, true));
     assert!(wing_room(20, 22000, 50000, true));
-    assert!(!wing_room(24, 26400, 60000, false));
+    assert!(wing_room(24, 26400, 60000, false));
+    assert!(!wing_room(36, 39600, 90000, false));
 }
