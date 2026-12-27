@@ -395,3 +395,101 @@ fn vera_ai_keeps_no_ore_for_ore_under_a_tree() {
     scene.rescan_now();
     assert!(!scene.latched(), "ore on a free cell");
 }
+
+#[test]
+fn parked_harvester_recovers_when_only_its_refinery_can_see_ore() {
+    let Some(mut scene) = rescan_scene(AiProfile::Vera, 128, &[], false) else {
+        return;
+    };
+    let miner = spawn(&mut scene.sim, &scene.rules, "HARV", "Russians", 90, 30);
+    scene.frames(500);
+    assert!(scene.latched());
+    assert!(scene.sim.entities().get(miner).unwrap().is_useless());
+    let ore = (24, 12);
+    scene.ore(&[ore]);
+    scene.rescan_now();
+    assert!(!scene.latched());
+    for _ in 0..(RESCAN_FRAMES * 4) {
+        scene.frames(1);
+        if bales_at(&scene.sim, ore.0, ore.1) < 11 {
+            return;
+        }
+    }
+    let unit = scene.sim.entities().get(miner).unwrap();
+    panic!(
+        "ore untouched after four rescan periods, miner at {:?}, latched={}",
+        (unit.position.rx(), unit.position.ry()),
+        scene.latched()
+    );
+}
+
+#[test]
+fn a_parked_harvester_needs_its_own_route_to_the_refinery_field() {
+    let water: Vec<_> = (0..128)
+        .flat_map(|y| (55..=57).map(move |x| (x, y)))
+        .collect();
+    let Some(mut scene) = rescan_scene(AiProfile::Vera, 128, &water, false) else {
+        return;
+    };
+    let miner = spawn(&mut scene.sim, &scene.rules, "HARV", "Russians", 90, 30);
+    let reachable = spawn(&mut scene.sim, &scene.rules, "HARV", "Russians", 25, 95);
+    scene.frames(500);
+    assert!(scene.sim.entities().get(miner).unwrap().is_useless());
+    assert!(scene.sim.entities().get(reachable).unwrap().is_useless());
+    scene.ore(&[(24, 12)]);
+    scene.rescan_now();
+    assert!(!scene.latched(), "the refinery can reach the field");
+    let retry = |scene: &Scene, id| {
+        let sim = &scene.sim;
+        super::no_ore_rescan::OreReach::new(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            &sim.map,
+            &scene.rules,
+            Some(overlay_registry_with_land()),
+        )
+        .refinery_ore_after_miss(
+            &sim.houses,
+            sim.session.rule_policy(),
+            &*sim.team_script_vm,
+            &sim.ext_modules,
+            id,
+        )
+    };
+    assert_eq!(retry(&scene, miner), None, "the miner is across water");
+    // Both miners resumed, then the stranded one missed first.
+    scene.latch();
+    assert_eq!(retry(&scene, reachable), Some((24, 12)));
+    scene
+        .rules
+        .object_mut_for_test("NAREFN")
+        .unwrap()
+        .dock_unload = false;
+    assert_eq!(
+        retry(&scene, reachable),
+        None,
+        "a refinery that cannot accept cargo"
+    );
+    scene
+        .rules
+        .object_mut_for_test("NAREFN")
+        .unwrap()
+        .dock_unload = true;
+    assert_eq!(retry(&scene, reachable), Some((24, 12)));
+    use vera20k_wasm_ext_abi::{DOMAIN_PRODUCTION, Status};
+    assert_eq!(
+        scene
+            .sim
+            .claim_for_test("Russians", DOMAIN_PRODUCTION as u8, &scene.rules),
+        Status::Ok
+    );
+    assert_eq!(
+        retry(&scene, reachable),
+        None,
+        "the module directs this economy"
+    );
+}

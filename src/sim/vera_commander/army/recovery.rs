@@ -118,6 +118,7 @@ pub(super) fn pull_back(
             && !orders.held(unit.id) && fire(unit.cell, kit) == 0).then_some((unit, kit))
     }).collect();
     wounded.sort_by_key(|(u, p)| (i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
+    let mut shore_cells = BTreeSet::new();
     for (u, p) in wounded {
         if orders.held(u.id) {
             continue;
@@ -144,9 +145,13 @@ pub(super) fn pull_back(
                     .orders
                     .get(&u.id)
                     .is_some_and(|o| matches!(o.kind, ATTACK | ATTACK_MOVE | MOVE)));
+        let at_shore = naval && (state.orders.get(&u.id)
+            .is_some_and(|o| o.kind == super::shore::APPROACH)
+            || mechanics.iter().any(|(m, _)| state.orders.get(&m.id)
+                .is_some_and(|o| o.kind == ATTACK && o.target == u.id)));
         let quiet = incoming == 0
             && !engaged
-            && (!out_with_attack(state, u.id) || distance_sq(u.cell, view.base_center) <= 18 * 18);
+            && (at_shore || !out_with_attack(state, u.id) || distance_sq(u.cell, view.base_center) <= 18 * 18);
         if !needs_service(u.hp, p.hp, incoming, quiet) {
             continue;
         }
@@ -171,6 +176,51 @@ pub(super) fn pull_back(
                     b.id,
                 )
             });
+        if naval && !p.underwater && bay.is_none() {
+            let pair = mechanics.iter().filter(|(m, kit)| {
+                m.kind == Kind::Vehicle && !orders.held(m.id) && m.id != u.id
+                    && kit.repair[p.armor] > 0 && kit.repair_range >= 1
+                    && distance_sq(m.cell, u.cell) <= 64 * 64
+            }).filter_map(|&(m, kit)| {
+                let (sea, land) = super::shore::rendezvous(
+                    sim, profiles, u, m, orders,
+                    |sea, bank| {
+                        let available = |cell: (u16, u16), id| {
+                            !shore_cells.contains(&cell)
+                                && sim.occupancy().get(cell.0, cell.1).is_none_or(|occ| {
+                                    occ.iter_layer(MovementLayer::Ground).all(|o| o.entity_id == id)
+                                })
+                        };
+                        available(sea, u.id) && available(bank, m.id)
+                            && fire(sea, p) == 0 && fire(bank, kit) == 0
+                    },
+                )?;
+                Some((m, sea, land))
+            }).min_by_key(|(m, sea, _)| (distance_sq(u.cell, *sea), m.id));
+            if let Some((m, sea, land)) = pair {
+                shore_cells.insert(sea);
+                shore_cells.insert(land);
+                if u.cell != sea {
+                    orders.shore_move(state, u, sea);
+                } else if matches!(u.mission, Some(MissionType::Move | MissionType::Attack)) {
+                    orders.push([Command::Stop { entity_id: u.id }]);
+                    state.orders.remove(&u.id);
+                }
+                if m.cell != land {
+                    orders.move_to_exact(state, m, land);
+                } else if u.cell == sea {
+                    orders.issue_attack(state, &[m], u.id);
+                } else if matches!(m.mission, Some(MissionType::Move | MissionType::Attack)) {
+                    orders.push([Command::Stop { entity_id: m.id }]);
+                    state.orders.remove(&m.id);
+                }
+                for id in [m.id, u.id] {
+                    orders.hold(id);
+                    resting.insert(id);
+                }
+                continue;
+            }
+        }
         let mechanic = mechanics.iter().filter_map(|&(m, kit)| {
             (!naval && m.id != u.id && !orders.held(m.id) && kit.repair[p.armor] > 0
                 && reachable(m.cell)).then_some(m)
