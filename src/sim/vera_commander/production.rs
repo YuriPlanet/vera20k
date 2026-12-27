@@ -710,7 +710,7 @@ pub(crate) fn plan_with_roster(
     let air_target = incoming.first().and_then(|e| profiles.get(e.type_id));
     // Restrict both the normal naval score and priority builds to seas
     // reached by a friendly shipyard. Aircraft can cross between seas.
-    let yards: Vec<_> = if !incoming.is_empty() && factories.naval_yards > 0 {
+    let yards: Vec<_> = if tuning.next_gen && !tuning.turtle && factories.naval_yards > 0 {
         view.own.iter()
             .filter(|u| profiles.get(u.type_id).is_some_and(|p| p.naval_factory))
             .filter_map(|u| super::army::zone_cell(
@@ -1413,25 +1413,48 @@ pub(crate) fn plan_with_roster(
         }
     }
     if !situation.save_for_mcv && !situation.wants_mcv && !situation.income_inactive {
-        for e in incoming {
+        use super::army::counterbattery::{hunter, same_sea, specialist};
+        // Start a small screen before the first salvo. Count threats and
+        // available interceptors separately for each connected body of water.
+        let mut threats = incoming;
+        let urgent = !threats.is_empty();
+        if !urgent && !yards.is_empty() && !land_raid(view, profiles) {
+            threats.extend(view.contacts().filter(|e| e.kind == Kind::Naval && !e.invulnerable
+                && profiles.get(e.type_id).is_some_and(|p| p.hits_ships)
+                && yards.iter().any(|&cell| same_sea(sim, cell, e.cell))));
+        }
+        threats.sort_by_key(|e| (!profiles.get(e.type_id).is_some_and(|p| p.underwater), e.id));
+        let mut checked = Vec::new();
+        for e in &threats {
             let Some(target) = profiles.get(e.type_id) else {continue};
-            let hunter = |p:&Profile| p.kind==Kind::Naval && p.rate_vs(target)>0
-                && (!p.only_submerged || target.underwater);
-            let response_range = if target.underwater { 64 } else { 32 };
-            if view.army().any(|u| !u.docked && profiles.get(u.type_id).is_some_and(hunter)
-                && distance_sq(u.cell, e.cell) <= response_range * response_range
-                && super::army::counterbattery::same_sea(sim,u.cell,e.cell)) {continue;}
+            if checked.iter().any(|&(at, ty)| ty == e.type_id && same_sea(sim, at, e.cell)) {continue;}
+            checked.push((e.cell,e.type_id));
+            let demand = threats.iter().filter(|other| same_sea(sim, other.cell,e.cell)).take(4).count();
+            let needed = if urgent { 2*demand } else { demand.min(2) };
+            let fleet: Vec<_> = view.own.iter().filter(|u| u.kind==Kind::Naval && !u.docked
+                && (!urgent || distance_sq(u.cell,e.cell)<=64*64)
+                && same_sea(sim,u.cell,e.cell)).filter_map(|u| profiles.get(u.type_id))
+                .filter(|p| hunter(p,target)).collect();
             let best = profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
                 .filter_map(|&(_,id,_)|sim.interner().object_type(id,rules))
                 .filter(|ty|can_build_obj(ty))
                 .filter_map(|ty|{
                     let p=profiles.get(sim.interner().get(&ty.id)?)?;
+                    if !hunter(p,target) {return None;}
                     let cost=cost_of(sim.interner(),sim.houses(),owner,ty,rules).max(1);
-                    if !hunter(p) || money < situation.building_reserve.saturating_add(cost) {return None;}
                     let index=rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle,&ty.id)?;
-                    Some((!target.underwater || ty.sensors, p.rate_vs(target).saturating_mul(1000)/i64::from(cost),std::cmp::Reverse(index)))
-                }).max();
-            if let Some((_,_,std::cmp::Reverse(index)))=best {
+                    let rate = p.rate_vs(target);
+                    let close = p.ground_range <= 2;
+                    let peers = fleet.iter().filter(|q| (q.ground_range <= 2)==close).count();
+                    let diversity = if close {fleet.len() > 0 && peers*2 < fleet.len()} else {peers==0};
+                    let rank = (specialist(p), !target.underwater || ty.sensors,
+                        diversity, rate.saturating_mul(1000)/i64::from(cost),std::cmp::Reverse(index));
+                    Some((rank, cost, p, index))
+                }).max_by_key(|r|r.0);
+            if let Some((_,cost,p,index))=best {
+                let ready = fleet.iter().filter(|q| (!specialist(p) || specialist(q))
+                    && q.rate_vs(target).saturating_mul(4) >= p.rate_vs(target)).count();
+                if ready >= needed || money < situation.building_reserve.saturating_add(cost) {continue;}
                 plan.naval.retain(|&id| id != index);
                 plan.naval.insert(0, index);
                 plan.lead[1] = 1;
@@ -1465,7 +1488,7 @@ pub(crate) fn plan_with_roster(
     // Advertise the first amphibious tank only when there is a factory,
     // a surface target and enough money for the unlock and the tank.
     // The chooser checks prerequisites again before starting production.
-    if tuning.next_gen && !situation.land_reach && !situation.wants_mcv
+    if tuning.next_gen && naval_target.is_none() && !situation.land_reach && !situation.wants_mcv
         && !needs_cover && !situation.income_inactive && factories.war_factories > 0
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
         && situation.enemy_static.value > 0

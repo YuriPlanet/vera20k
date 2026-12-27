@@ -83,14 +83,14 @@ pub(super) fn respond(
         targets.push((!siege, e.hp, e.id, e, p));
     }
     targets.sort_by_key(|t| (t.0, t.1, t.2));
-    for (_, _, _, e, p) in targets {
+    for (support, _, _, e, p) in targets {
         let mut ships: Vec<_> = fleet
             .iter()
             .copied()
             .filter(|s| {
                 !orders.held(s.id)
                     && !s.docked
-                    && distance_sq(s.cell, e.cell) <= if p.underwater { 64 * 64 } else { 32 * 32 }
+                    && distance_sq(s.cell, e.cell) <= if !support || p.underwater { 64 * 64 } else { 32 * 32 }
                     && (!p.underwater || same_sea(sim, s.cell, e.cell))
                     && profiles.get(s.type_id).is_some_and(|gun| {
                         let r = gun.ground_range.clamp(1, 32);
@@ -102,7 +102,9 @@ pub(super) fn respond(
                     })
             })
             .collect();
-        ships.sort_by_key(|s| (distance_sq(s.cell, e.cell), s.id));
+        ships.sort_by_key(|s| (
+            !profiles.get(s.type_id).is_some_and(specialist),
+            distance_sq(s.cell, e.cell), s.id));
         ships.truncate(3);
         if ships.is_empty() {
             continue;
@@ -110,4 +112,34 @@ pub(super) fn respond(
         orders.attack(state, &ships, e);
         fleet.retain(|s| !ships.iter().any(|u| u.id == s.id));
     }
+}
+
+
+/// Prefer a dedicated ship killer over an AA picket or another bomber.
+pub(crate) fn hunter(p: &Profile, target: &Profile) -> bool {
+    p.kind == Kind::Naval && p.hits_ships && p.speed > 0 && p.rate_vs(target) > 0
+        && (!p.only_submerged || target.underwater)
+}
+
+pub(crate) fn specialist(p: &Profile) -> bool {
+    !p.hits_air() && p.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn retail_interceptors_are_distinct_from_bombardment_and_air_cover() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {return};
+    let r=&retail.rules;
+    let mut sim=crate::sim::arena_fixture::rival_arena_with_size(r,7,64);
+    sim.intern_rule_type_ids(r);
+    sim.resolve_type_handles(r);
+    let ps=Profiles::new(sim.interner(),r);
+    let get=|s:&str|ps.get(sim.interner().get(s).unwrap()).unwrap();
+    for name in ["DEST","SUB","SQD"] {
+        let p=get(name);
+        assert!(hunter(p,get("DRED")) && specialist(p), "{name}");
+    }
+    for name in ["HYD","DRED","CARRIER"] {assert!(!specialist(get(name)));}
+    assert!(!hunter(get("HYD"),get("BSUB")));
+    assert!(hunter(get("DEST"),get("BSUB")));
 }
