@@ -359,9 +359,15 @@ describe('Host room settings', () => {
           pid: 7778, mode: 'online', label: 'Online', exitCode: 1, result: 'failed', reason: null, failure: null,
           rulesParts: null, durationSeconds: 3, frames: 0, watch: false, logTail: null, runDir: '/tmp/run', ...over,
         });
+      const running = (secondsAgo: number) => {
+        app.state.engine.running = {
+          pid: 7778, mode: 'online', label: 'Online', runDir: '/tmp/run', startedEpochMs: Date.now() - secondsAgo * 1000,
+        } as never;
+      };
       const start = async () => {
         event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
         await flushAsync();
+        running(3);
       };
 
       it('gives the start back if the match had not begun', async () => {
@@ -384,7 +390,20 @@ describe('Host room settings', () => {
           mocks.fetchRejoinOffer.mockRejectedValueOnce(new Error('locked'));
         }, {}],
         ['frames were played', async () => {}, { frames: 900 }],
-        ['it ran past the connection window', async () => {}, { durationSeconds: 61 }],
+        // A crash leaves no report, so its frames and play time read as zero.
+        ['it crashed long after the start', async () => running(1200), { durationSeconds: 0 }],
+        ['its start time is unknown', async () => { app.state.engine.running = null; }, {}],
+        ['the lobby confirms play while the record is read', async () => {
+          mocks.fetchRejoinOffer.mockImplementationOnce(async () => {
+            event('timing_confirmed', { match_id: matchId, pings: [20, 30] });
+            return null;
+          });
+        }, {}],
+        ['the player had already come back once', async () => {
+          app.state.engine.running = null;
+          await app.triggerResumeOnlineMatch();
+          running(3);
+        }, {}],
       ])('keeps the place in the match if %s', async (_why, arrange, over) => {
         await start();
         await arrange();
@@ -413,6 +432,58 @@ describe('Host room settings', () => {
       expect(rm.activeMatchId).toBeNull();
       expect(app.state.online.resumableMatch).toBeNull();
       expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+    });
+
+    it('leaves a Quick Match whose cancellation arrived although the reply was lost', async () => {
+      const rm = app.state.online.room;
+      rm.isQuickMatch = true;
+      mocks.launchOnlineMatch.mockRejectedValueOnce(new Error('Game file is missing'));
+      mocks.sendLobbyCommand.mockImplementationOnce(async () => {
+        event('start_rejected', { message: 'A player cancelled the game start.' });
+        throw new Error('Lobby command failed: reply lost');
+      });
+      event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+      await flushAsync();
+      expect(rm.inRoom).toBe(false);
+      expect(rm.activeMatchId).toBeNull();
+    });
+
+    it('does not let a late failure end the next match', async () => {
+      const rm = app.state.online.room;
+      const next = '88888888-2222-3333-4444-555555555555';
+      const users = [{ name: 'Halvor' }, { name: 'Tanya' }];
+      rm.isQuickMatch = true;
+      mocks.launchOnlineMatch.mockRejectedValueOnce(new Error('Game file is missing'));
+      mocks.sendLobbyCommand.mockImplementationOnce(async () => {
+        event('game_started', { match_id: next, users });
+        throw new Error('Lobby command failed: offline');
+      });
+      event('game_started', { match_id: matchId, users });
+      await flushAsync();
+      expect(rm.inRoom).toBe(true);
+      expect(rm.activeMatchId).toBe(next);
+      expect(app.state.online.resumableMatch?.matchId).toBe(next);
+      event('start_rejected', { message: 'A player did not connect.' });
+      expect(rm.inRoom).toBe(true);
+      expect(rm.activeMatchId).toBe(next);
+    });
+
+    it('lets a guest press Ready after a mismatch, whose end the lobby never announces', async () => {
+      const rm = app.state.online.room;
+      Object.assign(rm, {
+        isHost: false, hostName: 'Tanya', autoReady: false, readyMap: {}, readyTogglePending: false,
+        pendingReadyPayload: { revision: rm.revision },
+      });
+      app.state.activeRoom.seats[0].isHost = false;
+      app.state.activeRoom.seats[1].isHost = true;
+      rm.compatibility.set('Halvor', 'rulesMismatch');
+      app.openActiveRoom();
+      const ready = document.getElementById('room-guest-ready-btn') as HTMLButtonElement;
+      expect(ready.disabled).toBe(false);
+      ready.click();
+      await flushAsync();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('ready', expect.objectContaining({ ready: true }));
+      expect(document.getElementById('room-guest-ready-btn')!.textContent).toContain('CANCEL');
     });
 
     it('gives the start back when this player\'s game cannot open', async () => {

@@ -891,6 +891,7 @@ export function createEngineController(deps: EngineControllerDeps) {
   }
 
   function handleEngineExit(ev: EngineExitEvent): void {
+    const startedEpochMs = state.engine.running?.startedEpochMs;
     state.engine.running = null;
     // Game Options may have been explicitly edited in the game.
     void loadMatchDefaults(true).then(() => {
@@ -994,9 +995,11 @@ export function createEngineController(deps: EngineControllerDeps) {
             'warning'
           );
         // A game that closed before play began leaves the others waiting for it.
+        // A crash reports no frames or play time, so go by the clock.
+        const ranSeconds = startedEpochMs ? (Date.now() - startedEpochMs) / 1000 : Infinity;
         const unstarted =
           !cleanlyFinished && Boolean(prevResumable) && !prevResumable?.pingsConfirmed &&
-          !ev.frames && ev.durationSeconds <= CONNECTION_WINDOW_SECONDS;
+          !ev.frames && ranSeconds >= 0 && ranSeconds <= CONNECTION_WINDOW_SECONDS;
         if (cleanlyFinished) {
           state.online.resumableMatch = null;
         } else if (prevResumable && unstarted) {

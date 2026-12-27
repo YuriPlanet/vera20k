@@ -80,7 +80,7 @@ import {
   type RoomSeat,
 } from '../state/catalog';
 import { persistConfig, recordRecentMap } from '../state/persistence';
-import { allParticipantsReady, participantReadiness, resetRoomReports } from '../features/roomReadiness';
+import { allParticipantsReady, participantReadiness, resetRoomReports, withoutNotices } from '../features/roomReadiness';
 import { createRoomNotices } from '../features/roomNotices';
 import { playText } from '../features/playText';
 import {
@@ -1050,8 +1050,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       !payload ||
       payload.revision !== rm.revision ||
       rm.localSync !== null ||
-      rm.mapStatusMap[localName] !== 1 ||
-      rm.compatibility.has(localName)
+      rm.mapStatusMap[localName] !== 1
     ) {
       return;
     }
@@ -1420,10 +1419,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
 
     // The lobby refuses a start until every player has reported ready, also
-    // when their launchers do it for them. It never says when a version or
-    // rules difference is gone, so leave judging those to the lobby.
+    // when their launchers do it for them.
     if (!rm.isQuickMatch) {
-      const participants = participantReadiness({ ...rm, compatibility: new Map() }, r, true);
+      const participants = participantReadiness(withoutNotices(rm), r, true);
       const accounted = new Set([...participants.keys()].map((name) => name.toLowerCase()));
       const everyoneReady =
         [...participants.values()].every((status) => status === 'ready') &&
@@ -1503,12 +1501,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
-  // Set while this launcher gives a start back, whose own `start_rejected`
-  // must not replace the reason already on screen.
-  let abandoningStart = false;
-  // A start this launcher could not give back. The lobby's own
-  // `start_rejected` then ends it.
-  let unreturnedStart = '';
+  // The start this launcher is giving back. Its own `start_rejected` must not
+  // replace the reason already on screen.
+  let returningStart: { rejected: boolean } | null = null;
+  // A start it could not give back. The lobby's own `start_rejected` ends it.
+  let unreturnedStart: { matchId: string; channelId: string } | null = null;
 
   /** The lobby has committed this match for everyone. Without this player's
    * game the others would wait out the whole connection window, so finish the
@@ -1516,30 +1513,33 @@ export function createOnlineController(deps: OnlineControllerDeps) {
    * the room. Never for a match in play, which it would end for this player. */
   async function abandonStart(matchId: string): Promise<void> {
     const rm = state.online.room;
-    if (!matchId || (rm.activeMatchId !== matchId && state.online.resumableMatch?.matchId !== matchId)) return;
-    abandoningStart = true;
+    const { channelId } = rm;
+    const held = () => rm.activeMatchId === matchId || state.online.resumableMatch?.matchId === matchId;
+    if (!matchId || !held()) return;
+    const returning = { rejected: false };
+    returningStart = returning;
     try {
       applyLobbyEvents(await sendLobbyCommand('finish', { match_id: matchId, back_to_room: !rm.isQuickMatch }));
     } catch (err) {
       // Another player, or this player's own game, can have cancelled it first.
-      if (!String(err).includes('unknown_match')) {
-        unreturnedStart = matchId;
+      if (!returning.rejected && !String(err).includes('unknown_match')) {
+        if (held()) unreturnedStart = { matchId, channelId };
         return;
       }
     } finally {
-      abandoningStart = false;
+      if (returningStart === returning) returningStart = null;
     }
-    dropStart(matchId);
+    dropStart(matchId, channelId);
     renderAll();
   }
 
   /** Forget a start that is over before it became a match. */
-  function dropStart(matchId: string): void {
+  function dropStart(matchId: string, channelId: string): void {
     const rm = state.online.room;
-    unreturnedStart = '';
     if (rm.activeMatchId === matchId) rm.activeMatchId = null;
     if (state.online.resumableMatch?.matchId === matchId) state.online.resumableMatch = null;
-    if (!rm.isQuickMatch) return;
+    // A newer match or room is none of its business.
+    if (!rm.isQuickMatch || rm.activeMatchId || rm.channelId !== channelId) return;
     // The pair would start again as soon as both were ready, and fail again.
     clearLiveRoomState();
     void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
@@ -1550,8 +1550,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   /** The game closed without a sign that the match had begun. Its own record
    * of a match in play settles it, as the lobby's word can have been missed. */
   async function abandonUnstartedMatch(matchId: string): Promise<boolean> {
-    const played = await fetchRejoinOffer().then((offer) => offer?.matchId === matchId, () => true);
-    if (played) return false;
+    const recorded = await fetchRejoinOffer().then((offer) => offer?.matchId === matchId, () => true);
+    const match = state.online.resumableMatch;
+    if (recorded || (match?.matchId === matchId && match.pingsConfirmed)) return false;
     await abandonStart(matchId);
     return true;
   }
@@ -1565,7 +1566,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const matchId = String(payload.match_id || '');
     // A repeated start fails because this match's own game is already open.
     const alreadyOpen = Boolean(state.engine.running) && state.online.resumableMatch?.matchId === matchId;
-    unreturnedStart = '';
+    unreturnedStart = null;
     rm.activeMatchId = matchId;
     rm.compatibility.clear();
     triggerLobbyCue(
@@ -1752,6 +1753,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         }
       }
       state.online.rejoinOffer = null;
+      // A place the lobby gave back is worth keeping, whatever happens next.
+      if (rmMatch) rmMatch.pingsConfirmed = true;
       state.online.room.activeMatchId = match.matchId;
       showToast(
         L(
@@ -2795,9 +2798,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         // while that game is still open.
         if (state.online.resumableMatch || unreturnedStart) structuralDirty = true;
         state.online.resumableMatch = null;
-        if (unreturnedStart) dropStart(unreturnedStart);
+        if (returningStart) returningStart.rejected = true;
+        if (unreturnedStart) dropStart(unreturnedStart.matchId, unreturnedStart.channelId);
         else if (!rm.isQuickMatch) rm.activeMatchId = null;
-        if (!abandoningStart) {
+        unreturnedStart = null;
+        if (!returningStart) {
           const reason = String(p.message || 'Match start was rejected.');
           triggerLobbyCue(
             'roomAlert',

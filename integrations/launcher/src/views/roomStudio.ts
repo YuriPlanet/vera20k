@@ -3,7 +3,7 @@ import { freshRoomOptions } from '../state/store';
 import { persistConfig } from '../state/persistence';
 import { renderRuleSummary } from '../features/ruleSummary';
 import { playText } from '../features/playText';
-import { participantReadiness, roomReadiness, type Readiness } from '../features/roomReadiness';
+import { participantReadiness, roomReadiness, withoutNotices, type Readiness } from '../features/roomReadiness';
 import { speedCodes } from '../ui/matchChoices';
 import {
   resumeLobbyMatch,
@@ -167,14 +167,13 @@ function paintReadiness(stage: HTMLElement, live: boolean) {
   const readyBtn = stage.querySelector<HTMLButtonElement>('#room-guest-ready-btn');
   if (readyBtn) {
     const self = participants.get(me) ?? roomReadiness(rm, me, true, false);
-    const isReady = self === 'ready';
+    const isReady = roomReadiness(withoutNotices(rm), me, true, false) === 'ready';
     const hasVerifiedPayload = rm.pendingReadyPayload?.revision === rm.revision;
     const canToggle =
       !rm.readyTogglePending &&
       hasVerifiedPayload &&
       rm.localSync === null &&
-      rm.mapStatusMap[me] === 1 &&
-      !rm.compatibility.has(me);
+      rm.mapStatusMap[me] === 1;
     readyBtn.disabled = !canToggle;
     readyBtn.dataset.readiness = self;
     readyBtn.classList.toggle('btn-amber', !isReady);
