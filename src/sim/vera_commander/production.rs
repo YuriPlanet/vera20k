@@ -160,6 +160,8 @@ pub(crate) struct Situation {
     pub siege_pressure: bool,
     /// Commander wants one Allied Spy to infiltrate an enemy building (`MultiTactics=`).
     pub wants_spy: bool,
+    /// Over water, the requested spy must fit the available aircraft.
+    pub spy_passenger: Option<InternedId>,
     /// The unit that sees through disguises it wants one more of at home
     /// (`SpyWatch=`, [`super::army::spy_watch`]).
     pub detector: Option<InternedId>,
@@ -943,7 +945,10 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             if tuning.multi_tactics && profile.spy {
-                if situation.wants_spy && spy.is_none() && can_build_obj(object) {
+                if situation.wants_spy && spy.is_none()
+                    && situation.spy_passenger.is_none_or(|id| id == type_id)
+                    && can_build_obj(object)
+                {
                     spy = Some(index as i32);
                 }
                 continue;

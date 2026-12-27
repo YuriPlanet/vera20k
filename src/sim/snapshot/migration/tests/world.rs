@@ -1883,3 +1883,51 @@ fn older_armies_keep_landing_history_without_a_reserved_engineer_ride() {
     let active = save_codec::serialize(&army).unwrap();
     assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
 }
+
+#[test]
+fn older_armies_keep_their_transports_without_new_passenger_raids() {
+    use crate::sim::commander_state::{ArmyState, Insertion, TechRide};
+
+    let mut army = ArmyState {
+        tech_ride: Some(TechRide {
+            carrier: 17,
+            engineer: 21,
+            target: 99,
+            since: 600,
+            loaded: true,
+            returning: false,
+        }),
+        ..Default::default()
+    };
+    let previous = previous_layout(0x8C1D_CCA7).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, army);
+    army.spy_goals.insert(13, 28);
+    army.insertion_retry = 840;
+    army.insertions.push(Insertion {
+        passenger: 13,
+        carrier: 77,
+        target: 28,
+        spy: true,
+        since: 180,
+        boarded: true,
+        turning: Some((32, 26)),
+        released: None,
+        captor: None,
+    });
+    army.insertions.push(Insertion {
+        passenger: 18,
+        carrier: 78,
+        target: 37,
+        since: 180,
+        boarded: true,
+        released: Some(780),
+        captor: Some(4),
+        ..Default::default()
+    });
+    let active = save_codec::serialize(&army).unwrap();
+    assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}

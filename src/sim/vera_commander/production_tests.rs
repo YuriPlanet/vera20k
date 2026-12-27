@@ -923,3 +923,54 @@ fn an_engineer_shuttle_only_justifies_a_yard_for_an_eligible_craft() {
         assert_eq!(need, expected, "{owner_name} {level}");
     }
 }
+
+#[test]
+fn spies_cross_water_only_with_a_lift_that_accepts_the_chosen_type() {
+    let (rules, mut sim, owner) = arena_with(
+        4000,
+        "[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [VehicleTypes]\n6=COURIER\n[COURIER]\nStrength=300\nPassengers=3\nSizeLimit=1\n\
+         MovementZone=Fly\nJumpJet=yes\nSpeed=9\n\
+         [InfantryTypes]\n1=LARGE\n2=SMALL\n\
+         [LARGE]\nStrength=70\nCost=600\nSpeed=4\nSize=2\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+         [SMALL]\nStrength=70\nCost=800\nSpeed=4\nSize=1\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n",
+    );
+    sim.spawn_object("GAPILE", "Russians", 5, 7, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let pick = |sim: &Simulation| {
+        let view = View::read(sim, &rules, &profiles, owner, false, true).unwrap();
+        let roster = PlayerBuildRoster::of(sim, &rules, owner);
+        let spy = crate::sim::vera_commander::army::insertion::spy_for_ride(
+            sim,
+            &rules,
+            &view,
+            &profiles,
+            &Default::default(),
+            &roster,
+        )?;
+        let situation = Situation {
+            wants_spy: true,
+            spy_passenger: Some(spy),
+            ..Default::default()
+        };
+        let tuning = BrainTuning {
+            next_gen: true,
+            multi_tactics: true,
+            ..Default::default()
+        };
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        let plan = plan(
+            sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+        )
+        .0;
+        plan.infantry.first().copied()
+    };
+    assert_eq!(pick(&sim), None);
+    sim.spawn_object("COURIER", "Russians", 9, 8, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        pick(&sim),
+        Some(index(&rules, ObjectCategory::Infantry, "SMALL"))
+    );
+}

@@ -308,19 +308,6 @@ impl std::hash::Hash for Strategy {
     }
 }
 
-/// One infiltrator per transport. The building ID stays fixed through capture.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Insertion {
-    pub passenger: u64,
-    pub carrier: u64,
-    pub target: u64,
-    pub spy: bool,
-    pub since: u32,
-    pub boarded: bool,
-    pub turning: Option<(u16,u16)>,
-    pub released: Option<u32>,
-}
-
 /// One independently staged assault, persisted across commander updates.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FrontOrder {
@@ -345,6 +332,21 @@ pub struct TechRide {
     pub returning: bool,
 }
 
+/// One infiltrator per transport. The building ID stays fixed through capture.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Insertion {
+    pub passenger: u64,
+    pub carrier: u64,
+    pub target: u64,
+    pub spy: bool,
+    pub since: u32,
+    pub boarded: bool,
+    pub turning: Option<(u16, u16)>,
+    pub released: Option<u32>,
+    /// A sale needs a fresh capture by the infantry type sent on this raid.
+    pub captor: Option<i32>,
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -366,7 +368,7 @@ pub struct ArmyState {
     #[serde(default)]
     pub pending_sales: BTreeMap<u64, u32>,
     #[serde(default)]
-    pub spy_goals: BTreeMap<u64,u64>,
+    pub spy_goals: BTreeMap<u64, u64>,
     #[serde(default)]
     pub insertion_retry: u32,
     /// Whether its land units reach the enemy base, and when it last looked.

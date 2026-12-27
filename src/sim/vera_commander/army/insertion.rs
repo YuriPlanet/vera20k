@@ -1,6 +1,7 @@
 //! Small raids use ordinary boarding, movement, unloading and capture commands.
 use super::*;
 use crate::sim::commander_state::Insertion;
+use crate::sim::production::can_sell_building;
 type Cell = (u16, u16);
 
 fn prize(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, e: &Seen) -> bool {
@@ -21,26 +22,114 @@ fn prize(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, e: &Seen) -> bo
         })
 }
 
-fn carrier(profiles: &Profiles, u: &Own, spy: bool) -> bool {
-    !u.docked && !u.in_team && u.passengers == 0 && profiles.get(u.type_id).is_some_and(|p|
-        p.passengers > 0 && !p.no_manual_enter && !p.naval && p.speed > 0
-            && if p.flies { spy && !p.airport_bound } else { !spy || p.gunner || p.passengers == 1 })
+pub(super) fn reserved(state: &ArmyState, id: u64) -> bool {
+    state
+        .insertions
+        .iter()
+        .any(|r| r.passenger == id || (r.released.is_none() && r.carrier == id))
 }
 
-pub(crate) fn opportunity(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles) -> bool {
+fn available(v: &View, p: &Profiles, s: &ArmyState, u: &Own, spy: bool) -> bool {
+    !u.docked
+        && !u.in_team
+        && !u.deployed
+        && !u.deploy_transitioning
+        && u.passengers == 0
+        && !matches!(u.mission, Some(MissionType::Attack | MissionType::Unload))
+        && !out_with_attack(s, u.id)
+        && s.tech_ride.is_none_or(|ride| ride.carrier != u.id)
+        && !tech_rides::committed_to_trip(v, s, u)
+        && !s.boarding.values().any(|&(id, _)| id == u.id)
+        && !s.guard.contains(&u.id)
+        && !s.pickets.iter().any(|&(id, _)| id == u.id)
+        && !s.raiders.contains_key(&u.id)
+        && !s
+            .hunt
+            .as_ref()
+            .is_some_and(|hunt| hunt.units.contains(&u.id))
+        && s.scout != Some(u.id)
+        && !reserved(s, u.id)
+        && p.get(u.type_id).is_some_and(|ty| {
+            ty.passengers > 0
+                && !ty.no_manual_enter
+                && !ty.naval
+                && ty.speed > 0
+                && if ty.flies {
+                    spy && !ty.airport_bound && u.kind == Kind::Transport
+                } else {
+                    (u.kind == Kind::Vehicle
+                        || (u.kind == Kind::Transport && !tech_rides::crosses(ty)))
+                        && (!spy || ty.gunner || ty.passengers == 1)
+                }
+        })
+}
+
+pub(crate) fn opportunity(
+    sim: &Simulation,
+    rules: &RuleSet,
+    v: &View,
+    p: &Profiles,
+    s: &ArmyState,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+) -> bool {
+    let Some(rider) = p
+        .production_candidates(crate::sim::ai_unit_choice::UnitChoiceKind::Infantry)
+        .iter()
+        .find_map(|&(_, id, idx)| {
+            if p.profile_at(idx).kind != Kind::Engineer {
+                return None;
+            }
+            let ty = sim.interner().object_type(id, rules)?;
+            roster.can_build(sim, rules, ty).then_some(id)
+        })
+    else {
+        return false;
+    };
     v.own.iter().any(|u| {
-        carrier(p, u, false)
-            && distance_sq(u.cell, v.base_center) <= 20 * 20
-            && v.seen
-                .iter()
-                .any(|e| prize(sim, rules, p, e) && unit_reaches(sim, p, u, e.cell, 4))
+        available(v, p, s, u, false)
+            && distance_sq(u.cell, v.base_center) <= 18 * 18
+            && tech_rides::fits_type(sim, rules, u, rider)
+            && v.seen.iter().any(|e| {
+                v.enemies.contains(&e.owner)
+                    && !s.insertions.iter().any(|r| r.target == e.id)
+                    && distance_sq(e.cell, v.base_center) > 15 * 15
+                    && prize(sim, rules, p, e)
+                    && unit_reaches(sim, p, u, e.cell, 4)
+                    && approach(sim.zone_grid(), v, p, u, e, false).is_some()
+            })
     })
 }
 
-pub(crate) fn spy_lift(p: &Profiles, s: &ArmyState, u: &Own) -> bool {
-    carrier(p, u, true) && p.get(u.type_id).is_some_and(|ty| ty.flies)
-        && !s.drops.iter().any(|d| d.lift == u.id)
-        && !s.insertions.iter().any(|r| r.carrier == u.id)
+pub(crate) fn spy_for_ride(
+    sim: &Simulation,
+    rules: &RuleSet,
+    v: &View,
+    p: &Profiles,
+    s: &ArmyState,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+) -> Option<InternedId> {
+    p.spy_infantry_ids().iter().copied().find(|&id| {
+        has_spy_lift(sim, rules, v, p, s, id)
+            && sim
+                .interner()
+                .object_type(id, rules)
+                .is_some_and(|ty| roster.can_build(sim, rules, ty))
+    })
+}
+
+pub(crate) fn has_spy_lift(
+    sim: &Simulation,
+    rules: &RuleSet,
+    v: &View,
+    p: &Profiles,
+    s: &ArmyState,
+    spy: InternedId,
+) -> bool {
+    v.own.iter().any(|u| {
+        p.get(u.type_id).is_some_and(|ty| ty.flies)
+            && available(v, p, s, u, true)
+            && tech_rides::fits_type(sim, rules, u, spy)
+    })
 }
 
 pub(super) fn can_fly(
@@ -54,23 +143,33 @@ pub(super) fn can_fly(
 ) -> bool {
     v.contact(id).is_some_and(|target| {
         v.own.iter().any(|u| {
-            spy_lift(p, s, u) && fits(sim, rules, u, rider)
+            p.get(u.type_id).is_some_and(|ty| ty.flies)
                 && distance_sq(u.cell, rider.cell) <= 18 * 18
-                && approach(sim, v, p, u, target, true).is_some()
+                && available(v, p, s, u, true)
+                && tech_rides::fits(sim, rules, u, rider)
+                && approach(sim.zone_grid(), v, p, u, target, true).is_some()
         })
     })
 }
 
 fn approach(
-    sim: &Simulation,
+    zones: Option<&ZoneGrid>,
     v: &View,
     p: &Profiles,
     u: &Own,
     e: &Seen,
     air: bool,
 ) -> Option<Cell> {
-    let reach = (!air).then(|| reach_of(sim, p, u)).flatten();
-    let infantry = infantry_reach_near(sim, e.cell)?;
+    let zones = zones?;
+    let foot = zones.map_for(MovementZone::Infantry)?;
+    let door = zone_cell_near(foot, e.cell)?;
+    let infantry = foot.zone_at(door.0, door.1, MovementLayer::Ground);
+    let driver = if air {
+        None
+    } else {
+        let reach = reach_in_grid(zones, p, u)?;
+        Some((zones.map_for(reach.zone())?, reach.component()))
+    };
     let mut best = None;
     for radius in if air { 10..=18 } else { 2..=5 } {
         for (dx, dy) in [
@@ -83,14 +182,20 @@ fn approach(
             (1, -1),
             (-1, -1),
         ] {
-            let at = (
-                e.cell.0.saturating_add_signed(dx * radius),
-                e.cell.1.saturating_add_signed(dy * radius),
-            );
+            // Clamping an off-map point can put a spy right under the
+            // defenses it was supposed to avoid.
+            let (Some(x), Some(y)) = (
+                e.cell.0.checked_add_signed(dx * radius),
+                e.cell.1.checked_add_signed(dy * radius),
+            ) else {
+                continue;
+            };
+            let at = (x, y);
             if at.0 >= v.map_size.0
                 || at.1 >= v.map_size.1
-                || !reaches(sim, infantry, at, 0)
-                || (!air && !reach.is_some_and(|r| reaches(sim, r, at, 0)))
+                || foot.zone_at(x, y, MovementLayer::Ground) != infantry
+                || driver
+                    .is_some_and(|(map, zone)| map.zone_at(x, y, MovementLayer::Ground) != zone)
             {
                 continue;
             }
@@ -126,7 +231,7 @@ fn approach(
     clippy::too_many_arguments,
     reason = "coordinate the existing orders and route survey"
 )]
-pub(super) fn run(
+pub(super) fn manage_raids(
     sim: &Simulation,
     rules: &RuleSet,
     v: &View,
@@ -135,9 +240,30 @@ pub(super) fn run(
     s: &mut ArmyState,
     o: &mut Orders<'_>,
     free: &[&Own],
+    tuning: &BrainTuning,
     launch: bool,
 ) {
     let frame = v.frame;
+    let enabled = tuning.next_gen
+        && tuning.multi_tactics
+        && !tuning.turtle
+        && !module_claims(
+            sim.houses(),
+            sim.ext_modules(),
+            v.owner,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
+        );
+    if !enabled {
+        // A module can take over abilities during a trip. End any
+        // capture or sale, cancel boarding and take passengers home
+        // with the movement orders the commander still controls.
+        s.spy_goals.clear();
+        s.insertions.retain(|r| r.released.is_none());
+        for r in &mut s.insertions {
+            r.target = 0;
+        }
+    }
+    let launch = launch && enabled;
     let mut raids = std::mem::take(&mut s.insertions);
     if launch && frame >= s.insertion_retry && s.mode != Mode::Retreat {
         for rider in &v.own {
@@ -148,12 +274,17 @@ pub(super) fn run(
             if !(spy || rider.kind == Kind::Engineer)
                 || rider.in_team
                 || rider.docked
+                || tech_rides::committed_to_trip(v, s, rider)
                 || o.held(rider.id)
                 || s.hut_trips.contains_key(&rider.id)
+                || s.tech_ride.is_some_and(|ride| ride.engineer == rider.id)
                 || s.boarding.contains_key(&rider.id)
                 || raids.iter().any(|r| r.passenger == rider.id)
                 || (!spy
                     && (rider.mission == Some(MissionType::Capture)
+                        || reach_of(sim, p, rider).is_some_and(|foot| {
+                            tech_rides::preferred_power(sim, rules, v, s, rider, foot).is_some()
+                        })
                         || !v.tech.is_empty()
                             && !v
                                 .tech
@@ -162,41 +293,60 @@ pub(super) fn run(
             {
                 continue;
             }
-            let target = v
-                .seen
-                .iter()
-                .filter(|e| {
-                    !raids.iter().any(|r| r.target == e.id)
-                        && distance_sq(e.cell, rider.cell) > 15 * 15
-                        && if spy {
-                            s.spy_goals.get(&rider.id) == Some(&e.id)
-                        } else {
-                            prize(sim, rules, p, e)
-                        }
-                })
-                .max_by_key(|e| (building_worth(p, e.type_id), std::cmp::Reverse(e.id)));
-            let Some(e) = target else { continue };
-            let ride = v
+            let mut carriers: Vec<_> = v
                 .own
                 .iter()
                 .filter(|u| {
-                    carrier(p, u, spy)
-                        && fits(sim, rules, u, rider)
-                        && !o.held(u.id)
-                        && !out_with_attack(s, u.id)
-                        && !raids.iter().any(|r| r.carrier == u.id)
+                    !o.held(u.id)
+                        && !raids
+                            .iter()
+                            .any(|r| r.released.is_none() && r.carrier == u.id)
                         && distance_sq(rider.cell, u.cell) <= 18 * 18
-                        && !s.boarding.values().any(|&(id, _)| id == u.id)
-                        && !s.drops.iter().any(|d| d.lift == u.id)
+                        && available(v, p, s, u, spy)
+                        && tech_rides::fits(sim, rules, u, rider)
                         && p.get(u.type_id).is_some_and(|t| {
-                            !t.no_manual_enter
-                                && t.passengers > 0
-                                && (t.flies || free.iter().any(|x| x.id == u.id))
-                                && approach(sim, v, p, u, e, t.flies).is_some()
+                            t.flies
+                                || ((u.kind == Kind::Transport
+                                    || free.iter().any(|x| x.id == u.id))
+                                    && unit_reaches(sim, p, rider, u.cell, 1))
                         })
                 })
-                .min_by_key(|u| (distance_sq(rider.cell, u.cell), u.id));
-            if let Some(u) = ride {
+                .collect();
+            if carriers.is_empty() {
+                continue;
+            }
+            carriers.sort_by_key(|u| (distance_sq(rider.cell, u.cell), u.id));
+            let mut targets: Vec<_> = v
+                .seen
+                .iter()
+                .filter(|e| {
+                    v.enemies.contains(&e.owner)
+                        && !raids.iter().any(|r| r.target == e.id)
+                        && if spy {
+                            // A short flight can be the only way across a channel.
+                            s.spy_goals.get(&rider.id) == Some(&e.id)
+                                && (distance_sq(e.cell, rider.cell) > 15 * 15
+                                    || !unit_reaches(sim, p, rider, e.cell, 4))
+                        } else {
+                            distance_sq(e.cell, rider.cell) > 15 * 15 && prize(sim, rules, p, e)
+                        }
+                })
+                .collect();
+            targets.sort_by_key(|e| (std::cmp::Reverse(building_worth(p, e.type_id)), e.id));
+            // A valuable building across the water must not hide a reachable
+            // target on the carrier's own shore.
+            let found = targets.into_iter().find_map(|e| {
+                carriers
+                    .iter()
+                    .copied()
+                    .find(|u| {
+                        p.get(u.type_id).is_some_and(|t| {
+                            approach(sim.zone_grid(), v, p, u, e, t.flies).is_some()
+                        })
+                    })
+                    .map(|u| (u, e))
+            });
+            if let Some((u, e)) = found {
                 raids.push(Insertion {
                     passenger: rider.id,
                     carrier: u.id,
@@ -213,50 +363,103 @@ pub(super) fn run(
         .any(|r| !r.boarded && frame.saturating_sub(r.since) < 180);
     for mut r in raids {
         let age = frame.saturating_sub(r.since);
-        if age > 3000 && r.released.is_none() {
-            if let Some(u) = v.unit(r.carrier)
-                && u.passengers > 0
-            {
-                if distance_sq(u.cell, v.base_center) <= 64 {
-                    o.unload(u.id);
-                } else {
-                    o.move_to(s, &[u], v.base_center);
-                }
-            }
-            continue;
-        }
-        let rider = v.unit(r.passenger);
+        let rider = v.unit(r.passenger).filter(|u| !u.in_team && !u.docked);
         if let Some(t) = r.released {
-            if !r.spy && v.unit(r.target).is_some_and(|b| b.kind.building()) {
-                // Ownership and sale retries belong to captured_sites.
+            if r.spy || frame.saturating_sub(t) >= 600 {
                 continue;
             }
-            if frame.saturating_sub(t) < 600 && !r.spy && v.contact(r.target).is_some() {
-                if let Some(w) = rider {
-                    o.capture(s, w, r.target);
-                    o.hold(w.id);
+            if let Some(b) = v.unit(r.target).filter(|b| b.kind.building()) {
+                // Never sell our own recovered yard, an allied donation or a
+                // temporary mind-control acquisition. A walking engineer means
+                // someone else secured this building first.
+                // Recorded sales require both forces and production control.
+                // A module may have taken production during the trip.
+                if !module_claims(
+                    sim.houses(),
+                    sim.ext_modules(),
+                    v.owner,
+                    vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+                ) && sim.entities().get_if_object_alive(r.passenger).is_none()
+                    && v.unit(r.passenger).is_none()
+                    && sim
+                        .entities()
+                        .get_if_object_alive(r.target)
+                        .is_some_and(|e| {
+                            e.owner() == v.owner
+                                && v.enemies.contains(&e.initial_owner())
+                                && e.building.has_been_captured.is_set()
+                                && r.captor == Some(e.seldom.capture_infantry_type_index.get())
+                                && !e.seldom.mind_control.is_mind_controlled()
+                        })
+                    && p.get(b.type_id)
+                        .is_some_and(|ty| !ty.capturable_tech && !ty.bridge_hut)
+                {
+                    if can_sell_building(sim, rules, r.target) {
+                        s.strategy.expecting_refund = true;
+                        o.push([Command::SellBuilding {
+                            entity_id: r.target,
+                        }]);
+                    } else if frame.saturating_sub(t) < 300 {
+                        s.insertions.push(r);
+                    }
                 }
+            } else if let Some(w) = rider
+                && v.contact(r.target)
+                    .is_some_and(|e| v.enemies.contains(&e.owner) && prize(sim, rules, p, e))
+            {
+                o.capture(s, w, r.target);
+                o.hold(w.id);
                 s.insertions.push(r);
             }
             continue;
         }
-        let Some(u) = v.unit(r.carrier) else {
+        let Some(u) = v.unit(r.carrier).filter(|u| !u.in_team) else {
             continue;
         };
+        // A vehicle ordered to a repair bay earlier in this update must
+        // not receive an unload or stop order from the raid as well.
+        if o.held(u.id) || o.held(r.passenger) {
+            s.insertions.push(r);
+            continue;
+        }
         let aboard = sim
             .entities()
-            .get(r.passenger)
-            .is_some_and(|e| e.passenger_role().inside_transport_id() == Some(u.id));
+            .get(u.id)
+            .and_then(|e| e.passenger_role().cargo())
+            .is_some_and(|c| c.passengers().contains(&r.passenger));
         if r.boarded && !aboard {
             if rider.is_some() {
                 o.move_to(s, &[u], v.base_center);
                 o.hold(u.id);
                 if !r.spy
                     && let Some(w) = rider
-                    && v.contact(r.target).is_some()
+                    && v.contact(r.target).is_some_and(|e| {
+                        v.enemies.contains(&e.owner)
+                            && prize(sim, rules, p, e)
+                            && unit_reaches(sim, p, w, e.cell, 3)
+                    })
                 {
                     o.capture(s, w, r.target);
                     o.hold(w.id);
+                    // Other transfers also mark a building as captured. Only an
+                    // engineer entering it records the infantry type. Do not
+                    // reuse that evidence from a previous owner.
+                    r.captor = sim
+                        .entities()
+                        .get_if_object_alive(r.target)
+                        .filter(|e| {
+                            !e.building.has_been_captured.is_set()
+                                && e.seldom.capture_infantry_type_index.get() < 0
+                                && v.enemies.contains(&e.owner())
+                        })
+                        .and_then(|_| {
+                            sim.interner().type_array_index(
+                                w.type_id,
+                                crate::rules::object_type::ObjectCategory::Infantry,
+                                rules,
+                            )
+                        })
+                        .filter(|&i| i >= 0);
                     r.released = Some(frame);
                     s.insertions.push(r);
                 }
@@ -264,14 +467,32 @@ pub(super) fn run(
             continue;
         }
         if !aboard && (age > 450 || !launch || rider.is_none() || u.passengers > 0) {
+            if rider.is_some_and(|w| w.mission == Some(MissionType::Enter))
+                && s.orders
+                    .get(&r.passenger)
+                    .is_some_and(|last| last.kind == ENTER && last.target == r.carrier)
+            {
+                o.push([Command::Stop {
+                    entity_id: r.passenger,
+                }]);
+                o.hold(r.passenger);
+                s.orders.remove(&r.passenger);
+            }
             s.insertion_retry = frame.saturating_add(450);
             continue;
         }
         let air = p.get(u.type_id).is_some_and(|t| t.flies);
-        let target = v
-            .contact(r.target)
-            .filter(|e| e.kind.building() && !e.invulnerable);
-        let site = target.and_then(|e| approach(sim, v, p, u, e, air));
+        let target = v.contact(r.target).filter(|e| {
+            v.enemies.contains(&e.owner)
+                && e.kind.building()
+                && !e.invulnerable
+                && if r.spy {
+                    p.get(e.type_id).is_some_and(|t| t.spyable)
+                } else {
+                    prize(sim, rules, p, e)
+                }
+        });
+        let site = target.and_then(|e| approach(sim.zone_grid(), v, p, u, e, air));
         if !aboard {
             if let Some(w) = rider
                 && site.is_some()
@@ -282,11 +503,19 @@ pub(super) fn run(
                 }
                 o.enter(s, &[w], u.id);
                 s.insertions.push(r);
+            } else if rider.is_some_and(|w| w.mission == Some(MissionType::Enter))
+                && s.orders
+                    .get(&r.passenger)
+                    .is_some_and(|last| last.kind == ENTER && last.target == r.carrier)
+            {
+                // Boarding can complete after sight of the destination is lost.
+                r.target = 0;
+                s.insertions.push(r);
             }
             continue;
         }
         r.boarded = true;
-        if age < 2100 && u.mission == Some(MissionType::Unload) {
+        if r.target != 0 && age < 2100 && u.mission == Some(MissionType::Unload) {
             s.insertions.push(r);
             continue;
         }
@@ -341,11 +570,8 @@ pub(super) fn run(
             if r.target != 0 {
                 s.insertion_retry = frame.saturating_add(450);
             }
-            if distance_sq(u.cell, v.base_center) <= 64 {
-                o.unload(u.id);
-            } else {
-                o.move_to(s, &[u], v.base_center);
-            }
+            // Keep control until the passenger is safely back on land.
+            tech_rides::return_passenger(sim, v, p, u, s, o, age > 3000);
             r.target = 0;
         }
         s.insertions.push(r);
@@ -363,9 +589,32 @@ pub(super) fn run(
 fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     use super::tests::{engineer_at, huts_view};
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
-    let rules=RuleSet::from_ini(&clear_ground_ini("[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=FV\n1=HTK\n2=SHAD\n[FV]\nStrength=200\nSpeed=10\nPassengers=1\nSizeLimit=1\n[HTK]\nStrength=200\nSpeed=8\nPassengers=5\nSizeLimit=1\n[SHAD]\nStrength=200\nSpeed=10\nPassengers=5\nMovementZone=Fly\n[InfantryTypes]\n0=ENGINEER\n[ENGINEER]\nStrength=75\nEngineer=yes\n[BuildingTypes]\n0=WAR\n[WAR]\nStrength=1000\nCapturable=yes\nCost=2000\nFactory=UnitType\n")).unwrap();
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FV\n1=HTK\n2=RENAMEDLIFT\n\
+         [FV]\nStrength=200\nSpeed=10\nPassengers=1\nSizeLimit=1\n\
+         [HTK]\nStrength=200\nSpeed=8\nPassengers=5\nSizeLimit=1\n\
+         [RENAMEDLIFT]\nStrength=200\nSpeed=10\nPassengers=5\nSizeLimit=1\nConsideredAircraft=yes\nJumpJet=yes\nMovementZone=Fly\n\
+         [InfantryTypes]\n0=ENGINEER\n1=AGENT\n\
+         [AGENT]\nStrength=80\nSize=1\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
+         [ENGINEER]\nStrength=75\nEngineer=yes\n\
+         [BuildingTypes]\n0=WAR\n\
+         [WAR]\nStrength=1000\nCapturable=yes\nSpyable=yes\nCost=2000\nFactory=UnitType\n",
+    )).unwrap();
+    let tuning = BrainTuning {
+        next_gen: true,
+        multi_tactics: true,
+        ..Default::default()
+    };
     let mut sim = rival_arena_with_size(&rules, 3, 64);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &rules,
+        64,
+        (0..64).flat_map(|y| (49..54).map(move |x| (x, y))),
+    );
     sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
     let p = Profiles::new(sim.interner(), &rules);
     let own = |id, name: &str, kind| Own {
         kind,
@@ -384,6 +633,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     );
     v.owner = sim.interner().get("Americans").unwrap();
     v.map_size = (64, 64);
+    v.enemies = vec![sim.interner().get("Russians").unwrap()];
     for (id, cell) in [(60, (40, 30)), (61, (40, 40))] {
         v.seen.push(Seen {
             id,
@@ -397,9 +647,67 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
             invulnerable: false,
         });
     }
+    // The lowest ID breaks ties, but its site is on the opposite shore.
+    v.seen.push(Seen {
+        id: 59,
+        cell: (60, 30),
+        ..v.seen[0].clone()
+    });
     let mut s = ArmyState::default();
+    // A vehicle and an engineer assigned to a neutral building belong to
+    // their shuttle, even on a turn when boarding is blocked.
+    let mut shared = ArmyState {
+        tech_ride: Some(crate::sim::commander_state::TechRide {
+            carrier: 3,
+            engineer: 2,
+            target: 80,
+            since: 2900,
+            loaded: false,
+            returning: false,
+        }),
+        ..Default::default()
+    };
+    shared.trips.push(Trip {
+        transport: 77,
+        passengers: vec![4],
+        leg: Leg::Boarding,
+        frame: v.frame,
+    });
+    let mut busy = Orders::new(v.owner, 1, v.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut shared,
+        &mut busy,
+        &[&v.own[2], &v.own[3]],
+        &tuning,
+        true,
+    );
+    assert!(shared.insertions.is_empty());
+    assert!(busy.groups().is_empty());
+    shared.trips.clear();
+    let mut shared_orders = Orders::new(v.owner, 1, v.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut shared,
+        &mut shared_orders,
+        &[&v.own[2], &v.own[3]],
+        &tuning,
+        true,
+    );
+    assert_eq!(shared.insertions.len(), 1);
+    assert_eq!(shared.insertions[0].carrier, 4);
+    assert_eq!(shared.insertions[0].passenger, 1);
+
     let mut o = Orders::new(v.owner, 1, v.frame);
-    run(
+    manage_raids(
         &sim,
         &rules,
         &v,
@@ -408,38 +716,529 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         &mut s,
         &mut o,
         &[&v.own[2], &v.own[3]],
+        &tuning,
         true,
     );
     assert_eq!(s.insertions.len(), 2);
+    assert!(s.insertions.iter().all(|r| matches!(r.target, 60 | 61)));
     assert_ne!(s.insertions[0].target, s.insertions[1].target);
     assert_ne!(s.orders[&1].target, s.orders[&2].target);
     assert!(o.held(3) && o.held(4));
-    let heli = own(5, "SHAD", Kind::Transport);
+    let heli = own(5, "RENAMEDLIFT", Kind::Transport);
+    let agent = sim.interner().get("AGENT").unwrap();
+    v.own.push(heli.clone());
+    let mut agent_unit = own(6, "AGENT", Kind::Other);
+    agent_unit.disguised_as_enemy = true;
+    v.own.push(agent_unit);
+    let mut covert = ArmyState::default();
+    covert.spy_goals.insert(6, 60);
+    let mut flight = Orders::new(v.owner, 2, v.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut covert,
+        &mut flight,
+        &[],
+        &tuning,
+        true,
+    );
+    assert_eq!(covert.insertions.len(), 1);
+    assert!(covert.insertions[0].spy);
+    assert_eq!(covert.insertions[0].carrier, 5);
+    assert_eq!(covert.orders[&6].target, 5);
+    assert!(flight.held(5) && flight.held(6));
+    // On a narrow channel, the commander must be able to book the
+    // very flight it relies on when it tells the spy to wait.
+    let mut shore = huts_view(v.frame, v.own[4..].to_vec(), vec![]);
+    shore.owner = v.owner;
+    shore.map_size = v.map_size;
+    shore.enemies = v.enemies.clone();
+    shore.seen.push(v.seen[2].clone());
+    shore.own[0].cell = (46, 31);
+    shore.own[1].cell = (47, 30);
+    let far = &v.seen[2];
+    assert!(!unit_reaches(&sim, &p, &shore.own[1], far.cell, 4));
+    let mut cross = ArmyState::default();
+    let mut wait = Orders::new(v.owner, 3, v.frame);
+    tactics::manage_spies(
+        &sim,
+        &rules,
+        &shore,
+        &Memory::default(),
+        &p,
+        &tuning,
+        &mut cross,
+        &mut wait,
+        &[(far.id, far.cell, far.type_id)],
+        &mut Vec::new(),
+    );
+    assert_eq!(cross.spy_goals.get(&6), Some(&far.id));
+    assert!(wait.groups().is_empty());
+    shore.frame += 60;
+    let mut board = Orders::new(v.owner, 4, shore.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &shore,
+        &p,
+        None,
+        &mut cross,
+        &mut board,
+        &[],
+        &tuning,
+        true,
+    );
+    assert_eq!(cross.insertions.len(), 1);
+    assert_eq!(cross.insertions[0].target, far.id);
+    assert_eq!(cross.orders[&6].target, 5);
+    assert!(board.held(5) && board.held(6));
+    // The first target stays reserved. A second spy and lift should
+    // choose another factory instead of waiting for the first one.
+    shore.own.push(Own {
+        id: 7,
+        ..shore.own[0].clone()
+    });
+    shore.own.push(Own {
+        id: 8,
+        ..shore.own[1].clone()
+    });
+    let other = Seen {
+        id: 69,
+        cell: (60, 35),
+        ..far.clone()
+    };
+    shore.seen.push(other.clone());
+    tactics::manage_spies(
+        &sim,
+        &rules,
+        &shore,
+        &Memory::default(),
+        &p,
+        &tuning,
+        &mut cross,
+        &mut board,
+        &[
+            (far.id, far.cell, far.type_id),
+            (other.id, other.cell, other.type_id),
+        ],
+        &mut Vec::new(),
+    );
+    assert_eq!(cross.spy_goals.get(&8), Some(&other.id));
+    shore.frame += 60;
+    let mut together = Orders::new(v.owner, 5, shore.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &shore,
+        &p,
+        None,
+        &mut cross,
+        &mut together,
+        &[],
+        &tuning,
+        true,
+    );
+    assert_eq!(cross.insertions.len(), 2);
+    assert_eq!(cross.insertions[1].target, other.id);
+    assert_eq!(cross.orders[&8].target, 7);
+    v.own.pop();
+    assert!(has_spy_lift(&sim, &rules, &v, &p, &s, agent));
+    v.own.last_mut().unwrap().passengers = 1;
+    assert!(!has_spy_lift(&sim, &rules, &v, &p, &s, agent));
     let e = &v.seen[0];
-    let pad = approach(&sim, &v, &p, &heli, e, true).unwrap();
+    assert_eq!(approach(None, &v, &p, &heli, e, true), None);
+    let pad = approach(sim.zone_grid(), &v, &p, &heli, e, true).unwrap();
     assert!(distance_sq(pad, e.cell) >= 100);
-    assert!(distance_sq(approach(&sim, &v, &p, &v.own[2], e, false).unwrap(), e.cell) <= 9);
+    let corner = Seen {
+        cell: (2, 3),
+        ..e.clone()
+    };
+    let pad = approach(sim.zone_grid(), &v, &p, &heli, &corner, true).unwrap();
+    assert!(distance_sq(pad, corner.cell) >= 100);
+    assert!(pad.0 < v.map_size.0 && pad.1 < v.map_size.1);
+    assert!(
+        distance_sq(
+            approach(sim.zone_grid(), &v, &p, &v.own[2], e, false).unwrap(),
+            e.cell
+        ) <= 9
+    );
+    // A transport with an overdue passenger must still complete the trip
+    // home. A subsequent return of the target cannot restart the raid.
+    let owner = v.owner;
+    let eng = sim
+        .spawn_object("ENGINEER", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let car = sim
+        .spawn_object("FV", "Americans", 12, 10, 0, &rules)
+        .unwrap();
+    sim.entities_mut_for_test()
+        .get_mut(car)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .cargo_mut()
+        .unwrap()
+        .set_passengers_for_test(vec![eng]);
+    let mut u = v.own[2].clone();
+    u.id = car;
+    u.passengers = 1;
+    u.cell = (38, 28);
+    v.own = vec![u];
+    v.frame = 3700;
+    let mut delayed = ArmyState {
+        insertions: vec![Insertion {
+            passenger: eng,
+            carrier: car,
+            target: 60,
+            since: 500,
+            boarded: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut handed_off = sim.clone();
+    assert_eq!(
+        handed_off.claim_for_test(
+            "Americans",
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES as u8,
+            &rules
+        ),
+        vera20k_wasm_ext_abi::Status::Ok,
+    );
+    let mut paused = delayed.clone();
+    paused.insertions[0].since = v.frame - 90;
+    paused.spy_goals.insert(6, 60);
+    let mut home = Orders::new(owner, 3, v.frame);
+    manage_raids(
+        &handed_off,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut paused,
+        &mut home,
+        &[],
+        &tuning,
+        true,
+    );
+    assert!(home.held(car) && paused.spy_goals.is_empty());
+    assert_eq!(paused.insertions[0].target, 0);
+    assert!(home.groups().iter().flatten().any(|e| matches!(e.payload,
+        Command::Move { entity_id, target_rx, .. } if entity_id == car && target_rx < 20)));
+    let mut back = Orders::new(owner, 3, v.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut delayed,
+        &mut back,
+        &[],
+        &tuning,
+        false,
+    );
+    assert!(back.held(car));
+    assert!(back.groups().iter().flatten().any(|e| matches!(e.payload,
+        Command::Move { entity_id, target_rx, .. } if entity_id == car && target_rx < 20)));
+    assert_eq!(delayed.insertions[0].target, 0);
+    v.frame += 60;
+    v.own[0].cell = v.base_center;
+    let mut repairing = Orders::new(owner, 4, v.frame);
+    repairing.hold(car);
+    manage_raids(
+        &sim,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut delayed,
+        &mut repairing,
+        &[],
+        &tuning,
+        true,
+    );
+    assert!(repairing.groups().is_empty());
+    assert_eq!(delayed.insertions.len(), 1);
+    v.frame += 60;
+    let mut unload = Orders::new(owner, 5, v.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut delayed,
+        &mut unload,
+        &[],
+        &tuning,
+        true,
+    );
+    assert!(unload.groups().iter().flatten().any(|e| matches!(e.payload,
+        Command::UnloadPassengers { transport_id } if transport_id == car)));
+    for world in [&mut sim, &mut handed_off] {
+        world
+            .entities_mut_for_test()
+            .get_mut(car)
+            .unwrap()
+            .passenger_role_mut_for_test()
+            .cargo_mut()
+            .unwrap()
+            .set_passengers_for_test(vec![]);
+    }
+    v.own[0].passengers = 0;
+    v.frame += 60;
+    let mut free = Orders::new(owner, 6, v.frame);
+    manage_raids(
+        &handed_off,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut paused,
+        &mut free,
+        &[],
+        &tuning,
+        true,
+    );
+    assert!(paused.insertions.is_empty() && !free.held(car));
+    assert!(free.groups().is_empty());
+    let mut finish = Orders::new(owner, 6, v.frame);
+    manage_raids(
+        &sim,
+        &rules,
+        &v,
+        &p,
+        None,
+        &mut delayed,
+        &mut finish,
+        &[],
+        &tuning,
+        false,
+    );
+    assert!(delayed.insertions.is_empty());
+    assert!(!finish.groups().iter().flatten().any(|e| matches!(
+        e.payload,
+        Command::SellBuilding { .. } | Command::CaptureBuilding { .. }
+    )));
 }
 
-fn fits(sim: &Simulation, rules: &RuleSet, carrier: &Own, passenger: &Own) -> bool {
-    use crate::sim::passenger::PassengerCargo;
-    let Some(car) = sim.interner().object_type(carrier.type_id, rules) else {
-        return false;
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::world::{FrameEffects, TickLane};
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [VehicleTypes]\n0=CAR\n[CAR]\nStrength=250\nSpeed=8\nROT=5\nSizeLimit=1\nPassengers=2\nMovementZone=Normal\nSpeedType=Track\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [InfantryTypes]\n0=CREW\n[CREW]\nEngineer=yes\nSize=1\nMovementZone=Infantry\nSpeed=4\nSpeedType=Foot\nStrength=75\nSight=8\n\
+         Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+         [BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=600\nCost=2000\nSoylent=300\nCapturable=yes\nRepairable=yes\n"
+    )).unwrap();
+    rules.set_buildup_control_for_test("PLANT", [0, 17, 3]);
+    let tuning = BrainTuning {
+        next_gen: true,
+        multi_tactics: true,
+        ..Default::default()
     };
-    let Some(unit) = sim.interner().object_type(passenger.type_id, rules) else {
-        return false;
-    };
-    if rules.ares_form() {
-        if !car
-            .techno_combat()
-            .movement()
-            .passenger_allowed(unit.category, &unit.id)
-        {
-            return false;
+    let mut sim = rival_arena_with_size(&rules, 8, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .short_game = false;
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .multi_engineer = false;
+    let owner = sim.interner().get("Americans").unwrap();
+    let enemy = sim.interner().get("Russians").unwrap();
+    let car = sim
+        .spawn_object("CAR", "Americans", 10, 16, 0, &rules)
+        .unwrap();
+    let plant = sim
+        .spawn_object("PLANT", "Russians", 34, 16, 0, &rules)
+        .unwrap();
+    sim.spawn_object("CAR", "Russians", 24, 26, 0, &rules)
+        .unwrap();
+    let eng = sim
+        .spawn_object("CREW", "Americans", 12, 16, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let step = |sim: &Simulation, state: &mut ArmyState, frame: u32| {
+        let mut v = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        v.enemies = vec![enemy];
+        v.frame = frame;
+        v.base_center = (6, 12);
+        v.map_size = (sim.session().map_width(), sim.session().map_height());
+        if sim.entities().get(plant).unwrap().owner() == enemy && v.contact(plant).is_none() {
+            v.seen.push(Seen {
+                id: plant,
+                owner: enemy,
+                type_id: sim.interner().get("PLANT").unwrap(),
+                cell: (34, 16),
+                kind: Kind::Building,
+                hp: 600,
+                on_bridge: false,
+                cargo: vec![],
+                invulnerable: false,
+            });
         }
-        if !car.ares_passengers_by_size {
-            return PassengerCargo::size_within_limit(unit.size, car.size_limit);
+        let mut orders = Orders::new(owner, u64::from(frame), frame);
+        let launching = state.insertions.iter().any(|r| r.released.is_none());
+        manage_raids(
+            sim,
+            &rules,
+            &v,
+            &profiles,
+            None,
+            state,
+            &mut orders,
+            &[],
+            &tuning,
+            launching,
+        );
+        orders
+            .into_groups()
+            .into_iter()
+            .flatten()
+            .map(|e| e.payload)
+            .collect::<Vec<_>>()
+    };
+    let mut state = ArmyState {
+        insertions: vec![Insertion {
+            carrier: car,
+            passenger: eng,
+            target: plant,
+            since: 60,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let advance = |sim: &mut Simulation| {
+        sim.advance_app_frame(
+            &[],
+            &rules,
+            67,
+            TickLane::Ordinary,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+    };
+    for _ in 0..60 {
+        advance(&mut sim);
+    }
+    // Start at assignment. Let the game perform the boarding, drive
+    // and disembarkation before the engineer tries to take the plant.
+    let mut frame = 60;
+    let mut boarded = false;
+    let mut unload = false;
+    let capture = 'trip: loop {
+        assert!(
+            frame < 1800,
+            "raid did not reach its target: {:?}",
+            state.insertions
+        );
+        for command in step(&sim, &mut state, frame) {
+            match command {
+                Command::CaptureBuilding {
+                    engineer_id,
+                    target_building_id,
+                } if engineer_id == eng && target_building_id == plant => break 'trip command,
+                Command::UnloadPassengers { transport_id } if transport_id == car => unload = true,
+                _ => {}
+            }
+            assert!(
+                sim.apply_command("Americans", &command, Some(&rules)),
+                "{command:?}"
+            );
+        }
+        assert!(
+            !state.insertions.is_empty(),
+            "lost the raid at frame {frame}"
+        );
+        for _ in 0..15 {
+            advance(&mut sim);
+        }
+        frame += 15;
+        boarded |= sim.entities().in_limbo(eng)
+            && sim
+                .entities()
+                .get(car)
+                .and_then(|e| e.passenger_role().cargo())
+                .is_some_and(|cargo| cargo.passengers().contains(&eng));
+    };
+    assert!(boarded && unload && !sim.entities().in_limbo(eng));
+    assert!(state.insertions[0].captor.is_some());
+
+    // A house transfer also marks the structure captured. It must not
+    // authorize a sale even if the original raider is gone.
+    let mut gift = sim.clone();
+    let mut other = state.clone();
+    other.insertions[0].passenger = u64::MAX;
+    gift.change_owner_with_rules(plant, owner, &rules, None, &mut FrameEffects::default());
+    assert!(
+        gift.entities()
+            .get(plant)
+            .unwrap()
+            .building
+            .has_been_captured
+            .is_set()
+    );
+    assert!(can_sell_building(&gift, &rules, plant));
+    assert!(step(&gift, &mut other, frame + 30).is_empty());
+
+    assert!(sim.apply_command("Americans", &capture, Some(&rules)));
+    for _ in 0..240 {
+        advance(&mut sim);
+        if sim.entities().get(eng).is_none() {
+            break;
         }
     }
-    PassengerCargo::size_fits_transport(0, unit.size, car.passengers, car.size_limit)
+    assert_eq!(sim.entities().get(plant).unwrap().owner(), owner);
+    assert!(sim.entities().get_if_object_alive(eng).is_none());
+    let mut delegated = sim.clone();
+    assert_eq!(
+        delegated.claim_for_test(
+            "Americans",
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION as u8,
+            &rules
+        ),
+        vera20k_wasm_ext_abi::Status::Ok,
+    );
+    let mut delegated_state = state.clone();
+    assert!(can_sell_building(&delegated, &rules, plant));
+    assert!(step(&delegated, &mut delegated_state, frame + 240).is_empty());
+    assert!(delegated_state.insertions.is_empty());
+    assert!(!delegated_state.strategy.expecting_refund);
+    let mut delegated = sim.clone();
+    assert_eq!(
+        delegated.claim_for_test(
+            "Americans",
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES as u8,
+            &rules
+        ),
+        vera20k_wasm_ext_abi::Status::Ok,
+    );
+    let mut decided = state.clone();
+    assert!(step(&delegated, &mut decided, frame + 240).is_empty());
+    assert!(decided.insertions.is_empty() && !decided.strategy.expecting_refund);
+    let mut mismatched = state.clone();
+    mismatched.insertions[0].captor = Some(9);
+    assert!(step(&sim, &mut mismatched, frame + 240).is_empty());
+    let sell = step(&sim, &mut state, frame + 240);
+    assert!(matches!(sell.as_slice(),[Command::SellBuilding {entity_id}] if *entity_id == plant));
+    assert!(state.strategy.expecting_refund);
+    let cash_before = sim.houses()[&owner].economy().available_money();
+    assert!(sim.apply_command("Americans", &sell[0], Some(&rules)));
+    assert!(step(&sim, &mut state, frame + 270).is_empty());
+    for _ in 0..240 {
+        advance(&mut sim);
+        if sim.entities().get(plant).is_none() {
+            break;
+        }
+    }
+    assert!(sim.entities().get_if_object_alive(plant).is_none());
+    assert!(sim.houses()[&owner].economy().available_money() > cash_before);
 }
