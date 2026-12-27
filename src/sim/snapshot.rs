@@ -904,13 +904,55 @@ impl GameSnapshot {
         }
         Ok(resources)
     }
+}
 
+/// Single authoritative classification of a save preamble's
+/// `(envelope_version, layout)` pair across header admission, browser metadata,
+/// compatibility checks, and world decoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SaveLayoutRoute {
+    /// Current envelope version and current layout hash: direct deserialization.
+    Current,
+    /// Local epoch-3 column-store writers decoded in place by [`early_columns`].
+    EarlyColumns(u32),
+    /// Version 1 metadata-only saves (listable/deletable in browser, never admitted as world).
+    LegacyMetadataOnly { pre_capability: bool },
+    /// Current envelope version with an older or unknown layout hash (may be
+    /// eligible for [`migration::migrate`]).
+    LayoutMismatch { found: u32 },
+    /// Unsupported envelope version.
+    UnsupportedVersion { found: u32 },
+}
+
+fn classify_save_layout(envelope_version: u32, layout: u32) -> SaveLayoutRoute {
+    if early_columns::accepts(envelope_version, layout) {
+        return SaveLayoutRoute::EarlyColumns(layout);
+    }
+    if envelope_version == 1 {
+        // Counter saves before 459 carry no capability marker. A layout id
+        // always has its top bit set, so it is never below 459.
+        return SaveLayoutRoute::LegacyMetadataOnly {
+            pre_capability: layout < 459,
+        };
+    }
+    if envelope_version != SNAPSHOT_ENVELOPE_VERSION {
+        return SaveLayoutRoute::UnsupportedVersion {
+            found: envelope_version,
+        };
+    }
+    if layout == snapshot_layout() {
+        SaveLayoutRoute::Current
+    } else {
+        SaveLayoutRoute::LayoutMismatch { found: layout }
+    }
+}
+
+impl GameSnapshot {
     fn decode_world(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         let header = Self::read_preamble(bytes)?;
-        if early_columns::accepts(header.envelope_version, header.layout) {
-            early_columns::decode(bytes, header.layout)
-        } else {
-            Ok(save_codec::deserialize(bytes)?)
+        match classify_save_layout(header.envelope_version, header.layout) {
+            SaveLayoutRoute::EarlyColumns(layout) => early_columns::decode(bytes, layout),
+            _ => Ok(save_codec::deserialize(bytes)?),
         }
     }
 
@@ -966,17 +1008,27 @@ impl GameSnapshot {
     /// fields; browser metadata has a separate compatibility policy.
     pub fn read_header(bytes: &[u8]) -> Result<GameSnapshotHeader, SnapshotError> {
         let preamble = Self::read_preamble(bytes)?;
-        if early_columns::accepts(preamble.envelope_version, preamble.layout) {
-            return Self::read_compatible_header(bytes);
-        }
-        Self::validate_version(preamble.envelope_version)?;
-        if preamble.layout != snapshot_layout() {
-            return Err(SnapshotError::LayoutMismatch {
+        match classify_save_layout(preamble.envelope_version, preamble.layout) {
+            SaveLayoutRoute::Current | SaveLayoutRoute::EarlyColumns(_) => {
+                Self::read_compatible_header(bytes)
+            }
+            SaveLayoutRoute::LayoutMismatch { found } => Err(SnapshotError::LayoutMismatch {
                 expected: snapshot_layout(),
-                found: preamble.layout,
-            });
+                found,
+            }),
+            SaveLayoutRoute::LegacyMetadataOnly { .. } => {
+                Err(SnapshotError::EnvelopeVersionMismatch {
+                    expected: SNAPSHOT_ENVELOPE_VERSION,
+                    found: preamble.envelope_version,
+                })
+            }
+            SaveLayoutRoute::UnsupportedVersion { found } => {
+                Err(SnapshotError::EnvelopeVersionMismatch {
+                    expected: SNAPSHOT_ENVELOPE_VERSION,
+                    found,
+                })
+            }
         }
-        Self::read_compatible_header(bytes)
     }
 
     fn read_compatible_header(bytes: &[u8]) -> Result<GameSnapshotHeader, SnapshotError> {
@@ -997,27 +1049,38 @@ impl GameSnapshot {
         let preamble = Self::read_preamble(bytes)?;
         // Version 1's metadata prefix stays readable for listing and deleting
         // incompatible saves. Its world body is never admitted.
-        if preamble.envelope_version != 1 && !early_columns::accepts(preamble.envelope_version, preamble.layout) {
-            Self::validate_version(preamble.envelope_version)?;
-        }
-        // Counter saves before 459 carry no capability marker. A layout id
-        // always has its top bit set, so it is never below 459.
-        if preamble.envelope_version == 1 && preamble.layout < 459 {
-            let header: LegacyGameSnapshotHeader = save_codec::deserialize(bytes)?;
-            return Ok(GameSnapshotHeader {
-                product_magic: header.product_magic,
-                envelope_version: header.envelope_version,
-                layout: header.version,
-                description: header.description,
-                map_hash: header.map_hash,
-                rules_hash: header.rules_hash,
-                tick: header.tick,
-                save_timestamp: header.save_timestamp,
-                map_name: header.map_name,
-                // The schema mismatch always rejects this row. The old format
-                // did not record a capability and cannot certify either mode.
-                compatibility: RulesCompatibility::Retail,
-            });
+        match classify_save_layout(preamble.envelope_version, preamble.layout) {
+            SaveLayoutRoute::UnsupportedVersion { found } => {
+                return Err(SnapshotError::EnvelopeVersionMismatch {
+                    expected: SNAPSHOT_ENVELOPE_VERSION,
+                    found,
+                });
+            }
+            SaveLayoutRoute::LegacyMetadataOnly {
+                pre_capability: true,
+            } => {
+                let header: LegacyGameSnapshotHeader = save_codec::deserialize(bytes)?;
+                return Ok(GameSnapshotHeader {
+                    product_magic: header.product_magic,
+                    envelope_version: header.envelope_version,
+                    layout: header.version,
+                    description: header.description,
+                    map_hash: header.map_hash,
+                    rules_hash: header.rules_hash,
+                    tick: header.tick,
+                    save_timestamp: header.save_timestamp,
+                    map_name: header.map_name,
+                    // The schema mismatch always rejects this row. The old format
+                    // did not record a capability and cannot certify either mode.
+                    compatibility: RulesCompatibility::Retail,
+                });
+            }
+            SaveLayoutRoute::Current
+            | SaveLayoutRoute::EarlyColumns(_)
+            | SaveLayoutRoute::LayoutMismatch { .. }
+            | SaveLayoutRoute::LegacyMetadataOnly {
+                pre_capability: false,
+            } => {}
         }
         Ok(save_codec::deserialize(bytes)?)
     }
@@ -1050,9 +1113,10 @@ impl GameSnapshotHeader {
     }
 
     pub fn is_compatible(&self) -> bool {
-        ((self.envelope_version == SNAPSHOT_ENVELOPE_VERSION && self.layout == snapshot_layout())
-            || early_columns::accepts(self.envelope_version, self.layout))
-            && self.compatibility.matches_build()
+        matches!(
+            classify_save_layout(self.envelope_version, self.layout),
+            SaveLayoutRoute::Current | SaveLayoutRoute::EarlyColumns(_)
+        ) && self.compatibility.matches_build()
     }
 }
 

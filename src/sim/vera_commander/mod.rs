@@ -36,6 +36,7 @@ mod mirage;
 pub(crate) mod model;
 pub(crate) mod paradrop;
 mod power_margin;
+mod national;
 mod production;
 mod route;
 mod team;
@@ -846,6 +847,18 @@ fn think_and_route(
     groups
 }
 
+fn can_train_for_power(money:i32,reserve:i32,cost:i32)->bool{
+    money.saturating_sub(reserve)>=cost
+}
+
+#[cfg(all(test,tests_sim_commander))]
+#[test]
+fn power_margin_keeps_construction_credits_before_ordering_an_initiate(){
+    assert!(!can_train_for_power(700,600,200));
+    assert!(can_train_for_power(800,600,200));
+}
+
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -1074,6 +1087,7 @@ fn think_with_cache(
     // Nothing commits it yet to open a way it cannot drive.
     if controls_forces && tuning.harvester_route {
         harvester_route::route(
+            tuning.next_gen,
             sim,
             rules,
             &view,
@@ -1196,6 +1210,10 @@ fn think_with_cache(
         .land
         .as_ref()
         .map_or(state.army.land_reach.unwrap_or(true), army::reach::LandReach::open);
+    let flank_lift = tuning.next_gen && !tuning.turtle && tuning.multi_tactics && land_reach
+        && factories.naval_yards > 0 && state.army.naval_reach == Some(true)
+        && transports == 0 && view.army().filter(|u|matches!(u.kind,model::Kind::Infantry|model::Kind::Vehicle))
+            .take(16).count() >= 16;
     let ferry = !land_reach && factories.naval_yards > 0;
     // Land units at home past two loads of its transports wait for nothing.
     let home_radius =
@@ -1400,6 +1418,9 @@ fn think_with_cache(
                 && profiles
                     .get(object.type_id)
                     .is_some_and(|profile| profile.spyable)
+                && (!tuning.next_gen || sim.interner().object_type(object.type_id,rules)
+                    .is_some_and(|ty| (rules.ares_form() && ty.infiltration_rules().custom) || army::rewards::score(sim,rules,owner,object.owner,ty,
+                        state.army.mode==army::Mode::Advance,0).is_some()))
         })
         && !sim
             .production()
@@ -1433,7 +1454,7 @@ fn think_with_cache(
         land_reach,
         naval_reach: state.army.naval_reach.unwrap_or(false),
         wants_engineer,
-        ferry: ferry || need_lift,
+        ferry: ferry || need_lift || flank_lift,
         island_load: i32::from(need_lift),
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.
@@ -1447,7 +1468,7 @@ fn think_with_cache(
         } else {
             0
         }
-        .max(i32::from(need_lift)),
+        .max(i32::from(need_lift || flank_lift)),
         ferry_full: ferry && waiting > capacity.max(12) * 2,
         wants_mcv,
         gunner_seats: seats.gunners,
@@ -1511,7 +1532,11 @@ fn think_with_cache(
     let per_field = !slave_miner_economy && tuning.refinery_at_ore && tuning.refineries_per_field;
     let needs_ore = !slave_miner_economy && tuning.refinery_at_ore && tuning.refinery_needs_ore;
     let best_ore_cell: std::cell::OnceCell<Option<i64>> = std::cell::OnceCell::new();
-    let best_ore_min = if needs_ore {
+    // A refinery adds a free miner and raises the automatic miner quota.
+    // Require another field to pay for that capacity on a mature economy.
+    let best_ore_min = if tuning.next_gen && needs_ore && refineries >= REFINERIES_FIRST {
+        additional_ore_needed(refineries, harvesters)
+    } else if needs_ore {
         NEEDS_ORE_VALUE
     } else {
         FIELD_MIN_VALUE
@@ -1724,6 +1749,75 @@ fn think_with_cache(
         refineries,
         slave_miner_economy,
     );
+    // Idle infantry at home goes into its Bio Reactors first; a power plant
+    // only for what they do not cover (`FillBioReactors=`).
+    // Use the full building price here, even when a later emergency
+    // exception would release those credits to the army.
+    let construction_reserve = sim.houses().get(&owner)
+        .and_then(|h| rules.building_type_at(h.ai_production().building_choice()))
+        .map_or(0, |t| sim.cost_of(owner, t, rules).max(t.cost).max(0));
+    let mut reactor_recruit = None;
+    let power = if controls_forces
+        && tuning.fill_bio_reactors
+        && !module_claims(
+            sim.houses(),
+            sim.ext_modules(),
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
+        ) {
+        let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
+            .with_commander_control(tuning.commander_control);
+        let power = army::fill_bio_reactors(
+            sim,
+            rules,
+            &view,
+            profiles,
+            tuning,
+            &mut state.army,
+            &mut orders,
+            power,
+            &mut log,
+        );
+        groups.extend(orders.into_groups());
+        let recruits = || {
+            use crate::sim::ai_unit_choice::UnitChoiceKind;
+            profiles.production_candidates(UnitChoiceKind::Infantry).iter().filter_map(
+                |&(index, id, profile)| {
+                    let p = profiles.profile_at(profile);
+                    if p.kind != model::Kind::Infantry || p.spy || p.c4 || p.can_c4
+                        || p.detect_disguise || p.flies || p.no_manual_enter
+                    {
+                        return None;
+                    }
+                    let ty = sim.interner().object_type(id, rules)?;
+                    roster.can_build(sim, rules, ty).then_some((index, ty))
+                },
+            )
+        };
+        let mut covered = false;
+        if let Some(need) = power
+            && tuning.next_gen && factories.barracks > 0
+            && !situation.wants_engineer && !situation.repair_engineer && !situation.wants_spy
+            && situation.detector.is_none()
+            && !matches!(situation.approach, Approach::LastStand | Approach::Defend)
+            && let Some((index, ty, enough)) =
+                army::train_for_power(sim, rules, &view, &state.army, need, recruits())
+            && can_train_for_power(money, construction_reserve, sim.cost_of(owner, ty, rules))
+        {
+            let pending = sim.production().factories().holders_insertion_ordered()
+                .filter(|(_, f)| f.owner() == owner)
+                .filter_map(|(_, f)| f.object())
+                .filter_map(|o| sim.interner().object_type(o.type_id, rules))
+                .find(|t| t.category == crate::rules::object_type::ObjectCategory::Infantry);
+            if pending.is_none() {
+                reactor_recruit = Some(index as i32);
+            }
+            covered = enough && pending.is_none_or(|t| t.id.eq_ignore_ascii_case(&ty.id));
+        }
+        if covered {None} else {power}
+    } else {
+        power
+    };
     let wanted_power_cell: std::cell::OnceCell<Option<i32>> = std::cell::OnceCell::new();
     let wanted_power = || {
         *wanted_power_cell.get_or_init(|| {
@@ -1753,6 +1847,7 @@ fn think_with_cache(
             owner,
             Some(&state.memory),
             crate::sim::ai_tower_caps::recent_raid(state.army.raid, state.army.raid_frame, frame),
+            tuning.next_gen,
         );
         if towers.air.value <= anti_air_defenses(&view, profiles) || !towers.anti_air_room() {
             return None;
@@ -1800,16 +1895,34 @@ fn think_with_cache(
         }
         if refineries == 0 { refinery() } else { first_war_factory() }
     };
+    // Secure the PCV prerequisite before late-game structures consume
+    // the remaining build area. A Slave Miner needs no refinery chain.
+    let grinder = || {
+        if !tuning.next_gen || !slave_miner_economy || factories.war_factories == 0
+            || !has_yard || money < 2500 || view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "YAGRND")
+        { return None; }
+        let ty = rules.object("YAGRND")?;
+        (roster.can_build(sim, rules, ty) && !site_failed(sim.houses().get(&owner)?, ty.base_plan_type_index))
+            .then_some(ty.base_plan_type_index)
+    };
     state.wanted_building = power_plant(true)
         .or_else(opening)
         .or_else(first_war_factory)
         .or_else(lost_barracks)
         .or_else(air_defense)
+        .or_else(grinder)
         .or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             power_plant(false)
                 .or_else(|| field_first().then(refinery).flatten())
                 .or(mcv_prerequisite)
+                .or_else(|| {
+                    if !tuning.next_gen || !tuning.smart_macro || !econ_ready
+                        || factories.war_factories == 0 || situation.income_inactive
+                        || money < 3000 || own_army_value < 6000 {return None;}
+                    national::expansion(sim,rules,&view,state,profiles,&factories,&roster,
+                        situation.hold_jets,wanted_power)
+                })
                 .or_else(tech)
                 .or_else(refinery)
         } else {
@@ -1891,6 +2004,12 @@ fn think_with_cache(
             plan.aircraft.first().copied(),
         )
     };
+    if let Some(index) = reactor_recruit {
+        plan.infantry.retain(|&i|i!=index);
+        plan.infantry.insert(0,index);
+        plan.lead[2]=1;
+        plan.near[2]=0;
+    }
     if log_on && tops(&plan) != tops(&state.plan) {
         log.push(format!("builds {}", notes.join(" ")));
     }
@@ -2093,6 +2212,19 @@ const FIELD_MIN_VALUE: i64 = 4_000;
 /// build on holds for a refinery the clock adds: what `RefineryAtOre=` puts a
 /// refinery by.
 const NEEDS_ORE_VALUE: i64 = 1_500;
+
+fn additional_ore_needed(refineries: u32, harvesters: u32) -> i64 {
+    // A new field must support the refinery, plus another miner load
+    // for each existing miner beyond one per refinery.
+    FIELD_MIN_VALUE + i64::from(harvesters.saturating_sub(refineries)) * NEEDS_ORE_VALUE
+}
+
+#[test]
+fn mature_fields_need_more_ore_when_miners_already_share_refineries() {
+    assert_eq!(additional_ore_needed(2, 1), FIELD_MIN_VALUE);
+    assert_eq!(additional_ore_needed(3, 6), 8500);
+    assert_eq!(additional_ore_needed(6, 12), 13000);
+}
 /// `RefineriesPerField=`: the most refineries standing it builds more for.
 const FIELD_REFINERIES_MOST: u32 = 6;
 

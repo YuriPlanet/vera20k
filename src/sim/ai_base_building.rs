@@ -754,6 +754,36 @@ fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
         })
 }
 
+/// GAROBO is in the generic base plan even without a use for Robot
+/// Tanks. Require a planned purchase or an existing robot even on islands.
+fn defer_robot_center(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    house: &crate::sim::house_state::HouseState,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> bool {
+    if !ty.id.eq_ignore_ascii_case("GAROBO")
+        || !ty.powers_unit.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("ROBO"))
+        || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+    {
+        return false;
+    }
+    let Some(commander) = house.vera_commander() else { return false };
+    let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, "ROBO") else { return false };
+    if commander.plan().unit.contains(&index)
+        || house.ai_unit_choices().get(UnitChoiceKind::Unit) == index
+    {
+        return false;
+    }
+    !substrate.entities.owned_ids(owner, EntityCategory::Unit).iter().any(|&id| {
+        substrate.entities.get(id).is_some_and(|unit| {
+            interner.resolve(unit.type_ref()).eq_ignore_ascii_case("ROBO")
+        })
+    })
+}
+
 /// A fixed upgrade order keeps its host address while the building is
 /// absent. Recalculated skirmish plans have no addresses. For those, scan
 /// the house's ordered building list without taking a host reserved by a
@@ -1011,6 +1041,9 @@ fn queue_next_planned_building(
         let Some(ty) = rules.building_type_at(node.type_or_control) else {
             break;
         };
+        if defer_robot_center(substrate, interner, house, rules, owner, ty) {
+            continue;
+        }
         if node.type_or_control == current {
             if !seen_current {
                 seen_current = true;
@@ -1122,6 +1155,11 @@ fn can_promote_queued_building(
                 .building_type_at(node.type_or_control)
                 .is_some_and(|ty| ty.naval)
         {
+            continue;
+        }
+        if rules.building_type_at(node.type_or_control).is_some_and(|ty| {
+            defer_robot_center(substrate, interner, house, rules, owner, ty)
+        }) {
             continue;
         }
         return !node.filled
@@ -3983,6 +4021,12 @@ pub(crate) fn find_node_with(
             continue;
         }
         if wanted == -1 {
+            if let Some(ty) = rules.building_type_at(node.type_or_control)
+                && defer_robot_center(substrate, interner, houses.get(&owner)?, rules, owner, ty)
+            {
+                index += 1;
+                continue;
+            }
             // Only generic, unassigned defense slots wait. Leave the slot
             // in the plan and keep looking for economy or tech work.
             if node.type_or_control == -1 && !node.filled {

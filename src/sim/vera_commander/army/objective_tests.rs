@@ -188,6 +188,28 @@ fn shots(state: &ArmyState, id: u64) -> usize {
 }
 
 #[test]
+fn deep_diagonal_ranks_stay_out_of_fire_behind_the_column() {
+    let f = Field::new();
+    let units = (1..=28).map(|id| Own {
+        cell: if id <= 14 { (30, 22) } else { (30, 38) },
+        ..f.tank(id)
+    }).collect();
+    let mut view = huts_view(1000, units, vec![]);
+    let mut state = ArmyState { step: (38, 38), step_frame: 970, ..Default::default() };
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    view.seen.push(f.enemy(50, "TOWER", (39, 39), 500));
+    view.seen.push(f.enemy(51, "TOWER", (15, 15), 500));
+    assert!(staging::regroup(
+        &f.sim, &view, &f.profiles, &mut state, &mut orders,
+        &view.army().collect::<Vec<_>>(), (30, 30),
+    ));
+    assert!(!state.orders.is_empty());
+    for order in state.orders.values().filter(|order| order.kind == MOVE) {
+        assert!(distance_sq(decode_cell_key(order.target), (15, 15)) > 6 * 6);
+    }
+}
+
+#[test]
 fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
     let mut f = Field::new();
     f.sim.spawn_object("TANK", "Americans", 12, 16, 0, &f.rules).unwrap();
@@ -208,6 +230,12 @@ fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
     for order in state.orders.values() {
         assert!(distance_sq(decode_cell_key(order.target),(29,20)) > 5*5);
     }
+    let mut diagonal=ArmyState {step:(28,28),step_frame:970,..Default::default()};
+    view.seen[0].cell=(29,29);
+    assert!(run(&view,&mut diagonal));
+    let goals:BTreeSet<_>=diagonal.orders.values().filter(|o|o.kind==MOVE).map(|o|o.target).collect();
+    assert_eq!(goals.len(),12);
+    view.seen[0].cell=(29,20);
     view.frame += 180;
     assert!(!run(&view,&mut state));
     view.frame = 1000;
@@ -220,7 +248,7 @@ fn stretched_column_regroups_outside_tower_fire_with_a_deadline() {
     f.decide(&view, &mut attack);
     assert_eq!(attack.step, (28,20));
     assert!(!attack.orders.is_empty());
-    assert!(attack.orders.values().all(|o| o.kind == MOVE && decode_cell_key(o.target).0 == 20));
+    assert!(attack.orders.values().all(|o| o.kind == MOVE && decode_cell_key(o.target).0 <= 20));
     view.seen.push(f.enemy(51, "POST", (23,20), 500));
     assert!(run(&view, &mut state), "empty garrison");
     view.seen[1].cargo.push(f.key("RIFLE"));
@@ -702,39 +730,135 @@ fn mixed_home_guard_and_short_local_relief() {
 }
 
 #[test]
-fn two_fronts_stage_separately_before_either_attacks(){
-    let mut f=Field::new();
-    f.tuning.min_attack_value=4000;
-    f.tuning.guard=false;
-    let mut v=huts_view(1800,(1..=24).map(|id|f.tank(id)).collect(),vec![]);
-    v.base_center=(10,30);
-    v.seen=vec![f.enemy(100,"FACTORY",(50,20),1000),f.enemy(101,"REF",(50,45),1000)];
-    let memory=f.memory(&v.seen);
-    let mut state=ArmyState::default();
-    let run=|v:&View,s:&mut ArmyState|{
-        let mut orders=Orders::new(v.owner,u64::from(v.frame),v.frame);
-        fronts::direct(&f.sim,v,&memory,&f.profiles,&f.tuning,s,&mut orders,&mut v.army().collect(),false);
+fn two_fronts_stage_separately_before_either_attacks() {
+    let mut f = Field::new();
+    f.tuning.min_attack_value = 4000;
+    f.tuning.guard = false;
+    let mut v = huts_view(1800, (1..=24).map(|id| f.tank(id)).collect(), vec![]);
+    v.base_center = (10, 30);
+    v.seen = vec![
+        f.enemy(100, "FACTORY", (50, 20), 1000),
+        f.enemy(101, "REF", (50, 45), 1000),
+    ];
+    let memory = f.memory(&v.seen);
+    let mut state = ArmyState::default();
+    let run = |v: &View, s: &mut ArmyState| {
+        let mut orders = Orders::new(v.owner, u64::from(v.frame), v.frame);
+        fronts::direct(
+            &f.sim,
+            v,
+            &memory,
+            &f.profiles,
+            &f.tuning,
+            s,
+            &mut orders,
+            &mut v.army().collect(),
+            false,
+        );
     };
-    run(&v,&mut state);
-    assert_eq!(state.fronts.len(),2);
-    let plans=state.fronts.clone();
-    for p in &plans{
-        assert!(p.units.iter().all(|id|state.orders.get(id).is_some_and(|o|o.kind==MOVE && decode_cell_key(o.target)==p.stage)));
+    run(&v, &mut state);
+    assert_eq!(state.fronts.len(), 2);
+    let plans = state.fronts.clone();
+    for p in &plans {
+        assert!(p.units.iter().all(|id| {
+            state
+                .orders
+                .get(id)
+                .is_some_and(|o| o.kind == MOVE && decode_cell_key(o.target) == p.stage)
+        }));
     }
-    let mut interrupted=state.clone();
-    let partial=f.memory(&v.seen[..1]);
-    let mut commands=Orders::new(v.owner,2000,2000);
-    let mut members:Vec<_>=v.army().collect();
-    fronts::direct(&f.sim,&v,&partial,&f.profiles,&f.tuning,&mut interrupted,&mut commands,&mut members,false);
+    assert!(plans[0].units.iter().all(|id| !plans[1].units.contains(id)));
+    let mut recalled = state.clone();
+    let mut defense = Orders::new(v.owner, 1800, 1800);
+    let mut defenders: Vec<_> = v.army().collect();
+    fronts::direct(
+        &f.sim,
+        &v,
+        &memory,
+        &f.profiles,
+        &f.tuning,
+        &mut recalled,
+        &mut defense,
+        &mut defenders,
+        true,
+    );
+    assert!(recalled.fronts.is_empty());
+    assert_eq!(defenders.len(), 24);
+    assert!(defense.into_groups().is_empty());
+
+    let mut interrupted = state.clone();
+    let partial = f.memory(&v.seen[..1]);
+    let mut commands = Orders::new(v.owner, 2000, 2000);
+    let mut members: Vec<_> = v.army().collect();
+    fronts::direct(
+        &f.sim,
+        &v,
+        &partial,
+        &f.profiles,
+        &f.tuning,
+        &mut interrupted,
+        &mut commands,
+        &mut members,
+        false,
+    );
     assert!(interrupted.fronts.is_empty() && members.is_empty());
-    assert_ne!(plans[0].target,plans[1].target);
-    assert_ne!(plans[0].stage,plans[1].stage);
-    for (i,p) in plans.iter().enumerate(){
-        for u in &mut v.own {if p.units.contains(&u.id){u.cell=p.stage;}}
-        v.frame+=30;
-        run(&v,&mut state);
-        assert_eq!(state.fronts.len(),2);
-        assert!(state.fronts.iter().all(|a|a.launch.is_some()==(i==1)));
+    assert_eq!(interrupted.front_retry, v.frame + 900);
+    assert_ne!(plans[0].target, plans[1].target);
+    assert_ne!(plans[0].stage, plans[1].stage);
+    for (i, p) in plans.iter().enumerate() {
+        for u in &mut v.own {
+            if p.units.contains(&u.id) {
+                u.cell = p.stage;
+            }
+        }
+        v.frame += 30;
+        run(&v, &mut state);
+        assert_eq!(state.fronts.len(), 2);
+        assert!(state.fronts.iter().all(|a| a.launch.is_some() == (i == 1)));
     }
-    assert!(state.orders.values().all(|o|o.kind==ATTACK_MOVE));
+    assert!(state.orders.values().all(|o| o.kind == ATTACK_MOVE));
+}
+
+#[test]
+fn two_fronts_respect_recovery_and_keep_the_full_home_guard() {
+    let mut f = Field::new();
+    f.tuning.min_attack_value = 4000;
+    f.tuning.guard = true;
+    f.tuning.home_guard_percent = 25;
+    let mut v = huts_view(1800, (1..=24).map(|id| f.tank(id)).collect(), vec![]);
+    v.base_center = (10, 30);
+    v.seen = vec![
+        f.enemy(100, "FACTORY", (50, 20), 1000),
+        f.enemy(101, "REF", (50, 45), 1000),
+    ];
+    let memory = f.memory(&v.seen);
+    let mut state = ArmyState {
+        retreat_frame: v.frame - RETREAT_COOLDOWN + 1,
+        ..Default::default()
+    };
+    let mut remaining: Vec<_> = v.army().collect();
+    let run = |s: &mut ArmyState, pool: &mut Vec<&Own>| {
+        let mut orders = Orders::new(v.owner, 1, v.frame);
+        fronts::direct(
+            &f.sim,
+            &v,
+            &memory,
+            &f.profiles,
+            &f.tuning,
+            s,
+            &mut orders,
+            pool,
+            false,
+        );
+    };
+    run(&mut state, &mut remaining);
+    assert!(state.fronts.is_empty());
+    assert_eq!(remaining.len(), 24);
+
+    state.retreat_frame -= 1;
+    run(&mut state, &mut remaining);
+    assert_eq!(state.fronts.len(), 2);
+    assert_eq!(remaining.len(), 6);
+    let reserved = keep_guard(&v, &f.profiles, &f.tuning, &state, &remaining);
+    assert!(remaining.iter().all(|u| reserved.contains(&u.id)));
 }

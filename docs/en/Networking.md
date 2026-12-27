@@ -29,6 +29,15 @@ password or delete it ([Accounts](lobby-protocol.md#accounts)). Players then cre
 or join a game. A host can select Easy, Normal or Hard AI from an open player slot in
 Battle or Free For All.
 
+**Direct Connect** is a third button on the LAN lobby's right panel. It opens an
+address box whose text is passed to the OS resolver as typed: an IPv4 address, a
+hostname, or either with an explicit port (default port 1234). The result must
+identify a single host with a nonzero port. Confirming sends a
+unicast join request straight to the resolved IPv4 endpoint, skipping broadcast
+discovery; the normal join timeout, denial and cancellation paths still apply.
+The current LAN transport is IPv4 UDP, so an IPv6 address or an AAAA-only hostname
+is reported as unsupported rather than silently ignored.
+
 In Skirmish or as host of an online room, **Choose Map → Online Maps** shows
 the website's categories on native builds. Skirmish fetches the library only
 when you select Online Maps. Choose **Use Map**, then **Download** to save

@@ -32,18 +32,28 @@ fn plan(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &ArmyState,
+    orders: &Orders<'_>,
     main: &[&Own],
 ) -> Vec<FrontOrder> {
-    if main.len() < 16 || state.mode != Mode::Gather || view.frame < state.front_retry {
+    if main.len() < 16
+        || state.mode != Mode::Gather
+        || view.frame < state.front_retry
+        || (state.retreat_frame != 0
+            && view.frame.saturating_sub(state.retreat_frame) < RETREAT_COOLDOWN)
+    {
         return vec![];
     }
-    let guard = keep_guard(view, profiles, tuning, state, main);
+    let guard: BTreeSet<_> = keep_guard(view, profiles, tuning, state, main)
+        .into_iter()
+        .collect();
     let mut available: Vec<_> = main
         .iter()
         .copied()
         .filter(|u| {
             u.kind == Kind::Vehicle
                 && !guard.contains(&u.id)
+                && state.scout != Some(u.id)
+                && !orders.held(u.id)
                 && !u.docked
                 && !u.deployed
                 && profiles.get(u.type_id).is_some_and(|p| {
@@ -54,13 +64,41 @@ fn plan(
     if available.len() < 14 {
         return vec![];
     }
+    // Score many buildings against the same survey. Look up remembered
+    // threats by sector and use live contacts for miners and firing ranges.
+    const RADIUS: u16 = 12;
+    let mut sectors = BTreeMap::<_, Vec<_>>::new();
+    for obj in memory.objects.values() {
+        sectors
+            .entry((obj.cell.0 / RADIUS, obj.cell.1 / RADIUS))
+            .or_default()
+            .push(obj);
+    }
+    let defenders_at = |cell: (u16, u16)| {
+        let (x, y) = (cell.0 / RADIUS, cell.1 / RADIUS);
+        let lo = (x.saturating_sub(1), y.saturating_sub(1));
+        let hi = (x + 1, y + 1);
+        let nearby = sectors
+            .range(lo..=hi)
+            .filter(|((_, row), _)| (lo.1..=hi.1).contains(row))
+            .flat_map(|(_, objects)| objects.iter().copied());
+        remembered_force_near(nearby, profiles, cell, i32::from(RADIUS), true)
+    };
+    let mut longest = 0;
+    let contacts = super::super::view::ContactGrid::new(view.contacts().inspect(|e| {
+        if let Some(p) = profiles.get(e.type_id) {
+            longest = longest.max(p.ground_range.clamp(0, 64));
+        }
+    }));
+    let excluded: BTreeSet<_> = state
+        .unreachable
+        .iter()
+        .copied()
+        .chain(state.avoid.iter().map(|&(bad, _)| bad))
+        .collect();
     let mut sites = Vec::new();
     for (&id, obj) in memory.objects.iter() {
-        if !obj.building
-            || obj.lost
-            || state.unreachable.contains(&id)
-            || state.avoid.iter().any(|&(bad, _)| bad == id)
-        {
+        if !obj.building || obj.lost || excluded.contains(&id) {
             continue;
         }
         let Some(p) = profiles.get(obj.type_id) else {
@@ -69,13 +107,11 @@ fn plan(
         if !p.refinery && !p.construction_yard && p.factory.is_none() && p.power <= 0 {
             continue;
         }
-        let defenders = enemy_near(memory, profiles, obj.cell, 12, true);
+        let defenders = defenders_at(obj.cell);
         let active_mine = p.refinery
-            && view.contacts().any(|e| {
-                e.owner == obj.owner
-                    && e.kind == Kind::Harvester
-                    && distance_sq(e.cell, obj.cell) <= 14 * 14
-            });
+            && contacts
+                .within(obj.cell, 14)
+                .any(|e| e.owner == obj.owner && e.kind == Kind::Harvester);
         let worth = building_worth(profiles, obj.type_id)
             + if active_mine {
                 2200
@@ -110,9 +146,9 @@ fn plan(
                 continue;
             };
             if plans.iter().any(|p| distance_sq(p.stage, stage) < 18 * 18)
-                || !enemy_near(memory, profiles, stage, 12, true).is_empty()
+                || !defenders_at(stage).is_empty()
                 || !defenses_on_way(memory, profiles, from, stage, 9).is_empty()
-                || view.contacts().any(|e| {
+                || contacts.within(stage, longest + 5).any(|e| {
                     profiles.get(e.type_id).is_some_and(|p| {
                         p.ground_range > 0
                             && distance_sq(e.cell, stage)
@@ -145,7 +181,8 @@ fn plan(
             }
         }
         if let Some(p) = chosen {
-            available.retain(|u| !p.units.contains(&u.id));
+            let assigned: BTreeSet<_> = p.units.iter().copied().collect();
+            available.retain(|u| !assigned.contains(&u.id));
             plans.push(p);
             if plans.len() == 2 {
                 return plans;
@@ -181,7 +218,7 @@ pub(super) fn direct(
     }
     let mut plans = std::mem::take(&mut state.fronts);
     if plans.is_empty() {
-        plans = plan(sim, view, memory, profiles, tuning, state, main);
+        plans = plan(sim, view, memory, profiles, tuning, state, orders, main);
         if plans.is_empty() {
             return;
         }
@@ -190,11 +227,14 @@ pub(super) fn direct(
     let mut ready = true;
     let mut active = vec![];
     for p in plans {
+        // Preserve the order of the army while splitting out this group once.
+        let assigned: BTreeSet<_> = p.units.iter().copied().collect();
         let units: Vec<_> = main
             .iter()
             .copied()
-            .filter(|u| p.units.contains(&u.id) && !orders.held(u.id))
+            .filter(|u| assigned.contains(&u.id) && !u.docked && !orders.held(u.id))
             .collect();
+        main.retain(|u| !assigned.contains(&u.id));
         let age = view.frame.saturating_sub(p.since);
         let center = centroid(&units).unwrap_or(p.stage);
         let opposition = enemy_near(memory, profiles, center, 10, true);
@@ -224,7 +264,6 @@ pub(super) fn direct(
             for u in &units {
                 orders.hold(u.id);
             }
-            main.retain(|u| !p.units.contains(&u.id));
             continue;
         }
         ready &= units
@@ -234,35 +273,24 @@ pub(super) fn direct(
             * 4
             >= p.units.len() * 3;
 
-        active.push(p);
+        active.push((p, units));
     }
     if active.is_empty() || (staging && active.len() != 2) {
-        for p in &active {
-            let recalled: Vec<_> = main
-                .iter()
-                .copied()
-                .filter(|u| p.units.contains(&u.id))
-                .collect();
+        for (_, recalled) in active {
             orders.move_to(state, &recalled, state.rally);
             for u in &recalled {
                 orders.hold(u.id);
             }
-            main.retain(|u| !p.units.contains(&u.id));
         }
         state.front_retry = view.frame.saturating_add(900);
         return;
     }
     if staging && ready {
-        for p in &mut active {
+        for (p, _) in &mut active {
             p.launch = Some(view.frame);
         }
     }
-    for p in &active {
-        let units: Vec<_> = main
-            .iter()
-            .copied()
-            .filter(|u| p.units.contains(&u.id))
-            .collect();
+    for (p, units) in active {
         if p.launch.is_none() {
             orders.move_to(state, &units, p.stage);
         } else if let Some(e) = view.contact(p.target)
@@ -275,7 +303,6 @@ pub(super) fn direct(
         for u in units {
             orders.hold(u.id);
         }
-        main.retain(|u| !p.units.contains(&u.id));
+        state.fronts.push(p);
     }
-    state.fronts = active;
 }

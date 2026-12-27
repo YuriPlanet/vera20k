@@ -907,6 +907,7 @@ impl RadarCoverage {
             focus.selected_id?;
             let source = focus.radar.source;
             let air_only = self.air_only();
+            let axis = source.sector.map_or([0.; 2], |sector| sector.axis());
             let cycles = if source.sector.is_some() && !air_only {
                 ARRAY_PULSE_CYCLES
             } else {
@@ -916,7 +917,8 @@ impl RadarCoverage {
                 air_beams: self.air_beams,
                 air_only,
                 center: source.emitter.center,
-                axis: source.sector.map_or([0.; 2], |sector| sector.axis()),
+                axis,
+                ground_axis: source.drawn_bearing.map_or(axis, steering::bearing_axis),
                 half_angle: source.sector.map_or(0., |sector| sector.half_angle()),
                 sweep_radius: self.sweep.radius_at(source.reach()),
                 pulse_phase: (self.now / PULSE_SECONDS % cycles) as f32,
