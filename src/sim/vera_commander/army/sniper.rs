@@ -2,6 +2,15 @@
 //! the enemy closes. Use the passenger weapon, not the empty hull.
 use super::*;
 
+fn sniper_weapon(gun: &Profile) -> bool {
+    if gun.ground_range < 8 || gun.repairs() || gun.hits_air() || !gun.hits_ground() {
+        return false;
+    }
+    let inf_rate = gun.vs_ground[..3].iter().copied().max().unwrap_or(0);
+    let hard_rate = gun.vs_ground[3..9].iter().copied().max().unwrap_or(0);
+    i64::from(inf_rate) > 2 * i64::from(hard_rate)
+}
+
 pub(super) fn kite(
     sim: &Simulation,
     view: &View,
@@ -24,12 +33,10 @@ pub(super) fn kite(
         let Some(gun) = profiles.part(Part::Gunner(u.type_id, passenger)) else {
             continue;
         };
-        let range = gun.ground_range.clamp(0, 30);
-        let inf_rate = gun.vs_ground[..3].iter().copied().max().unwrap_or(0);
-        let hard_rate = gun.vs_ground[3..9].iter().copied().max().unwrap_or(0);
-        if range < 8 || gun.hits_air || inf_rate <= hard_rate * 2 {
+        if !sniper_weapon(gun) {
             continue;
         }
+        let range = gun.ground_range.min(30);
         let (index, reach) = contacts.get_or_insert_with(|| {
             let mut longest = 0;
             let index = super::super::view::ContactGrid::new(view.contacts().inspect(|e| {
@@ -284,4 +291,27 @@ fn anti_armor_long_range_gunner_ifv_is_not_hijacked_by_sniper_kite() {
     kite(&sim, &view, &profiles, &mut state, &mut orders);
     assert!(!orders.held(1), "GGI IFV must remain free for AT/AA combat");
     assert!(!state.orders.contains_key(&1));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn sniper_role_excludes_repairs_and_high_damage_anti_armor_guns() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::vera_commander::crew_plan::tests::SNIPER_RULES;
+    let rules = RuleSet::from_ini(&clear_ground_ini(SNIPER_RULES)).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 1, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let mut gun = profiles.part(Part::Gunner(id("FV"), id("SNIPE"))).unwrap().clone();
+    assert!(sniper_weapon(&gun));
+    gun.repairs = true;
+    assert!(!sniper_weapon(&gun));
+    gun.repairs = false;
+    gun.vs_ground[0] = i32::MAX;
+    gun.vs_ground[3] = i32::MAX;
+    assert!(!sniper_weapon(&gun));
+    gun.vs_ground[3] = i32::MAX / 2;
+    assert!(sniper_weapon(&gun));
 }

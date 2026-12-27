@@ -1756,7 +1756,7 @@ fn think_with_cache(
     let construction_reserve = sim.houses().get(&owner)
         .and_then(|h| rules.building_type_at(h.ai_production().building_choice()))
         .map_or(0, |t| sim.cost_of(owner, t, rules).max(t.cost).max(0));
-    let mut train_initiate = None;
+    let mut reactor_recruit = None;
     let power = if controls_forces
         && tuning.fill_bio_reactors
         && !module_claims(
@@ -1779,23 +1779,40 @@ fn think_with_cache(
             &mut log,
         );
         groups.extend(orders.into_groups());
-        let mut covered=false;
-        if let Some(need)=power && tuning.next_gen && factories.barracks>0
+        let recruits = || {
+            use crate::sim::ai_unit_choice::UnitChoiceKind;
+            profiles.production_candidates(UnitChoiceKind::Infantry).iter().filter_map(
+                |&(index, id, profile)| {
+                    let p = profiles.profile_at(profile);
+                    if p.kind != model::Kind::Infantry || p.spy || p.c4 || p.can_c4
+                        || p.detect_disguise || p.flies || p.no_manual_enter
+                    {
+                        return None;
+                    }
+                    let ty = sim.interner().object_type(id, rules)?;
+                    roster.can_build(sim, rules, ty).then_some((index, ty))
+                },
+            )
+        };
+        let mut covered = false;
+        if let Some(need) = power
+            && tuning.next_gen && factories.barracks > 0
             && !situation.wants_engineer && !situation.repair_engineer && !situation.wants_spy
-            && situation.detector.is_none() && !matches!(situation.approach,Approach::LastStand|Approach::Defend)
-            && let Some(ty)=rules.object("INIT")
-            && roster.can_build(sim, rules, ty)
+            && situation.detector.is_none()
+            && !matches!(situation.approach, Approach::LastStand | Approach::Defend)
+            && let Some((index, ty, enough)) =
+                army::train_for_power(sim, rules, &view, &state.army, need, recruits())
             && can_train_for_power(money, construction_reserve, sim.cost_of(owner, ty, rules))
-            && let Some(index)=rules.type_array_ids(crate::rules::object_type::ObjectCategory::Infantry)
-                .iter().position(|name|name.eq_ignore_ascii_case("INIT"))
-            && let Some(enough)=army::train_for_power(sim, rules, &view, &state.army, need, sim.cost_of(owner, ty, rules))
         {
-            let pending=sim.production().factories().holders_insertion_ordered()
-                .filter(|(_,f)|f.owner()==owner).filter_map(|(_,f)|f.object())
-                .filter_map(|o|sim.interner().object_type(o.type_id,rules))
-                .find(|t|t.category==crate::rules::object_type::ObjectCategory::Infantry);
-            if pending.is_none(){train_initiate=Some(index as i32);}
-            covered=enough && pending.is_none_or(|t| t.id.eq_ignore_ascii_case("INIT"));
+            let pending = sim.production().factories().holders_insertion_ordered()
+                .filter(|(_, f)| f.owner() == owner)
+                .filter_map(|(_, f)| f.object())
+                .filter_map(|o| sim.interner().object_type(o.type_id, rules))
+                .find(|t| t.category == crate::rules::object_type::ObjectCategory::Infantry);
+            if pending.is_none() {
+                reactor_recruit = Some(index as i32);
+            }
+            covered = enough && pending.is_none_or(|t| t.id.eq_ignore_ascii_case(&ty.id));
         }
         if covered {None} else {power}
     } else {
@@ -1882,11 +1899,13 @@ fn think_with_cache(
     // the remaining build area. A Slave Miner needs no refinery chain.
     let grinder = || {
         if !tuning.next_gen || !slave_miner_economy || factories.war_factories == 0
-            || !has_yard || money < 2500 || view.own.iter().any(|u| sim.interner().resolve(u.type_id) == "YAGRND")
+            || !has_yard || money < 2500 || view.own.iter().any(|u| sim.interner().object_type(u.type_id,rules).is_some_and(|b| b.grinding))
         { return None; }
-        let ty = rules.object("YAGRND")?;
-        (roster.can_build(sim, rules, ty) && !site_failed(sim.houses().get(&owner)?, ty.base_plan_type_index))
-            .then_some(ty.base_plan_type_index)
+        let house=sim.houses().get(&owner)?;
+        profiles.mcv_prereq_plan_indices().iter().copied()
+            .filter_map(|index|rules.building_type_at(index))
+            .filter(|b| b.grinding && roster.can_build(sim,rules,b) && !site_failed(house,b.base_plan_type_index))
+            .min_by_key(|b| (b.cost,b.base_plan_type_index)).map(|b|b.base_plan_type_index)
     };
     state.wanted_building = power_plant(true)
         .or_else(opening)
@@ -1987,7 +2006,7 @@ fn think_with_cache(
             plan.aircraft.first().copied(),
         )
     };
-    if let Some(index)=train_initiate {
+    if let Some(index) = reactor_recruit {
         plan.infantry.retain(|&i|i!=index);
         plan.infantry.insert(0,index);
         plan.lead[2]=1;
