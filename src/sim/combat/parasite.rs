@@ -144,7 +144,7 @@ pub(crate) fn type_allocates_parasite(
     category: EntityCategory,
     veterancy: u16,
 ) -> bool {
-    category != EntityCategory::Structure
+    !category.is_structure()
         && weapon_zero(rules, object, veterancy)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.parasite)
@@ -845,7 +845,7 @@ fn parasite_release_coords(
     let owner_is_unit = substrate
         .entities
         .get(owner)
-        .is_some_and(|o| o.category() == EntityCategory::Unit);
+        .is_some_and(|o| o.category().is_unit());
     let victim_on_bridge = substrate.entities.status_at(victim_slot).on_bridge();
     let terrain = resolved_terrain.as_ref();
     let cells = terrain.map(NativeCellQuery::canonical);
@@ -1009,7 +1009,7 @@ fn parasite_can_place_at_victim(
         None => {
             let naval = owner_object.is_some_and(|o| o.naval);
             if !naval {
-                if owner_entity.is_some_and(|o| o.category() == EntityCategory::Unit)
+                if owner_entity.is_some_and(|o| o.category().is_unit())
                     && terrain_objects
                         .cell_index()
                         .contains_key(&(cell.0 as u16, cell.1 as u16))
@@ -1224,7 +1224,7 @@ pub(crate) fn prepare_limbo_launch(
     };
     let target_entity = target_id.and_then(|id| entities.get(id));
     let target_infantry =
-        target_entity.is_some_and(|target| target.category() == EntityCategory::Infantry);
+        target_entity.is_some_and(|target| target.category().is_infantry());
     // 0x006FF763..0x006FF79C: ReselectIfLimboed memo for a selected firer
     // of a human player's house (IsHumanPlayer 0x0050B6F0, 0x006FF786)
     // jumping an Infantry target.
@@ -1418,7 +1418,7 @@ impl Bite {
             .parasite_mut()
             .arm_paralysis(frame, visit.warhead.paralyzes);
         let category = victim.category();
-        let strange_building = category == EntityCategory::Structure
+        let strange_building = category.is_structure()
             && interner
                 .type_handle(victim.type_ref(), rules)
                 .is_some_and(|handle| rules.object_by_handle(handle).is_1x1_with_undeploy());

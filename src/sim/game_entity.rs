@@ -299,7 +299,7 @@ pub(crate) fn retain_aircraft_unlimbo_control(
     rules: &crate::rules::ruleset::RuleSet,
     type_id: &str,
 ) {
-    if entity.category() != EntityCategory::Aircraft {
+    if !entity.category().is_aircraft() {
         return;
     }
     let Some(object) =

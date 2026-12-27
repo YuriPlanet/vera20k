@@ -199,7 +199,7 @@ fn sellbuilding_direct_scatter_handoff(
     let Some((pax, core)) = sim.substrate.entities.get_with_core(passenger_id) else {
         return;
     };
-    if pax.category() != EntityCategory::Infantry
+    if !pax.category().is_infantry()
         || !core.is_alive()
         || core.status().is_dying()
         || pax.passenger_role().is_inside_transport()

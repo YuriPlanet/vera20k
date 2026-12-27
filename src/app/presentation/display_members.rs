@@ -30,7 +30,7 @@ pub(crate) fn screen_span_of(record: &ObjectRecord) -> ScreenSpan {
     let [x, y] = record.pose.screen;
     let lifted = y - record.pose.visual_lift;
     let (top, bottom) = (y.min(lifted), y.max(lifted));
-    if record.category() != EntityCategory::Aircraft {
+    if !record.category().is_aircraft() {
         return ScreenSpan { x, top, bottom };
     }
     // An aircraft's shadow lies on the ground straight below it

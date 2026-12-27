@@ -508,7 +508,7 @@ pub(super) fn commit_receiver_health(
         let (target, hot) = world.substrate.entities.get_with_hot(target_id)?;
         let ty = world.interner.object_type(target.type_ref(), rules)?;
         let category = target.category();
-        let entry_frame = (category == EntityCategory::Structure).then(|| {
+        let entry_frame = (category.is_structure()).then(|| {
             crate::sim::building_art::receiver_body_frame(
                 target,
                 hot.health(),
@@ -525,7 +525,7 @@ pub(super) fn commit_receiver_health(
         };
         (facts, entry_frame)
     };
-    let building_no_c4 = target.category == EntityCategory::Structure && !target.ty.can_c4;
+    let building_no_c4 = target.category.is_structure() && !target.ty.can_c4;
     let calls_possible = execute_world_callbacks
         && (world.trigger_runtime.has_any_module_listener()
             || world.trigger_runtime.module_decides(EVENT_TAKE_DAMAGE)

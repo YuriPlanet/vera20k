@@ -21,7 +21,6 @@
 //! ## Dependency rules
 //! - Part of `sim/` — NEVER depends on `render/`, `ui/`, `audio/`, or `net/`.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -71,7 +70,7 @@ pub fn player_factory_slots_for_owner(
         let Some((entity, hot)) = sim.substrate.entities.get_with_hot(building_id) else {
             continue;
         };
-        if entity.category() != EntityCategory::Structure
+        if !entity.category().is_structure()
             || entity.owner() != owner_id
             || hot.status().in_limbo()
             || !hot.status().is_object_alive()
@@ -453,7 +452,7 @@ fn pull(
                 .entities
                 .get_with_status(id)
                 .is_some_and(|(entity, status)| {
-                    entity.category() == EntityCategory::Structure
+                    entity.category().is_structure()
                         && entity.owner() == owner
                         && !status.in_limbo()
                         && status.is_object_alive()
@@ -746,7 +745,7 @@ pub(super) fn promote_or_remove_holder(
         .entities
         .get_with_hot(building_id)
         .is_some_and(|(e, hot)| {
-            e.category() == EntityCategory::Structure
+            e.category().is_structure()
                 && e.owner() == owner_id
                 && !hot.status().in_limbo()
                 && hot.status().is_object_alive()
@@ -787,7 +786,7 @@ pub(crate) fn publish_completed_per_factory_buildings(sim: &mut Simulation, rule
                 .substrate
                 .entities
                 .get(stable_id)
-                .is_some_and(|e| e.category() == EntityCategory::Structure)
+                .is_some_and(|e| e.category().is_structure())
         {
             sim.lifecycle_outputs.emit(
                 crate::sim::world::LifecycleOutput::ProductionBuildingReady {
@@ -828,7 +827,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             .entities
             .get_with_hot(building_id)
             .is_some_and(|(e, hot)| {
-                e.category() == EntityCategory::Structure
+                e.category().is_structure()
                     && e.owner() == owner_id
                     && !hot.status().in_limbo()
                     && hot.status().is_object_alive()
@@ -1585,7 +1584,7 @@ mod tests {
         let live_tanks: Vec<(u16, u16)> = sim
             .substrate
             .entities
-            .ids_of_categories(|c| c == EntityCategory::Unit)
+            .ids_of_categories(|c| c.is_unit())
             .into_iter()
             .filter_map(|id| sim.substrate.entities.get_with_status(id))
             .filter(|(e, status)| {
@@ -1667,7 +1666,7 @@ mod tests {
         let live_power_plants = sim
             .substrate
             .entities
-            .ids_of_categories(|c| c == EntityCategory::Structure)
+            .ids_of_categories(|c| c.is_structure())
             .into_iter()
             .filter_map(|id| sim.substrate.entities.get_with_status(id))
             .filter(|(e, status)| {

@@ -191,7 +191,7 @@ fn combatant_selection(
     // offline latch +1C8) and Object138 owner.
     let combatant = |id: &u64| {
         sim.entities().get(*id).is_some_and(|entity| {
-            entity.category() != EntityCategory::Structure
+            !entity.category().is_structure()
                 && sim
                     .interner()
                     .object_type(entity.type_ref(), rules)
@@ -469,7 +469,7 @@ fn category_selection(
                     .get_with_status(*id)
                     .is_some_and(|(entity, status)| {
                         status.is_object_alive()
-                            && entity.category() != EntityCategory::Structure
+                            && !entity.category().is_structure()
                             && control.can_select(entity.owner())
                     })
             })

@@ -295,7 +295,7 @@ impl Simulation {
                 .entities
                 .status(object_id)
                 .unwrap_or_default();
-            if entity.category() == crate::map::entities::EntityCategory::Infantry
+            if entity.category().is_infantry()
                 && status.is_dying()
                 && status.is_object_alive()
             {

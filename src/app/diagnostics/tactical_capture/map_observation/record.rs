@@ -55,7 +55,7 @@ impl TacticalCaptureSession {
                             "landing_latched": runtime.landing_latched(),
                             "params": runtime.params(), "flight": runtime.flight()})
                     });
-                let foot = if entity.category() != crate::map::entities::EntityCategory::Structure {
+                let foot = if !entity.category().is_structure() {
                     let (navigation_leptons, navigation_unavailable) =
                         match sim.foot_navigation_coordinate(id) {
                             Ok(coord) => (Some([coord.x, coord.y, coord.z]), None),
@@ -152,8 +152,7 @@ impl TacticalCaptureSession {
                         "current_weapon_138": entity.current_weapon_number(),
                         "current_turret_124": entity.current_turret_index()})
                 });
-                let building = if entity.category()
-                    == crate::map::entities::EntityCategory::Structure
+                let building = if entity.category().is_structure()
                 {
                     let slots: Vec<_> = entity
                         .building_art.anim_slots()
@@ -305,8 +304,7 @@ impl TacticalCaptureSession {
                         spawn_observation(sim, entity, &runtime.resources.rules)?;
                 }
                 if profile.observe_action_line_inputs == Some(true) {
-                    let inputs = if entity.category()
-                        == crate::map::entities::EntityCategory::Structure
+                    let inputs = if entity.category().is_structure()
                     {
                         Value::Null
                     } else {

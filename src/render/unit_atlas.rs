@@ -299,15 +299,14 @@ fn voxel_models<'a>(
     rules: Option<&'a RuleSet>,
     interner: Option<&'a crate::sim::intern::StringInterner>,
 ) -> impl Iterator<Item = VoxelModel<'a>> + 'a {
-    use crate::map::entities::EntityCategory;
     let mut asked = crate::util::lookup_hash::LookupSet::default();
     objects.filter_map(move |entity| {
         let voxel = entity.is_voxel();
         let category = entity.category();
-        if !voxel && category != EntityCategory::Structure {
+        if !voxel && !category.is_structure() {
             return None;
         }
-        let aircraft = category == EntityCategory::Aircraft;
+        let aircraft = category.is_aircraft();
         if !asked.insert((entity.type_ref(), voxel, aircraft)) {
             return None;
         }

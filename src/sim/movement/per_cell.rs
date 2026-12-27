@@ -286,7 +286,7 @@ impl Simulation {
                 }
                 let contact = unit.seldom.radio_contacts.slot(0)?;
                 let building = self.substrate.entities.get(contact)?;
-                if building.category() != EntityCategory::Structure {
+                if !building.category().is_structure() {
                     return None;
                 }
                 let at = super::ground_pose::object_get_coords(
@@ -997,7 +997,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(victim)
-                .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+                .is_some_and(|entity| entity.category().is_unit())
             {
                 crushed_unit = true;
                 self.unit_death_explosion(rules, victim, &mut Vec::new(), registry, effects);
@@ -1742,7 +1742,7 @@ impl Simulation {
                             return None;
                         }
                         let entity = self.substrate.entities.get(candidate)?;
-                        if entity.category() == EntityCategory::Structure
+                        if entity.category().is_structure()
                             && !entity_object_type(&self.interner, entity, rules)
                                 .is_some_and(|ty| ty.is_1x1_with_undeploy())
                         {
@@ -2152,7 +2152,7 @@ impl Simulation {
             return Ok(None);
         };
         let cell = (infantry.position.rx(), infantry.position.ry());
-        if carrier.category() == EntityCategory::Structure {
+        if carrier.category().is_structure() {
             if self.substrate.occupancy.first_building_on_layer(
                 cell.0,
                 cell.1,
@@ -2508,7 +2508,7 @@ impl Simulation {
                 self.substrate
                     .entities
                     .get(building)
-                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                    .is_some_and(|entity| entity.category().is_structure())
             })
         else {
             return Ok(false);

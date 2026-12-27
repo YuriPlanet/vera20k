@@ -346,7 +346,7 @@ fn vera_ai_parked_harvester_goes_back_to_the_ore_after_the_rescan() {
         .values()
         .find(|e| {
             e.owner() == scene.russians
-                && e.category() == crate::map::entities::EntityCategory::Unit
+                && e.category().is_unit()
         })
         .map(|e| e.stable_id())
         .unwrap();

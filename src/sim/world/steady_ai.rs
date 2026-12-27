@@ -576,7 +576,7 @@ pub(super) fn planned_local_ticks(
     }
     if view.check_sleep
         || (local_ticks & LOCAL_TICK_FIRING_COUNTER != 0
-            && entity.category() != EntityCategory::Unit)
+            && !entity.category().is_unit())
     {
         return None;
     }

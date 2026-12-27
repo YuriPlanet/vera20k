@@ -814,7 +814,7 @@ pub(crate) fn building_can_be_occupied_by(
     else {
         return false;
     };
-    if infantry.category() != EntityCategory::Infantry {
+    if !infantry.category().is_infantry() {
         return false;
     }
     let (Some(building_core), Some(building_mission)) = (
@@ -1214,7 +1214,7 @@ pub fn add_garrison_occupant(
         .substrate
         .entities
         .get(building_id)
-        .is_some_and(|building| building.category() == EntityCategory::Structure)
+        .is_some_and(|building| building.category().is_structure())
     {
         return Ok(false);
     }
@@ -1304,7 +1304,7 @@ pub(crate) fn receive_gunner(
         return;
     };
     // Aircraft/Foot bind this virtual slot to the 4DE750 stub.
-    if transport.category() != crate::map::entities::EntityCategory::Unit || !object.gunner {
+    if !transport.category().is_unit() || !object.gunner {
         return;
     }
     let Some(rearm_timer) = substrate.entities.rearm_timer(pax_id) else {
@@ -1462,7 +1462,7 @@ pub(crate) fn remove_gunner(
         return;
     };
     // Aircraft/Foot bind this virtual slot to the 4DE760 stub.
-    if transport.category() != EntityCategory::Unit || !object.gunner {
+    if !transport.category().is_unit() || !object.gunner {
         return;
     }
     // 746502..746528 samples the IFV before transfer/LetGo. The receiving
@@ -1752,7 +1752,7 @@ pub(crate) fn uses_civilian_garrison_ownership(
     building: &GameEntity,
     object: &ObjectType,
 ) -> bool {
-    building.category() == EntityCategory::Structure
+    building.category().is_structure()
         && object.can_be_occupied
         && levels.get(object) == -1
 }

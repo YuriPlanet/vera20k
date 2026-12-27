@@ -111,7 +111,7 @@ fn the_descending_cursor_walks_as_a_snapshot_would() {
         EntityCategory::Infantry,
     ));
     let mut visited = Vec::new();
-    let mut cursor = EntityStore::descending_ids(|category| category == EntityCategory::Unit);
+    let mut cursor = EntityStore::descending_ids(|category| category.is_unit());
     while let Some(id) = cursor.next(&store) {
         visited.push(id);
         if id == 90 {

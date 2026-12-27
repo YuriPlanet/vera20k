@@ -256,7 +256,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.category() != EntityCategory::Infantry)
+            .is_some_and(|entity| !entity.category().is_infantry())
             && crash_spin
             && spin_multiplier.is_some()
             && !object_placement_scope_active(self.object_placement_scope.depth())
@@ -511,7 +511,7 @@ impl Simulation {
                 (object.crashable, object.balloon_hover)
             });
         self.substrate.aircraft_tracker_remove(id);
-        let bridge_state_changed = if category == EntityCategory::Aircraft {
+        let bridge_state_changed = if category.is_aircraft() {
             if lifted {
                 self.falling_damage(
                     id,
@@ -897,7 +897,7 @@ pub(crate) fn aircraft_crash_smoke(
     let status = core.status();
     let health = core.health();
     // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets here.
-    if entity.category() != EntityCategory::Aircraft || !status.is_object_alive() {
+    if !entity.category().is_aircraft() || !status.is_object_alive() {
         return;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {

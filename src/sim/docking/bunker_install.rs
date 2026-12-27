@@ -282,7 +282,7 @@ fn bunker_partner(entities: &EntityStore, building_id: u64) -> Option<u64> {
         .or(building.seldom.radio_contacts.slot(0))?;
     entities
         .get(partner)
-        .is_some_and(|unit| unit.category() == EntityCategory::Unit)
+        .is_some_and(|unit| unit.category().is_unit())
         .then_some(partner)
 }
 

@@ -91,7 +91,7 @@ pub(super) fn unit_shadow_admitted(
     no_shadow: bool,
     band: EntityDrawBand,
 ) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && !entity.sinking
         && (band == EntityDrawBand::Ground || has_lifted_unit_shadow(entity))
         // Foot4DB0D0 asks the locomotor's Is_To_Have_Shadow (0x004DB0FB):
@@ -156,7 +156,7 @@ pub(super) fn carried_shadow_pose(
 /// once their slope is stable. Carried units also project from flight height,
 /// using the carrier's draw point and the terrain under it.
 pub(super) fn has_lifted_unit_shadow(entity: &ObjectRecord) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && (entity.on_carryall
             || entity.is_falling_down()
             || matches!(
@@ -744,7 +744,7 @@ pub(super) fn model_shadow_draw(
     let considered_aircraft = types
         .into_iter()
         .find_map(|type_id| crate::render::unit_atlas::voxel_shadow_viewer(rules, type_id))?;
-    if entity.category() == EntityCategory::Aircraft {
+    if entity.category().is_aircraft() {
         let pose = aircraft_shadow?;
         return Some(ModelShadowDraw {
             anchor: pose.anchor,
@@ -800,7 +800,7 @@ pub(super) fn aircraft_draw_shadow(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     geometry: &VehicleGeometry,
 ) -> Option<crate::render::aircraft_shadow::AircraftShadowPose> {
-    if entity.category() != EntityCategory::Aircraft || entity.sinking {
+    if !entity.category().is_aircraft() || entity.sinking {
         return None;
     }
     let object = object?;

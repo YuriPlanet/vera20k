@@ -527,7 +527,7 @@ fn threat_score(
     // B: the candidate's selected weapon against the scorer. Unarmed
     // non-structures cannot have upgrades or garrison weapons, so skip
     // building attacker/target facts for them altogether.
-    if candidate.category() == EntityCategory::Structure || candidate_type.weapon_record_count() > 0
+    if candidate.category().is_structure() || candidate_type.weapon_record_count() > 0
     {
         let scorer_as_target = match scorer_as_target_base {
             Some(base) => base.with_ally(candidate_allies_scorer),
@@ -714,7 +714,7 @@ fn keeps_score(order: super::ThreatOrder, score: f64, best: f64) -> bool {
 fn phobos_object_distance(scanner: &GameEntity, candidate: &GameEntity) -> i32 {
     let from = crate::sim::movement::ground_pose::object_center_xy(scanner);
     let to = crate::sim::movement::ground_pose::object_center_xy(candidate);
-    let target_foundation = (candidate.category() == EntityCategory::Structure).then(|| {
+    let target_foundation = (candidate.category().is_structure()).then(|| {
         let (width, height) = candidate.seldom.type_facts.foundation().dimensions();
         (i32::from(width), i32::from(height))
     });
@@ -1088,7 +1088,7 @@ impl<'a> ScanWorld<'a> {
             requires_player_discovery: campaign_discovery
                 && !self.session.execution_topology().is_lockstep(),
             respects_passive_houses: !campaign_discovery,
-            team: (attacker.category != EntityCategory::Structure)
+            team: (!attacker.category.is_structure())
                 .then(|| self.teams.team_for_member(attacker.stable_id))
                 .flatten()
                 .map(|(_, is_base_defense)| is_base_defense),
@@ -1437,7 +1437,7 @@ impl ScanContext<'_> {
             && self.scanner_mission.current().known() == Some(MissionType::AreaGuard)
             && ratio(self.rules.general.condition_red)
                 .is_some_and(|order| order != MaskedX87Ordering::Greater)
-            && candidate.category() == EntityCategory::Structure
+            && candidate.category().is_structure()
             && obj()
                 .zip(self.fire_world)
                 .is_some_and(|(obj, world)| world.cost_of(candidate.owner(), obj, self.rules) > 0)
@@ -1485,10 +1485,10 @@ impl ScanContext<'_> {
         if (!self.healer && !self.engineer) || (raw_refuses && !shield_damaged) {
             return true;
         }
-        if self.attacker.category != EntityCategory::Unit {
+        if !self.attacker.category.is_unit() {
             return false;
         }
-        if candidate.category() == EntityCategory::Aircraft {
+        if candidate.category().is_aircraft() {
             // `0x006F7F85..0x006F7FB7`: a vehicle takes an aircraft on the
             // ground (GetHeight, vt+0x1C8), and not on a building's cell (the
             // cell at its GetCoords, `0x00565730`; `0x0047C520` walks `+0xE4`).
@@ -1534,8 +1534,8 @@ impl ScanContext<'_> {
     ) -> bool {
         if self.standing.human
             || !self.standing.respects_passive_houses
-            || candidate.category() != EntityCategory::Structure
-            || self.attacker.category != EntityCategory::Infantry
+            || !candidate.category().is_structure()
+            || !self.attacker.category.is_infantry()
             || self.standing.team == Some(true)
         {
             return false;
@@ -2022,7 +2022,7 @@ pub(crate) fn greatest_threat(
         fixed_weapon_index_with_slots(rules, attacker_obj, &facts, true, slot0, slot1).map(
             |index| {
                 let selected = match index {
-                    0 | 1 if scanner.category() != EntityCategory::Structure => {
+                    0 | 1 if !scanner.category().is_structure() => {
                         scanner_weapon_at(index)
                             .and_then(|w| selected_weapon_from_type(rules, index, w))
                     }
@@ -2042,7 +2042,7 @@ pub(crate) fn greatest_threat(
     let slot_weapons = fixed_weapon.is_none().then(|| {
         std::array::from_fn(|slot| {
             let index = slot as i32;
-            if scanner.category() != EntityCategory::Structure {
+            if !scanner.category().is_structure() {
                 let weapon = scanner_weapon_at(index)?;
                 let selected = selected_weapon_from_type(rules, index, weapon);
                 return Some((Some(weapon), selected));
@@ -2086,7 +2086,7 @@ pub(crate) fn greatest_threat(
         })
         .find_map(|warhead| warhead.webby())
         .map(|web| web.duration);
-    let scanner_world_coord = if scanner.category() == EntityCategory::Structure {
+    let scanner_world_coord = if scanner.category().is_structure() {
         position_world_coord(&scanner.position)
     } else {
         scanner_coords
@@ -2150,9 +2150,9 @@ pub(crate) fn greatest_threat(
         standing,
         cells: occupancy,
         healer,
-        engineer: attacker.category == EntityCategory::Infantry && attacker_obj.engineer,
+        engineer: attacker.category.is_infantry() && attacker_obj.engineer,
         berserk: scanner.has_attachments() && scanner.berserk().is_active(),
-        psycho: attacker.category == EntityCategory::Infantry
+        psycho: attacker.category.is_infantry()
             && scanner
                 .infantry
                 .as_ref()
@@ -4151,7 +4151,7 @@ fn admit_candidate<'a>(
         candidate_xy,
         candidate_cell_real_present,
     )?;
-    let building = candidate.category() == EntityCategory::Structure;
+    let building = candidate.category().is_structure();
     if !admit_target_policy_and_layer_gates(
         ctx,
         state,
@@ -4532,7 +4532,7 @@ fn resolve_candidate_coords(
     cache: &mut Option<DriveCoord>,
 ) -> DriveCoord {
     *cache.get_or_insert_with(|| {
-        let [x, y] = if candidate.category() == EntityCategory::Structure {
+        let [x, y] = if candidate.category().is_structure() {
             object_center_xy(candidate)
         } else {
             candidate_xy
@@ -4550,7 +4550,7 @@ fn candidate_high_flying(
     candidate_status: crate::sim::entity_store::HotStatus,
     candidate_cell_real_present: bool,
 ) -> bool {
-    if candidate.category() != EntityCategory::Aircraft {
+    if !candidate.category().is_aircraft() {
         if !candidate_status.cell_marked() {
             return false;
         }
@@ -4812,7 +4812,7 @@ fn admit_target_policy_and_layer_gates(
         && ctx.standing.requires_player_discovery
         && !candidate.seldom.discovery.owned_by_current_house()
         && !candidate.seldom.discovery.discovered_by_current_house()
-        && candidate.category() != EntityCategory::Aircraft
+        && !candidate.category().is_aircraft()
     {
         return false;
     }

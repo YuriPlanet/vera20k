@@ -224,8 +224,7 @@ fn convenience_info_lines_admitted(
     viewer_allied: bool,
     category: crate::map::entities::EntityCategory,
 ) -> bool {
-    use crate::map::entities::EntityCategory;
-    convenience_help && viewer_allied && category != EntityCategory::Structure
+    convenience_help && viewer_allied && !category.is_structure()
 }
 
 /// Build all game-world sprite instances: terrain tiles, map overlays, bridges,
@@ -732,7 +731,7 @@ pub(super) fn build_world_instances(
     {
         let full_visibility = match_state.sandbox_full_visibility();
         let shows = |object: &crate::app::presentation::frame::ObjectRecord| {
-            object.category() != crate::map::entities::EntityCategory::Structure
+            !object.category().is_structure()
                 && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
                     sim,
                     object,
@@ -943,7 +942,7 @@ pub(super) fn build_world_instances(
                 // gain over it (`[VERA] UpgradeSymbols=`).
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 if settings.upgrade_symbols()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
+                    && !entity.category().is_structure()
                     && entity.details().upgrades != [0; crate::sim::crates::UPGRADE_KINDS]
                     && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
                         sim,

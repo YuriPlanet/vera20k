@@ -43,7 +43,7 @@ pub(super) fn resolve_target<'r>(
     // so a stale/missing target cannot retarget or clear the order while the
     // owner's exact Wave link remains live. GetFireError's T37/T46 (the live
     // Wave on either slot) keep the same protection for other layouts.
-    if snap.category == EntityCategory::Unit
+    if snap.category.is_unit()
         && has_active_wave
         && entities
             .get_if_object_alive(snap.stable_id)
@@ -266,7 +266,7 @@ pub(super) fn check_infantry_fire_frame(
     weapon_index: i32,
     reach: &mut FireReach,
 ) -> Option<bool> {
-    let firing_at_entry = snap.category == EntityCategory::Infantry
+    let firing_at_entry = snap.category.is_infantry()
         && entities
             .get_if_object_alive(snap.stable_id)
             .is_some_and(|entity| entity.mission_leaf.foot_firing_sequence_latch() != 0);
@@ -449,7 +449,7 @@ impl<'a> FireErrorOwners<'a> {
         // arm, whose GetFireError (`0x0044B00F`) answered OK, or
         // ProcessDelayedFire's expiry, whose GetFireError (`0x00450476`) did;
         // neither is asked again.
-        if snap.category == EntityCategory::Structure {
+        if snap.category.is_structure() {
             snap.building_shot?;
             return Some(fire_error::FireError::Ok);
         }
@@ -506,7 +506,7 @@ pub(super) fn should_drop_webbed_target(
     binary_frame: u32,
     selected: Option<&SelectedWeapon<'_>>,
 ) -> bool {
-    if snap.category != EntityCategory::Unit {
+    if !snap.category.is_unit() {
         return false;
     }
     let Some(web) = selected.and_then(|selected| selected.warhead.webby()) else {
@@ -563,7 +563,7 @@ pub(super) fn fire_refusal(
         }
         // Only Ares infantry use the vehicle range check before uncloaking.
         (EntityCategory::Unit | EntityCategory::Infantry, FireError::Cloaked)
-            if (snap.category == EntityCategory::Infantry && !rules.ares())
+            if (snap.category.is_infantry() && !rules.ares())
                 || owners.fire_in_range(rules, fog_enabled, snap, obj, weapon_index) =>
         {
             Refusal::Uncloak

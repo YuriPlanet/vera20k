@@ -26,7 +26,6 @@
 //! start of every quiet turn.
 
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::{EntityStore, RestState as Rest};
@@ -157,7 +156,7 @@ pub(super) fn rests(
     rules: &RuleSet,
     bombed: bool,
 ) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         // The body counter again: the unit does not walk, so the move sound
         // sees no change, and it holds no move sound to count down.
         && !crate::sim::movement::motion_query::is_moving_now(

@@ -56,7 +56,7 @@ impl Simulation {
         //building only; with Phobos on, every other target stays the object
         //itself, so the aircraft follow a moving unit instead of the cell it
         //stood on. With Phobos off the vanilla cell target remains.
-        let keep_object = rules.phobos() && target_entity.category() != EntityCategory::Structure;
+        let keep_object = rules.phobos() && !target_entity.category().is_structure();
         let target = if keep_object {
             TargetKind::Entity(target)
         } else {

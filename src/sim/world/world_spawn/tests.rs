@@ -1741,7 +1741,7 @@ fn map_admission_uses_class_health_and_rejects_unresolved_types() {
         let before = sim.scenario_rng.logical_state();
         let missing = map_entity("MISSING", category, (6, 5));
         let wrong_class = map_entity(
-            if category == EntityCategory::Unit {
+            if category.is_unit() {
                 "BLD"
             } else {
                 "UNIT"

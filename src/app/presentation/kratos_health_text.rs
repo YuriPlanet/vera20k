@@ -14,7 +14,6 @@ use crate::app::presentation::ui_overlays::{
     BuildingBarGeometry, StatusTextOverlayInstances, StatusViewport,
     health_bar_drawable_with_permanent,
 };
-use crate::map::entities::EntityCategory;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::selection_overlay::SelectionOverlay;
@@ -64,8 +63,8 @@ pub(crate) fn health_text_instances(
     if data.hidden {
         return None;
     }
-    let is_building = entity.category() == EntityCategory::Structure;
-    let is_infantry = entity.category() == EntityCategory::Infantry;
+    let is_building = entity.category().is_structure();
+    let is_infantry = entity.category().is_infantry();
     let band = health_band(entity, object, rules);
     let state = data.state(band);
     if state.hidden {

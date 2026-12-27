@@ -189,7 +189,7 @@ fn structure_self_heal_gain(
     rules: &RuleSet,
 ) -> Option<(InternedId, i32, i32)> {
     let entity = entities.get(stable_id)?;
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -223,7 +223,7 @@ pub(crate) fn house_added_to_game(
     let category = entity.category();
     if let Some(house) = houses.get_mut(&owner) {
         house.add_to_game_tracking(entity);
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             let drain = power_system::building_power_drain(entity, status, rules, interner);
             power_states.house_mut(owner).add_building_drain(drain);
         }
@@ -264,7 +264,7 @@ pub(crate) fn begin_house_removed_from_game(
 ) -> Option<(InternedId, bool)> {
     let entity = entities.get(stable_id)?;
     let owner = entity.owner();
-    let structure = entity.category() == EntityCategory::Structure;
+    let structure = entity.category().is_structure();
     let unit_power = power_system::unit_power_counts(entity.category());
     if let Some(house) = houses.get_mut(&owner) {
         house.remove_from_game_tracking_prefix(entity);
@@ -602,7 +602,7 @@ pub(crate) fn append_live_build_const(
     let Some(owner) = entities
         .get_with_status(stable_id)
         .and_then(|(entity, status)| {
-            (entity.category() == EntityCategory::Structure
+            (entity.category().is_structure()
                 && entity.seldom.type_facts.build_const_eligible()
                 && status.is_object_alive()
                 && !status.in_limbo()
@@ -788,13 +788,13 @@ impl Simulation {
         // node alone, so an engineer capture kept the old controller's ring
         // and count. `mind_control` marks the release's own transfer.
         if !mind_control
-            && category == EntityCategory::Structure
+            && category.is_structure()
             && rules.capture_dissolves_mind_control()
             && let Some(controller) = entity.seldom.mind_control.controller()
         {
             self.free_unit(controller, stable_id, rules, registry, effects);
         }
-        if category != EntityCategory::Unit {
+        if !category.is_unit() {
             self.change_owner_inherited(
                 stable_id,
                 new_owner,
@@ -819,7 +819,7 @@ impl Simulation {
                 log::warn!("UnitChangeOwner7463A0 references missing follower {id}");
                 return;
             };
-            if entity.category() != EntityCategory::Unit {
+            if !entity.category().is_unit() {
                 log::warn!("UnitChangeOwner7463A0 references non-Unit follower {id}");
                 return;
             }
@@ -1021,7 +1021,7 @@ impl Simulation {
         // Ares hook448277 (100163B0) first kicks out a Hospital's or
         // Armory's first passenger (BuildingExt::KickOutHospitalArmory
         // 10012920), with the old owner still in place.
-        if rules.ares() && category == EntityCategory::Structure {
+        if rules.ares() && category.is_structure() {
             ares_kick_out_hospital_armory(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -1035,7 +1035,7 @@ impl Simulation {
         // a `ToAllies` supporter whose network stays allied, and then
         // forgets its radar jammers.
         if rules.ares()
-            && category == EntityCategory::Structure
+            && category.is_structure()
             && ares_prism_change_owner(
                 &mut self.substrate.entities,
                 &self.interner,
@@ -1051,7 +1051,7 @@ impl Simulation {
         // always resumes at 0x448293, past the defuse: a captured building
         // keeps its bomb.
         if !rules.ares()
-            && category == EntityCategory::Structure
+            && category.is_structure()
             && let Some(entity) = self.substrate.entities.get(stable_id)
             && !self
                 .interner
@@ -1062,7 +1062,7 @@ impl Simulation {
         }
         // Ares ChangeOwnership_SensorArrayA10016CA0 (hook448B70) removes an
         // active sensor array for the old owner before the gap removal.
-        if rules.ares() && category == EntityCategory::Structure {
+        if rules.ares() && category.is_structure() {
             ares_sensor_array_dispatch(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
@@ -1080,7 +1080,7 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, effects);
         }
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             //448260: gap removal precedes ordinary sight release and owner
             //swap. This order differs from Techno Limbo's sight-then-gap.
             // `ReReveal(0, 0, 0, 0)` (`0x00448BD9`) releases the old owner's
@@ -1159,14 +1159,14 @@ impl Simulation {
         self.apply_call_follow_ups(rules, effects);
         // `0x00448559..0x004486C8`: the objects docked at a building go along
         // with it or are sent off.
-        let taken_along = if category == EntityCategory::Structure {
+        let taken_along = if category.is_structure() {
             self.take_docked_along_on_owner_change(stable_id, new_owner, rules, registry, effects)
         } else {
             Vec::new()
         };
         // `0x004486DF..0x00448701`: the building's own factory is abandoned
         // for its old owner.
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             crate::sim::production::detach_building_factory(
                 &mut self.substrate.call_follow_ups,
                 &self.production,
@@ -1180,7 +1180,7 @@ impl Simulation {
         if build_const_eligible {
             Self::remove_build_const_from_owner(&self.substrate, &mut self.houses, stable_id);
         }
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             self.houses.leave_house_base_lists(stable_id, old_owner);
             // Ares BuildingClass_ChangeOwnership_Remove_Academy (hook
             // 0x00448AB2 -> 10023690) follows the House+68 removal.
@@ -1258,11 +1258,11 @@ impl Simulation {
             .unwrap()
             .current()
             .known();
-        let unit_deploying = category == EntityCategory::Unit
+        let unit_deploying = category.is_unit()
             && entity.mission_leaf.as_unit().is_some_and(|leaf| {
                 leaf.deploy_begin_active() != 0 || leaf.deploy_reverse_active() != 0
             });
-        let simple_deployer_unloading = category == EntityCategory::Unit
+        let simple_deployer_unloading = category.is_unit()
             && current == Some(MissionType::Unload)
             && self
                 .object_type(entity.type_ref(), rules)
@@ -1430,7 +1430,7 @@ impl Simulation {
         // calls and precedes both the capture stats and owner pointer store.
         // Buildings retain their own existing44936E/449379 recheck tail.
         if rules.ares()
-            && category != EntityCategory::Structure
+            && !category.is_structure()
             && self
                 .substrate
                 .entities
@@ -1624,7 +1624,7 @@ impl Simulation {
                 UninitContext::new(rules).with_effects(effects),
             );
         }
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             // Ares ChangeOwnership_SensorArrayB10016CD0 (hook448C3E) adds the
             // array for the new owner before448C69's primary factory.
             if rules.ares() {
@@ -1667,7 +1667,7 @@ impl Simulation {
         }
         // `FootClass::ChangeOwner @ 0x004DBF13..0x004DBF32`: a Foot given to
         // a human house leaves its team.
-        if category != EntityCategory::Structure
+        if !category.is_structure()
             && self
                 .houses
                 .get(&new_owner)
@@ -1740,7 +1740,7 @@ impl Simulation {
         // Building449267/449284: old House then new House, after lists,
         // primary and opening moved. Literal BuildCat0 selects the yard's
         // Building slot; Defense has no extra capture callback.
-        if category == EntityCategory::Structure
+        if category.is_structure()
             && let Some(factory_category) = self
                 .substrate
                 .entities
@@ -1785,11 +1785,11 @@ impl Simulation {
         }
         // Building4492D7..449368: the computer's captured-building sale is
         // after both factory queue updates and before the house rechecks.
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             production::sell_after_owner_change(self, rules, stable_id, registry, effects);
         }
         //44936E/449379: both houses' retained1FC asks their next House tail.
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             self.houses.request_house_tech_tree_recheck(old_owner);
             self.houses.request_house_tech_tree_recheck(new_owner);
         }
@@ -1863,7 +1863,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(contact)
-                .map(|entity| entity.category() != EntityCategory::Structure)
+                .map(|entity| !entity.category().is_structure())
             else {
                 continue;
             };
@@ -1973,13 +1973,13 @@ fn apply_owner_swap_and_house_counters(
         spatial_threat_cell,
         rules,
     );
-    if category == EntityCategory::Structure {
+    if category.is_structure() {
         houses.move_house_base_tracking(stable_id, old_owner, new_owner);
     }
     // `BuildingClass::ChangeOwner @ 0x00448723` marks every transferred
     // building HasBeenCaptured (+0x6E3); survivors read it at death. Its
     // repair stops without a sound (`+0x6E8 = 0`, `0x00448CE8`).
-    if category == EntityCategory::Structure
+    if category.is_structure()
         && let Some(entity) = entities.get_mut(stable_id)
     {
         entity.building.has_been_captured.mark();
@@ -1988,7 +1988,7 @@ fn apply_owner_swap_and_house_counters(
     // `0x00448C6E..0x00448C94`, after the owner swap: the old house
     // records the building it lost (House+54E0), and the new house
     // forgets it if it had lost it before.
-    if category == EntityCategory::Structure {
+    if category.is_structure() {
         if let Some(house) = houses.get_mut(&old_owner) {
             house.record_lost_building(stable_id);
         }
@@ -2015,7 +2015,7 @@ fn apply_owner_swap_and_house_counters(
     // A Helipad's docks leave the old house's AirportDocks
     // (`0x00448B4C..0x00448B6A`) and join the new one's
     // (`0x00449229..0x00449245`), whether it has opened or not.
-    if category == EntityCategory::Structure
+    if category.is_structure()
         && let Some(docks) = entities
             .get(stable_id)
             .and_then(|entity| interner.object_type(entity.type_ref(), rules))
@@ -2034,7 +2034,7 @@ fn apply_owner_swap_and_house_counters(
     // new house gains them from the `Grand_Opening(1)` below, standing in
     // for native's tail add (see `remove_old_owner_self_heal`), not from
     // this block, so the counters move exactly once.
-    if category == EntityCategory::Structure {
+    if category.is_structure() {
         remove_old_owner_self_heal(entities, interner, houses, stable_id, old_owner, rules);
     }
     // Techno701735..701751 writes the owner then recomputes only +41A.
@@ -2060,7 +2060,7 @@ fn apply_owner_swap_and_house_counters(
         // controller; a mind-control release (mind_control) keeps the
         // native write order for its own links.
         if !mind_control
-            && category == EntityCategory::Structure
+            && category.is_structure()
             && rules.capture_dissolves_mind_control()
         {
             entity.seldom.mind_control.clear_house_controller();
@@ -2069,7 +2069,7 @@ fn apply_owner_swap_and_house_counters(
     if build_const_eligible && let Some(house) = houses.get_mut(&new_owner) {
         house.append_build_const(stable_id);
     }
-    if category == EntityCategory::Structure {
+    if category.is_structure() {
         join_house_base_lists(
             playfield_bounds,
             playfield_size_height,

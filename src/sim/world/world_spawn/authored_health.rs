@@ -23,7 +23,7 @@ pub(super) fn map_object_type<'a>(
 }
 
 pub(super) fn authored_health(category: EntityCategory, authored: i32, strength: i32) -> i32 {
-    let authored = if category == EntityCategory::Structure {
+    let authored = if category.is_structure() {
         authored.min(256)
     } else {
         authored
@@ -88,7 +88,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> (u64, RevealOutcome) {
-        let building = entity.category() == EntityCategory::Structure;
+        let building = entity.category().is_structure();
         // InitManagers belongs to construction, before the map loader's stores.
         let (id, position) = store_with_constructor_managers(
             &mut self.substrate,

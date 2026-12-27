@@ -657,7 +657,7 @@ pub(crate) fn admit_muzzle_anim(
         y: event.fire_coord.y,
         z: event.fire_coord.z,
     };
-    let is_building = event.firer_category == EntityCategory::Structure;
+    let is_building = event.firer_category.is_structure();
     let (rx, ry, sub_x, sub_y, level) = coord.to_cell_sub_z();
     let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
         delay: 0,
@@ -758,7 +758,7 @@ mod muzzle_anim_tests {
         let owner = sim.interner.intern("A");
         let type_ref = sim
             .interner
-            .intern(if category == EntityCategory::Structure {
+            .intern(if category.is_structure() {
                 "TOWER"
             } else {
                 "TANK"
@@ -1007,7 +1007,7 @@ mod muzzle_anim_tests {
         let owner = sim.interner.intern("A");
         let type_ref = sim
             .interner
-            .intern(if category == EntityCategory::Structure {
+            .intern(if category.is_structure() {
                 "TOWER"
             } else {
                 "TANK"

@@ -1559,7 +1559,7 @@ impl StrikeCell {
             nearest_is_infantry: nearest
                 .and_then(|id| entities.get(id))
                 .is_some_and(|object| {
-                    object.category() == crate::map::entities::EntityCategory::Infantry
+                    object.category().is_infantry()
                 }),
             level: cell.level,
             land: crate::sim::combat::detonation_anim::land_at(

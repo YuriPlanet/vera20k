@@ -670,7 +670,7 @@ impl GrappleCull {
         let target_type = interner.object_type(target.type_ref(), rules)?;
         let source_house = source.owner();
         let target_house = target.owner();
-        let target_is_unit = target.category() == EntityCategory::Unit;
+        let target_is_unit = target.category().is_unit();
         let source_cost = cost_of(interner, houses, source_house, source_type, rules);
         let target_cost = cost_of(interner, houses, target_house, target_type, rules);
         // Ares 10053AC0 resumes past this experience block (0x629C5D) when

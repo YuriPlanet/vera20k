@@ -738,7 +738,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             .radio_contacts
             .slot(0)
             .and_then(|contact| self.sim.substrate.entities.get(contact))
-            .filter(|contact| contact.category() == EntityCategory::Structure)
+            .filter(|contact| contact.category().is_structure())
             .and_then(|contact| self.sim.interner.object_type(contact.type_ref(), rules))
             .is_some_and(|contact| factory_contact_notifies(rules, contact));
         if !factory_contact {

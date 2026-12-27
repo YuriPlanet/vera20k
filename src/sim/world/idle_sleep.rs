@@ -387,7 +387,7 @@ impl Simulation {
         // in the playfield, his team's leaving-map byte, which a new mission
         // target on the playfield clears. The visit stands for that turn, so
         // it sets the byte, before a checked turn's state is taken.
-        if category == Some(EntityCategory::Infantry)
+        if category.is_some_and(|c| c.is_infantry())
             && self.substrate.entities.in_playfield(id)
             && self.team_script_vm.member_team_leaving_map(id) == Some(false)
         {
@@ -681,7 +681,7 @@ pub(super) fn extension_ai_acts(
         return true;
     }
     if rules.phobos()
-        && entity.category() == EntityCategory::Structure
+        && entity.category().is_structure()
         && !object.alpha_image.is_empty()
         && object
             .no_alpha_image_on_buildup()
@@ -699,7 +699,7 @@ pub(super) fn extension_ai_acts(
         || !object.cloak_power().powered_by().is_empty()
         || !entity.seldom.ares.attach_effects_idle(object)
         || entity.ares_drop_pod().is_some()
-        || (entity.category() == EntityCategory::Structure
+        || (entity.category().is_structure()
             && (object.building_type_ext().firestorm_wall || object.sensor_array))
         || (entity.category().is_foot()
             && !matches!(

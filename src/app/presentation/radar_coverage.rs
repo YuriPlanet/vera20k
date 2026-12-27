@@ -566,7 +566,7 @@ impl RadarCoverage {
         let airborne = |record: &ObjectRecord| {
             has_arrays
                 && !record.crashing
-                && record.category() != EntityCategory::Structure
+                && !record.category().is_structure()
                 && record.high_flying
         };
         for record in inputs.frame.objects() {
@@ -632,7 +632,7 @@ impl RadarCoverage {
             use crate::rules::locomotor_type::LocomotorKind;
             let lock = locks.get(&id).copied();
             let search = !air_receivers.is_empty()
-                && (record.category() == EntityCategory::Aircraft
+                && (record.category().is_aircraft()
                     || matches!(
                         record.locomotor,
                         Some(LocomotorKind::Fly | LocomotorKind::Jumpjet | LocomotorKind::Rocket)

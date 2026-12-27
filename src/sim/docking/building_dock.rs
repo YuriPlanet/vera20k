@@ -2180,7 +2180,7 @@ pub(crate) fn mission_repair(
         if rules.general.fix_original_bugs
             && naval_bay
             && let Some((ship, hot)) = sim.substrate.entities.get_with_hot(unit)
-            && ship.category() == crate::map::entities::EntityCategory::Unit
+            && ship.category().is_unit()
             && hot.mission().effective().known() == Some(MissionType::Enter)
             && (hot.mission().queued() == MissionId::NONE
                 || matches!(
@@ -2659,9 +2659,9 @@ mod tests {
             category,
             0,
             5,
-            category == EntityCategory::Unit,
+            category.is_unit(),
         );
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             // A live Drive mover: the depot's class setter and the Process
             // corridor need its locomotor.
             ge.locomotor = Some(

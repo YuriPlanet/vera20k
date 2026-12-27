@@ -33,7 +33,7 @@ pub(crate) fn entity_layer(
     rules: Option<(&RuleSet, &crate::sim::intern::StringInterner)>,
 ) -> DisplayLayer {
     let kind = entity.locomotor.as_ref().map(|l| l.active_kind());
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         // Rocket In_Which_Layer (`0x00663460`) answers the Air layer.
         if kind == Some(LocomotorKind::Rocket) {
             return DisplayLayer::AIR;
@@ -121,7 +121,7 @@ fn entity_sort_key(
     object: Option<&crate::rules::object_type::ObjectType>,
 ) -> i32 {
     let raw = position_world_coord(&entity.position);
-    let (coord, adjust) = if entity.category() == EntityCategory::Structure {
+    let (coord, adjust) = if entity.category().is_structure() {
         building_render_order_parts(
             raw,
             object.is_some_and(|object| object.turret_anim_is_voxel),
@@ -137,7 +137,7 @@ fn entity_sort_key(
 /// coordinate its sort key reads, which its slot anims are placed from.
 fn entity_tiebreak_y(entity: &GameEntity) -> i32 {
     let raw = position_world_coord(&entity.position);
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         building_render_order_parts(raw, false, false).0.y
     } else {
         raw.y
@@ -160,7 +160,7 @@ impl DrawView<'_> {
     fn key(&self, id: u64) -> Option<i32> {
         if let Some(entity) = self.entities.get(id) {
             // Only BuildingClass GetYSort reads type terms.
-            let object = (entity.category() == EntityCategory::Structure)
+            let object = (entity.category().is_structure())
                 .then_some(self.rules)
                 .flatten()
                 .and_then(|rules| {

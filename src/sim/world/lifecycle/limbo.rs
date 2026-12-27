@@ -1,7 +1,6 @@
 //! Conceal / Limbo: the common Object Conceal transaction, Techno Limbo,
 //! factory-building limbo and kill-record closing.
 
-use crate::map::entities::EntityCategory;
 #[cfg(any(test, feature = "test-support"))]
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_tracking::HouseTracking;
@@ -194,7 +193,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            .is_some_and(|entity| entity.category().is_structure())
         {
             crate::sim::production::detach_building_factory(
                 &mut self.substrate.call_follow_ups,
@@ -484,7 +483,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                .is_some_and(|entity| entity.category().is_structure())
             {
                 self.clear_building_damage_fire_slots(stable_id, context.rules());
             }
@@ -493,7 +492,7 @@ impl Simulation {
             // The non-factory prerequisite path stops here: its strip
             // cancellation is decided only after this frame's Factory sweep.
             if let Some(entity) = self.substrate.entities.get(stable_id)
-                && entity.category() == EntityCategory::Structure
+                && entity.category().is_structure()
                 && let Some(house) = self.houses.get_mut(&entity.owner())
             {
                 house.request_tech_recheck();
@@ -517,7 +516,7 @@ impl Simulation {
             .entities
             .get_with_status(stable_id)
             .filter(|(entity, status)| {
-                entity.category() == EntityCategory::Structure && !status.in_limbo()
+                entity.category().is_structure() && !status.in_limbo()
             })
             .map(|(entity, _)| entity.owner())
         {
@@ -554,7 +553,7 @@ impl Simulation {
                 .entities
                 .get(stable_id)
                 .is_some_and(|entity| {
-                    entity.category() == EntityCategory::Infantry
+                    entity.category().is_infantry()
                         && self
                             .object_type(entity.type_ref(), context.rules())
                             .is_some_and(|object| object.teleporter)
@@ -571,7 +570,7 @@ impl Simulation {
             }
         }
         if let Some(entity) = self.substrate.entities.get_mut(stable_id)
-            && entity.category() == EntityCategory::Infantry
+            && entity.category().is_infantry()
         {
             if let Some(locomotor) = entity.locomotor.as_mut() {
                 locomotor.stop_movement_animation();
@@ -593,7 +592,7 @@ impl Simulation {
             .entities
             .get_with_status(stable_id)
             .is_some_and(|(entity, status)| {
-                entity.category() != EntityCategory::Structure && !status.in_limbo()
+                !entity.category().is_structure() && !status.in_limbo()
             });
         Self::foot_neighbors_before_limbo(
             &self.substrate,
@@ -613,7 +612,7 @@ impl Simulation {
                 .entities
                 .get_with_status(stable_id)
                 .is_some_and(|(entity, status)| {
-                    entity.category() != EntityCategory::Structure && !status.in_limbo()
+                    !entity.category().is_structure() && !status.in_limbo()
                 })
         {
             let answer = self.foot_stop_driver(stable_id, rules);
@@ -656,7 +655,7 @@ impl Simulation {
             .entities
             .get_with_status(stable_id)
             .is_some_and(|(entity, status)| {
-                entity.category() != EntityCategory::Structure && !status.in_limbo()
+                !entity.category().is_structure() && !status.in_limbo()
             })
         {
             self.sound_events
@@ -894,7 +893,7 @@ impl Simulation {
             // Helipad's docks leave its house's AirportDocks.
             let rules = context.rules();
             if let Some(entity) = self.substrate.entities.get(stable_id)
-                && entity.category() == EntityCategory::Structure
+                && entity.category().is_structure()
                 && entity.building_art.actually_placed()
                 && let Some(object) = self.object_type(entity.type_ref(), rules)
                 && object.helipad
@@ -1037,13 +1036,13 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .filter(|entity| entity.category() == EntityCategory::Unit)
+                .filter(|entity| entity.category().is_unit())
                 .and_then(|entity| entity.bunker.link().installed_in())
             && self
                 .substrate
                 .entities
                 .get(bunker)
-                .is_some_and(|building| building.category() == EntityCategory::Structure)
+                .is_some_and(|building| building.category().is_structure())
         {
             crate::sim::docking::bunker_link::clear_bunker(
                 self.object_placement_scope_depth(),
@@ -1082,7 +1081,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                .is_some_and(|entity| entity.category().is_structure())
         {
             self.ares_update_firewall_links(
                 stable_id,
@@ -1099,7 +1098,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .and_then(|entity| {
                 let object = self.object_type(entity.type_ref(), rules)?;
                 Some((

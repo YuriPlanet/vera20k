@@ -580,10 +580,10 @@ pub(super) fn try_commit_pure_sleeper(
     if !unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id) {
         return false;
     }
-    if (radiation_changed || building_placed) && category == EntityCategory::Infantry {
+    if (radiation_changed || building_placed) && category.is_infantry() {
         return false;
     }
-    if radiation_changed && phobos_rules && category == EntityCategory::Structure {
+    if radiation_changed && phobos_rules && category.is_structure() {
         return false;
     }
     let Some(actual_slot) = entities.resolve_slot(Some(slot), stable_id) else {
@@ -592,7 +592,7 @@ pub(super) fn try_commit_pure_sleeper(
     if entities.sleeps_until_at(actual_slot) != Some((expected_wake_at, expected_note)) {
         return false;
     }
-    if category == EntityCategory::Structure
+    if category.is_structure()
         && power_note(power_states, binary_frame, entities.owner_at(actual_slot)) != expected_note
     {
         return false;

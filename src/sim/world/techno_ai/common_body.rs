@@ -281,7 +281,7 @@ fn phobos_house_self_heal_step(
     if amount >= deficit {
         amount = deficit;
     }
-    let is_building = entity.category() == EntityCategory::Structure;
+    let is_building = entity.category().is_structure();
     let was_damaged = entity_health.compare_ratio(object.strength, rules.general.condition_yellow)
         != crate::util::native_x87::MaskedX87Ordering::Greater;
     if let Some(health) = substrate.entities.health_mut(id) {
@@ -395,9 +395,9 @@ fn house_heal_count(
     rules: &RuleSet,
     infantry: bool,
 ) -> Option<i32> {
-    let unit = entity.category() == EntityCategory::Unit;
+    let unit = entity.category().is_unit();
     let admitted = if infantry {
-        entity.category() == EntityCategory::Infantry || (unit && object.organic)
+        entity.category().is_infantry() || (unit && object.organic)
     } else {
         unit && !object.organic
     };
@@ -611,7 +611,7 @@ pub(super) fn self_heal_step(
     if amount == 0 {
         return false;
     }
-    let is_building = entity.category() == EntityCategory::Structure;
+    let is_building = entity.category().is_structure();
     if let Some(health) = substrate.entities.health_mut(id) {
         health.heal(amount);
     }
@@ -1366,7 +1366,7 @@ pub(super) fn iron_tint_step(
     // stage never leaves 0 (`AirstrikeTintState::update_tint`), so the step
     // passes it by the category column without reading its record
     // (VERA-only; the same results).
-    let building = substrate.entities.category_of(id) == Some(EntityCategory::Structure);
+    let building = substrate.entities.category_of(id).is_some_and(|c| c.is_structure());
     let airstrike_active = building && substrate.airstrike_tint_active(id);
     // A quiet unit's curtain is gone or spent (`world::quiet_units`).
     if !substrate.entities.is_quiet(id)
@@ -1543,7 +1543,7 @@ pub(in crate::sim::world) fn illegal_target_drops(
     if rules.ares()
         && entities
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
+            .is_some_and(|entity| entity.category().is_aircraft())
     {
         return false;
     }
@@ -1968,10 +1968,10 @@ pub(in crate::sim::world) fn retained_target(
     if target.is_some() && target_obj.is_none() {
         return Some(watch);
     }
-    let infantry = entity.category() == EntityCategory::Infantry;
+    let infantry = entity.category().is_infantry();
     let target_building = target
         .and_then(|(slot, target)| target_obj.map(|target_obj| (slot, target, target_obj)))
-        .filter(|(_, target, _)| target.category() == EntityCategory::Structure);
+        .filter(|(_, target, _)| target.category().is_structure());
     let occupiable = infantry
         && target_building.is_some_and(|(slot, target, target_obj)| {
             let target_core = entities.core_at(slot);
@@ -2264,7 +2264,7 @@ pub(in crate::sim::world) fn behind_indicator_coord(
     // With no hidden-occupation entry no Cell hides anything; skip the
     // per-object coordinate and Cell lookups (VERA-only, result unchanged).
     if !object.can_be_hidden
-        || entity.category() == EntityCategory::Aircraft
+        || entity.category().is_aircraft()
         || hidden_occupation.entry_count() == 0
     {
         return None;
@@ -2571,7 +2571,7 @@ fn screen_visual_character_for(
     let object = interner.object_type(entity.type_ref(), rules);
     let invisible = object.is_some_and(|object| {
         object.invisible
-            || entity.category() == EntityCategory::Structure && object.invisible_in_game
+            || entity.category().is_structure() && object.invisible_in_game
     });
     entity.visual_character(
         object.map_or(rules.general.cloaking_stages, |object| {
@@ -2620,14 +2620,14 @@ pub fn object_seen_by(
         // The player can see a building's frozen picture without seeing
         // changes to the live building behind it.
         if fog_of_war
-            && entity.category() == EntityCategory::Structure
+            && entity.category().is_structure()
             && sight.is_object_fogged(entity.stable_id())
         {
             return false;
         }
         let current = sight.match_requires_sight(owner);
         let shown = if let Some(current) = current
-            && entity.category() == EntityCategory::Structure
+            && entity.category().is_structure()
         {
             sight.shows_building(entity, current, terrain)
         } else {
@@ -2798,13 +2798,13 @@ pub(super) fn healer_target_drop_step(
     };
     let Some((aircraft, aircraft_status)) = entities
         .get_with_status(target_id)
-        .filter(|(object, _)| object.category() == EntityCategory::Aircraft)
+        .filter(|(object, _)| object.category().is_aircraft())
     else {
         return;
     };
     let unit = entities
         .get(id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Unit);
+        .is_some_and(|entity| entity.category().is_unit());
     if !unit || !healer(entities, interner) {
         return;
     }
@@ -2927,7 +2927,7 @@ fn flash_step(substrate: &mut ObjectSubstrate, id: u64, frame: u32) {
     };
     let was_flashed = flashing.flashed();
     let flipped = flashing.tick() && flashing.flashed() != was_flashed;
-    if flipped && category == EntityCategory::Structure {
+    if flipped && category.is_structure() {
         substrate.relight_building_anims(id, frame);
     }
 }

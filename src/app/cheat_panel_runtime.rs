@@ -31,7 +31,6 @@ use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::app::types::TargetingMode;
 use crate::i18n::{tr, tr_fill};
-use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::rules::house_colors::{NO_REMAP, house_text_rgb};
 use crate::rules::superweapon_type::SuperWeaponType;
@@ -359,7 +358,7 @@ pub fn service(
                 e.owner() == owner
                     && status.is_object_alive()
                     && !status.is_dying()
-                    && e.category() != EntityCategory::Structure
+                    && !e.category().is_structure()
             })
             .count()
     });

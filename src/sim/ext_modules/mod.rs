@@ -2109,7 +2109,7 @@ impl Reader<'_> {
                 Some(ammo) => i64::from(ammo.current()),
                 None => return (0, Status::Unsupported),
             },
-            "Online" if entity.category() == EntityCategory::Structure => {
+            "Online" if entity.category().is_structure() => {
                 i64::from(entity.building_online())
             }
             "Online" => return (0, Status::Unsupported),

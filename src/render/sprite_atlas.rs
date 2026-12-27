@@ -1862,7 +1862,7 @@ fn drop_pod_object_pairs(
     entities
         .values()
         .filter(|entity| {
-            entity.category() == EntityCategory::Infantry && entity.ares_drop_pod().is_some()
+            entity.category().is_infantry() && entity.ares_drop_pod().is_some()
         })
         .filter_map(|entity| {
             let image = drop_pod_image(rules, interner.resolve(entity.type_ref()))?;
@@ -1907,14 +1907,14 @@ fn entity_pairs<'a>(
             // @ 0x00705D70 (branch 0x00705DAB) select its type and house. Keep both
             // images resident across the viewer-dependent cycle, even when
             // no real infantryman supplies that type/colour to the atlas.
-            let alternate = if entity.category() == EntityCategory::Infantry {
+            let alternate = if entity.category().is_infantry() {
                 entity.active_disguise().and_then(|disguise| {
                     Some((
                         disguise.type_id()?,
                         disguise.house().unwrap_or(entity.owner()),
                     ))
                 })
-            } else if entity.category() == EntityCategory::Structure
+            } else if entity.category().is_structure()
                 && entity.initial_owner() != entity.owner()
                 && !entity.passenger_role().occupants().is_empty()
             {
@@ -3038,7 +3038,7 @@ fn insert_new_object_keys(
                     _ => EntityCategory::Structure,
                 }
             });
-        let infantry_frames = if category == EntityCategory::Infantry {
+        let infantry_frames = if category.is_infantry() {
             let frames = frame_sets.entry(type_str.as_str()).or_insert_with(|| {
                 let actions = rules
                     .and_then(|rules| {
@@ -3132,7 +3132,7 @@ fn insert_new_object_keys(
                 // no sequence holds. Past the SHP, GetFrameData (0x0069E740)
                 // answers NULL and nothing draws.
                 if let Some(death) = rules
-                    .filter(|_| category == EntityCategory::Unit)
+                    .filter(|_| category.is_unit())
                     .and_then(|rules| rules.animation_sequence(type_str))
                     .and_then(|set| set.shp_vehicle_death())
                 {
@@ -3154,7 +3154,7 @@ fn insert_new_object_keys(
                 // (UpdateFirewall 10013280), not frame 0/1. Past the SHP,
                 // nothing draws.
                 if let Some((rules, object)) = rules
-                    .filter(|_| category == EntityCategory::Structure)
+                    .filter(|_| category.is_structure())
                     .and_then(|rules| Some((rules, rules.object(type_str)?)))
                 {
                     for frame in
@@ -3177,7 +3177,7 @@ fn insert_new_object_keys(
                 // and turret block (`UnitClass_DrawSHP_ChangeType1`,
                 // `FacingsA`/`FacingsB`), which its own blocks need not
                 // match: keep its whole body half resident.
-                if category == EntityCategory::Unit
+                if category.is_unit()
                     && water_images
                         .iter()
                         .any(|water| water.eq_ignore_ascii_case(type_str))

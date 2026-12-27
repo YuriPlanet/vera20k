@@ -29,9 +29,9 @@ fn radar_fog_cell_from_leptons(x: i32, y: i32) -> Option<(u16, u16)> {
 }
 
 fn enemy_sensed_prefilter(entity: &crate::sim::game_entity_state::GameEntity) -> bool {
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         true
-    } else if entity.category() == EntityCategory::Aircraft {
+    } else if entity.category().is_aircraft() {
         entity.ammo().is_none_or(|ammo| (ammo.current() as i8) < 0)
     } else {
         entity.active_tube().is_none()
