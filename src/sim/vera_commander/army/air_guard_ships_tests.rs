@@ -586,7 +586,7 @@ fn barrage_waits_for_the_other_approach_and_launches_together() {
         let mut orders = Orders::new(v.owner, 1, v.frame);
         let mut group = v.own.iter().collect();
         coordinate(
-            &a.sim,
+            &a.sim, &a.rules,
             v,
             &a.profiles,
             s,

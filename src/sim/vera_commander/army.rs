@@ -2439,10 +2439,10 @@ pub(crate) fn think_keeping(
         && state.mode != Mode::Retreat
     {
         main.extend(bombers.iter().copied());
-        barrage::coordinate(sim, view, profiles, state, orders, &mut main, &mut naval, &strike, enemy_home);
+        barrage::coordinate(sim, rules, view, profiles, state, orders, &mut main, &mut naval, &strike, enemy_home);
         main.retain(|u| !barrage::heavy_bomber(u, profiles));
     } else if !bombers.is_empty() {
-        barrage::coordinate(sim, view, profiles, state, orders, &mut bombers, &mut Vec::new(), &strike, enemy_home);
+        barrage::coordinate(sim, rules, view, profiles, state, orders, &mut bombers, &mut Vec::new(), &strike, enemy_home);
     } else {
         state.barrage = None;
     }
