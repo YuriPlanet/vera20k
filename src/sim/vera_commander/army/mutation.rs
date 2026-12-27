@@ -14,10 +14,11 @@ fn cash_out(arrived: usize, total: usize, capacity: usize, elapsed: u32, can_tra
     if arrived < MIN_BATCH {
         return false;
     }
-    let deadline = elapsed >= MUTATION_TIMEOUT - 180;
-    arrived >= capacity
-        || deadline
-        || (!can_train && arrived == total && (arrived >= capacity.min(24) || elapsed >= 900))
+    if can_train {
+        return arrived >= capacity;
+    }
+    arrived >= capacity || (arrived == total && (arrived >= capacity.min(24) || elapsed >= 900))
+        || elapsed >= MUTATION_TIMEOUT - 180
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -29,7 +30,9 @@ fn a_small_wave_waits_for_more_training_or_emergency_cash() {
     assert!(cash_out(30, 30, 207, 1500, false));
     assert!(cash_out(9, 9, 207, 900, false));
     assert!(cash_out(207, 207, 207, 0, true));
-    assert!(cash_out(60, 85, 207, MUTATION_TIMEOUT - 120, true));
+    assert!(!cash_out(60, 85, 207, MUTATION_TIMEOUT - 120, true));
+    assert!(!cash_out(7, 7, 207, MUTATION_TIMEOUT, true));
+    assert!(!cash_out(206, 206, 207, MUTATION_TIMEOUT, true));
 }
 
 fn warhead(rules: &RuleSet) -> Option<&crate::rules::warhead_type::WarheadType> {
@@ -167,7 +170,7 @@ fn clear(
             .own
             .iter()
             .any(|u| area.covers(c, u.cell) && !eligible.contains(&u.id))
-        && open_cells(area,sim,avoid,c).take(9).count() == 9
+        && open_cells(area,sim,avoid,c).take(3).count() == 3
 }
 
 fn open_cells<'a>(area:&'a Area, sim:&'a Simulation, avoid:&'a StructureAvoidance<'_>, c:Cell) -> impl Iterator<Item=Cell> + 'a {
@@ -291,18 +294,13 @@ pub(crate) fn manage(
     }
     let (weapon, eta) = charge?;
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
-    if money >= if old.is_some() { 18000 } else { 12000 }
-        || eta > 2700
+    if eta > 2700
         || state.strategy.approach == Approach::LastStand
     {
         return None;
     }
-    let reserve = sim
-        .houses()
-        .get(&owner)
-        .and_then(|h| rules.building_type_at(h.ai_production().building_choice()))
-        .map_or(0, |t| sim.cost_of(owner, t, rules).max(t.cost).max(0));
-    let money = money.saturating_sub(reserve);
+    // Construction is paid in installments. Use spendable credits for
+    // the next recruit, not the full price of every pending structure.
     let started = old.map_or(frame, |(_, o)| o.frame);
     if frame.saturating_sub(started) >= MUTATION_TIMEOUT {
         return None;
@@ -364,7 +362,7 @@ pub(crate) fn manage(
                 })
                 && (bio_reactors::idle_at_home(view, state, u, 32)
                     || old.is_some_and(|(_, o)| {
-                        u.mission == Some(MissionType::Move)
+                        matches!(u.mission, Some(MissionType::Move | MissionType::Guard | MissionType::AreaGuard | MissionType::Stop))
                             && state.orders.get(&u.id).is_some_and(|l| {
                                 l.kind == MOVE
                                     && area.covers(
@@ -390,7 +388,9 @@ pub(crate) fn manage(
                         })
                     })
                 })
-                .find(|&c| valid(c))
+                .filter(|&c| valid(c))
+                .take(96)
+                .max_by_key(|&c| (open_cells(area,sim,&avoid,c).count(), std::cmp::Reverse(distance_sq(home,c))))
         });
     if let Some(c) = center {
         group.retain(|&uid| {
@@ -401,12 +401,10 @@ pub(crate) fn manage(
         group.sort_by_key(|&uid| view.unit(uid).map(|u| distance_sq(u.cell, c)));
     }
     let ready = eta == 0;
+    let can_train = recruit.is_some_and(|(_,cost)| cost <= money);
     let short = group.len() < MIN_BATCH;
     if ready
-        && (center.is_none()
-            || short
-                && (recruit.is_none_or(|(_, cost)| money < cost)
-                    || frame.saturating_sub(started) > 1350))
+        && (center.is_none() || (short && !can_train))
     {
         let workers: Vec<_> = view
             .own
@@ -460,8 +458,7 @@ pub(crate) fn manage(
         }
     }
     let c = center?;
-    if short
-        && (recruit.is_none_or(|(_, cost)| cost > money) || frame.saturating_sub(started) > 1500)
+    if short && !can_train
     {
         return None;
     }
@@ -484,7 +481,7 @@ pub(crate) fn manage(
             group.len(),
             capacity,
             frame.saturating_sub(started),
-            recruit.is_some_and(|(_, cost)| cost <= money),
+            can_train,
         )
     {
         orders.launch_super_weapon(weapon, c);
@@ -503,7 +500,11 @@ pub(crate) fn manage(
         LastOrder {
             kind: STAGE_MUTATION,
             target: cell_key(c),
-            frame: started,
+            // Renew only when real reinforcements join the assembly.
+            frame: if can_train && group.iter().any(|uid| view.unit(*uid).is_some_and(|u| !cells.contains(&u.cell))
+                && state.orders.get(uid).is_none_or(|l| l.kind != MOVE)) {
+                frame
+            } else { started },
         },
     );
     for u in &mut view.own {

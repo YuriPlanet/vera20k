@@ -2015,7 +2015,7 @@ fn think_with_cache(
     let batch_recruit = batch.and_then(|(index, cost)| {
         (factories.barracks > 0 && !situation.wants_engineer && !situation.repair_engineer
             && !situation.wants_spy && situation.detector.is_none()
-            && can_train_for_power(money, construction_reserve, cost)).then_some(index)
+            && money >= cost).then_some(index)
     });
     if let Some(index) = reactor_recruit.or(batch_recruit) {
         plan.infantry.retain(|&i|i!=index);
