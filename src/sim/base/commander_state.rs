@@ -319,6 +319,19 @@ pub struct FrontOrder {
     pub launch: Option<u32>,
 }
 
+/// One engineer shuttle, separate from combat landings and repair crews.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TechRide {
+    pub carrier: u64,
+    pub engineer: u64,
+    pub target: u64,
+    pub since: u32,
+    pub loaded: bool,
+    /// Once the destination is lost, finish returning the passenger before replanning.
+    #[serde(default)]
+    pub returning: bool,
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -458,6 +471,8 @@ pub struct ArmyState {
     /// Flying transports' drops (`air_drops`).
     #[serde(default)]
     pub drops: Vec<Drop>,
+    #[serde(default)]
+    pub tech_ride: Option<TechRide>,
     /// Landings where a drop failed lately, and when (`DropLessons=`).
     #[serde(default)]
     pub drop_fails: Vec<((u16, u16), u32)>,

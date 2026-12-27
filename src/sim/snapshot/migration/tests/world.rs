@@ -1862,3 +1862,24 @@ fn older_commanders_keep_their_building_choice_without_an_outpost_reservation() 
         state
     );
 }
+
+#[test]
+fn older_armies_keep_landing_history_without_a_reserved_engineer_ride() {
+    use crate::sim::commander_state::{ArmyState, TechRide};
+
+    let mut army = ArmyState {
+        drop_fails: vec![((49, 33), 700)],
+        ..Default::default()
+    };
+    let previous = previous_layout(0x9DF2_FFC9).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, army);
+    army.tech_ride = Some(TechRide {
+        carrier: 23, engineer: 17, target: 66, since: 1000, loaded: true, returning: true,
+    });
+    let active = save_codec::serialize(&army).unwrap();
+    assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
+}

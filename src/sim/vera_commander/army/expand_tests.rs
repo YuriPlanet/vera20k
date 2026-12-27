@@ -709,6 +709,22 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
         assert_eq!(island_ore::reserve(&sim, &rules, &view, &state.memory, &profiles,
             &mut state.army, &mut waiting, &[&busy]), None);
         assert!(waiting.held(mcv));
+        // An engineer walking up the ramp still has an empty carrier.
+        // Wait for that ferry instead of deploying at the factory.
+        let mut reserved = state.army.clone();
+        reserved.tech_ride = Some(crate::sim::commander_state::TechRide {
+            carrier: ship,
+            engineer: 900,
+            target: 901,
+            since: 7160,
+            loaded: false,
+            returning: false,
+        });
+        let mut waiting = super::Orders::new(owner, 7180, 7180);
+        assert_eq!(island_ore::reserve(&sim, &rules, &view, &state.memory, &profiles,
+            &mut reserved, &mut waiting, &[view.unit(ship).unwrap()]), None);
+        assert!(waiting.held(mcv));
+        assert!(waiting.groups().is_empty());
         let mut orders = super::Orders::new(owner, 7200, 7200);
         assert_eq!(island_ore::reserve(&sim, &rules, &view, &state.memory, &profiles,
             &mut state.army, &mut orders, &[view.unit(ship).unwrap()]), Some(ship));

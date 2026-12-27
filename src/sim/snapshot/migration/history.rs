@@ -1324,6 +1324,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x9FEA_2C02, 0xB57C_11A3],
         adds: &[],
     },
+    // An older army has no engineer or transport reserved for a capture.
+    Writer {
+        layout: 0x8C1D_CCA7,
+        after: &[0x9DF2_FFC9],
+        adds: &[Fields("ArmyState", &["tech_ride"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
