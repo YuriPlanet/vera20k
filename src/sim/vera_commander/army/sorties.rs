@@ -142,6 +142,8 @@ pub(super) fn plan<'a>(
         })
         .collect();
     let mut best: Option<((u8, i64), StrikePlan<'a>)> = None;
+    let mut support_strike: Option<StrikePlan<'a>> = None;
+    let push = support::Push::current(view,state,profiles,tuning);
     for &(_, object, worth, sortie, profile) in options.iter().take(PLAN_TARGETS) {
         // A unit moves: the strike is sent at it straight, as the engine
         // follows it. A building is flown to by the way around the fire.
@@ -181,6 +183,22 @@ pub(super) fn plan<'a>(
         let (gain, loss, damage) = weigh(worth, sortie, hp, air.value, way.lost, over);
         let required = loss.saturating_mul(1 + marks.len() as i64);
         if gain <= required {
+            if marks.is_empty() && profile.kind==Kind::Defense && profile.hits_ground()
+                && support::breach(gain,loss,air.value,damage>=hp)
+                && let Some(push)=&push
+            {
+                let mut previous=from;
+                let mut distance=0i64;
+                for &point in way.turns.iter().chain([&object.cell]){
+                    distance+=i64::from(isqrt(distance_sq(previous,point)));
+                    previous=point;
+                }
+                if push.overlaps(object.cell,distance*JET_TILE_FRAMES/4)
+                    && support_strike.as_ref().is_none_or(|p| gain-loss>p.gain-p.loss)
+                {
+                    support_strike=Some(StrikePlan{target:object,way,gain,loss,lethal:true});
+                }
+            }
             continue;
         }
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
@@ -208,7 +226,7 @@ pub(super) fn plan<'a>(
             ));
         }
     }
-    best.map(|(_, plan)| plan)
+    best.map(|(_, plan)| plan).or(support_strike)
 }
 
 /// A strike's gain, loss and damage on arrival: `there`, the per mille of its health the fire
