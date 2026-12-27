@@ -1954,3 +1954,44 @@ fn a_short_gun_cannot_cover_a_distant_firing_line_from_the_yard() {
     assert_eq!(tech_site(&sim, &rules, owner, long), Some(cell));
     assert!((53..=55).contains(&cell.0));
 }
+
+#[test]
+fn an_outpost_gun_must_clear_the_minimum_range_of_a_usable_weapon() {
+    let rules = tech_rules_with_extra(
+        false,
+        "[InfantryTypes]\n0=RAIDER\n[RAIDER]\nStrength=100\nSpeed=5\nPrimary=LongGun\n\
+         [Warheads]\n0=AP\n[LongGun]\nDamage=10\nRange=7\nWarhead=AP\n\
+         [BuildingTypes]\n16=MORTAR\n17=MIXED\n\
+         [MORTAR]\nStrength=300\nIsBaseDefense=yes\nAntiInfantryValue=10\nPrimary=SiegeGun\nAdjacent=4\n\
+         [MIXED]\nStrength=300\nIsBaseDefense=yes\nAntiInfantryValue=10\nPrimary=SiegeGun\nSecondary=GUN\nAdjacent=4\n\
+         [SiegeGun]\nDamage=10\nMinimumRange=10\nRange=12\nWarhead=AP\n",
+    );
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let yard = sim
+        .spawn_object("YARD", "Russians", 49, 30, 0, &rules)
+        .unwrap();
+    let unit = sim.interner.get("RAIDER").unwrap();
+    let raids = |sim: &Simulation| {
+        crate::sim::ai_tower_caps::yard_raiders(
+            &sim.substrate.entities,
+            &sim.interner,
+            &rules,
+            owner,
+            (30, 30),
+            sim.substrate.entities.get(yard).unwrap(),
+            std::iter::once((unit, (61, 31))),
+        )
+    };
+    let mortar = rules.object("MORTAR").unwrap();
+    let mixed = rules.object("MIXED").unwrap();
+    let raid = raids(&sim)[0];
+    assert_eq!(raid.approach, (58, 31));
+    assert_eq!(sim.yard_tower_site(&rules, owner, mortar, &raid), None);
+    sim.spawn_object("MORTAR", "Russians", 54, 31, 0, &rules)
+        .unwrap();
+    assert_eq!(raids(&sim).len(), 1);
+    let at = sim.yard_tower_site(&rules, owner, mixed, &raid).unwrap();
+    sim.spawn_object("MIXED", "Russians", at.0 as u16, at.1 as u16, 0, &rules)
+        .unwrap();
+    assert!(raids(&sim).is_empty());
+}

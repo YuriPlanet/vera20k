@@ -434,9 +434,7 @@ fn yard_tower_site(
     raid: &crate::sim::ai_tower_caps::YardRaid,
 ) -> Option<(i16, i16)> {
     let target = test.interner.object_type(raid.type_id, test.rules)?;
-    let range = i64::from(crate::sim::ai_tower_caps::yard_gun_range(
-        test.rules, test.ty, target,
-    )?);
+    let ranges = crate::sim::ai_tower_caps::yard_gun_ranges(test.rules, test.ty, target)?;
     let (w, h) = foundation_size(test.ty);
     let (x, y) = raid.center;
     let level = test.level(x, y);
@@ -452,7 +450,8 @@ fn yard_tower_site(
                 continue;
             };
             let sq = |p| crate::sim::ai_tower_caps::distance_sq((a, b), p);
-            if sq(raid.approach) <= range * range {
+            let distance = sq(raid.approach);
+            if ranges.iter().any(|r| r.contains(&distance)) {
                 candidates.push((sq(raid.cell), point.0 - w / 2, point.1 - h / 2));
             }
         }

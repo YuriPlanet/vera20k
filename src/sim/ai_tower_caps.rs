@@ -280,23 +280,24 @@ fn land_weapons<'a>(
     })
 }
 
-fn land_range(rules: &RuleSet, unit: &ObjectType, target: &ObjectType) -> Option<i32> {
-    land_weapons(rules, unit)
-        .filter(|w| {
-            w.damage > 0
-                && w.warhead
-                    .as_deref()
-                    .and_then(|name| rules.warhead(name))
-                    .is_some_and(|wh| {
-                        let armor = wh.interaction(target.armor_id());
-                        armor.can_fire()
-                            && (unit.category != ObjectCategory::Building
-                                || armor.can_passively_acquire())
-                            && f64::from_bits(armor.multiplier().bits()) > 0.0
-                    })
-        })
-        .map(cells)
-        .max()
+fn damaging_land_weapons<'a>(
+    rules: &'a RuleSet,
+    unit: &'a ObjectType,
+    target: &'a ObjectType,
+) -> impl Iterator<Item = &'a crate::rules::weapon_type::WeaponType> + 'a {
+    land_weapons(rules, unit).filter(move |w| {
+        w.damage > 0
+            && w.warhead
+                .as_deref()
+                .and_then(|name| rules.warhead(name))
+                .is_some_and(|wh| {
+                    let armor = wh.interaction(target.armor_id());
+                    armor.can_fire()
+                        && (unit.category != ObjectCategory::Building
+                            || armor.can_passively_acquire())
+                        && f64::from_bits(armor.multiplier().bits()) > 0.0
+                })
+    })
 }
 
 /// Estimate the cell where the raider can start shooting. A tower on
@@ -390,7 +391,10 @@ pub fn yard_raiders(
             {
                 return None;
             }
-            let reach = land_range(rules, unit, building).filter(|&r| r <= 7)?;
+            let reach = damaging_land_weapons(rules, unit, building)
+                .map(cells)
+                .max()
+                .filter(|&r| r <= 7)?;
             let guns: Vec<_> = entities
                 .owned_ids(owner, EntityCategory::Structure)
                 .iter()
@@ -416,10 +420,10 @@ pub fn yard_raiders(
                         ObjectCategory::Building,
                         rules,
                     )?;
-                    let radius = i64::from(yard_gun_range(rules, ty, unit)?);
+                    let ranges = yard_gun_ranges(rules, ty, unit)?;
                     let (w, h) = ty.foundation.dimensions();
                     let center = (at.0.saturating_add(w / 2), at.1.saturating_add(h / 2));
-                    Some((center, radius * radius))
+                    Some((center, ranges))
                 })
                 .collect();
             Some((reach, guns))
@@ -427,10 +431,10 @@ pub fn yard_raiders(
             continue;
         };
         let approach = yard_approach(site, building.foundation.dimensions(), cell, *reach);
-        if guns
-            .iter()
-            .any(|&(center, radius_sq)| distance_sq(center, approach) <= radius_sq)
-        {
+        if guns.iter().any(|(center, ranges)| {
+            let distance = distance_sq(*center, approach);
+            ranges.iter().any(|r| r.contains(&distance))
+        }) {
             continue;
         }
         // A covered contact must not hide an uncovered one of its type.
@@ -454,14 +458,16 @@ pub fn yard_raiders(
 
 /// Both the advertised role and the weapon must fit the attacker.
 pub fn yard_gun(rules: &RuleSet, tower: &ObjectType, attacker: &ObjectType) -> bool {
-    yard_gun_range(rules, tower, attacker).is_some()
+    yard_gun_ranges(rules, tower, attacker).is_some()
 }
 
-pub(crate) fn yard_gun_range(
+/// Squared distances in cells. Keep each weapon's interval separate.
+/// The minimum of one and the maximum of another can conceal a gap.
+pub(crate) fn yard_gun_ranges(
     rules: &RuleSet,
     tower: &ObjectType,
     attacker: &ObjectType,
-) -> Option<i32> {
+) -> Option<Vec<std::ops::RangeInclusive<i64>>> {
     let fits = match attacker.category {
         ObjectCategory::Infantry => tower.anti_infantry_value > 0,
         ObjectCategory::Vehicle => tower.anti_armor_value > 0,
@@ -485,7 +491,21 @@ pub(crate) fn yard_gun_range(
     {
         return None;
     }
-    land_range(rules, tower, attacker)
+    const CELL_SQUARED: i64 = 256 * 256;
+    let ranges: Vec<_> = damaging_land_weapons(rules, tower, attacker)
+        .filter_map(|w| {
+            let near = i64::from(w.minimum_range_leptons.max(0));
+            let far = if w.range_leptons < 0 {
+                i64::from(cells(w)) * 256
+            } else {
+                i64::from(w.range_leptons)
+            };
+            let inner = (near * near + CELL_SQUARED - 1) / CELL_SQUARED;
+            let outer = far * far / CELL_SQUARED;
+            (inner <= outer).then_some(inner..=outer)
+        })
+        .collect();
+    (!ranges.is_empty()).then_some(ranges)
 }
 
 /// The enemy fliers its commander knows that threaten its buildings.

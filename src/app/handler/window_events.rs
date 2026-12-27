@@ -1755,7 +1755,7 @@ impl App {
         }
     }
 
-    fn window_event_redraw(&mut self, event_loop: &ActiveEventLoop) {
+    pub(super) fn window_event_redraw(&mut self, event_loop: &ActiveEventLoop) {
         let state = {
             self.release_held_events(event_loop);
             let Some(state) = self.state.as_mut() else {
