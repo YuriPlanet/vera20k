@@ -888,3 +888,83 @@ fn snapshot_layout_describes_every_saved_type() {
         assert_eq!(super::snapshot_layout(), super::snapshot_layout());
     });
 }
+
+#[test]
+fn envelope_prefix_structs_match_game_snapshot_layout_order() {
+    crate::test_fixture::on_game_stack(|| {
+        let struct_fields = |desc: &str, name: &str| -> Vec<String> {
+            let prefix = format!("{name} struct{{");
+            let line = desc
+                .lines()
+                .find(|line| line.starts_with(&prefix))
+                .unwrap_or_else(|| panic!("missing {name} in layout description"));
+            let inner = line
+                .strip_prefix(&prefix)
+                .and_then(|rest| rest.strip_suffix('}'))
+                .expect("well-formed struct layout line");
+            let mut fields = Vec::new();
+            let mut depth = 0usize;
+            let mut start = 0usize;
+            for (idx, ch) in inner.char_indices() {
+                match ch {
+                    '(' | '<' | '{' => depth += 1,
+                    ')' | '>' | '}' => depth = depth.saturating_sub(1),
+                    ',' if depth == 0 => {
+                        fields.push(inner[start..idx].to_owned());
+                        start = idx + 1;
+                    }
+                    _ => {}
+                }
+            }
+            if start < inner.len() {
+                fields.push(inner[start..].to_owned());
+            }
+            fields
+        };
+
+        let snapshot_desc = save_codec::layout::describe::<GameSnapshot>().unwrap();
+        let header_desc = save_codec::layout::describe::<GameSnapshotHeader>().unwrap();
+        let preamble_desc = save_codec::layout::describe::<GameSnapshotPreamble>().unwrap();
+        let legacy_desc = save_codec::layout::describe::<LegacyGameSnapshotHeader>().unwrap();
+
+        let snapshot_fields = struct_fields(&snapshot_desc, "GameSnapshot");
+        let header_fields = struct_fields(&header_desc, "GameSnapshotHeader");
+        let preamble_fields = struct_fields(&preamble_desc, "GameSnapshotPreamble");
+        let legacy_fields = struct_fields(&legacy_desc, "LegacyGameSnapshotHeader");
+
+        assert_eq!(
+            &header_fields[..preamble_fields.len()],
+            preamble_fields.as_slice(),
+            "GameSnapshotPreamble must be an exact prefix of GameSnapshotHeader"
+        );
+        assert_eq!(
+            &snapshot_fields[..header_fields.len()],
+            header_fields.as_slice(),
+            "GameSnapshotHeader must be an exact prefix of GameSnapshot"
+        );
+        // LegacyGameSnapshotHeader is frozen for pre-459 v1 saves (every
+        // GameSnapshotHeader prefix field except `compatibility`, with `layout`
+        // originally named `version`). Compare full `name:type` pairs so
+        // same-type field reorders cannot slip past.
+        assert_eq!(
+            legacy_fields.len(),
+            header_fields.len() - 1,
+            "LegacyGameSnapshotHeader must keep its frozen 9-field v1 prefix"
+        );
+        let normalized_legacy: Vec<String> = legacy_fields
+            .iter()
+            .map(|entry| {
+                if entry == "version:u32" {
+                    "layout:u32".to_owned()
+                } else {
+                    entry.clone()
+                }
+            })
+            .collect();
+        assert_eq!(
+            normalized_legacy.as_slice(),
+            &header_fields[..legacy_fields.len()],
+            "LegacyGameSnapshotHeader field names and types must match GameSnapshotHeader prefix"
+        );
+    });
+}
