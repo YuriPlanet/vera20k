@@ -273,15 +273,23 @@ fn terrain_radar_color_converts_with_empty_commander_team_state() {
         previous_layout(PHOBOS_TERRAIN_RADAR_COLOR).expect("the terrain-radar-color writer");
     let empty = CommanderState::default();
     let old = save_codec::serialize_previous(&empty, &previous).unwrap();
-    let current = save_codec::serialize(&empty).unwrap();
-    assert_eq!(current.len(), old.len() + 2);
+    // Compare the two adjacent writers directly. Later army fields add
+    // bytes inside the commander, before the two absent team options.
+    let team = previous_layout(VERA_TEAM_COMMAND).unwrap();
+    let with_team = save_codec::serialize_previous(&empty, &team).unwrap();
+    assert_eq!(with_team, [old.as_slice(), &[0, 0]].concat());
     let mut missing = Vec::new();
     let (restored, rest): (CommanderState, _) =
         save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
     assert!(rest.is_empty());
-    assert_eq!(missing.len(), 1);
-    assert_eq!(missing[0].1, &[0, 0]);
+    assert_eq!(missing.last(), Some(&(old.len(), &[0, 0][..])));
     assert_eq!(restored.team, TeamCoordState::default());
+    assert_eq!(restored, empty);
+    let mut converted = old;
+    for &(at, bytes) in missing.iter().rev() {
+        converted.splice(at..at, bytes.iter().copied());
+    }
+    assert_eq!(converted, save_codec::serialize(&empty).unwrap());
 
     crate::test_fixture::on_game_stack(|| {
         let mut bytes = crate::test_fixture::bytes(
@@ -1251,6 +1259,36 @@ fn vera_seat_saves_empty_and_active_searches_and_resumes_brutal_without_strategy
         assert_eq!(current.vera_commander().unwrap().army.strategy, strategy);
         assert_eq!(save_codec::serialize(&current).unwrap(), bytes);
     }
+}
+
+#[test]
+fn older_armies_keep_the_wave_and_start_without_coordinated_assaults() {
+    use crate::sim::commander_state::{ArmyState, FrontOrder};
+
+    let mut army = ArmyState {
+        wave: vec![17, 23],
+        retreat_frame: 900,
+        relief: vec![34],
+        ..Default::default()
+    };
+    let previous = previous_layout(0x8FD1_415D).unwrap();
+    let old = save_codec::serialize_previous(&army, &previous).unwrap();
+    let (restored, rest) =
+        save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(restored, army);
+
+    army.fronts.push(FrontOrder {
+        target: 61,
+        goal: (72, 40),
+        stage: (56, 48),
+        units: vec![17, 23],
+        since: 1_000,
+        launch: Some(1_120),
+    });
+    army.front_retry = 2_000;
+    let active = save_codec::serialize(&army).unwrap();
+    assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
 }
 
 #[test]
