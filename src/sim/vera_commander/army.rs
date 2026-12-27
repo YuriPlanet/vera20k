@@ -85,7 +85,7 @@ use super::Dice;
 use super::team::TeamBrief;
 use super::groups::{self, EnemyGroup, Hunt};
 use super::model::{
-    Force, Kind, Part, Profile, Profiles, distance_sq, edge, isqrt, ratio, toward,
+    Force, Kind, Part, Profile, Profiles, TechSite, distance_sq, edge, isqrt, ratio, toward,
 };
 use super::route::{self, Dangers, Way};
 use super::view::{Memory, Own, Seen, View};
@@ -1309,18 +1309,37 @@ pub(crate) fn think(
     );
 }
 
-/// Mods may reuse the stock IDs without a charging weapon.
-pub(super) fn supports_coil_charging(rules: &RuleSet) -> bool {
-    let charges = |name: &str| {
-        rules.weapon(name)
-            .and_then(|weapon| rules.weapon_warhead(weapon))
-            .is_some_and(|warhead| warhead.electric_assault)
-    };
-    rules.object("TESLA").is_some_and(|coil| coil.overpowerable)
-        && rules.object("SHK").is_some_and(|trooper| {
-            trooper.weapon_at(1).is_some_and(charges)
-                && trooper.elite_weapon_at(1).is_none_or(charges)
-        })
+/// Keep the same two-person limit in the production plan and in the field.
+pub(super) const CHARGERS_PER_BUILDING: usize = 2;
+
+pub(super) fn charge_defenses(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+) {
+    for coil in view.own.iter().filter(|u| {
+        u.kind.building() && profiles.get(u.type_id).is_some_and(|p| p.overpowerable)
+    }) {
+        let mut nearby: Vec<_> = view.army().filter(|u| {
+            u.kind == Kind::Infantry && !orders.held(u.id) && !u.docked
+                && !u.deployed && !u.deploy_transitioning
+                && distance_sq(u.cell, coil.cell) <= 24 * 24
+                && profiles.get(u.type_id).is_some_and(|p| p.charges_buildings)
+                && !state.boarding.contains_key(&u.id)
+                && !state.trips.iter().any(|trip| trip.passengers.contains(&u.id))
+                && !state.drops.iter().any(|drop| drop.passengers.contains(&u.id))
+                && sim.entities().get(u.id).is_some_and(|unit| unit.module_weapon(1).is_none())
+                && reachable_near(sim, MovementZone::Infantry, u.cell, coil.cell, 2).is_some()
+        }).collect();
+        nearby.sort_by_key(|u| (distance_sq(u.cell, coil.cell), u.id));
+        nearby.truncate(CHARGERS_PER_BUILDING);
+        orders.issue_attack(state, &nearby, coil.id);
+        for u in nearby {
+            orders.hold(u.id);
+        }
+    }
 }
 
 /// One think of the army; `memo` is what it keeps of its land reach from
@@ -1382,17 +1401,8 @@ pub(crate) fn think_keeping(
     } else {
         BTreeSet::new()
     };
-    if tuning.next_gen && supports_coil_charging(rules) {
-        for coil in view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == "TESLA") {
-            let mut nearby: Vec<_> = view.army().filter(|u|
-                !orders.held(u.id) && !u.docked && sim.interner().resolve(u.type_id) == "SHK"
-                && distance_sq(u.cell, coil.cell) <= 24 * 24
-                && reachable_near(sim, MovementZone::Infantry, u.cell, coil.cell, 2).is_some()).collect();
-            nearby.sort_by_key(|u| (distance_sq(u.cell, coil.cell), u.id));
-            nearby.truncate(2);
-            orders.issue_attack(state, &nearby, coil.id);
-            for u in nearby { orders.hold(u.id); }
-        }
+    if tuning.next_gen {
+        charge_defenses(sim, view, profiles, state, orders);
     }
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
@@ -1440,7 +1450,12 @@ pub(crate) fn think_keeping(
     let mut naval = Vec::new();
     let mut strike = Vec::new();
     for unit in view.army() {
-        if resting.contains(&unit.id) { continue; }
+        // A charging crew cannot also board a transport this turn.
+        if resting.contains(&unit.id)
+            || (orders.held(unit.id) && profiles.get(unit.type_id).is_some_and(|p| p.charges_buildings))
+        {
+            continue;
+        }
         match unit.kind {
             Kind::Infantry | Kind::Vehicle => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
@@ -1474,7 +1489,7 @@ pub(crate) fn think_keeping(
             profiles
                 .get(object.type_id)
                 .is_some_and(|p| !p.is_wall && (!p.is_insignificant
-                    || tuning.next_gen && sim.interner().resolve(object.type_id).eq_ignore_ascii_case("CAOUTP")))
+                    || tuning.next_gen && p.tech_site == Some(TechSite::Outpost)))
         })
         .map(|(&id, object)| (id, object.cell, object.type_id))
         .collect();
@@ -1760,7 +1775,7 @@ pub(crate) fn think_keeping(
             guns.extend(naval.iter().copied().filter(|ship| !ship.docked && !orders.held(ship.id)));
         }
         blow_bridges(
-            sim, view, profiles, state, orders, dangers, home_reach, enemy_home, &guns, tuning.blow_bridges, log,
+            sim, view, profiles, state, orders, dangers, home_reach, enemy_home, &guns, tuning, log,
         );
         naval.retain(|ship| !orders.held(ship.id));
     } else {
@@ -1768,7 +1783,7 @@ pub(crate) fn think_keeping(
     }
 
     if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
-        bridges::deny_enemy_tech(sim, view, profiles, state, orders);
+        bridges::deny_enemy_tech(view, profiles, state, orders);
     }
 
     // Nearby garrisons get infantry from home (`RateGarrisons=`).
@@ -2632,7 +2647,7 @@ pub(crate) fn think_keeping(
         log,
     );
     if tuning.next_gen {
-        bridges::protect_recapture(sim, view, state, orders);
+        bridges::protect_recapture(view, profiles, state, orders);
     }
     let team_report = (tuning.team_command && team_brief.is_some()).then(|| {
         let mut distress_value = 0i64;
@@ -4567,9 +4582,9 @@ fn board(army: &mut Force, profiles: &Profiles, unit: &Own, carrier: &Own) -> bo
 /// type that adds most to the army's edge over the enemy it plans against
 /// goes in, nearest first, while one adds anything: Guardian GIs where tanks
 /// and aircraft come, GIs where infantry does, none where walking does more.
-/// With `CrewPlan=` an IFV's gunner is only one of
-/// [`super::crew_plan::GUNNER_CREW`], a SEAL or Tanya with no charge to
-/// plant, and past ten IFVs more than half stay empty, the repairers too.
+/// With CrewPlan enabled the passenger must select a combat weapon.
+/// Commandos with a charge to plant stay out. Past ten IFVs more than
+/// half stay empty, including those reserved for repairs.
 /// At home they walk across the base to it; out with an attack only infantry
 /// close by goes in. The carrier stops for them. Returns the units on their
 /// way in, which the army leaves be.
@@ -5049,6 +5064,9 @@ fn deploy_infantry(
             && !boarding.contains(&unit.id)
             && !drop_boarding.contains(&unit.id)
     }) {
+        if orders.held(unit.id) {
+            continue;
+        }
         let Some(profile) = profiles.get(unit.type_id).filter(|profile| profile.deploys) else {
             continue;
         };
@@ -5060,8 +5078,12 @@ fn deploy_infantry(
                 }
                 let gunner = Part::Gunner(carrier.type_id, unit.type_id);
                 let rider = Part::Rider(carrier.type_id, unit.type_id);
-                ((!tuning.crew_plan || profile.gunner_crew) && profiles.part(gunner).is_some())
-                    || profiles.part(rider).is_some()
+                let can_man = if tuning.crew_plan {
+                    profiles.combat_gunner(carrier.type_id, unit.type_id)
+                } else {
+                    profiles.part(gunner).is_some()
+                };
+                can_man || profiles.part(rider).is_some()
             })
         {
             continue;

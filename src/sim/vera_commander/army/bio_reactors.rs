@@ -25,7 +25,7 @@ use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::intern::{InternedId, StringInterner};
-use crate::sim::vera_commander::model::{Kind, Profiles, distance_sq, isqrt};
+use crate::sim::vera_commander::model::{Kind, Profile, Profiles, distance_sq, isqrt};
 use crate::sim::vera_commander::power_margin::Need;
 use crate::sim::vera_commander::view::View;
 use crate::sim::world::Simulation;
@@ -197,6 +197,23 @@ fn idle_at_home(view: &View, state: &ArmyState, unit: &Own, home_radius: i32) ->
         })
 }
 
+// Adding the reserve can exceed the stored power range before output is deducted.
+fn shortfall(need: Need) -> i64 {
+    i64::from(need.drain) + i64::from(need.reserve) - i64::from(need.output)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_large_drain_does_not_hide_the_reserve() {
+    let need = Need {
+        low: false,
+        drain: i32::MAX - 50,
+        output: i32::MAX,
+        reserve: 200,
+    };
+    assert_eq!(shortfall(need), 150);
+}
+
 /// Idle infantry at home goes into its reactors' free seats, the cheapest
 /// first, until the power they add covers `power`, the spare power it
 /// wants (`PowerMargin=`; none, and nothing goes in, without it). Those on
@@ -222,13 +239,10 @@ pub(crate) fn fill_bio_reactors(
     if reactors.is_empty() {
         return power;
     }
-    let mut short = need
-        .drain
-        .saturating_add(need.reserve)
-        .saturating_sub(need.output);
+    let mut short = shortfall(need);
     for (_, index) in coming(view, state, &reactors) {
         let reactor = &mut reactors[index];
-        short -= reactor.per_seat;
+        short -= i64::from(reactor.per_seat);
         reactor.free -= 1;
     }
     if short <= 0 {
@@ -244,9 +258,7 @@ pub(crate) fn fill_bio_reactors(
         .filter(|unit| idle_at_home(view, state, unit, home_radius))
         .filter_map(|unit| {
             let profile = profiles.get(unit.type_id)?;
-            (!profile.spy && !profile.c4 && !profile.can_c4 && !profile.detect_disguise
-                && !profile.flies && !profile.no_manual_enter)
-                .then_some(())?;
+            reactor_crew(profile).then_some(())?;
             let ty = sim.interner().object_type(unit.type_id, rules)?;
             Some((unit, ty, sim.cost_of(view.owner, ty, rules)))
         })
@@ -271,7 +283,7 @@ pub(crate) fn fill_bio_reactors(
         };
         let reactor = &mut reactors[index];
         reactor.free -= 1;
-        short -= reactor.per_seat;
+        short -= i64::from(reactor.per_seat);
         orders.enter(state, &[unit], reactor.id);
         sent.push((unit.id, reactor.cell));
     }
@@ -299,59 +311,82 @@ pub(crate) fn train_for_power<'r>(
     candidates: impl Iterator<Item = (usize, &'r ObjectType)>,
 ) -> Option<(usize, &'r ObjectType, bool)> {
     let mut seats = reactors(sim, rules, view);
-    let mut short = need
-        .drain
-        .saturating_add(need.reserve)
-        .saturating_sub(need.output);
+    let mut short = shortfall(need);
     for (_, i) in coming(view, state, &seats) {
-        short -= seats[i].per_seat;
+        short -= i64::from(seats[i].per_seat);
         seats[i].free -= 1;
     }
-    let vat = view.own.iter().any(|u| {
-        u.kind.building()
-            && sim
-                .interner()
-                .object_type(u.type_id, rules)
-                .is_some_and(|t| t.cloning)
-            && sim
-                .entities()
-                .get(u.id)
-                .is_some_and(|e| e.building_online() && !e.in_construction_bstate())
-    });
-    seats.retain(|s| super::ground_connected(sim, view.base_center, s.cell));
+    seats.retain(|s| s.free > 0 && super::ground_connected(sim, view.base_center, s.cell));
     if seats.is_empty() || short <= 0 {
         return None;
     }
-    candidates
+    let fits = |seat: &Reactor, ty: &ObjectType, cost: i32| {
+        cost <= seat.worth && seat.accepts(sim.interner(), rules, ty)
+    };
+    let (cost, index, ty) = candidates
         .filter_map(|(index, ty)| {
             let cost = sim.cost_of(view.owner, ty, rules);
-            let accepted = seats.iter().filter(|seat| seat.accepts(sim.interner(), rules, ty));
-            let enough = batch(accepted, short, cost, vat)?;
-            Some((cost, index, ty, enough))
+            seats
+                .iter()
+                .any(|s| fits(s, ty, cost))
+                .then_some((cost, index, ty))
         })
-        .min_by_key(|&(cost, index, _, _)| (cost, index))
-        .map(|(_, index, ty, enough)| (index, ty, enough))
+        .min_by_key(|&(cost, index, _)| (cost, index))?;
+
+    // Check sources only for the recruit we would actually buy. A different
+    // clone can have its own passenger restrictions and value to the army.
+    let copy = crate::sim::production::expected_infantry_clone(sim, rules, view.owner, ty)
+        .filter(|copy| copy.id == ty.id || reactor_crew(&Profile::of(copy, rules)))
+        .map(|copy| (copy, sim.cost_of(view.owner, copy, rules)));
+    let power = batch_power(
+        &seats,
+        |s| fits(s, ty, cost),
+        |s| copy.is_some_and(|(unit, price)| fits(s, unit, price)),
+    );
+    Some((index, ty, power >= short))
 }
 
-fn batch<'a>(
-    seats: impl IntoIterator<Item = &'a Reactor>,
-    short: i32,
-    cost: i32,
-    vat: bool,
-) -> Option<bool> {
-    if short <= 0 {
-        return None;
+fn reactor_crew(profile: &Profile) -> bool {
+    profile.kind == Kind::Infantry
+        && !profile.spy
+        && !profile.c4
+        && !profile.can_c4
+        && !profile.detect_disguise
+        && !profile.flies
+        && !profile.no_manual_enter
+}
+
+// A batch must seat the paid recruit. Pair it with the best available
+// copy seat in either order, counting a shared reactor only if both fit.
+fn batch_power(
+    seats: &[Reactor],
+    recruit_fits: impl Fn(&Reactor) -> bool,
+    copy_fits: impl Fn(&Reactor) -> bool,
+) -> i64 {
+    let mut recruit = 0;
+    let mut copy = 0;
+    let mut both = 0;
+    for seat in seats.iter().filter(|s| s.free > 0) {
+        let power = i64::from(seat.per_seat);
+        let original = recruit_fits(seat);
+        let duplicate = copy_fits(seat);
+        if original && duplicate && seat.free >= 2 {
+            both = both.max(power * 2);
+        }
+        if original {
+            both = both.max(power + copy);
+        }
+        if duplicate && recruit > 0 {
+            both = both.max(power + recruit);
+        }
+        if original {
+            recruit = recruit.max(power);
+        }
+        if duplicate {
+            copy = copy.max(power);
+        }
     }
-    let mut power: Vec<_> = seats
-        .into_iter()
-        .filter(|s| s.worth >= cost && s.free > 0)
-        .flat_map(|s| std::iter::repeat_n(s.per_seat, s.free.min(2) as usize))
-        .collect();
-    power.sort_unstable_by(|a, b| b.cmp(a));
-    if power.is_empty() {
-        return None;
-    }
-    Some(power.into_iter().take(if vat { 2 } else { 1 }).sum::<i32>() >= short)
+    both
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -365,13 +400,91 @@ fn a_clone_counts_only_when_a_second_seat_is_available() {
         per_seat: 100,
         worth: 400,
     };
-    assert_eq!(batch(&[seat], 150, 200, false), Some(false));
-    assert_eq!(batch(&[seat], 150, 200, true), Some(true));
+    assert_eq!(batch_power(&[seat], |_| true, |_| false), 100);
+    assert_eq!(batch_power(&[seat], |_| true, |_| true), 200);
     seat.free = 1;
-    assert_eq!(batch(&[seat], 150, 200, true), Some(false));
-    assert_eq!(batch(&[seat], 50, 500, true), None);
+    assert_eq!(batch_power(&[seat], |_| true, |_| true), 100);
+    assert_eq!(batch_power(&[seat], |_| false, |_| true), 0);
+    let other = Reactor {
+        id: 2,
+        per_seat: 50,
+        ..seat
+    };
+    for pair in [[seat, other], [other, seat]] {
+        assert_eq!(batch_power(&pair, |_| true, |s| s.id == 1), 150);
+    }
     seat.free = 0;
-    assert_eq!(batch(&[seat], 50, 200, true), None);
+    assert_eq!(batch_power(&[seat], |_| true, |_| true), 0);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_reactor_counts_only_a_clone_that_can_be_produced_and_seated() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=POWER\n1=VAT\n2=LAB\n3=BARRACKS\n4=HYBRID\n\
+         [POWER]\nStrength=750\nCost=600\nPower=150\nInfantryAbsorb=yes\nPassengers=2\nSizeLimit=1\nExtraPower=100\n\
+         [VAT]\nStrength=500\nCloning=yes\nOwner=Russians\n[LAB]\nStrength=500\n\
+         [BARRACKS]\nStrength=500\nFactory=InfantryType\nOwner=Russians\n\
+         [HYBRID]\nStrength=500\nFactory=InfantryType\nOwner=Russians\nCloning=yes\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Gun]\nDamage=40\nROF=20\nRange=5\nWarhead=AP\nProjectile=Shell\n[Shell]\nAG=yes\n\
+         [InfantryTypes]\n0=CREW\n1=SINGLE\n2=SPECIAL\n3=SMALL\n4=LARGE\n5=HEAVY\n\
+         [CREW]\nCost=100\nStrength=125\nSpeed=4\nPrimary=Gun\nOwner=Russians\n\
+         [SINGLE]\nCost=100\nStrength=125\nSpeed=4\nPrimary=Gun\nOwner=Russians\nCloneable=no\n\
+         [SPECIAL]\nCost=100\nStrength=125\nSpeed=4\nPrimary=Gun\nOwner=Russians\nClonedAt=LAB\n\
+         [SMALL]\nCost=100\nStrength=125\nSpeed=4\nPrimary=Gun\nOwner=Russians\nClonedAs=CREW\n\
+         [LARGE]\nCost=100\nStrength=125\nSpeed=4\nPrimary=Gun\nOwner=Russians\nClonedAs=HEAVY\n\
+         [HEAVY]\nCost=100\nStrength=125\nSpeed=4\nPrimary=Gun\nSize=2\n"
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 13, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    sim.spawn_object("POWER", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    sim.spawn_object("VAT", "Russians", 15, 15, 0, &rules)
+        .unwrap();
+    sim.spawn_object("BARRACKS", "Russians", 20, 20, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let need = Need {
+        low: true,
+        output: 150,
+        drain: 300,
+        reserve: 0,
+    };
+    for (name, covered) in [
+        ("CREW", true),
+        ("SINGLE", false),
+        ("SPECIAL", false),
+        ("SMALL", true),
+        ("LARGE", false),
+    ] {
+        let ty = rules.object(name).unwrap();
+        let result = train_for_power(
+            &sim,
+            &rules,
+            &view,
+            &ArmyState::default(),
+            need,
+            std::iter::once((0, ty)),
+        );
+        assert_eq!(result.map(|(_, _, enough)| enough), Some(covered), "{name}");
+    }
+
+    let mut sim = rival_arena_with_size(&rules, 14, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let hybrid = sim.spawn_object("HYBRID", "Russians", 15, 15, 0, &rules).unwrap();
+    let crew = rules.object("CREW").unwrap();
+    assert_eq!(sim.find_factory(&rules, owner, crew, false, true, false), Some(hybrid));
+    assert!(crate::sim::production::expected_infantry_clone(&sim, &rules, owner, crew).is_none());
 }
 
 #[cfg(all(test, tests_sim_commander))]

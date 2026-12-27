@@ -507,6 +507,7 @@ fn a_wounded_tank_can_finish_a_tower_before_a_routine_recall() {
     let id = f.sim.spawn_object("TANK", "Americans", 10, 10, 0, &f.rules).unwrap();
     for (hp, tower_hp, x, age, mode, finish) in [
         (200, 80, 14, 60, Mode::Advance, true),
+        (299, 80, 14, 60, Mode::Advance, false),
         (200, 500, 14, 60, Mode::Advance, false),
         (200, 80, 18, 60, Mode::Advance, false),
         (110, 80, 14, 60, Mode::Advance, false),
@@ -524,7 +525,10 @@ fn a_wounded_tank_can_finish_a_tower_before_a_routine_recall() {
         let mut state = ArmyState { mode, ..Default::default() };
         state.orders.insert(id, LastOrder { kind: ATTACK, target: 50, frame: 1000 - age });
         let mut orders = Orders::new(view.owner, 1, 1000);
-        recovery::pull_back(&f.sim, &f.rules, &view, &f.profiles, &mut state, &mut orders);
+        let resting = recovery::pull_back(&f.sim, &f.rules, &view, &f.profiles, &mut state, &mut orders);
+        if finish {
+            assert!(resting.contains(&id), "a committed finisher cannot cover a second alarm");
+        }
         orders.attack_move(&mut state, &[&view.own[0]], (3, 3));
         assert_eq!(state.orders[&id].kind == ATTACK, finish, "hp {hp}, target {tower_hp}, age {age}, x {x}");
     }
