@@ -2387,6 +2387,31 @@ mod tests {
         assert!(!older.personal_rules().unwrap().unit_rebalance());
     }
 
+    /// A room opens without its host's skirmish Dropships and plays the box
+    /// the host ticks there.
+    #[test]
+    fn a_room_plays_dropships_only_when_its_host_ticks_them_there() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_dropship_loadout(true);
+        let mut shared = HostRules::from_own(&own);
+        assert!(shared.is_empty());
+        assert!(!shared.personal_rules().unwrap().dropship_loadout());
+        shared.dropship_loadout = true;
+        assert!(!shared.is_empty());
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({"dropship_loadout": true})
+        );
+        let read: HostRules =
+            serde_json::from_value(serde_json::to_value(&shared).unwrap()).unwrap();
+        let played = read.personal_rules().unwrap();
+        assert!(played.dropship_loadout());
+        assert_eq!(played.compatibility_crc(), own.compatibility_crc());
+        let older: HostRules =
+            serde_json::from_value(serde_json::json!({"unit_rebalance": true})).unwrap();
+        assert!(!older.personal_rules().unwrap().dropship_loadout());
+    }
+
     /// The per-factory queues are offline only: a room built from its host's
     /// own rules leaves them out, so every player's match plays stock
     /// factories.

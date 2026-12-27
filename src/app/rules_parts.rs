@@ -151,7 +151,7 @@ pub type AgreedIni =
 /// rules digest covers: the launch settings (Ares, Kratos, NPatch, Phobos, RA2
 /// Mode)
 /// and the player's own rule switches that match plays (`spawn_launch::start_spawn`,
-/// which leaves the Building Production Queue off). A new
+/// which leaves the Building Production Queue and Dropships off). A new
 /// VERA.INI setting that changes the digest is named here in the same change.
 pub fn agreed_ini(
     ares: crate::util::ares_launch::AresSetting,
@@ -440,6 +440,7 @@ mod tests {
         all.building_production_queue = true;
         all.fix_original_bugs = true;
         all.unit_rebalance = true;
+        all.dropship_loadout = true;
         all.retail_pathfinding = true;
         all.per_factory_queues = true;
         all.production_queue_limit = Some(250);
@@ -450,6 +451,7 @@ mod tests {
         let mut own = crate::rules::personal_rules::PersonalRules::default();
         own.set_fix_original_bugs(true);
         own.set_unit_rebalance(true);
+        own.set_dropship_loadout(true);
         own.set_production_queue_limit(250);
         own.set_retail_pathfinding(true);
         let personal = serde_json::to_value(own).unwrap();

@@ -53,7 +53,8 @@ Launch
     │   │   │     Longer Queues (Off, 50, 100, 250, 500, 1000)【[VERA] ProductionQueueLimit】, including the active order,
     │   │   │     Terrain Deformation【[VERA] TerrainDeformation】, Allow cheat codes【[VERA] SkirmishCheats】,
     │   │   │     Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】, Unit Rebalance【[VERA] UnitRebalance】, VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】,
-    │   │   │     Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】
+    │   │   │     Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】,
+    │   │   │     Dropships【[VERA] DropshipLoadout】
     │   │   │     Previous / Next page (or Left/Right/PageUp/PageDown/mouse wheel when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites and Online Maps on native builds), map list, search field, Add/Remove Favorite【MapFavorites.txt】
@@ -103,7 +104,7 @@ Launch
     │       ├─ speed, credits, unit count, Tech Level, the five retail checkboxes, Bases, Fog of War,
     │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack, VERA20K Pathfinding, More Options
     │       └─ Superweapon Limit, Destroyable Bridges, In-game Allying, No Yuri, No France, No Spy, No Stolen Tech,
-    │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance; Main Options
+    │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance, Dropships; Main Options
     │       【retail items in [LAN] or [WonlinePref]; VERA's additions this run only】
     │
     ├─ Movies & Credits: Sneak Peeks, Play Movies → movie list (Play Movie/Back), View Credits, Main Menu

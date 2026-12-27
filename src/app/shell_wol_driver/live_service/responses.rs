@@ -996,6 +996,27 @@ mod tests {
         );
         assert!(input.try_recv().is_err());
 
+        // Dropships came after Auto-ready, so a lobby with it may refuse
+        // them; the switches it knows stay.
+        let mut with_dropships = options.clone();
+        let rules = &mut with_dropships.launch.options.host_rules;
+        rules.dropship_loadout = true;
+        session
+            .set_network_options(with_dropships.launch.options.clone())
+            .unwrap();
+        service.publish_room_options(with_dropships);
+        let http::Request::Command { id: newest, .. } = input.try_recv().unwrap() else {
+            panic!("missing publication");
+        };
+        let result = refuse(&mut service, newest, InvalidOptions, true, &mut session);
+        assert!(
+            matches!(result.as_slice(), [Effect::Notice(text)] if *text == tr("VERA:DropshipLoadoutNotTaken"))
+        );
+        assert_eq!(
+            session.network_setup().unwrap().options,
+            options.launch.options
+        );
+
         // A lobby without Auto-ready may still predate these switches.
         let legacy = publish(&mut service);
         refuse(&mut service, legacy, InvalidOptions, false, &mut session);

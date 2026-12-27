@@ -12,12 +12,20 @@ with its cargo. Yuri's Revenge still reads the keys and still has the screen,
 but its screen is broken and its reinforcements never fill a dropship. VERA20K
 brings the whole Tiberian Sun path back, for campaign and skirmish maps.
 
-It is off until a map, a mode or a mod's rules turn it on. Stock maps play as
-before.
+It is off until you tick **Dropships** in Game Options, or a map, a mode or a
+mod's rules turn it on. Stock maps play as before.
 
 ## Quick start
 
-One key on a skirmish or multiplayer map is enough:
+To play with it on any map, tick **Dropships** in the Game Options of a
+skirmish, or of a LAN or custom online room you host. Every player can then buy
+up to ten units with their own credits, and two dropships land them. The box is
+off in every new room, online games with it are unranked, and Quick Match and
+campaigns play without it. A mod that sets `DropshipCount` in `[General]` keeps
+its own count, and a mode or a map can change it too. Computer players buy no
+units.
+
+For your own map, one key is enough:
 
 ```ini
 [Basic]

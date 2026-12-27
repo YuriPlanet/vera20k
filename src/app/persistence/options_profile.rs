@@ -4083,12 +4083,14 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(!defaults.terrain_deformation && !defaults.skirmish_cheats);
         assert!(!defaults.fix_original_bugs);
         assert!(!defaults.unit_rebalance);
+        assert!(!defaults.dropship_loadout);
         assert!(!defaults.retail_pathfinding);
         let mut profile = read(
-            b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\nUnitRebalance=yes\nRetailPathfinding=yes\n",
+            b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\nUnitRebalance=yes\nDropshipLoadout=yes\nRetailPathfinding=yes\n",
         );
         assert!(profile.personal_rules().retail_pathfinding());
         assert!(profile.personal_rules().unit_rebalance());
+        assert!(profile.personal_rules().dropship_loadout());
         assert!(profile.terrain_deformation && profile.fix_original_bugs && profile.unit_rebalance);
         assert!(!profile.skirmish_cheats);
         profile.skirmish_cheats = true;
@@ -4097,16 +4099,19 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(enabled.terrain_deformation && enabled.skirmish_cheats);
         assert!(enabled.fix_original_bugs);
         assert!(enabled.unit_rebalance);
+        assert!(enabled.dropship_loadout);
         assert!(enabled.retail_pathfinding);
         profile.terrain_deformation = false;
         profile.fix_original_bugs = false;
         profile.unit_rebalance = false;
+        profile.dropship_loadout = false;
         profile.retail_pathfinding = false;
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
         assert!(!disabled.fix_original_bugs);
         assert!(!disabled.unit_rebalance);
+        assert!(!disabled.dropship_loadout);
         assert!(!disabled.retail_pathfinding);
     }
 

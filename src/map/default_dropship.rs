@@ -214,6 +214,33 @@ mod tests {
         assert!(random.section(&team_type(None)).is_none());
     }
 
+    /// Game Options' Dropships box reaches the scenario root the loaders pass
+    /// here, so it brings the dropship to a plain map and to a random one.
+    #[test]
+    fn the_dropships_box_brings_it_to_a_plain_map() {
+        let directory = crate::map::source::test_support::TestDirectory::new("dropships-box");
+        directory.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
+        directory.write("artmd.ini", b"[TEST]\nImage=TEST\n");
+        let assets =
+            crate::assets::asset_manager::AssetManager::from_loose_root_for_test(directory.path());
+        let mut owner = crate::rules::retail_sources::RetailRulesSources::select(&assets)
+            .unwrap()
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        let plain = IniFile::from_str("[Basic]\nName=Plain\n[Waypoints]\n0=1000\n");
+        for on in [false, true] {
+            owner.set_dropship_loadout(on);
+            let root = owner.scenario_root();
+            for map in [&plain, &IniFile::empty()] {
+                let added = added_to(map, [&*root]);
+                assert_eq!(
+                    added.is_some_and(|map| map.section(&team_type(Some(0))).is_some()),
+                    on
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_campaign_player_lands_at_the_home_waypoint() {
         let map = IniFile::from_str(

@@ -1823,7 +1823,7 @@ mod tests {
         open.mouse_up(sw_bar.x + sw_bar.w - 51, sw_row);
         assert_eq!(open.rules().superweapon_limit, SUPERWEAPON_LIMIT_MAX);
 
-        // Click Next to reach page 2 of 3 (UnitRebalance, BuildingProductionQueue, AutoRepair).
+        // Click Next to reach page 2 of 3 (UnitRebalance, BuildingProductionQueue, AutoRepair, Dropships).
         open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);
         open.mouse_up(layout.next_page.x + 5, layout.next_page.y + 5);
         assert_eq!(open.1.game_options().unwrap().page(), 1);
@@ -1850,6 +1850,7 @@ mod tests {
             GameOptionsControl::UnitRebalance,
             GameOptionsControl::BuildingProductionQueue,
             GameOptionsControl::AutoRepair,
+            GameOptionsControl::DropshipLoadout,
         ] {
             let rect = placement.checkbox_rect(control).unwrap();
             let check = checkbox_icon_rect(rect, layout.scale);
@@ -1859,6 +1860,7 @@ mod tests {
         assert!(open.rules().unit_rebalance);
         assert!(open.rules().building_production_queue);
         assert!(open.rules().auto_repair);
+        assert!(open.rules().dropship_loadout);
 
         // Click Next again to reach page 3 of 3 (Superweapons).
         open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);
