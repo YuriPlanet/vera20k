@@ -179,7 +179,12 @@ pub(super) fn pull_back(
         let quiet = incoming == 0
             && !engaged && !committed
             && (at_shore || !out_with_attack(state, u.id) || distance_sq(u.cell, view.base_center) <= 18 * 18);
-        if !recovering && !treating.contains_key(&u.id) && !needs_service(u.hp, p.hp, incoming, quiet, naval) {
+        // A medic's previous assignment is not a recall order. Keep
+        // finishing safe repairs, but release a healthy patient that
+        // has rejoined combat before stopping or moving it again.
+        let continuing = (recovering || treating.contains_key(&u.id))
+            && (naval || (!engaged && incoming == 0) || i64::from(u.hp) * 100 <= i64::from(p.hp) * 55);
+        if !continuing && !needs_service(u.hp, p.hp, incoming, quiet, naval) {
             continue;
         }
         let reach = reach_of(sim, profiles, u);

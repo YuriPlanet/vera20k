@@ -2082,7 +2082,12 @@ pub(crate) fn think_keeping(
                 });
             }
             pool.sort_by_cached_key(|unit| {
-                (!approaching(unit, state, cell), distance_sq(unit.cell, cell), unit.id)
+                    // A prediction may use another nearby responder instead
+                    // of turning a column around. Never veto the only unit.
+                    let distance = distance_sq(unit.cell, cell);
+                    let turn = tuning.next_gen && alarm.approach.is_some()
+                        && orders.reversing_march(state, unit, cell);
+                    (!approaching(unit, state, cell), distance + if turn { 100 } else { 0 }, unit.id)
             });
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();

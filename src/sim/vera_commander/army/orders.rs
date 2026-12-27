@@ -255,6 +255,20 @@ impl<'a> Orders<'a> {
 
     /// Let a combat unit finish a short leg across changes of routine job.
     /// A forward extension, arrival, idle retry or obstacle escape can proceed.
+    pub(super) fn reversing_march(&self, state: &ArmyState, unit: &Own, next: Cell) -> bool {
+        state.orders.get(&unit.id).is_some_and(|last| {
+            if !matches!(last.kind, MOVE | ATTACK_MOVE | TEAM_RELIEF)
+                || self.frame.saturating_sub(last.frame) >= 180
+                || unit.mission != Some(MissionType::Move)
+            {
+                return false;
+            }
+            let prior = decode_cell_key(last.target);
+            let remaining = distance_sq(unit.cell, prior);
+            remaining > 9 && distance_sq(prior, next) > remaining + distance_sq(unit.cell, next)
+        })
+    }
+
     fn in_transit(&self, state: &ArmyState, unit: &Own, next: Cell) -> bool {
         if self.covering(state, unit) {
             return true;
@@ -839,6 +853,9 @@ fn a_reconfirmed_march_ignores_one_reverse_order_but_can_change_course() {
     for t in (0..=300).step_by(30) {
         turn(t).march(&mut state, &[&u], (50, 40), true);
     }
+    assert!(turn(330).reversing_march(&state, &u, (10, 40)));
+    assert!(!turn(330).reversing_march(&state, &u, (55, 42)));
+    assert!(!turn(500).reversing_march(&state, &u, (10, 40)));
     turn(330).march(&mut state, &[&u], (10, 40), true);
     assert_eq!(state.orders[&9].target, cell_key((50,40)));
     turn(420).march(&mut state, &[&u], (10, 40), true);
