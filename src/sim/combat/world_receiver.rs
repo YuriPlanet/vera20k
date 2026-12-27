@@ -2574,7 +2574,7 @@ fn nuke_maker(
 }
 
 /// The weapon NukeMaker drops, named by the literal `0x0081AFA0`.
-const NUKE_PAYLOAD_WEAPON: &str = "NukePayload";
+pub(crate) const NUKE_PAYLOAD_WEAPON: &str = "NukePayload";
 
 /// Snapshot the native primary-cell wall branch before its receiver collection
 /// mutates the overlay. Its return skips the bridge tail even if the wall dies.

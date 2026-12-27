@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod island_ore;
+pub(crate) mod evacuation;
 mod transports;
 pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};

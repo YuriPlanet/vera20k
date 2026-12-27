@@ -1012,6 +1012,9 @@ fn think_with_cache(
             owner,
             vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         );
+    let evacuation = (tuning.next_gen && controls_forces).then(|| {
+        army::evacuation::prepare(sim, rules, profiles, &view, &state.army, plans_strategy)
+    }).unwrap_or_default();
     if plans_strategy {
         let was_defending = state.army.strategy.approach == Approach::Defend;
         army::strategy::assess(
@@ -1078,7 +1081,9 @@ fn think_with_cache(
                 &mut log,
             );
         }
-        return (orders.into_groups(), log);
+        let mut groups = orders.into_groups();
+        evacuation.apply(&mut state.army, &mut groups);
+        return (groups, log);
     }
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     // Units that see through disguises guard its buildings against enemy
@@ -2296,6 +2301,7 @@ fn think_with_cache(
         }
         }
     }
+    evacuation.apply(&mut state.army, &mut groups);
     (groups, log)
 }
 
