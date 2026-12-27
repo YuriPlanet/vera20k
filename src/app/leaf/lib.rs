@@ -121,6 +121,7 @@ pub mod app {
     ))]
     pub mod mod_import_picker;
     pub mod mods;
+    pub mod multi_mod;
     pub mod movie_playback;
     pub mod movie_subtitles;
     pub mod os_clipboard;

@@ -160,6 +160,22 @@ pub struct ActiveMod {
     definition: ModDefinition,
 }
 
+impl ActiveMod {
+    pub(crate) fn new(
+        folder: String,
+        dir: ModFolder,
+        title: String,
+        definition: ModDefinition,
+    ) -> Self {
+        Self {
+            folder,
+            dir,
+            title,
+            definition,
+        }
+    }
+}
+
 /// How a launch's mod choice came out; the app keeps it for the run.
 #[derive(Default)]
 pub struct Mods {
@@ -180,6 +196,10 @@ pub struct Mods {
     /// The folder VERA.INI asks for, as written there, whatever this run
     /// plays: a switch, a missing folder or a start that died can differ.
     kept: Option<String>,
+    /// Ordered mod list saved in `[MultiMod]` when Multi-Mod Mode is active.
+    kept_multi: Vec<String>,
+    /// Ordered mod list composed for this run when Multi-Mod Mode is active.
+    active_multi: Vec<String>,
     /// The Mods page's rows while it is open (`App::open_mods_page`): what
     /// `Mods` held when it opened. Its list holds the row picked.
     page: Option<Vec<Listed>>,
@@ -202,6 +222,14 @@ pub enum NameDialog {
 impl Mods {
     pub fn active(&self) -> Option<&ActiveMod> {
         self.active.as_ref()
+    }
+
+    pub fn active_multi(&self) -> &[String] {
+        &self.active_multi
+    }
+
+    pub fn kept_multi(&self) -> &[String] {
+        &self.kept_multi
     }
 
     /// Only a successfully selected mod can supply defaults. Keep explicit
@@ -388,7 +416,7 @@ use crate::util::version::version_serves;
 /// The folder in `mods_dir` that `name` names, whatever its case: its own
 /// spelling and its path. A name that is not one plain folder name (empty, a
 /// path, `..`) names nothing.
-fn find_folder(mods_dir: &Path, name: &str) -> Option<(String, PathBuf)> {
+pub(crate) fn find_folder(mods_dir: &Path, name: &str) -> Option<(String, PathBuf)> {
     let mut components = Path::new(name).components();
     let plain = matches!(components.next(), Some(std::path::Component::Normal(_)))
         && components.next().is_none()
@@ -478,21 +506,24 @@ fn resolve(
     prepared: Option<&Path>,
 ) -> Result<ActiveMod, String> {
     let mods_dir = paths.mods_dir();
-    let Some((folder, dir)) = find_folder(&mods_dir, wanted) else {
-        log::warn!("Mod {wanted:?} is not a folder in {}", mods_dir.display());
-        return Err(crate::i18n::tr_fill(
-            "VERA:ModNotFound",
-            &[("mod", &wanted), ("folder", &mods_dir.display())],
-        ));
-    };
-    let dir = match prepared {
+    let (folder, dir) = match prepared {
         Some(path) if path.is_absolute() && file_system::is_dir(path) => {
-            ModFolder::loose(path.to_owned())
+            (wanted.to_owned(), ModFolder::loose(path.to_owned()))
         }
-        Some(_) => return Err(format!("The prepared files for {folder} are unavailable")),
-        None => ModFolder::open(&dir, None).map_err(|error| {
-            format!("Could not load mod {folder}: {error}\n\nThis start uses the original game.")
-        })?,
+        Some(_) => return Err(format!("The prepared files for {wanted} are unavailable")),
+        None => {
+            let Some((folder, raw_dir)) = find_folder(&mods_dir, wanted) else {
+                log::warn!("Mod {wanted:?} is not a folder in {}", mods_dir.display());
+                return Err(crate::i18n::tr_fill(
+                    "VERA:ModNotFound",
+                    &[("mod", &wanted), ("folder", &mods_dir.display())],
+                ));
+            };
+            let opened = ModFolder::open(&raw_dir, None).map_err(|error| {
+                format!("Could not load mod {folder}: {error}\n\nThis start uses the original game.")
+            })?;
+            (folder, opened)
+        }
     };
     // The manifest itself may be encrypted. In that case only the folder name is available.
     if !crate::util::content_crypt::installed() && holds_encrypted_files(&dir) {
@@ -545,6 +576,16 @@ pub fn launch_mod(
     paths: &PathsConfig,
     switch: Option<&ModSwitch>,
 ) -> Result<Option<ActiveMod>, String> {
+    if switch.is_none() && paths.multi_mod_mode() {
+        return match paths.multi_mod_order() {
+            [] => Ok(None),
+            [single] => resolve(paths, single, None).map(Some),
+            many => {
+                crate::app::multi_mod::compose(paths, many, MediaArchiveMode::STOCK_DIGITAL)
+                    .map(Some)
+            }
+        };
+    }
     wanted(paths, switch, true)
         .map(|wanted| resolve(paths, wanted, None))
         .transpose()
@@ -723,6 +764,38 @@ impl Mods {
         self.kept = folder.map(str::to_owned);
         Ok(())
     }
+
+    /// Save the ordered Multi-Mod list under `[MultiMod]` in `VERA.INI` without
+    /// modifying `[Paths] Mod`.
+    pub fn keep_multi_choice(
+        &mut self,
+        paths: &PathsConfig,
+        folders: &[String],
+    ) -> std::io::Result<()> {
+        let encoded: Vec<(String, String)> = folders
+            .iter()
+            .take(crate::util::multi_mod_manifest::MAX_MOD_LAYERS)
+            .enumerate()
+            .map(|(index, folder)| {
+                Ok((index.to_string(), crate::util::config::ini_value(folder)?))
+            })
+            .collect::<std::io::Result<_>>()?;
+        crate::app::persistence::profile_file::update(paths.settings_dir(), |bytes| {
+            if encoded.is_empty() {
+                crate::util::ini_writer::remove_ini_sections(bytes, |name| {
+                    name.eq_ignore_ascii_case("MultiMod")
+                })
+            } else {
+                let pairs: Vec<(&str, &str)> = encoded
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                crate::util::ini_writer::replace_ini_section(bytes, "MultiMod", &pairs)
+            }
+        })?;
+        self.kept_multi = folders.to_vec();
+        Ok(())
+    }
 }
 
 /// A run's hold on `mod-start.txt`: the file names the mod being started and
@@ -793,24 +866,57 @@ fn claim(path: &Path, folder: &str) -> std::io::Result<Claim> {
 pub fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> Mods {
     let mut mods = Mods {
         kept: paths.mod_name().map(str::to_owned),
+        kept_multi: if paths.multi_mod_mode() {
+            paths.multi_mod_order().to_vec()
+        } else {
+            Vec::new()
+        },
         ..Mods::default()
     };
     if !hidden && HAS_FOLDER {
         prepare_folder(&paths.mods_dir());
     }
-    let Some(wanted) = wanted(paths, switch, !hidden) else {
-        return mods;
-    };
-    let prepared = match switch {
-        Some(ModSwitch::Picture { prepared, .. }) if hidden => Some(prepared.as_path()),
-        _ => None,
-    };
-    let active = match resolve(paths, wanted, prepared) {
-        Ok(active) => active,
-        Err(notice) => {
-            mods.notice = Some(notice);
-            return mods;
+    let (active, resolved_multi) = if switch.is_none() && !hidden && paths.multi_mod_mode() {
+        match paths.multi_mod_order() {
+            [] => return mods,
+            [single] => match resolve(paths, single, None) {
+                Ok(active) => {
+                    let folder = active.folder.clone();
+                    (active, vec![folder])
+                }
+                Err(notice) => {
+                    mods.notice = Some(notice);
+                    return mods;
+                }
+            },
+            many => match crate::app::multi_mod::compose(
+                paths,
+                many,
+                MediaArchiveMode::STOCK_DIGITAL,
+            ) {
+                Ok(active) => (active, many.to_vec()),
+                Err(notice) => {
+                    mods.notice = Some(notice);
+                    return mods;
+                }
+            },
         }
+    } else {
+        let Some(wanted) = wanted(paths, switch, !hidden) else {
+            return mods;
+        };
+        let prepared = match switch {
+            Some(ModSwitch::Picture { prepared, .. }) if hidden => Some(prepared.as_path()),
+            _ => None,
+        };
+        let active = match resolve(paths, wanted, prepared) {
+            Ok(active) => active,
+            Err(notice) => {
+                mods.notice = Some(notice);
+                return mods;
+            }
+        };
+        (active, Vec::new())
     };
     if !hidden && HAS_FOLDER {
         let record = paths.settings_dir().join(START_RECORD);
@@ -835,6 +941,7 @@ pub fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> M
     }
     log::info!("Mod in use: {} ({})", active.title, active.dir.display());
     mods.active = Some(active);
+    mods.active_multi = resolved_multi;
     mods
 }
 
@@ -1339,5 +1446,96 @@ mod tests {
         let refused = begin(&paths, None, false);
         assert!(refused.active.is_none() && refused.notice.is_some());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn keep_multi_choice_leaves_paths_mod_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("vera20k");
+        let ini_path = root.path().join("VERA.INI");
+        std::fs::write(&ini_path, "[Paths]\nGameDir=game\nMod=SingleMod\n").unwrap();
+        let cfg = crate::util::config::GameConfig::load_from(root.path(), &exe).unwrap();
+        let mut mods = Mods::default();
+        mods.keep_multi_choice(&cfg.paths, &["Alpha".into(), "Beta;Two".into()])
+            .unwrap();
+        let reloaded = crate::util::config::GameConfig::load_from(root.path(), &exe).unwrap();
+        assert_eq!(reloaded.paths.mod_name(), Some("SingleMod"));
+        assert_eq!(reloaded.paths.multi_mod_order(), &["Alpha", "Beta;Two"]);
+
+        mods.keep_multi_choice(&cfg.paths, &[]).unwrap();
+        let cleared = crate::util::config::GameConfig::load_from(root.path(), &exe).unwrap();
+        assert_eq!(cleared.paths.mod_name(), Some("SingleMod"));
+        assert!(cleared.paths.multi_mod_order().is_empty());
+    }
+
+    #[test]
+    fn begin_multi_mod_fast_paths_and_picture_prepared() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("vera20k");
+        let mods_dir = root.path().join("Mods");
+        std::fs::create_dir_all(mods_dir.join("Alpha")).unwrap();
+        std::fs::create_dir_all(mods_dir.join("Beta")).unwrap();
+        std::fs::write(mods_dir.join("Alpha/a.shp"), b"a").unwrap();
+        std::fs::write(mods_dir.join("Beta/b.shp"), b"b").unwrap();
+
+        // multi_mod_mode=false ignores [MultiMod]
+        std::fs::write(
+            root.path().join("VERA.INI"),
+            "[Paths]\nGameDir=game\nMod=Alpha\n[VERA]\nExperimentalMaster=no\nMultiModMode=yes\n[MultiMod]\n0=Beta\n",
+        )
+        .unwrap();
+        let cfg = crate::util::config::GameConfig::load_from(root.path(), &exe).unwrap();
+        let single = begin(&cfg.paths, None, false);
+        assert_eq!(single.active().map(|a| a.folder.as_str()), Some("Alpha"));
+        assert!(single.active_multi().is_empty());
+
+        // 0 mods => original game
+        std::fs::write(
+            root.path().join("VERA.INI"),
+            "[Paths]\nGameDir=game\n[VERA]\nExperimentalMaster=yes\nMultiModMode=yes\n",
+        )
+        .unwrap();
+        let cfg = crate::util::config::GameConfig::load_from(root.path(), &exe).unwrap();
+        let none = begin(&cfg.paths, None, false);
+        assert!(none.active().is_none());
+
+        // 1 mod => single-mod fast path
+        std::fs::write(
+            root.path().join("VERA.INI"),
+            "[Paths]\nGameDir=game\n[VERA]\nExperimentalMaster=yes\nMultiModMode=yes\n[MultiMod]\n0=Alpha\n",
+        )
+        .unwrap();
+        let cfg = crate::util::config::GameConfig::load_from(root.path(), &exe).unwrap();
+        let one = begin(&cfg.paths, None, false);
+        assert_eq!(one.active().map(|a| a.folder.as_str()), Some("Alpha"));
+        assert_eq!(one.active_multi(), &["Alpha"]);
+
+        // 2 mods => composed + picture switch resolves prepared dir directly
+        std::fs::write(
+            root.path().join("VERA.INI"),
+            "[Paths]\nGameDir=game\n[VERA]\nExperimentalMaster=yes\nMultiModMode=yes\n[MultiMod]\n0=Alpha\n1=Beta\n",
+        )
+        .unwrap();
+        let cfg = crate::util::config::GameConfig::load_from(root.path(), &exe).unwrap();
+        let two = begin(&cfg.paths, None, false);
+        let active = two.active().expect("composed mod");
+        assert!(active.folder.starts_with("multimod:"));
+        let picture_switch = ModSwitch::Picture {
+            folder: active.folder.clone(),
+            prepared: active.dir.path().to_path_buf(),
+        };
+        let child = begin(&cfg.paths, Some(&picture_switch), true);
+        assert_eq!(
+            child.active().map(|a| a.folder.as_str()),
+            Some(active.folder.as_str())
+        );
+
+        // Crash recovery: simulate dead start record for the same composite key.
+        let composite_key = active.folder.clone();
+        drop((single, none, one, child, two));
+        std::fs::write(root.path().join(START_RECORD), composite_key.as_bytes()).unwrap();
+        let skipped = begin(&cfg.paths, None, false);
+        assert!(skipped.active().is_none());
+        assert!(skipped.notice.is_some());
     }
 }

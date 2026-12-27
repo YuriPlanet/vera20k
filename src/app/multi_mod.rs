@@ -1,0 +1,1310 @@
+//! Composite `ActiveMod` builder for experimental Multi-Mod Mode.
+//!
+//! Assembles 2..=32 installed mods in user-selected load order into one
+//! ephemeral `ModFolder::Prepared` plus a merged `ModDefinition` so
+//! `AssetManager`, `rules`, `map`, `render`, `audio`, `i18n`, `net`,
+//! `app::mod_files`, and `app::restart` all run unchanged.
+
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable
+    )
+)]
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use crate::app::mod_additions::is_pure_addition_mod;
+use crate::app::mods::{ActiveMod, find_folder, holds_encrypted_files, left_by_a_system};
+use crate::assets::asset_manager::{MediaArchiveMode, mod_resources_for_media};
+use crate::assets::mod_definition::{ModDefinition, ResourceConfig};
+use crate::util::archive_names::ArchiveNames;
+use crate::util::case_insensitive_path;
+use crate::util::config::PathsConfig;
+use crate::util::file_system;
+use crate::util::ini_roots::{IniProfile, IniRootConfig};
+use crate::util::mod_package::{ModFolder, is_mod_strings_file};
+use crate::util::multi_mod_manifest::{
+    ADDITIONS_MANIFEST, DIR_NAME, MAX_MOD_LAYERS, MapAdditionsManifest, WASM_MANIFEST,
+    WasmLayerEntry, WasmOrderManifest, composite_folder_key,
+};
+use crate::util::version::version_serves;
+
+/// One validated input mod opened before staging.
+struct SourceMod {
+    folder: String,
+    dir: ModFolder,
+    definition: ModDefinition,
+    resources: ResourceConfig,
+    title: String,
+    is_classic_ra2: bool,
+    has_client_install: bool,
+    pure_additions: bool,
+}
+
+#[derive(Clone, Copy)]
+struct CoreSlotSpec {
+    ini_key: &'static str,
+    stem: &'static str,
+    stock_yr: &'static str,
+    stock_ra2: &'static str,
+    get: fn(&IniRootConfig) -> Option<&str>,
+    set: fn(&mut IniRootConfig, Option<String>),
+}
+
+const CORE_SLOTS: [CoreSlotSpec; 11] = [
+    CoreSlotSpec {
+        ini_key: "Rules",
+        stem: "rules",
+        stock_yr: "rulesmd.ini",
+        stock_ra2: "rules.ini",
+        get: |c| c.rules.as_deref(),
+        set: |c, v| c.rules = v,
+    },
+    CoreSlotSpec {
+        ini_key: "Art",
+        stem: "art",
+        stock_yr: "artmd.ini",
+        stock_ra2: "art.ini",
+        get: |c| c.art.as_deref(),
+        set: |c, v| c.art = v,
+    },
+    CoreSlotSpec {
+        ini_key: "AI",
+        stem: "ai",
+        stock_yr: "aimd.ini",
+        stock_ra2: "ai.ini",
+        get: |c| c.ai.as_deref(),
+        set: |c, v| c.ai = v,
+    },
+    CoreSlotSpec {
+        ini_key: "Sound",
+        stem: "sound",
+        stock_yr: "soundmd.ini",
+        stock_ra2: "sound.ini",
+        get: |c| c.sound.as_deref(),
+        set: |c, v| c.sound = v,
+    },
+    CoreSlotSpec {
+        ini_key: "Eva",
+        stem: "eva",
+        stock_yr: "evamd.ini",
+        stock_ra2: "eva.ini",
+        get: |c| c.eva.as_deref(),
+        set: |c, v| c.eva = v,
+    },
+    CoreSlotSpec {
+        ini_key: "Theme",
+        stem: "theme",
+        stock_yr: "thememd.ini",
+        stock_ra2: "theme.ini",
+        get: |c| c.theme.as_deref(),
+        set: |c, v| c.theme = v,
+    },
+    CoreSlotSpec {
+        ini_key: "Battle",
+        stem: "battle",
+        stock_yr: "battlemd.ini",
+        stock_ra2: "battle.ini",
+        get: |c| c.battle.as_deref(),
+        set: |c, v| c.battle = v,
+    },
+    CoreSlotSpec {
+        ini_key: "Mission",
+        stem: "mission",
+        stock_yr: "missionmd.ini",
+        stock_ra2: "mission.ini",
+        get: |c| c.mission.as_deref(),
+        set: |c, v| c.mission = v,
+    },
+    CoreSlotSpec {
+        ini_key: "MapSelect",
+        stem: "mapsel",
+        stock_yr: "mapselmd.ini",
+        stock_ra2: "mapsel.ini",
+        get: |c| c.mapsel.as_deref(),
+        set: |c, v| c.mapsel = v,
+    },
+    CoreSlotSpec {
+        ini_key: "Modes",
+        stem: "modes",
+        stock_yr: "mpmodesmd.ini",
+        stock_ra2: "mpmodes.ini",
+        get: |c| c.modes.as_deref(),
+        set: |c, v| c.modes = v,
+    },
+    CoreSlotSpec {
+        ini_key: "MapCatalog",
+        stem: "mapcatalog",
+        stock_yr: "missionsmd.pkt",
+        stock_ra2: "missions.pkt",
+        get: |c| c.map_catalog.as_deref(),
+        set: |c, v| c.map_catalog = v,
+    },
+];
+
+/// Compose the ordered mods named in `folders` from `paths.mods_dir()`.
+pub fn compose(
+    paths: &PathsConfig,
+    folders: &[String],
+    media_mode: MediaArchiveMode,
+) -> Result<ActiveMod, String> {
+    compose_in(&paths.mods_dir(), folders, media_mode)
+}
+
+/// Compose the ordered mods named in `folders` from an explicit `mods_dir`.
+pub fn compose_in(
+    mods_dir: &Path,
+    folders: &[String],
+    media_mode: MediaArchiveMode,
+) -> Result<ActiveMod, String> {
+    if folders.len() < 2 {
+        return Err("Multi-Mod Mode requires at least two mods to compose".to_owned());
+    }
+    if folders.len() > MAX_MOD_LAYERS {
+        return Err(format!(
+            "Multi-Mod Mode supports at most {MAX_MOD_LAYERS} mods at once"
+        ));
+    }
+
+    let mut seen_folders = HashSet::new();
+    let mut sources = Vec::with_capacity(folders.len());
+    let base_ini = IniRootConfig::default();
+    let version = env!("VERA20K_VERSION");
+
+    for wanted in folders {
+        let Some((folder, raw_dir)) = find_folder(mods_dir, wanted) else {
+            return Err(crate::i18n::tr_fill(
+                "VERA:ModNotFound",
+                &[("mod", wanted), ("folder", &mods_dir.display())],
+            ));
+        };
+        if !seen_folders.insert(folder.to_ascii_lowercase()) {
+            return Err(format!("Mod {folder:?} is listed more than once"));
+        }
+        let dir = ModFolder::open(&raw_dir, None)
+            .map_err(|error| format!("Could not load mod {folder}: {error}"))?;
+        if !crate::util::content_crypt::installed() && holds_encrypted_files(&dir) {
+            let title = ModDefinition::read(&dir)
+                .map(|info| info.title(&folder))
+                .unwrap_or_else(|_| folder.clone());
+            return Err(crate::i18n::tr_fill("VERA:ModEncrypted", &[("mod", &title)]));
+        }
+        let definition = ModDefinition::read(&dir)?;
+        let title = definition.title(&folder);
+        if let Some(needs) = definition
+            .needs
+            .as_deref()
+            .filter(|needs| !version_serves(version, needs))
+        {
+            return Err(crate::i18n::tr_fill(
+                "VERA:ModNeedsNewer",
+                &[("mod", &title), ("needs", &needs), ("version", &version)],
+            ));
+        }
+        let resources = mod_resources_for_media(&dir, &definition, &base_ini, media_mode)
+            .map_err(|error| format!("{title}: {error}"))?;
+        let is_classic_ra2 = resources
+            .ini
+            .rules
+            .as_deref()
+            .is_some_and(|rules| rules.eq_ignore_ascii_case("rules.ini"))
+            || resources.archives.expansion_prefix.eq_ignore_ascii_case("expand");
+        let has_client_install = resources.client_install.is_some();
+        let mut root_names = Vec::new();
+        if let Ok(roots) = resources.ini.resolve(|_| true) {
+            root_names.extend(roots.files().map(str::to_owned));
+        }
+        let pure_additions = is_pure_addition_mod(&dir, &root_names);
+        sources.push(SourceMod {
+            folder,
+            dir,
+            definition,
+            resources,
+            title,
+            is_classic_ra2,
+            has_client_install,
+            pure_additions,
+        });
+    }
+
+    let classic_count = sources.iter().filter(|m| m.is_classic_ra2).count();
+    if classic_count > 0 && classic_count < sources.len() {
+        return Err(
+            "Cannot combine a classic Red Alert 2 mod with a Yuri's Revenge mod in Multi-Mod Mode."
+                .to_owned(),
+        );
+    }
+    let client_count = sources.iter().filter(|m| m.has_client_install).count();
+    if client_count > 1 {
+        return Err(
+            "Cannot combine two mods that each ship an external client catalog (Resources/ClientDefinitions.ini)."
+                .to_owned(),
+        );
+    }
+
+    let is_ra2_stack = classic_count == sources.len();
+    let expansion_prefix = resolve_expansion_prefix(&sources, is_ra2_stack);
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let staging = ModFolder::new_staging_dir("vera20k-multimod-")
+        .map_err(|error| format!("Could not create multi-mod staging directory: {error}"))?;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let stage_root = staging.path().to_path_buf();
+
+    let resolved_folders: Vec<String> = sources.iter().map(|m| m.folder.clone()).collect();
+    let composite_key = composite_folder_key(&resolved_folders);
+
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let stage_root = {
+        let root = mods_dir.join(&composite_key);
+        file_system::create_dir_all(&root)
+            .map_err(|error| format!("Could not create multi-mod staging directory: {error}"))?;
+        root
+    };
+
+    stage_stack(
+        &sources,
+        &stage_root,
+        is_ra2_stack,
+        &expansion_prefix,
+        client_count == 1,
+    )?;
+
+    let merged_title = compose_title(&sources);
+    let merged_definition = ModDefinition::read(&stage_root)?;
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let folder = ModFolder::from_prepared(staging);
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let folder = ModFolder::loose(stage_root);
+
+    Ok(ActiveMod::new(
+        composite_key,
+        folder,
+        merged_title,
+        merged_definition,
+    ))
+}
+
+fn compose_title(sources: &[SourceMod]) -> String {
+    match sources {
+        [] => String::new(),
+        [only] => only.title.clone(),
+        [first, second] => format!("{} + {}", first.title, second.title),
+        [first, second, rest @ ..] => {
+            format!("{} + {} (+{})", first.title, second.title, rest.len())
+        }
+    }
+}
+
+fn resolve_expansion_prefix(sources: &[SourceMod], is_ra2_stack: bool) -> String {
+    let default = if is_ra2_stack { "expand" } else { "expandmd" };
+    for source in sources.iter().rev() {
+        let prefix = source.resources.archives.expansion_prefix.trim();
+        if !prefix.is_empty() {
+            return prefix.to_ascii_lowercase();
+        }
+    }
+    default.to_owned()
+}
+
+fn parse_expansion_slot(name: &str, prefix_lower: &str) -> Option<u8> {
+    let lower = name.to_ascii_lowercase();
+    let rest = lower.strip_prefix(prefix_lower)?.strip_suffix(".mix")?;
+    if rest.len() == 2 && rest.bytes().all(|b| b.is_ascii_digit()) {
+        rest.parse::<u8>().ok()
+    } else {
+        None
+    }
+}
+
+fn is_wildcard_mix(name: &str) -> Option<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    if !lower.ends_with(".mix") {
+        return None;
+    }
+    if lower.starts_with("ecache") {
+        Some("ecache")
+    } else if lower.starts_with("elocal") {
+        Some("elocal")
+    } else {
+        None
+    }
+}
+
+/// Write bytes into `dest`, creating parent directories and replacing any
+/// existing case-variant file inside the staging directory.
+fn write_staged_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), String> {
+    let dest = root.join(relative);
+    if let Some(parent) = dest.parent() {
+        file_system::create_dir_all(parent)
+            .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
+    }
+    file_system::write(&dest, bytes)
+        .map_err(|error| format!("Could not write {}: {error}", dest.display()))
+}
+
+fn link_or_copy(source: &Path, dest: &Path) -> Result<(), String> {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        ModFolder::link_or_copy_file(source, dest)
+            .map_err(|error| format!("Could not stage {}: {error}", source.display()))
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        if let Some(parent) = dest.parent() {
+            file_system::create_dir_all(parent)
+                .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
+        }
+        let bytes = file_system::read(source)
+            .map_err(|error| format!("Could not read {}: {error}", source.display()))?;
+        file_system::write(dest, &bytes)
+            .map_err(|error| format!("Could not write {}: {error}", dest.display()))
+    }
+}
+
+fn copy_tree(
+    source_dir: &Path,
+    dest_dir: &Path,
+    name_index: &mut HashMap<PathBuf, PathBuf>,
+    relative_dir: &Path,
+) -> Result<(), String> {
+    file_system::create_dir_all(dest_dir)
+        .map_err(|error| format!("Could not create {}: {error}", dest_dir.display()))?;
+    let entries = case_insensitive_path::native_listing(source_dir)
+        .map_err(|error| format!("Could not list {}: {error}", source_dir.display()))?;
+    for entry in entries {
+        let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if left_by_a_system(name) {
+            continue;
+        }
+        let rel = relative_dir.join(name);
+        let rel_key = PathBuf::from(rel.to_string_lossy().to_ascii_lowercase());
+        if file_system::is_dir(&entry) {
+            let target_dir = if let Some(existing) = name_index.get(&rel_key) {
+                dest_dir.join(existing.file_name().unwrap_or(entry.file_name().unwrap_or_default()))
+            } else {
+                let d = dest_dir.join(name);
+                name_index.insert(rel_key, rel.clone());
+                d
+            };
+            copy_tree(&entry, &target_dir, name_index, &rel)?;
+        } else if file_system::is_file(&entry) {
+            if let Some(existing_rel) = name_index.get(&rel_key) {
+                let existing_path = if let Some(parent) = dest_dir.ancestors().nth(relative_dir.components().count()) {
+                    parent.join(existing_rel)
+                } else {
+                    dest_dir.join(name)
+                };
+                if existing_path != dest_dir.join(name) {
+                    let _ = file_system::remove_file(&existing_path);
+                }
+            }
+            let target = dest_dir.join(name);
+            link_or_copy(&entry, &target)?;
+            name_index.insert(rel_key, rel);
+        }
+    }
+    Ok(())
+}
+
+/// Inspect raw INI text for top-level `[$Include]` or `[#include]` headers.
+fn detect_include_dialects(bytes: &[u8]) -> (bool, bool) {
+    let text = String::from_utf8_lossy(bytes);
+    let mut has_phobos = false;
+    let mut has_ares = false;
+    for raw in text.trim_start_matches('\u{feff}').lines() {
+        let line = raw.split(';').next().unwrap_or_default().trim();
+        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let h = header.trim();
+            if h.eq_ignore_ascii_case("$Include") {
+                has_phobos = true;
+            } else if h.eq_ignore_ascii_case("#include") {
+                has_ares = true;
+            }
+        }
+    }
+    (has_phobos, has_ares)
+}
+
+/// Rewrite top-level `[#include]` section headers to `[$Include]` so mixed
+/// Ares + Phobos/VERA stacks expand under one dialect.
+fn normalize_ares_includes_to_phobos(bytes: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out = String::with_capacity(text.len());
+    for chunk in text.split_inclusive('\n') {
+        let trimmed = chunk.trim_start();
+        let line_no_comment = trimmed.split(';').next().unwrap_or_default().trim();
+        let is_ares_header = line_no_comment
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .is_some_and(|h| h.trim().eq_ignore_ascii_case("#include"));
+        if is_ares_header {
+            let indent_len = chunk.len().saturating_sub(trimmed.len());
+            out.push_str(&chunk[..indent_len]);
+            out.push_str("[$Include]");
+            if chunk.ends_with("\r\n") {
+                out.push_str("\r\n");
+            } else if chunk.ends_with('\n') {
+                out.push('\n');
+            }
+        } else {
+            out.push_str(chunk);
+        }
+    }
+    out.into_bytes()
+}
+
+/// Merge `[Strings]` key=value lines in mod order (case-insensitive keys, later wins).
+fn merge_strings_inis(sources: &[PathBuf]) -> Result<Vec<u8>, String> {
+    let mut order: Vec<String> = Vec::new();
+    let mut values: HashMap<String, (String, String)> = HashMap::new();
+    let mut in_strings;
+
+    for path in sources {
+        let bytes = file_system::read(path)
+            .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+        let text = String::from_utf8_lossy(&bytes);
+        in_strings = false;
+        for raw_line in text.trim_start_matches('\u{feff}').lines() {
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() || trimmed.starts_with(';') {
+                continue;
+            }
+            if let Some(header) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                in_strings = header.trim().eq_ignore_ascii_case("Strings");
+                continue;
+            }
+            if !in_strings {
+                continue;
+            }
+            let Some((key, value)) = raw_line.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            if key.is_empty() {
+                continue;
+            }
+            let lower = key.to_ascii_lowercase();
+            if let Some((_, existing_value)) = values.get_mut(&lower) {
+                *existing_value = value.to_owned();
+            } else {
+                order.push(lower.clone());
+                values.insert(lower, (key.to_owned(), value.to_owned()));
+            }
+        }
+    }
+
+    let mut out = String::from("[Strings]\n");
+    for lower in order {
+        if let Some((key, value)) = values.get(&lower) {
+            out.push_str(key);
+            out.push('=');
+            out.push_str(value);
+            out.push('\n');
+        }
+    }
+    Ok(out.into_bytes())
+}
+
+/// Merge generic INI files (such as `veraui.ini`) section-by-section and
+/// key-by-key in mod order (later wins).
+fn merge_generic_inis(sources: &[PathBuf]) -> Result<Vec<u8>, String> {
+    struct Section {
+        name: String,
+        key_order: Vec<String>,
+        entries: HashMap<String, (String, String)>,
+    }
+
+    let mut section_order: Vec<String> = Vec::new();
+    let mut sections: HashMap<String, Section> = HashMap::new();
+
+    for path in sources {
+        let bytes = file_system::read(path)
+            .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let mut current_lower: Option<String> = None;
+        for raw_line in text.trim_start_matches('\u{feff}').lines() {
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() || trimmed.starts_with(';') {
+                continue;
+            }
+            if let Some(header) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                let name = header.trim();
+                let lower = name.to_ascii_lowercase();
+                if !sections.contains_key(&lower) {
+                    section_order.push(lower.clone());
+                    sections.insert(
+                        lower.clone(),
+                        Section {
+                            name: name.to_owned(),
+                            key_order: Vec::new(),
+                            entries: HashMap::new(),
+                        },
+                    );
+                }
+                current_lower = Some(lower);
+                continue;
+            }
+            let Some(sec_key) = current_lower.as_deref() else {
+                continue;
+            };
+            let Some((key, value)) = raw_line.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            if key.is_empty() {
+                continue;
+            }
+            if let Some(section) = sections.get_mut(sec_key) {
+                let key_lower = key.to_ascii_lowercase();
+                if let Some((_, existing_value)) = section.entries.get_mut(&key_lower) {
+                    *existing_value = value.to_owned();
+                } else {
+                    section.key_order.push(key_lower.clone());
+                    section
+                        .entries
+                        .insert(key_lower, (key.to_owned(), value.to_owned()));
+                }
+            }
+        }
+    }
+
+    let mut out = String::new();
+    for (idx, sec_lower) in section_order.iter().enumerate() {
+        if let Some(section) = sections.get(sec_lower) {
+            if idx > 0 {
+                out.push('\n');
+            }
+            out.push('[');
+            out.push_str(&section.name);
+            out.push_str("]\n");
+            for key_lower in &section.key_order {
+                if let Some((key, value)) = section.entries.get(key_lower) {
+                    out.push_str(key);
+                    out.push('=');
+                    out.push_str(value);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    Ok(out.into_bytes())
+}
+
+/// Assign expansion MIX slot numbers preserving both intra-mod order and
+/// cross-mod priority (`M_{i+1}` > `M_i`).
+fn assign_expansion_slots(items: &[(usize, u8, PathBuf)]) -> Result<Vec<(u8, PathBuf)>, String> {
+    if items.len() > 100 {
+        return Err(format!(
+            "Multi-Mod Mode supports at most 100 expansion MIX archives combined (found {}).",
+            items.len()
+        ));
+    }
+    // Check if there are any collisions at all.
+    let mut seen = HashSet::new();
+    let has_collision = items.iter().any(|(_, slot, _)| !seen.insert(*slot));
+    if !has_collision {
+        // Also ensure cross-mod ordering strictly holds; if an earlier mod has
+        // a higher slot than a later mod, pack to enforce M_{i+1} > M_i.
+        let mut max_prev: Option<(usize, u8)> = None;
+        let mut monotonic = true;
+        for &(mod_idx, slot, _) in items {
+            if let Some((prev_mod, prev_slot)) = max_prev
+                && mod_idx > prev_mod
+                && slot <= prev_slot
+            {
+                monotonic = false;
+                break;
+            }
+            max_prev = Some((mod_idx, slot));
+        }
+        if monotonic {
+            return Ok(items.iter().map(|(_, s, p)| (*s, p.clone())).collect());
+        }
+    }
+    // Sort by (mod_idx, orig_slot) ascending, then assign downward from 99.
+    let mut ordered = items.to_vec();
+    ordered.sort_by_key(|(mod_idx, slot, _)| (*mod_idx, *slot));
+    let mut assigned = vec![(0u8, PathBuf::new()); ordered.len()];
+    let mut next_max: i16 = 99;
+    for idx in (0..ordered.len()).rev() {
+        let (_, orig, ref path) = ordered[idx];
+        let min_allowed = idx as i16;
+        let chosen = if i16::from(orig) <= next_max && i16::from(orig) >= min_allowed {
+            i16::from(orig)
+        } else {
+            next_max
+        };
+        assigned[idx] = (chosen as u8, path.clone());
+        next_max = chosen - 1;
+    }
+    Ok(assigned)
+}
+
+fn find_root_ini_for_slot(source: &SourceMod, slot: CoreSlotSpec, is_ra2_stack: bool) -> Option<(String, PathBuf)> {
+    if source.pure_additions {
+        return None;
+    }
+    let stock_name = if is_ra2_stack {
+        slot.stock_ra2
+    } else {
+        slot.stock_yr
+    };
+    let declared = (slot.get)(&source.resources.ini);
+    if let Some(name) = declared
+        && let Some(path) = case_insensitive_path::find(&source.dir, name)
+        && file_system::is_file(&path)
+    {
+        return Some((name.to_owned(), path));
+    }
+    // Fallback: a loose stock-named file in the mod root.
+    if let Some(path) = case_insensitive_path::find(&source.dir, stock_name)
+        && file_system::is_file(&path)
+    {
+        let actual = path.file_name()?.to_str()?.to_owned();
+        return Some((actual, path));
+    }
+    None
+}
+
+fn stage_stack(
+    sources: &[SourceMod],
+    stage_root: &Path,
+    is_ra2_stack: bool,
+    expansion_prefix: &str,
+    has_single_client_install: bool,
+) -> Result<(), String> {
+    let all_pure_additions = sources.iter().all(|m| m.pure_additions);
+    let any_pure_additions = sources.iter().any(|m| m.pure_additions);
+
+    // Track per-mod top-level files claimed by specialized handlers.
+    let mut handled_root_files: Vec<HashSet<String>> = vec![HashSet::new(); sources.len()];
+    let mut expansion_items: Vec<(usize, u8, PathBuf)> = Vec::new();
+    let mut wildcard_items: HashMap<String, Vec<(usize, String, PathBuf)>> = HashMap::new();
+    let mut strings_by_tag: BTreeMap<String, (String, Vec<PathBuf>)> = BTreeMap::new();
+    let mut veraui_sources: Vec<PathBuf> = Vec::new();
+    let mut rules_wasm_layers: Vec<(WasmLayerEntry, PathBuf)> = Vec::new();
+    let mut ui_wasm_layers: Vec<(WasmLayerEntry, PathBuf)> = Vec::new();
+    let mut pure_addition_files: Vec<(usize, String, PathBuf)> = Vec::new();
+
+    // 1. Core INI root slots.
+    let mut merged_files = IniRootConfig::default();
+    let mut emit_files_section = sources.iter().any(|m| m.definition.declares_loading());
+    if is_ra2_stack {
+        merged_files.profile = IniProfile::Custom;
+        merged_files.rules = Some("rules.ini".to_owned());
+        merged_files.art = Some("art.ini".to_owned());
+        merged_files.ai = Some("ai.ini".to_owned());
+    } else if emit_files_section {
+        merged_files.profile = IniProfile::Custom;
+        merged_files.rules = Some("rulesmd.ini".to_owned());
+        merged_files.art = Some("artmd.ini".to_owned());
+        merged_files.ai = Some("aimd.ini".to_owned());
+    }
+
+    for slot in CORE_SLOTS {
+        let stock_name = if is_ra2_stack {
+            slot.stock_ra2
+        } else {
+            slot.stock_yr
+        };
+        let mut contributors: Vec<(usize, String, PathBuf)> = Vec::new();
+        for (mod_idx, source) in sources.iter().enumerate() {
+            if let Some((name, path)) = find_root_ini_for_slot(source, slot, is_ra2_stack) {
+                handled_root_files[mod_idx].insert(name.to_ascii_lowercase());
+                contributors.push((mod_idx, name, path));
+            }
+        }
+        match contributors.as_slice() {
+            [] => {}
+            [(_, only_name, only_path)] => {
+                let dest = stage_root.join(only_name);
+                link_or_copy(only_path, &dest)?;
+                if !only_name.eq_ignore_ascii_case(stock_name) {
+                    emit_files_section = true;
+                }
+                (slot.set)(&mut merged_files, Some(only_name.clone()));
+            }
+            many => {
+                emit_files_section = true;
+                let mut any_phobos = false;
+                let mut any_ares = false;
+                let mut raw_contents = Vec::with_capacity(many.len());
+                for (_, _, path) in many {
+                    let bytes = file_system::read(path)
+                        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+                    let (p, a) = detect_include_dialects(&bytes);
+                    any_phobos |= p;
+                    any_ares |= a;
+                    raw_contents.push(bytes);
+                }
+                let use_ares_dialect = any_ares && !any_phobos;
+                let normalize_ares = any_ares && any_phobos;
+                let mut include_names = Vec::with_capacity(many.len());
+                for ((mod_idx, orig_name, _), bytes) in many.iter().zip(raw_contents) {
+                    let needs_rename = orig_name.eq_ignore_ascii_case(stock_name)
+                        || many
+                            .iter()
+                            .filter(|(_, other, _)| other.eq_ignore_ascii_case(orig_name))
+                            .count()
+                            > 1;
+                    let staged_name = if needs_rename {
+                        format!("mm-{mod_idx:02}-{}.ini", slot.stem)
+                    } else {
+                        orig_name.clone()
+                    };
+                    let final_bytes = if normalize_ares {
+                        normalize_ares_includes_to_phobos(&bytes)
+                    } else {
+                        bytes
+                    };
+                    write_staged_bytes(stage_root, &staged_name, &final_bytes)?;
+                    include_names.push(staged_name);
+                }
+                let wrapper_name = format!("mm-{}.ini", slot.stem);
+                let header = if use_ares_dialect {
+                    "[#include]\n"
+                } else {
+                    "[$Include]\n"
+                };
+                let mut wrapper = String::from(header);
+                wrapper.push_str(&format!("1={stock_name}\n"));
+                for (i, name) in include_names.iter().enumerate() {
+                    wrapper.push_str(&format!("{}={name}\n", i + 2));
+                }
+                write_staged_bytes(stage_root, &wrapper_name, wrapper.as_bytes())?;
+                (slot.set)(&mut merged_files, Some(wrapper_name));
+            }
+        }
+    }
+
+    // 2. Scan each mod's root for special files.
+    for (mod_idx, source) in sources.iter().enumerate() {
+        let entries = case_insensitive_path::native_listing(&source.dir)
+            .map_err(|error| format!("Could not list {}: {error}", source.dir.display()))?;
+        let storage_key = source
+            .definition
+            .name
+            .clone()
+            .unwrap_or_else(|| source.folder.clone());
+        for entry in entries {
+            let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if left_by_a_system(name) || !file_system::is_file(&entry) {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if lower == "mod.ini" || lower == "mod-files.txt" {
+                handled_root_files[mod_idx].insert(lower);
+                continue;
+            }
+            if handled_root_files[mod_idx].contains(&lower) {
+                continue;
+            }
+            if is_mod_strings_file(name) {
+                strings_by_tag
+                    .entry(lower.clone())
+                    .or_insert_with(|| (name.to_owned(), Vec::new()))
+                    .1
+                    .push(entry);
+                handled_root_files[mod_idx].insert(lower);
+                continue;
+            }
+            if lower == "veraui.ini" {
+                veraui_sources.push(entry);
+                handled_root_files[mod_idx].insert(lower);
+                continue;
+            }
+            if lower == "rules.wasm" {
+                rules_wasm_layers.push((
+                    WasmLayerEntry {
+                        relative_path: String::new(),
+                        label: source.title.clone(),
+                        storage_key: storage_key.clone(),
+                    },
+                    entry,
+                ));
+                handled_root_files[mod_idx].insert(lower);
+                continue;
+            }
+            if lower == "ui.wasm" {
+                ui_wasm_layers.push((
+                    WasmLayerEntry {
+                        relative_path: String::new(),
+                        label: source.title.clone(),
+                        storage_key: storage_key.clone(),
+                    },
+                    entry,
+                ));
+                handled_root_files[mod_idx].insert(lower);
+                continue;
+            }
+            if source.pure_additions && lower.ends_with(".ini") {
+                pure_addition_files.push((mod_idx, name.to_owned(), entry));
+                handled_root_files[mod_idx].insert(lower);
+                continue;
+            }
+            if let Some(slot) = parse_expansion_slot(name, expansion_prefix) {
+                expansion_items.push((mod_idx, slot, entry));
+                handled_root_files[mod_idx].insert(lower);
+                continue;
+            }
+            if is_wildcard_mix(name).is_some() {
+                wildcard_items
+                    .entry(lower.clone())
+                    .or_default()
+                    .push((mod_idx, name.to_owned(), entry));
+                handled_root_files[mod_idx].insert(lower);
+            }
+        }
+    }
+
+    // 3. Stage general files & subdirectories in load order.
+    let mut name_index: HashMap<PathBuf, PathBuf> = HashMap::new();
+    for (mod_idx, source) in sources.iter().enumerate() {
+        let entries = case_insensitive_path::native_listing(&source.dir)
+            .map_err(|error| format!("Could not list {}: {error}", source.dir.display()))?;
+        for entry in entries {
+            let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if left_by_a_system(name) {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if file_system::is_dir(&entry) {
+                if lower == DIR_NAME {
+                    continue;
+                }
+                let rel = PathBuf::from(name);
+                let rel_key = PathBuf::from(&lower);
+                let dest_dir = if let Some(existing) = name_index.get(&rel_key) {
+                    stage_root.join(existing)
+                } else {
+                    name_index.insert(rel_key, rel.clone());
+                    stage_root.join(name)
+                };
+                copy_tree(&entry, &dest_dir, &mut name_index, &rel)?;
+            } else if file_system::is_file(&entry) {
+                if handled_root_files[mod_idx].contains(&lower) {
+                    continue;
+                }
+                let rel = PathBuf::from(name);
+                let rel_key = PathBuf::from(&lower);
+                if let Some(existing) = name_index.get(&rel_key)
+                    && *existing != rel
+                {
+                    let _ = file_system::remove_file(&stage_root.join(existing));
+                }
+                link_or_copy(&entry, &stage_root.join(name))?;
+                name_index.insert(rel_key, rel);
+            }
+        }
+    }
+
+    // 4. Stage expansion MIX archives.
+    if !expansion_items.is_empty() {
+        let assigned = assign_expansion_slots(&expansion_items)?;
+        for (slot, source_path) in assigned {
+            let target_name = format!("{expansion_prefix}{slot:02}.mix");
+            link_or_copy(&source_path, &stage_root.join(target_name))?;
+        }
+    }
+
+    // 5. Stage wildcard MIX archives (`ecache*.mix`, `elocal*.mix`).
+    for (_, group) in wildcard_items {
+        if group.len() == 1 {
+            let (_, orig_name, source_path) = &group[0];
+            link_or_copy(source_path, &stage_root.join(orig_name))?;
+        } else {
+            for (rank, (mod_idx, orig_name, source_path)) in group.iter().enumerate() {
+                let prefix = is_wildcard_mix(orig_name).unwrap_or("ecache");
+                let stem = orig_name
+                    .get(prefix.len()..orig_name.len().saturating_sub(4))
+                    .unwrap_or("mod");
+                let target_name = format!("{prefix}_{mod_idx:02}_{rank:02}_{stem}.mix");
+                link_or_copy(source_path, &stage_root.join(target_name))?;
+            }
+        }
+    }
+
+    // 6. Stage merged `strings*.ini`.
+    for (_, (orig_name, paths)) in strings_by_tag {
+        if paths.len() == 1 {
+            link_or_copy(&paths[0], &stage_root.join(&orig_name))?;
+        } else {
+            let merged = merge_strings_inis(&paths)?;
+            write_staged_bytes(stage_root, &orig_name, &merged)?;
+        }
+    }
+
+    // 7. Stage merged `veraui.ini`.
+    match veraui_sources.as_slice() {
+        [] => {}
+        [only] => link_or_copy(only, &stage_root.join("veraui.ini"))?,
+        many => {
+            let merged = merge_generic_inis(many)?;
+            write_staged_bytes(stage_root, "veraui.ini", &merged)?;
+        }
+    }
+
+    // 8. Stage pure map-addition INIs.
+    if any_pure_additions && !pure_addition_files.is_empty() {
+        if all_pure_additions {
+            for (mod_idx, orig_name, source_path) in pure_addition_files {
+                let target_name = format!("{mod_idx:02}-{orig_name}");
+                link_or_copy(&source_path, &stage_root.join(target_name))?;
+            }
+        } else {
+            let mut manifest = MapAdditionsManifest::default();
+            for (mod_idx, orig_name, source_path) in pure_addition_files {
+                let rel = format!("{DIR_NAME}/additions/{mod_idx:02}-{orig_name}");
+                link_or_copy(&source_path, &stage_root.join(&rel))?;
+                manifest.files.push(rel);
+            }
+            write_staged_bytes(stage_root, ADDITIONS_MANIFEST, manifest.encode().as_bytes())?;
+        }
+    }
+
+    // 9. Stage Wasm modules (`rules.wasm` and `ui.wasm`).
+    let mut wasm_manifest = WasmOrderManifest::default();
+    match rules_wasm_layers.as_slice() {
+        [] => {}
+        [(_, path)] => link_or_copy(path, &stage_root.join("rules.wasm"))?,
+        many => {
+            for (idx, (entry, path)) in many.iter().enumerate() {
+                let rel = format!("{DIR_NAME}/{idx:02}-rules.wasm");
+                link_or_copy(path, &stage_root.join(&rel))?;
+                let mut e = entry.clone();
+                e.relative_path = rel;
+                wasm_manifest.rules.push(e);
+            }
+        }
+    }
+    match ui_wasm_layers.as_slice() {
+        [] => {}
+        [(_, path)] => link_or_copy(path, &stage_root.join("ui.wasm"))?,
+        many => {
+            for (idx, (entry, path)) in many.iter().enumerate() {
+                let rel = format!("{DIR_NAME}/{idx:02}-ui.wasm");
+                link_or_copy(path, &stage_root.join(&rel))?;
+                let mut e = entry.clone();
+                e.relative_path = rel;
+                wasm_manifest.ui.push(e);
+            }
+        }
+    }
+    if !wasm_manifest.rules.is_empty() || !wasm_manifest.ui.is_empty() {
+        write_staged_bytes(stage_root, WASM_MANIFEST, wasm_manifest.encode().as_bytes())?;
+    }
+
+    // 10. Synthesize `mod.ini`.
+    let unit_command_panel = sources.iter().any(|m| m.definition.unit_command_panel);
+    let radar_coverage = sources.iter().any(|m| m.definition.radar_coverage);
+    let requires_ares = sources.iter().any(|m| m.resources.requires_ares);
+    let requires_kratos = sources.iter().any(|m| m.resources.requires_kratos);
+    let requires_phobos = sources.iter().any(|m| m.resources.requires_phobos);
+
+    let mut archives = ArchiveNames::default();
+    for source in sources {
+        let a = &source.resources.archives;
+        if !a.expansion_prefix.is_empty() {
+            archives.expansion_prefix = a.expansion_prefix.clone();
+        }
+        if !a.map_prefix.is_empty() {
+            archives.map_prefix = a.map_prefix.clone();
+        }
+        if !a.multiplayer.is_empty() {
+            archives.multiplayer = a.multiplayer.clone();
+        }
+        if !a.theme.is_empty() {
+            archives.theme = a.theme.clone();
+        }
+        if !a.movie_prefix.is_empty() {
+            archives.movie_prefix = a.movie_prefix.clone();
+        }
+    }
+    let has_archive_overrides = !archives.expansion_prefix.is_empty()
+        || !archives.map_prefix.is_empty()
+        || !archives.multiplayer.is_empty()
+        || !archives.theme.is_empty()
+        || !archives.movie_prefix.is_empty();
+    let has_extension_overrides = requires_ares || requires_kratos || requires_phobos;
+
+    let mut ini = String::new();
+    ini.push_str("[Mod]\n");
+    ini.push_str(&format!("Name={}\n", compose_title(sources)));
+    if unit_command_panel || radar_coverage {
+        ini.push_str("\n[HUD]\n");
+        if unit_command_panel {
+            ini.push_str("UnitCommandPanel=yes\n");
+        }
+        if radar_coverage {
+            ini.push_str("RadarCoverage=yes\n");
+        }
+    }
+
+    // Preserve `declares_loading() == false` for a single ClientInstall mod
+    // when no loading overrides are needed so `AssetManager` still discovers
+    // `Resources/ClientDefinitions.ini`.
+    let write_loading = !has_single_client_install
+        && (emit_files_section || has_archive_overrides || has_extension_overrides);
+    if write_loading {
+        if emit_files_section {
+            ini.push_str("\n[Files]\n");
+            for slot in CORE_SLOTS {
+                if let Some(value) = (slot.get)(&merged_files) {
+                    ini.push_str(&format!("{}={value}\n", slot.ini_key));
+                }
+            }
+        }
+        if has_archive_overrides {
+            ini.push_str("\n[Archives]\n");
+            if !archives.expansion_prefix.is_empty() {
+                ini.push_str(&format!("ExpansionPrefix={}\n", archives.expansion_prefix));
+            }
+            if !archives.map_prefix.is_empty() {
+                ini.push_str(&format!("MapPrefix={}\n", archives.map_prefix));
+            }
+            if !archives.multiplayer.is_empty() {
+                ini.push_str(&format!("Multiplayer={}\n", archives.multiplayer));
+            }
+            if !archives.theme.is_empty() {
+                ini.push_str(&format!("Theme={}\n", archives.theme));
+            }
+            if !archives.movie_prefix.is_empty() {
+                ini.push_str(&format!("MoviePrefix={}\n", archives.movie_prefix));
+            }
+        }
+        if has_extension_overrides {
+            ini.push_str("\n[Extensions]\n");
+            if requires_ares {
+                ini.push_str("Ares=yes\n");
+            }
+            if requires_kratos {
+                ini.push_str("Kratos=yes\n");
+            }
+            if requires_phobos {
+                ini.push_str("Phobos=yes\n");
+            }
+        }
+    }
+
+    write_staged_bytes(stage_root, "mod.ini", ini.as_bytes())
+}
+
+#[cfg(all(test, tests_app_leaf))]
+mod tests {
+    use super::*;
+
+    fn write(dir: &Path, rel: &str, bytes: &[u8]) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+
+    #[test]
+    fn ordered_loose_file_override_and_union() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "Alpha/shared.shp", b"alpha");
+        write(root.path(), "Alpha/only_a.shp", b"a");
+        write(root.path(), "Beta/SHARED.shp", b"beta");
+        write(root.path(), "Beta/only_b.shp", b"b");
+
+        let active = compose_in(
+            root.path(),
+            &["Alpha".into(), "Beta".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(active.dir.join("SHARED.shp")).unwrap(), b"beta");
+        assert_eq!(std::fs::read(active.dir.join("only_a.shp")).unwrap(), b"a");
+        assert_eq!(std::fs::read(active.dir.join("only_b.shp")).unwrap(), b"b");
+        assert!(active.folder.starts_with("multimod:"));
+    }
+
+    #[test]
+    fn mod_ini_merges_flags_and_enforces_needs() {
+        let root = tempfile::tempdir().unwrap();
+        write(
+            root.path(),
+            "A/mod.ini",
+            b"[Mod]\nName=Mod A\n[HUD]\nUnitCommandPanel=yes\n[Extensions]\nAres=yes\n",
+        );
+        write(
+            root.path(),
+            "B/mod.ini",
+            b"[Mod]\nName=Mod B\n[HUD]\nRadarCoverage=yes\n[Extensions]\nPhobos=yes\n",
+        );
+        let active = compose_in(
+            root.path(),
+            &["A".into(), "B".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        assert_eq!(active.title, "Mod A + Mod B");
+        let manifest = std::fs::read_to_string(active.dir.join("mod.ini")).unwrap();
+        assert!(manifest.contains("UnitCommandPanel=yes"));
+        assert!(manifest.contains("RadarCoverage=yes"));
+        assert!(manifest.contains("Ares=yes"));
+        assert!(manifest.contains("Phobos=yes"));
+
+        write(root.path(), "Future/mod.ini", b"[Mod]\nName=Future\nNeeds=99.0.0\n");
+        let err = compose_in(
+            root.path(),
+            &["A".into(), "Future".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap_err();
+        assert!(err.contains("99.0.0"), "{err}");
+    }
+
+    #[test]
+    fn core_ini_chaining_preserves_order_and_normalizes_mixed_dialects() {
+        let root = tempfile::tempdir().unwrap();
+        write(
+            root.path(),
+            "Ext/mod.ini",
+            b"[Mod]\nName=Ext\n[Files]\nRules=tc-rules.ini\n",
+        );
+        write(
+            root.path(),
+            "Ext/tc-rules.ini",
+            b"[$Include]\n1=rulesmd.ini\n2=ext-delta.ini\n",
+        );
+        write(
+            root.path(),
+            "AresMod/rulesmd.ini",
+            b"[#include]\n1=ares-delta.ini\n",
+        );
+
+        let active = compose_in(
+            root.path(),
+            &["Ext".into(), "AresMod".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let wrapper = std::fs::read_to_string(active.dir.join("mm-rules.ini")).unwrap();
+        assert_eq!(
+            wrapper,
+            "[$Include]\n1=rulesmd.ini\n2=tc-rules.ini\n3=mm-01-rules.ini\n"
+        );
+        let staged_ares = std::fs::read_to_string(active.dir.join("mm-01-rules.ini")).unwrap();
+        assert!(staged_ares.contains("[$Include]"));
+        assert!(!staged_ares.contains("[#include]"));
+        assert!(!active.dir.join("rulesmd.ini").exists());
+    }
+
+    #[test]
+    fn strings_and_veraui_merge_in_order() {
+        let root = tempfile::tempdir().unwrap();
+        write(
+            root.path(),
+            "A/strings.ini",
+            b"[Strings]\nNAME:E1=Base GI\nNAME:MTNK=Base Tank\n",
+        );
+        write(
+            root.path(),
+            "B/strings.ini",
+            b"[Strings]\nname:e1=Override GI\nNAME:HTNK=Heavy\n",
+        );
+        write(root.path(), "A/veraui.ini", b"[Sidebar]\nEdge=left\nCols=2\n");
+        write(root.path(), "B/veraui.ini", b"[Sidebar]\nCols=3\n");
+
+        let active = compose_in(
+            root.path(),
+            &["A".into(), "B".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let strings = std::fs::read_to_string(active.dir.join("strings.ini")).unwrap();
+        assert!(strings.contains("NAME:E1=Override GI"));
+        assert!(strings.contains("NAME:MTNK=Base Tank"));
+        assert!(strings.contains("NAME:HTNK=Heavy"));
+        let ui = std::fs::read_to_string(active.dir.join("veraui.ini")).unwrap();
+        assert!(ui.contains("Edge=left"));
+        assert!(ui.contains("Cols=3"));
+    }
+
+    #[test]
+    fn colliding_expansion_mix_archives_reslot_preserving_order() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "A/expandmd99.mix", b"mix-a");
+        write(root.path(), "B/expandmd99.mix", b"mix-b");
+
+        let active = compose_in(
+            root.path(),
+            &["A".into(), "B".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(active.dir.join("expandmd98.mix")).unwrap(), b"mix-a");
+        assert_eq!(std::fs::read(active.dir.join("expandmd99.mix")).unwrap(), b"mix-b");
+    }
+
+    #[test]
+    fn mixed_full_mod_and_pure_map_addition_emits_manifest() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "Full/rulesmd.ini", b"[General]\nName=Full\n");
+        write(root.path(), "AI/stronger.ini", b"[TeamTypes]\nT1=1\n");
+
+        let active = compose_in(
+            root.path(),
+            &["Full".into(), "AI".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let manifest = MapAdditionsManifest::read_from_mod_dir(&active.dir)
+            .unwrap()
+            .expect("manifest expected");
+        assert_eq!(manifest.files, vec!["vera-multimod/additions/01-stronger.ini"]);
+        assert!(active.dir.join("vera-multimod/additions/01-stronger.ini").exists());
+    }
+
+    #[test]
+    fn wasm_modules_stage_to_manifest_and_digest_tracks_order() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "A/rules.wasm", b"wasm-a");
+        write(root.path(), "B/rules.wasm", b"wasm-b");
+
+        let ab = compose_in(
+            root.path(),
+            &["A".into(), "B".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let ba = compose_in(
+            root.path(),
+            &["B".into(), "A".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+
+        assert!(!ab.dir.join("rules.wasm").exists());
+        let manifest = WasmOrderManifest::read_from_mod_dir(&ab.dir)
+            .unwrap()
+            .expect("wasm manifest expected");
+        assert_eq!(manifest.rules.len(), 2);
+        assert_eq!(manifest.rules[0].relative_path, "vera-multimod/00-rules.wasm");
+        assert_eq!(manifest.rules[1].relative_path, "vera-multimod/01-rules.wasm");
+
+        let digest_ab = crate::app::mod_files::read_for_match(&ab.dir)
+            .unwrap()
+            .found
+            .digest();
+        let digest_ba = crate::app::mod_files::read_for_match(&ba.dir)
+            .unwrap()
+            .found
+            .digest();
+        assert_ne!(digest_ab, digest_ba);
+    }
+}
