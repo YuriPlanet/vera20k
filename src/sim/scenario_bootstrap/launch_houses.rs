@@ -137,6 +137,7 @@ pub struct MatchLaunchDescriptor {
     control_grants: Vec<crate::sim::control_authority::ControlGrant>,
     personal_rules: Option<crate::rules::personal_rules::PersonalRules>,
     network_start: Option<MatchNetworkStart>,
+    continuation_locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
     /// Older recordings assigned every base its ID before creating support units.
     legacy_base_order: bool,
     /// WOL Quick Co-op (`[0xA8B244] == 2`) at scenario load: the start
@@ -218,9 +219,24 @@ impl MatchLaunchDescriptor {
             control_grants: Vec::new(),
             personal_rules: None,
             network_start: None,
+            continuation_locals: None,
             legacy_base_order: false,
             quick_coop_starts: false,
         })
+    }
+
+    /// The previous LAN mission's local flags, before the incoming map applies
+    /// explicit assignments. Live starts and independent playback use one path.
+    pub fn with_continuation_locals(
+        mut self,
+        locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
+    ) -> Self {
+        self.continuation_locals = locals;
+        self
+    }
+
+    pub fn continuation_locals(&self) -> Option<crate::sim::trigger_runtime::RetainedLocalVariables> {
+        self.continuation_locals.clone()
     }
 
     /// Use admitted custom rules while constructing and running the world.
@@ -1161,6 +1177,7 @@ pub fn populate_special_houses(sim: &mut Simulation, house_roster: &HouseRoster,
         // defeat evaluation and out of the game-over alive scan. A map's own
         // `[Neutral]` rules can turn that off to make Neutral its enemy.
         house.resolve_multiplay_passive(rules, Some(country_name));
+        sim.interner.bind_house_passivity(house.name(), house.multiplay_passive());
         house.project_country_mults(rules, &sim.interner);
         sim.houses.register(house);
     }
@@ -1312,6 +1329,7 @@ pub fn populate_launch_houses(
             }
         }
         house.resolve_multiplay_passive(rules, Some(country_name));
+        sim.interner.bind_house_passivity(house.name(), house.multiplay_passive());
         house.project_country_mults(rules, &sim.interner);
         // Product extension: a computer house may carry a commander
         // personality, but only when something asked for one. The launch slot's

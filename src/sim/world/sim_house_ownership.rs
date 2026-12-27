@@ -748,6 +748,8 @@ impl Simulation {
     /// FreeUnit (`0x004720D5`), PsyDom's permanent capture, Ares'
     /// ApplyPermaMC and Dominator transfer. The transfer is the same; only
     /// the Wasm module `HouseTransferred` record says why (`value` 1).
+    /// Returns whether the target is still alive and belongs to the requested
+    /// house after the ownership callbacks.
     pub fn change_owner_by_mind_control(
         &mut self,
         stable_id: u64,
@@ -755,8 +757,12 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> bool {
         self.change_owner_impl(stable_id, new_owner, rules, registry, effects, true);
+        self.substrate
+            .entities
+            .get_if_object_alive(stable_id)
+            .is_some_and(|target| target.owner() == new_owner)
     }
 
     fn change_owner_impl(
@@ -803,6 +809,7 @@ impl Simulation {
         let mut pending = Vec::new();
         let mut visited = std::collections::BTreeSet::new();
         let mut current = Some(stable_id);
+        let mut transferring = true;
         while let Some(id) = current {
             let Some(entity) = self.substrate.entities.get(id) else {
                 log::warn!("UnitChangeOwner7463A0 references missing follower {id}");
@@ -813,7 +820,12 @@ impl Simulation {
                 return;
             }
             if entity.owner() == new_owner {
-                break;
+                if !mind_control {
+                    break;
+                }
+                // Stop the transfer here, but check the rest for a cycle.
+                // A release back to the original house may walk past this peer.
+                transferring = false;
             }
             if !visited.insert(id) {
                 // Native recursion has no completed result for this graph.
@@ -822,7 +834,13 @@ impl Simulation {
                 return;
             }
             current = entity.unit_follower();
-            pending.push((id, current));
+            if transferring {
+                pending.push((id, current));
+            }
+        }
+        // Validate the whole chain before clearing any follower flags. The
+        // first ownership callback must still see all pending flags cleared.
+        for &(id, _) in &pending {
             self.substrate
                 .entities
                 .get_mut(id)
@@ -980,8 +998,7 @@ impl Simulation {
         );
     }
 
-    /// `BuildingClass::ChangeOwner @ 0x00448260` pre-swap teardown
-    /// (`0x00448277..0x00448AB2`), before delegating to `TechnoClass::ChangeOwner`.
+    /// Remove the old house's building services and keep the docked units that transfer with it.
     #[allow(clippy::too_many_arguments)]
     fn building_change_owner_pre_swap(
         &mut self,
@@ -1177,10 +1194,7 @@ impl Simulation {
         taken_along
     }
 
-    /// `TechnoClass::ChangeOwner @ 0x007014A0` pre-swap work
-    /// (`0x007014B9..0x0070172F`): deselection, mission/target reset, spawns,
-    /// planning, house tracking transfer, Mark(UP)/detach/Mark(DOWN), spatial
-    /// threat removal, and old-owner sight release.
+    /// Clear orders, transfer tracking and release sight while the old owner is still visible.
     #[allow(clippy::too_many_arguments)]
     fn techno_change_owner_pre_swap(
         &mut self,
@@ -1547,10 +1561,7 @@ impl Simulation {
         (on_map, spatial_threat_cell)
     }
 
-    /// Post-swap callbacks (`0x00701849..0x00449379`): mission tail, sight
-    /// reveal, Ares sensor array, primary factory, `Grand_Opening(1)`, Foot
-    /// leave-team/neighbors/sensors, building gap, docked relink, factory
-    /// queue updates, AI sale, tech-tree rechecks, and `HouseTransferred`.
+    /// Restore sight, sensors, docks and production for the new owner before notifying modules.
     #[allow(clippy::too_many_arguments)]
     fn finish_owner_change_tail(
         &mut self,
@@ -1910,9 +1921,7 @@ impl Simulation {
     }
 }
 
-/// Commits the owner store (`0x00701735`) and transfers house/building
-/// counters, capture flags, factories, docks, self-heal, discovery,
-/// `Added_To_Game`, mind-control links, `BuildConst`, and base lists.
+/// Change the owner once and move the house counters before running capture callbacks.
 #[allow(clippy::too_many_arguments)]
 fn apply_owner_swap_and_house_counters(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,

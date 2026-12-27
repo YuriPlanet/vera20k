@@ -2791,17 +2791,10 @@ impl Simulation {
     ///   (#3675): the bunker-eject residual about an ungated command-time
     ///   release is gone with it.
     /// * Aircraft reservation teardown remains a legacy command policy.
-    /// * **The manager abandon** at 0x004C73E1-0x004C73EA calls 0x006B0C80 on
-    ///   `[actor+0x2D8]`, the SlaveManagerClass (not a spawn manager), whenever
-    ///   the queued mission is not Attack; it is not Foot-gated. The funnel
-    ///   below runs it for any actor and Stop's own copy
-    ///   (0x004C769C-0x004C76AC) for a Unit only (0x004C7655-0x004C765F), both
-    ///   through `reset_slave_manager`; the other orders outside
-    ///   the funnel do not yet.
-    /// * **`TeamClass__Remove_Member`** runs in the MEGAMISSION funnel
-    ///   and in its shared prefix; the Event9 DEPLOY route and the dormant
-    ///   aircraft Unload arm bypass that prefix and keep a team member in
-    ///   its team.
+    /// * For any actor, a queued mission other than Attack resets the slave
+    ///   manager through `reset_slave_manager`. Stop does so only for vehicles.
+    /// * Deploy bypasses both that reset and the queued mission's team removal.
+    ///   Unload also skips team removal, including the dormant aircraft path.
     #[cfg(any(test, feature = "test-support"))]
     pub fn order_actor_admits(&self, stable_id: u64) -> bool {
         order_actor_admits(&self.substrate.entities, stable_id)
@@ -2832,17 +2825,10 @@ impl Simulation {
 ///   (#3675): the bunker-eject residual about an ungated command-time
 ///   release is gone with it.
 /// * Aircraft reservation teardown remains a legacy command policy.
-/// * **The manager abandon** at 0x004C73E1-0x004C73EA calls 0x006B0C80 on
-///   `[actor+0x2D8]`, the SlaveManagerClass (not a spawn manager), whenever
-///   the queued mission is not Attack; it is not Foot-gated. The funnel
-///   below runs it for any actor and Stop's own copy
-///   (0x004C769C-0x004C76AC) for a Unit only (0x004C7655-0x004C765F), both
-///   through `reset_slave_manager`; the other orders outside
-///   the funnel do not yet.
-/// * **`TeamClass__Remove_Member`** runs in the MEGAMISSION funnel
-///   and in its shared prefix; the Event9 DEPLOY route and the dormant
-///   aircraft Unload arm bypass that prefix and keep a team member in
-///   its team.
+/// * For any actor, a queued mission other than Attack resets the slave
+///   manager through `reset_slave_manager`. Stop does so only for vehicles.
+/// * Deploy bypasses both that reset and the queued mission's team removal.
+///   Unload also skips team removal, including the dormant aircraft path.
 pub(crate) fn order_actor_admits(entities: &EntityStore, stable_id: u64) -> bool {
     entities.core_of(stable_id).is_some_and(|core| {
         let status = core.status();

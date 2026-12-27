@@ -33,7 +33,9 @@ const GEMS: (u16, u16) = (30, 31);
 /// The gem field's far edge, more than `LOSS_CELLS` from the ore field.
 const FAR_GEMS: (u16, u16) = (GEMS.0 + 2, GEMS.1 + 1);
 
-fn rules() -> RuleSet {
+fn rules() -> RuleSet { miner_rules(5) }
+
+fn miner_rules(range:i32) -> RuleSet {
     use crate::sim::arena_fixture::clear_ground_ini;
     let text = format!(
         "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\n\
@@ -49,7 +51,7 @@ fn rules() -> RuleSet {
          [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nSight=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [CMIN]\nStrength=1000\nCost=1400\nSpeed=6\nSight=4\nHarvester=yes\nTeleporter=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
-         [Cannon]\nDamage=90\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [Cannon]\nDamage=90\nROF=60\nRange={range}\nWarhead=AP\nProjectile=SHELL\n\
          [SHELL]\nAG=yes\n\
          [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}",
         tiberium_rules_text()
@@ -1905,6 +1907,7 @@ fn houses_share_clustered_ore_for_one_think() {
         false)
     .unwrap();
     super::route(
+        true,
         &sim,
         &rules,
         &view,
@@ -2092,4 +2095,32 @@ fn a_mid_survey_load_keeps_the_same_commander_as_uninterrupted_play() {
             assert_eq!(restored, continuous, "at frame {tick}");
         }
     });
+}
+
+#[test]
+fn loaded_miner_escapes_tanks_before_their_first_shot(){
+    let rules=rules();
+    let (mut sim,owner)=arena(&rules,&[ORE],&[GEMS],&[]);
+    let id=harvester(&mut sim,&rules,GEMS,MissionType::Harvest,MinerState::Harvest,3);
+    sim.spawn_object("HTNK","Americans",38,31,0,&rules).unwrap();
+    let profiles=model::Profiles::new(sim.interner(),&rules);
+    let mut options=tuning(true);
+    options.next_gen=true;
+    let commands=think_and_route(&sim,&rules,&profiles,&options,owner,&mut explored_state(),Dice::new(1),true,&mut Routes::default());
+    assert!(commands.iter().flatten().any(|e|matches!(e.payload,Command::Move{entity_id,target_rx,..} if entity_id==id && target_rx<GEMS.0)),"{commands:?}");
+}
+
+#[test]
+fn miner_can_take_a_partial_escape_step_inside_a_long_range_gun(){
+    let rules=miner_rules(12);
+    let (mut sim,owner)=arena(&rules,&[],&[GEMS],&[]);
+    let id=harvester(&mut sim,&rules,GEMS,MissionType::Harvest,MinerState::Harvest,3);
+    sim.spawn_object("HTNK","Americans",31,31,0,&rules).unwrap();
+    let profiles=model::Profiles::new(sim.interner(),&rules);
+    let mut world=view::FrameWorldIndex::default();
+    world.rebuild(&sim,&rules,&profiles,false);
+    let v=view::View::read_with_index(&sim,&rules,&profiles,owner,false,false,&world).unwrap();
+    let u=v.unit(id).unwrap();
+    let to=super::shelter(&sim,&v,&profiles,u).unwrap();
+    assert!(to.0<u.cell.0);
 }

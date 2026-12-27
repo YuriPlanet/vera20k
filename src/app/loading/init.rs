@@ -1233,14 +1233,9 @@ impl MapLoadInitial {
     /// and unassigned locals (ReadLocal 0x00689B20) from their resident world.
     /// Fresh LAN/WOL campaigns use the map and the shared scenario defaults.
     /// Each peer may have played a different match before entering the room.
+    /// Continuing LAN peers and their replays receive the prior mission's
+    /// locals from the launch, independently of any resident world.
     /// Replays supply the ore flags recorded at frame zero.
-    ///
-    /// RESIDUAL (VERA network adaptation): a LAN/WOL co-op campaign's next
-    /// mission and a retried mission are such starts too, so they drop the
-    /// previous mission's unassigned locals, which gamemd's ReadLocal689B20
-    /// keeps. Trigger: a co-op stage whose triggers test a local its map does
-    /// not assign; effect: that local reads cleared instead of carried.
-    /// Frequency over the retail co-op maps is not counted.
     pub(super) fn retain_process_state(
         &mut self,
         retention: &mut crate::app::shell_random_map::RandomMapGenerationRetention,
@@ -3187,7 +3182,11 @@ fn load_map_first_step(
                             staged_simulation
                                 .bind_shared_cell_dummy(services.shared_cell_dummy.clone());
                             staged_simulation.install_waypoints(&map_data.waypoints);
-                            if let Some(prior) = retained_local_variables {
+                            let locals = match_launch_descriptor
+                                .as_ref()
+                                .and_then(|launch| launch.continuation_locals())
+                                .or(retained_local_variables);
+                            if let Some(prior) = locals {
                                 staged_simulation.inherit_local_variables_for_fresh_load(prior);
                             }
                             staged_simulation.initialize_trigger_definitions(

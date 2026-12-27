@@ -15,7 +15,7 @@
 //! Depends on `sim/`, `rules/`, `map/` only — never render/ui/audio/net.
 
 use crate::map::entities::EntityCategory;
-use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -2070,23 +2070,37 @@ fn eject_from_aircraft(
             }
             // `0x00415C27..0x00415C3F`: HELLO to the passenger, and on ROGER
             // UNLOAD (9) to the first contact, whose Techno arm (`0x006F4C6F`)
-            // tethers both ends until the passenger's first cell step.
-            if crate::sim::radio::transmit_object_message(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.house_alliances,
-                &sim.houses,
-                &sim.ares_tunnels,
-                &sim.terrain_objects,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                &mut sim.lifecycle_test_events,
-                aircraft_id,
-                pax_id,
-                crate::sim::radio::RadioMessage::Hello,
-                crate::sim::radio::RadioPayload::default(),
-                rules,
-            ) == crate::sim::radio::RadioResponse::Roger
+            // tethers both ends until the passenger's first cell step. A
+            // Jumpjet sends that step's radio 8 as it lands, which one that
+            // stays in the air (`BalloonHover=`, the Rocketeer) never does:
+            // VERA leaves it out of contact, or it would hold the aircraft
+            // and the rest of its cargo for good.
+            let stays_up = sim.substrate.entities.get(pax_id).is_some_and(|passenger| {
+                passenger
+                    .locomotor
+                    .as_ref()
+                    .is_some_and(|loco| loco.active_kind() == LocomotorKind::Jumpjet)
+                    && sim
+                        .object_type(passenger.type_ref(), rules)
+                        .is_some_and(|object| object.balloon_hover)
+            });
+            if !stays_up
+                && crate::sim::radio::transmit_object_message(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    &sim.ares_tunnels,
+                    &sim.terrain_objects,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    &mut sim.lifecycle_test_events,
+                    aircraft_id,
+                    pax_id,
+                    crate::sim::radio::RadioMessage::Hello,
+                    crate::sim::radio::RadioPayload::default(),
+                    rules,
+                ) == crate::sim::radio::RadioResponse::Roger
             {
                 sim.transmit_object_message_to_contact(
                     aircraft_id,

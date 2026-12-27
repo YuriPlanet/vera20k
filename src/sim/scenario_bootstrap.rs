@@ -702,6 +702,7 @@ fn construct_roster_houses(
             house_state.set_ui_name(crate::sim::house_state::HouseUiName::Csf(key.clone()));
         }
         house_state.resolve_multiplay_passive(rules, country_name);
+        sim.interner.bind_house_passivity(house_state.name(), house_state.multiplay_passive());
         house_state.project_country_mults(rules, &sim.interner);
         // Registration admits distinct interned keys only; repeated native
         // names have distinct roster keys in `HouseRoster::house_keys`.

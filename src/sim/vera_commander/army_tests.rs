@@ -850,6 +850,32 @@ fn multi_tactics_siege_chopper_deploys_at_standoff_and_undeploys_on_retreat() {
         "undeployed Siege Chopper over clear land within artillery range must deploy"
     );
 
+    let mobile = BrainTuning {
+        multi_tactics: true,
+        next_gen: true,
+        kite_air: true,
+        ..Default::default()
+    };
+    // A pair of flying choppers must not qualify the group for the
+    // two-artillery shortcut to launching an assault.
+    let second = Own { id: 2, ..chopper.clone() };
+    let pair = [&chopper, &second];
+    assert!(formation::has_siege_pair(&pair, &profiles, &tuning));
+    assert!(!formation::has_siege_pair(&pair, &profiles, &mobile));
+    let mut air_orders = Orders::new(view.owner, 500, 500);
+    let mut flying = ArmyState::default();
+    tactics::manage_siege_choppers(
+        &sim, &view, &profiles, &mobile, &mut flying, &mut air_orders, &mut Vec::new(),
+    );
+    assert!(air_orders.groups().is_empty() && !air_orders.held(1));
+    view.own[0].deployed = true;
+    tactics::manage_siege_choppers(
+        &sim, &view, &profiles, &mobile, &mut flying, &mut air_orders, &mut Vec::new(),
+    );
+    assert!(air_orders.held(1));
+    assert!(air_orders.groups().iter().flatten().any(|env|
+        matches!(env.payload, Command::DeployMcv { entity_id: 1 })));
+
     // On Retreat, a deployed Siege Chopper must pack back up.
     state.mode = Mode::Retreat;
     let mut deployed_chopper = chopper;
@@ -1730,7 +1756,7 @@ fn multi_tactics_spy_falls_back_to_unguarded_target_when_top_target_has_dog() {
          [MakeupKit]\nDamage=1\nROF=100\nRange=-2\nWarhead=AP\nProjectile=SHELL\n\
          [Pistols]\nDamage=50\nROF=20\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
          [SHELL]\nAG=yes\n\
-         [InfantryTypes]\n0=SPY\n1=DOG\n\
+         [VehicleTypes]\n0=CAR\n[CAR]\nCrusher=yes\nStrength=300\nPrimary=Pistols\n         [InfantryTypes]\n0=SPY\n1=DOG\n\
          [SPY]\nStrength=100\nCost=1000\nSpeed=4\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nPermaDisguise=yes\nPrimary=MakeupKit\n\
          [DOG]\nStrength=100\nCost=200\nSpeed=8\nDetectDisguise=yes\nPrimary=Pistols\n\
          [BuildingTypes]\n0=GAPOWR\n1=GAREFN\n\
@@ -1802,6 +1828,26 @@ fn multi_tactics_spy_falls_back_to_unguarded_target_when_top_target_has_dog() {
         )),
         "Spy must fall back to unguarded Spyable refinery when top Power Plant has a dog"
     );
+    let mut adaptive=tuning.clone();
+    adaptive.next_gen=true;
+    // A detector eight cells from the objective blocks the last leg.
+    view.seen[0].cell = (33, 10);
+    state.orders.clear();
+    let mut orders = Orders::new(view.owner, 550, 550);
+    tactics::manage_spies(&sim, &rules, &view, &Memory::default(), &profiles, &adaptive,
+        &mut state, &mut orders, &buildings, &mut Vec::new());
+    assert!(orders.groups().iter().flatten().any(|env| matches!(
+        env.payload, Command::CaptureBuilding { engineer_id: 10, target_building_id: 301 }
+    )));
+    view.seen[0].cell=(17,16);
+    view.seen.push(Seen{id:202,kind:Kind::Vehicle,cell:(11,25),type_id:sim.interner().get("CAR").unwrap(),..view.seen[0].clone()});
+    let mut orders=Orders::new(view.owner,600,600);
+    tactics::manage_spies(&sim,&rules,&view,&Memory::default(),&profiles,&adaptive,&mut state,&mut orders,
+        &[(301,(33,20),refn_ty)],&mut Vec::new());
+    assert!(orders.groups().iter().flatten().any(|env|matches!(env.payload,
+        Command::Move{entity_id:10,target_rx:x,target_ry:y}
+        if distance_to_way_sq((11,25),(8,20),(x,y))>=9 && distance_sq((17,16),(x,y))>36)));
+
 }
 
 #[test]
@@ -2116,6 +2162,13 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
         ic_orders.groups().is_empty(),
         "Iron Curtain must not fire when an enemy heavy tank overlaps the 3x3 box"
     );
+    ic_view.seen.clear();
+    superweapons::try_iron_curtain_for_test(
+        &ic_sim, &ic_rules, &ic_view, &ic_profiles, &mut ic_state, &mut ic_orders, &ic_refs,
+    );
+    let mut commands = ic_orders.groups().iter().flatten();
+    assert!(matches!(commands.next().unwrap().payload, Command::LaunchSuperWeapon { .. }));
+    assert!(commands.next().is_some(), "charge immediately after shielding");
 }
 
 #[test]
@@ -4371,10 +4424,13 @@ impl FerryField {
         let rules = RuleSet::from_ini(&clear_ground_ini(
             "[Countries]\n0=Americans\n1=Russians\n\
              [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-             [VehicleTypes]\n0=LCRF\n1=MTNK\n[BuildingTypes]\n0=GAREFN\n\
+             [VehicleTypes]\n0=LCRF\n1=MTNK\n2=GUNNER\n[BuildingTypes]\n0=GAREFN\n\
              [LCRF]\nStrength=400\nCost=900\nSpeed=8\nPassengers=5\nSizeLimit=3\n\
              MovementZone=Amphibious\n\
              [MTNK]\nStrength=300\nCost=700\nSpeed=7\n\
+             [GUNNER]\nStrength=300\nSpeed=7\nPrimary=Cannon\n\
+             [Cannon]\nDamage=100\nROF=20\nRange=10\nProjectile=Shot\nWarhead=AP\n\
+             [Shot]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [GAREFN]\nStrength=900\nCost=2000\nRefinery=yes\n",
         ))
         .unwrap();
@@ -5184,4 +5240,107 @@ fn home_rally_waits_at_the_edge_of_the_base() {
     // A small base: at least RallyDistance=.
     let view = huts_view(3000, vec![building(1, (12, 10))], Vec::new());
     assert_eq!(rally_distance(&view, &on, (70, 10)), 10);
+}
+
+#[test]
+fn crossing_watch_uses_the_home_bank_or_the_middle_of_a_narrow_strip() {
+    let path: Vec<_> = (0..=20).rev().map(|i| (10 + 4 * i, 50)).collect();
+    let home = (10, 50);
+    assert_eq!(crossing_post(&path, home, 15, |c| c.0 == 46, |_| false), Some((42, 50)));
+    assert_eq!(crossing_post(&path, home, 15, |_| false, |(x, y)| {
+        (42..=58).contains(&x) && y.abs_diff(50) >= 5
+    }), Some((50, 50)));
+    assert_eq!(crossing_post(&path, home, 15, |_| false, |_| false), None);
+}
+
+#[test]
+fn ferry_aborts_an_exposed_landing_and_selects_another_beach() {
+    let mut f=FerryField::new();
+    let mut state=f.crossing();
+    let tuning=BrainTuning{next_gen:true,..finishing()};
+    f.view.seen.push(Seen{id:80, owner:f.sim.interner().get("Russians").unwrap(),
+        type_id:f.sim.interner().get("GUNNER").unwrap(),kind:Kind::Vehicle,cell:(44,30),hp:300,
+        on_bridge:false,cargo:vec![],invulnerable:false});
+    let shore=[(50,(52,30),f.refinery)];
+    f.think(&tuning,&mut state,&shore);
+    assert_eq!(state.trips[0].leg,Leg::Returning);
+    assert!(state.landing.is_none());
+    f.think(&tuning,&mut state,&shore);
+    let at=state.landing.unwrap();
+    assert!(distance_sq(at,(44,30))>13*13);
+    assert!((40..=41).contains(&at.0));
+}
+
+#[test]
+fn a_grouped_gun_aborts_the_landing_and_the_passengers_return_home() {
+    let mut f = FerryField::new();
+    let mut state = f.crossing();
+    let tuning = BrainTuning { next_gen: true, finish_crossings: false, ..Default::default() };
+    f.view.own[0].cell = (42, 30);
+    let gun = Seen {
+        id: 80, owner: f.view.enemies[0], type_id: f.sim.interner().get("GUNNER").unwrap(),
+        kind: Kind::Vehicle, cell: (47, 47), hp: 300, on_bridge: false,
+        cargo: vec![], invulnerable: false,
+    };
+    f.view.add_grouped_contact(Seen { id: 81, cell: (44, 30), ..gun.clone() });
+    f.view.seen.push(gun);
+    let shore = [(50, (52, 30), f.refinery)];
+    let commands = f.think(&tuning, &mut state, &shore);
+    assert!(commands.iter().all(|c| !matches!(c, Command::UnloadPassengers { .. })));
+    assert_eq!(state.trips[0].leg, Leg::Returning);
+    f.view.own[0].cell = state.rally;
+    f.view.frame += 60;
+    let home = f.think(&tuning, &mut state, &[]);
+    assert!(home.iter().any(|c| matches!(c, Command::UnloadPassengers { transport_id: 10 })));
+}
+
+#[test]
+fn ferry_finishes_the_last_two_cells_after_an_idle_stop() {
+    let mut f = FerryField::new();
+    let mut state = f.crossing();
+    let tuning = BrainTuning { next_gen: true, ..finishing() };
+    let shore = [(50, (52, 30), f.refinery)];
+    f.view.own[0].cell = (40, 30);
+    f.view.own[0].mission = Some(MissionType::Guard);
+    for _ in 0..2 {
+        f.view.frame += 60;
+        let commands = f.think(&tuning, &mut state, &shore);
+        assert!(commands.iter().any(|c| matches!(c,
+            Command::Move { entity_id: 10, target_rx: 42, target_ry: 30 }
+        )), "{commands:?}");
+    }
+}
+
+#[test]
+fn cleanup_uses_the_current_survey_and_the_targets_own_losses() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::MatchStatistics;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[BuildingTypes]\n0=YARD\n[YARD]\nStrength=1000\nCost=3000\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 8, 40);
+    sim.intern_rule_type_ids(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let mut view = huts_view(20_000, Vec::new(), Vec::new());
+    view.seen.push(Seen {
+        id: 900, owner, type_id: sim.interner().get("YARD").unwrap(),
+        kind: Kind::Building, cell: (10, 10), hp: 1000, on_bridge: false,
+        cargo: Vec::new(), invulnerable: false,
+    });
+    let mut memory = Memory::default();
+    memory.destroyed = 1000;
+    view.remember(&mut memory);
+    let cleanup = |sim: &Simulation, memory: &Memory, frame| {
+        formation::exposed_remnant(sim, memory, &profiles, 900, frame)
+    };
+    assert!(!cleanup(&sim, &memory, view.frame));
+    sim.houses_mut_for_test().get_mut(&owner).unwrap()
+        .set_stats_for_test(MatchStatistics::from_totals_for_test(0, 0, 0, 1, 0));
+    assert!(cleanup(&sim, &memory, view.frame));
+    assert!(!cleanup(&sim, &memory, view.frame + 100));
+    view.frame = 100;
+    view.remember(&mut memory);
+    assert!(!cleanup(&sim, &memory, view.frame));
 }
