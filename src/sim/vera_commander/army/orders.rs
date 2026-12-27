@@ -298,8 +298,20 @@ impl<'a> Orders<'a> {
         if !steady || state.mode == super::Mode::Retreat {
             return self.attack_move(state, units, next);
         }
-        let moving: Vec<_> = units.iter().copied()
-            .filter(|u| !self.in_transit(state, u, next)).collect();
+        let mut moving = Vec::new();
+        for &u in units {
+            // A long march can outlast the turn guard. Renew only a
+            // confirmed leg, never the conflicting destination.
+            if let Some(o) = state.orders.get_mut(&u.id)
+                && o.kind == ATTACK_MOVE && decode_cell_key(o.target) == next
+                && u.mission == Some(MissionType::Move)
+                && distance_sq(u.cell, next) > 9 && !self.repeat(u, o, Some(next))
+            {
+                o.frame = self.frame;
+            } else if !self.in_transit(state, u, next) {
+                moving.push(u);
+            }
+        }
         self.attack_move(state, &moving, next);
     }
 
@@ -815,4 +827,20 @@ fn defenders_finish_a_fight_before_returning_to_rally() {
         turn(120).march(&mut state, &[&unit], (10, 40), true);
         assert_eq!(state.orders[&unit.id].kind, ATTACK_MOVE);
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_reconfirmed_march_ignores_one_reverse_order_but_can_change_course() {
+    let u = Own { kind: super::Kind::Vehicle, mission: Some(MissionType::Move),
+        ..super::tests::engineer_at(9, (30, 40)) };
+    let mut state = ArmyState::default();
+    let turn = |frame| Orders::new(InternedId::default(), 0, frame);
+    for t in (0..=300).step_by(30) {
+        turn(t).march(&mut state, &[&u], (50, 40), true);
+    }
+    turn(330).march(&mut state, &[&u], (10, 40), true);
+    assert_eq!(state.orders[&9].target, cell_key((50,40)));
+    turn(420).march(&mut state, &[&u], (10, 40), true);
+    assert_eq!(state.orders[&9].target, cell_key((10,40)));
 }

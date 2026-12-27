@@ -2,10 +2,12 @@
 //! let even minor damage compete for the house's available repair slots.
 use super::*;
 
-fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool) -> bool {
+fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -> bool {
     let max = i64::from(max);
     let hp = i64::from(hp);
-    hp > 0 && hp < max && (resting || hp * 100 <= ((55 * max).saturating_add(incoming.saturating_mul(75) / 10)).min(80 * max))
+    let (low, high) = if naval { (55, 80) } else { (35, 55) };
+    let threshold = (low * max).saturating_add(incoming.saturating_mul(75) / 10).min(high * max);
+    hp > 0 && hp < max && (resting || hp * 100 <= threshold)
 }
 
 pub(super) fn pull_back(
@@ -124,7 +126,7 @@ pub(super) fn pull_back(
         if let Some(last) = state.orders.get(&m.id)
             && last.kind == ATTACK
             && let Some(u) = view.unit(last.target)
-            && u.kind == Kind::Vehicle && distance_sq(m.cell,u.cell) <= 9
+            && u.kind == Kind::Vehicle && distance_sq(m.cell,u.cell) <= 16 * 16
             && profiles.get(u.type_id).is_some_and(|p| u.hp < p.hp && fire(u.cell,p)==0)
         {
             treating.entry(u.id).or_insert(m.id);
@@ -168,10 +170,16 @@ pub(super) fn pull_back(
             .is_some_and(|o| o.kind == super::shore::APPROACH)
             || mechanics.iter().any(|(m, _)| state.orders.get(&m.id)
                 .is_some_and(|o| o.kind == ATTACK && o.target == u.id)));
+        let committed = !naval && (out_with_attack(state,u.id)
+            || state.raiders.contains_key(&u.id)
+            || state.orders.get(&u.id).is_some_and(|o| matches!(o.kind, INTERCEPT | ATTACK)
+                && view.frame.saturating_sub(o.frame)<210)
+            || view.contacts().any(|e| distance_sq(u.cell,e.cell)<=14*14
+                && profiles.get(e.type_id).is_some_and(|g| g.rate_vs(p)>0)));
         let quiet = incoming == 0
-            && !engaged
+            && !engaged && !committed
             && (at_shore || !out_with_attack(state, u.id) || distance_sq(u.cell, view.base_center) <= 18 * 18);
-        if !recovering && !needs_service(u.hp, p.hp, incoming, quiet) {
+        if !recovering && !treating.contains_key(&u.id) && !needs_service(u.hp, p.hp, incoming, quiet, naval) {
             continue;
         }
         let reach = reach_of(sim, profiles, u);
@@ -242,13 +250,23 @@ pub(super) fn pull_back(
         }
         let mechanic = mechanics.iter().filter_map(|&(m, kit)| {
             (!naval && m.id != u.id && !orders.held(m.id) && kit.repair[p.armor] > 0
+                && !treating.iter().any(|(&patient, &medic)| medic == m.id && patient != u.id)
                 && reachable(m.cell)).then_some(m)
         }).min_by_key(|m| (treating.get(&u.id) != Some(&m.id), distance_sq(u.cell, m.cell), m.id));
         if let Some(m) = mechanic.filter(|m| {
             bay.is_none_or(|(b, _, _)| distance_sq(m.cell, u.cell) < distance_sq(b.cell, u.cell))
         }) {
             if distance_sq(u.cell, m.cell) > 9 || incoming > 0 {
-                orders.move_to(state, &[u], toward(m.cell, u.cell, 1));
+                if m.mission == Some(MissionType::Move) && !treating.contains_key(&u.id) {
+                    orders.push([Command::Stop { entity_id: m.id }]);
+                    state.orders.remove(&m.id);
+                }
+                if !recovering || state.orders.get(&u.id)
+                    .is_none_or(|o| distance_sq(decode_cell_key(o.target), m.cell) > 4)
+                    || u.mission != Some(MissionType::Move)
+                {
+                    orders.withdraw(state, u, toward(m.cell, u.cell, 1));
+                }
             } else {
                 if !u.deployed && matches!(u.mission, Some(MissionType::Attack | MissionType::Move))
                 {
@@ -300,12 +318,14 @@ pub(super) fn pull_back(
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn withdraw_earlier_under_fire_and_top_up_in_quiet() {
-    assert!(!needs_service(280, 400, 0, false));
-    assert!(needs_service(280, 400, 1000, false));
-    assert!(!needs_service(350, 400, 5000, false));
-    assert!(needs_service(219, 400, 0, false));
-    assert!(needs_service(399, 400, 0, true));
-    assert!(!needs_service(400, 400, 0, true));
+    assert!(!needs_service(280, 400, 1000, false, false));
+    assert!(!needs_service(221, 400, 5000, false, false));
+    assert!(needs_service(219, 400, 5000, false, false));
+    assert!(!needs_service(219, 400, 0, false, false));
+    assert!(needs_service(139, 400, 0, false, false));
+    assert!(needs_service(399, 400, 0, true, false));
+    assert!(!needs_service(400, 400, 0, true, false));
+    assert!(needs_service(280, 400, 1000, false, true));
 }
 
 #[cfg(all(test, tests_sim_commander))]

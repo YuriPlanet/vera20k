@@ -174,7 +174,7 @@ pub(super) fn reinforce<'a>(
             call.raid
         ));
     }
-    orders.attack_move(state, &available, rally);
+    orders.march(state, &available, rally, true);
     available
 }
 

@@ -2059,25 +2059,30 @@ pub(crate) fn think_keeping(
                     });
             // Do not pull responders off a different live alarm merely
             // because the two groups exchanged rank on this think.
-            let committed_elsewhere = |unit: &Own| {
-                tuning.next_gen && state.mode != Mode::Retreat
-                    && state.orders.get(&unit.id).is_some_and(|o| {
-                        if !matches!(o.kind, ATTACK_MOVE | INTERCEPT) || frame.saturating_sub(o.frame) >= 120 {
-                            return false;
-                        }
-                        let prior = decode_cell_key(o.target);
-                        distance_sq(prior, cell) > 64 && alarms.iter().any(|other| {
-                            (other.approach.is_none() || alarm.approach.is_some())
-                                && distance_sq(prior, other.cell) <= 64
-                        })
+            if tuning.next_gen && state.mode != Mode::Retreat {
+                pool.retain(|unit| {
+                    let Some(last) = state.orders.get(&unit.id) else { return true };
+                    let age = frame.saturating_sub(last.frame);
+                    // Local threats can always be engaged. A distant alarm
+                    // must not pull a defender out of a live engagement.
+                    if distance_sq(unit.cell, cell) <= 64 { return true; }
+                    if last.kind == ATTACK && age < 180
+                        && unit.mission == Some(MissionType::Attack)
+                        && view.contact(last.target).is_some_and(|e| distance_sq(unit.cell, e.cell) <= 144)
+                    {
+                        return false;
+                    }
+                    if last.kind != INTERCEPT || age >= 300 { return true; }
+                    let prior = decode_cell_key(last.target);
+                    distance_sq(prior, cell) <= 64 || !alarms.iter().any(|other| {
+                        (other.approach.is_none() || alarm.approach.is_some())
+                            && distance_sq(prior, other.cell) <= 100
+                            && distance_sq(other.cell, cell) > 64
                     })
-            };
-            // Only prefer a free responder within the same four-cell
-            // distance band. A distant reserve cannot replace a local guard.
+                });
+            }
             pool.sort_by_cached_key(|unit| {
-                let distance = distance_sq(unit.cell, cell);
-                (!approaching(unit, state, cell), isqrt(distance) / 4,
-                    committed_elsewhere(unit), distance, unit.id)
+                (!approaching(unit, state, cell), distance_sq(unit.cell, cell), unit.id)
             });
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();
@@ -4964,6 +4969,7 @@ fn repair_vehicles(
     };
     let mut mended: Vec<u64> = Vec::new();
     for (repairer, kit) in &repairers {
+        let current = state.orders.get(&repairer.id).filter(|o| o.kind == ATTACK).map(|o| o.target);
         let hurt = vehicles
             .iter()
             .copied()
@@ -4973,7 +4979,7 @@ fn repair_vehicles(
                 let profile = profiles.get(unit.type_id)?;
                 let missing = i64::from(profile.hp - unit.hp.clamp(0, profile.hp));
                 (kit.repair[profile.armor] > 0
-                    && i64::from(unit.hp) * 100 < i64::from(profile.hp) * REPAIR_BELOW
+                    && missing > 0 && (current == Some(unit.id) || i64::from(unit.hp) * 100 < i64::from(profile.hp) * REPAIR_BELOW)
                     && safe(unit.cell))
                 .then(|| {
                     (
@@ -4984,7 +4990,7 @@ fn repair_vehicles(
             })
             .max_by_key(|&(worth, unit)| {
                 (
-                    worth,
+                    current == Some(unit.id), worth,
                     std::cmp::Reverse(distance_sq(unit.cell, repairer.cell)),
                     unit.id,
                 )

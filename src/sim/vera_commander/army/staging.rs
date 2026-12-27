@@ -155,7 +155,13 @@ pub(super) fn regroup(
                     && occupied.insert(cell)
             })
             .unwrap_or(u.cell);
-        if distance_sq(u.cell, goal) > 4 {
+        // A safe vanguard can wait for the column instead of reversing.
+        let dx = i64::from(u.cell.0) - i64::from(center.0);
+        let dy = i64::from(u.cell.1) - i64::from(center.1);
+        let ax = i64::from(state.step.0) - i64::from(center.0);
+        let ay = i64::from(state.step.1) - i64::from(center.1);
+        let ahead = dx * ax + dy * ay > (dx * ay - dy * ax).abs();
+        if distance_sq(u.cell, goal) > 4 && !(ahead && safe(u.cell, 1)) {
             orders.move_to(state, &[u], goal);
         } else if state
             .orders
