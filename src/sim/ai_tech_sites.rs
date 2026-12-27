@@ -248,6 +248,8 @@ impl Shore {
 pub(crate) struct Scene {
     /// The base's middle.
     pub center: (i32, i32),
+    /// The yard near industry when the owner has several.
+    industry: Option<(u16, u16)>,
     /// Where the enemy comes from: the middles of the enemy bases it knows
     /// and the start places it has not seen.
     pub threats: Vec<(i32, i32)>,
@@ -395,38 +397,163 @@ fn provides_paradrop(rules: &RuleSet, building: &ObjectType) -> bool {
             .any(|name| crate::sim::commander_bridge::commander_takes_paradrop(rules, name))
 }
 
-/// Cover a captured forward airport once the base has a tower of its own.
-fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
+impl crate::sim::world::Simulation {
+    /// Use the placement search before buying the gun, while the current
+    /// survey still belongs to the commander job.
+    pub fn yard_tower_site(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        ty: &ObjectType,
+        raid: &crate::sim::ai_tower_caps::YardRaid,
+    ) -> Option<(i16, i16)> {
+        yard_tower_site(
+            &OpenSiteTest {
+                bounds: self.playfield_bounds(),
+                placement_depth: self.object_placement_scope_depth(),
+                substrate: &self.substrate,
+                interner: &self.interner,
+                terrain_objects: &self.terrain_objects,
+                session: &self.session,
+                debug_tools: &self.debug_tools,
+                alliances: &self.house_alliances,
+                houses: &self.houses,
+                map: &self.map,
+                terrain: self.map.resolved_terrain.as_ref()?,
+                rules,
+                owner,
+                ty,
+            },
+            raid,
+        )
+    }
+}
+
+fn yard_tower_site(
+    test: &OpenSiteTest,
+    raid: &crate::sim::ai_tower_caps::YardRaid,
+) -> Option<(i16, i16)> {
+    let target = test.interner.object_type(raid.type_id, test.rules)?;
+    let range = crate::sim::ai_tower_caps::yard_gun_range(test.rules, test.ty, target)?;
+    let (w, h) = foundation_size(test.ty);
+    let (x, y) = raid.center;
+    let level = test.level(x, y);
+    let front = (i32::from(raid.cell.0) - x, i32::from(raid.cell.1) - y);
+    let mut candidates = Vec::new();
+    for dx in -5..=5 {
+        for dy in -5..=5 {
+            if dx * dx + dy * dy > 25 || dx * front.0 + dy * front.1 <= 0 {
+                continue;
+            }
+            let point = (x + dx, y + dy);
+            let (Ok(a), Ok(b)) = (u16::try_from(point.0), u16::try_from(point.1)) else {
+                continue;
+            };
+            let sq = |p| crate::sim::ai_tower_caps::distance_sq((a, b), p);
+            if range.contains(&sq(raid.approach)) {
+                candidates.push((sq(raid.cell), point.0 - w / 2, point.1 - h / 2));
+            }
+        }
+    }
+    candidates.sort_unstable();
+    candidates
+        .into_iter()
+        .find_map(|(_, a, b)| test.admits(a, b, level))
+}
+
+/// Defend an attacked outpost first. A captured airport still waits
+/// until the main base is guarded and no raider is near it.
+fn forward_defense(test: &OpenSiteTest) -> Option<(i16, i16)> {
     let ty = test.ty;
-    if !ty.is_base_defense || ty.wall || ty.gate || ty.naval
-        || ty.refinery || ty.construction_yard
-        || crate::sim::superweapon::type_super_weapons(ty).next().is_some()
+    if !ty.is_base_defense
+        || ty.wall
+        || ty.gate
+        || ty.naval
+        || ty.refinery
+        || ty.construction_yard
+        || crate::sim::superweapon::type_super_weapons(ty)
+            .next()
+            .is_some()
         || (ty.anti_armor_value <= 0 && ty.anti_infantry_value <= 0)
-        || !tuning(test.houses, test.rules, test.owner)?.next_gen {
+        || !tuning(test.houses, test.rules, test.owner)?.next_gen
+    {
         return None;
     }
     let scene = read_scene(test)?;
-    if !scene.ground_defenses.iter().any(|&cell| distance(cell, scene.center) <= 12)
-        || !scene.raids.is_empty() {
-        return None;
-    }
+    let guarded = scene
+        .ground_defenses
+        .iter()
+        .any(|&cell| distance(cell, scene.center) <= 12);
     let (w, h) = foundation_size(ty);
     let mut candidates = Vec::new();
     for (id, entity) in test.substrate.entities.iter_sorted() {
-        if entity.owner() != test.owner || !entity.category().is_structure()
-            || !test.substrate.entities.status(id).is_some_and(|s| !s.in_limbo() && !s.is_dying()) {
+        if entity.owner() != test.owner
+            || !entity.category().is_structure()
+            || !test
+                .substrate
+                .entities
+                .status(id)
+                .is_some_and(|s| s.is_object_alive() && !s.in_limbo() && !s.is_dying())
+        {
             continue;
         }
-        let Some(airport) = test.interner.object_type(entity.type_ref(), test.rules) else { continue };
-        if !provides_paradrop(test.rules, airport) {
+        let Some(site) = test.interner.object_type_in_category(
+            entity.type_ref(),
+            ObjectCategory::Building,
+            test.rules,
+        ) else {
+            continue;
+        };
+        if !site.construction_yard && (!guarded || !provides_paradrop(test.rules, site)) {
             continue;
         }
-        let (aw, ah) = foundation_size(airport);
-        let at = (i32::from(entity.position.rx()) + aw / 2, i32::from(entity.position.ry()) + ah / 2);
-        if distance(at, scene.center) <= 14 || scene.ground_defenses.iter().any(|&d| distance(at, d) <= 7) {
+        let (aw, ah) = foundation_size(site);
+        let at = (
+            i32::from(entity.position.rx()) + aw / 2,
+            i32::from(entity.position.ry()) + ah / 2,
+        );
+        if site.construction_yard {
+            let Some(core) = scene.industry else { continue };
+            let enemies = test
+                .houses
+                .get(&test.owner)?
+                .vera_commander()?
+                .memory
+                .objects
+                .values()
+                .filter(|e| {
+                    !e.building
+                        && !e.lost
+                        && e.hp > 0
+                        && !test.alliances.is_allied(test.interner, test.owner, e.owner)
+                        && test.session.battle_frame().saturating_sub(e.seen) <= RAID_FRAMES
+                })
+                .map(|e| (e.type_id, e.cell));
+            if let Some(position) = crate::sim::ai_tower_caps::yard_raiders(
+                &test.substrate.entities,
+                test.interner,
+                test.rules,
+                test.owner,
+                core,
+                entity,
+                enemies,
+            )
+            .iter()
+            .find_map(|raid| yard_tower_site(test, raid))
+            {
+                return Some(position);
+            }
             continue;
         }
-        let Some(&front) = scene.threats.iter().min_by_key(|&&t| distance(at, t)) else { continue };
+        if !scene.raids.is_empty()
+            || distance(at, scene.center) <= 14
+            || scene.ground_defenses.iter().any(|&d| distance(at, d) <= 7)
+        {
+            continue;
+        }
+        let Some(&front) = scene.threats.iter().min_by_key(|&&t| distance(at, t)) else {
+            continue;
+        };
         if distance(at, front) >= distance(scene.center, front) {
             continue;
         }
@@ -441,7 +568,9 @@ fn airport_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
         }
     }
     candidates.sort_unstable();
-    candidates.into_iter().find_map(|(_, x, y, level)| test.admits(x, y, level))
+    candidates
+        .into_iter()
+        .find_map(|(_, x, y, level)| test.admits(x, y, level))
 }
 
 /// The middle of `owner`'s base: its plan centre, else its base origin.
@@ -523,12 +652,22 @@ fn ship_reach(rules: &RuleSet, ty: &ObjectType) -> i32 {
 /// ([`Scene`]); `None` without a base middle.
 pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
     let (rules, owner, ty) = (test.rules, test.owner, test.ty);
-    let center = base_middle(test.houses, owner)?;
+    let industry = tuning(test.houses, rules, owner)
+        .filter(|t| t.next_gen)
+        .and_then(|_| {
+            crate::sim::ai_tower_caps::industrial_center(
+                &test.substrate.entities, test.interner, rules, owner,
+            )
+        });
+    let center = industry
+        .map(|(x, y)| (i32::from(x), i32::from(y)))
+        .or_else(|| base_middle(test.houses, owner))?;
     let house = test.houses.get(&owner)?;
     let own_gap = blast_gap(rules, ty);
     let explosive = explodes(ty);
     let mut scene = Scene {
         center,
+        industry,
         ..Scene::default()
     };
     for (id, entity) in test.substrate.entities.iter_sorted() {
@@ -811,7 +950,7 @@ pub(crate) fn tech_site(
     };
     let test = &test;
     if !is_tech_building(ty) {
-        return airport_cover(test);
+        return forward_defense(test);
     }
     let tuning = tuning(test.houses, test.rules, test.owner)?;
     if !tuning.tech_siting {
@@ -848,7 +987,7 @@ pub(crate) fn tech_site(
             let room = walls && room_round(test, at, size);
             let order = (dx.abs().max(dy.abs()), dy, dx);
             let mut points = score(&scene, at, size, room);
-            if tuning.next_gen && crate::sim::superweapon::type_super_weapons(ty).next().is_some() {
+            if tuning.next_gen && !explodes(ty) {
                 points -= exposure_penalty(&scene, (center.0 + dx, center.1 + dy));
             }
             sites.push((points, order, at));
