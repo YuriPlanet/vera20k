@@ -465,15 +465,30 @@ fn start_factory(
         return;
     };
     let category = production_category_for_object(object);
-    if player_rules {
-        if sim
+    if player_rules
+        && sim
             .production
             .factories()
             .view(owner, category)
             .is_some_and(|f| f.object.is_some())
-        {
-            return;
-        }
+    {
+        return;
+    }
+    // A capture can satisfy a queued choice before the yard starts work.
+    if object.category == ObjectCategory::Building
+        && ai_base_building::redundant_tech(
+            &sim.substrate,
+            &sim.interner,
+            &sim.houses[&owner],
+            rules,
+            owner,
+            object,
+        )
+    {
+        clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
+        return;
+    }
+    if player_rules {
         let producer = super::can_build::player_factory_for_new_order(
             &sim.substrate.entities,
             &sim.interner,
