@@ -215,6 +215,8 @@ pub(crate) struct Profile {
     pub invisible: bool,
     pub building_worth: i64,
     pub naval_vehicle: bool,
+    /// A mobile siege gun for a Chronosphere strike.
+    pub chrono_striker: bool,
     pub show_occupant_pips: bool,
 }
 
@@ -342,7 +344,35 @@ impl Profile {
     /// `object`'s profile. A `Gunner=` carrier without its gunner fires the
     /// first weapon of its list.
     pub(crate) fn of(object: &ObjectType, rules: &RuleSet) -> Self {
-        Self::arming(object, rules, object.gunner.then_some(0))
+        let mut profile = Self::arming(object, rules, object.gunner.then_some(0));
+        // The squad must be able to fire on a base as soon as it lands.
+        // Check the mobile gun itself so a long-range secondary or a
+        // deployed weapon cannot qualify a short-range primary.
+        let siege_gun = |name: &str| {
+            rules.weapon(name).is_some_and(|gun| {
+                gun.range_leptons >= crate::sim::ai_tower_caps::SIEGE_RANGE * 256
+                    && gun.minimum_range_leptons <= 0
+                    && gun.damage > 0 && !gun.suicide && !gun.spawner && !gun.never_use
+                    && reach_of(gun, rules).1
+                    && rules.weapon_warhead(gun).is_some_and(|wh| {
+                        // Prefer steel or concrete over every vehicle armor.
+                        let buildings = wh.verses_f64[7].max(wh.verses_f64[8]);
+                        let armor = wh.verses_f64[3..6].iter().copied().fold(0.0, f64::max);
+                        buildings > armor
+                    })
+            })
+        };
+        profile.chrono_striker = profile.kind == Kind::Vehicle
+            && profile.speed > 0
+            && !profile.organic && !profile.naval && !profile.flies
+            && profile.hits_land && !profile.only_submerged && !profile.gunner
+            && object.land_targeting != 2 && !object.is_gattling
+            && !object.uses_multi_weapon(rules.phobos())
+            && profile.rate_vs_buildings() > 0
+            && (!rules.ares_form() || object.ares_chronoshift().allow && object.warpable)
+            && object.primary().is_some_and(siege_gun)
+            && object.elite_weapon_at(0).is_none_or(siege_gun);
+        profile
     }
 
     /// A `Gunner=` carrier's profile with `gunner` aboard: it fires the one
@@ -632,6 +662,7 @@ impl Profile {
                 }
             },
             naval_vehicle: object.category == ObjectCategory::Vehicle && object.naval,
+            chrono_striker: false,
             show_occupant_pips: object.show_occupant_pips
                 && object.pip_scale != crate::rules::object_type::PipScale::Tiberium,
         };
