@@ -6,6 +6,7 @@
 use crate::sim::world::FrameEffects;
 
 use crate::map::entities::EntityCategory;
+use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
@@ -898,6 +899,115 @@ fn exit_at_dock(
     }
 }
 
+fn ares_clone_type<'r>(rules: &'r RuleSet, product: &'r ObjectType) -> Option<&'r ObjectType> {
+    let ext = product.ares_production();
+    if !ext.cloneable() {
+        return None;
+    }
+    match ext.cloned_as() {
+        Some(target) if target.category == product.category => {
+            rules.object_in_category(target.category, &target.id)
+        }
+        Some(_) => None,
+        None => Some(product),
+    }
+}
+
+fn ares_clone_source(
+    product: &ObjectType,
+    source: &ObjectType,
+    vehicle_naval: Option<bool>,
+) -> bool {
+    let listed = product.ares_production().cloned_at();
+    if !listed.is_empty() {
+        source.category == ObjectCategory::Building
+            && listed.iter().any(|id| id.eq_ignore_ascii_case(&source.id))
+    } else if let Some(naval) = vehicle_naval {
+        source.naval == naval && source.ares_production().cloning_facility()
+    } else {
+        source.cloning
+    }
+}
+
+fn ares_clone_source_ready(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &crate::sim::power_system::PowerStates,
+    frame: u32,
+    rules: &RuleSet,
+    source: u64,
+) -> bool {
+    let Some((building, hot)) = entities.get_with_hot(source) else {
+        return false;
+    };
+    let requires_power = !rules.phobos()
+        || entity_object_type(interner, building, rules).is_none_or(|ty| ty.cloning_powered);
+    hot.health().current() > 0
+        && entities.status(source).is_some_and(|status| {
+            !status.in_limbo() && status.is_object_alive() && !status.is_warped_out()
+        })
+        && building_operational_state_with_power(
+            entities,
+            interner,
+            power_states,
+            frame,
+            source,
+            rules,
+            requires_power,
+        ) == Some(true)
+}
+
+/// Predict one extra infantry unit from a normal barracks order. Source
+/// availability is checked now. Successful placement still depends on the exit.
+pub fn expected_infantry_clone<'r>(
+    sim: &Simulation,
+    rules: &'r RuleSet,
+    owner: InternedId,
+    product: &'r ObjectType,
+) -> Option<&'r ObjectType> {
+    if product.category != ObjectCategory::Infantry {
+        return None;
+    }
+    let ares = rules.ares_form();
+    let copy = if ares {
+        ares_clone_type(rules, product)?
+    } else {
+        product
+    };
+    // Mobile delivery chooses the online factory again at placement.
+    // A cloning building cannot make a copy of its own product.
+    let factory = sim.find_factory(rules, owner, product, false, true, false)?;
+    let producer = entity_object_type(&sim.interner, sim.substrate.entities.get(factory)?, rules)?;
+    if producer.cloning {
+        return None;
+    }
+    let sources = sim.houses.get(&owner)?.base_projection().buildings();
+    sources
+        .iter()
+        .any(|&id| {
+            let Some(building) = sim.substrate.entities.get(id) else {
+                return false;
+            };
+            let Some(source) = entity_object_type(&sim.interner, building, rules) else {
+                return false;
+            };
+            if ares {
+                ares_clone_source(product, source, None)
+                    && ares_clone_source_ready(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.power_states,
+                        sim.session.binary_frame(),
+                        rules,
+                        id,
+                    )
+            } else {
+                source.cloning && building.building_online() && !building.in_construction_bstate()
+            }
+        })
+        .then_some(copy)
+}
+
 /// Ares `BuildingExt::ExtData::KickOutClones` (`100127C0`) for `product`,
 /// which `producer` just placed. It replaces the stock Cloning Vat loop
 /// ([`exit_cloning_vat_copies`]) and also clones vehicles:
@@ -923,7 +1033,7 @@ fn kick_out_ares_clones(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) {
-    use crate::rules::object_type::{FactoryType, ObjectCategory};
+    use crate::rules::object_type::FactoryType;
     let Some(producer) = sim.substrate.entities.get(producer_id) else {
         return;
     };
@@ -944,16 +1054,7 @@ fn kick_out_ares_clones(
     else {
         return;
     };
-    let ext = product_type.ares_production();
-    if !ext.cloneable() {
-        return;
-    }
-    let clone_type = match ext.cloned_as() {
-        Some(target) => rules.object_in_category(target.category, &target.id),
-        None => Some(product_type),
-    };
-    let Some(clone_type) = clone_type.filter(|clone| clone.category == product_type.category)
-    else {
+    let Some(clone_type) = ares_clone_type(rules, product_type) else {
         return;
     };
     // A copy of the House's Building vector, as `vat_ids` below: each
@@ -973,48 +1074,23 @@ fn kick_out_ares_clones(
                 .get(id)
                 .and_then(|building| entity_object_type(&sim.interner, building, rules))
                 .is_some_and(|source| {
-                    if !ext.cloned_at().is_empty() {
-                        source.category == ObjectCategory::Building
-                            && ext
-                                .cloned_at()
-                                .iter()
-                                .any(|listed| listed.eq_ignore_ascii_case(&source.id))
-                    } else if vehicle_factory {
-                        source.naval == producer_type.naval
-                            && source.ares_production().cloning_facility()
-                    } else {
-                        source.cloning
-                    }
+                    ares_clone_source(
+                        product_type,
+                        source,
+                        vehicle_factory.then_some(producer_type.naval),
+                    )
                 })
         })
         .collect();
     for source in sources {
-        let requires_power = !rules.phobos()
-            || sim
-                .substrate
-                .entities
-                .get(source)
-                .and_then(|building| entity_object_type(&sim.interner, building, rules))
-                .map_or(true, |building| building.cloning_powered);
-        let has_positive_health = sim
-            .substrate
-            .entities
-            .get_with_hot(source)
-            .is_some_and(|(_, hot)| hot.health().current() > 0);
-        let admitted = has_positive_health
-            && sim.substrate.entities.status(source).is_some_and(|status| {
-                !status.in_limbo() && status.is_object_alive() && !status.is_warped_out()
-            })
-            && building_operational_state_with_power(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.power_states,
-                sim.session.binary_frame(),
-                source,
-                rules,
-                requires_power,
-            ) == Some(true);
-        if !admitted {
+        if !ares_clone_source_ready(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            rules,
+            source,
+        ) {
             continue;
         }
         let Some(clone_id) = sim.construct_resolved_object_limbo_at_height(

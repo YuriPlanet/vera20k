@@ -40,7 +40,9 @@ mod jet_repair;
 mod sorties;
 mod strikes;
 pub(super) mod shipyard;
+mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
+pub(crate) mod counterbattery;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod claims;
@@ -66,6 +68,7 @@ mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
 mod recovery;
+mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
 pub(crate) mod rewards;
@@ -490,7 +493,7 @@ pub(crate) fn ground_connected(sim: &Simulation, from: (u16, u16), to: (u16, u16
 }
 
 /// A cell of `zone` near `around`, for a unit of that zone to start from.
-fn zone_cell(sim: &Simulation, zone: MovementZone, around: (u16, u16)) -> Option<(u16, u16)> {
+pub(super) fn zone_cell(sim: &Simulation, zone: MovementZone, around: (u16, u16)) -> Option<(u16, u16)> {
     let grid = sim.zone_grid()?;
     let map = grid.map_for(zone)?;
     for r in 0..=8i32 {
@@ -1764,10 +1767,16 @@ pub(crate) fn think_keeping(
 
     // A bridge with the enemy on its deck falls under its fire
     // (`BlowBridges=`).
-    if tuning.blow_bridges {
+    let open_channel = tuning.next_gen && !tuning.turtle && !naval.is_empty();
+    if tuning.blow_bridges || open_channel {
+        let mut guns = if tuning.blow_bridges { land.clone() } else { Vec::new() };
+        if open_channel {
+            guns.extend(naval.iter().copied().filter(|ship| !ship.docked && !orders.held(ship.id)));
+        }
         blow_bridges(
-            sim, view, profiles, state, orders, dangers, home_reach, enemy_home, &land, log,
+            sim, view, profiles, state, orders, dangers, home_reach, enemy_home, &guns, tuning.blow_bridges, log,
         );
+        naval.retain(|ship| !orders.held(ship.id));
     } else {
         state.blowing = None;
     }
@@ -2583,12 +2592,21 @@ pub(crate) fn think_keeping(
         if tuning.next_gen {
             jet_repair::route(sim, rules, view, state, orders, &mut strike);
         }
+        let mut priority = intruders.clone();
+        if tuning.next_gen {
+            for e in view.seen.iter().filter(|e|counterbattery::threatens(e,view,profiles)){
+                if !priority.iter().any(|t|t.id==e.id){priority.push(e);}
+            }
+        }
         strike_air(
-            sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders,
+            sim, rules, view, memory, profiles, tuning, state, orders, &strike, &priority,
             dangers, log,
         );
         if tuning.next_gen && tuning.air_guard_ships {
             strikes::screen_air(sim, view, profiles, state, orders, &mut naval);
+        }
+        if tuning.next_gen && !tuning.turtle {
+            counterbattery::respond(sim,view,profiles,state,orders,&mut naval);
         }
         // Ships that hit aircraft keep to the water by the base while it
         // remembers enemy aircraft (`AirGuardShips=`); the navy goes on

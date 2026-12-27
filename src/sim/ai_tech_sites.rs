@@ -323,6 +323,15 @@ pub(crate) fn score(scene: &Scene, at: (i32, i32), size: (i32, i32), room: bool)
     points - (RAID_POINTS * raided).min(RAID_MOST)
 }
 
+// A few extra cells inland should not put a superweapon on the front line.
+fn exposure_penalty(scene: &Scene, at: (i32, i32)) -> i64 {
+    let outside = (distance(at, scene.center) - 8).max(0);
+    let forward = scene.threats.iter()
+        .map(|&t| distance(scene.center, t) - distance(at, t))
+        .max().unwrap_or(0).max(0);
+    i64::from(outside) * 60 + i64::from(forward) * 35
+}
+
 /// `owner`'s commander tuning, when a commander plays it.
 fn tuning<'r>(
     houses: &Houses,
@@ -839,7 +848,11 @@ pub(crate) fn tech_site(
             }
             let room = walls && room_round(test, at, size);
             let order = (dx.abs().max(dy.abs()), dy, dx);
-            sites.push((score(&scene, at, size, room), order, at));
+            let mut points = score(&scene, at, size, room);
+            if tuning.next_gen && crate::sim::superweapon::type_super_weapons(ty).next().is_some() {
+                points -= exposure_penalty(&scene, (center.0 + dx, center.1 + dy));
+            }
+            sites.push((points, order, at));
         }
     }
     sites.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
