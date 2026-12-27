@@ -2134,6 +2134,15 @@ impl ObjectType {
         // ctor710FA5=-1. Unknown/empty later reads retain a valid override.
         self.mind_cleared_sound = section
             .and_then(|section| sounds.read_rules_reference(section, "MindClearedSound", None));
+        self.overload_death_sound = section.and_then(|section| {
+            crate::rules::phobos_switch::phobos_read(|| {
+                SoundRegistry::read_nullable_reference(
+                    Some(sounds),
+                    section,
+                    "Overload.DeathSound",
+                )
+            })
+        });
         if self.category == ObjectCategory::Building {
             let wall_cue = |key| {
                 section.and_then(|section| {
@@ -2249,6 +2258,7 @@ impl ObjectType {
             .iter()
             .chain(&self.cloak_sounds)
             .chain([&self.bunker_walls_up_sound, &self.bunker_walls_down_sound])
+            .chain([&self.overload_death_sound])
             .flatten();
         let airstrike_voices = [false, true]
             .into_iter()

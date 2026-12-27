@@ -1619,24 +1619,44 @@ impl ObjectType {
             // Ctor710FA5=-1; bind_scalar_sound_references owns the fixed
             // Voc lookup, including registered none spellings.
             mind_cleared_sound: None,
-            #[cfg(feature = "phobos")]
-            mind_control_range_limit: section.read_phobos_leptons("MindControlRangeLimit", 0),
-            #[cfg(feature = "phobos")]
-            mind_control_ignore_size: section
-                .read_phobos_nullable_bool("MindControl.IgnoreSize", None),
-            #[cfg(feature = "phobos")]
-            mind_control_size: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("MindControlSize", 1)
+            mind_control_range_limit: phobos_read(|| {
+                section.read_phobos_leptons("MindControlRangeLimit", 0)
             }),
-            #[cfg(feature = "phobos")]
-            mind_control_link_visible_to_house: section.read_phobos_nullable_with(
-                "MindControlLink.VisibleToHouse",
-                None,
-                crate::rules::phobos_shields::AffectedHouse::parse,
-            ),
-            #[cfg(feature = "phobos")]
-            multi_mind_control_release_victim: section
-                .read_phobos_nullable_bool("MultiMindControl.ReleaseVictim", None),
+            mind_control_ignore_size: phobos_read(|| {
+                section.read_phobos_nullable_bool("MindControl.IgnoreSize", None)
+            }),
+            mind_control_size: phobos_read(|| section.read_phobos_int("MindControlSize", 1)),
+            mind_control_link_visible_to_house: phobos_read(|| {
+                section.read_phobos_nullable_with(
+                    "MindControlLink.VisibleToHouse",
+                    None,
+                    crate::rules::phobos_shields::AffectedHouse::parse,
+                )
+            }),
+            multi_mind_control_release_victim: phobos_read(|| {
+                section.read_phobos_nullable_bool("MultiMindControl.ReleaseVictim", None)
+            }),
+            overload_count: phobos_read(|| {
+                section.read_phobos_nullable_int_list("Overload.Count", None)
+            }),
+            overload_damage: phobos_read(|| {
+                section.read_phobos_nullable_int_list("Overload.Damage", None)
+            }),
+            overload_frames: phobos_read(|| {
+                section.read_phobos_nullable_int_list("Overload.Frames", None)
+            }),
+            overload_death_sound: None,
+            overload_particle_sys: phobos_read(|| {
+                section.read_phobos_nullable_with("Overload.ParticleSys", None, |raw| {
+                    Some(raw.to_owned())
+                })
+            }),
+            overload_particle_sys_count: phobos_read(|| {
+                section.read_phobos_nullable_int("Overload.ParticleSysCount", None)
+            }),
+            convert_reset_mind_control: phobos_read(|| {
+                section.read_phobos_nullable_bool("Convert.ResetMindControl", None)
+            }),
             immune_to_psionic_weapons: section.read_bool(
                 "ImmuneToPsionicWeapons",
                 category == ObjectCategory::Building,

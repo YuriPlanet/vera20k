@@ -784,6 +784,28 @@ impl IniSection {
         self.read_comma_int_list(key)
     }
 
+    /// Phobos `NullableVector<int>::Read` (`Utilities/TemplateDef.h:2135..2145`):
+    /// `<default>` clears the override; any other present value replaces the
+    /// list, keeping only tokens [`parse_ares_int`] converts; an absent or
+    /// empty read keeps the current nullable.
+    pub(crate) fn read_phobos_nullable_int_list(
+        &self,
+        key: &str,
+        current: Option<Vec<i32>>,
+    ) -> Option<Vec<i32>> {
+        self.read_string_with(key, 2048, current, |_current, raw| {
+            if raw.eq_ignore_ascii_case("<default>") {
+                None
+            } else {
+                Some(
+                    raw.split(',')
+                        .filter_map(|token| parse_ares_int(token.trim()))
+                        .collect(),
+                )
+            }
+        })
+    }
+
     /// Phobos `ValueableVector<double>` (`detail::parse_values<double>`):
     /// comma split, each token through [`parse_phobos_double`], invalid
     /// tokens skipped. Absent/empty keeps `None` (caller falls back to its

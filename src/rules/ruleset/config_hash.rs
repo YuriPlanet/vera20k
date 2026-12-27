@@ -3084,39 +3084,60 @@ impl RuleSet {
             &self.general.empulse_warhead,
         )
             .hash(&mut hasher);
-        #[cfg(feature = "phobos")]
+        if !self.mind_control.mind_control_ignore_size
+            || self.mind_control.mind_control_link_visible_to_house
+                != crate::rules::phobos_shields::AffectedHouse::ALL
+            || self.mind_control.multi_mind_control_release_victim
         {
-            if !self.mind_control.mind_control_ignore_size
-                || self.mind_control.mind_control_link_visible_to_house
-                    != crate::rules::phobos_shields::AffectedHouse::ALL
-                || self.mind_control.multi_mind_control_release_victim
-            {
-                b"phobos-mind-control-globals-v1".hash(&mut hasher);
-                self.mind_control.mind_control_ignore_size.hash(&mut hasher);
-                self.mind_control
+            b"phobos-mind-control-globals-v1".hash(&mut hasher);
+            self.mind_control.mind_control_ignore_size.hash(&mut hasher);
+            self.mind_control
+                .mind_control_link_visible_to_house
+                .bits()
+                .hash(&mut hasher);
+            self.mind_control
+                .multi_mind_control_release_victim
+                .hash(&mut hasher);
+        }
+        let overload_globals = (
+            self.mind_control.convert_reset_mind_control,
+            self.mind_control.overload_particle_system_count,
+        );
+        if overload_globals != (false, 5) {
+            b"phobos-mind-control-overload-globals-v1".hash(&mut hasher);
+            overload_globals.hash(&mut hasher);
+        }
+        let control_sizes = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+            let value = (
+                object.mind_control_range_limit,
+                object.mind_control_ignore_size,
+                object.mind_control_size,
+                object
                     .mind_control_link_visible_to_house
-                    .bits()
-                    .hash(&mut hasher);
-                self.mind_control
-                    .multi_mind_control_release_victim
-                    .hash(&mut hasher);
-            }
-            let control_sizes = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
-                let value = (
-                    object.mind_control_range_limit,
-                    object.mind_control_ignore_size,
-                    object.mind_control_size,
-                    object
-                        .mind_control_link_visible_to_house
-                        .map(|house| house.bits()),
-                    object.multi_mind_control_release_victim,
-                );
-                (value != (0, None, 1, None, None)).then_some((&object.id, value))
-            }));
-            if !control_sizes.is_empty() {
-                b"phobos-mind-control-size-v1".hash(&mut hasher);
-                control_sizes.hash(&mut hasher);
-            }
+                    .map(|house| house.bits()),
+                object.multi_mind_control_release_victim,
+            );
+            (value != (0, None, 1, None, None)).then_some((&object.id, value))
+        }));
+        if !control_sizes.is_empty() {
+            b"phobos-mind-control-size-v1".hash(&mut hasher);
+            control_sizes.hash(&mut hasher);
+        }
+        let overload_configs = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+            let value = (
+                object.overload_count.as_ref(),
+                object.overload_damage.as_ref(),
+                object.overload_frames.as_ref(),
+                object.overload_death_sound.as_ref(),
+                object.overload_particle_sys.as_ref(),
+                object.overload_particle_sys_count,
+                object.convert_reset_mind_control,
+            );
+            (value != (None, None, None, None, None, None, None)).then_some((&object.id, value))
+        }));
+        if !overload_configs.is_empty() {
+            b"phobos-mind-control-overload-v1".hash(&mut hasher);
+            overload_configs.hash(&mut hasher);
         }
         let general = &self.general;
         if self.phobos {
@@ -3561,18 +3582,14 @@ impl RuleSet {
                 self.phobos_warhead_anim.hash(&mut hasher);
             }
         }
-        #[cfg(feature = "phobos")]
-        {
-            let control_anims =
-                Self::by_upper_id(self.warhead_entries().filter_map(|(name, wh)| {
-                    wh.mind_control_anim
-                        .as_ref()
-                        .map(|anim| (name, anim.to_ascii_uppercase()))
-                }));
-            if !control_anims.is_empty() {
-                b"phobos-warhead-mind-control-anim-v1".hash(&mut hasher);
-                control_anims.hash(&mut hasher);
-            }
+        let control_anims = Self::by_upper_id(self.warhead_entries().filter_map(|(name, wh)| {
+            wh.mind_control_anim
+                .as_ref()
+                .map(|anim| (name, anim.to_ascii_uppercase()))
+        }));
+        if !control_anims.is_empty() {
+            b"phobos-warhead-mind-control-anim-v1".hash(&mut hasher);
+            control_anims.hash(&mut hasher);
         }
         Self::by_upper_id(self.weapon_entries().map(|(id, weapon)| {
             (

@@ -1960,7 +1960,6 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
 // `MindControl.Anim=` override. The stock fixture is patched only where a test
 // needs the key.
 
-#[cfg(feature = "phobos")]
 fn enhanced_rules(replacements: &[(&str, &str)]) -> RuleSet {
     let mut text = RULES.to_owned();
     for (from, to) in replacements {
@@ -1970,7 +1969,6 @@ fn enhanced_rules(replacements: &[(&str, &str)]) -> RuleSet {
     rules_from(&text)
 }
 
-#[cfg(feature = "phobos")]
 #[test]
 fn mind_control_size_limits_finite_capacity_and_release_victim() {
     let rules = enhanced_rules(&[
@@ -2060,6 +2058,84 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
         capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &release),
         Some(2)
     );
+}
+
+#[test]
+fn mind_control_range_limit_warhead_anim_and_link_visibility() {
+    use crate::rules::phobos_shields::AffectedHouse;
+    let rules = enhanced_rules(&[
+        (
+            "[CombatDamage]\nOverloadCount=3,6,10,50",
+            "[Animations]\n0=MINDANIM\n[CombatDamage]\nOverloadCount=3,6,10,50",
+        ),
+        (
+            "[Controller]\nMindControl=yes\n",
+            "[Controller]\nMindControl=yes\nMindControl.Anim=MINDANIM\n",
+        ),
+        (
+            "[MIND]\nStrength=500\n",
+            "[MIND]\nStrength=500\nMindControlRangeLimit=1.5\n\
+             MindControlLink.VisibleToHouse=allies\n",
+        ),
+    ]);
+    assert_eq!(
+        rules
+            .warhead("Controller")
+            .unwrap()
+            .mind_control_anim
+            .as_deref(),
+        Some("MINDANIM")
+    );
+    let mut sim = sim(13);
+    let controller = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+    let near = spawn(&mut sim, &rules, "E1", "Americans", 11, 10);
+    let far = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+    let ring = rules
+        .warhead("Controller")
+        .unwrap()
+        .mind_control_anim
+        .as_deref();
+    for victim in [near, far] {
+        assert!(sim.capture_unit_with_ring(
+            controller,
+            victim,
+            ring,
+            0,
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ));
+        assert!(
+            sim.substrate
+                .entities
+                .get(victim)
+                .unwrap()
+                .seldom
+                .mind_control
+                .ring_anim()
+                .is_some(),
+            "the warhead MindControl.Anim supplies the ring"
+        );
+    }
+    sim.apply_mind_control_range_limit(near, &rules, None, &mut FrameEffects::default());
+    sim.apply_mind_control_range_limit(far, &rules, None, &mut FrameEffects::default());
+    assert_eq!(
+        victims(&sim, controller),
+        vec![near],
+        "only the victim beyond 1.5 cells is freed"
+    );
+    let links = capture_link_coordinates(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.session.binary_frame(),
+        controller,
+        &rules,
+    );
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].visible_to, AffectedHouse::ALLIES);
 }
 
 /// NPATCH #2969 (NPExt changelog item 68): an engineer capture of a
@@ -2535,4 +2611,281 @@ fn phobos_mind_control_threat_delay_does_not_hold_permanent_control() {
             "the original owner may target a permanently controlled victim at once (ares={ares})"
         );
     }
+}
+
+#[test]
+fn overload_and_convert_keys_parse_with_nullable_fallbacks() {
+    let rules = enhanced_rules(&[
+        ("[General]\n", "[General]\nConvert.ResetMindControl=yes\n"),
+        (
+            "[CombatDamage]\n",
+            "[ParticleSystems]\n0=CustomSpark\n[CustomSpark]\nBehavesLike=Spark\nLifetime=5\n\
+             [CombatDamage]\nOverload.ParticleSysCount=7\n",
+        ),
+        (
+            "[MIND]\nStrength=500\n",
+            "[MIND]\nStrength=500\n\
+             Overload.Count=2,4\n\
+             Overload.Damage=15,25\n\
+             Overload.Frames=4,8\n\
+             Overload.DeathSound=MindCleared\n\
+             Overload.ParticleSys=CustomSpark\n\
+             Overload.ParticleSysCount=3\n\
+             Convert.ResetMindControl=no\n",
+        ),
+        (
+            "[HTNK]\nStrength=400\nSpeed=4\n",
+            "[HTNK]\nStrength=400\nSpeed=4\n\
+             Overload.Count=<default>\n\
+             Overload.DeathSound=none\n",
+        ),
+    ]);
+    assert!(rules.phobos());
+    assert!(rules.mind_control.convert_reset_mind_control);
+    assert_eq!(rules.mind_control.overload_particle_system_count, 7);
+    let category = crate::rules::object_type::ObjectCategory::Vehicle;
+    let mind = rules.object_in_category(category, "MIND").unwrap();
+    assert_eq!(mind.overload_count.as_deref(), Some([2, 4].as_slice()));
+    assert_eq!(mind.overload_damage.as_deref(), Some([15, 25].as_slice()));
+    assert_eq!(mind.overload_frames.as_deref(), Some([4, 8].as_slice()));
+    assert_eq!(
+        mind.overload_death_sound
+            .as_ref()
+            .and_then(Option::as_deref),
+        Some("MindCleared")
+    );
+    assert_eq!(mind.overload_particle_sys.as_deref(), Some("CustomSpark"));
+    assert_eq!(mind.overload_particle_sys_count, Some(3));
+    assert_eq!(mind.convert_reset_mind_control, Some(false));
+    assert_eq!(rules.overload_count_for(mind), &[2, 4]);
+    assert_eq!(rules.overload_damage_for(mind), &[15, 25]);
+    assert_eq!(rules.overload_frames_for(mind), &[4, 8]);
+    assert_eq!(rules.overload_death_sound_for(mind), Some("MindCleared"));
+    assert_eq!(
+        rules.overload_particle_system_for(mind),
+        Some("CustomSpark")
+    );
+    assert_eq!(rules.overload_particle_system_count_for(mind), 3);
+    assert!(!rules.convert_reset_mind_control_for(mind));
+
+    let htnk = rules.object_in_category(category, "HTNK").unwrap();
+    assert_eq!(htnk.overload_count, None);
+    assert_eq!(htnk.overload_death_sound, Some(None));
+    assert_eq!(
+        rules.overload_count_for(htnk),
+        rules.mind_control.overload_count.as_slice()
+    );
+    assert_eq!(rules.overload_death_sound_for(htnk), None);
+    assert_eq!(rules.overload_particle_system_count_for(htnk), 7);
+    assert!(rules.convert_reset_mind_control_for(htnk));
+}
+
+#[test]
+fn phobos_type_overload_uses_own_tables_sound_and_spark_count() {
+    let text = RULES.replace(
+        "[MIND]\nStrength=500",
+        "[MIND]\nStrength=500\n\
+         Overload.Count=1,2\n\
+         Overload.Damage=10,20\n\
+         Overload.Frames=2,3\n\
+         Overload.DeathSound=MindCleared\n\
+         Overload.ParticleSys=CustomSpark\n\
+         Overload.ParticleSysCount=2\n",
+    ) + "[ParticleSystems]\n0=CustomSpark\n[CustomSpark]\nBehavesLike=Spark\nLifetime=5\n";
+    let rules = rules_from(&text);
+    assert!(rules.phobos());
+    let spark_type = rules
+        .ps_type_id_by_name("CustomSpark")
+        .expect("custom spark");
+    let mut sim = sim(42);
+    let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
+    assert_eq!(sim.substrate.entities.health(mind).unwrap().current(), 500);
+    let nodes = |count: i64| -> Vec<ControlNode> {
+        (0..count as u64)
+            .map(|index| {
+                ControlNode::new(900_000 + index, InternedId::default(), Default::default())
+            })
+            .collect()
+    };
+    let mut manager = CaptureManagerState::with_victims_for_test(3, true, &[]);
+    manager.set_nodes_for_test(nodes(2));
+    manager.set_overload_countdown_for_test(0);
+    manager.set_overload_sound_played_for_test(false);
+    sim.substrate
+        .entities
+        .get_mut(mind)
+        .unwrap()
+        .install_capture_manager(Box::new(manager));
+    sim.scenario_rng = SimRng::new(77);
+    let mut replay = sim.scenario_rng.clone();
+    sim.capture_manager_update(
+        mind,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        sim.substrate.entities.health(mind).unwrap().current(),
+        480,
+        "two captives select the second custom row (damage 20)"
+    );
+    let voices: Vec<Option<&str>> = sim
+        .sound_events
+        .iter()
+        .map(|event| match event {
+            SimSoundEvent::VocAt { sound_id, .. } => Some(sound_id.name_in(&rules)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(voices, vec![Some("MindCleared")]);
+    let sparks: Vec<_> = sim
+        .particle_systems()
+        .iter()
+        .map(|(_, system)| system.type_id())
+        .collect();
+    assert_eq!(sparks, vec![spark_type, spark_type]);
+    for _ in 0..4 {
+        replay.next_range_i32_inclusive(-200, 200);
+    }
+    // The surviving controller above row zero also draws its sideways lean.
+    replay.next_range_i32_inclusive(0, 100);
+    assert_eq!(
+        sim.scenario_rng.state(),
+        replay.state(),
+        "two custom spark systems and the surviving controller's rock consume five draws"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(mind)
+            .and_then(|entity| entity.capture_manager())
+            .map(|manager| manager.overload_countdown()),
+        Some(3)
+    );
+}
+
+#[test]
+fn convert_reset_mind_control_rebuilds_limits_and_frees_excess() {
+    let reset_rules = enhanced_rules(&[
+        (
+            "[MIND]\nStrength=500\n",
+            "[MIND]\nStrength=500\nConvert.ResetMindControl=yes\n",
+        ),
+        (
+            "[HTNK]\nStrength=400\nSpeed=4\n",
+            "[HTNK]\nStrength=400\nSpeed=4\n\
+             Secondary=MindControl\n\
+             Convert.ResetMindControl=yes\n",
+        ),
+        (
+            "[VehicleTypes]\n0=MIND\n1=HTNK\n2=AMCV\n3=TRNS\n",
+            "[VehicleTypes]\n0=MIND\n1=HTNK\n2=AMCV\n3=TRNS\n4=EMPTYV\n",
+        ),
+        (
+            "[MindControl]\n",
+            "[EMPTYV]\nStrength=400\nSpeed=4\n[MindControl]\n",
+        ),
+    ]);
+    assert!(reset_rules.phobos());
+    let target = |id: &str| crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: id.to_owned(),
+    };
+    let build_sim = sim;
+    let mut sim = build_sim(9);
+    let mind = spawn(&mut sim, &reset_rules, "MIND", "YuriCountry", 10, 10);
+    let victims_ids = [
+        spawn(&mut sim, &reset_rules, "E1", "Americans", 11, 10),
+        spawn(&mut sim, &reset_rules, "E1", "Americans", 12, 10),
+        spawn(&mut sim, &reset_rules, "E1", "Americans", 13, 10),
+    ];
+    for victim in victims_ids {
+        assert!(sim.capture_unit(
+            mind,
+            victim,
+            &reset_rules,
+            None,
+            &mut FrameEffects::default()
+        ));
+    }
+    assert_eq!(victims(&sim, mind), victims_ids.to_vec());
+    assert!(sim.convert_techno_type(
+        mind,
+        &target("HTNK"),
+        &reset_rules,
+        &mut FrameEffects::default()
+    ));
+    let manager = sim
+        .substrate
+        .entities
+        .get(mind)
+        .and_then(|entity| entity.capture_manager())
+        .expect("converted type with a mind-control weapon keeps a manager");
+    assert_eq!(manager.max_control(), 1);
+    assert!(!manager.infinite());
+    assert_eq!(
+        victims(&sim, mind),
+        vec![victims_ids[0]],
+        "newest excess nodes are released first"
+    );
+    assert!(sim.convert_techno_type(
+        mind,
+        &target("EMPTYV"),
+        &reset_rules,
+        &mut FrameEffects::default()
+    ));
+    assert!(
+        sim.substrate
+            .entities
+            .get(mind)
+            .and_then(|entity| entity.capture_manager())
+            .is_none(),
+        "a converted type without a mind-control weapon drops the manager"
+    );
+    assert!(victims(&sim, mind).is_empty());
+
+    let keep_rules = enhanced_rules(&[
+        (
+            "[MIND]\nStrength=500\n",
+            "[MIND]\nStrength=500\nConvert.ResetMindControl=no\n",
+        ),
+        (
+            "[HTNK]\nStrength=400\nSpeed=4\n",
+            "[HTNK]\nStrength=400\nSpeed=4\nSecondary=MindControl\n",
+        ),
+    ]);
+    assert!(keep_rules.phobos());
+    let mut keep_sim = build_sim(11);
+    let keep_mind = spawn(&mut keep_sim, &keep_rules, "MIND", "YuriCountry", 10, 10);
+    let first = spawn(&mut keep_sim, &keep_rules, "E1", "Americans", 11, 10);
+    let second = spawn(&mut keep_sim, &keep_rules, "E1", "Americans", 12, 10);
+    assert!(keep_sim.capture_unit(
+        keep_mind,
+        first,
+        &keep_rules,
+        None,
+        &mut FrameEffects::default()
+    ));
+    assert!(keep_sim.capture_unit(
+        keep_mind,
+        second,
+        &keep_rules,
+        None,
+        &mut FrameEffects::default()
+    ));
+    assert!(keep_sim.convert_techno_type(
+        keep_mind,
+        &target("HTNK"),
+        &keep_rules,
+        &mut FrameEffects::default()
+    ));
+    let manager = keep_sim
+        .substrate
+        .entities
+        .get(keep_mind)
+        .and_then(|entity| entity.capture_manager())
+        .expect("manager stays when reset is off");
+    assert_eq!(manager.max_control(), 3);
+    assert!(manager.infinite());
+    assert_eq!(victims(&keep_sim, keep_mind), vec![first, second]);
 }

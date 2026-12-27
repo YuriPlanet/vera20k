@@ -219,7 +219,16 @@
 //! `Damage.Deployed` through its own parser for Temporal helpers; that read is
 //! kept out of the switch recorder so the Ares key still belongs to Ares.
 //! Phobos also turns on from the mind-control threat delay (`[General]` and a
-//! WarheadType's `MindControl.ThreatDelay`), nonprovocative warheads
+//! WarheadType's `MindControl.ThreatDelay`), mind-control sizing, range and
+//! link visibility (`[General]` `MindControl.IgnoreSize`,
+//! `MindControlLink.VisibleToHouse`, `MultiMindControl.ReleaseVictim`,
+//! `Convert.ResetMindControl`, `[CombatDamage] Overload.ParticleSysCount`,
+//! a TechnoType's `MindControlRangeLimit`, `MindControl.IgnoreSize`,
+//! `MindControlSize`, `MindControlLink.VisibleToHouse`,
+//! `MultiMindControl.ReleaseVictim`, `Convert.ResetMindControl` and
+//! `Overload.Count`/`Damage`/`Frames`/`DeathSound`/`ParticleSys`/
+//! `ParticleSysCount`, and a WarheadType's `MindControl.Anim`),
+//! nonprovocative warheads
 //! (`Nonprovocative`), allied berserk
 //! (`[CombatDamage] AllowBerzerkOnAllies`) and the dropship loadout's
 //! `[Basic] DropshipLoadout.*` keys (`rules::phobos_dropship_loadout`),

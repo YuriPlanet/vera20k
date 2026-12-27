@@ -1095,7 +1095,6 @@ fn simulation_config_hash_covers_warhead_jumpjet_overrides() {
     );
 }
 
-#[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_mind_control_enhancements() {
     let make = |general: &str, unit: &str, warhead: &str| {
@@ -1109,9 +1108,19 @@ fn simulation_config_hash_covers_mind_control_enhancements() {
     let mut size = make("", "MindControlSize=2\n", "");
     let mut globals = make("MindControl.IgnoreSize=no\n", "", "");
     let mut anim = make("", "", "MindControl.Anim=MIND\n");
-    size.source_ini_hash = base.source_ini_hash;
-    globals.source_ini_hash = base.source_ini_hash;
-    anim.source_ini_hash = base.source_ini_hash;
+    let mut reset = make("Convert.ResetMindControl=yes\n", "", "");
+    let mut overload = make("", "Overload.Count=1,2\n", "");
+    let mut particle_count = make("", "Overload.ParticleSysCount=3\n", "");
+    for rules in [
+        &mut size,
+        &mut globals,
+        &mut anim,
+        &mut reset,
+        &mut overload,
+        &mut particle_count,
+    ] {
+        rules.source_ini_hash = base.source_ini_hash;
+    }
     assert_ne!(
         base.simulation_config_hash(),
         size.simulation_config_hash(),
@@ -1126,6 +1135,21 @@ fn simulation_config_hash_covers_mind_control_enhancements() {
         base.simulation_config_hash(),
         anim.simulation_config_hash(),
         "a warhead MindControl.Anim changes the simulation config"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        reset.simulation_config_hash(),
+        "a [General] Convert.ResetMindControl changes the simulation config"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        overload.simulation_config_hash(),
+        "per-type Overload.Count changes the simulation config"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        particle_count.simulation_config_hash(),
+        "per-type Overload.ParticleSysCount changes the simulation config"
     );
 }
 
@@ -1561,10 +1585,8 @@ fn file_inputs_hash_folds_ares_superweapon_anim_lists_and_bolt_height() {
     );
     let explicit_height = hash_for("Lightning.CloudHeight=600\n", &|_| {});
     assert_eq!(
-        hash_for(
-            "Lightning.CloudHeight=600\n",
-            &|rules| rules.bind_anim_shp_height_for_test("BOLT", 90)
-        ),
+        hash_for("Lightning.CloudHeight=600\n", &|rules| rules
+            .bind_anim_shp_height_for_test("BOLT", 90)),
         explicit_height,
         "an explicit non-negative CloudHeight never reads the bolt height"
     );

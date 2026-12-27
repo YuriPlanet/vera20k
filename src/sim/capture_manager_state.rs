@@ -321,13 +321,15 @@ impl CaptureManagerState {
         self.overload_sound_played = true;
     }
 
-    /// `CaptureManagerClass::Update @ 0x00471A50`'s overload check over
-    /// `table`'s `OverloadCount=`, `OverloadFrames=` and `OverloadDamage=`:
-    /// the countdowns step, and a due check answers the hit's damage,
+    /// `CaptureManagerClass::Update @ 0x00471A50`'s overload check over the
+    /// effective `OverloadCount=`, `OverloadFrames=` and `OverloadDamage=`
+    /// tables: the countdowns step, and a due check answers the hit's damage,
     /// whether the voice already played and the table row.
     pub fn overload_tick(
         &mut self,
-        table: &crate::rules::mind_control_rules::MindControlRules,
+        counts: &[i32],
+        damages: &[i32],
+        frames: &[i32],
         effective_count: Option<i32>,
     ) -> Option<(i32, bool, usize)> {
         // `0x00471A64..0x00471A6C`: this precedes the overload-check
@@ -340,20 +342,21 @@ impl CaptureManagerState {
             return None;
         }
         // `0x00471A82..0x00471AB1` reads `OverloadCount[0]` unguarded; stock
-        // authors the table.
-        let &first = table.overload_count.first()?;
+        // authors the table. Phobos' `OverloadCount.empty()` returns before
+        // writing a countdown.
+        let &first = counts.first()?;
         let count = effective_count.unwrap_or_else(|| self.count());
         let mut index = 0;
         if count > first {
-            while index + 1 < table.overload_count.len() {
+            while index + 1 < counts.len() {
                 index += 1;
-                if count <= table.overload_count[index] {
+                if count <= counts[index] {
                     break;
                 }
             }
         }
-        self.overload_countdown = table.overload_frames.get(index).copied().unwrap_or(0);
-        let damage = table.overload_damage.get(index).copied().unwrap_or(0);
+        self.overload_countdown = frames.get(index).copied().unwrap_or(0);
+        let damage = damages.get(index).copied().unwrap_or(0);
         if damage <= 0 {
             // `0x00471C83`: leaving overload re-arms the voice.
             self.overload_sound_played = false;
@@ -382,6 +385,15 @@ impl CaptureManagerState {
             overload_countdown: OVERLOAD_FIRST_CHECK_FRAMES,
             overload_pip_countdown: 0,
         }
+    }
+
+    /// Phobos `FootExt::UpdateTypeData`: after a converted type keeps its
+    /// manager, the new weapon's `Damage=` and `InfiniteMindControl=` become
+    /// the manager's control limit. Excess nodes are released by the caller
+    /// first so node order and decide-unit-fate callbacks keep native order.
+    pub fn reconfigure_control_limit(&mut self, max_control: i32, infinite: bool) {
+        self.max_control = max_control;
+        self.infinite = infinite;
     }
 
     /// `IsFull @ 0x004722A0`: a finite manager at its limit. Gates
@@ -422,7 +434,6 @@ impl CaptureManagerState {
 
     /// Phobos `GetControlledTotalSize`: the sum of the live nodes'
     /// `MindControlSize=`. A missing victim contributes 0, like a null node.
-    #[cfg(feature = "phobos")]
     pub fn controlled_total_size(&self, mut size_of: impl FnMut(u64) -> i32) -> i32 {
         self.nodes.iter().fold(0_i32, |total, node| {
             total.wrapping_add(size_of(node.victim))
