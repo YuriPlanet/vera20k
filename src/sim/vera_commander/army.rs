@@ -4567,9 +4567,9 @@ fn board(army: &mut Force, profiles: &Profiles, unit: &Own, carrier: &Own) -> bo
 /// type that adds most to the army's edge over the enemy it plans against
 /// goes in, nearest first, while one adds anything: Guardian GIs where tanks
 /// and aircraft come, GIs where infantry does, none where walking does more.
-/// With `CrewPlan=` an IFV's gunner is only one of
-/// [`super::crew_plan::GUNNER_CREW`], a SEAL or Tanya with no charge to
-/// plant, and past ten IFVs more than half stay empty, the repairers too.
+/// With CrewPlan enabled the passenger must select a combat weapon.
+/// Commandos with a charge to plant stay out. Past ten IFVs more than
+/// half stay empty, including those reserved for repairs.
 /// At home they walk across the base to it; out with an attack only infantry
 /// close by goes in. The carrier stops for them. Returns the units on their
 /// way in, which the army leaves be.
@@ -5060,8 +5060,12 @@ fn deploy_infantry(
                 }
                 let gunner = Part::Gunner(carrier.type_id, unit.type_id);
                 let rider = Part::Rider(carrier.type_id, unit.type_id);
-                ((!tuning.crew_plan || profile.gunner_crew) && profiles.part(gunner).is_some())
-                    || profiles.part(rider).is_some()
+                let can_man = if tuning.crew_plan {
+                    profiles.combat_gunner(carrier.type_id, unit.type_id)
+                } else {
+                    profiles.part(gunner).is_some()
+                };
+                can_man || profiles.part(rider).is_some()
             })
         {
             continue;
