@@ -1963,6 +1963,17 @@ fn passenger_click_action(
     {
         return Some(EntryClickAction::NoEnter);
     }
+    if rules.phobos()
+        && target.category() == EntityCategory::Structure
+        && target_obj.passengers > 0
+        && target_obj.phobos_no_queue_up_to_enter(rules)
+        && !tunnel
+    {
+        // Phobos hooks 0x51EE36 / 0x740375: a NoQueueUpToEnter building
+        // answers Repair (0xB, VERA's Grind action) instead of the
+        // passenger row's CAN_LOAD result.
+        return Some(EntryClickAction::Grind);
+    }
     match crate::sim::radio::receive::can_load_query(
         occupancy,
         entities,

@@ -36,10 +36,11 @@ pub fn default_order_voice_event(
     sim: &mut Simulation,
     rules: &RuleSet,
     entity_id: u64,
+    target: Option<crate::sim::combat::TargetKind>,
     voices_enabled: bool,
 ) -> Option<GameSoundEvent> {
     let sound_id =
-        sim.order_voice_request(rules, entity_id, "VoiceSpecialAttack", None, voices_enabled)?;
+        sim.order_voice_request(rules, entity_id, "VoiceSpecialAttack", target, voices_enabled)?;
     Some(GameSoundEvent::UnitMoveOrder {
         speaker_id: entity_id,
         sound_id: rules.sound_name(sound_id),

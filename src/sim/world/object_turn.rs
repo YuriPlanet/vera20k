@@ -3175,6 +3175,11 @@ impl Simulation {
         };
         let quiet = |sim: &Simulation| entered_quiet && sim.quiet(stable_id);
         'post: {
+            // Phobos 0x4DA8A0: NoQueueUpToEnter fast boarding / NearbyLocation
+            // after the foot's locomotor process and before its tail.
+            if sim.no_queue_after_locomotor_enter(stable_id, rules, &mut object_ctx.effects) {
+                break 'post;
+            }
             sim.foot_edge_sounds(stable_id, quiet(sim), rules, &mut object_ctx.effects);
 
             // FootClass::AI 0x004DADF5..0x004DAE59: the64-frame idle Scatter.

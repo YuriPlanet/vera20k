@@ -551,6 +551,11 @@ fn emit_resolved_order_voice(
             target_ry,
             ..
         } => Some(TargetKind::Cell(*target_rx, *target_ry)),
+        Command::MegaMission {
+            mission: crate::sim::mission::MissionType::Eaten,
+            destination: Some(destination),
+            ..
+        } => Some(*destination),
         _ => None,
     };
     emit_entity_order_voice(
@@ -596,6 +601,7 @@ fn emit_entity_order_voice(
                     &mut runtime.simulation,
                     &runtime.resources.rules,
                     speaker_id,
+                    target,
                     input.selection_voice_enabled(),
                 )
         {
@@ -673,7 +679,10 @@ pub(super) fn coordinate_moves(
 /// admitted an event; an empty batch must not fall through to selection clear.
 /// Friendly click-selection and an empty selection never enter this boundary.
 /// Evidence: tools/procedural_drawing_oracle/action_lines.
-#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for order commit")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "disjoint narrow borrows for order commit"
+)]
 pub(super) fn finish_order(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,

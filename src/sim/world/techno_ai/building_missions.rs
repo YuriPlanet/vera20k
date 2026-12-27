@@ -418,10 +418,26 @@ pub(super) fn dispatch(
         }
         Some(MissionType::Attack) => mission_attack(sim, id, rules, ctx),
         Some(MissionType::Construction) => mission_construction(sim, id, rules, ctx),
-        Some(MissionType::Unload) => match mission_unload(sim, id, rules, ctx) {
-            Some(delay) => delay,
-            None => return,
-        },
+        Some(MissionType::Unload) => {
+            let delay = match mission_unload(sim, id, rules, ctx) {
+                Some(delay) => delay,
+                None => return,
+            };
+            if rules.phobos()
+                && crate::sim::no_queue::building_no_queue_up_to_unload(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    id,
+                    rules,
+                )
+            {
+                // Phobos hook 0x44DCB1 overwrites BuildingClass_Mi_Unload's
+                // epilogue return after its RNG draw with 0.
+                0
+            } else {
+                delay
+            }
+        }
         Some(MissionType::Open) => crate::sim::gate_runtime::mission_open(
             sim.object_placement_scope_depth(),
             sim.buildup_bypass_active(),

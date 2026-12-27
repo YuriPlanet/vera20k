@@ -570,7 +570,12 @@ fn hover_unload_failed_shore_search_assigns_the_retained_fallback_cell() {
             .unwrap()
             .test_set_native_allocated_cells(&allocated);
         let frame = fx.frame();
-        let (entity, mission) = fx.sim.substrate.entities.get_mut_with_mission(lcrf).unwrap();
+        let (entity, mission) = fx
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_mission(lcrf)
+            .unwrap();
         mission.set_current_for_test(MissionId::from_known(MissionType::Unload), frame);
         entity
             .position
@@ -1312,4 +1317,173 @@ fn retail_aligned_transports_wait_only_for_their_turrets() {
             MissionId::from_known(MissionType::Move)
         );
     }
+}
+
+fn phobos_no_queue_rules(patch: &str) -> RuleSet {
+    rules_with_patch(&format!(
+        "[General]\nPhobos=yes\nNoQueueUpToEnter=yes\nNoQueueUpToUnload=yes\n{patch}"
+    ))
+}
+
+fn set_eject_state(fx: &mut Fixture, carrier: u64) {
+    fx.sim.session.set_binary_frame_for_test(100);
+    fx.sim
+        .substrate
+        .mission_assign_exact(carrier, MissionId::from_known(MissionType::Unload), 100)
+        .unwrap();
+    let (_, mut hot) = fx
+        .sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(carrier)
+        .unwrap();
+    hot.mission_mut().set_handler_state(super::STATE_EJECT);
+}
+
+#[test]
+fn no_queue_unload_ejects_every_passenger_in_one_dispatch() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("");
+    let carrier = fx.spawn("BFRT", 20, 20, 0);
+    let passengers = fx.board(carrier, 3);
+    set_eject_state(&mut fx, carrier);
+    let _ = super::unit_mission_unload(
+        &mut fx.sim,
+        &fx.rules,
+        carrier,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert!(
+        passengers.iter().all(|&id| fx.revealed(id)),
+        "NoQueueUpToUnload ejects all passengers in the same dispatch"
+    );
+    assert!(fx.cargo_ids(carrier).is_empty());
+    assert_eq!(
+        fx.sim
+            .substrate
+            .entities
+            .mission(carrier)
+            .unwrap()
+            .handler_state(),
+        super::STATE_EJECT,
+        "the last passenger leaves the handler in EJECT; the next dispatch sets DONE"
+    );
+    let _ = super::unit_mission_unload(
+        &mut fx.sim,
+        &fx.rules,
+        carrier,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        fx.sim
+            .substrate
+            .entities
+            .mission(carrier)
+            .unwrap()
+            .handler_state(),
+        super::STATE_DONE
+    );
+}
+
+#[test]
+fn no_queue_unload_on_water_returns_one_and_retries_from_pick_exit() {
+    let mut fx = Fixture::new(|_, _| true);
+    fx.rules = phobos_no_queue_rules("");
+    let carrier = fx.spawn("LCRF", 20, 20, 0);
+    let passengers = fx.board(carrier, 2);
+    set_eject_state(&mut fx, carrier);
+    let delay = super::unit_mission_unload(
+        &mut fx.sim,
+        &fx.rules,
+        carrier,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(delay, 1, "native NoUnloadReturn 0x73D8AA returns 1");
+    assert_eq!(
+        fx.sim
+            .substrate
+            .entities
+            .mission(carrier)
+            .unwrap()
+            .handler_state(),
+        super::STATE_PICK_EXIT
+    );
+    assert!(passengers.iter().all(|&id| !fx.revealed(id)));
+    assert_eq!(fx.cargo_ids(carrier).len(), 2);
+}
+
+fn arm_enter_passenger_to_transport(fx: &mut Fixture, passenger: u64, transport: u64) {
+    let frame = fx.frame();
+    let (_, mut hot) = fx
+        .sim
+        .substrate
+        .entities
+        .hot_slot_mut_for_test(passenger)
+        .unwrap();
+    hot.mission_mut()
+        .set_current_for_test(MissionId::from_known(MissionType::Enter), frame);
+    let entity = fx.sim.substrate.entities.get_mut(passenger).unwrap();
+    entity.seldom.radio_contacts.set_capacity(1);
+    entity.seldom.radio_contacts.set_slot(0, transport);
+}
+
+#[test]
+fn no_queue_enter_boards_a_nearby_passenger_in_the_same_dispatch() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("");
+    let transport = fx.spawn("BFRT", 20, 20, 0);
+    let passenger = fx.spawn("E1", 21, 21, 0);
+    arm_enter_passenger_to_transport(&mut fx, passenger, transport);
+    assert!(fx.sim.no_queue_after_locomotor_enter(
+        passenger,
+        &fx.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert_eq!(fx.cargo_ids(transport), vec![passenger]);
+    assert!(fx.sim.substrate.entities.in_limbo(passenger));
+}
+
+#[test]
+fn no_queue_enter_close_priority_link_still_boards_the_caller() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("");
+    let transport = fx.spawn("BFRT", 20, 20, 0);
+    let link = fx.spawn("E1", 21, 20, 0);
+    let passenger = fx.spawn("E1", 20, 21, 0);
+    // The transport's first radio link is another foot already on its way in.
+    {
+        let link_entity = fx.sim.substrate.entities.get_mut(link).unwrap();
+        link_entity.navigation.set_nav_com_for_test(Some(
+            crate::sim::components::NavTargetRef::object(transport),
+        ));
+        let transport_entity = fx.sim.substrate.entities.get_mut(transport).unwrap();
+        transport_entity.seldom.radio_contacts.set_capacity(1);
+        transport_entity.seldom.radio_contacts.set_slot(0, link);
+    }
+    arm_enter_passenger_to_transport(&mut fx, passenger, transport);
+    assert!(fx.sim.no_queue_after_locomotor_enter(
+        passenger,
+        &fx.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert_eq!(
+        fx.cargo_ids(transport),
+        vec![passenger],
+        "CanEnterNow's close-priority-link answer still runs DoEnterNow"
+    );
+}
+
+#[test]
+fn no_queue_enter_negative_board_distance_never_boards() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("[BFRT]\nNoQueueUpToEnter.BoardDistance=-1\n");
+    let transport = fx.spawn("BFRT", 20, 20, 0);
+    let passenger = fx.spawn("E1", 21, 21, 0);
+    arm_enter_passenger_to_transport(&mut fx, passenger, transport);
+    assert!(!fx.sim.no_queue_after_locomotor_enter(
+        passenger,
+        &fx.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert!(fx.cargo_ids(transport).is_empty());
 }

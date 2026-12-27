@@ -306,52 +306,30 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> Result<bool, crate::sim::world::FrameAdvanceError> {
         use crate::sim::combat::TargetKind;
         use crate::sim::movement::locomotor::MovementLayer;
         use crate::sim::world::{SimSoundEvent, UninitContext};
 
         let Some((foot, foot_hot)) = self.substrate.entities.get_with_hot(id) else {
-            return false;
+            return Ok(false);
         };
         if foot_hot.mission().effective().known() != Some(MissionType::Eaten) {
-            return false;
+            return Ok(false);
         }
         let Some(building_id) = self.substrate.occupancy.first_building_on_layer(
             foot.position.rx(),
             foot.position.ry(),
             MovementLayer::Ground,
         ) else {
-            return false;
+            return Ok(false);
         };
         let nav_matches = foot.navigation.nav_com() == Some(NavTargetRef::object(building_id));
         if !nav_matches
-            && self.substrate.entities.attack_target_of(id)
-                != Some(TargetKind::Entity(building_id))
+            && self.substrate.entities.attack_target_of(id) != Some(TargetKind::Entity(building_id))
         {
-            return false;
+            return Ok(false);
         }
-        let building_type = self
-            .substrate
-            .entities
-            .get(building_id)
-            .and_then(|building| self.object_type(building.type_ref(), rules));
-        let grinding = building_type.is_some_and(|object| object.grinding);
-        if rules.phobos()
-            && grinding
-            && !can_grind_techno(
-                &self.substrate.entities,
-                &self.interner,
-                &self.house_alliances,
-                building_id,
-                id,
-                rules,
-            )
-        {
-            return false;
-        }
-        let play_die_sound =
-            !rules.phobos() || building_type.is_none_or(|object| object.grinding_play_die_sound);
         let unit = foot.category() == crate::map::entities::EntityCategory::Unit;
         let coordinate = object_get_coords(
             foot,
@@ -363,6 +341,75 @@ impl Simulation {
             y: coordinate.y,
             z: coordinate.z,
         };
+        let building_type = self
+            .substrate
+            .entities
+            .get(building_id)
+            .and_then(|building| self.object_type(building.type_ref(), rules));
+        let grinding = building_type.is_some_and(|object| object.grinding);
+        let play_die_sound =
+            !rules.phobos() || building_type.is_none_or(|object| object.grinding_play_die_sound);
+        let no_queue_enter = rules.phobos()
+            && building_type.is_some_and(|object| object.passengers > 0)
+            && crate::sim::no_queue::building_no_queue_up_to_enter(
+                &self.substrate.entities,
+                &self.interner,
+                building_id,
+                rules,
+            );
+        if no_queue_enter {
+            // Phobos per-cell Eaten hooks 0x519776 / 0x739FA2: ask the
+            // NoQueueUpToEnter building CAN_LOAD; ROGER enters it (after the
+            // EnteredBy tag event), any other answer runs the Enter refusal.
+            let roger = crate::sim::radio::receive::can_load_query(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.ares_tunnels,
+                building_id,
+                id,
+                rules,
+            ) == RadioResponse::Roger;
+            if !roger {
+                if unit {
+                    self.unit_per_cell_enter_refused(id, rules, registry, effects);
+                } else {
+                    let _ = self.infantry_per_cell_enter_refused(id, rules, registry, effects)?;
+                }
+                return Ok(true);
+            }
+            let mut context = UninitContext::new(rules).with_effects(effects);
+            self.dispatch_object_tag_event(building_id, 1, Some(id), None, context.reborrow());
+            let arm = if unit {
+                crate::sim::passenger::BoardingArm::UnitAbsorber
+            } else {
+                crate::sim::passenger::BoardingArm::InfantryBuilding
+            };
+            crate::sim::passenger::board_passenger(
+                self,
+                rules,
+                id,
+                building_id,
+                arm,
+                registry,
+                context.effects(),
+            );
+            return Ok(true);
+        }
+        if rules.phobos()
+            && grinding
+            && !can_grind_techno(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                building_id,
+                id,
+                rules,
+            )
+        {
+            return Ok(false);
+        }
         let mut context = UninitContext::new(rules).with_effects(effects);
         self.dispatch_object_tag_event(building_id, 1, Some(id), None, context.reborrow());
 
@@ -486,7 +533,8 @@ impl Simulation {
                 context.effects(),
             );
         if grinding
-            && let Some((building, building_core)) = self.substrate.entities.get_with_core(building_id)
+            && let Some((building, building_core)) =
+                self.substrate.entities.get_with_core(building_id)
             && let Some(object) = self.object_type(building.type_ref(), rules)
         {
             let damaged = building.building_art.anim_slots()[3].map(|_| {
@@ -525,7 +573,7 @@ impl Simulation {
             }
         }
         self.uninit_with_context(id, context);
-        true
+        Ok(true)
     }
 
     /// The simulation's view of [`can_grind_techno`] for mission admission.
@@ -622,7 +670,8 @@ impl Simulation {
         let Some(warhead_name) = weapon.warhead.as_deref() else {
             return;
         };
-        let Some((building, building_status)) = self.substrate.entities.get_with_status(building_id)
+        let Some((building, building_status)) =
+            self.substrate.entities.get_with_status(building_id)
         else {
             return;
         };
@@ -822,6 +871,16 @@ pub(crate) fn foot_enter_bio_reactor(
         return true;
     }
     let now = session.binary_frame();
+    let mission = if crate::sim::no_queue::building_no_queue_up_to_enter(
+        &substrate.entities,
+        interner,
+        best,
+        rules,
+    ) {
+        MissionType::Eaten
+    } else {
+        MissionType::Enter
+    };
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
@@ -831,7 +890,7 @@ pub(crate) fn foot_enter_bio_reactor(
         resolved_terrain,
         session.binary_frame(),
         id,
-        MissionId::from_known(MissionType::Enter),
+        MissionId::from_known(mission),
         0,
         now,
         &LiveReadyInputProvider { rules },
@@ -1150,12 +1209,13 @@ fn walk_from_last(
         .into_iter()
         .rev()
         .map(|building| {
-            let distance = entities
-                .get_with_status(building)
-                .map_or(i32::MAX, |(entity, status)| {
-                    let to = object_get_coords(entity, status.on_bridge(), terrain);
-                    object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
-                });
+            let distance =
+                entities
+                    .get_with_status(building)
+                    .map_or(i32::MAX, |(entity, status)| {
+                        let to = object_get_coords(entity, status.on_bridge(), terrain);
+                        object_distance([from.x, from.y, from.z], [to.x, to.y, to.z], None)
+                    });
             (building, distance)
         })
         .collect()

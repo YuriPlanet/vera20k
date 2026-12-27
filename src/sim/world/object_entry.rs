@@ -1325,7 +1325,14 @@ fn classify_foot_entry_step<'a>(
             && live
                 .facts
                 .is_some_and(|facts| live.plain_cell(facts, step.source, mover.has_tubes).flat());
-        return full_foot_entry_inner(live, mover, cell, args, backstep_verified, known_flat_ground);
+        return full_foot_entry_inner(
+            live,
+            mover,
+            cell,
+            args,
+            backstep_verified,
+            known_flat_ground,
+        );
     }
     full_foot_entry_inner(live, mover, cell, args, backstep_verified, false)
 }
@@ -1789,7 +1796,8 @@ fn full_foot_entry_inner<'a>(
             }
             if has_tubes {
                 let tube = terrain.tube_for_native_cell(cell);
-                let cross_tube = |tube: Option<&crate::map::tube_facts::TubeFact>, direction: i32| {
+                let cross_tube = |tube: Option<&crate::map::tube_facts::TubeFact>,
+                                  direction: i32| {
                     tube.is_some_and(|tube| {
                         let distance = direction.wrapping_sub(tube.direction).wrapping_abs();
                         distance > 2 && distance < 6 && args.direction != -1
@@ -2125,9 +2133,26 @@ fn full_foot_entry_inner<'a>(
                 // on Cloning vats but is infantry-only there, so a Cloning
                 // building is never a vehicle eater (no RA2 tank grinding).
                 let refund_eater = bt.grinding;
+                // Phobos 0x73F63F (`UnitClass::IsCellOccupied` hook): a
+                // `NoQueueUpToEnter` building with `UnitAbsorb=` and
+                // `Passengers > 0` lets an Eaten vehicle into its cell so the
+                // per-cell hook can ask CAN_LOAD and board it. Ares tunnels
+                // keep their stock path.
+                let no_queue_eater = bt.unit_absorb
+                    && bt.passengers > 0
+                    && bt.phobos_no_queue_up_to_enter(live.rules)
+                    && !(live.rules.ares_form()
+                        && crate::sim::ares_tunnel::ares_tunnel_type(
+                            live.entities,
+                            live.interner,
+                            blocker_id,
+                            live.rules,
+                        )
+                        .is_some());
                 if mover.object_target_is(blocker_id)
                     && ((mission == Some(MissionType::Enter) && absorber)
-                        || (mission == Some(MissionType::Eaten) && refund_eater))
+                        || (mission == Some(MissionType::Eaten)
+                            && (refund_eater || no_queue_eater)))
                     && !b.warped_out()
                 {
                     return Ok(0);

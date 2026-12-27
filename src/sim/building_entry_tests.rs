@@ -117,6 +117,67 @@ fn rules() -> RuleSet {
     .expect("building entry rules")
 }
 
+fn no_queue_rules() -> RuleSet {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "{RULES}\n[General]\nPhobos=yes\nNoQueueUpToEnter=yes\n"
+    ));
+    RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str(ART))
+        .expect("no-queue building entry rules")
+}
+
+#[test]
+fn no_queue_absorber_boards_an_eaten_vehicle_instead_of_destroying_it() {
+    let rules = no_queue_rules();
+    let (mut sim, _) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "UABSORB", "YuriCountry", 16, 10);
+    let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 14, 10);
+    sim.foot_set_location_marked(
+        tank,
+        crate::sim::components::DriveCoord::cell(16, 10, 0),
+        &rules,
+        None,
+    );
+    {
+        let (_, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(tank)
+            .expect("tank");
+        hot.mission_mut().set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Eaten),
+            0,
+        );
+    }
+    sim.substrate
+        .entities
+        .get_mut(tank)
+        .expect("tank")
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(building)));
+    let health = sim.substrate.entities.health(tank).unwrap().current();
+    assert!(
+        sim.foot_per_cell_eaten(
+            tank,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap()
+    );
+    assert!(
+        entity(&sim, building)
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| cargo.passengers().contains(&tank)),
+        "the NoQueue absorber boards the Eaten vehicle"
+    );
+    assert!(sim.substrate.entities.in_limbo(tank));
+    assert_eq!(
+        sim.substrate.entities.health(tank).unwrap().current(),
+        health
+    );
+}
+
 /// The flat arena with the computer YuriCountry and the human Americans.
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = Simulation::with_seed(0x4DFB70);
@@ -905,7 +966,13 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
             .is_empty()
     );
     assert!(!sim.substrate.entities.in_limbo(passenger));
-    assert!(sim.substrate.entities.status(passenger).unwrap().cell_marked());
+    assert!(
+        sim.substrate
+            .entities
+            .status(passenger)
+            .unwrap()
+            .cell_marked()
+    );
     assert_eq!(sim.scenario_rng.logical_state(), successful_state);
     let building_coords = crate::sim::movement::ground_pose::object_get_coords(
         entity(&sim, reactor),

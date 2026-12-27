@@ -419,6 +419,7 @@ fn eject_head_passenger(
     rules: &RuleSet,
     transport_id: u64,
     effects: &mut FrameEffects<'_>,
+    emit_leave_sound: bool,
 ) -> EjectOutcome {
     match depart_cargo_head(
         sim,
@@ -735,11 +736,8 @@ fn eject_head_passenger(
                     );
                     sim.apply_call_follow_ups(rules, effects);
                 }
-                let powered = sim
-                    .substrate
-                    .entities
-                    .get_with_status(pax_id)
-                    .and_then(|(passenger, status)| {
+                let powered = sim.substrate.entities.get_with_status(pax_id).and_then(
+                    |(passenger, status)| {
                         let cells = sim
                             .map
                             .resolved_terrain
@@ -750,7 +748,8 @@ fn eject_head_passenger(
                             status.on_bridge(),
                             cells.as_ref(),
                         )
-                    });
+                    },
+                );
                 if powered == Some(false) {
                     place_cell
                 } else {
@@ -803,7 +802,7 @@ fn eject_head_passenger(
             // `0x0073DC35..0x0073DC67` (PlayAtCoord `0x00750E20`, flags 0):
             // a retained request at the transport's Location, after the
             // passenger's Unlimbo, once per placed passenger.
-            if let Some(sound_id) = leave_sound {
+            if emit_leave_sound && let Some(sound_id) = leave_sound {
                 let (transport, transport_status) = sim
                     .substrate
                     .entities
@@ -1437,6 +1436,165 @@ pub(crate) fn ares_tunnel_unload_one(
     false
 }
 
+/// Plays `LeaveTransportSound` once at the transport's Location.
+fn play_no_queue_leave_sound(sim: &mut Simulation, rules: &RuleSet, id: u64) {
+    let event = sim
+        .substrate
+        .entities
+        .get_with_status(id)
+        .and_then(|(entity, status)| {
+            let sound = sim
+                .object_type(entity.type_ref(), rules)?
+                .leave_transport_sound
+                .as_deref()?;
+            Some(SimSoundEvent::VocAtCoord {
+                sound_id: rules.sound_name(sound),
+                coordinate: crate::sim::movement::ground_pose::object_location(
+                    entity,
+                    status.on_bridge(),
+                    sim.map.resolved_terrain.as_ref(),
+                ),
+                flags: 0,
+            })
+        });
+    if let Some(event) = event {
+        sim.sound_events.emit(event);
+    }
+}
+
+/// Phobos `UnitClass_Mi_Unload` break hook `0x73DC9C`: on a failed ejection,
+/// scatter allied objects on the eight neighbouring cells of the transport's
+/// current cell away from the cell centre, on the transport's layer.
+fn scatter_no_queue_unload_neighbors(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some((base, on_bridge, owner)) =
+        sim.substrate
+            .entities
+            .get_with_status(id)
+            .map(|(entity, status)| {
+                (
+                    (entity.position.rx(), entity.position.ry()),
+                    status.on_bridge(),
+                    entity.owner(),
+                )
+            })
+    else {
+        return;
+    };
+    let layer = if on_bridge {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    let source = DriveCoord::cell(
+        base.0,
+        base.1,
+        i32::from(cell_level_or(sim.map.resolved_terrain.as_ref(), base, 0)),
+    );
+    for &delta in DIRECTION_DELTAS.iter() {
+        let Some(adjacent) = cell_from(base, delta) else {
+            continue;
+        };
+        let Some(neighbor) = nearest_cell_object(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            adjacent,
+            layer,
+            Some(id),
+        ) else {
+            continue;
+        };
+        let Some(neighbor_owner) = sim
+            .substrate
+            .entities
+            .get(neighbor)
+            .map(|entity| entity.owner())
+        else {
+            continue;
+        };
+        if !crate::sim::combat::combat_weapon::is_ally_by_object(
+            Some(&sim.house_alliances),
+            &sim.interner,
+            owner,
+            neighbor_owner,
+        ) {
+            continue;
+        }
+        crate::sim::movement::scatter_cell_objects(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
+            adjacent,
+            layer,
+            Some(source),
+            crate::sim::movement::ScatterFlags::new(true, true),
+            rules,
+        );
+    }
+    sim.apply_call_follow_ups(rules, effects);
+}
+
+/// Phobos `UnitClass_Mi_Unload` `NoQueue` loop (`0x73DC1E` hook): eject every
+/// passenger in the same dispatch unless the transport is on water; play
+/// `LeaveTransportSound` once instead of per passenger.
+fn unit_no_queue_unload(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    effects: &mut FrameEffects<'_>,
+) -> i32 {
+    // Phobos `TransportUnloadTemp::ShouldPlaySound`: set after a successful
+    // loop pass; a break on the very first failed ejection stays silent.
+    let mut should_play_sound = false;
+    loop {
+        let Some((count, keep)) = sim.substrate.entities.get(id).map(|entity| {
+            (
+                entity.passenger_role().passenger_count(),
+                entity.seldom.transport_unload_keep_count.count(),
+            )
+        }) else {
+            return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
+        };
+        if count <= keep {
+            play_no_queue_leave_sound(sim, rules, id);
+            return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
+        }
+        let on_water = sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .and_then(|terrain| {
+                let entity = sim.substrate.entities.get(id)?;
+                terrain.cell(entity.position.rx(), entity.position.ry())
+            })
+            .is_some_and(|cell| cell.land_type == LandType::Water.as_index());
+        if on_water {
+            play_no_queue_leave_sound(sim, rules, id);
+            if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+                mission.set_handler_state(STATE_PICK_EXIT);
+            }
+            // Native `NoUnloadReturn` (`0x73D8AA`) is `mov eax, 1; ret`.
+            return 1;
+        }
+        match eject_head_passenger(sim, rules, id, effects, false) {
+            EjectOutcome::Placed => should_play_sound = true,
+            EjectOutcome::Failed => {
+                scatter_no_queue_unload_neighbors(sim, rules, id, effects);
+                if should_play_sound {
+                    play_no_queue_leave_sound(sim, rules, id);
+                }
+                return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
+            }
+        }
+    }
+}
+
 /// The `Passengers > 0` branch of `UnitClass::Mission_Unload @ 0x0073D630`.
 ///
 /// Returns the handler's dispatch delay; the caller writes the epilogue.
@@ -1610,10 +1768,17 @@ pub(crate) fn unit_mission_unload(
             unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
         }
         STATE_EJECT => {
-            if entity.passenger_role().passenger_count()
-                > entity.seldom.transport_unload_keep_count.count()
-            {
-                let _ = eject_head_passenger(sim, rules, id, effects);
+            let count = entity.passenger_role().passenger_count();
+            let keep = entity.seldom.transport_unload_keep_count.count();
+            if count > keep {
+                let no_queue = rules.phobos()
+                    && sim
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|object| object.phobos_no_queue_up_to_unload(rules));
+                if no_queue {
+                    return unit_no_queue_unload(sim, rules, id, effects);
+                }
+                let _ = eject_head_passenger(sim, rules, id, effects, true);
             } else if let Some(mission) = sim.substrate.entities.mission_mut(id) {
                 mission.set_handler_state(STATE_DONE);
             }
@@ -1736,12 +1901,15 @@ pub(crate) fn mission_unload(
         AIR_STATE_CHECK_LANDED => {
             // Without a NavCom: landed → 3 (`0x00415250`), otherwise → 2
             // (`0x0041530C`). The NavCom arms are a residual above.
-            let next =
-                if aircraft_landed(entity, status.on_bridge(), sim.map.resolved_terrain.as_ref()) {
-                    AIR_STATE_EJECT
-                } else {
-                    AIR_STATE_WAIT_STOP
-                };
+            let next = if aircraft_landed(
+                entity,
+                status.on_bridge(),
+                sim.map.resolved_terrain.as_ref(),
+            ) {
+                AIR_STATE_EJECT
+            } else {
+                AIR_STATE_WAIT_STOP
+            };
             if let Some(mission) = sim.substrate.entities.mission_mut(id) {
                 mission.set_handler_state(next);
             }
