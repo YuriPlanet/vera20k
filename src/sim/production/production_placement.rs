@@ -568,9 +568,10 @@ pub fn place_production_with_overlays<'k>(
         ) {
             return Err(CommandRefusal::CannotPlace);
         }
-        let exit = super::production_queue::exit_produced_object(
+        let (exit, clone_ticket) = super::production_queue::exit_paid_product(
             sim,
             rules,
+            super::FactoryHolder::House(owner_id, category),
             producer,
             entity_id,
             (0, 0),
@@ -620,6 +621,7 @@ pub fn place_production_with_overlays<'k>(
                 cancellation,
                 effects,
             );
+            super::production_queue::finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
         } else if is_building {
             // House4FB5BA returns immediately for a refused building
             // exit (RTTI6). The completed product stays paid and held;
@@ -1371,7 +1373,6 @@ impl Simulation {
         if debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).build_anywhere {
             return Vec::new();
         }
-        let owner_name = self.interner.resolve(owner);
         let has_mobile = rules.has_mobile_base_normal();
         let mut cells = std::collections::BTreeSet::new();
         for category in [
@@ -1400,7 +1401,7 @@ impl Simulation {
                     &self.session,
                     &self.house_alliances,
                     rules,
-                    owner_name,
+                    owner,
                 ) {
                     continue;
                 }
@@ -1607,7 +1608,7 @@ pub(crate) fn entity_provides_build_area_for_relation(
     }
 }
 
-/// Relation-from-owner-name wrapper used by callers that only have a name.
+/// Relation-from-owner-id wrapper for callers with an [`InternedId`].
 pub(crate) fn entity_provides_build_area_for_owner(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
@@ -1616,12 +1617,16 @@ pub(crate) fn entity_provides_build_area_for_owner(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     rules: &RuleSet,
-    owner: &str,
+    owner: InternedId,
 ) -> bool {
-    let provider_owner = interner.resolve(entity.owner());
-    let own = provider_owner.eq_ignore_ascii_case(owner);
+    let own = entity.owner() == owner;
     // The provider checks its alliance with the placing house.
-    let allied = !own && is_allied_with(alliances.as_map(), provider_owner, owner);
+    let allied = !own
+        && is_allied_with(
+            alliances.as_map(),
+            interner.resolve(entity.owner()),
+            interner.resolve(owner),
+        );
     entity_provides_build_area_for_relation(entity, status, existing, session, rules, own, allied)
 }
 
@@ -1711,11 +1716,11 @@ impl BuildAreaProviders {
             }
             let mut state = owner_state[idx];
             if state == 0 {
-                let ent_name = interner.resolve(ent_owner);
-                state = if ent_name.eq_ignore_ascii_case(owner_name) {
-                    2
-                } else if (has_mobile || build_off_ally)
-                    && is_allied_with(alliances.as_map(), ent_name, owner_name)
+                // `owner_state[owner_idx]` is pre-seeded to `2` (`own`), and
+                // `StringInterner` is case-insensitive, so any unvisited ID is
+                // a distinct house.
+                state = if (has_mobile || build_off_ally)
+                    && is_allied_with(alliances.as_map(), interner.resolve(ent_owner), owner_name)
                 {
                     3
                 } else {
@@ -1851,13 +1856,12 @@ pub fn is_within_build_area(
         let Some(e) = slot.entity() else {
             continue;
         };
-        let provider_owner = interner.resolve(slot.owner());
-        let own = owner_id.is_some_and(|id| slot.owner() == id)
-            || provider_owner.eq_ignore_ascii_case(owner);
+        let own = owner_id.is_some_and(|id| slot.owner() == id);
         if category == EntityCategory::Structure && !own && !build_off_ally {
             continue;
         }
-        let allied = !own && is_allied_with(alliances.as_map(), provider_owner, owner);
+        let allied = !own
+            && is_allied_with(alliances.as_map(), interner.resolve(slot.owner()), owner);
         if !own && !allied {
             continue;
         }

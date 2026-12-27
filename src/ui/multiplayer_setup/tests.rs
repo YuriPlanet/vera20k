@@ -1234,8 +1234,24 @@ fn lan_chat_row_matches_the_online_room_at_every_size() {
             let lan_dialog = dialog(host, SetupFlavor::Lan, true);
             let lan = MultiplayerSetupLayout::new(lan_dialog, w, h, true);
             let at = format!("{w}x{h} host={host}");
-            assert_eq!(lan.chat_log, online.chat_log, "{at}: log");
-            assert_eq!(lan.chat_text(lan_dialog), online.chat, "{at}: input");
+            let review = lan.lan_ai_rect(lan_dialog, LAN_AI_REVIEW);
+            let input = lan.chat_text(lan_dialog);
+            if let Some(review) = review.filter(|review| review.y != online.chat.y) {
+                // Their own row, off the foot of the log and over the edit.
+                assert_eq!(input, online.chat, "{at}: input");
+                let (log, whole) = (lan.chat_log, online.chat_log);
+                assert_eq!((log.x, log.y, log.w), (whole.x, whole.y, whole.w), "{at}: log");
+                assert!(log.y + log.h < review.y, "{at}: AI row clears the log");
+                assert!(review.y + review.h <= input.y, "{at}: AI row clears the input");
+                assert!(lan.chat_visible_rows() >= 3, "{at}: the log stays readable");
+            } else if let Some(review) = review {
+                assert_eq!(lan.chat_log, online.chat_log, "{at}: log");
+                assert_eq!(input.x,online.chat.x);
+                assert_eq!(input.y,online.chat.y);
+                assert!(input.x+input.w<=review.x,"{at}: AI controls clear input");
+            } else {
+                assert_eq!(lan.chat_text(lan_dialog),online.chat,"{at}: input");
+            }
             assert_eq!(lan.chat_send(lan_dialog), online.emote, "{at}: send key");
             let input = lan.chat_text(lan_dialog);
             let key = lan.chat_send(lan_dialog).expect("the LAN send key");
@@ -1843,4 +1859,43 @@ fn setup_retains_native_row_identity_across_columns() {
         }
     }
     assert_eq!(SetupColumn::decode(0x6A9), None);
+}
+
+
+#[test]
+fn lobby_automation_ui_controls_are_separate_from_ready_and_nonoverlapping() {
+    if !cfg!(any(target_os="windows",target_os="linux",target_os="macos")) {return;}
+    for (host,(w,h)) in [true,false].into_iter()
+        .flat_map(|host|[(800,600),(1024,768),(1280,720),(1920,1080)].map(|size|(host,size))) {
+        let mut view=vera_room_view();
+        view.dialog=dialog(host,SetupFlavor::Lan,true);
+        let layout=MultiplayerSetupLayout::new(view.dialog,w,h,true);
+        let mut opening=layout.clone();
+        assert!(!opening.chat_log_expanded());
+        opening.chat_log.y-=1;
+        opening.chat_log.h+=1;
+        assert!(opening.chat_log_expanded(),"the drawer covers the roster from its first pixel");
+        let input=layout.chat_text(view.dialog);
+        let review=layout.lan_ai_rect(view.dialog,LAN_AI_REVIEW).expect("shown at every size");
+        let mut previous=if review.y==input.y {input.x+input.w} else {layout.chat_log.x};
+        for id in LAN_AI_CONTROLS {
+            if id==LAN_AI_FILE && !host {
+                assert!(layout.lan_ai_rect(view.dialog,id).is_none());
+                assert!(!view.enabled(id));
+                continue;
+            }
+            let rect=layout.lan_ai_rect(view.dialog,id).expect("desktop modern LAN AI control");
+            assert!(rect.x>=previous && rect.w>0);
+            previous=rect.x+rect.w;
+            assert!(view.enabled(id));
+            assert!(matches!(action(&view,RoomBox::GameOptions,PageEvent::Activated(id)),
+                Some(SetupAction::LanAutomation(found)) if found==id));
+        }
+        view.locked=true;
+        assert!(!view.enabled(LAN_AI_ACCEPT));
+        view.locked=false;
+        view.dialog=dialog(host,SetupFlavor::Wol,true);
+        assert!(!view.enabled(LAN_AI_ACCEPT));
+        assert!(layout.lan_ai_rect(view.dialog,LAN_AI_REVIEW).is_none());
+    }
 }

@@ -208,8 +208,15 @@ module (merge timers into one function).
   shared by one module order or by consecutive same-target commands of one house (a
   click); `OrderRefused` (1043, global) for a refused command, once per actor or once
   with subject 0 and `id` the type for a house-wide command, `house` the issuer, `value2`
-  the `RefuseReason`. Both for player commands and module orders, raised after the
-  receiver in `apply_one_due_command`, and only when a module trigger listens. The
+  the `RefuseReason`. A command applied with no actor subjects also raises the local
+  provisional `OrderSucceeded` (1056, global, not an RFC-frozen number) once: subject
+  0, `house` the issuer, `value` the command, `other`/`cell` the target, `value2` the
+  same serial as `Commanded`, and `id` the issuer (`Player` 0 or `SimModule` 2). Only a
+  `StandardPlayer` seat can listen to it; other modules get `Unsupported`.
+  Actor commands keep per-actor `Commanded` and never raise it, and a refusal raises
+  only `OrderRefused`. All three are module-trigger events, not new client-forwarded
+  `SimEvent` kinds, raised for player commands and module orders after the receiver
+  in `apply_one_due_command`, and only when a module trigger listens. The
   receiver (`apply_command_with_overlays`) returns `Result<(), CommandRefusal>`:
   MEGAMISSION actor gate `Gone`, token gate `IllegalTarget`; `CommandAllowed` and
   `ProductionQueued` vetoes `Vetoed`; PRODUCE without a factory (or, for a module
@@ -589,7 +596,9 @@ Items 1 and 2 of the control-point plan:
 - New events from 1000 in appendix order, 4.3 then 4.4 then 4.5: `TakeDamage` =
   1000, `Killed` = 1004, `Fire` = 1005, `Birth` = 1011, `TransportEntered` = 1012,
   `PassengerAdded` = 1014, `HouseTransferred` = 1019, `Timer` = 1023,
-  `SuperWeaponLaunched` = 1024, `Commanded` = 1016, `OrderRefused` = 1043; polls 1026..1030 (`PropertyPoll`, `HousePowerPoll`,
+  `SuperWeaponLaunched` = 1024, `Commanded` = 1016, `OrderRefused` = 1043;
+  local provisional `OrderSucceeded` = 1056 (not RFC 100056; actor commands keep
+  `Commanded` and do not raise it); polls 1026..1030 (`PropertyPoll`, `HousePowerPoll`,
   `ModifierCountPoll`, `DistancePoll`, `VariablePoll`); decision-only 1031..1036
   (`ProductionAllowed` 1031, `ProductionQueued` 1032, `Defeat` 1033, `CommandAllowed`
   1034, `Launch` 1035, `ProjectileFrame` 1036); unit-level decision-only events
@@ -1023,6 +1032,44 @@ each other while people watch.
   `src/app/frontend/desktop_options/tests.rs`, `src/ui/skirmish_shell/page.rs`,
   `src/ui/multiplayer_setup/tests.rs`, `src/app/spawn_probe.rs`, and
   `src/app/ui_modules/mod.rs`.
+
+## Done (Copilot interface `vera:copilot@1.0`)
+
+- A Copilot guest is a module the host chose to run as a standard player: the local
+  player's own Copilot (`src/sim/ext_modules/player_proxy.rs`,
+  `offline_async/player_worker.rs`) or a bot seat with `BotSeatPolicy::StandardPlayer`.
+  It loads through `SimModule::load_copilot` (`World::Copilot`), which links all of
+  `vera:sim@1.0` plus the provisional imports of `vera:copilot@1.0`:
+  `snapshot_capture`, `copilot_intents`, `async_submit`, `async_receipt` and
+  `order_at` (`abi::COPILOT_IMPORTS`, `crates/wasm-ext/src/copilot_host.rs`).
+- A standard bot seat also reads these properties, which do not exist for any other
+  module (`abi::standard_only_property`): a TechnoType's `BuildCost`; an object's
+  `VisibleBombAttachment`, and in a `find` whose viewpoint is an own unit `CanEnter`,
+  the own carriers it may enter with order 25; a house's `PerFactoryQueues` and
+  `UsesPerFactoryQueues`; and `Factory.<Kind>.Exists`, `.Generation`, `.BalanceOwed`,
+  `.Suspended` and `.OnHold` of its own house. An own building answers every
+  `Factory.<Kind>` property for the queue of that building, `.Waiting` for the demands
+  of it alone, `NativeFactory.*` for its native factory and `IsPrimaryFactory`.
+- `rules.wasm`, `ui.wasm`, map modules and ordinary bots never see that interface: a
+  module of theirs that imports it does not load, and their import tables are unchanged.
+- The operation budgets are the same as everywhere else. One call of an asynchronous
+  worker may use 100 bot frame budgets (`offline_async::CALL_BUDGET`), then it stops.
+- Offline, the player's Copilot may give orders 0 to 3, 6 and 21 (Forces), 9 and 11
+  (Production), 12 (Placement) and 19 (Abilities), each within the permission the player
+  granted. Order 6 presses the deploy key for one infantryman or vehicle, with the key's
+  own checks: an MCV becomes its yard. It empties no building or aircraft. On a LAN only
+  order 0 passes.
+- `log` of an asynchronous worker goes to the log file (target `copilot`), 8 lines of 160
+  characters per call, and never to the players' message list.
+- Offline, the player's Copilot and the external bridge need `[VERA]
+  AutomationAllowed=yes` in the player's `VERA.INI`. On a LAN every player of the room
+  accepts the host's module by its SHA-256 instead, which leaves the room's Allow
+  Automation, and so every other module, as it was. An option changed after the first
+  Start needs a new review: the next Start publishes one.
+- When another player leaves a LAN match, the Copilot stops for the rest of it. A Move it
+  already queued still runs, as any player order does.
+- Tests: `sandbox_tests.rs` (`only_a_copilot_guest_may_import_the_copilot_interface`),
+  `standard_reads_tests.rs`, `startup_handshake_tests.rs`, `lan_service/automation.rs`.
 
 ## Done (Phobos parts of a type conversion, RFC 0.6.11)
 

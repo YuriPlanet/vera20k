@@ -3317,12 +3317,29 @@ impl App {
         }
         .with_accepted_random_map(accepted_random_map)
         .with_start_staging(rematch_staging);
-        state.frontend.chrome.set_shell_route(ShellRoute::Skirmish);
-        state.frontend.chrome.set_first_paint_slide(None);
-        state.shell_art.clear_map_preview();
+        Self::prepare_skirmish_loading_handoff(
+            &mut state.frontend.chrome,
+            &mut state.shell_art,
+            &mut state.match_state.input,
+            ShellRoute::Skirmish,
+        );
         crate::app::loading::pump::begin_loading(state, request);
-        state.match_state.input.set_zoom_immediate(1.0);
         Ok(())
+    }
+
+    /// Shared frontend-to-loading handoff for both ordinary Skirmish Start Game
+    /// (`ShellRoute::Skirmish`) and hidden tactical capture (`ShellRoute::MainMenu`,
+    /// which intentionally bypasses the 0x102 Start Game input/slide transaction).
+    pub(crate) fn prepare_skirmish_loading_handoff(
+        chrome: &mut crate::app::frontend::shell_chrome::ShellChromeOwner,
+        shell_art: &mut ShellArt,
+        input: &mut MatchInputState,
+        return_route: ShellRoute,
+    ) {
+        chrome.set_shell_route(return_route);
+        chrome.set_first_paint_slide(None);
+        shell_art.clear_map_preview();
+        input.set_zoom_immediate(1.0);
     }
 
     /// One pointer message on the Skirmish page (`down`: `None` moves). The

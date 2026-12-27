@@ -339,6 +339,13 @@ fn keep(at: (i32, i32), size: (i32, i32)) -> Keep {
 // ---------------------------------------------------------------- scenarios
 
 #[test]
+fn a_forward_edge_is_costlier_than_the_sheltered_core() {
+    let scene = Scene { threats: vec![(60, 30)], ..plain_scene() };
+    assert!(exposure_penalty(&scene, (46, 30)) > 10 * SHORE_POINTS);
+    assert_eq!(exposure_penalty(&scene, (25, 30)), 0);
+}
+
+#[test]
 fn a_raid_at_the_lab_outweighs_room_for_walls_and_three_towers() {
     let scene = Scene {
         defenses: vec![(31, 23), (32, 22), (33, 24)],

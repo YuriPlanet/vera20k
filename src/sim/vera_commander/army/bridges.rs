@@ -8,6 +8,9 @@ const BLOW_KEEP: i64 = 500;
 const DECK_MOST: usize = 96;
 /// Frames it fires on one bridge before it looks at it afresh.
 const BLOW_FRAMES: u32 = 600;
+// An approach can consume most of the deck ambush window. Ordinary
+// bridges roll against BridgeStrength on every hit, so allow a sustained salvo.
+const CHANNEL_FRAMES: u32 = 2400;
 /// Frames its engineers leave a bridge it broke broken, and how near that
 /// bridge's deck cell a hut of it stands, in cells.
 const BLOWN_FRAMES: u32 = 18000;
@@ -40,6 +43,179 @@ fn deck_of(sim: &Simulation, cell: (u16, u16)) -> Vec<(u16, u16)> {
         }
     }
     deck
+}
+
+// A high bridge has a separate deck. Only a solid low span between
+// distinct water components can open a new sea route.
+fn low_span(sim: &Simulation, cell: (u16, u16)) -> bool {
+    // The direction metadata survives collapse. Read the live overlay,
+    // just as the damage dispatcher does for both ordinary bridge families.
+    let overlay = sim.overlay_grid().and_then(|grid| grid.cell(cell.0, cell.1).overlay_id);
+    standing_span(overlay)
+}
+
+fn standing_span(overlay: Option<u16>) -> bool {
+    use crate::sim::bridge_state::{ordinary, ramp_repair::Family};
+    overlay.is_some_and(|id| ordinary::standing(i32::from(id), Family::Low)
+        || ordinary::standing(i32::from(id), Family::High))
+}
+
+#[test]
+fn collapsed_wood_and_concrete_overlays_end_the_breach() {
+    for (standing, collapsed) in [(80,100),(89,101),(211,231),(220,232)] {
+        assert!(standing_span(Some(standing)));
+        assert!(!standing_span(Some(collapsed)));
+    }
+    assert!(!standing_span(None));
+}
+
+fn joins_water(here: ZoneId, a: ZoneId, b: ZoneId) -> Option<ZoneId> {
+    if a == ZONE_INVALID || b == ZONE_INVALID || a == b { return None; }
+    if here == a { Some(b) } else if here == b { Some(a) } else { None }
+}
+
+#[test]
+fn a_channel_requires_two_separate_seas_including_the_ships_own() {
+    assert_eq!(joins_water(1,1,2), Some(2));
+    assert_eq!(joins_water(2,1,2), Some(1));
+    assert_eq!(joins_water(1,1,1), None);
+    assert_eq!(joins_water(3,1,2), None);
+    assert_eq!(joins_water(1,1,ZONE_INVALID), None);
+}
+
+// Take the first commander turn after each 180-frame boundary. A shorter
+// fixed window can fall between every pair of turns for a slower commander.
+fn channel_scan_due(frame: u32, think_frames: i32) -> bool {
+    frame % 180 < think_frames.max(1) as u32
+}
+
+#[test]
+fn naval_scans_cannot_miss_the_window_between_turns() {
+    for interval in [1u32, 17, 30, 45, 60, 77, 180, 240] {
+        for offset in 0..interval {
+            for frame in (offset..1080).step_by(interval as usize) {
+                let crossed = frame < interval || (frame - interval) / 180 != frame / 180;
+                assert_eq!(channel_scan_due(frame, interval as i32), crossed);
+            }
+        }
+    }
+    let scans: Vec<_> = (32..540).step_by(60).filter(|&f| channel_scan_due(f, 60)).collect();
+    assert_eq!(scans, [32, 212, 392]);
+}
+
+// A naval passage is independent of shelling a crowded bridge deck.
+// Search once per nearby fleet, then verify only the chosen span on later thinks.
+fn channel(
+    sim: &Simulation,
+    profiles: &Profiles,
+    ships: &[&Own],
+    view: &View,
+    goal: (u16, u16),
+    current: Option<(u16, u16)>,
+) -> Option<((u16, u16), u64, (u16, u16))> {
+    if !sim.session().game_options().bridges_destroyable {
+        return None;
+    }
+    let water = sim.zone_grid()?.map_for(MovementZone::Water)?;
+    let mut searched = Vec::new();
+    let mut best = None;
+    for &ship in ships.iter().filter(|u| u.kind == Kind::Naval) {
+        let Some(gun) = profiles.get(ship.type_id) else {
+            continue;
+        };
+        if gun.underwater || !gun.hits_land || gun.bridge_blow <= 0 || !gun.hits_ground() {
+            continue;
+        }
+        let Some(sea) = reach_at(sim, MovementZone::Water, ship.cell) else {
+            continue;
+        };
+        if current.is_none() {
+            if searched.iter().any(|&(zone, cell)| {
+                zone == sea.component() && distance_sq(ship.cell, cell) < 16 * 16
+            }) {
+                continue;
+            }
+            if searched.len() >= 6 {
+                break;
+            }
+            searched.push((sea.component(), ship.cell));
+        }
+        let r = gun.ground_range.clamp(1, 24);
+        let center = current.unwrap_or(ship.cell);
+        let scan: i16 = if current.is_some() { 0 } else { 36 };
+        for dx in -scan..=scan {
+            for dy in -scan..=scan {
+                let at = (
+                    center.0.saturating_add_signed(dx),
+                    center.1.saturating_add_signed(dy),
+                );
+                let dist = distance_sq(ship.cell, at);
+                if dist > 40 * 40 || !low_span(sim, at) {
+                    continue;
+                }
+                for (x, y) in [(1i16, 0i16), (0, 1)] {
+                    let offset = |d: i16| {
+                        (
+                            at.0.saturating_add_signed(x * d),
+                            at.1.saturating_add_signed(y * d),
+                        )
+                    };
+                    if !low_span(sim, offset(-1)) || !low_span(sim, offset(1)) {
+                        continue;
+                    }
+                    let side = |d| {
+                        let cell = offset(d);
+                        water.zone_at(cell.0, cell.1, MovementLayer::Ground)
+                    };
+                    let Some(other) = joins_water(sea.component(), side(-2), side(2)) else {
+                        continue;
+                    };
+                    let far = Reach::new(MovementZone::Water, other);
+                    let opens = |cell| !reaches(sim, sea, cell, r) && reaches(sim, far, cell, r);
+                    let threat = view.contacts().any(|e| {
+                        e.kind == Kind::Naval
+                            && water.zone_at(e.cell.0, e.cell.1, MovementLayer::Ground) == other
+                            && distance_sq(e.cell, view.base_center) <= 40 * 40
+                    });
+                    if !threat
+                        && !opens(goal)
+                        && !view.seen.iter().any(|e| {
+                            e.kind.building() && distance_sq(e.cell, at) <= 64 * 64 && opens(e.cell)
+                        })
+                    {
+                        continue;
+                    }
+                    let sign = if side(2) == sea.component() { 1 } else { -1 };
+                    let safe = |cell| {
+                        !view.contacts().any(|e| {
+                            profiles.get(e.type_id).is_some_and(|p| {
+                                p.rate_vs(gun) > 0
+                                    && p.ground_range > 0
+                                    && distance_sq(e.cell, cell)
+                                        <= p.ground_range
+                                            .min(if p.underwater { 8 } else { 32 })
+                                            .pow(2)
+                            })
+                        })
+                    };
+                    let pos = if dist <= r * r && safe(ship.cell) {
+                        ship.cell
+                    } else {
+                        let Some(pos) = (3..=r as i16).rev().map(|d| offset(sign * d)).find(|&c| {
+                            water.zone_at(c.0, c.1, MovementLayer::Ground) == sea.component()
+                                && safe(c)
+                        }) else {
+                            continue;
+                        };
+                        pos
+                    };
+                    let key = (!threat, ship.cell != pos, dist, at, ship.id, pos);
+                    best = Some(best.map_or(key, |old| std::cmp::min(old, key)));
+                }
+            }
+        }
+    }
+    best.map(|(_, _, _, at, id, pos)| (at, id, pos))
 }
 
 /// Whether its land army at `home` (of `reach`) reaches the enemy at `to`
@@ -82,14 +258,16 @@ pub(super) fn blow_bridges(
     home_reach: Option<Reach>,
     enemy_home: Option<(u16, u16)>,
     units: &[&Own],
+    tuning: &BrainTuning,
     log: &mut Vec<String>,
 ) {
     let frame = view.frame;
+    let loaded_decks = tuning.blow_bridges;
     state
         .blown
         .retain(|&(_, at)| frame.saturating_sub(at) < BLOWN_FRAMES);
     if let Some((cell, from)) = state.blowing {
-        if !deck_at(sim, cell) {
+        if !low_span(sim, cell) && (!loaded_decks || !deck_at(sim, cell)) {
             log.push(format!(
                 "the bridge at {:?} fell under its fire after {} frames",
                 cell,
@@ -97,8 +275,6 @@ pub(super) fn blow_bridges(
             ));
             state.blown.push((cell, frame));
             state.blowing = None;
-        } else if frame.saturating_sub(from) > BLOW_FRAMES {
-            stop_blowing(state, frame, "its time is up", log);
         }
     }
     // The enemy on each deck: the deck, its worth and where it stands.
@@ -107,7 +283,7 @@ pub(super) fn blow_bridges(
     for enemy in view
         .seen
         .iter()
-        .filter(|enemy| enemy.on_bridge && enemy.kind.fights())
+        .filter(|enemy| loaded_decks && enemy.on_bridge && enemy.kind.fights())
     {
         let Some(profile) = profiles.get(enemy.type_id) else {
             continue;
@@ -129,6 +305,23 @@ pub(super) fn blow_bridges(
         cease_fire(state, orders, units, &[]);
         return;
     };
+    let channel = if bridges.is_empty() && (state.blowing.is_some() || channel_scan_due(frame, tuning.think_frames)) {
+        channel(sim, profiles, units, view, to, state.blowing.map(|b| b.0))
+    } else {
+        None
+    };
+    // A fleet can be opening a channel even when deck attacks are enabled.
+    let budget = if channel.is_some() { CHANNEL_FRAMES } else { BLOW_FRAMES };
+    if state.blowing.is_some_and(|(_, from)| frame.saturating_sub(from) > budget) {
+        stop_blowing(state, frame, "its time is up", log);
+        if channel.is_some() {
+            cease_fire(state, orders, units, &[]);
+            return;
+        }
+    }
+    if let Some((cell, _, _)) = channel {
+        bridges.push((deck_of(sim, cell), 0, vec![cell]));
+    }
     // Why it stops firing on the bridge it fired on, should it stop.
     let mut why = "no enemy it sees stands on it";
     for (deck, worth, cells) in bridges {
@@ -150,12 +343,23 @@ pub(super) fn blow_bridges(
             skip("its own units stand on it");
             continue;
         }
-        if worth
-            < if firing.is_some() {
-                BLOW_KEEP
-            } else {
-                BLOW_VALUE
-            }
+        let passage = channel.map(|c| c.0).filter(|at| deck.contains(at));
+        if let Some(at) = passage
+            && (view
+                .own
+                .iter()
+                .any(|u| u.kind != Kind::Naval && distance_sq(u.cell, at) <= 16)
+                || view.allies.iter().any(|u| distance_sq(u.cell, at) <= 16))
+        {
+            continue;
+        }
+        if passage.is_none()
+            && worth
+                < if firing.is_some() {
+                    BLOW_KEEP
+                } else {
+                    BLOW_VALUE
+                }
         {
             skip("too little of the enemy stands on it");
             continue;
@@ -166,13 +370,31 @@ pub(super) fn blow_bridges(
             (cells.iter().map(|cell| i64::from(cell.0)).sum::<i64>() / count) as u16,
             (cells.iter().map(|cell| i64::from(cell.1)).sum::<i64>() / count) as u16,
         );
-        let Some(target) = firing.or_else(|| {
+        let Some(target) = passage.or(firing).or_else(|| {
             deck.iter()
                 .copied()
                 .min_by_key(|&cell| (distance_sq(cell, middle), cell))
         }) else {
             continue;
         };
+        if let Some((at, id, pos)) = channel {
+            let Some(ship) = units.iter().copied().find(|u| u.id == id) else {
+                continue;
+            };
+            if !spare_bridge(sim, dangers, reach, view.base_center, to, &deck) {
+                continue;
+            }
+            state.blowing.get_or_insert((at, frame));
+            if ship.cell != pos {
+                cease_fire(state, orders, units, &[]);
+                orders.move_to_exact(state, ship, pos);
+            } else {
+                cease_fire(state, orders, units, &[ship]);
+                orders.fire_at_cell(state, &[ship], at);
+            }
+            orders.hold(id);
+            return;
+        }
         let shooters: Vec<&Own> = units
             .iter()
             .copied()
@@ -207,6 +429,9 @@ pub(super) fn blow_bridges(
         }
         cease_fire(state, orders, units, &shooters);
         orders.fire_at_cell(state, &shooters, target);
+        for ship in shooters.iter().filter(|u| u.kind == Kind::Naval) {
+            orders.hold(ship.id);
+        }
         return;
     }
     stop_blowing(state, frame, why, log);
@@ -242,7 +467,14 @@ fn cease_fire(state: &mut ArmyState, orders: &mut Orders<'_>, units: &[&Own], ke
         .collect();
     if !firing.is_empty() {
         let post = state.rally;
-        orders.move_to(state, &firing, post);
+        for unit in &firing {
+            if unit.kind == Kind::Naval {
+                orders.push([Command::Stop { entity_id: unit.id }]);
+                state.orders.remove(&unit.id);
+            } else {
+                orders.move_to(state, &[*unit], post);
+            }
+        }
     }
 }
 
@@ -278,13 +510,7 @@ pub(super) fn engineers(
     mends: &super::reach::Mends,
     log: &mut Vec<String>,
 ) {
-    let safe = |cell: (u16, u16)| {
-        !view.seen.iter().chain(view.formation_members().filter(|_| tuning.next_gen)).any(|enemy| {
-            (enemy.kind.fights() && distance_sq(enemy.cell, cell) <= 64)
-                || ((enemy.kind == Kind::Defense || !enemy.cargo.is_empty())
-                    && distance_sq(enemy.cell, cell) <= 100)
-        })
-    };
+    let safe = |cell| super::super::safe_for_engineer(view, tuning.next_gen, cell);
     let frame = view.frame;
     let cut_off = state.land_reach == Some(false);
     if tuning.next_gen {
@@ -292,7 +518,7 @@ pub(super) fn engineers(
             if view.unit(id).is_some_and(|u| !u.in_team && !u.docked && u.kind == Kind::Engineer)
                 && !state.boarding.contains_key(&id)
                 && view.contact(trip.hut).is_some_and(|e|
-                    view.enemies.contains(&e.owner) && sim.interner().resolve(e.type_id).eq_ignore_ascii_case("CAOUTP"))
+                    view.enemies.contains(&e.owner) && profiles.get(e.type_id).is_some_and(|p| p.tech_site == Some(TechSite::Outpost)))
             {
                 orders.push([Command::Stop { entity_id: id }]);
             }
@@ -306,7 +532,10 @@ pub(super) fn engineers(
     // Engineers on their way into a carrier are its repairers.
     let boarding: Vec<u64> = state.boarding.keys().copied().collect();
     let mut claimed_huts: Vec<u64> = Vec::new();
-    let mut claimed_tech: Vec<u64> = Vec::new();
+    // The passenger can step ashore and start a capture on this very turn.
+    let mut claimed_tech: Vec<u64> = state.tech_ride.iter().filter(|r| !r.returning).map(|r| r.target)
+        .chain(state.hut_trips.iter().filter(|(id, _)| orders.held(**id)).map(|(_, t)| t.hut))
+        .collect();
     let mut claimed_repairs: Vec<u64> = Vec::new();
     // Engineers already mid-trip keep first pick so two engineers do not swap
     // targets mid-walk when another spawns.
@@ -317,6 +546,7 @@ pub(super) fn engineers(
             unit.kind == Kind::Engineer
                 && !unit.in_team
                 && !unit.docked
+                && !orders.held(unit.id)
                 && !boarding.contains(&unit.id)
         })
         .collect();
@@ -370,8 +600,9 @@ pub(super) fn engineers(
             (
                 current_trip != Some(tech.0),
                 tuning.next_gen && view.contact(tech.0).is_some_and(|o| view.enemies.contains(&o.owner)),
-                !(tuning.next_gen && distance_sq(tech.1, engineer.cell) <= 96 * 96
-                    && super::super::tech_power(sim, rules, tech.0)),
+                !(tuning.next_gen && super::super::prefers_tech_power(
+                    sim, rules, tech.0, distance_sq(tech.1, engineer.cell),
+                )),
                 distance_sq(tech.1, engineer.cell),
                 tech.0,
             )
@@ -495,12 +726,9 @@ pub(super) fn engineers(
                     .interner()
                     .object_type(b.type_id, rules)
                     .is_some_and(|obj| {
-                        let eng_repairable = if rules.ares() {
-                            obj.building_type_ext().engineer_repairable(obj.repairable)
-                        } else {
-                            obj.repairable
-                        };
-                        !obj.naval && !obj.is_1x1_with_undeploy() && eng_repairable
+                        !obj.naval
+                            && !obj.is_1x1_with_undeploy()
+                            && obj.is_engineer_repairable(rules.ares())
                     });
                 repairable.then_some((profile.cost, b.id, b.cell))
             })
@@ -863,14 +1091,17 @@ pub(super) fn engineer_goes(
     true
 }
 
-fn deniable(name: &str) -> bool {
-    ["CAOILD", "CAAIRP", "CATHOSP", "CAMACH"].iter().any(|id| name.eq_ignore_ascii_case(id))
-}
-
-#[test]
-fn only_deny_captured_economic_and_support_sites() {
-    for id in ["CAOILD", "CAAIRP", "CATHOSP", "CAMACH"] { assert!(deniable(id)); }
-    for id in ["CABHUT", "CAOUTP", "CAHOSP", "GACNST"] { assert!(!deniable(id)); }
+// The passenger is absent from the army view while in transit. The convoy
+// still reserves the building until it abandons the trip or unloads.
+fn pursuing_capture(view: &View, state: &ArmyState, site: &Seen) -> bool {
+    state
+        .tech_ride
+        .is_some_and(|ride| !ride.returning && ride.target == site.id)
+        || state.hut_trips.values().any(|trip| trip.hut == site.id)
+        || view
+            .own
+            .iter()
+            .any(|u| u.kind == Kind::Engineer && distance_sq(u.cell, site.cell) <= 12 * 12)
 }
 
 // Prefer recapture. Deny the bonus only when a recent attempt failed or the
@@ -882,13 +1113,11 @@ fn deny_after_capture_check(failed: bool, defended: bool, engineer: bool) -> boo
 /// An earlier attack can continue between salvos even without a new order.
 /// Check after engineers have picked their sites, including trips begun now.
 pub(super) fn protect_recapture(
-    sim: &Simulation, view: &View, state: &mut ArmyState, orders: &mut Orders<'_>,
+    view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
 ) {
     let protected: BTreeSet<_> = view.seen.iter()
-        .filter(|site| site.kind.building() && deniable(sim.interner().resolve(site.type_id)))
-        .filter(|site| state.hut_trips.values().any(|trip| trip.hut == site.id)
-            || view.own.iter().any(|u| u.kind == Kind::Engineer
-                && distance_sq(u.cell, site.cell) <= 12 * 12))
+        .filter(|site| profiles.get(site.type_id).is_some_and(|p| p.tech_site == Some(TechSite::Support)))
+        .filter(|site| pursuing_capture(view, state, site))
         .map(|site| site.id)
         .collect();
     if protected.is_empty() {
@@ -905,14 +1134,13 @@ pub(super) fn protect_recapture(
 }
 
 pub(super) fn deny_enemy_tech(
-    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
+    view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
 ) {
-    for site in view.contacts().filter(|e| !e.invulnerable && view.enemies.contains(&e.owner)
-        && (deniable(sim.interner().resolve(e.type_id))
-            || sim.interner().resolve(e.type_id).eq_ignore_ascii_case("CAOUTP"))) {
-        let outpost = sim.interner().resolve(site.type_id).eq_ignore_ascii_case("CAOUTP");
-        let engineer = state.hut_trips.values().any(|trip| trip.hut == site.id)
-            || view.own.iter().any(|u| u.kind == Kind::Engineer && distance_sq(u.cell, site.cell) <= 12 * 12);
+    for site in view.contacts().filter(|e| !e.invulnerable && view.enemies.contains(&e.owner)) {
+        let Some(target) = profiles.get(site.type_id) else { continue };
+        let Some(role) = target.tech_site else { continue };
+        let outpost = role == TechSite::Outpost;
+        let engineer = pursuing_capture(view, state, site);
         let defended = view.contacts().any(|e| (e.kind.fights() || e.kind == Kind::Defense)
             && distance_sq(e.cell, site.cell) <= 64
             && profiles.get(e.type_id).is_some_and(|p| p.hits_ground()));
@@ -924,7 +1152,6 @@ pub(super) fn deny_enemy_tech(
         if !outpost && engineer {
             continue;
         }
-        let Some(target) = profiles.get(site.type_id) else { continue };
         let mut candidates: Vec<_> = view.army().filter(|u| start || continuing(u)).collect();
         candidates.sort_by_key(|u| (!continuing(u), u.kind != Kind::Naval, u.id));
         for u in candidates {
@@ -951,4 +1178,92 @@ fn recapture_has_priority_over_denying_tech() {
     assert!(!deny_after_capture_check(true, true, true));
     assert!(deny_after_capture_check(true, false, false));
     assert!(deny_after_capture_check(false, true, false));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn recapture_and_denial_use_the_benefits_of_renamed_sites() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use super::tests::{engineer_at, huts_view};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=RIG\n1=WORKSHOP\n2=CLINIC\n3=STRIP\n4=PORT\n5=CAOILD\n6=HOME\n7=HUT\n8=AASHOP\n\
+         [RIG]\nCapturable=yes\nNeedsEngineer=yes\nProduceCashAmount=20\n\
+         [WORKSHOP]\nCapturable=yes\nNeedsEngineer=yes\nUnitsGainSelfHeal=1\n\
+         [CLINIC]\nCapturable=yes\nNeedsEngineer=yes\nInfantryGainSelfHeal=1\n\
+         [STRIP]\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon2=Drop\n\
+         [AASHOP]\nCapturable=yes\nNeedsEngineer=yes\nUnitRepair=yes\nPrimary=AirGun\n\
+         [AirGun]\nRange=8\nDamage=60\nROF=20\nWarhead=AP\nProjectile=Flak\n\
+         [Flak]\nAA=yes\nAG=no\n\
+         [PORT]\nCapturable=yes\nNeedsEngineer=yes\nUnitRepair=yes\nPrimary=Gun\n\
+         [CAOILD]\nCapturable=yes\nNeedsEngineer=yes\n\
+         [HOME]\nCapturable=yes\nUnitRepair=yes\nPrimary=Gun\n\
+         [HUT]\nCapturable=yes\nNeedsEngineer=yes\nBridgeRepairHut=yes\nProduceCashAmount=5\n\
+         [SuperWeaponTypes]\n0=Drop\n[Drop]\nType=ParaDrop\n\
+         [VehicleTypes]\n0=TANK\n[TANK]\nStrength=400\nSpeed=6\nPrimary=Gun\n\
+         [Gun]\nRange=8\nDamage=60\nROF=20\nWarhead=AP\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 5, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let key = |name| sim.interner().get(name).unwrap();
+    let role = |name| profiles.get(key(name)).unwrap().tech_site;
+    for name in ["RIG", "WORKSHOP", "CLINIC", "STRIP", "AASHOP"] {
+        assert_eq!(role(name), Some(TechSite::Support), "{name}");
+    }
+    assert_eq!(role("PORT"), Some(TechSite::Outpost));
+    for name in ["CAOILD", "HOME", "HUT"] {
+        assert_eq!(role(name), None, "{name}");
+    }
+
+    let tank = Own {
+        type_id: key("TANK"),
+        kind: Kind::Vehicle,
+        category: crate::map::entities::EntityCategory::Unit,
+        ..engineer_at(1, (12, 10))
+    };
+    let mut view = huts_view(300, vec![tank], vec![]);
+    let enemy = key("Americans");
+    view.enemies.push(enemy);
+    view.seen.push(Seen {
+        id: 3, owner: enemy, type_id: key("RIG"), kind: Kind::Building,
+        cell: (18, 10), hp: 500, on_bridge: false, cargo: vec![], invulnerable: false,
+    });
+    let mut state = ArmyState::default();
+    state.hut_fails.push((3, 299));
+    let mut orders = Orders::new(view.owner, 300, 300);
+    deny_enemy_tech(&view, &profiles, &mut state, &mut orders);
+    assert_eq!(state.orders[&1].target, 3);
+    // The engineer may be inside a transport and absent from the visible army.
+    state.tech_ride = Some(crate::sim::commander_state::TechRide {
+        carrier: 12,
+        engineer: 2,
+        target: 3,
+        since: 300,
+        loaded: true,
+        returning: false,
+    });
+    let mut aboard = Orders::new(view.owner, 301, 301);
+    protect_recapture(&view, &profiles, &mut state, &mut aboard);
+    assert!(!state.orders.contains_key(&1));
+    assert!(aboard.into_groups().into_iter().flatten().any(|order|
+        matches!(order.payload, Command::Stop { entity_id: 1 })
+    ));
+    let mut reserved = Orders::new(view.owner, 302, 302);
+    deny_enemy_tech(&view, &profiles, &mut state, &mut reserved);
+    assert!(!state.orders.contains_key(&1));
+    state.tech_ride.as_mut().unwrap().returning = true;
+    deny_enemy_tech(&view, &profiles, &mut state, &mut reserved);
+    assert_eq!(state.orders[&1].target, 3);
+    state.tech_ride = None;
+    view.own.push(engineer_at(2, (17, 10)));
+    let mut orders = Orders::new(view.owner, 303, 303);
+    protect_recapture(&view, &profiles, &mut state, &mut orders);
+    assert!(!state.orders.contains_key(&1));
+    assert!(orders.into_groups().into_iter().flatten().any(|order|
+        matches!(order.payload, Command::Stop { entity_id: 1 })
+    ));
 }
