@@ -732,8 +732,14 @@ fn multi_tactics_two_prong_splits_fast_flank_wing_to_secondary_target() {
         "flank wing must split 3..=6 cohesive fast units, got {}",
         taken.len()
     );
-    let wing = state.hunt.as_ref().expect("flank wing stored in state.hunt");
-    assert_eq!(wing.target, 901, "flank wing should target secondary outer refinery");
+    let wing = state
+        .hunt
+        .as_ref()
+        .expect("flank wing stored in state.hunt");
+    assert_eq!(
+        wing.target, 901,
+        "flank wing should target secondary outer refinery"
+    );
     assert!(
         state.wave.len() >= 5,
         "main wave must remain strong after splitting flank wing"
@@ -746,7 +752,11 @@ fn multi_tactics_two_prong_splits_fast_flank_wing_to_secondary_target() {
     let taken2 = tactics::manage_flank_wing(
         &sim,
         &rules,
-        &huts_view(1230, survivor.iter().copied().cloned().collect(), Vec::new()),
+        &huts_view(
+            1230,
+            survivor.iter().copied().cloned().collect(),
+            Vec::new(),
+        ),
         &memory,
         &profiles,
         &tuning,
@@ -771,6 +781,263 @@ fn multi_tactics_two_prong_splits_fast_flank_wing_to_secondary_target() {
         !state.hunt_fails.is_empty(),
         "ended flank wing must record cooldown entry in hunt_fails"
     );
+    // The same arena with two widely separated economic targets.
+    let mut mass = tanks.clone();
+    for id in 13..=48 {
+        let mut t = mass[0].clone();
+        t.id = id;
+        mass.push(t);
+    }
+    let mut third = memory.objects[&901].clone();
+    third.cell = (15, 50);
+    memory.objects.insert(902, third);
+    let mut sites = buildings.clone();
+    sites.push((902, (15, 50), refn));
+    let mut adaptive = tuning.clone();
+    adaptive.next_gen = true;
+
+    let start = |count: u64, held: bool, docked: bool, front: bool| {
+        let mut state = ArmyState {
+            mode: Mode::Advance,
+            target: Some(900),
+            target_cell: (50, 10),
+            rally: (10, 10),
+            wave: (1..=count).collect(),
+            ..Default::default()
+        };
+        let mut v = huts_view(1200, mass[..count as usize].to_vec(), Vec::new());
+        let mut orders = Orders::new(v.owner, 1200, 1200);
+        if held {
+            orders.hold(1);
+        }
+        v.own[1].docked = docked;
+        if front {
+            state.fronts.push(crate::sim::commander_state::FrontOrder {
+                target: 901,
+                goal: (50, 40),
+                stage: (20, 25),
+                units: (101..=110).collect(),
+                since: 1100,
+                launch: Some(1150),
+            });
+        }
+        let taken = tactics::manage_flank_wing(
+            &sim,
+            &rules,
+            &v,
+            &memory,
+            &profiles,
+            &adaptive,
+            None,
+            &mut state,
+            &mut orders,
+            &v.army().collect::<Vec<_>>(),
+            &sites,
+            &mut Vec::new(),
+        );
+        assert!(state.hunt.is_some());
+        assert!(taken.len() * 2 < count as usize);
+        assert!(taken.iter().all(|id| !state.wave.contains(id)));
+        assert_eq!(taken.len() + state.wave.len(), count as usize);
+        (v, state)
+    };
+    assert!(start(23, false, false, false).1.far_flank.is_none());
+    assert!(start(24, false, false, false).1.far_flank.is_some());
+    for (held, docked, id) in [(true, false, 1), (false, true, 2)] {
+        let (_, reserved) = start(24, held, docked, false);
+        assert!(reserved.far_flank.is_none());
+        assert!(reserved.wave.contains(&id) && !on_flank(&reserved, id));
+    }
+    let (_, claimed) = start(48, false, false, true);
+    assert_eq!(claimed.hunt.unwrap().target, 902);
+    assert!(claimed.far_flank.is_none());
+    let (mut later, mut large) = start(48, false, false, false);
+    let a = large.hunt.as_ref().unwrap().clone();
+    let b = large.far_flank.as_ref().unwrap().clone();
+    assert_ne!(a.target, b.target);
+    assert!(a.units.len() > 6 && b.units.len() > 6);
+    assert!(a.units.iter().all(|id| !b.units.contains(id)));
+    assert!(
+        a.units
+            .iter()
+            .chain(&b.units)
+            .all(|&id| out_with_attack(&large, id))
+    );
+
+    // A mid-turn call to defend an ally releases both wings before hunts run.
+    let mut recalled = large.clone();
+    set_mode(&mut recalled, Mode::Gather, 1250);
+    prepare_flanks(&mut recalled, &adaptive);
+    assert!(recalled.hunt.is_none() && recalled.far_flank.is_none());
+    recalled.hunt = Some(a.clone());
+    set_mode(&mut recalled, Mode::Advance, a.frame);
+    prepare_flanks(&mut recalled, &adaptive);
+    assert!(recalled.hunt.is_none());
+    let mut previous = large.clone();
+    previous.hunt.as_mut().unwrap().units.reverse();
+    previous.mode = Mode::Retreat;
+    previous.mode_frame = 1220;
+    prepare_flanks(&mut previous, &adaptive);
+    assert!(
+        a.units
+            .iter()
+            .chain(&b.units)
+            .all(|&id| out_with_attack(&previous, id))
+    );
+    previous.mode = Mode::Advance;
+    previous.mode_frame = 1250;
+    prepare_flanks(&mut previous, &adaptive);
+    assert!(previous.hunt.is_none() && previous.far_flank.is_none());
+
+    // Only the first wing runs into a formation. Its outermost tank is
+    // the strategic representative, well away from the local fight.
+    for unit in &mut later.own {
+        if a.units.contains(&unit.id) {
+            unit.cell = a.cell;
+        }
+        if b.units.contains(&unit.id) {
+            unit.cell = b.cell;
+        }
+    }
+    assert_eq!(a.cell, (50, 40));
+    later.enemies = vec![enemy];
+    let lead = Seen {
+        id: 1000,
+        owner: enemy,
+        type_id: mtnk,
+        kind: Kind::Vehicle,
+        cell: (62, 25),
+        hp: 400,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    };
+    // Both buildings disappear while a single harvester is within reach of both.
+    let mut cleared = large.clone();
+    cleared.far_flank.as_mut().unwrap().cell = (30, 40);
+    let mut after = huts_view(1240, mass.clone(), vec![]);
+    after.seen.push(Seen {
+        id: 1201,
+        kind: Kind::Harvester,
+        cell: (40, 40),
+        ..lead.clone()
+    });
+    tactics::manage_flank_wing(
+        &sim,
+        &rules,
+        &after,
+        &Memory::default(),
+        &profiles,
+        &adaptive,
+        None,
+        &mut cleared,
+        &mut Orders::new(after.owner, 1240, 1240),
+        &after.army().collect::<Vec<_>>(),
+        &[],
+        &mut Vec::new(),
+    );
+    assert!(cleared.hunt.is_none());
+    assert_eq!(cleared.far_flank.as_ref().unwrap().target, 1201);
+    assert_eq!(cleared.far_flank.as_ref().unwrap().cell, (30, 40));
+    // Remembering the miner by ID must not lead the wing out of its sector.
+    for (cell, pursuing) in [((42, 40), true), ((50, 10), false)] {
+        after.frame += 30;
+        after.seen[0].cell = cell;
+        let mut live = Memory::default();
+        after.remember(&mut live);
+        let mut orders = Orders::new(after.owner, after.frame.into(), after.frame);
+        tactics::manage_flank_wing(
+            &sim,
+            &rules,
+            &after,
+            &live,
+            &profiles,
+            &adaptive,
+            None,
+            &mut cleared,
+            &mut orders,
+            &after.army().collect::<Vec<_>>(),
+            &[],
+            &mut Vec::new(),
+        );
+        assert_eq!(cleared.far_flank.is_some(), pursuing);
+        if !pursuing {
+            assert!(b.units.iter().all(|&id| orders.held(id)));
+        }
+    }
+    // A guarded flank is passed over before departure. A mass at the main
+    // objective must keep the wave together instead of peeling both wings off.
+    for (cell, expected) in [((50, 40), Some(902)), ((50, 10), None)] {
+        let mut guarded = huts_view(1200, mass.clone(), Vec::new());
+        guarded.enemies = vec![enemy];
+        guarded.seen.push(lead.clone());
+        for i in 0..96u64 {
+            guarded.add_grouped_contact(Seen {
+                id: 1001 + i,
+                cell: (cell.0 - 4 + (i % 10) as u16, cell.1 - 4 + (i / 10) as u16),
+                ..lead.clone()
+            });
+        }
+        let mut wave = ArmyState {
+            mode: Mode::Advance,
+            target: Some(900),
+            target_cell: (50, 10),
+            rally: (10, 10),
+            wave: (1..=48).collect(),
+            ..Default::default()
+        };
+        tactics::manage_flank_wing(
+            &sim,
+            &rules,
+            &guarded,
+            &memory,
+            &profiles,
+            &adaptive,
+            None,
+            &mut wave,
+            &mut Orders::new(guarded.owner, 1200, 1200),
+            &guarded.army().collect::<Vec<_>>(),
+            &sites,
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            wave.hunt.as_ref().map(|h| h.target),
+            expected,
+            "guards at {cell:?}"
+        );
+        assert!(wave.far_flank.is_none());
+    }
+    later.seen.push(lead.clone());
+    for i in 0..36u16 {
+        later.add_grouped_contact(Seen {
+            id: 1001 + u64::from(i),
+            cell: (48 + i % 6, 36 + i / 6),
+            ..lead.clone()
+        });
+    }
+    for frame in [1230, 1260] {
+        later.frame = frame;
+        let mut orders = Orders::new(later.owner, u64::from(frame), frame);
+        tactics::manage_flank_wing(
+            &sim,
+            &rules,
+            &later,
+            &memory,
+            &profiles,
+            &adaptive,
+            None,
+            &mut large,
+            &mut orders,
+            &later.army().collect::<Vec<_>>(),
+            &sites,
+            &mut log,
+        );
+        if frame == 1230 {
+            assert!(a.units.iter().all(|&id| orders.held(id)));
+        }
+        assert!(large.hunt.is_none());
+        assert_eq!(large.far_flank.as_ref().unwrap().target, b.target);
+    }
 }
 
 #[test]
@@ -5292,6 +5559,149 @@ fn a_grouped_gun_aborts_the_landing_and_the_passengers_return_home() {
     f.view.frame += 60;
     let home = f.think(&tuning, &mut state, &[]);
     assert!(home.iter().any(|c| matches!(c, Command::UnloadPassengers { transport_id: 10 })));
+}
+
+#[test]
+fn ferry_waits_for_unloading_progress_before_moving_stalled_boats_apart() {
+    let mut f = FerryField::new();
+    let tuning = BrainTuning {
+        next_gen: true,
+        ..finishing()
+    };
+    let mut state = f.crossing();
+    state.trips[0].leg = Leg::Returning;
+    state.trips.push(Trip {
+        transport: 11,
+        ..state.trips[0].clone()
+    });
+    state.landing = None;
+    f.view.own[0].mission = Some(MissionType::Guard);
+    f.view.own[0].cell = state.rally;
+    f.view.own.push(Own {
+        id: 11,
+        cell: (13, 30),
+        ..f.view.own[0].clone()
+    });
+    f.view.own.push(engineer_at(20, (15, 30)));
+    f.view.frame = 1600;
+    // The voyage itself took much longer than the retry interval.
+    let first = f.think(&tuning, &mut state, &[]);
+    assert_eq!(first.len(), 2);
+    assert!(
+        first
+            .iter()
+            .all(|c| matches!(c, Command::UnloadPassengers { .. }))
+    );
+    for ship in &mut f.view.own[..2] {
+        ship.mission = Some(MissionType::Unload);
+    }
+    f.view.frame += 240;
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    f.view.frame += 30;
+    for ship in &mut f.view.own[..2] {
+        ship.passengers = 1;
+    }
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    f.view.frame += 299;
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    // Both ramps remain active with every exit blocked. Give each
+    // stranded boat a different free cell and leave the engineer alone.
+    f.view.frame += 1;
+    let moves = f.think(&tuning, &mut state, &[]);
+    let mut cells = Vec::new();
+    for command in moves {
+        let Command::Move {
+            entity_id,
+            target_rx,
+            target_ry,
+        } = command
+        else {
+            panic!("expected relocation");
+        };
+        assert!(matches!(entity_id, 10 | 11));
+        let cell = (target_rx, target_ry);
+        assert!(!f.view.own.iter().any(|u| u.cell == cell));
+        assert!(!cells.contains(&cell));
+        cells.push(cell);
+    }
+    assert_eq!(cells.len(), 2);
+    assert_eq!(state.trips.len(), 2);
+}
+
+#[test]
+fn ferry_without_the_route_planner_keeps_the_existing_unload_and_deadline() {
+    let mut field = FerryField::new();
+    let mut state = field.crossing();
+    state.landing = None;
+    field.view.own[0].cell = (14, 30);
+    field.view.own[0].mission = Some(MissionType::Move);
+    let unload = |commands: &[Command]| {
+        commands
+            .iter()
+            .any(|c| matches!(c, Command::UnloadPassengers { transport_id: 10 }))
+    };
+    let tuning = BrainTuning {
+        next_gen: false,
+        ..finishing()
+    };
+    let mut returning = state.clone();
+    returning.trips[0].leg = Leg::Returning;
+    assert!(unload(&field.think(&tuning, &mut returning, &[])));
+    // Loss of the destination does not restart the crossing deadline.
+    assert!(unload(&field.think(&tuning, &mut state, &[])));
+    assert_eq!(state.trips[0].leg, Leg::Crossing);
+    field.view.frame = state.trips[0].frame + 3000;
+    assert!(unload(&field.think(&tuning, &mut state, &[])));
+    field.view.frame += 1;
+    assert!(field.think(&tuning, &mut state, &[]).is_empty());
+    assert!(state.trips.is_empty());
+}
+
+#[test]
+fn ferry_recovers_an_unassigned_load_without_interrupting_a_busy_ship() {
+    let mut f = FerryField::new();
+    let tuning = BrainTuning {
+        next_gen: true,
+        ..finishing()
+    };
+    let mut state = ArmyState {
+        rally: (12, 30),
+        ..Default::default()
+    };
+    // The loading order completed after the destination disappeared.
+    let commands = f.think(&tuning, &mut state, &[]);
+    assert_eq!(state.trips.len(), 1);
+    assert_eq!(state.trips[0].leg, Leg::Returning);
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c, Command::Move { entity_id: 10, .. }))
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|c| matches!(c, Command::UnloadPassengers { .. }))
+    );
+    f.view.frame += 60;
+    f.view.own[0].cell = state.rally;
+    let home = f.think(&tuning, &mut state, &[]);
+    assert!(
+        home.iter()
+            .any(|c| matches!(c, Command::UnloadPassengers { transport_id: 10 }))
+    );
+    f.view.own[0].mission = Some(MissionType::Unload);
+    f.view.frame += 60;
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    f.view.own[0].passengers = 0;
+    f.view.frame += 60;
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    assert!(state.trips.is_empty());
+    f.view.own[0].passengers = 2;
+    f.view.own[0].in_team = true;
+    f.view.own[0].mission = Some(MissionType::Guard);
+    f.view.frame += 60;
+    assert!(f.think(&tuning, &mut state, &[]).is_empty());
+    assert!(state.trips.is_empty());
 }
 
 #[test]

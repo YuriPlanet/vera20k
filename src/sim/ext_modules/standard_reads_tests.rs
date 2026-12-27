@@ -1,0 +1,2369 @@
+//! Host-seat policy adversarial checks for `StandardPlayer`.
+
+use super::*;
+use super::super::orders::SimExtOrders;
+use crate::rules::ini_parser::IniFile;
+use crate::sim::arena_fixture::clear_ground_ini;
+use crate::sim::command::{Command, CommandEnvelope, CommandSender};
+use crate::sim::ext_modules::{
+    ExtModulesSlotExt, REF_GLOBAL, REF_KIND_SHIFT, SimExtModulesExt, SimExtRuntime, cell_ref,
+};
+use crate::sim::ext_state::ModuleSource;
+use crate::sim::vision::FogState;
+use crate::skirmish_launch::BotSeatPolicy;
+use vera20k_wasm_ext::{
+    ActionParams, Area, Clause, ClauseSubject, DOMAIN_ALL, Op, Order, Query, NAME_STRING,
+    NAME_TEAM_TYPE, NAME_TECHNO_TYPE, SCOPE_CELLS, SCOPE_OBJECTS, SimHost, Status, property_id,
+};
+use vera20k_wasm_ext::triggers::{
+    ACTION_MODULE, ActionDef, ActionTarget, EVENT_COMMANDED, EVENT_ORDER_REFUSED,
+    EVENT_ORDER_SUCCEEDED, EVENT_TIMER, EventDef, Repeat,
+};
+
+fn rules_ini() -> IniFile {
+    let drive = "Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
+    clear_ground_ini(&format!(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [VehicleTypes]\n0=MTNK\n1=MCV\n[BuildingTypes]\n0=YARD\n\
+         [MTNK]\nStrength=300\nSpeed=4\n{drive}\
+         [MCV]\nStrength=300\nSpeed=4\nDeploysInto=YARD\n{drive}\
+         [YARD]\nStrength=300\nConstructionYard=yes\n"
+    ))
+}
+
+fn rules() -> crate::rules::ruleset::RuleSet {
+    crate::rules::ruleset::RuleSet::from_ini(&rules_ini()).expect("test rules")
+}
+
+struct Arena {
+    sim: Simulation,
+    rules: crate::rules::ruleset::RuleSet,
+    own: u64,
+    hidden_enemy: u64,
+    visible_enemy: u64,
+}
+
+fn arena(policy: BotSeatPolicy) -> Arena {
+    arena_with_overlay(policy, false)
+}
+
+/// Only the full-map roundtrip needs serialized overlay authority.
+/// Install it before spawning units so native neighbor counts can be
+/// recorded from their first placement. Keep component-only arenas intact.
+fn arena_with_overlay(policy: BotSeatPolicy, install_overlay: bool) -> Arena {
+    let rules = rules();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x51A7);
+    if install_overlay {
+        let terrain = sim.resolved_terrain().expect("arena terrain");
+        let (width, height) = (terrain.width(), terrain.height());
+        *sim.overlay_grid_mut_for_test() =
+            Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
+    }
+    let own = sim
+        .spawn_object("MTNK", "Russians", 4, 4, 0, &rules)
+        .expect("own tank");
+    let hidden_enemy = sim
+        .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+        .expect("hidden enemy");
+    let visible_enemy = sim
+        .spawn_object("MTNK", "Americans", 6, 6, 0, &rules)
+        .expect("visible enemy");
+    sim.resolve_type_handles(&rules);
+    let russians = sim.interner().get("Russians").expect("Russians");
+    let mut fog = FogState::new(32, 32);
+    fog.mark_visible_for_owner(russians, 4, 4);
+    fog.mark_visible_for_owner(russians, 6, 6);
+    *sim.fog_mut_for_test() = fog;
+    assert!(
+        sim.ext_modules_mut()
+            .claims_mut_for_test()
+            .seat_bot_with_policy_for_test(0, 0, policy)
+    );
+    Arena {
+        sim,
+        rules,
+        own,
+        hidden_enemy,
+        visible_enemy,
+    }
+}
+
+fn two_standard_arena() -> Arena {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    assert!(
+        scene
+            .sim
+            .ext_modules_mut()
+            .claims_mut_for_test()
+            .seat_bot_with_policy_for_test(1, 1, BotSeatPolicy::StandardPlayer),
+        "second house is seated to StandardPlayer"
+    );
+    scene
+}
+
+fn ext_policy_hash(sim: &Simulation) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hasher = DefaultHasher::new();
+    sim.ext_modules().hash_state(&mut hasher);
+    hasher.finish()
+}
+
+/// The engine's snapshot save/load and extension restore path for this arena.
+/// The minimal arena has no overlay map authority to rebuild; claims and
+/// loaded modules are what this fixture restores.
+fn restored_arena(scene: &Arena) -> Simulation {
+    use crate::sim::drivers::SimDrivers;
+    use crate::sim::snapshot::GameSnapshot;
+    let rules = &scene.rules;
+    let bytes = GameSnapshot::save_validated(
+        &scene.sim,
+        0,
+        rules.simulation_config_hash(),
+        "standard policy roundtrip",
+        0,
+    );
+    let mut snapshot = GameSnapshot::load(&bytes).expect("snapshot loads");
+    snapshot.attach_drivers(SimDrivers {
+        ext: Some(crate::sim::ext_modules::driver()),
+        ..SimDrivers::NONE
+    });
+    // Real player loads and checkpoints walk IDs before restoring modules.
+    let mut loaded = snapshot.sim;
+    assert!(loaded.ext_modules().has_pending_slots());
+    crate::sim::snapshot_restore::saved_ids::check_saved_interned_ids(
+        &loaded,
+        loaded.interner().len(),
+    ).expect("decoded slots must be walkable before restore");
+    let early = GameSnapshot::save_validated_with_presentation(
+        &loaded, 0, rules.simulation_config_hash(), "before restore", 0,
+        &[], &[], None, None, None, None,
+    ).unwrap_err();
+    assert!(early.to_string().contains("extension slots must be restored"));
+    loaded
+        .restore_after_snapshot_load()
+        .expect("snapshot modules restore");
+    assert!(!loaded.ext_modules().has_pending_slots());
+    loaded.resolve_type_handles(rules);
+    loaded
+}
+
+fn type_of(id: u64) -> i32 {
+    let _ = id;
+    property_id("Type").expect("Type")
+}
+
+fn object_query() -> Query {
+    Query {
+        scope: SCOPE_OBJECTS,
+        area: Area::Map,
+        type_ref: 0,
+        owner: 0,
+        viewpoint: 0,
+        after: 0,
+        clauses: Vec::new(),
+        max_scan: 1024,
+    }
+}
+
+fn visible_query() -> Query {
+    let mut query = object_query();
+    query.clauses.push(Clause {
+        subject: ClauseSubject::Property(property_id("Visible").expect("Visible")),
+        op: Op::Eq,
+        value: 1,
+    });
+    query
+}
+
+fn relation_visible_query() -> Query {
+    let mut query = object_query();
+    for (name, op, value) in [
+        ("OnMap", Op::Eq, 1),
+        ("Visible", Op::Eq, 1),
+        ("Relation", Op::Eq, 2),
+        ("HealthPercent", Op::Gt, 0),
+    ] {
+        query.clauses.push(Clause {
+            subject: ClauseSubject::Property(property_id(name).expect(name)),
+            op,
+            value,
+        });
+    }
+    query
+}
+
+fn unrevealed_cell_query(cell: i64) -> Query {
+    Query {
+        scope: SCOPE_CELLS,
+        area: Area::Rect {
+            cell,
+            width: 1,
+            height: 1,
+        },
+        type_ref: 0,
+        owner: 0,
+        viewpoint: 0,
+        after: 0,
+        clauses: vec![Clause {
+            subject: ClauseSubject::Property(property_id("Revealed").expect("Revealed")),
+            op: Op::Eq,
+            value: 0,
+        }],
+        max_scan: 1024,
+    }
+}
+
+fn trigger(house: i64, event_kind: i32) -> vera20k_wasm_ext::TriggerDef {
+    vera20k_wasm_ext::TriggerDef {
+        house,
+        repeat: Repeat::Repeating,
+        difficulty: 7,
+        flags: 0,
+        decide_key: -1,
+        events: vec![EventDef {
+            kind: event_kind,
+            op: 0,
+            interval: 0,
+            id: 0,
+            value: 0,
+            clauses: Vec::new(),
+        }],
+        actions: Vec::new(),
+    }
+}
+
+/// A trigger that queues a module record under `key` when it fires.
+fn recording_trigger(house: i64, event_kind: i32, key: i32) -> vera20k_wasm_ext::TriggerDef {
+    let mut def = trigger(house, event_kind);
+    def.actions.push(ActionDef {
+        kind: ACTION_MODULE,
+        target: ActionTarget::Subject,
+        params: ActionParams {
+            id: key,
+            ..ActionParams::default()
+        },
+        text: String::new(),
+    });
+    def
+}
+
+#[test]
+fn standard_seat_blocks_hidden_reads_but_open_seat_keeps_them() {
+    let mut open = arena(BotSeatPolicy::Compatibility);
+    let mut standard = arena(BotSeatPolicy::StandardPlayer);
+    let run = |scene: &mut Arena| {
+        let own = scene.own;
+        let hidden = scene.hidden_enemy;
+        let visible = scene.visible_enemy;
+        scene
+            .sim
+            .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+                let page = host.find(&object_query(), 64).expect("find").0;
+                let listed = |id: u64| {
+                    page.found
+                        .iter()
+                        .any(|&(_, reference)| reference == id as i64)
+                };
+                (
+                    host.get(own as i64, type_of(own)).expect("own read"),
+                    host.get(hidden as i64, type_of(hidden)).expect("hidden read"),
+                    host.get(house_ref(0), property_id("Money").expect("Money"))
+                        .expect("own house"),
+                    host.get(house_ref(1), property_id("Money").expect("Money"))
+                        .expect("other house"),
+                    host.get(house_ref(0), property_id("BotSeat").expect("BotSeat"))
+                        .expect("bot metadata"),
+                    host.get(
+                        REF_GLOBAL << REF_KIND_SHIFT,
+                        property_id("SeatHouse").expect("SeatHouse"),
+                    )
+                        .expect("seat house"),
+                    listed(own),
+                    listed(visible),
+                    listed(hidden),
+                )
+            })
+    };
+    let (open_own, open_hidden, open_own_money, open_other_money, open_bot, open_seat, open_own_found, open_visible_found, open_hidden_found) =
+        run(&mut open);
+    let (std_own, std_hidden, std_own_money, std_other_money, std_bot, std_seat, std_own_found, std_visible_found, std_hidden_found) =
+        run(&mut standard);
+    assert_eq!(open_own.1, Status::Ok);
+    assert_eq!(open_hidden.1, Status::Ok, "open bot reads hidden Type");
+    assert_eq!(open_own_money.1, Status::Ok);
+    assert_eq!(open_other_money.1, Status::Ok, "open bot reads other Money");
+    assert_eq!(open_bot.1, Status::Ok, "open bot reads own BotSeat");
+    assert_eq!(open_seat, (house_ref(0), Status::Ok));
+    assert!(open_own_found && open_visible_found && open_hidden_found);
+    assert_eq!(std_own.1, Status::Ok, "standard bot keeps own Type");
+    assert_eq!(std_hidden.1, Status::Gone, "hidden object must not leak Type");
+    assert_eq!(std_own_money.1, Status::Ok, "standard bot keeps own Money");
+    assert_eq!(std_other_money, HIDDEN, "standard bot hides other Money");
+    assert_eq!(std_bot, HIDDEN, "standard bot hides simulated BotSeat");
+    assert_eq!(std_seat, (house_ref(0), Status::Ok), "own seat identity remains");
+    assert!(std_own_found, "standard find lists own object");
+    assert!(std_visible_found, "standard find lists currently visible enemy");
+    assert!(!std_hidden_found, "standard find skips hidden enemy");
+}
+
+#[test]
+fn standard_public_object_vars_do_not_reveal_hidden_holders() {
+    use crate::sim::ext_state::vars::Holder;
+    use vera20k_wasm_ext::{VarDecl, VarScope, Visibility};
+
+    let run = |policy| {
+        let mut scene = arena(policy);
+        let decl = |name: &str, scope, default| VarDecl {
+            name: name.to_owned(),
+            scope,
+            visibility: Visibility::Public,
+            default,
+        };
+        let decls = [
+            decl("ObjectPublic", VarScope::Object, 7),
+            decl("HousePublic", VarScope::House, 8),
+            decl("GlobalPublic", VarScope::Global, 9),
+        ];
+        scene
+            .sim
+            .ext_modules_mut()
+            .declare_vars(std::iter::once((ModuleSource::Mod, decls.as_slice())));
+        let (own, visible, hidden) = (scene.own, scene.visible_enemy, scene.hidden_enemy);
+        let missing = 1_000_000_u64;
+        assert!(scene.sim.entities().get(missing).is_none());
+        scene.sim.set_module_var(1000, Holder::Object(hidden), 42);
+        scene.sim.set_module_var(1000, Holder::Object(visible), 42);
+        scene
+            .sim
+            .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+                let mut query = object_query();
+                query.clauses.push(Clause {
+                    subject: ClauseSubject::Var { var: 1000, subject: true },
+                    op: Op::Eq,
+                    value: 42,
+                });
+                let (page, status) = host.find(&query, 64).expect("find by public variable");
+                assert_eq!(status, Status::Ok);
+                let listed = |id: u64| {
+                    page.found
+                        .iter()
+                        .any(|&(_, reference)| reference == id as i64)
+                };
+                (
+                    host.var_get(own as i64, 1000).expect("own default"),
+                    host.var_get(visible as i64, 1000).expect("visible value"),
+                    host.var_get(hidden as i64, 1000).expect("hidden value"),
+                    host.var_get(missing as i64, 1000).expect("missing object"),
+                    host.var_get(house_ref(1), 1001).expect("public house"),
+                    host.var_get(0, 1002).expect("public global"),
+                    listed(visible),
+                    listed(hidden),
+                )
+            })
+    };
+
+    let open = run(BotSeatPolicy::Compatibility);
+    let standard = run(BotSeatPolicy::StandardPlayer);
+    assert_eq!(open.0, (7, Status::Ok));
+    assert_eq!(open.1, (42, Status::Ok));
+    assert_eq!(open.2, (42, Status::Ok));
+    assert_eq!(open.3, (0, Status::Gone));
+    assert_eq!(standard.0, open.0, "own default remains readable");
+    assert_eq!(standard.1, open.1, "visible public value remains readable");
+    assert_eq!(standard.2, standard.3, "hidden holder must look absent");
+    assert_eq!(standard.3, (0, Status::Gone));
+    assert_eq!(standard.4, open.4);
+    assert_eq!(standard.5, open.5);
+    assert_eq!(standard.4, (8, Status::Ok));
+    assert_eq!(standard.5, (9, Status::Ok));
+    assert!(open.6 && open.7);
+    assert!(standard.6 && !standard.7);
+}
+
+#[test]
+fn standard_seat_refuses_privileged_writes_and_keeps_ordinary_orders() {
+    let mut open = arena(BotSeatPolicy::Compatibility);
+    let mut standard = arena(BotSeatPolicy::StandardPlayer);
+    let run = |scene: &mut Arena| {
+        let own = scene.own;
+        let hidden = scene.hidden_enemy;
+        let move_order = Order {
+            kind: 0,
+            target: cell_ref(5, 5),
+            value: 0,
+            units: vec![own as i64],
+        };
+        let hidden_order = Order {
+            kind: 3,
+            target: hidden as i64,
+            value: 0,
+            units: vec![own as i64],
+        };
+        scene
+            .sim
+            .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+                let set = host
+                    .set(
+                        house_ref(0),
+                        property_id("InstantProduction").expect("InstantProduction"),
+                        1,
+                    )
+                    .expect("set");
+                let ordinary = host.order(house_ref(0), &move_order).expect("order");
+                let hidden_target = host.order(house_ref(0), &hidden_order).expect("order");
+                (set, ordinary, hidden_target)
+            })
+    };
+    let (open_set, open_move, open_hidden) = run(&mut open);
+    let (std_set, std_move, std_hidden) = run(&mut standard);
+    assert_eq!(open_set, Status::Ok, "open bot keeps privileged set");
+    assert_eq!(std_set, Status::Refused, "standard bot cannot set house controls");
+    assert_eq!(open_move, Status::Ok, "open bot own move order");
+    assert_eq!(std_move, Status::Ok, "standard bot own move order");
+    assert_eq!(open_hidden, Status::Ok, "open bot hidden object attack order");
+    assert_eq!(std_hidden, Status::Gone, "standard hidden object target looks gone");
+}
+
+#[test]
+fn standard_seat_filters_rules_and_raw_string_names() {
+    let mut open = arena(BotSeatPolicy::Compatibility);
+    let mut standard = arena(BotSeatPolicy::StandardPlayer);
+    let run = |scene: &mut Arena| {
+        let ini: &'static IniFile =
+            Box::leak(Box::new(IniFile::from_str(
+                "[Houses]\n0=Americans\n[VeraStandardTest]\nValue=7\n",
+            )));
+        let secret = scene
+            .sim
+            .ext_modules_mut()
+            .ini_mut()
+            .intern("other-seat-bot.wasm");
+        scene
+            .sim
+            .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+                host.rules_ini = Some(ini);
+                let house = host.rules_get("Houses", "0").expect("rules");
+                let public = host.rules_get("VeraStandardTest", "Value").expect("rules");
+                let string_name = host.name_of(NAME_STRING, secret).expect("name_of");
+                let string_lookup = host
+                    .lookup(NAME_STRING, "other-seat-bot.wasm")
+                    .expect("string lookup");
+                let missing_string_lookup = host
+                    .lookup(NAME_STRING, "missing-seat-bot.wasm")
+                    .expect("missing string lookup");
+                let public_type = host
+                    .lookup(NAME_TECHNO_TYPE, "MTNK")
+                    .expect("public type lookup");
+                (
+                    house,
+                    public,
+                    string_name,
+                    string_lookup,
+                    missing_string_lookup,
+                    public_type,
+                )
+            })
+    };
+    let open = run(&mut open);
+    let standard = run(&mut standard);
+    assert_eq!(open.0 .1, Status::Ok, "open bot sees hidden rules section");
+    assert_eq!(open.0 .0.as_deref(), Some("Americans"));
+    assert_eq!(standard.0 .1, Status::Refused, "standard bot hides scenario houses");
+    assert_eq!(standard.1 .1, Status::Ok, "standard bot keeps public static rules");
+    assert_eq!(standard.1 .0.as_deref(), Some("7"));
+    assert_eq!(open.2 .1, Status::Ok, "open bot resolves raw string");
+    assert_eq!(open.2 .0, "other-seat-bot.wasm");
+    assert_eq!(standard.2 .1, Status::Refused, "standard bot hides raw strings");
+    assert_eq!(open.3.1, Status::Ok, "open bot resolves the existing raw string");
+    assert!(open.3.0 > 0, "open bot gets the existing raw string id");
+    assert_eq!(
+        standard.3,
+        (-1, Status::Refused),
+        "standard bot hides raw string lookup"
+    );
+    assert_eq!(
+        open.4,
+        (-1, Status::NotFound),
+        "open bot reports a missing raw string as not found"
+    );
+    assert_eq!(
+        standard.4,
+        (-1, Status::Refused),
+        "standard missing raw string lookup is also refused, not not-found"
+    );
+    assert_eq!(
+        open.5.1,
+        Status::Ok,
+        "open bot keeps public static type lookups"
+    );
+    assert_eq!(
+        standard.5, open.5,
+        "standard bot keeps public static type lookups"
+    );
+}
+
+#[test]
+fn standard_seat_hides_map_team_type_name_lookups() {
+    let mut open = arena(BotSeatPolicy::Compatibility);
+    let mut standard = arena(BotSeatPolicy::StandardPlayer);
+    for scene in [&mut open, &mut standard] {
+        scene
+            .sim
+            .trigger_runtime_mut_for_test()
+            .set_team_types_for_test(
+                vec!["06175EFC-G".to_owned(), "0CE4CEFC-G".to_owned()],
+                vec![None, None],
+            );
+    }
+    let run = |scene: &mut Arena| {
+        scene
+            .sim
+            .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+                let team = host
+                    .lookup(NAME_TEAM_TYPE, "06175EFC-G")
+                    .expect("team lookup");
+                let missing_team = host
+                    .lookup(NAME_TEAM_TYPE, "NO-SUCH-TEAM")
+                    .expect("missing team lookup");
+                let team_name = host.name_of(NAME_TEAM_TYPE, 0).expect("team name_of");
+                let missing_team_name = host.name_of(NAME_TEAM_TYPE, 99).ok();
+                let public_id = host
+                    .lookup(NAME_TECHNO_TYPE, "MTNK")
+                    .expect("public type lookup");
+                let public_name = host
+                    .name_of(NAME_TECHNO_TYPE, public_id.0)
+                    .expect("public type name_of");
+                (
+                    team,
+                    missing_team,
+                    team_name,
+                    missing_team_name,
+                    public_id,
+                    public_name,
+                )
+            })
+    };
+    let open = run(&mut open);
+    let standard = run(&mut standard);
+    assert_eq!(
+        open.0,
+        (0, Status::Ok),
+        "compatibility team name lookup still succeeds"
+    );
+    assert_eq!(
+        open.2,
+        ("06175EFC-G".to_owned(), Status::Ok),
+        "compatibility team name_of still succeeds"
+    );
+    assert_eq!(
+        standard.0,
+        (-1, Status::Refused),
+        "standard team name lookup is refused"
+    );
+    assert_eq!(
+        standard.1,
+        (-1, Status::Refused),
+        "missing standard team lookup is also refused, not NotFound"
+    );
+    assert_eq!(
+        standard.2,
+        (String::new(), Status::Refused),
+        "standard team name_of is refused"
+    );
+    assert_eq!(
+        standard.3,
+        Some((String::new(), Status::Refused)),
+        "missing standard team name_of is also refused, not NotFound"
+    );
+    assert_eq!(open.4, standard.4, "public static type lookup unchanged");
+    assert_eq!(open.5, standard.5, "public static type name_of unchanged");
+    assert_eq!(
+        standard.4 .1,
+        Status::Ok,
+        "public static type lookup still works"
+    );
+    assert_eq!(
+        standard.5,
+        ("MTNK".to_owned(), Status::Ok),
+        "public static type name_of still works"
+    );
+}
+
+#[test]
+fn standard_seat_keeps_only_own_house_command_subscriptions() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let own = scene.own;
+    let hidden = scene.hidden_enemy;
+    let mtnk = scene.sim.interner().get("MTNK").expect("MTNK");
+    let type_ok = type_ref(
+        NAME_TECHNO_TYPE,
+        scene
+            .sim
+            .interner()
+            .type_handle(mtnk, &scene.rules)
+            .expect("MTNK handle")
+            .0,
+    );
+    let (unbind, own_bind, type_bind, hidden_bind) = scene
+        .sim
+        .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+            let commanded = host
+                .trigger_create(&trigger(house_ref(0), EVENT_COMMANDED))
+                .expect("commanded create");
+            let refused = host
+                .trigger_create(&trigger(house_ref(0), EVENT_ORDER_REFUSED))
+                .expect("refused create");
+            let timer = host
+                .trigger_create(&trigger(house_ref(0), EVENT_TIMER))
+                .expect("timer create");
+            let other_house = host
+                .trigger_create(&trigger(house_ref(1), EVENT_ORDER_REFUSED))
+                .expect("other house create");
+            assert_eq!(commanded.1, Status::Ok, "COMMANDED own-house trigger");
+            assert_eq!(refused.1, Status::Ok, "ORDER_REFUSED own-house trigger");
+            assert_eq!(timer.1, Status::Refused, "TIMER subscription is not the safe subset");
+            assert_eq!(other_house.1, Status::Refused, "other-house trigger is refused");
+            let handle = commanded.0;
+            let own_bind = host.trigger_bind(handle, own as i64).expect("own bind");
+            let type_bind = host.trigger_bind(handle, type_ok).expect("type bind");
+            let hidden_bind = host
+                .trigger_bind(handle, hidden as i64)
+                .expect("hidden bind");
+            (
+                host.trigger_unbind(handle, type_ok).expect("type unbind"),
+                own_bind,
+                type_bind,
+                hidden_bind,
+            )
+        });
+    assert_eq!(own_bind, Status::Ok, "own object binding");
+    assert_eq!(type_bind, Status::Ok, "public TechnoType binding");
+    assert_eq!(hidden_bind, Status::Refused, "hidden object binding is refused");
+    assert_eq!(unbind, Status::Ok, "type unbind");
+}
+
+#[test]
+fn standard_seat_filters_order_succeeded_by_issuing_house() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let mtnk = scene.sim.interner().get("MTNK").expect("MTNK");
+    let source = ModuleSource::Bot(0);
+    let (own, global, other) = scene.sim.with_module_host(&scene.rules, source, |host| {
+        let own = host
+            .trigger_create(&recording_trigger(
+                house_ref(0),
+                EVENT_ORDER_SUCCEEDED,
+                0x150,
+            ))
+            .expect("own-house success create");
+        let global = host
+            .trigger_create(&recording_trigger(0, EVENT_ORDER_SUCCEEDED, 0x151))
+            .expect("unbound success create");
+        let other = host
+            .trigger_create(&recording_trigger(
+                house_ref(1),
+                EVENT_ORDER_SUCCEEDED,
+                0x152,
+            ))
+            .expect("other-house success create");
+        (own, global, other)
+    });
+    assert_eq!(own.1, Status::Ok, "own-house OrderSucceeded is admitted");
+    assert_eq!(
+        global.1,
+        Status::Ok,
+        "global OrderSucceeded subscription is admitted"
+    );
+    assert_eq!(
+        other.1,
+        Status::Refused,
+        "another house's OrderSucceeded subscription is refused"
+    );
+
+    let houses = scene.sim.houses().order();
+    assert!(houses.len() >= 2, "two arena houses");
+    let (own_house, other_house) = (houses[0], houses[1]);
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let own_command =
+        CommandEnvelope::new(own_house, 0, Command::QueueProduction { type_id: mtnk });
+    scene.sim.raise_module_command_outcome_impl(
+        &scene.rules,
+        &mut effects,
+        CommandSender::ModuleOrder,
+        &own_command,
+        Ok(()),
+    );
+    let count = scene.sim.module_triggers_mut().prepare_delivery(source);
+    let got = scene.sim.module_triggers_mut().take(source, count);
+    assert_eq!(
+        got.len(),
+        2,
+        "own-house and global triggers receive: {got:?}"
+    );
+    assert!(
+        got.iter().all(|record| {
+            record.kind == EVENT_ORDER_SUCCEEDED
+                && record.subject == 0
+                && record.house == house_ref(0)
+                && record.value == 9
+                && record.id == vera20k_wasm_ext::command_issuer::SIM_MODULE
+        }),
+        "{got:?}"
+    );
+    assert!(got.iter().all(|record| record.trigger != other.0));
+    let serial = got[0].value2;
+    assert_ne!(serial, 0);
+    assert!(got.iter().all(|record| record.value2 == serial));
+
+    let other_command =
+        CommandEnvelope::new(other_house, 0, Command::QueueProduction { type_id: mtnk });
+    scene.sim.raise_module_command_outcome_impl(
+        &scene.rules,
+        &mut effects,
+        CommandSender::ModuleOrder,
+        &other_command,
+        Ok(()),
+    );
+    let count = scene.sim.module_triggers_mut().prepare_delivery(source);
+    assert_eq!(
+        count, 0,
+        "another house's OrderSucceeded is not delivered to this StandardPlayer"
+    );
+    assert!(
+        scene
+            .sim
+            .module_triggers_mut()
+            .take(source, count)
+            .is_empty()
+    );
+}
+
+#[test]
+fn standard_seat_answers_visible_for_seen_enemy_and_excludes_hidden() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let (own, visible, hidden) = (scene.own, scene.visible_enemy, scene.hidden_enemy);
+    let (own_visible, visible_visible, hidden_visible, page) = scene
+        .sim
+        .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+            let prop = property_id("Visible").expect("Visible");
+            (
+                host.get(own as i64, prop).expect("own Visible"),
+                host.get(visible as i64, prop).expect("seen Visible"),
+                host.get(hidden as i64, prop).expect("hidden Visible"),
+                host.find(&visible_query(), 64).expect("Visible query").0,
+            )
+        });
+    assert_eq!(own_visible, (1, Status::Ok), "own object is visible to its seat");
+    assert_eq!(visible_visible, (1, Status::Ok), "seen enemy answers Visible");
+    assert_eq!(hidden_visible, (0, Status::Gone), "fogged enemy stays absent");
+    let listed = |id: u64| {
+        page.found
+            .iter()
+            .any(|&(_, reference)| reference == id as i64)
+    };
+    assert!(listed(own), "Visible query keeps own object");
+    assert!(listed(visible), "Visible query keeps seen enemy");
+    assert!(!listed(hidden), "Visible query drops fogged enemy");
+}
+
+#[test]
+fn standard_seat_answers_relation_for_seen_enemy_and_keeps_other_props_hidden() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let (visible, hidden) = (scene.visible_enemy, scene.hidden_enemy);
+    let (visible_relation, hidden_relation, visible_ammo, page) = scene
+        .sim
+        .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+            let relation = property_id("Relation").expect("Relation");
+            let ammo = property_id("Ammo").expect("Ammo");
+            (
+                host.get(visible as i64, relation).expect("seen Relation"),
+                host.get(hidden as i64, relation).expect("hidden Relation"),
+                host.get(visible as i64, ammo).expect("seen Ammo"),
+                host.find(&relation_visible_query(), 64)
+                    .expect("Relation query")
+                    .0,
+            )
+        });
+    assert_eq!(visible_relation, (2, Status::Ok), "visible enemy Relation is Enemy");
+    assert_eq!(hidden_relation, (0, Status::Gone), "fogged enemy Relation is Gone");
+    assert_eq!(visible_ammo, HIDDEN, "non-allowlisted Ammo stays hidden on seen enemy");
+    let listed = |id: u64| {
+        page.found
+            .iter()
+            .any(|&(_, reference)| reference == id as i64)
+    };
+    assert!(listed(visible), "combined Relation/Visible query lists seen enemy");
+    assert!(!listed(hidden), "combined query excludes fogged enemy");
+}
+
+#[test]
+fn standard_seat_lists_unrevealed_cells_but_hides_dynamic_cell_props() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let cell = cell_ref(20, 20);
+    let (revealed, ore, cell_tag, page, status) = scene
+        .sim
+        .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+            let (page, status) = host
+                .find(&unrevealed_cell_query(cell), 64)
+                .expect("Revealed=0 cell query");
+            (
+                host.get(cell, property_id("Revealed").expect("Revealed"))
+                    .expect("Revealed read"),
+                host.get(cell, property_id("Ore").expect("Ore"))
+                    .expect("Ore read"),
+                host.get(cell, property_id("CellTag").expect("CellTag"))
+                    .expect("CellTag read"),
+                page,
+                status,
+            )
+        });
+    assert_eq!(revealed, (0, Status::Ok), "fogged cell is unrevealed, not Gone");
+    assert_eq!(ore, HIDDEN, "dynamic Ore cell property stays hidden out of sight");
+    assert_eq!(cell_tag, HIDDEN, "sim CellTag stays hidden out of sight");
+    assert_eq!(status, Status::Ok, "Revealed=0 cell query succeeds");
+    assert!(
+        page.found
+            .iter()
+            .any(|&(_, reference)| reference == cell),
+        "unexplored cell is listed by Revealed=0"
+    );
+}
+
+/// Exercise the same ID walk, module installation and map restoration as
+/// a player load. Include a writer from before bot policies were saved.
+#[test]
+fn player_load_restores_module_slots_and_resaves_them() {
+    use crate::sim::drivers::SimDrivers;
+    use crate::sim::snapshot::saved_local_view::SavedLocalView;
+    use crate::sim::snapshot::scenario_resources::{SavedMapMetadata, SavedScenarioResourcesRef};
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells, migration};
+    use crate::sim::world::SnapshotProcessState;
+
+    vera20k_util::test_fixture::on_game_stack(|| {
+        let guest = wat::parse_str(r#"(module
+            (memory (export "memory") 1)
+            (func (export "vera_init") (i32.store (i32.const 0) (i32.const 17)))
+            (func (export "on_frame")
+              (i32.store (i32.const 0) (i32.add (i32.load (i32.const 0)) (i32.const 1)))))"#)
+            .unwrap();
+        for (source, policy) in [
+            (None, BotSeatPolicy::Compatibility),
+            (Some(ModuleSource::Map), BotSeatPolicy::Compatibility),
+            (Some(ModuleSource::Mod), BotSeatPolicy::Compatibility),
+            (Some(ModuleSource::Bot(1)), BotSeatPolicy::Compatibility),
+            (Some(ModuleSource::Bot(1)), BotSeatPolicy::StandardPlayer),
+        ] {
+            // A skirmish with real processed rules and a saved terrain template.
+            let (owner, rules, mut sim, _) = match_cheat::match_cheat_b1_world(false);
+            if let Some(source) = source {
+                if let ModuleSource::Bot(seat) = source {
+                    assert!(sim.ext_modules_mut().claims_mut_for_test()
+                        .seat_bot_with_policy_for_test(1, seat, policy));
+                }
+                sim.install_ext_module(&rules, source, &guest).unwrap();
+                sim.run_ext_module_phase_impl(&rules, None, &mut Default::default());
+                assert_eq!(sim.ext_modules().slot_memory_for_test(0)[0], 18);
+            }
+            let terrain = sim.resolved_terrain().unwrap().clone();
+            let mut resources = crate::sim::runtime::SimResources::new(rules);
+            resources.terrain_template = Some(terrain.clone());
+            let rules = &resources.rules;
+            let map = crate::map::source::LoadedMapSource::Loose {
+                cache_lease: Default::default(),
+                path: "module-load.map".into(),
+                payload_len: 7,
+                source_sha256: "module-load-fixture".into(),
+            };
+            let saved = SavedScenarioResourcesRef::capture(
+                &resources, owner.saved_scenario_rules().unwrap(), owner.fixed_art().content_hash(),
+                terrain.capture_saved_template().unwrap(),
+                SavedMapMetadata::capture(1, &map, &Default::default(), &Default::default(),
+                    &Default::default(), &[], &Default::default(), &Default::default(),
+                    &Default::default(), 0, None, [-1, -1], false),
+            );
+            let local_view = SavedLocalView::new(
+                [[0, 0]; 4], Vec::new(), false, None, Default::default(),
+            ).unwrap();
+            let save = |world: &Simulation| {
+                GameSnapshot::save_validated_with_presentation(
+                    world, 1, rules.simulation_config_hash(), "module load", 0,
+                    &[], &[], None, None, Some(&local_view), Some(&saved),
+                ).unwrap()
+            };
+            let bytes = save(&sim);
+            let mut saves = vec![bytes];
+            let decoded = GameSnapshot::load_with_resources(&saves[0]).unwrap();
+            // Writers on the commander branch have no bot policy. The
+            // bot branch and its merges already store restricted seats.
+            for (layout, has_policy) in [
+                (0x8FD1_415D, false),
+                (0x8BDD_67F2, false),
+                (0xAD06_FA87, false),
+                (0x8C18_31BE, false),
+                (0xA26B_8549, true),
+                (0xC2A9_75C3, true),
+                (0xDE37_F0BB, true),
+            ] {
+                if !has_policy && policy != BotSeatPolicy::Compatibility {
+                    continue;
+                }
+                let missing: &[(_, &[_])] = if has_policy {
+                    &[]
+                } else {
+                    &[("HouseClaim", &["bot_policy"])]
+                };
+                let mut old = decoded
+                    .serialize_previous_for_test(layout, missing)
+                    .unwrap()
+                    .expect("historical bot save layout");
+                migration::migrate(&mut old).expect("upgrade bot save");
+                saves.push(old);
+            }
+            for bytes in saves {
+                let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
+                assert_eq!(snapshot.sim.ext_modules().has_pending_slots(), source.is_some());
+                snapshot.attach_drivers(SimDrivers {
+                    ext: Some(crate::sim::ext_modules::driver()), ..SimDrivers::NONE
+                });
+                let (mut restored, _) = snapshot.restore_player_world(
+                    SnapshotProcessState::Live(&sim), rules, terrain.clone(),
+                    *sim.terrain_speed_config(), PlayerSaveCells::FixtureBaseline,
+                ).unwrap();
+                assert!(!restored.ext_modules().has_pending_slots());
+                if let Some(ModuleSource::Bot(seat)) = source {
+                    assert_eq!(restored.ext_modules().claims().bot_policy_of_seat(seat), Some(policy));
+                }
+                if source.is_some() {
+                    assert_eq!(restored.ext_modules().slot_memory_for_test(0)[0], 18);
+                    restored.run_ext_module_phase_impl(rules, None, &mut Default::default());
+                    assert_eq!(restored.ext_modules().slot_memory_for_test(0)[0], 19);
+                }
+                let saved_again = GameSnapshot::load_with_resources(&save(&restored)).unwrap();
+                assert_eq!(saved_again.sim.ext_modules().has_pending_slots(), source.is_some());
+            }
+        }
+    });
+}
+
+#[test]
+fn standard_policy_survives_engine_snapshot_and_keeps_gate() {
+    let mut compat = arena(BotSeatPolicy::Compatibility);
+    let mut standard = arena(BotSeatPolicy::StandardPlayer);
+    let quiet = wat::parse_str(
+        r#"(module
+  (memory (export "memory") 1)
+  (func (export "on_frame")
+    (i32.store (i32.const 0)
+      (i32.add (i32.load (i32.const 0)) (i32.const 1)))))"#,
+    )
+    .expect("quiet module parses");
+    for (scene, source) in [
+        (&mut compat, ModuleSource::Bot(0)),
+        (&mut standard, ModuleSource::Bot(0)),
+    ] {
+        scene
+            .sim
+            .install_ext_module(&scene.rules, source, &quiet)
+            .expect("snapshot module installs");
+    }
+    for scene in [&mut compat, &mut standard] {
+        let mut effects = crate::sim::world::FrameEffects::default();
+        scene
+            .sim
+            .run_ext_module_phase_impl(&scene.rules, None, &mut effects);
+    }
+    let (compat_hash, standard_hash) = (
+        ext_policy_hash(&compat.sim),
+        ext_policy_hash(&standard.sim),
+    );
+    assert_ne!(
+        compat_hash, standard_hash,
+        "the StandardPlayer claim hash is distinct from the default"
+    );
+
+    let mut loaded_standard = restored_arena(&standard);
+    assert_eq!(
+        loaded_standard
+            .ext_modules()
+            .claims()
+            .bot_policy_of_seat(0),
+        Some(BotSeatPolicy::StandardPlayer),
+        "save/restore keeps the selected policy"
+    );
+    assert_eq!(
+        compat
+            .sim
+            .ext_modules()
+            .claims()
+            .bot_policy_of_seat(0),
+        Some(BotSeatPolicy::Compatibility),
+        "Compatibility stays the default policy"
+    );
+    assert_eq!(
+        ext_policy_hash(&loaded_standard),
+        standard_hash,
+        "restored StandardPlayer state hash equals the saved state"
+    );
+
+    let (own, hidden) = (standard.own, standard.hidden_enemy);
+    let (std_own, std_hidden, std_other_money) = loaded_standard.with_module_host(
+        &standard.rules,
+        ModuleSource::Bot(0),
+        |host| {
+            (
+                host.get(own as i64, type_of(own)).expect("restored own Type"),
+                host.get(hidden as i64, type_of(hidden))
+                    .expect("restored hidden Type"),
+                host.get(house_ref(1), property_id("Money").expect("Money"))
+                    .expect("restored other house Money"),
+            )
+        },
+    );
+    assert_eq!(std_own.1, Status::Ok, "restored S seat still reads its own object");
+    assert_eq!(std_hidden.1, Status::Gone, "restored S seat still hides fogged enemy Type");
+    assert_eq!(std_other_money, HIDDEN, "restored S seat still hides other house Money");
+
+    let compat_hidden = compat
+        .sim
+        .with_module_host(&compat.rules, ModuleSource::Bot(0), |host| {
+            host.get(hidden as i64, type_of(hidden))
+                .expect("compat hidden Type")
+        });
+    assert_eq!(compat_hidden.1, Status::Ok, "Compatibility seat stays open");
+}
+
+#[test]
+fn compatibility_policy_survives_engine_snapshot_as_the_open_default() {
+    let mut compat = arena(BotSeatPolicy::Compatibility);
+    let quiet = wat::parse_str(
+        r#"(module
+  (memory (export "memory") 1)
+  (func (export "on_frame")
+    (i32.store (i32.const 0)
+      (i32.add (i32.load (i32.const 0)) (i32.const 1)))))"#,
+    )
+    .expect("quiet module parses");
+    compat
+        .sim
+        .install_ext_module(&compat.rules, ModuleSource::Bot(0), &quiet)
+        .expect("snapshot module installs");
+    let mut effects = crate::sim::world::FrameEffects::default();
+    compat
+        .sim
+        .run_ext_module_phase_impl(&compat.rules, None, &mut effects);
+    let saved_hash = ext_policy_hash(&compat.sim);
+    let mut loaded = restored_arena(&compat);
+    assert_eq!(
+        loaded.ext_modules().claims().bot_policy_of_seat(0),
+        Some(BotSeatPolicy::Compatibility),
+        "old/default seats remain Compatibility after restore"
+    );
+    assert_eq!(ext_policy_hash(&loaded), saved_hash);
+    let hidden = compat.hidden_enemy;
+    let hidden_type = loaded.with_module_host(&compat.rules, ModuleSource::Bot(0), |host| {
+        host.get(hidden as i64, type_of(hidden))
+            .expect("restored hidden Type")
+    });
+    assert_eq!(hidden_type.1, Status::Ok, "restored Compatibility seat keeps its open view");
+}
+
+#[test]
+fn standard_policy_survives_trap_takeover_and_other_seat_continues() {
+    let mut scene = two_standard_arena();
+    let quiet = wat::parse_str(
+        r#"(module
+  (memory (export "memory") 1)
+  (func (export "on_frame")
+    (i32.store (i32.const 0)
+      (i32.add (i32.load (i32.const 0)) (i32.const 1)))))"#,
+    )
+    .expect("quiet module parses");
+    let trapping = wat::parse_str(
+        r#"(module
+  (memory (export "memory") 1)
+  (func (export "on_frame")
+    (if (i32.eq (i32.load (i32.const 0)) (i32.const 2))
+      (then unreachable))
+    (i32.store (i32.const 0)
+      (i32.add (i32.load (i32.const 0)) (i32.const 1)))))"#,
+    )
+    .expect("trapping module parses");
+    scene
+        .sim
+        .install_ext_module(&scene.rules, ModuleSource::Bot(0), &quiet)
+        .expect("seat 0 module installs");
+    scene
+        .sim
+        .install_ext_module(&scene.rules, ModuleSource::Bot(1), &trapping)
+        .expect("seat 1 module installs");
+    let counter = |sim: &Simulation, slot: usize| -> i32 {
+        let memory = sim.ext_modules().slot_memory_for_test(slot);
+        i32::from_le_bytes(memory[0..4].try_into().expect("counter in memory"))
+    };
+
+    let mut effects = crate::sim::world::FrameEffects::default();
+    scene
+        .sim
+        .run_ext_module_phase_impl(&scene.rules, None, &mut effects);
+    assert_eq!((counter(&scene.sim, 0), counter(&scene.sim, 1)), (1, 1));
+
+    let mut resumed = restored_arena(&scene);
+    assert_eq!(
+        resumed.ext_modules().claims().bot_policy_of_seat(0),
+        Some(BotSeatPolicy::StandardPlayer)
+    );
+    assert_eq!(
+        resumed.ext_modules().claims().bot_policy_of_seat(1),
+        Some(BotSeatPolicy::StandardPlayer)
+    );
+    assert_eq!((counter(&resumed, 0), counter(&resumed, 1)), (1, 1));
+
+    for _ in 0..2 {
+        resumed.run_ext_module_phase_impl(&scene.rules, None, &mut effects);
+    }
+    assert_eq!(
+        (counter(&resumed, 0), counter(&resumed, 1)),
+        (3, 2),
+        "other seat runs after reload, then the trapping seat stops"
+    );
+    let status = resumed.ext_modules().status();
+    assert!(status[0].1.is_none(), "seat 0 keeps running");
+    assert!(
+        status[1]
+            .1
+            .as_deref()
+            .is_some_and(|reason| reason.contains("on_frame") && reason.contains("unreachable")),
+        "seat 1 stopped in on_frame from its trap: {status:?}"
+    );
+    let claims = resumed.ext_modules().claims();
+    assert_eq!(claims.mask(1), 0, "trapped seat's domains return to the native AI");
+    assert_eq!(claims.mask(0), DOMAIN_ALL, "other seat keeps its domains");
+    assert_eq!(claims.bot_house(1), Some(1), "trapped seat stays reserved");
+    assert_eq!(
+        claims.bot_policy_of_seat(1),
+        Some(BotSeatPolicy::StandardPlayer),
+        "trapped seat keeps StandardPlayer"
+    );
+    let owners = resumed.houses().order().to_vec();
+    assert_eq!(
+        resumed.write_module_claim(
+            owners[1],
+            1,
+            ModuleSource::Map,
+            DOMAIN_ALL as u8,
+            &scene.rules
+        ),
+        Status::Refused,
+        "a map module cannot claim the stopped Standard seat"
+    );
+
+    resumed.run_ext_module_phase_impl(&scene.rules, None, &mut effects);
+    assert_eq!(
+        (counter(&resumed, 0), counter(&resumed, 1)),
+        (4, 2),
+        "the faulted slot makes no further calls while the other seat continues"
+    );
+    let (own, hidden) = (scene.own, scene.hidden_enemy);
+    let (own_type, hidden_type, other_money) = resumed.with_module_host(
+        &scene.rules,
+        ModuleSource::Bot(0),
+        |host| {
+            (
+                host.get(own as i64, type_of(own)).expect("survivor own Type"),
+                host.get(hidden as i64, type_of(hidden))
+                    .expect("survivor hidden Type"),
+                host.get(house_ref(1), property_id("Money").expect("Money"))
+                    .expect("survivor other house Money"),
+            )
+        },
+    );
+    assert_eq!(own_type.1, Status::Ok, "surviving Standard seat reads its own");
+    assert_eq!(hidden_type.1, Status::Gone, "surviving Standard seat still hides the other seat");
+    assert_eq!(other_money, HIDDEN, "surviving Standard seat still hides other house Money");
+}
+
+#[test]
+fn released_standard_domains_with_live_slot_keep_the_gate_not_the_revocation_path() {
+    // This is a characterization of an engine-internal state. A Standard
+    // guest cannot write ControlDomains, and the normal stop path disables the
+    // slot before release; no supported host call produces this alone.
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let quiet = wat::parse_str(
+        r#"(module
+  (memory (export "memory") 1)
+  (func (export "on_frame")
+    (i32.store (i32.const 0)
+      (i32.add (i32.load (i32.const 0)) (i32.const 1)))))"#,
+    )
+    .expect("quiet module parses");
+    scene
+        .sim
+        .install_ext_module(&scene.rules, ModuleSource::Bot(0), &quiet)
+        .expect("module installs");
+    let owner = scene.sim.houses().order()[0];
+    assert_eq!(
+        scene
+            .sim
+            .write_module_claim(owner, 0, ModuleSource::Bot(0), 0, &scene.rules),
+        Status::Ok,
+        "the engine can release a bot's own domain bits directly"
+    );
+    assert_eq!(scene.sim.ext_modules().claims().mask(0), 0);
+    assert_eq!(scene.sim.ext_modules().claims().bot_house(0), Some(0));
+    assert_eq!(
+        scene.sim.ext_modules().claims().bot_policy_of_seat(0),
+        Some(BotSeatPolicy::StandardPlayer)
+    );
+
+    let mut effects = crate::sim::world::FrameEffects::default();
+    scene
+        .sim
+        .run_ext_module_phase_impl(&scene.rules, None, &mut effects);
+    let memory = scene.sim.ext_modules().slot_memory_for_test(0);
+    assert_eq!(
+        i32::from_le_bytes(memory[0..4].try_into().expect("counter")),
+        1,
+        "a non-disabled slot still runs after its domain bits are released"
+    );
+
+    let (hidden, other_money, control_write, order) = scene
+        .sim
+        .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+            let hidden = host
+                .get(scene.hidden_enemy as i64, type_of(scene.hidden_enemy))
+                .expect("hidden Type");
+            let other_money = host
+                .get(house_ref(1), property_id("Money").expect("Money"))
+                .expect("other house Money");
+            let control_write = host
+                .set(
+                    house_ref(0),
+                    property_id("ControlDomains").expect("ControlDomains"),
+                    0,
+                )
+                .expect("ControlDomains set");
+            let order = host
+                .order(
+                    house_ref(0),
+                    &Order {
+                        kind: 0,
+                        target: cell_ref(5, 5),
+                        value: 0,
+                        units: vec![scene.own as i64],
+                    },
+                )
+                .expect("own move order");
+            (hidden, other_money, control_write, order)
+        });
+    assert_eq!(hidden.1, Status::Gone, "released claims do not weaken the Standard read gate");
+    assert_eq!(other_money, HIDDEN, "released claims still hide other-house state");
+    assert_eq!(
+        control_write,
+        Status::Refused,
+        "the Standard guest cannot re-acquire or write control domains"
+    );
+    assert_eq!(
+        order,
+        Status::Ok,
+        "seat assignment, not the temporal domain bits, still authorizes a live bot's own order"
+    );
+}
+
+#[test]
+fn standard_seat_orders_stop_when_house_control_is_lost() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let owner = scene.sim.houses().order()[0];
+    let move_order = Order {
+        kind: 0,
+        target: cell_ref(5, 5),
+        value: 0,
+        units: vec![scene.own as i64],
+    };
+    let order = |scene: &mut Arena| {
+        scene
+            .sim
+            .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+                host.order(house_ref(0), &move_order).expect("move order")
+            })
+    };
+    assert_eq!(order(&mut scene), Status::Ok, "computer seat can order its own unit");
+    scene
+        .sim
+        .houses_mut_for_test()
+        .get_mut(&owner)
+        .expect("own house")
+        .set_player_control_for_test(true);
+    assert_eq!(order(&mut scene), Status::Refused, "player control loss stops new orders");
+    scene
+        .sim
+        .houses_mut_for_test()
+        .get_mut(&owner)
+        .expect("own house")
+        .set_player_control_for_test(false);
+    scene
+        .sim
+        .houses_mut_for_test()
+        .get_mut(&owner)
+        .expect("own house")
+        .set_is_human_for_test(true);
+    assert_eq!(order(&mut scene), Status::Refused, "human control stops new orders");
+    scene
+        .sim
+        .houses_mut_for_test()
+        .get_mut(&owner)
+        .expect("own house")
+        .set_is_human_for_test(false);
+    scene
+        .sim
+        .houses_mut_for_test()
+        .get_mut(&owner)
+        .expect("own house")
+        .set_is_defeated_for_test(true);
+    assert_eq!(order(&mut scene), Status::Refused, "defeat stops new orders");
+    scene
+        .sim
+        .houses_mut_for_test()
+        .get_mut(&owner)
+        .expect("own house")
+        .set_is_defeated_for_test(false);
+    assert_eq!(order(&mut scene), Status::Ok, "restored computer control allows orders again");
+}
+
+#[test]
+fn queued_module_orders_recheck_house_authority_at_drain() {
+    use super::super::orders::take_due_orders;
+    use crate::sim::ext_state::{DueModuleOrder, ExtModules};
+    use crate::sim::houses::Houses;
+
+    // Exercise the real queue, not the temporary Host used without a slot.
+    // The second seat stays healthy and must keep its command in every run.
+    for policy in [BotSeatPolicy::StandardPlayer, BotSeatPolicy::Compatibility] {
+        for loss in 0..5 {
+            let mut scene = arena(policy);
+            assert!(
+                scene.sim.ext_modules_mut().claims_mut_for_test()
+                    .seat_bot_with_policy_for_test(1, 1, policy)
+            );
+            // The generic rival fixture starts the second house as human.
+            let second = scene.sim.houses().order()[1];
+            let second_house = scene.sim.houses_mut_for_test().get_mut(&second)
+                .expect("second house");
+            second_house.set_is_human_for_test(false);
+            second_house.set_player_control_for_test(false);
+            let quiet = wat::parse_str(
+                r#"(module (memory (export "memory") 1) (func (export "on_frame")))"#,
+            )
+            .expect("quiet module");
+            for seat in 0..2 {
+                scene.sim.install_ext_module(&scene.rules, ModuleSource::Bot(seat), &quiet)
+                    .expect("module installs");
+            }
+            let actors = [scene.own, scene.visible_enemy];
+            for (seat, actor) in actors.into_iter().enumerate() {
+                let result = scene.sim.with_module_host(
+                    &scene.rules, ModuleSource::Bot(seat as u8), |host| {
+                        host.order(house_ref(seat), &Order {
+                            kind: 0, target: cell_ref(5, 5), value: 0,
+                            units: vec![actor as i64],
+                        }).expect("move order")
+                    },
+                );
+                assert_eq!(result, Status::Ok, "live seat queues its order");
+            }
+
+            let owner = scene.sim.houses().order()[0];
+            // Take the actual module queues out, and use a copy of the
+            // current houses to model changes between acceptance and drain.
+            let mut ext = std::mem::take(scene.sim.ext_modules_mut());
+            let mut houses = scene.sim.houses().clone();
+            let house = houses.get_mut(&owner).expect("first house");
+            match loss {
+                0 => {} // no control change
+                1 => house.set_player_control_for_test(true),
+                2 => house.set_is_human_for_test(true),
+                3 => house.set_is_defeated_for_test(true),
+                4 => {
+                    // Fault-injected inconsistent restored state. Normal
+                    // disable_ext_module already clears the queue.
+                    super::super::ext_slots_mut(&mut ext)[0].disabled =
+                        Some("test-only stopped slot".into());
+                }
+                _ => unreachable!(),
+            }
+            let frame = scene.sim.session().binary_frame();
+            let drain = |ext: &mut ExtModules, houses: &mut Houses| {
+                take_due_orders(
+                    scene.sim.entities(), scene.sim.interner(), scene.sim.session(),
+                    houses, ext, frame.wrapping_add(1), scene.sim.session().tick(), &scene.rules,
+                )
+            };
+            let groups = drain(&mut ext, &mut houses);
+            let ready: Vec<_> = groups.iter().filter_map(|group| match group {
+                DueModuleOrder::Ready(commands) => Some(commands),
+                _ => None,
+            }).collect();
+            let refused: Vec<_> = groups.iter().filter_map(|group| match group {
+                DueModuleOrder::Refused(commands, reason) => Some((commands, reason)),
+                _ => None,
+            }).collect();
+            // An ordinary bot's accepted order runs unless its house fell.
+            let kept = loss == 0 || (policy == BotSeatPolicy::Compatibility && matches!(loss, 1 | 2));
+            let expected = if kept { 2 } else { 1 };
+            assert_eq!(ready.len(), expected, "policy={policy:?} loss={loss}");
+            assert!(ready.iter().all(|group| group.len() == 1));
+            assert_eq!(
+                ready.iter().flat_map(|group| group.iter()).filter(|c| c.owner == owner).count(),
+                usize::from(kept),
+            );
+            assert_eq!(ready.last().expect("healthy seat order")[0].owner, houses.order()[1]);
+            let expected_refusals = policy == BotSeatPolicy::StandardPlayer && matches!(loss, 1..=3);
+            assert_eq!(refused.len(), if expected_refusals { 1 } else { 0 });
+            if let Some((commands, reason)) = refused.first() {
+                assert_eq!(commands.len(), 1);
+                assert_eq!(commands[0].owner, owner);
+                assert_eq!(**reason, crate::sim::command::CommandRefusal::Other);
+            }
+            assert!(drain(&mut ext, &mut houses).is_empty(), "due orders drain once");
+        }
+    }
+}
+
+#[test]
+fn standard_lost_actor_and_house_orders_produce_issuer_refusals() {
+    use super::super::orders::take_due_orders;
+    use crate::sim::command::CommandRefusal;
+    use crate::sim::ext_state::DueModuleOrder;
+
+    for lose_house in [false, true] {
+        let mut scene = two_standard_arena();
+        let source = ModuleSource::Bot(0);
+        let quiet = wat::parse_str(
+            r#"(module (memory (export "memory") 1) (func (export "on_frame")))"#,
+        )
+        .expect("quiet module");
+        scene.sim.install_ext_module(&scene.rules, source, &quiet).expect("module installs");
+
+        let retained = scene.sim.spawn_object("MTNK", "Russians", 5, 4, 0, &scene.rules)
+            .expect("second own actor");
+        let lost = scene.own;
+        let (owner, new_owner) = (scene.sim.houses().order()[0], scene.sim.houses().order()[1]);
+        let issue = |host: &mut super::super::Host<'_, '_>| {
+            assert_eq!(host.trigger_create(&recording_trigger(
+                house_ref(0), EVENT_ORDER_REFUSED, 0x310,
+            )).expect("own refusal subscription").1, Status::Ok);
+            assert_eq!(host.order(house_ref(0), &Order {
+                kind: 0, target: cell_ref(5, 5), value: 0,
+                units: vec![lost as i64, retained as i64],
+            }).expect("move order"), Status::Ok);
+            let (ty, status) = host.lookup(NAME_TECHNO_TYPE, "MTNK").expect("type lookup");
+            assert_eq!(status, Status::Ok);
+            assert_eq!(host.order(house_ref(0), &Order {
+                kind: 11, target: 0, value: type_ref(NAME_TECHNO_TYPE, ty as u32),
+                units: Vec::new(),
+            }).expect("cancel order"), Status::Ok);
+        };
+        scene.sim.with_module_host(&scene.rules, source, issue);
+        assert_eq!(
+            scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(1), |host| {
+                host.trigger_create(&recording_trigger(
+                    house_ref(1), EVENT_ORDER_REFUSED, 0x311,
+                )).expect("other refusal subscription").1
+            }),
+            Status::Ok,
+        );
+        if lose_house {
+            scene.sim.houses_mut_for_test().get_mut(&owner)
+                .expect("house").set_player_control_for_test(true);
+        } else {
+            scene.sim.change_owner(lost, new_owner);
+            assert_eq!(scene.sim.entities().get(lost).expect("transferred actor").owner(), new_owner);
+        }
+        let _ = scene.sim.take_client_outbox();
+        let mut ext = std::mem::take(scene.sim.ext_modules_mut());
+        let mut houses = scene.sim.houses().clone();
+        let frame = scene.sim.session().binary_frame();
+        let groups = take_due_orders(
+            scene.sim.entities(), scene.sim.interner(), scene.sim.session(),
+            &mut houses, &mut ext, frame.wrapping_add(1), scene.sim.session().tick(), &scene.rules,
+        );
+        *scene.sim.ext_modules_mut() = ext;
+
+        let mut effects = crate::sim::world::FrameEffects::default();
+        let mut ready = Vec::new();
+        let mut rejected = Vec::new();
+        for group in groups {
+            match group {
+                DueModuleOrder::Ready(commands) => ready.extend(commands),
+                DueModuleOrder::ContextEntry { .. } => panic!("not a context test"),
+                DueModuleOrder::ReceiptBegin(_) | DueModuleOrder::ReceiptEnd => {},
+                DueModuleOrder::Refused(commands, reason) => {
+                    assert_eq!(reason, CommandRefusal::Other);
+                    for command in commands {
+                        assert_eq!(command.owner, owner);
+                        // Exercise the same receipt emitter the command step
+                        // calls for this group, without executing its payload.
+                        scene.sim.raise_module_command_outcome_impl(
+                            &scene.rules, &mut effects, CommandSender::ModuleOrder,
+                            &command, Err(reason),
+                        );
+                        rejected.push(command);
+                    }
+                }
+            }
+        }
+        let count = scene.sim.module_triggers_mut().prepare_delivery(source);
+        let receipts = scene.sim.module_triggers_mut().take(source, count);
+        assert_eq!(receipts.len(), if lose_house { 3 } else { 1 });
+        assert!(receipts.iter().all(|r| r.kind == EVENT_ORDER_REFUSED
+            && r.house == house_ref(0) && r.value2 == CommandRefusal::Other as i64));
+        assert!(receipts.iter().any(|r| r.subject == lost as i64 && r.value == 0));
+
+        let outbox = scene.sim.take_client_outbox();
+        assert_eq!(outbox.sim_events.len(), receipts.len());
+        assert!(outbox.sim_events.iter().all(|event| event.house == house_ref(0)),
+            "refusal belongs to issuer, not the actor's new owner");
+        assert_eq!(scene.sim.module_triggers_mut().prepare_delivery(ModuleSource::Bot(1)), 0);
+        if lose_house {
+            assert!(ready.is_empty());
+            assert_eq!(rejected.len(), 3);
+            assert!(receipts.iter().any(|r| r.subject == 0 && r.value == 11));
+        } else {
+            assert_eq!(rejected.len(), 1);
+            assert_eq!(ready.len(), 2);
+            assert!(ready.iter().any(|c| matches!(
+                &c.payload, Command::Move { entity_id, .. } if *entity_id == retained
+            )));
+            assert!(ready.iter().any(|c| matches!(&c.payload, Command::CancelProductionByType { .. })));
+        }
+    }
+}
+
+#[test]
+fn standard_seat_does_not_reveal_sim_only_handles() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let (trigger_handle, trigger_status) = scene
+        .sim
+        .with_module_host(&scene.rules, ModuleSource::Bot(1), |host| {
+            let mut def = trigger(0, EVENT_TIMER);
+            def.events[0].interval = 15;
+            host.trigger_create(&def)
+                .expect("other-seat trigger create")
+        });
+    assert_eq!(
+        trigger_status,
+        Status::Ok,
+        "another module source creates an existing trigger handle"
+    );
+    let (modifier_handle, modifier_status) = scene
+        .sim
+        .with_module_host(&scene.rules, ModuleSource::Mod, |host| {
+            host.modify(
+                house_ref(0),
+                property_id("BuildTimeMultiplier").expect("BuildTimeMultiplier"),
+                1,
+                1 << 15,
+                -1,
+                0,
+                0,
+            )
+            .expect("modifier create")
+        });
+    assert_eq!(
+        modifier_status,
+        Status::Ok,
+        "another module source creates an existing modifier handle"
+    );
+    assert!(
+        scene
+            .sim
+            .trigger_runtime()
+            .module_triggers()
+            .get(trigger_handle as u64)
+            .is_some(),
+        "the trigger handle exists in the module trigger store"
+    );
+    assert!(
+        scene
+            .sim
+            .ext_modules()
+            .modifiers()
+            .get(modifier_handle as u64)
+            .is_some(),
+        "the modifier handle exists in the modifier store"
+    );
+    let missing_handle = scene
+        .sim
+        .allocate_module_handle()
+        .expect("handle allocation")
+        as i64;
+    assert!(
+        scene
+            .sim
+            .trigger_runtime()
+            .module_triggers()
+            .get(missing_handle as u64)
+            .is_none()
+            && scene
+                .sim
+                .ext_modules()
+                .modifiers()
+                .get(missing_handle as u64)
+                .is_none(),
+        "the comparison handle is in neither sim-only store"
+    );
+    let (trigger_read, modifier_read, missing_read) = scene
+        .sim
+        .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+            let prop = type_of(0);
+            (
+                host.get(trigger_handle, prop).expect("trigger handle get"),
+                host.get(modifier_handle, prop)
+                    .expect("modifier handle get"),
+                host.get(missing_handle, prop).expect("missing handle get"),
+            )
+        });
+    assert_eq!(
+        trigger_read, missing_read,
+        "existing trigger handle is indistinguishable from an unused handle"
+    );
+    assert_eq!(
+        modifier_read, missing_read,
+        "existing modifier handle is indistinguishable from an unused handle"
+    );
+    assert_eq!(
+        trigger_read,
+        (0, Status::Gone),
+        "existing trigger handle is absent, not HIDDEN"
+    );
+    assert_eq!(
+        modifier_read,
+        (0, Status::Gone),
+        "existing modifier handle is absent, not HIDDEN"
+    );
+}
+
+/// H07/H08: a real guest drives the ordinary queue/command/production path.
+/// Guest status is admission only; the independent oracle is native factory
+/// state, native money, and deferred event records delivered back to Wasm.
+#[test]
+fn standard_guest_queue_paid_cancel_and_duplicate_refusal() {
+    paid_cancel_with_match_profile(false);
+}
+
+#[test]
+fn match_cheat_b1_paid_cancel_unchanged() {
+    paid_cancel_with_match_profile(true);
+    eprintln!("R26-B1 native paid cancel: income profile 2x; exact original refund and duplicate refusal");
+}
+
+fn paid_cancel_with_match_profile(cheat: bool) {
+    use crate::sim::production::ProductionCategory;
+
+    let ini = clear_ground_ini(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [VehicleTypes]\n0=PROBEUNIT\n\
+         [BuildingTypes]\n0=PROBEFACTORY\n\
+         [PROBEUNIT]\nOwner=Russians,Americans\nCost=540\nStrength=300\nSpeed=4\nTechLevel=1\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n\
+         [PROBEFACTORY]\nOwner=Russians\nFactory=UnitType\nStrength=1000\nFoundation=1x1\n",
+    );
+    let rules = if cheat {
+        let personal = crate::rules::personal_rules::PersonalRules::default().with_match_cheat(crate::rules::personal_rules::MatchCheatProfile::approve(
+            0, "Russians".into(), 2, 0, 1).unwrap());
+        let (_, rules) = match_cheat::match_cheat_rules(ini, personal);
+        assert_eq!(rules.match_cheat().unwrap().income(), 2);
+        rules
+    } else {
+        crate::rules::ruleset::RuleSet::from_ini(&ini).expect("synthetic production rules")
+    };
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x607_008);
+    if cheat {
+        sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.session_mut_for_test().game_options_mut_for_test().short_game = false;
+    }
+    sim.spawn_object("PROBEFACTORY", "Russians", 10, 10, 0, &rules)
+        .expect("own factory");
+    sim.spawn_object("PROBEUNIT", "Americans", 22, 22, 0, &rules)
+        .expect("opposing actor");
+    sim.resolve_type_handles(&rules);
+    let owner = sim.houses().order()[0];
+    let opening_money = 2_000;
+    sim.houses_mut_for_test().get_mut(&owner).expect("own house")
+        .economy_mut_for_test().set_credits_for_test(opening_money);
+    assert!(sim.ext_modules_mut().claims_mut_for_test()
+        .seat_bot_with_policy_for_test(0, 0, BotSeatPolicy::StandardPlayer));
+    let house = house_ref(0);
+    let ty = type_ref(NAME_TECHNO_TYPE, rules.type_handle("PROBEUNIT").expect("type").0);
+    let progress = property_id("Factory.Vehicle.Progress").expect("progress");
+    let queued = property_id("Factory.Vehicle.Queued").expect("queued");
+
+    // Memory: stage at 0; three admission statuses at 4/8/12; read
+    // output at 24; order buffer at 256; receipt count at 80, log at 16384.
+    // Wait on the observed factory state rather than a guessed tick number.
+    let guest = wat::parse_str(format!(
+        r#"(module
+  (import "vera:sim@1.0" "order" (func $order (param i64 i32 i32) (result i32)))
+  (import "vera:sim@1.0" "get" (func $get (param i64 i32 i32) (result i32)))
+  (@custom "vera.delivery" "\01\00\20\00\00\00\10\00\00")
+  (memory (export "memory") 1)
+  (func $send (param $kind i32) (param $status i32)
+    (i32.store (i32.const 256) (local.get $kind))
+    (i32.store (i32.const 260) (i32.const 0))
+    (i64.store (i32.const 264) (i64.const 0))
+    (i64.store (i32.const 272) (i64.const {ty}))
+    (i32.store (local.get $status)
+      (call $order (i64.const {house}) (i32.const 256) (i32.const 24))))
+  (func (export "on_frame") (local $stage i32)
+    (local.set $stage (i32.load (i32.const 0)))
+    (if (i32.eqz (local.get $stage))
+      (then
+        (call $send (i32.const 9) (i32.const 4))
+        (i32.store (i32.const 0) (i32.const 1))
+        (return)))
+    (if (i32.eq (local.get $stage) (i32.const 1))
+      (then
+        (if (i32.ne
+              (call $get (i64.const {house}) (i32.const {progress}) (i32.const 24))
+              (i32.const 0)) (then unreachable))
+        (if (i64.gt_s (i64.load (i32.const 24)) (i64.const 0))
+          (then
+            (call $send (i32.const 11) (i32.const 8))
+            (i32.store (i32.const 0) (i32.const 2))))
+        (return)))
+    (if (i32.eq (local.get $stage) (i32.const 2))
+      (then
+        (if (i32.ne
+              (call $get (i64.const {house}) (i32.const {queued}) (i32.const 24))
+              (i32.const 0)) (then unreachable))
+        (if (i64.eqz (i64.load (i32.const 24)))
+          (then
+            (call $send (i32.const 11) (i32.const 12))
+            (i32.store (i32.const 0) (i32.const 3)))))))
+  (func (export "on_events") (param $ptr i32) (param $count i32)
+        (local $i i32) (local $n i32)
+    (block $done
+      (loop $next
+        (br_if $done (i32.ge_u (local.get $i) (local.get $count)))
+        (local.set $n (i32.load (i32.const 80)))
+        (if (i32.ge_u (local.get $n) (i32.const 32)) (then unreachable))
+        (memory.copy
+          (i32.add (i32.const 16384) (i32.mul (local.get $n) (i32.const 120)))
+          (i32.add (local.get $ptr) (i32.mul (local.get $i) (i32.const 120)))
+          (i32.const 120))
+        (i32.store (i32.const 80) (i32.add (local.get $n) (i32.const 1)))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $next)))))"#
+    )).expect("production guest WAT");
+    let source = ModuleSource::Bot(0);
+    sim.install_ext_module(&rules, source, &guest).expect("install guest");
+    sim.with_module_host(&rules, source, |host| {
+        for (kind, key) in [(EVENT_ORDER_SUCCEEDED, 0x701), (EVENT_ORDER_REFUSED, 0x702)] {
+            assert_eq!(host.trigger_create(&recording_trigger(house, kind, key))
+                .expect("receipt subscription").1, Status::Ok);
+        }
+    });
+
+    let mut saw_held = false;
+    let mut saw_payment = false;
+    let mut complete = false;
+    let read_i32 = |memory: &[u8], at: usize| {
+        i32::from_le_bytes(memory[at..at + 4].try_into().expect("i32"))
+    };
+    let read_i64 = |memory: &[u8], at: usize| {
+        i64::from_le_bytes(memory[at..at + 8].try_into().expect("i64"))
+    };
+    for _ in 0..2400 {
+        sim.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 67);
+        assert_eq!(sim.ext_modules().status()[0].1, None, "guest remains live");
+        let money = sim.houses()[&owner].economy().available_money();
+        let view = sim.production().factories().owner_view(owner, ProductionCategory::Vehicle);
+        if let Some(view) = view {
+            if let Some(object) = view.object {
+                assert_eq!(sim.interner().resolve(object.type_id), "PROBEUNIT");
+                saw_held = true;
+                if view.progress > 0 && money < opening_money {
+                    saw_payment = true;
+                    assert!(view.complete_object().is_none(), "cancel before completion");
+                }
+            }
+        }
+        let memory = sim.ext_modules().slot_memory_for_test(0);
+        if read_i32(&memory, 0) == 3 && read_i32(&memory, 80) >= 3 {
+            complete = true;
+            break;
+        }
+    }
+    assert!(complete, "bounded guest did not deliver all three outcomes");
+    assert!(saw_held && saw_payment, "native oracle saw real partial production and payment");
+    assert_eq!(sim.houses()[&owner].economy().available_money(), opening_money,
+        "actual refund restores the unchanged-cost fixture balance");
+    assert!(sim.production().factories().owner_view(owner, ProductionCategory::Vehicle)
+        .is_none_or(|view| view.object.is_none() && view.queue.is_empty()));
+    let memory = sim.ext_modules().slot_memory_for_test(0);
+    assert_eq!([read_i32(&memory, 4), read_i32(&memory, 8), read_i32(&memory, 12)],
+        [Status::Ok as i32; 3], "admission succeeds even for subsequent native refusal");
+    assert_eq!(read_i32(&memory, 80), 3, "exactly one outcome per house-wide command");
+    for (i, (kind, order)) in [
+        (EVENT_ORDER_SUCCEEDED, 9),
+        (EVENT_ORDER_SUCCEEDED, 11),
+        (EVENT_ORDER_REFUSED, 11),
+    ].into_iter().enumerate() {
+        let at = 16384 + 120 * i;
+        assert_eq!(read_i32(&memory, at + 4), kind);
+        assert_eq!(read_i64(&memory, at + 24), 0, "house-wide receipt");
+        assert_eq!(read_i64(&memory, at + 40), house, "issuer");
+        assert_eq!(read_i64(&memory, at + 72), order);
+    }
+    assert_eq!(read_i64(&memory, 16384 + 2 * 120 + 80),
+        crate::sim::command::CommandRefusal::Other as i64);
+}
+
+/// Original synthetic fixture for the native own-carrier context slice.
+struct EntryArena {
+    sim: Simulation,
+    rules: crate::rules::ruleset::RuleSet,
+    actor: u64,
+    carrier: u64,
+    other: u64,
+}
+
+fn entry_arena(policy: BotSeatPolicy) -> EntryArena {
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [InfantryTypes]\n0=PROBEWALKER\n\
+         [VehicleTypes]\n0=PROBECARRIER\n\
+         [PROBEWALKER]\nStrength=100\nSpeed=4\nSize=1\nSpeedType=Foot\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [PROBECARRIER]\nStrength=300\nSpeed=4\nPassengers=2\nSizeLimit=2\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n",
+    )).expect("entry fixture rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x10_001);
+    let actor = sim.spawn_object("PROBEWALKER", "Russians", 4, 4, 0, &rules)
+        .expect("own walker");
+    let carrier = sim.spawn_object("PROBECARRIER", "Russians", 6, 4, 0, &rules)
+        .expect("own carrier");
+    let other = sim.spawn_object("PROBECARRIER", "Americans", 12, 12, 0, &rules)
+        .expect("other carrier");
+    sim.resolve_type_handles(&rules);
+    assert!(sim.ext_modules_mut().claims_mut_for_test()
+        .seat_bot_with_policy_for_test(0, 0, policy));
+    EntryArena { sim, rules, actor, carrier, other }
+}
+
+/// The objects `viewpoint` may enter, as the seat's `find` lists them.
+fn enterable(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet, viewpoint: u64) -> Vec<i64> {
+    let prop = property_id("CanEnter").expect("entry property");
+    sim.with_module_host(rules, ModuleSource::Bot(0), |host| {
+        let mut query = object_query();
+        query.viewpoint = viewpoint as i64;
+        query.clauses.push(Clause { subject: ClauseSubject::Property(prop), op: Op::Eq, value: 1 });
+        let (page, status) = host.find(&query, 64).expect("entry filter");
+        assert_eq!(status, Status::Ok);
+        page.found.iter().map(|&(_, id)| id).collect()
+    })
+}
+
+#[test]
+fn standard_can_enter_reads_own_carriers_for_an_own_viewpoint_object() {
+    let mut scene = entry_arena(BotSeatPolicy::StandardPlayer);
+    let (actor, carrier, other) = (scene.actor, scene.carrier, scene.other);
+    let own = scene.sim.houses().order()[0];
+    assert_eq!(scene.sim.module_entry_context(own, actor, carrier, &scene.rules), Some(true),
+        "native own-carrier Select entry is available");
+    assert_eq!(enterable(&mut scene.sim, &scene.rules, actor), [carrier as i64]);
+    assert_eq!(enterable(&mut scene.sim, &scene.rules, carrier), [0i64; 0]);
+    // A foreign or absent viewpoint is not one, and tells nothing apart.
+    for viewpoint in [other, 0x1111_1111] {
+        assert_eq!(enterable(&mut scene.sim, &scene.rules, viewpoint), [0i64; 0]);
+    }
+    let prop = property_id("CanEnter").unwrap();
+    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(carrier as i64, prop).unwrap(), (0, Status::Unsupported));
+    });
+}
+
+#[test]
+fn standard_enter_order_rechecks_at_dispatch_and_boards_only_when_valid() {
+    let source = ModuleSource::Bot(0);
+    for transfer in [false, true] {
+        let mut scene = entry_arena(BotSeatPolicy::StandardPlayer);
+        let (actor, carrier) = (scene.actor, scene.carrier);
+        scene.sim.install_ext_module(&scene.rules, source, &wat::parse_str("(module)").unwrap())
+            .expect("guest installs");
+        scene.sim.with_module_host(&scene.rules, source, |host| {
+            assert_eq!(host.trigger_create(&recording_trigger(house_ref(0), EVENT_ORDER_REFUSED, 0x711))
+                .expect("refusal subscription").1, Status::Ok);
+            assert_eq!(host.order(house_ref(0), &Order {
+                kind: 25, target: carrier as i64, value: 0, units: vec![actor as i64],
+            }).expect("entry order"), Status::Ok, "deferred admission");
+        });
+        // The command has not run yet: change target owner between acceptance
+        // and command-step dispatch, rather than at submit.
+        assert_eq!(scene.sim.entities().get(actor).unwrap().passenger_role().inside_transport_id(), None);
+        if transfer {
+            let other = scene.sim.houses().order()[1];
+            scene.sim.change_owner(carrier, other);
+        }
+        let _ = scene.sim.take_client_outbox();
+        let mut refused = 0;
+        let mut boarded = false;
+        for _ in 0..360 {
+            scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+            assert_eq!(scene.sim.ext_modules().status()[0].1, None);
+            for event in scene.sim.take_client_outbox().sim_events {
+                let bytes = &event.record;
+                let kind = i32::from_le_bytes(bytes[4..8].try_into().unwrap());
+                let subject = i64::from_le_bytes(bytes[24..32].try_into().unwrap());
+                let value = i64::from_le_bytes(bytes[72..80].try_into().unwrap());
+                if kind == EVENT_ORDER_REFUSED && subject == actor as i64 && value == 25 {
+                    assert_eq!(event.house, house_ref(0));
+                    refused += 1;
+                }
+            }
+            boarded = scene.sim.entities().get(actor)
+                .is_some_and(|entity| entity.passenger_role().inside_transport_id() == Some(carrier));
+            if boarded || (transfer && refused > 0) {
+                break;
+            }
+        }
+        assert_eq!((boarded, refused), if transfer { (false, 1) } else { (true, 0) },
+            "a stale entry gets one refusal; a valid one boards");
+    }
+}
+
+#[test]
+fn standard_factory_properties_distinguish_exact_holders_and_effective_routing() {
+    use crate::sim::production::{Demand, FactoryHolder, ProductionCategory};
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nPerFactoryQueues=yes\n[Countries]\n0=Russians\n1=Americans\n\
+         [VehicleTypes]\n0=PROBEUNIT\n[BuildingTypes]\n0=PROBEFACTORY\n\
+         [PROBEUNIT]\nOwner=Russians,Americans\nCost=540\nStrength=300\nSpeed=4\nTechLevel=1\n\
+         [PROBEFACTORY]\nOwner=Russians,Americans\nFactory=UnitType\nStrength=900\nFoundation=1x1\n",
+    )).expect("factory read fixture");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x12_001);
+    let a = sim.spawn_object("PROBEFACTORY", "Russians", 4, 4, 0, &rules).expect("a");
+    let b = sim.spawn_object("PROBEFACTORY", "Russians", 6, 4, 0, &rules).expect("b");
+    let foreign = sim.spawn_object("PROBEFACTORY", "Americans", 12, 12, 0, &rules).expect("foreign");
+    sim.spawn_object("PROBEUNIT", "Russians", 4, 6, 0, &rules).expect("interner type");
+    sim.resolve_type_handles(&rules);
+    let owner = sim.houses().order()[0];
+    let rival = sim.houses().order()[1];
+    let ty = sim.interner().get("PROBEUNIT").expect("interned product");
+    let cat = ProductionCategory::Vehicle;
+    // Deliberate registry fixture, not a simulated production run: put
+    // distinct balances in actual holder keys to prove there is no alias.
+    for (holder, house, cost) in [
+        (FactoryHolder::House(owner, cat), owner, 540),
+        (FactoryHolder::PlayerBuilding(a, cat), owner, 300),
+        (FactoryHolder::PlayerBuilding(b, cat), owner, 700),
+        (FactoryHolder::PlayerBuilding(foreign, cat), rival, 999),
+    ] {
+        let _ = sim.production_mut_for_test().enqueue_at(
+            holder, house, cat, ty, cost, 20, false, false,
+        );
+    }
+    sim.production_mut_for_test().factories_mut().create_building_factory_for_test(
+        a, owner, cat, ty, 100, 810,
+    );
+    let production = sim.production_mut_for_test();
+    for (scope, order) in [(&[a][..], 1001), (&[a, b][..], 1002), (&[][..], 1003)] {
+        production.demand_mut().push(Demand::new(owner, cat, ty, scope, order));
+    }
+    production.mark_primary_factory(a);
+    assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
+        0, 0, BotSeatPolicy::StandardPlayer,
+    ));
+    let source = ModuleSource::Bot(0);
+    let names = ["PerFactoryQueues", "UsesPerFactoryQueues", "IsPrimaryFactory",
+        "Factory.Vehicle.BalanceOwed", "NativeFactory.BalanceOwed"];
+    sim.with_module_host(&rules, source, |host| {
+        let mut get = |holder, name: &str| host.get(holder, property_id(name).expect(name)).expect(name);
+        assert_eq!(get(house_ref(0), "PerFactoryQueues"), (1, Status::Ok));
+        assert_eq!(get(house_ref(0), "UsesPerFactoryQueues"), (0, Status::Ok),
+            "a rule flag does not change the actual bot command route");
+        assert_eq!(get(house_ref(0), "Factory.Vehicle.BalanceOwed"), (540, Status::Ok));
+        assert_eq!(get(house_ref(0), "Factory.Vehicle.Queued"), (1, Status::Ok));
+        assert_eq!(get(a as i64, "Factory.Vehicle.BalanceOwed"), (300, Status::Ok));
+        assert_eq!(get(b as i64, "Factory.Vehicle.BalanceOwed"), (700, Status::Ok));
+        assert_eq!(get(a as i64, "NativeFactory.BalanceOwed"), (810, Status::Ok));
+        assert_eq!(get(b as i64, "NativeFactory.Exists"), (0, Status::Ok));
+        assert_eq!(get(b as i64, "NativeFactory.BalanceOwed"), (0, Status::NotFound));
+        assert_eq!(get(a as i64, "Factory.Infantry.Exists"), (0, Status::Ok));
+        assert_eq!(get(a as i64, "Factory.Vehicle.Queued"), (1, Status::Ok));
+        assert_eq!(get(a as i64, "Factory.Vehicle.Waiting"), (1, Status::Ok));
+        assert_eq!(get(b as i64, "Factory.Vehicle.Waiting"), (0, Status::Ok));
+        assert_eq!(get(a as i64, "IsPrimaryFactory"), (1, Status::Ok));
+        assert_eq!(get(foreign as i64, "Factory.Vehicle.Exists"), (0, Status::Gone));
+        assert_eq!(get(0x1111_1111, "Factory.Vehicle.Exists"), (0, Status::Gone));
+        assert_eq!(get(house_ref(1), "Factory.Vehicle.BalanceOwed").1, Status::Refused);
+        assert_eq!(get(a as i64, "Factory.Vehicle.Type"),
+            (type_ref(NAME_TECHNO_TYPE, rules.type_handle("PROBEUNIT").unwrap().0), Status::Ok));
+        for name in names {
+            assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, property_id(name).unwrap()));
+        }
+    });
+    // For every other module these properties do not exist.
+    let mut ordinary = arena(BotSeatPolicy::Compatibility);
+    let own = ordinary.own as i64;
+    ordinary.sim.with_module_host(&ordinary.rules, source, |host| {
+        for name in names.into_iter().chain(["CanEnter"]) {
+            let prop = property_id(name).unwrap();
+            assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
+            for holder in [house_ref(0), own] {
+                assert_eq!(host.get(holder, prop).unwrap(), (0, Status::Unsupported), "{name}");
+            }
+        }
+    });
+}
+#[test]
+fn standard_attachment_uses_carrier_sight_and_exact_seat_sample() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let (own, visible, hidden) = (scene.own, scene.visible_enemy, scene.hidden_enemy);
+    let (owner, rival) = (scene.sim.houses().order()[0], scene.sim.houses().order()[1]);
+    // The fixture uses the native attachment registry and visibility update,
+    // not guest writes or fabricated visibility flags.
+    scene.sim.plant_bomb_for_test(own, rival, 0, 1000, false);
+    scene.sim.plant_bomb_for_test(visible, owner, 0, 1000, false);
+    scene.sim.plant_bomb_for_test(hidden, owner, 0, 1000, false);
+    for _ in 0..46 {
+        scene.sim.sample_bomb_sight_for_test(&scene.rules);
+    }
+    let seen = |sim: &Simulation, id, house| crate::sim::bomb::bomb_seen_by(
+        sim.entities(), sim.bombs(), sim.houses(), id, house,
+    );
+    assert!(seen(&scene.sim, own, rival));
+    assert!(!seen(&scene.sim, own, owner), "a private attachment is not visible merely because its carrier is owned");
+    assert!(seen(&scene.sim, visible, owner));
+    assert!(seen(&scene.sim, hidden, owner));
+    let prop = property_id("VisibleBombAttachment").expect("attachment property");
+    let source = ModuleSource::Bot(0);
+    scene.sim.with_module_host(&scene.rules, source, |host| {
+        assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
+        assert_eq!(host.get(own as i64, prop).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(visible as i64, prop).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(hidden as i64, prop).unwrap(), (0, Status::Gone));
+        assert_eq!(host.get(0x1111_1111, prop).unwrap(), (0, Status::Gone));
+        let mut query = object_query();
+        query.clauses.push(Clause { subject: ClauseSubject::Property(prop), op: Op::Eq, value: 1 });
+        let (page, status) = host.find(&query, 64).expect("attachment filter");
+        assert_eq!(status, Status::Ok);
+        assert_eq!(page.found.iter().map(|&(_, id)| id).collect::<Vec<_>>(), vec![visible as i64]);
+    });
+    scene.sim.bomb_defuse_for_test(visible);
+    assert!(!scene.sim.bomb_carriers().contains(&visible), "native owner removed the record");
+    assert_eq!(scene.sim.with_module_host(&scene.rules, source, |host| {
+        host.get(visible as i64, prop).unwrap()
+    }), (0, Status::Ok));
+    let mut legacy = arena(BotSeatPolicy::Compatibility);
+    let legacy_own = legacy.own;
+    legacy.sim.with_module_host(&legacy.rules, source, |host| {
+        assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
+        assert_eq!(host.get(legacy_own as i64, prop).unwrap(), (0, Status::Unsupported));
+    });
+}
+
+#[test]
+fn standard_build_cost_quotes_native_own_price_in_get_and_find() {
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [VehicleTypes]\n0=PRODUCT\n[BuildingTypes]\n0=PRICEPLANT\n\
+         [PRODUCT]\nOwner=Russians\nStrength=100\nSpeed=4\nCost=1000\nTechLevel=1\n\
+         [PRICEPLANT]\nStrength=900\nFoundation=1x1\nFactoryPlant=yes\nUnitsCostBonus=.75\n",
+    )).expect("native price fixture");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x13_001);
+    let owner = sim.houses().order()[0];
+    assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
+        0, 0, BotSeatPolicy::StandardPlayer,
+    ));
+    let reference = type_ref(NAME_TECHNO_TYPE, rules.type_handle("PRODUCT").unwrap().0);
+    let product = rules.object("PRODUCT").expect("product");
+    let prop = property_id("BuildCost").expect("cost property");
+    let source = ModuleSource::Bot(0);
+    let check = |sim: &mut Simulation, expected: i64| {
+        assert_eq!(i64::from(sim.cost_of(owner, product, &rules)), expected);
+        sim.with_module_host(&rules, source, |host| {
+            assert!(host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, prop));
+            assert_eq!(host.get(reference, prop).expect("native cost quote"), (expected, Status::Ok));
+            assert_eq!(host.get(reference, property_id("Cost").unwrap()).expect("base cost"), (1000, Status::Ok));
+            let mut query = object_query();
+            query.scope = vera20k_wasm_ext::SCOPE_TYPES;
+            query.type_ref = reference;
+            query.clauses.push(Clause { subject: ClauseSubject::Property(prop), op: Op::Eq, value: expected });
+            let (page, status) = host.find(&query, 16).expect("native cost filter");
+            assert_eq!(status, Status::Ok);
+            assert_eq!(page.found.len(), 1);
+            assert_eq!(page.found[0].1, reference);
+        });
+    };
+    check(&mut sim, 1000);
+    sim.spawn_object("PRICEPLANT", "Russians", 6, 6, 0, &rules).expect("cost adjustment plant");
+    sim.resolve_type_handles(&rules);
+    check(&mut sim, 750);
+}
+
+#[test]
+fn standard_detached_snapshot_is_stable_and_seat_filtered() {
+    use super::super::snapshot_view::capture_standard_snapshot;
+    use vera20k_wasm_ext_abi::snapshot_v1 as wire;
+    let mut scene = two_standard_arena();
+    let capture = |sim: &Simulation, seat| {
+        capture_standard_snapshot(sim, &scene.rules, seat).expect("capture call").expect("standard snapshot")
+    };
+    let before = capture(&scene.sim, 0);
+    let bytes = before.encode();
+    assert!(before.object(scene.own as i64).is_some());
+    assert!(before.object(scene.visible_enemy as i64).is_some());
+    assert!(before.object(scene.hidden_enemy as i64).is_none());
+    let foreign = capture(&scene.sim, 1);
+    assert_ne!(foreign.seat(), before.seat());
+    assert!(foreign.object(scene.hidden_enemy as i64).is_some());
+    assert_eq!(before.page(0, 1).unwrap().len(), 1);
+    assert!(before.page(before.objects().len() + 1, 1).is_none());
+    let visible = before.object(scene.visible_enemy as i64).unwrap();
+    let private = wire::OBJECT_FIELDS.iter().position(|&name| name == "Storage").unwrap();
+    assert_eq!(visible.fields[private].status, Status::Refused);
+    assert_eq!(visible.fields[private].value, 0);
+    let gate = StandardSeatView::new(&scene.sim, &scene.rules, 0).unwrap();
+    for row in before.objects() {
+        for (index, name) in wire::OBJECT_FIELDS.iter().enumerate() {
+            let (value, status) = gate.get(row.reference, property_id(name).unwrap()).unwrap();
+            assert_eq!(row.fields[index].status, status);
+            assert_eq!(row.fields[index].value, if status == Status::Ok { value } else { 0 });
+        }
+    }
+    // The detached Arc can be held as the sim advances and visibility changes.
+    scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+    let owner = scene.sim.houses().order()[0];
+    let mut fog = FogState::new(32, 32);
+    fog.mark_visible_for_owner(owner, 10, 10);
+    *scene.sim.fog_mut_for_test() = fog;
+    let after = capture(&scene.sim, 0);
+    assert_ne!(before.frame(), after.frame());
+    assert!(after.object(scene.hidden_enemy as i64).is_some());
+    assert_eq!(before.encode(), bytes);
+    assert!(before.object(scene.hidden_enemy as i64).is_none());
+    assert_eq!(bytes.len(), before.wire_bytes());
+
+    let mut compat = arena(BotSeatPolicy::Compatibility);
+    assert_eq!(compat.sim.with_module_host(&compat.rules, ModuleSource::Bot(0), |host| host.snapshot_capture().unwrap()),
+        (std::sync::Arc::from([]), Status::Unsupported));
+}
+
+#[test]
+fn standard_snapshot_guest_short_buffer_and_atomic_copy() {
+    use vera20k_wasm_ext_abi::snapshot_v1 as wire;
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let actor = scene.own;
+    let wat = wat::parse_str(r#"(module
+      (import "vera:copilot@1.0" "snapshot_capture" (func $snapshot (param i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "on_frame")
+        (i32.store (i32.const 128) (i32.const 999))
+        (i32.store (i32.const 0) (call $snapshot (i32.const 128) (i32.const 4) (i32.const 8)))
+        (i32.store (i32.const 4) (call $snapshot (i32.const 256) (i32.const 8192) (i32.const 12)))))"#).unwrap();
+    scene.sim.install_ext_module(&scene.rules, ModuleSource::Bot(0), &wat).unwrap();
+    scene.sim.run_ext_module_phase_impl(&scene.rules, None, &mut crate::sim::world::FrameEffects::default());
+    let memory = scene.sim.ext_modules().slot_memory_for_test(0);
+    let i32_at = |p| i32::from_le_bytes(memory[p..p+4].try_into().unwrap());
+    assert_eq!(i32_at(0), Status::Refused as i32);
+    assert_eq!(i32_at(4), Status::Ok as i32);
+    assert_eq!(i32_at(128), 999);
+    assert_eq!(i32_at(8), i32_at(12));
+    assert_eq!(i32_at(256), wire::VERSION as i32);
+    assert_eq!(i32_at(272), 2);
+    let size = i32_at(12) as usize;
+    assert_eq!(size, wire::HEADER_BYTES + 2 * wire::ROW_BYTES);
+    let refs: Vec<_> = memory[256+wire::HEADER_BYTES..256+size].chunks_exact(wire::ROW_BYTES)
+        .map(|row| i64::from_le_bytes(row[..8].try_into().unwrap())).collect();
+    assert!(refs.contains(&(actor as i64)));
+    assert!(!refs.contains(&(scene.hidden_enemy as i64)));
+}
+
+#[test]
+fn standard_snapshot_is_taken_once_per_frame() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let take = |scene: &mut Arena| {
+        let (bytes, status) = scene.sim
+            .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| host.snapshot_capture())
+            .unwrap();
+        assert_eq!(status, Status::Ok);
+        bytes
+    };
+    let first = take(&mut scene);
+    assert!(std::sync::Arc::ptr_eq(&first, &take(&mut scene)));
+    let frame = scene.sim.session().binary_frame();
+    scene.sim.session_mut_for_test().set_binary_frame_for_test(frame + 1);
+    assert!(!std::sync::Arc::ptr_eq(&first, &take(&mut scene)));
+}
+
+#[test]
+fn standard_order_at_deduplicates_current_frame_and_reports_backpressure() {
+    use vera20k_wasm_ext_abi::ingress_v1 as c;
+    use super::super::MAX_ORDERS_PER_FRAME;
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let actor = scene.own;
+    let frame = scene.sim.session().binary_frame();
+    let source = ModuleSource::Bot(0);
+    let quiet = wat::parse_str(r#"(module (memory (export "memory") 1) (func (export "on_frame")))"#).unwrap();
+    scene.sim.install_ext_module(&scene.rules, source, &quiet).unwrap();
+    let order = Order { kind: 0, target: cell_ref(5, 5), value: 0, units: vec![actor as i64] };
+    let mut conflict = order.clone();
+    conflict.target = cell_ref(7, 7);
+    scene.sim.with_module_host(&scene.rules, source, |host| {
+        assert_eq!(host.order_at(frame.wrapping_sub(1), 0, &order).unwrap(), (c::STALE_FRAME, Status::Ok));
+        assert_eq!(host.order_at(frame, 1, &order).unwrap(), (c::SEQUENCE_GAP, Status::Ok));
+        assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::QUEUED, Status::Ok));
+        assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::DUPLICATE, Status::Ok));
+        assert_eq!(host.order_at(frame, 0, &conflict).unwrap(), (c::CONFLICT, Status::Ok));
+        assert_eq!(host.orders.len(), 1);
+        for ordinal in 1..MAX_ORDERS_PER_FRAME {
+            assert_eq!(host.order_at(frame, ordinal as u32, &order).unwrap(), (c::QUEUED, Status::Ok));
+        }
+        assert_eq!(host.order_at(frame, MAX_ORDERS_PER_FRAME as u32, &order).unwrap(), (c::BACKPRESSURE, Status::Ok));
+        assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::DUPLICATE, Status::Ok));
+        assert_eq!(host.orders.len(), MAX_ORDERS_PER_FRAME);
+    });
+    let owner = scene.sim.houses().order()[0];
+    scene.sim.houses_mut_for_test().get_mut(&owner).unwrap().set_player_control_for_test(true);
+    scene.sim.with_module_host(&scene.rules, source, |host| {
+        assert_eq!(host.order_at(frame, 0, &order).unwrap(), (0, Status::Refused));
+        assert_eq!(host.orders.len(), MAX_ORDERS_PER_FRAME);
+    });
+}
+
+#[test]
+fn standard_order_at_guest_uses_existing_pending_queue() {
+    use vera20k_wasm_ext_abi::ingress_v1 as c;
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let actor = scene.own;
+    let target = cell_ref(5, 5);
+    let source = ModuleSource::Bot(0);
+    let guest = wat::parse_str(format!(r#"(module
+      (import "vera:sim@1.0" "frame" (func $frame (result i32)))
+      (import "vera:copilot@1.0" "order_at" (func $order (param i32 i32 i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "on_frame")
+        (i32.store (i32.const 256) (i32.const 0))
+        (i32.store (i32.const 260) (i32.const 1))
+        (i64.store (i32.const 264) (i64.const {target}))
+        (i64.store (i32.const 280) (i64.const {actor}))
+        (i32.store (i32.const 0) (call $order (call $frame) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 16)))
+        (i32.store (i32.const 4) (call $order (call $frame) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 24)))
+        (i32.store (i32.const 8) (call $order (i32.sub (call $frame) (i32.const 1)) (i32.const 0) (i32.const 256) (i32.const 32) (i32.const 32)))))"#)).unwrap();
+    scene.sim.install_ext_module(&scene.rules, source, &guest).unwrap();
+    scene.sim.run_ext_module_phase_impl(&scene.rules, None, &mut crate::sim::world::FrameEffects::default());
+    let memory = scene.sim.ext_modules().slot_memory_for_test(0);
+    for offset in [0, 4, 8] {
+        assert_eq!(i32::from_le_bytes(memory[offset..offset+4].try_into().unwrap()), Status::Ok as i32);
+    }
+    for (offset, code) in [(16, c::QUEUED), (24, c::DUPLICATE), (32, c::STALE_FRAME)] {
+        assert_eq!(i64::from_le_bytes(memory[offset..offset+8].try_into().unwrap()), code);
+    }
+    scene.sim.with_module_host(&scene.rules, source, |host| {
+        assert_eq!(host.orders.len(), 1);
+    });
+    // The existing saved queue is the accepted-order journal. Its ordinal
+    // can be acknowledged after restore without normalizing new work.
+    let mut loaded = restored_arena(&scene);
+    let frame = loaded.session().binary_frame();
+    let order = Order { kind: 0, target, value: 0, units: vec![actor as i64] };
+    loaded.with_module_host(&scene.rules, source, |host| {
+        assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::DUPLICATE, Status::Ok));
+        assert_eq!(host.orders.len(), 1);
+    });
+}
+
+#[test]
+fn standard_rally_receipts_count_producers_across_ownership_changes() {
+    use super::super::ingress::recent_receipts;
+    use crate::sim::ext_state::DispatchState;
+    use vera20k_wasm_ext_abi::ingress_v1 as c;
+
+    for lost in 0..=2 {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        let source = ModuleSource::Bot(0);
+        let quiet = wat::parse_str(r#"(module (memory (export "memory") 1)
+            (func (export "on_frame")))"#).unwrap();
+        scene.sim.install_ext_module(&scene.rules, source, &quiet).unwrap();
+        let producers = [7, 11].map(|x| {
+            scene.sim.spawn_object("YARD", "Russians", x, 4, 0, &scene.rules).unwrap()
+        });
+        scene.sim.resolve_type_handles(&scene.rules);
+        let frame = scene.sim.session().binary_frame();
+        let rally = Order {
+            kind: 8,
+            target: cell_ref(5, 5),
+            value: 0,
+            units: producers.iter().map(|&id| id as i64).collect(),
+        };
+        scene.sim.with_module_host(&scene.rules, source, |host| {
+            assert_eq!(host.order_at(frame, 0, &rally).unwrap(), (c::QUEUED, Status::Ok));
+        });
+        let other = scene.sim.houses().order()[1];
+        for &id in &producers[..lost] {
+            scene.sim.change_owner(id, other);
+            assert_eq!(scene.sim.entities().get(id).unwrap().owner(), other);
+        }
+        for _ in 0..3 {
+            scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+            if !recent_receipts(&scene.sim, 0, 0, 1).unwrap().receipts.is_empty() {
+                break;
+            }
+        }
+        let page = recent_receipts(&scene.sim, 0, 0, 2).unwrap();
+        assert_eq!(page.receipts.len(), 1);
+        let receipt = page.receipts[0].receipt;
+        assert_eq!(receipt.state, DispatchState::ReceiverResults);
+        assert_eq!((receipt.requested, receipt.applied, receipt.refused), (2, 2 - lost, lost));
+    }
+}
+
+#[test]
+fn standard_native_order_receipts_correlate_actual_dispatch_and_rejection() {
+    use super::super::ingress::recent_receipts;
+    use crate::sim::ext_state::DispatchState;
+    use vera20k_wasm_ext_abi::ingress_v1 as c;
+    for revoke in [false, true] {
+        let mut scene = arena(BotSeatPolicy::StandardPlayer);
+        let frame = scene.sim.session().binary_frame();
+        let source = ModuleSource::Bot(0);
+        let quiet = wat::parse_str(r#"(module (memory (export "memory") 1) (func (export "on_frame")))"#).unwrap();
+        scene.sim.install_ext_module(&scene.rules, source, &quiet).unwrap();
+        let order = Order { kind: 0, target: cell_ref(5, 5), value: 0, units: vec![scene.own as i64] };
+        scene.sim.with_module_host(&scene.rules, source, |host| {
+            assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::QUEUED, Status::Ok));
+            assert_eq!(host.order_at(frame, 0, &order).unwrap(), (c::DUPLICATE, Status::Ok));
+        });
+        let owner = scene.sim.houses().order()[0];
+        if revoke {
+            scene.sim.houses_mut_for_test().get_mut(&owner).unwrap().set_player_control_for_test(true);
+        }
+        assert!(recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty());
+        for _ in 0..3 {
+            scene.sim.advance_tick(&[], Some(&scene.rules), None, Some(scene.rules.overlay_registry()), 67);
+            if !recent_receipts(&scene.sim, 0, 0, 16).unwrap().receipts.is_empty() { break; }
+        }
+        let page = recent_receipts(&scene.sim, 0, 0, 16).unwrap();
+        assert!(!page.gap);
+        assert_eq!(page.receipts.len(), 1, "one accepted token, one result");
+        let receipt = page.receipts[0].receipt;
+        assert_eq!(receipt.ticket.frame, frame);
+        assert_eq!(receipt.ticket.ordinal, 0);
+        assert_eq!(receipt.requested, 1);
+        assert_eq!(receipt.state, DispatchState::ReceiverResults);
+        assert_eq!((receipt.applied, receipt.refused), if revoke { (0, 1) } else { (1, 0) });
+        assert!(recent_receipts(&scene.sim, 0, page.next, 16).unwrap().receipts.is_empty());
+        assert!(recent_receipts(&scene.sim, 1, 0, 16).is_none());
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+#[path = "offline_async_tests.rs"]
+mod offline_async_tests;
+
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+#[path = "player_proxy_tests.rs"]
+mod player_proxy_tests;
+
+#[path = "match_cheat_tests.rs"]
+mod match_cheat;
