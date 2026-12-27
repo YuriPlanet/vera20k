@@ -42,6 +42,7 @@ pub(crate) struct Orders<'a> {
     tick: u64,
     frame: u32,
     commander_control: bool,
+    steady_march: bool,
     avoid: Option<StructureAvoidance<'a>>,
     groups: Vec<Vec<CommandEnvelope>>,
     /// Units that hold where they stand this think: deployed infantry with
@@ -59,11 +60,17 @@ impl<'a> Orders<'a> {
             tick,
             frame,
             commander_control: true,
+            steady_march: false,
             avoid: None,
             groups: Vec::new(),
             hold: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn steady_march(mut self, enabled: bool) -> Self {
+        self.steady_march = enabled;
+        self
     }
 
     pub(crate) fn with_commander_control(mut self, enabled: bool) -> Self {
@@ -133,6 +140,22 @@ impl<'a> Orders<'a> {
         let mut group = Vec::new();
         for &unit in units {
             if unit.docked || self.held(unit.id) {
+                continue;
+            }
+            // A moving front changes the rally cell almost every think. Let
+            // vehicles finish a short leg before another attack-move reverses
+            // it. Direct shots, retreat and repair never wait on this gate.
+            if self.steady_march && kind == ATTACK_MOVE
+                && unit.kind == super::Kind::Vehicle
+                && unit.mission == Some(MissionType::Move)
+                && let Some(next) = destination
+                && let Some(last) = state.orders.get(&unit.id)
+                && self.frame.saturating_sub(last.frame) < 120
+                && (super::keep_heading(state, unit, next, self.frame)
+                    || (last.kind == ATTACK_MOVE
+                        && distance_sq(unit.cell, decode_cell_key(last.target)) > 25
+                        && distance_sq(next, decode_cell_key(last.target)) <= 9))
+            {
                 continue;
             }
             // Deployed infantry near its post remembers the order in place.
@@ -579,6 +602,24 @@ mod tests {
                 assert_eq!(orders.groups().len(), usize::from(send));
                 assert_eq!(state.orders[&1].frame, if send { 300 } else { 300 - age });
             }
+        }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn moving_tanks_ignore_jitter_and_reversal_but_can_retreat() {
+    let tank = Own {kind: super::Kind::Vehicle, mission: Some(MissionType::Move),
+        ..super::tests::engineer_at(9, (90,70))};
+    for (frame, enabled, expected) in [(30,true,0),(120,true,1),(30,false,1)] {
+        for dest in [(77,66),(101,72)] {
+            let mut state = ArmyState::default();
+            state.orders.insert(9,LastOrder{kind: ATTACK_MOVE,target:cell_key((100,72)),frame:0});
+            let mut orders = Orders::new(InternedId::default(),0,frame).steady_march(enabled);
+            orders.attack_move(&mut state,&[&tank],dest);
+            assert_eq!(orders.groups().len(),expected);
+            orders.move_to(&mut state,&[&tank],(112,75));
+            assert_eq!(state.orders[&9].kind,MOVE);
         }
     }
 }
