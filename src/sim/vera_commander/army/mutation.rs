@@ -169,17 +169,18 @@ fn converter(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Option<(In
 
 // A scout passing overhead cannot attack the recruits. Only a ground
 // threat near the camp should make the whole group change destination.
-fn threatened(view:&View, profiles:&Profiles, c:Cell)->bool {
+fn threatened(view: &View, profiles: &Profiles, c: Cell) -> bool {
     view.contacts().any(|u| {
-        let d = distance_sq(c,u.cell);
+        let d = distance_sq(c, u.cell);
         profiles.get(u.type_id).is_some_and(|p| {
-            !p.flies && ((p.crusher && d <= 10*10)
-                || (p.hits_ground() && d <= (p.ground_range.clamp(0,120)+7).pow(2)))
-        }) || (u.kind.building() && !u.cargo.is_empty() && d <= 15*15)
+            !p.flies
+                && ((p.crusher && d <= 10 * 10)
+                    || (p.hits_ground() && d <= (p.ground_range.clamp(0, 120) + 7).pow(2)))
+        }) || (u.kind.building() && !u.cargo.is_empty() && d <= 15 * 15)
     })
 }
 
-fn safe(view: &View, profiles:&Profiles, area: &Area, c: Cell) -> bool {
+fn safe(view: &View, profiles: &Profiles, area: &Area, c: Cell) -> bool {
     !view.allies.iter().any(|u| area.covers(c, u.cell))
         && !threatened(view, profiles, c)
 }
@@ -655,6 +656,12 @@ PercentAtMax=1
 Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
 [CHANGE]
 InfDeath=9
+[AircraftTypes]
+0=FLYOVER
+[FLYOVER]
+Primary=Gun
+Strength=200
+Speed=10
 [InfantryTypes]
 0=LINE
 1=HULK
@@ -743,6 +750,23 @@ RechargeTime=5
     fn workers_need_no_training_or_move_orders() {
         run_conversion(true, true);
     }
+    #[test]
+    fn only_nearby_ground_threats_displace_the_camp() {
+        let rules = fixture();
+        let mut sim = rival_arena_with_size(&rules, 5, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Russians").unwrap();
+        let profiles = Profiles::new(sim.interner(), &rules);
+        sim.spawn_object("RECYCLE", "Russians", 12, 12, 0, &rules).unwrap();
+        for (i, name) in ["FLYOVER", "WORK", "LINE"].into_iter().enumerate() {
+            let id = sim.spawn_object(name, "Americans", 18 + i as u16, 18, 0, &rules).unwrap();
+            let view = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+            assert!(view.contacts().any(|u| u.id == id));
+            assert_eq!(threatened(&view, &profiles, (18,18)), i == 2);
+        }
+    }
+
     fn run_conversion(burst: bool, workers: bool) {
         let mut rules = fixture();
         rules.general.mutate_explosion = burst;
