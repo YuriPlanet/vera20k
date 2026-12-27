@@ -2062,10 +2062,13 @@ pub(crate) fn think_keeping(
                         })
                     })
             };
-            pool.sort_by_key(|unit| (
-                !approaching(unit, state, cell), committed_elsewhere(unit),
-                distance_sq(unit.cell, cell), unit.id,
-            ));
+            // Only prefer a free responder within the same four-cell
+            // distance band. A distant reserve cannot replace a local guard.
+            pool.sort_by_cached_key(|unit| {
+                let distance = distance_sq(unit.cell, cell);
+                (!approaching(unit, state, cell), isqrt(distance) / 4,
+                    committed_elsewhere(unit), distance, unit.id)
+            });
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();
             for &unit in &pool {

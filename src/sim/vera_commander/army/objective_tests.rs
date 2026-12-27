@@ -410,6 +410,26 @@ fn escorts_share_fire_with_each_other_and_the_advancing_column() {
 }
 
 #[test]
+fn a_threatened_launcher_can_recall_a_marching_escort() {
+    let mut f = Field::new();
+    f.sim.spawn_object("TANK", "Americans", 26, 20, 0, &f.rules).unwrap();
+    let gun = Own { type_id: f.key("ARTYTRUCK"), cell: (20, 20), ..f.tank(1) };
+    let escort = Own { cell: (26, 20), mission: Some(MissionType::Move), ..f.tank(2) };
+    let mut view = huts_view(1000, vec![gun, escort, f.tank(3)], vec![]);
+    let mut state = ArmyState::default();
+    state.orders.insert(2, LastOrder { kind: ATTACK_MOVE, target: cell_key((40, 20)), frame: 970 });
+    for danger in [false, true] {
+        if danger {
+            view.seen.push(f.enemy(55, "TANK", (18, 20), 300));
+        }
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        escorts::cover(&f.sim, &view, &f.profiles, &mut state, &mut orders,
+            &view.army().collect::<Vec<_>>(), &[1]);
+        assert_eq!(state.orders[&2].kind, if danger { MOVE } else { ATTACK_MOVE });
+    }
+}
+
+#[test]
 fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
     let f = Field::new();
     let truck = Own { type_id: f.key("ARTYTRUCK"), ..f.tank(1) };

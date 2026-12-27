@@ -115,7 +115,11 @@ pub(super) fn cover(
                 && let Some(reach) = reach_of(sim, profiles, u)
                 && let Some(cell) = reach_cell(sim, reach, toward(gun.cell, u.cell, 2), 1)
             {
-                orders.reposition(state, u, cell);
+                if threats.is_empty() {
+                    orders.reposition(state, u, cell);
+                } else {
+                    orders.move_to(state, &[u], cell);
+                }
             } else if state
                 .orders
                 .get(&u.id)
