@@ -105,13 +105,7 @@ pub(in crate::render) fn grow_hd_page(
     });
     if preserve && let Some(old) = slot {
         // Submit before this frame's writes, including replacement stencils.
-        let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_texture(
-            old.texture().as_image_copy(),
-            texture.as_image_copy(),
-            old.texture().size(),
-        );
-        queue.submit([encoder.finish()]);
+        atlas_growth::copy_rows(device, queue, old.texture(), &texture);
     }
     let view = texture.create_view(&Default::default());
     batch.bind_unit_atlas_hd(device, native, &view);

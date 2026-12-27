@@ -320,7 +320,9 @@ fn voxel_byte_at(uv: vec2f) -> u32 {
     if camera.zoom > 1.0 && voxel_has_hd() {
         let full = native_size * 2.0;
         let coord = vec2i(clamp(uv * full, vec2f(0.0), full - 1.0));
-        return textureLoad(atlas_hd, coord, 0).r;
+        if coord.y < i32(textureDimensions(atlas_hd).y) {
+            return textureLoad(atlas_hd, coord, 0).r;
+        }
     }
     return textureLoad(atlas, vec2i(uv * native_size), 0).r;
 }
