@@ -52,8 +52,11 @@ pub(super) fn expansion(
         }
         gun
     } else if side.eq_ignore_ascii_case("Alliance") && !losses {
-        let eagle = sim.interner().get("BEAG")?;
-        let count = view.own.iter().filter(|u| u.type_id == eagle).count();
+        let count = view
+            .own
+            .iter()
+            .filter(|u| profiles.get(u.type_id).is_some_and(|p| p.airport_bound))
+            .count();
         if !full_airfields(factories.airfields, factories.docks, count) {
             return None;
         }
