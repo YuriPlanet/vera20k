@@ -47,6 +47,7 @@ mod bridges;
 mod claims;
 mod cooperation;
 mod formation;
+mod fronts;
 #[cfg(all(test, tests_sim_commander))]
 use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
@@ -2231,6 +2232,7 @@ pub(crate) fn think_keeping(
         .filter(|unit| !defenders.iter().any(|defender| defender.id == unit.id))
         .filter(|unit| !air_guard.contains(&unit.id))
         .filter(|unit| Some(unit.id) != state.scout)
+        .filter(|unit| !fronts::committed(state, unit.id))
         .collect();
     // Its fast vehicles hunt the enemy caught far from its army and
     // defenses (`HuntExposed=`); they leave the army meanwhile. Under
@@ -2467,6 +2469,17 @@ pub(crate) fn think_keeping(
     );
     tactics::manage_c4(sim, rules, view, profiles, tuning, state, orders, &main, log);
 
+    fronts::direct(
+        sim,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        &mut main,
+        raided || threatened || team_brief.is_some(),
+    );
     // The land army.
     let (main_walkers, main_fliers): (Vec<_>, Vec<_>) = main
         .iter()
@@ -3995,6 +4008,7 @@ fn post_pickets(
             .filter(|unit| !unit.deployed && Some(unit.id) != state.scout)
             .filter(|unit| {
                 !state.wave.contains(&unit.id)
+                    && !fronts::committed(state, unit.id)
                     && !state.pickets.iter().any(|(id, _)| *id == unit.id)
             })
             .filter(|unit| distance_sq(unit.cell, view.base_center) <= home_radius * home_radius)
@@ -4063,7 +4077,16 @@ fn keep_guard(
     if !tuning.guard {
         return Vec::new();
     }
-    let most = force_of(group, profiles).value * GUARD_MOST_PERCENT / 100;
+    // The two assault groups have already left the pool available to
+    // the ordinary wave. They still count toward the home guard budget.
+    let committed: i64 = state
+        .fronts
+        .iter()
+        .flat_map(|front| &front.units)
+        .filter_map(|&id| view.unit(id))
+        .map(|u| super::model::unit_value(profiles, u.type_id, u.hp, &u.cargo))
+        .sum();
+    let most = (force_of(group, profiles).value + committed) * GUARD_MOST_PERCENT / 100;
     // A guard is made of the units that can stand home: not aircraft.
     let ground: Vec<&Own> = group
         .iter()
@@ -4072,8 +4095,7 @@ fn keep_guard(
         .collect();
     let capped = tuning.home_guard_percent > 0;
     let least = if capped {
-        force_of(&ground, profiles)
-            .value
+        (force_of(&ground, profiles).value + committed)
             .saturating_mul(i64::from(tuning.home_guard_percent))
             / 100
     } else {
@@ -4228,6 +4250,7 @@ fn reinforce<'a>(
         .copied()
         .chain(defenders.iter().map(|u| u.id))
         .chain(state.guard.iter().copied())
+        .chain(state.fronts.iter().flat_map(|p| p.units.iter().copied()))
         .chain(state.hunt.iter().flat_map(|hunt| hunt.units.iter().copied()))
         .chain(state.trips.iter().flat_map(|trip| trip.passengers.iter().copied()))
         .chain(state.drops.iter().flat_map(|drop| drop.passengers.iter().copied()))
@@ -4334,7 +4357,9 @@ fn can_board(state: &ArmyState, unit: &Own) -> bool {
 
 /// Whether `unit` is out with the attack under way, or on its way to it.
 pub(super) fn out_with_attack(state: &ArmyState, unit: u64) -> bool {
-    state.mode == Mode::Advance && (state.wave.contains(&unit) || state.relief.contains(&unit))
+    fronts::committed(state, unit)
+        || (state.mode == Mode::Advance
+            && (state.wave.contains(&unit) || state.relief.contains(&unit)))
 }
 
 /// How far apart, in cells, `carrier` and the unit `unit` that boards it may
