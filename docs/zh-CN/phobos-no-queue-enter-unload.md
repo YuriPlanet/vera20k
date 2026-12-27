@@ -47,14 +47,15 @@ NoQueueUpToEnter.BoardDistance= ; 整数，默认继承 [General].NoQueueUpToEnt
 若满足原生 `IsCloseEnoughToEnter`（XY 距离与 Z `< 104` 均小于
 `BoardDistance`）且 `CanEnterNow` 允许，会直接登车/进入。距离不足时，
 乘客会被指派到附近格并进入 `Move`；免排队卸载则在同一帧弹出所有乘客，
-同时保留炮塔乘员/保留乘员计数规则；在水域上会切回 pick-exit 状态并在
-后续帧重试。悬停点击动作、每次卸载仅一次的 `LeaveTransportSound`、
-出口受阻时的散布、`EnteredBy` 事件，以及点击免排队吸收建筑时的
-`VoiceEnter` 语音选择均按 Phobos 还原。若运输载具已有优先链接导致
-`CanEnterNow` 拒绝登车，会清除该链接的目的地与双向无线电联系，并按
-`0x6F4C50` 的条件令其改为前往运输载具所在格执行 `Move`；带有
-`Grinding=yes` 的吸收建筑仍走正常研磨分支，不会把 `Eaten` 载具直接
-登乘。
+同时保留炮塔乘员/保留乘员计数规则；首次弹出发生在水面检查之前，在水域上
+会播放一次离开音效、切回 pick-exit 状态并在后续帧重试。悬停点击动作、每次
+卸载仅一次的 `LeaveTransportSound`、出口受阻时的散布、`EnteredBy` 事件，以及
+点击免排队吸收建筑时的 `VoiceEnter` 语音选择均按 Phobos 还原。若运输载具已有
+优先链接导致 `CanEnterNow` 拒绝登车，会清除该链接的目的地与双向无线电联系，
+并按 `0x6F4C50` 的条件令其改为前往运输载具所在格执行 `Move`。
+`Grinding=yes` 的吸收建筑不会被排除在免排队进入之外：当其 `CAN_LOAD` 允许时，
+`Eaten` 载具会登乘而不是被研磨。乘客仍有剩余规划节点时，登车不会清空其
+目的地，与 `DoEnterNow` 一致。
 
 已知残差：VERA 没有 `FrozenStill`、`SetSpeedPercentage(0)` 和
 `ResetLocomotor` 的等价字段，因此登车乘客的持久速度不会清零；

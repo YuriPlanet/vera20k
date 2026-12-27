@@ -179,7 +179,7 @@ fn no_queue_absorber_boards_an_eaten_vehicle_instead_of_destroying_it() {
 }
 
 #[test]
-fn no_queue_eaten_grinding_building_still_grinds_instead_of_boarding() {
+fn no_queue_eaten_grinding_building_boards_instead_of_grinding() {
     let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
         "{}\n[General]\nPhobos=yes\nNoQueueUpToEnter=yes\n",
         RULES.replace(
@@ -215,6 +215,7 @@ fn no_queue_eaten_grinding_building_still_grinds_instead_of_boarding() {
         .expect("tank")
         .navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(building)));
+    let health = sim.substrate.entities.health(tank).unwrap().current();
     assert!(
         sim.foot_per_cell_eaten(
             tank,
@@ -225,15 +226,36 @@ fn no_queue_eaten_grinding_building_still_grinds_instead_of_boarding() {
         .unwrap()
     );
     assert!(
-        !entity(&sim, building)
+        entity(&sim, building)
             .passenger_role()
             .cargo()
             .is_some_and(|cargo| cargo.passengers().contains(&tank)),
-        "a Grinding building must not board the Eaten vehicle as a passenger"
+        "Phobos per-cell hooks do not exclude Grinding buildings; CAN_LOAD ROGER boards the Eaten vehicle"
     );
-    assert!(
-        !sim.substrate.entities.is_object_alive(tank),
-        "the normal grinding path consumes the victim"
+    assert!(sim.substrate.entities.in_limbo(tank));
+    assert_eq!(
+        sim.substrate.entities.health(tank).unwrap().current(),
+        health,
+        "boarding preserves the vehicle instead of grinding it"
+    );
+}
+
+#[test]
+fn no_queue_bio_reactor_seek_commences_eaten_immediately() {
+    let rules = no_queue_rules();
+    let (mut sim, _) = arena(&rules);
+    let reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 16, 10);
+    let foot = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
+    assert!(seek(&mut sim, &rules, foot));
+    let (entity, hot) = sim.substrate.entities.get_with_hot(foot).expect("foot");
+    assert_eq!(
+        hot.mission().current().known(),
+        Some(crate::sim::mission::MissionType::Eaten),
+        "Phobos 0x4DFC83 queues the absorber mission with commence_now = true"
+    );
+    assert_eq!(
+        entity.navigation.nav_com(),
+        Some(crate::sim::components::NavTargetRef::object(reactor))
     );
 }
 

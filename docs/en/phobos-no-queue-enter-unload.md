@@ -49,15 +49,19 @@ its destination boards on the same tick when it is within `BoardDistance`
 (native `IsCloseEnoughToEnter`: XY distance and Z `< 104`) and `CanEnterNow`
 admits it. Otherwise the passenger is sent to a nearby cell with `Move`, or
 to the transport's cell for the no-queue unload path. Unloading ejects all
-passengers in one dispatch while keeping the turret/keep count rules; on
-water the transport resets to the pick-exit state and retries. Hover, the
-`LeaveTransportSound` one-per-unload rule, scatter on a blocked exit, the
+passengers in one dispatch while keeping the turret/keep count rules; the
+first passenger is ejected before the water check, and on water the transport
+plays its leave sound once, resets to the pick-exit state and retries. Hover,
+the `LeaveTransportSound` one-per-unload rule, scatter on a blocked exit, the
 `EnteredBy` event and the `VoiceEnter` selection when clicking a no-queue
 absorber are also reproduced. When an existing priority link makes
 `CanEnterNow` refuse the boarding, the link's destination and both radio
 contacts are cleared and, under the `0x6F4C50` conditions, the former link is
-sent with `Move` to the transport's cell; a `Grinding=yes` absorber still
-takes the normal grinding path instead of boarding an `Eaten` vehicle.
+sent with `Move` to the transport's cell. A `Grinding=yes` absorber is not
+excluded from no-queue entry: when its `CAN_LOAD` admits an `Eaten` vehicle,
+it boards the vehicle instead of grinding it. Boarding leaves the passenger's
+destination untouched while it still has remaining planning nodes, matching
+`DoEnterNow`.
 
 Known residuals: `FrozenStill`, `SetSpeedPercentage(0)` and `ResetLocomotor`
 have no VERA equivalent field, so the boarded passenger's persistent speed is

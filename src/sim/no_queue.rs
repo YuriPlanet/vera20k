@@ -393,6 +393,19 @@ impl Simulation {
         self.do_enter_now(passenger_id, transport_id, rules, effects)
     }
 
+    /// Phobos `DoEnterNow` clears the passenger's destination unless its
+    /// planning token still has nodes. Split from the transfer so the guard
+    /// is checked before boarding's own Limbo cleanup.
+    pub(crate) fn clear_destination_for_no_queue_enter(
+        &mut self,
+        passenger_id: u64,
+        rules: &RuleSet,
+    ) {
+        if !self.planning_has_remaining_nodes(passenger_id) {
+            self.assign_null_destination(passenger_id, rules);
+        }
+    }
+
     /// Phobos `DoEnterNow` (`0x51A21B`/`0x73A6D1` rewrite).
     fn do_enter_now(
         &mut self,
@@ -417,7 +430,7 @@ impl Simulation {
             None,
             context.reborrow(),
         );
-        self.assign_null_destination(passenger_id, rules);
+        self.clear_destination_for_no_queue_enter(passenger_id, rules);
         if let Some(entity) = self.substrate.entities.get_mut(passenger_id) {
             entity.clear_pending_entry();
             entity.clear_live_contact_with(transport_id);

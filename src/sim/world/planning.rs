@@ -782,6 +782,15 @@ pub(crate) fn planning_has_remaining_nodes(
 }
 
 impl Simulation {
+    pub(crate) fn planning_has_remaining_nodes(&self, actor: u64) -> bool {
+        planning_has_remaining_nodes(&self.planning, actor)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn start_planning_path_with_node_for_test(&mut self, actor: u64, node: u64) {
+        start_planning_path_with_node_for_test(&mut self.planning, actor, node);
+    }
+
     /// ClearScene6370B0 and TechnoLoad70BF79 discard active YR planning:
     /// `Planning__ResetState @ 0x006370B0` runs `PlanningTokenClass::Clear
     /// @ 0x00636120` on each token, frees it and zeroes AC4B84.
@@ -829,6 +838,26 @@ pub(crate) fn start_empty_planning_path_for_test(
         actor,
         PlanningPath {
             nodes: Vec::new(),
+            pending: -1,
+            loop_start: None,
+            loop_changed: false,
+            executing: true,
+            current: None,
+        },
+    );
+}
+
+/// Give `actor` an executing planning path that still has a pending node.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn start_planning_path_with_node_for_test(
+    planning: &mut crate::sim::world::planning::PlanningState,
+    actor: u64,
+    node: u64,
+) {
+    planning.paths.insert(
+        actor,
+        PlanningPath {
+            nodes: vec![node],
             pending: -1,
             loop_start: None,
             loop_changed: false,

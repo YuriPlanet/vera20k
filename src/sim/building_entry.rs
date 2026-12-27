@@ -349,8 +349,7 @@ impl Simulation {
         let grinding = building_type.is_some_and(|object| object.grinding);
         let play_die_sound =
             !rules.phobos() || building_type.is_none_or(|object| object.grinding_play_die_sound);
-        let no_queue_enter = !grinding
-            && rules.phobos()
+        let no_queue_enter = rules.phobos()
             && building_type.is_some_and(|object| object.passengers > 0)
             && crate::sim::no_queue::building_no_queue_up_to_enter(
                 &self.substrate.entities,
@@ -892,7 +891,7 @@ pub(crate) fn foot_enter_bio_reactor(
         session.binary_frame(),
         id,
         MissionId::from_known(mission),
-        0,
+        if rules.phobos() { 1 } else { 0 },
         now,
         &LiveReadyInputProvider { rules },
     );

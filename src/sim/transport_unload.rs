@@ -1540,9 +1540,13 @@ fn scatter_no_queue_unload_neighbors(
     sim.apply_call_follow_ups(rules, effects);
 }
 
-/// Phobos `UnitClass_Mi_Unload` `NoQueue` loop (`0x73DC1E` hook): eject every
-/// passenger in the same dispatch unless the transport is on water; play
-/// `LeaveTransportSound` once instead of per passenger.
+/// Phobos `UnitClass_Mi_Unload` `NoQueue` loop (`0x73DC1E` hook). The first
+/// passenger is ejected by the stock state-3 pop before the hook runs; after
+/// that, every successful hook pass loops back to the pop and ejects the next
+/// passenger in the same dispatch. A remaining passenger on water returns the
+/// native `NoUnloadReturn` (`0x73D8AA`), and a failed ejection takes the
+/// `0x73DC9C` scatter path. `LeaveTransportSound` plays once instead of per
+/// passenger.
 fn unit_no_queue_unload(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -1550,9 +1554,19 @@ fn unit_no_queue_unload(
     effects: &mut FrameEffects<'_>,
 ) -> i32 {
     // Phobos `TransportUnloadTemp::ShouldPlaySound`: set after a successful
-    // loop pass; a break on the very first failed ejection stays silent.
+    // hook pass; a break on the very first failed ejection stays silent.
     let mut should_play_sound = false;
     loop {
+        match eject_head_passenger(sim, rules, id, effects, false) {
+            EjectOutcome::Placed => {}
+            EjectOutcome::Failed => {
+                scatter_no_queue_unload_neighbors(sim, rules, id, effects);
+                if should_play_sound {
+                    play_no_queue_leave_sound(sim, rules, id);
+                }
+                return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
+            }
+        }
         let Some((count, keep)) = sim.substrate.entities.get(id).map(|entity| {
             (
                 entity.passenger_role().passenger_count(),
@@ -1582,16 +1596,7 @@ fn unit_no_queue_unload(
             // Native `NoUnloadReturn` (`0x73D8AA`) is `mov eax, 1; ret`.
             return 1;
         }
-        match eject_head_passenger(sim, rules, id, effects, false) {
-            EjectOutcome::Placed => should_play_sound = true,
-            EjectOutcome::Failed => {
-                scatter_no_queue_unload_neighbors(sim, rules, id, effects);
-                if should_play_sound {
-                    play_no_queue_leave_sound(sim, rules, id);
-                }
-                return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
-            }
-        }
+        should_play_sound = true;
     }
 }
 

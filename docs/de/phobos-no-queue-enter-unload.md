@@ -51,16 +51,19 @@ Transporter oder Gebäude als Ziel im selben Tick ein, wenn die native
 Passagier zu einer nahen Zelle mit `Move` geschickt, beim Aussteigen ohne
 Warteschlange zur Zelle des Transporters. Das Aussteigen wirft alle
 Passagiere in einem Aufruf heraus und behält die Regeln für Turm- und
-Reserviertpassagiere; auf Wasser wechselt der Transporter in den
-Pick-Exit-Zustand und versucht es später erneut. Hover-Aktion,
+Reserviertpassagiere; der erste Passagier wird vor der Wasserprüfung
+ausgesetzt, und auf Wasser spielt der Transporter einmal seinen Ausstiegssound,
+wechselt in den Pick-Exit-Zustand und versucht es später erneut. Hover-Aktion,
 `LeaveTransportSound` einmal je Aussteigen, Streuen bei blockiertem Ausgang,
 das `EnteredBy`-Ereignis und die `VoiceEnter`-Stimme beim Anklicken eines
 entsprechenden Absorbers werden wie in Phobos abgebildet. Lehnt `CanEnterNow`
 wegen einer bestehenden Prioritätsverknüpfung ab, werden Ziel und beidseitige
 Funkkontakte dieser Verknüpfung gelöscht und sie wird unter den Bedingungen von
-`0x6F4C50` mit `Move` zur Transporterzelle geschickt; ein Absorber mit
-`Grinding=yes` durchläuft weiterhin den normalen Mahlen-Zweig, statt ein
-`Eaten`-Fahrzeug einzusteigen.
+`0x6F4C50` mit `Move` zur Transporterzelle geschickt. Ein Absorber mit
+`Grinding=yes` wird nicht vom Einsteigen ohne Warteschlange ausgeschlossen: Wenn
+sein `CAN_LOAD` ein `Eaten`-Fahrzeug zulässt, steigt es ein, statt gemahlen zu
+werden. Solange der Passagier noch Planungsknoten hat, lässt das Einsteigen sein
+Ziel unverändert, wie `DoEnterNow`.
 
 Bekannte Restpunkte: `FrozenStill`, `SetSpeedPercentage(0)` und
 `ResetLocomotor` haben keine VERA-Entsprechung; die dauerhafte Geschwindigkeit

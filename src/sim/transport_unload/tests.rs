@@ -1386,8 +1386,39 @@ fn no_queue_unload_ejects_every_passenger_in_one_dispatch() {
 }
 
 #[test]
-fn no_queue_unload_on_water_returns_one_and_retries_from_pick_exit() {
+fn no_queue_unload_first_failed_ejection_uses_the_break_path_instead_of_retrying() {
     let mut fx = Fixture::new(|_, _| true);
+    fx.rules = phobos_no_queue_rules("");
+    let carrier = fx.spawn("LCRF", 20, 20, 0);
+    let passengers = fx.board(carrier, 2);
+    set_eject_state(&mut fx, carrier);
+    let delay = super::unit_mission_unload(
+        &mut fx.sim,
+        &fx.rules,
+        carrier,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert!(
+        delay > 1,
+        "a failed first ejection takes the 0x73DC9C break path to the epilogue, not NoUnloadReturn"
+    );
+    assert_eq!(
+        fx.sim
+            .substrate
+            .entities
+            .mission(carrier)
+            .unwrap()
+            .handler_state(),
+        super::STATE_EJECT,
+        "the break path does not reset the handler to pick-exit"
+    );
+    assert!(passengers.iter().all(|&id| !fx.revealed(id)));
+    assert_eq!(fx.cargo_ids(carrier).len(), 2);
+}
+
+#[test]
+fn no_queue_unload_on_water_ejects_one_passenger_before_retrying_from_pick_exit() {
+    let mut fx = Fixture::new(|x, y| x == 20 && y == 20);
     fx.rules = phobos_no_queue_rules("");
     let carrier = fx.spawn("LCRF", 20, 20, 0);
     let passengers = fx.board(carrier, 2);
@@ -1408,8 +1439,12 @@ fn no_queue_unload_on_water_returns_one_and_retries_from_pick_exit() {
             .handler_state(),
         super::STATE_PICK_EXIT
     );
-    assert!(passengers.iter().all(|&id| !fx.revealed(id)));
-    assert_eq!(fx.cargo_ids(carrier).len(), 2);
+    assert_eq!(
+        passengers.iter().filter(|&&id| fx.revealed(id)).count(),
+        1,
+        "native state 3 ejects the first passenger before 0x73DC1E checks the water"
+    );
+    assert_eq!(fx.cargo_ids(carrier).len(), 1);
 }
 
 fn arm_enter_passenger_to_transport(fx: &mut Fixture, passenger: u64, transport: u64) {
@@ -1554,6 +1589,42 @@ fn no_queue_enter_cancels_distant_priority_link_and_unlinks_it() {
         "the former priority link moves to the transport's cell"
     );
     assert!(!fx.sim.substrate.entities.in_limbo(link));
+}
+
+#[test]
+fn no_queue_enter_keeps_destination_with_active_planning_path() {
+    let mut fx = Fixture::new(|_, _| false);
+    fx.rules = phobos_no_queue_rules("");
+    let transport = fx.spawn("BFRT", 20, 20, 0);
+    let passenger = fx.spawn("E1", 20, 21, 0);
+    let planned = Some(crate::sim::components::NavTargetRef::cell(30, 30));
+    {
+        let entity = fx.sim.substrate.entities.get_mut(passenger).unwrap();
+        entity.navigation.set_nav_com_for_test(planned);
+        entity
+            .navigation
+            .set_pending_destination_setter_for_test(true);
+    }
+    fx.sim.start_planning_path_with_node_for_test(passenger, 1);
+    fx.sim
+        .clear_destination_for_no_queue_enter(passenger, &fx.rules);
+    let navigation = &fx.sim.substrate.entities.get(passenger).unwrap().navigation;
+    assert_eq!(
+        navigation.nav_com(),
+        planned,
+        "Phobos DoEnterNow skips SetDestination(nullptr, true) while planning nodes remain"
+    );
+    assert!(
+        navigation.pending_destination_setter(),
+        "the null-destination setter did not run"
+    );
+    arm_enter_passenger_to_transport(&mut fx, passenger, transport);
+    assert!(fx.sim.no_queue_after_locomotor_enter(
+        passenger,
+        &fx.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    assert_eq!(fx.cargo_ids(transport), vec![passenger]);
 }
 
 #[test]
