@@ -189,9 +189,8 @@ pub(crate) struct Profile {
     pub spy: bool,
     /// C4 sabotage commando (`C4=`: Tanya, Navy SEAL).
     pub c4: bool,
-    /// Infantry that may man a `Gunner=` carrier where the army fills or
-    /// plans its seat with `CrewPlan=` ([`super::crew_plan::GUNNER_CREW`]).
-    pub gunner_crew: bool,
+    /// This loaded carrier can fight with this passenger's weapon.
+    combat_gunner: bool,
     /// A building that C4 can destroy (`CanC4=`).
     pub can_c4: bool,
     /// A building a spy can infiltrate (`Spyable=`).
@@ -368,6 +367,46 @@ impl Profile {
         carrier.weapon_list.get(slot)?.as_ref()?;
         let mut profile = Self::arming(carrier, rules, Some(slot));
         profile.kind = Self::of(carrier, rules).kind;
+        // A crew can select a different slot on each carrier. Keep repair,
+        // disguise and expendable weapons out of the regular combat plan.
+        let usable = |name: &str| {
+            rules.weapon(name).is_some_and(|weapon| {
+                let (air, ground) = reach_of(weapon, rules);
+                (air || ground)
+                    && !weapon.never_use
+                    && !weapon.suicide
+                    && weapon.range_leptons >= RIDER_REACH * 256
+                    && weapon.damage > 0
+                    && rules.weapon_warhead(weapon).is_some_and(|wh| {
+                        !wh.makes_disguise && !wh.ivan_bomb && !wh.electric_assault
+                            && wh.verses_f64.iter().take(ARMORS).any(|&v| v > 0.0)
+                    })
+            })
+        };
+        let limit = if rules.ares() {
+            carrier.weapon_count
+        } else {
+            crate::rules::object_type::WEAPON_SLOT_COUNT as i32
+        };
+        // The transport accepts the passenger's exact size and type before
+        // the gun changes. Counting heads still enforces SizeLimit.
+        use crate::sim::passenger::PassengerCargo;
+        let fits = if rules.ares_form() && !carrier.ares_passengers_by_size {
+            PassengerCargo::size_within_limit(gunner.size, carrier.size_limit)
+        } else {
+            PassengerCargo::size_fits_transport(0, gunner.size, carrier.passengers, carrier.size_limit)
+        };
+        profile.combat_gunner = fits
+            && carrier.category == ObjectCategory::Vehicle
+            && (!rules.ares_form()
+                || carrier.techno_combat().movement().passenger_allowed(gunner.category, &gunner.id))
+            && !carrier.gunner_turrets.is_charge_turret()
+            && gunner.ifv_mode < limit
+            && !gunner.engineer
+            && !gunner.balloon_hover
+            && (profile.hits_ground() || profile.hits_air())
+            && carrier.weapon_at(slot).is_some_and(usable)
+            && carrier.elite_weapon_at(slot).is_none_or(usable);
         profile.cost += gunner.cost.max(0);
         profile.hp += gunner.strength.max(1);
         profile.refresh_cached_rates();
@@ -583,10 +622,7 @@ impl Profile {
                 && object.infiltrate
                 && object.can_disguise,
             c4: object.category == ObjectCategory::Infantry && object.c4,
-            gunner_crew: object.category == ObjectCategory::Infantry
-                && super::crew_plan::GUNNER_CREW
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(&object.id)),
+            combat_gunner: false,
             can_c4: object.category == ObjectCategory::Building && object.can_c4,
             spyable: object.category == ObjectCategory::Building && object.spyable,
             detect_disguise: object.detect_disguise,
@@ -1466,6 +1502,16 @@ impl Profiles {
             .lifts
             .iter()
             .map(|&(type_id, idx)| (type_id, &self.table.profiles[idx as usize]))
+    }
+
+    /// Shared by production, boarding and infantry waiting to deploy.
+    pub(crate) fn combat_gunner(&self, carrier: InternedId, unit: InternedId) -> bool {
+        let Some(walking) = self.get(unit) else { return false };
+        walking.kind == Kind::Infantry
+            && !walking.spy
+            && self.part(Part::Gunner(carrier, unit)).is_some_and(|loaded| {
+                loaded.combat_gunner && !loaded.no_manual_enter
+            })
     }
 
     /// Whether `gunner` aboard the `Gunner=` carrier `carrier` makes it mend
