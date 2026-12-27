@@ -628,6 +628,8 @@ pub const FIX_ORIGINAL_BUGS: u16 = 0x7F1C;
 pub const VERA_PATHFINDING: u16 = 0x7F1D;
 /// The room's Unit Rebalance ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const UNIT_REBALANCE: u16 = 0x7F20;
+/// The room's Dropships ([`HostRules`](crate::skirmish_launch::HostRules)).
+pub const DROPSHIP_LOADOUT: u16 = 0x7F26;
 /// The room's Superweapon Limit, a trackbar in VERA's Game Options only
 /// ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const SUPERWEAPON_LIMIT: u16 = 0x7F14;
@@ -664,7 +666,7 @@ pub const SESSION_CHECKBOX_LABELS: [&str; 5] = {
         labels::NO_HARVESTER_AUTO_ATTACK_LABEL,
     ]
 };
-pub const ROOM_CHECKBOXES: [u16; 10] = [
+pub const ROOM_CHECKBOXES: [u16; 11] = [
     BRIDGES,
     ALLYING,
     NO_YURI,
@@ -675,10 +677,11 @@ pub const ROOM_CHECKBOXES: [u16; 10] = [
     BUILDING_QUEUE,
     FIX_ORIGINAL_BUGS,
     UNIT_REBALANCE,
+    DROPSHIP_LOADOUT,
 ];
 /// Their labels in VERA's language files; the retail string table has none
 /// for them.
-pub const ROOM_CHECKBOX_LABELS: [&str; 10] = [
+pub const ROOM_CHECKBOX_LABELS: [&str; ROOM_CHECKBOXES.len()] = [
     "VERA:DestroyableBridges",
     "VERA:InGameAllying",
     "VERA:NoYuri",
@@ -689,6 +692,7 @@ pub const ROOM_CHECKBOX_LABELS: [&str; 10] = [
     "VERA:BuildingProductionQueue",
     crate::ui::skirmish_shell::game_options::FIX_ORIGINAL_BUGS_LABEL,
     crate::ui::skirmish_shell::game_options::UNIT_REBALANCE_LABEL,
+    crate::ui::skirmish_shell::game_options::DROPSHIP_LOADOUT_LABEL,
 ];
 /// The trackbars VERA's room moves into Game Options; Difficulty stays.
 pub const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
@@ -1263,7 +1267,7 @@ pub struct SetupView {
     /// [`SESSION_CHECKBOXES`]' states.
     pub session_checks: [bool; 5],
     /// [`ROOM_CHECKBOXES`]' states.
-    pub room_checks: [bool; 10],
+    pub room_checks: [bool; ROOM_CHECKBOXES.len()],
     pub vera_pathfinding: bool,
     /// Indexed by the row on the page, up to [`SetupDialog::rows_per_page`].
     pub row_icons: [Option<SetupRowIcon>; MODERN_SETUP_ROWS],
@@ -1794,7 +1798,7 @@ pub struct MultiplayerSetupLayout {
     /// [`SESSION_CHECKBOXES`], on Game Options' first page.
     pub session_checkboxes: [RectPx; 5],
     /// [`ROOM_CHECKBOXES`], on Game Options' second page.
-    pub room_checkboxes: [RectPx; 10],
+    pub room_checkboxes: [RectPx; ROOM_CHECKBOXES.len()],
     /// [`TECH_LEVEL`]'s label, on Game Options' first page.
     pub tech_level_label: RectPx,
     /// [`SUPERWEAPON_LIMIT`]'s label, on Game Options' second page.
@@ -1916,7 +1920,7 @@ impl MultiplayerSetupLayout {
             ai_row: None,
             checkboxes: CHECKBOXES.map(at),
             session_checkboxes: [RectPx::new(0, 0, 0, 0); 5],
-            room_checkboxes: [RectPx::new(0, 0, 0, 0); 10],
+            room_checkboxes: [RectPx::new(0, 0, 0, 0); ROOM_CHECKBOXES.len()],
             tech_level_label: RectPx::new(0, 0, 0, 0),
             superweapon_limit_label: RectPx::new(0, 0, 0, 0),
             team_bar: None,
@@ -2157,8 +2161,8 @@ impl MultiplayerSetupLayout {
             *checkbox = column(false, 154, index as i32);
         }
         // The second page: Destroyable Bridges, In-game Allying, Terrain
-        // Deformation, Building Production Queue and Unit Rebalance on the
-        // left, then the four bans and, in the wider column its label needs,
+        // Deformation, Building Production Queue, Unit Rebalance and
+        // Dropships on the left, then the four bans and, in the wider column its label needs,
         // Fix Original Gameplay Bugs on the right.
         let more = |left, index| column(left, 70, index);
         self.room_checkboxes = [
@@ -2172,6 +2176,7 @@ impl MultiplayerSetupLayout {
             more(true, 3),
             more(false, 4),
             more(true, 4),
+            more(true, 5),
         ];
         self.game_options = Some(GameOptionsLayout {
             dialog: popup(0, 0, options.w, options.h),
@@ -3738,6 +3743,9 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
     }
     if control == UNIT_REBALANCE {
         return Some(game_options::UNIT_REBALANCE_HELP.into());
+    }
+    if control == DROPSHIP_LOADOUT {
+        return Some(game_options::DROPSHIP_LOADOUT_HELP.into());
     }
     let host = dialog.host;
     if control == AUTO_READY {

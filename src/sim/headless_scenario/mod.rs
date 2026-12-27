@@ -1084,7 +1084,7 @@ fn load_with_inputs(
     // VERA: a dropship loadout brings the engine's own dropship along.
     let with_dropship = crate::map::default_dropship::added_to(
         &map.ini,
-        std::iter::once(native_rules_owner.selected_rules_root()).chain(rules_prefix.named_rules()),
+        std::iter::once(&*native_rules_owner.scenario_root()).chain(rules_prefix.named_rules()),
     );
     let map_ini = with_dropship.as_ref().unwrap_or(&map.ini);
     let (scenario_rules, _) = native_rules_owner

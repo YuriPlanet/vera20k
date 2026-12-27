@@ -887,6 +887,11 @@ impl NativeRulesProcessOwner {
         self.sources.personal_rules.set_unit_rebalance(on);
     }
 
+    /// The skirmish Game Options' Dropships box, read by the next scenario.
+    pub fn set_dropship_loadout(&mut self, on: bool) {
+        self.sources.personal_rules.set_dropship_loadout(on);
+    }
+
     pub fn set_production_queue_limit(&mut self, total: i32) {
         self.sources
             .personal_rules
@@ -911,7 +916,7 @@ impl NativeRulesProcessOwner {
     /// The root every scenario's Rules start from: the selected root with the
     /// Options switches applied, and for a root the selected mod supplies
     /// VERA AI's default (`rules::vera_ai::mod_scenario_root`).
-    pub(crate) fn scenario_root(&self) -> Cow<'_, IniFile> {
+    pub fn scenario_root(&self) -> Cow<'_, IniFile> {
         let root = self
             .sources
             .personal_rules

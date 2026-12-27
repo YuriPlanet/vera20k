@@ -71,7 +71,10 @@ fn refused_newest_option(session: &mut MatchSession) -> Option<&'static str> {
         return None;
     }
     let mut options = session.network_setup()?.options.clone();
-    let line = if !options.seat_credits.is_empty() {
+    let line = if options.host_rules.dropship_loadout {
+        options.host_rules.dropship_loadout = false;
+        "VERA:DropshipLoadoutNotTaken"
+    } else if !options.seat_credits.is_empty() {
         options.seat_credits.clear();
         "VERA:SeatCreditsNotTaken"
     } else if options.host_rules.automation_allowed {

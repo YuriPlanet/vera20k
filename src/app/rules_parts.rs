@@ -75,6 +75,10 @@ pub struct RulesSettings {
     /// keep their original parts and digest.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unit_rebalance: bool,
+    /// The Dropships switch. Left out while off, so stock games keep their
+    /// original parts and digest.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dropship_loadout: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub retail_pathfinding: bool,
     /// Experimental per-factory independent queues. Left out while off.
@@ -299,6 +303,7 @@ impl RulesParts {
                 building_production_queue: false,
                 fix_original_bugs: false,
                 unit_rebalance: false,
+                dropship_loadout: false,
                 retail_pathfinding: false,
                 per_factory_queues: false,
                 production_queue_limit: None,

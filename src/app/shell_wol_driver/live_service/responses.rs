@@ -777,7 +777,8 @@ fn room(
 
 /// A policy refusal cannot be fixed by discarding the host's rules. A
 /// lobby advertising Auto-ready already accepts all six older host switches.
-/// Per-seat credits came later and still need their compatibility retry.
+/// Per-seat credits and Dropships came later and still need their
+/// compatibility retry.
 fn refused_publication(
     service: &mut LiveService,
     id: u64,
@@ -803,7 +804,10 @@ fn refused_publication(
     let Some(setup) = session.network_setup() else {
         return notice;
     };
-    if supports_auto_ready && setup.options.seat_credits.is_empty() {
+    if supports_auto_ready
+        && setup.options.seat_credits.is_empty()
+        && !setup.options.host_rules.dropship_loadout
+    {
         return notice;
     }
     // An edit can reach the session before the next publication is queued.

@@ -810,6 +810,10 @@ fn toggle(
             let rules = &mut options.host_rules;
             rules.unit_rebalance = !rules.unit_rebalance;
         }
+        crate::ui::multiplayer_setup::DROPSHIP_LOADOUT => {
+            let rules = &mut options.host_rules;
+            rules.dropship_loadout = !rules.dropship_loadout;
+        }
         VERA_PATHFINDING => {
             let rules = &mut options.host_rules;
             rules.retail_pathfinding = !rules.retail_pathfinding;
