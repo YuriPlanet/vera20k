@@ -1342,6 +1342,17 @@ impl RadiationState {
             let added = if phobos {
                 det.rad_level
                     .min(effective.level_max.wrapping_sub(site.level))
+            } else if rules.general.fix_original_bugs {
+                // #7085: a stock merge otherwise adds `RadLevel` without a
+                // cap, so a deployed Desolator force-firing the ground raises
+                // the site's level and lifetime every ROF indefinitely.
+                // Cap the merged level at the site's current level or
+                // `RadLevelMax`, whichever is higher; a high-level Nuke site
+                // can still be refreshed to its own level, while the
+                // Desolator's 500-level site stays at 500 and fades in 500
+                // frames after it stops firing.
+                let ceiling = site.level.max(effective.level_max);
+                det.rad_level.min(ceiling.saturating_sub(current).max(0))
             } else {
                 det.rad_level
             };
@@ -1840,6 +1851,53 @@ mod tests {
         );
         assert_eq!(rad.cell_level((2, 2)), 500.0);
         assert!(rad.cell_level((0, 0)) > 0.0);
+    }
+
+    #[test]
+    fn desolator_ground_force_fire_merge_follows_fix_original_bugs() {
+        // A deployed Desolator force-firing one ground cell merges a new
+        // RadEruptionWeapon site (RadLevel=500) into the existing one every
+        // ROF=60 frames. Stock merge adds 500 to the decayed level without a
+        // cap; Fix Original Gameplay Bugs caps the site at its level or
+        // RadLevelMax (500), so it fades normally after firing stops (#7085).
+        let mut stock = stock_rules();
+        let mut fixed = stock_rules();
+        fixed.general.fix_original_bugs = true;
+        for (rules, fixed_on) in [(&mut stock, false), (&mut fixed, true)] {
+            let mut rad = RadiationState::default();
+            for (shot, frame) in [0u32, 60, 120].into_iter().enumerate() {
+                if shot > 0 {
+                    for decay_frame in (frame - 60 + 1)..=frame {
+                        rad.tick_decay(decay_frame, rules, None, &mut Vec::new());
+                    }
+                }
+                rad.apply_detonation(
+                    desolator_det(10, 10),
+                    frame,
+                    "TEMPERATE",
+                    rules,
+                    None,
+                    &mut Vec::new(),
+                );
+                let site = rad.site_at((10, 10)).expect("site alive");
+                if fixed_on {
+                    assert_eq!(site.level(), 500, "frame {frame}");
+                    assert_eq!(site.remaining(), 500, "frame {frame}");
+                }
+            }
+            if !fixed_on {
+                let site = rad.site_at((10, 10)).expect("stock site alive");
+                assert_eq!(site.level(), 1380);
+                assert_eq!(site.remaining(), 1380);
+                continue;
+            }
+            // With the fix on, 500 frames after the last shot the field is
+            // gone instead of lasting the stock stacked lifetime.
+            for frame in 121..=620 {
+                rad.tick_decay(frame, rules, None, &mut Vec::new());
+            }
+            assert!(rad.site_at((10, 10)).is_none());
+        }
     }
 
     #[test]
