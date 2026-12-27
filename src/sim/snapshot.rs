@@ -701,30 +701,56 @@ impl GameSnapshot {
         terrain: crate::map::resolved_terrain::ResolvedTerrainGrid,
         speed: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
     ) -> Result<Simulation, SnapshotRestoreError> {
-        self.validate_match_cheat_restore(rules)?;
+        self.validate_match_cheat_digest(rules)?;
+        self.validate_match_cheat_seat(rules)?;
         let mut simulation = self.restore_references_for_test()?;
         simulation.rebuild_caches_after_load(terrain, speed, rules);
         simulation.restore_map_authority_after_snapshot_load(rules, overlay_registry, None)?;
         Ok(simulation)
     }
 
-    fn validate_match_cheat_restore(&self, rules: &crate::rules::ruleset::RuleSet)
-        -> Result<(), SnapshotRestoreError>
-    {
-        if let Some(profile) = rules.match_cheat() {
-            let invalid = || SnapshotRestoreError::InvalidMatchCheat(
-                "profile requires exact Skirmish rules digest and saved seat identity".into());
-            if !self.sim.session().is_offline_skirmish()
-                || self.rules_hash != rules.simulation_config_hash() {
-                return Err(invalid());
-            }
-            let owner = self.sim.houses().order().get(profile.seat()).ok_or_else(invalid)?;
-            if self.sim.interner().try_resolve(*owner) != Some(profile.owner())
-                || self.sim.houses().get(owner).is_none_or(|h| h.multiplay_passive()
+    fn validate_match_cheat_digest(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<(), SnapshotRestoreError> {
+        if rules.match_cheat().is_some() && self.rules_hash != rules.simulation_config_hash() {
+            return Err(SnapshotRestoreError::InvalidMatchCheat(
+                "offline profile requires the saved rules digest".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_match_cheat_seat(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<(), SnapshotRestoreError> {
+        let Some(profile) = rules.match_cheat() else {
+            return Ok(());
+        };
+        let invalid = || {
+            SnapshotRestoreError::InvalidMatchCheat(
+                "offline profile requires the saved skirmish seat".into(),
+            )
+        };
+        if !self.sim.session().is_offline_skirmish() {
+            return Err(invalid());
+        }
+        let owner = self
+            .sim
+            .houses()
+            .order()
+            .get(profile.seat())
+            .ok_or_else(invalid)?;
+        if self.sim.interner().try_resolve(*owner) != Some(profile.owner())
+            || self.sim.houses().get(owner).is_none_or(|house| {
+                house.multiplay_passive()
                     || profile.any_mobile_clones()
-                        && (h.is_human()==profile.computer_mobile_clones() || h.bot_seat())) {
-                return Err(invalid());
-            }
+                        && (house.is_human() == profile.computer_mobile_clones()
+                            || house.bot_seat())
+            })
+        {
+            return Err(invalid());
         }
         Ok(())
     }
@@ -740,7 +766,27 @@ impl GameSnapshot {
         terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
         cells: PlayerSaveCells<'_, '_>,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
-        self.validate_match_cheat_restore(rules)?;
+        self.validate_match_cheat_digest(rules)?;
+        self.restore_player_world_after_digest_check(
+            process,
+            rules,
+            terrain_template,
+            terrain_speed_config,
+            cells,
+        )
+    }
+
+    // Staged loads have already checked the incoming digest before the
+    // terrain and image reset. Both paths must still check the active seat.
+    fn restore_player_world_after_digest_check(
+        self,
+        process: crate::sim::world::SnapshotProcessState<'_>,
+        rules: &crate::rules::ruleset::RuleSet,
+        terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
+        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        cells: PlayerSaveCells<'_, '_>,
+    ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
+        self.validate_match_cheat_seat(rules)?;
         // The save's envelope parts name ids of the simulation's interner.
         saved_ids::check_saved_interned_ids(&self.sidebar_order, self.sim.interner().len())?;
         self.sim.restore_player_world_state(
