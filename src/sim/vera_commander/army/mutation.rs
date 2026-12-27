@@ -8,6 +8,30 @@ type Cell = (u16, u16);
 
 const MIN_BATCH: usize = 5;
 
+// Reserve a small emergency cash-out for a stalled economy. Otherwise use
+// the preparation window to keep training, especially with a working cloner.
+fn cash_out(arrived: usize, total: usize, capacity: usize, elapsed: u32, can_train: bool) -> bool {
+    if arrived < MIN_BATCH {
+        return false;
+    }
+    let deadline = elapsed >= MUTATION_TIMEOUT - 180;
+    arrived >= capacity
+        || deadline
+        || (!can_train && arrived == total && (arrived >= capacity.min(24) || elapsed >= 900))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_small_wave_waits_for_more_training_or_emergency_cash() {
+    assert!(!cash_out(9, 9, 207, 300, false));
+    assert!(!cash_out(30, 30, 207, 1500, true));
+    assert!(!cash_out(30, 44, 207, 1500, false));
+    assert!(cash_out(30, 30, 207, 1500, false));
+    assert!(cash_out(9, 9, 207, 900, false));
+    assert!(cash_out(207, 207, 207, 0, true));
+    assert!(cash_out(60, 85, 207, MUTATION_TIMEOUT - 120, true));
+}
+
 fn warhead(rules: &RuleSet) -> Option<&crate::rules::warhead_type::WarheadType> {
     rules.warhead(if rules.general.mutate_explosion {
         &rules.general.mutate_explosion_warhead
@@ -265,8 +289,8 @@ pub(crate) fn manage(
     }
     let (weapon, eta) = charge?;
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
-    if money >= 3000
-        || eta > 1200
+    if money >= if old.is_some() { 5000 } else { 3000 }
+        || eta > 2100
         || matches!(
             state.strategy.approach,
             Approach::Defend | Approach::LastStand
@@ -377,7 +401,7 @@ pub(crate) fn manage(
         && (center.is_none()
             || short
                 && (recruit.is_none_or(|(_, cost)| money < cost)
-                    || frame.saturating_sub(started) > 450))
+                    || frame.saturating_sub(started) > 1350))
     {
         let workers: Vec<_> = view
             .own
@@ -432,7 +456,7 @@ pub(crate) fn manage(
     }
     let c = center?;
     if short
-        && (recruit.is_none_or(|(_, cost)| cost > money) || frame.saturating_sub(started) > 600)
+        && (recruit.is_none_or(|(_, cost)| cost > money) || frame.saturating_sub(started) > 1500)
     {
         return None;
     }
@@ -450,10 +474,13 @@ pub(crate) fn manage(
         }
     }
     if ready
-        && arrived >= MIN_BATCH
-        && (arrived >= capacity
-            || frame.saturating_sub(started) >= 1050
-            || (arrived == group.len() && recruit.is_none_or(|(_, cost)| cost > money)))
+        && cash_out(
+            arrived,
+            group.len(),
+            capacity,
+            frame.saturating_sub(started),
+            recruit.is_some_and(|(_, cost)| cost <= money),
+        )
     {
         orders.launch_super_weapon(weapon, c);
         state.orders.insert(
