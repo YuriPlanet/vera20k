@@ -1159,6 +1159,48 @@ impl RuleSet {
                 b"phobos-keep-target-on-move-v1".hash(&mut hasher);
                 keep_targets.hash(&mut hasher);
             }
+            // ForceWeapon / ForceAAWeapon change which slot `What_Weapon_
+            // Should_I_Use` selects for a target condition. Hash only games
+            // that author an active block or move a `[General]` default, so a
+            // Phobos game without them keeps its earlier digest.
+            let force_weapon_types: BTreeMap<
+                (crate::rules::object_type::ObjectCategory, String),
+                &crate::rules::phobos_force_weapon::ForceWeaponSettings,
+            > = self
+                .object_list
+                .iter()
+                .filter(|object| object.force_weapon.is_active())
+                .map(|object| {
+                    (
+                        (object.category, object.id.to_ascii_uppercase()),
+                        &object.force_weapon,
+                    )
+                })
+                .collect();
+            let force_weapon_globals_differ =
+                !self.phobos_globals.force_weapon_in_range_techno_only
+                    || self
+                        .phobos_globals
+                        .force_weapon_in_range_apply_range_modifiers
+                    || self
+                        .phobos_globals
+                        .force_aa_weapon_in_range_apply_range_modifiers;
+            if force_weapon_globals_differ || !force_weapon_types.is_empty() {
+                b"phobos-force-weapon-v1".hash(&mut hasher);
+                (
+                    self.phobos_globals.force_weapon_in_range_techno_only,
+                    self.phobos_globals
+                        .force_weapon_in_range_apply_range_modifiers,
+                    self.phobos_globals
+                        .force_aa_weapon_in_range_apply_range_modifiers,
+                )
+                    .hash(&mut hasher);
+                for ((category, id), settings) in force_weapon_types {
+                    category.hash(&mut hasher);
+                    id.hash(&mut hasher);
+                    settings.hash_rules(&mut hasher);
+                }
+            }
             // FiringForceScatter changes whether an aircraft's attack pushes
             // the target cell's units to move. The stock and global-true
             // answers add nothing; otherwise hash the global and the authored

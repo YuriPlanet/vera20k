@@ -155,6 +155,7 @@ fn chosen_weapon_for(
                 &sim.interner,
             )
         },
+        None,
     )
 }
 

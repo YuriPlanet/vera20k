@@ -211,6 +211,16 @@ pub(crate) fn retaliation_weapon_index(
         rules,
         interner,
     );
+    let force_weapon = super::combat_weapon::force_weapon_query(
+        rules,
+        victim_type,
+        victim,
+        super::TargetKind::Entity(source.stable_id()),
+        entities,
+        None,
+        terrain,
+        interner,
+    );
     what_weapon_should_i_use(
         rules,
         victim_type,
@@ -223,6 +233,7 @@ pub(crate) fn retaliation_weapon_index(
         |index| {
             super::combat_weapon::get_weapon(victim, victim_type, index, entities, rules, interner)
         },
+        force_weapon,
     )
 }
 

@@ -83,6 +83,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Jumpjet climb and turning](phobos-jumpjet-climb.md)
 - [Warhead Jumpjet overrides](phobos-jumpjet-overrides.md)
 - [Keeping targets while moving](phobos-keep-target-on-move.md)
+- [Target-conditioned ForceWeapon](phobos-force-weapon.md) (`ForceWeapon.*` and `ForceAAWeapon.*` overrides by target state, class and range)
 - [Warhead animations](phobos-warhead-animation.md)
 - [Warhead trigger conditions](phobos-warhead-trigger-conditions.md) (health thresholds, veterancy, neutral targets and `EffectsRequireVerses`)
 - [Custom radiation types](phobos-custom-radiation.md)

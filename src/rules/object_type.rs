@@ -1711,6 +1711,9 @@ pub struct ObjectType {
     /// `KeepTargetOnMove.ExtraDistance=` in leptons, added to the measured
     /// weapon's range; negative values subtract. Default 0.
     pub keep_target_on_move_extra_distance: i32,
+    /// Phobos `ForceWeapon.*` / `ForceAAWeapon.*` target-conditioned weapon
+    /// overrides (`rules::phobos_force_weapon`). All defaults are inactive.
+    pub force_weapon: crate::rules::phobos_force_weapon::ForceWeaponSettings,
     /// TechnoType+D34 (constructor711530, ReadINI7144C9): permit Approach
     /// to discard a retained destination too far from the current target.
     pub can_recalc_approach_target: bool,

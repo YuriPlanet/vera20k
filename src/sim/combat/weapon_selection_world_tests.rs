@@ -84,6 +84,7 @@ fn installed_upgrade_records_select_per_index_and_follow_removal() {
         }),
         &world.substrate.entities,
         &world.interner,
+        None,
     )
     .unwrap();
     assert_eq!((selected.index, selected.weapon_id), (1, "SECOND"));

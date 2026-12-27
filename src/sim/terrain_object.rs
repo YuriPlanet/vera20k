@@ -681,6 +681,11 @@ impl TerrainObjectIds for TerrainObjectStore {
     fn contains_terrain_object(&self, stable_id: u64) -> bool {
         self.objects.contains_key(&stable_id)
     }
+
+    fn terrain_object_world_coord(&self, stable_id: u64) -> Option<[i32; 3]> {
+        let coord = self.objects().get(&stable_id)?.world_coord();
+        Some([coord.x, coord.y, coord.z])
+    }
 }
 
 impl Default for TerrainObjectStore {

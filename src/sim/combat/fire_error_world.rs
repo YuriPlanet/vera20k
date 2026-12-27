@@ -1615,6 +1615,7 @@ impl FireQuery for WorldQuery<'_, '_> {
                 |slot| {
                     combat_weapon::get_weapon(firer, obj, slot, entities, subject.rules, interner)
                 },
+                None,
             );
             combat_weapon::get_weapon(firer, obj, slot, entities, subject.rules, interner)
                 .and_then(|weapon| subject.rules.weapon_warhead(weapon))

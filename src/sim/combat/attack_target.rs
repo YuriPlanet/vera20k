@@ -173,12 +173,6 @@ pub fn object_distance_to(
     projectiles: &ProjectileStore,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> Option<i32> {
-    let planar = |(rx, ry, sx, sy): (u16, u16, SimFixed, SimFixed)| {
-        [
-            i32::from(rx) * 256 + sx.to_num::<i32>(),
-            i32::from(ry) * 256 + sy.to_num::<i32>(),
-        ]
-    };
     // Bullet GetCoords inherits Object5F65A0's retained Location. Installed
     //Ares10053660 jumps to this same5F6440 owner before EMP; it does not use
     //the separate 3D Distance5F6360 or a Bullet's final impact argument.
@@ -186,33 +180,32 @@ pub fn object_distance_to(
         let coord = bullet.position();
         [coord.x, coord.y]
     } else {
-        planar(resolve_target_coords(
+        planar_coords(resolve_target_coords(
             &TargetKind::Entity(source),
             entities,
             terrain_objects,
             terrain,
         )?)
     };
-    let to = planar(resolve_target_coords(
-        target,
+    let to = super::combat_weapon::planar_target_coords(
+        *target,
         entities,
-        terrain_objects,
+        Some(terrain_objects),
         terrain,
-    )?);
+    )?;
     // The discount reads the same stamped foundation as the target's GetCoords.
-    let foundation = match *target {
-        TargetKind::Entity(id) => entities
-            .get(id)
-            .filter(|building| building.category() == EntityCategory::Structure)
-            .map(|building| {
-                let (width, height) = building.seldom.type_facts.foundation().dimensions();
-                (i32::from(width), i32::from(height))
-            }),
-        TargetKind::Cell(..) => None,
-    };
     Some(crate::util::native_x87::object_planar_distance(
-        from, to, foundation,
+        from,
+        to,
+        super::combat_weapon::distance_foundation(*target, entities),
     ))
+}
+
+fn planar_coords((rx, ry, sx, sy): (u16, u16, SimFixed, SimFixed)) -> [i32; 2] {
+    [
+        i32::from(rx) * 256 + sx.to_num::<i32>(),
+        i32::from(ry) * 256 + sy.to_num::<i32>(),
+    ]
 }
 
 /// Install a bare combat fixture's entity target. Production commands use

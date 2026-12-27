@@ -1998,6 +1998,7 @@ fn full_foot_entry_inner<'a>(
                             live.interner,
                         )
                     },
+                    None,
                 );
                 let weapon = combat_weapon::own_weapon(e, obj, selected, live.rules)
                     .and_then(|record| record.weapon(live.rules));

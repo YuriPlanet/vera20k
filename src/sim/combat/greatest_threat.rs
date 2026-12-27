@@ -446,6 +446,16 @@ pub(crate) fn calculate_threat_score_prepared(
         rules,
         interner,
     );
+    let scorer_force_weapon = super::combat_weapon::force_weapon_query(
+        rules,
+        pair.scorer_type,
+        scorer.scorer,
+        super::TargetKind::Entity(candidate.stable_id()),
+        entities,
+        None,
+        terrain,
+        interner,
+    );
     let scorer_weapon = resolve_selected_weapon(
         rules,
         scorer.scorer,
@@ -454,6 +464,7 @@ pub(crate) fn calculate_threat_score_prepared(
         Some(&candidate_as_target),
         entities,
         interner,
+        scorer_force_weapon,
     );
     threat_score(
         &pair,
@@ -542,6 +553,16 @@ fn threat_score(
                 interner,
             ),
         };
+        let candidate_force_weapon = super::combat_weapon::force_weapon_query(
+            rules,
+            candidate_type,
+            candidate,
+            super::TargetKind::Entity(scorer.stable_id()),
+            entities,
+            None,
+            terrain,
+            interner,
+        );
         if let Some(selected) = resolve_selected_weapon(
             rules,
             candidate,
@@ -550,6 +571,7 @@ fn threat_score(
             Some(&scorer_as_target),
             entities,
             interner,
+            candidate_force_weapon,
         ) {
             let verses = ScoreX87::load_f64(
                 selected
@@ -2583,6 +2605,16 @@ fn phobos_greatest_threat(
             ctx.rules,
             ctx.interner,
         );
+        let force_weapon = super::combat_weapon::force_weapon_query(
+            ctx.rules,
+            ctx.attacker_obj,
+            ctx.scanner,
+            super::TargetKind::Entity(candidate.stable_id()),
+            ctx.entities,
+            None,
+            ctx.terrain,
+            ctx.interner,
+        );
         let weapon_index = what_weapon_should_i_use(
             ctx.rules,
             ctx.attacker_obj,
@@ -2599,6 +2631,7 @@ fn phobos_greatest_threat(
                     target_kind,
                 )
             },
+            force_weapon,
         );
         let weapon = get_weapon_against(
             ctx.scanner,
@@ -4061,6 +4094,16 @@ fn evaluate_candidate(
         });
     let candidate_status = candidate_core.status();
     let candidate_health = candidate_core.health();
+    let force_weapon = super::combat_weapon::force_weapon_query(
+        ctx.rules,
+        ctx.attacker_obj,
+        ctx.scanner,
+        super::TargetKind::Entity(candidate.stable_id()),
+        ctx.entities,
+        None,
+        ctx.terrain,
+        ctx.interner,
+    );
     // Phobos `ScriptExt::EvaluateObjectWithMask`'s `[AITargetTypes]` arm: a
     // type-list action admits only the named types and ignores the mask and
     // the random wrapper's stored index.
@@ -4105,6 +4148,7 @@ fn evaluate_candidate(
                         target,
                     )
                 },
+                force_weapon,
             );
             debug_assert_eq!(
                 *index, check_index,
@@ -4164,6 +4208,7 @@ fn evaluate_candidate(
                         .and_then(|record| record.weapon(ctx.rules))
                     }
                 },
+                force_weapon,
             )
         } else {
             what_weapon_should_i_use(
@@ -4183,6 +4228,7 @@ fn evaluate_candidate(
                     )
                     .and_then(|record| record.weapon(ctx.rules))
                 },
+                force_weapon,
             )
         };
         let owned_selected =

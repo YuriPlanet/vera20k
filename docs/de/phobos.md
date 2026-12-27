@@ -90,6 +90,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
 - [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md)
 - [Ziel beim Bewegen beibehalten](phobos-keep-target-on-move.md)
+- [Zielbedingtes ForceWeapon](phobos-force-weapon.md) (`ForceWeapon.*` und `ForceAAWeapon.*` überschreiben die Waffenwahl nach Zielzustand, Klasse und Reichweite)
 - [Sprengkopfanimationen](phobos-warhead-animation.md)
 - [Sprengkopf-Auslösebedingungen](phobos-warhead-trigger-conditions.md) (Gesundheitsgrenzen, Rang, neutrale Ziele und `EffectsRequireVerses`)
 - [Custom radiation types](phobos-custom-radiation.md)

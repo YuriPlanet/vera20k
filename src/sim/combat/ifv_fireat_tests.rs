@@ -180,6 +180,7 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             )),
             &world.substrate.entities,
             &world.interner,
+            None,
         )
         .unwrap();
         let shot = world_fire::AdmittedFire {

@@ -76,6 +76,7 @@ lang: zh-CN
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
 - [弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)
 - [移动时保留目标](phobos-keep-target-on-move.md)
+- [按目标条件强制武器](phobos-force-weapon.md)（`ForceWeapon.*` 与 `ForceAAWeapon.*` 按目标状态、类别和射程覆盖武器选择）
 - [弹头动画](phobos-warhead-animation.md)
 - [弹头生效条件](phobos-warhead-trigger-conditions.md)（生命值阈值、等级、中立目标与 `EffectsRequireVerses`）
 - [Custom radiation types](phobos-custom-radiation.md)

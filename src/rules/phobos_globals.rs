@@ -84,6 +84,19 @@ pub struct PhobosGlobals {
     /// removes vanilla's hard-coded ally rejection (`Ext/Techno/ReceiveDamage`
     /// hook `0x701D2E`). `AffectsAllies=no` still filters the target first.
     pub allow_berzerk_on_allies: bool,
+    /// `[General] ForceWeapon.InRange.TechnoOnly=`, constructor default **yes**
+    /// (`Ext/Rules/Body.h:692-694`, read at `Body.cpp:233-235`): whether the
+    /// in-range ForceWeapon lists run only against Techno targets. A type's
+    /// `ForceWeapon.InRange.TechnoOnly` overrides it.
+    pub force_weapon_in_range_techno_only: bool,
+    /// `[General] ForceWeapon.InRange.ApplyRangeModifiers=`, constructor
+    /// default **no**: whether the ground in-range list adds AE/module range
+    /// modifiers to the checked range. A type's key overrides it.
+    pub force_weapon_in_range_apply_range_modifiers: bool,
+    /// `[General] ForceAAWeapon.InRange.ApplyRangeModifiers=`, constructor
+    /// default **no**: whether the anti-air in-range list adds AE/module range
+    /// modifiers to the checked range. A type's key overrides it.
+    pub force_aa_weapon_in_range_apply_range_modifiers: bool,
 }
 
 impl Default for PhobosGlobals {
@@ -105,6 +118,9 @@ impl Default for PhobosGlobals {
             firing_anim_update: false,
             laser_z_adjust: 0,
             allow_berzerk_on_allies: false,
+            force_weapon_in_range_techno_only: true,
+            force_weapon_in_range_apply_range_modifiers: false,
+            force_aa_weapon_in_range_apply_range_modifiers: false,
         }
     }
 }
@@ -227,6 +243,33 @@ impl PhobosGlobals {
             allow_berzerk_on_allies: combat.map_or(defaults.allow_berzerk_on_allies, |section| {
                 section.read_phobos_bool("AllowBerzerkOnAllies", defaults.allow_berzerk_on_allies)
             }),
+            force_weapon_in_range_techno_only: general.map_or(
+                defaults.force_weapon_in_range_techno_only,
+                |section| {
+                    section.read_phobos_bool(
+                        "ForceWeapon.InRange.TechnoOnly",
+                        defaults.force_weapon_in_range_techno_only,
+                    )
+                },
+            ),
+            force_weapon_in_range_apply_range_modifiers: general.map_or(
+                defaults.force_weapon_in_range_apply_range_modifiers,
+                |section| {
+                    section.read_phobos_bool(
+                        "ForceWeapon.InRange.ApplyRangeModifiers",
+                        defaults.force_weapon_in_range_apply_range_modifiers,
+                    )
+                },
+            ),
+            force_aa_weapon_in_range_apply_range_modifiers: general.map_or(
+                defaults.force_aa_weapon_in_range_apply_range_modifiers,
+                |section| {
+                    section.read_phobos_bool(
+                        "ForceAAWeapon.InRange.ApplyRangeModifiers",
+                        defaults.force_aa_weapon_in_range_apply_range_modifiers,
+                    )
+                },
+            ),
         }
     }
 
@@ -263,10 +306,16 @@ impl PhobosGlobals {
         gameplay.firing_anim_update = false;
         gameplay.laser_z_adjust = 0;
         gameplay.allow_berzerk_on_allies = false;
+        gameplay.force_weapon_in_range_techno_only = true;
+        gameplay.force_weapon_in_range_apply_range_modifiers = false;
+        gameplay.force_aa_weapon_in_range_apply_range_modifiers = false;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;
         defaults.ambient_damage_ignore_target = false;
+        defaults.force_weapon_in_range_techno_only = true;
+        defaults.force_weapon_in_range_apply_range_modifiers = false;
+        defaults.force_aa_weapon_in_range_apply_range_modifiers = false;
         gameplay == defaults
     }
 }

@@ -1110,6 +1110,7 @@ fn temporal_owner_weapon<'r>(
                 entity, object, index, entities, rules, interner,
             )
         },
+        None,
     );
     crate::sim::combat::combat_weapon::get_weapon(entity, object, index, entities, rules, interner)
 }

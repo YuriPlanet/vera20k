@@ -178,6 +178,10 @@ pub mod phobos_firing_force_scatter;
 #[path = "phobos_fixed_vehicle_tests.rs"]
 mod phobos_fixed_vehicle_tests;
 pub mod phobos_fly_wobble;
+pub mod phobos_force_weapon;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_force_weapon_tests.rs"]
+mod phobos_force_weapon_tests;
 pub mod phobos_globals;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_infantry_deploy_tests.rs"]

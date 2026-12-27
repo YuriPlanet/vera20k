@@ -1188,6 +1188,11 @@ impl ObjectType {
             keep_target_on_move_extra_distance: phobos_read(|| {
                 section.read_phobos_leptons("KeepTargetOnMove.ExtraDistance", 0)
             }),
+            // TechnoTypeExt::LoadFromINIFile ForceWeapon block
+            // (Body.cpp:921-940), then computed ForceWeapon_Check (942-958).
+            force_weapon: phobos_read(|| {
+                crate::rules::phobos_force_weapon::ForceWeaponSettings::from_section(section)
+            }),
             can_recalc_approach_target: section.read_bool("CanRecalcApproachTarget", true),
             // Default yes. The INI spelling really is "Aquire" — do not correct it.
             can_passive_acquire: section.read_bool("CanPassiveAquire", true),

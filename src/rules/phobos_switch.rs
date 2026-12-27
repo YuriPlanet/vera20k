@@ -246,6 +246,12 @@
 //! peer reach it again from the same rules, mode and map. The log names the
 //! deciding input, so a modder can see why.
 //!
+//! The target-conditioned ForceWeapon / ForceAAWeapon overrides read a
+//! TechnoType's `ForceWeapon.*` / `ForceAAWeapon.*` keys and the `[General]`
+//! `ForceWeapon.InRange.TechnoOnly` /
+//! `ForceWeapon.InRange.ApplyRangeModifiers` /
+//! `ForceAAWeapon.InRange.ApplyRangeModifiers` defaults.
+//!
 //! The pieces still behind the `phobos` build feature do not answer to this
 //! switch yet: their code is compiled only by that feature and runs without
 //! asking (AGENTS.md: the wrapped code stays as it is until its PR adds the
