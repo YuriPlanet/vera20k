@@ -1079,7 +1079,9 @@ fn think_with_cache(
                 &mut log,
             );
         }
-        army::captured_sites::sell_captures(sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures);
+        // Last Stand owns liquidation. It weighs outstanding production
+        // and the last building before issuing a single sale.
+        state.army.pending_sales.clear();
         return (orders.into_groups(), log);
     }
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
@@ -1157,7 +1159,9 @@ fn think_with_cache(
             );
         }
     }
-    army::captured_sites::sell_captures(sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures);
+    army::captured_sites::sell_captures(
+        sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures,
+    );
     let mut groups = orders.into_groups();
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.

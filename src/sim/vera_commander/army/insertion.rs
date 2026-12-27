@@ -1276,6 +1276,11 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
     }
     let (mut sim, mut state) = enter(sim, state);
     assert!(state.pending_sales.contains_key(&plant));
+    let mut short = sim.clone();
+    short.session_mut_for_test().game_options_mut_for_test().short_game = true;
+    let mut keep = state.clone();
+    assert!(step(&short, &mut keep, frame + 240).is_empty());
+    assert!(keep.pending_sales.contains_key(&plant) && !keep.strategy.expecting_refund);
     let mut delegated = sim.clone();
     assert_eq!(
         delegated.claim_for_test(

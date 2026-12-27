@@ -74,9 +74,11 @@ Choose **No mod** to return to the original game. The game installs the release 
 in `Mods/VERA20kExtended` once. It leaves existing copies of Extended and the
 older `Mods/BullionVault` installation alone.
 
-To restore a deleted copy, choose **Open Mods Folder**, then quit the game. Show hidden
-files in that folder, remove only `.VERA20kExtended.installed`, and start the game again.
-You can also import the release ZIP directly with **Add Mod**.
+To restore a deleted copy or replace an older one, choose **Open Mods Folder**, then quit
+the game. Show hidden files in that folder, rename or delete `VERA20kExtended` if it is
+still there, delete `.VERA20kExtended.installed`, and start the game again. A renamed copy
+still opens the saves made with it.
+You can also import the release ZIP as a **New mod** with **Add Mod**.
 See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
 
 ## Quick start: make your first mod

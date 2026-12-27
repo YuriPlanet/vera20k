@@ -20,7 +20,7 @@ Select a unit to open the drawer. With mixed forces, click a portrait to isolate
 
 Build a Battle Lab and train Skywarden at an Allied War Factory for $900. Keep your radar powered. In a local skirmish, select the vehicle to adjust the scan mode, arc and elevation. Extended draws the antenna at its full scan bearing. **Smooth unit movement** interpolates the antenna and the green field between ticks.
 
-Keep `Skywarden.glb`, `Skywarden.mask.png` and `graphics.ini` together. The GLB contains the body, rotating mount and tilt poses. The mask supplies team colours. The [standalone Skywarden](../../data/Mods/Firefinder) uses its own voxel art and animation. Both versions share `vehicle.ini` and `DXSGNL.png`.
+Keep `Skywarden.glb`, `Skywarden.mask.png` and `graphics.ini` together. The GLB contains the body with its rolling tracks, the rotating mount and the tilt poses. The mask supplies team colours. The [standalone Skywarden](../../data/Mods/Firefinder) uses its own voxel art and animation. Both versions share `vehicle.ini` and `DXSGNL.png`.
 
 The `[HUD]` section in `mod.ini` enables the panel and local radar for this mod. Explicit player settings under `[VERA]` in `VERA.INI` take precedence. The mod makes no changes to that file.
 
