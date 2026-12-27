@@ -39,7 +39,9 @@ use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
 mod sorties;
 mod strikes;
-pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks};
+mod support;
+pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
+pub(crate) mod counterbattery;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod claims;
@@ -55,6 +57,8 @@ mod home_guard;
 pub(crate) use home_guard::air_raid;
 use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
+mod bio_reactors;
+pub(crate) use bio_reactors::{fill_bio_reactors, on_the_way, train_for_power};
 mod liquidation;
 pub(super) mod strategy;
 mod objective;
@@ -63,8 +67,10 @@ mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
 mod recovery;
+mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
+pub(crate) mod rewards;
 mod staging;
 mod superweapons;
 pub(crate) use superweapons::sphere_eta;
@@ -79,7 +85,7 @@ use super::Dice;
 use super::team::TeamBrief;
 use super::groups::{self, EnemyGroup, Hunt};
 use super::model::{
-    Force, Kind, Part, Profile, Profiles, distance_sq, edge, isqrt, ratio, toward,
+    Force, Kind, Part, Profile, Profiles, TechSite, distance_sq, edge, isqrt, ratio, toward,
 };
 use super::route::{self, Dangers, Way};
 use super::view::{Memory, Own, Seen, View};
@@ -486,7 +492,7 @@ pub(crate) fn ground_connected(sim: &Simulation, from: (u16, u16), to: (u16, u16
 }
 
 /// A cell of `zone` near `around`, for a unit of that zone to start from.
-fn zone_cell(sim: &Simulation, zone: MovementZone, around: (u16, u16)) -> Option<(u16, u16)> {
+pub(super) fn zone_cell(sim: &Simulation, zone: MovementZone, around: (u16, u16)) -> Option<(u16, u16)> {
     let grid = sim.zone_grid()?;
     let map = grid.map_for(zone)?;
     for r in 0..=8i32 {
@@ -1303,6 +1309,39 @@ pub(crate) fn think(
     );
 }
 
+/// Keep the same two-person limit in the production plan and in the field.
+pub(super) const CHARGERS_PER_BUILDING: usize = 2;
+
+pub(super) fn charge_defenses(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+) {
+    for coil in view.own.iter().filter(|u| {
+        u.kind.building() && profiles.get(u.type_id).is_some_and(|p| p.overpowerable)
+    }) {
+        let mut nearby: Vec<_> = view.army().filter(|u| {
+            u.kind == Kind::Infantry && !orders.held(u.id) && !u.docked
+                && !u.deployed && !u.deploy_transitioning
+                && distance_sq(u.cell, coil.cell) <= 24 * 24
+                && profiles.get(u.type_id).is_some_and(|p| p.charges_buildings)
+                && !state.boarding.contains_key(&u.id)
+                && !state.trips.iter().any(|trip| trip.passengers.contains(&u.id))
+                && !state.drops.iter().any(|drop| drop.passengers.contains(&u.id))
+                && sim.entities().get(u.id).is_some_and(|unit| unit.module_weapon(1).is_none())
+                && reachable_near(sim, MovementZone::Infantry, u.cell, coil.cell, 2).is_some()
+        }).collect();
+        nearby.sort_by_key(|u| (distance_sq(u.cell, coil.cell), u.id));
+        nearby.truncate(CHARGERS_PER_BUILDING);
+        orders.issue_attack(state, &nearby, coil.id);
+        for u in nearby {
+            orders.hold(u.id);
+        }
+    }
+}
+
 /// One think of the army; `memo` is what it keeps of its land reach from
 /// one think to the next, never saved. Returns what it
 /// learned of its land way (for the production plan) and, when coordinated by
@@ -1362,14 +1401,20 @@ pub(crate) fn think_keeping(
     } else {
         BTreeSet::new()
     };
+    if tuning.next_gen {
+        charge_defenses(sim, view, profiles, state, orders);
+    }
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
         sniper::kite(sim, view, profiles, state, orders);
     }
+    if tuning.next_gen && tuning.kite_air {
+        kite::evade_naval_aa(sim, view, profiles, state, orders);
+    }
     if tuning.kite_air {
-        kite::kite_air(sim, view, profiles, state, orders, log);
+        kite::kite_air(sim, tuning.next_gen, view, profiles, state, orders, log);
     }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
@@ -1405,7 +1450,12 @@ pub(crate) fn think_keeping(
     let mut naval = Vec::new();
     let mut strike = Vec::new();
     for unit in view.army() {
-        if resting.contains(&unit.id) { continue; }
+        // A charging crew cannot also board a transport this turn.
+        if resting.contains(&unit.id)
+            || (orders.held(unit.id) && profiles.get(unit.type_id).is_some_and(|p| p.charges_buildings))
+        {
+            continue;
+        }
         match unit.kind {
             Kind::Infantry | Kind::Vehicle => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
@@ -1438,7 +1488,8 @@ pub(crate) fn think_keeping(
         .filter(|(_, object)| {
             profiles
                 .get(object.type_id)
-                .is_some_and(|p| !p.is_wall && !p.is_insignificant)
+                .is_some_and(|p| !p.is_wall && (!p.is_insignificant
+                    || tuning.next_gen && p.tech_site == Some(TechSite::Outpost)))
         })
         .map(|(&id, object)| (id, object.cell, object.type_id))
         .collect();
@@ -1449,6 +1500,12 @@ pub(crate) fn think_keeping(
         .or_else(|| view.rival_start());
     if tuning.next_gen {
         fliers.retain(|unit| !orders.held(unit.id));
+    }
+    // Infantry on its way into its Bio Reactors leaves the army meanwhile
+    // (`FillBioReactors=`).
+    if tuning.fill_bio_reactors {
+        let away = on_the_way(sim, rules, view, state);
+        walkers.retain(|unit| !away.contains(&unit.id));
     }
     let land: Vec<&Own> = walkers.iter().chain(fliers.iter()).copied().collect();
 
@@ -1711,12 +1768,22 @@ pub(crate) fn think_keeping(
 
     // A bridge with the enemy on its deck falls under its fire
     // (`BlowBridges=`).
-    if tuning.blow_bridges {
+    let open_channel = tuning.next_gen && !tuning.turtle && !naval.is_empty();
+    if tuning.blow_bridges || open_channel {
+        let mut guns = if tuning.blow_bridges { land.clone() } else { Vec::new() };
+        if open_channel {
+            guns.extend(naval.iter().copied().filter(|ship| !ship.docked && !orders.held(ship.id)));
+        }
         blow_bridges(
-            sim, view, profiles, state, orders, dangers, home_reach, enemy_home, &land, log,
+            sim, view, profiles, state, orders, dangers, home_reach, enemy_home, &guns, tuning, log,
         );
+        naval.retain(|ship| !orders.held(ship.id));
     } else {
         state.blowing = None;
+    }
+
+    if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
+        bridges::deny_enemy_tech(view, profiles, state, orders);
     }
 
     // Nearby garrisons get infantry from home (`RateGarrisons=`).
@@ -2526,12 +2593,21 @@ pub(crate) fn think_keeping(
         if tuning.next_gen {
             jet_repair::route(sim, rules, view, state, orders, &mut strike);
         }
+        let mut priority = intruders.clone();
+        if tuning.next_gen {
+            for e in view.seen.iter().filter(|e|counterbattery::threatens(e,view,profiles)){
+                if !priority.iter().any(|t|t.id==e.id){priority.push(e);}
+            }
+        }
         strike_air(
-            sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders,
+            sim, rules, view, memory, profiles, tuning, state, orders, &strike, &priority,
             dangers, log,
         );
         if tuning.next_gen && tuning.air_guard_ships {
             strikes::screen_air(sim, view, profiles, state, orders, &mut naval);
+        }
+        if tuning.next_gen && !tuning.turtle {
+            counterbattery::respond(sim,view,profiles,state,orders,&mut naval);
         }
         // Ships that hit aircraft keep to the water by the base while it
         // remembers enemy aircraft (`AirGuardShips=`); the navy goes on
@@ -2570,6 +2646,9 @@ pub(crate) fn think_keeping(
         &outlook.mends,
         log,
     );
+    if tuning.next_gen {
+        bridges::protect_recapture(view, profiles, state, orders);
+    }
     let team_report = (tuning.team_command && team_brief.is_some()).then(|| {
         let mut distress_value = 0i64;
         let mut worst_distress = 0i64;
@@ -3690,6 +3769,9 @@ fn advance_with_team(
         }
     }
     orders.attack_move(state, &behind, center);
+    if tuning.next_gen && tuning.multi_tactics {
+        staging::spread(sim, view, profiles, state, orders, &mut marching, tuning.leash, step);
+    }
     orders.attack_move(state, &marching, step);
 }
 
@@ -4500,9 +4582,9 @@ fn board(army: &mut Force, profiles: &Profiles, unit: &Own, carrier: &Own) -> bo
 /// type that adds most to the army's edge over the enemy it plans against
 /// goes in, nearest first, while one adds anything: Guardian GIs where tanks
 /// and aircraft come, GIs where infantry does, none where walking does more.
-/// With `CrewPlan=` an IFV's gunner is only one of
-/// [`super::crew_plan::GUNNER_CREW`], a SEAL or Tanya with no charge to
-/// plant, and past ten IFVs more than half stay empty, the repairers too.
+/// With CrewPlan enabled the passenger must select a combat weapon.
+/// Commandos with a charge to plant stay out. Past ten IFVs more than
+/// half stay empty, including those reserved for repairs.
 /// At home they walk across the base to it; out with an attack only infantry
 /// close by goes in. The carrier stops for them. Returns the units on their
 /// way in, which the army leaves be.
@@ -4982,6 +5064,9 @@ fn deploy_infantry(
             && !boarding.contains(&unit.id)
             && !drop_boarding.contains(&unit.id)
     }) {
+        if orders.held(unit.id) {
+            continue;
+        }
         let Some(profile) = profiles.get(unit.type_id).filter(|profile| profile.deploys) else {
             continue;
         };
@@ -4993,8 +5078,12 @@ fn deploy_infantry(
                 }
                 let gunner = Part::Gunner(carrier.type_id, unit.type_id);
                 let rider = Part::Rider(carrier.type_id, unit.type_id);
-                ((!tuning.crew_plan || profile.gunner_crew) && profiles.part(gunner).is_some())
-                    || profiles.part(rider).is_some()
+                let can_man = if tuning.crew_plan {
+                    profiles.combat_gunner(carrier.type_id, unit.type_id)
+                } else {
+                    profiles.part(gunner).is_some()
+                };
+                can_man || profiles.part(rider).is_some()
             })
         {
             continue;

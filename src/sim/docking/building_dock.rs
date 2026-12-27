@@ -1501,6 +1501,30 @@ fn distance_to_pad(
     ))
 }
 
+pub(crate) fn waiting_for_repair(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    unit: u64,
+) -> bool {
+    let Some((actor, hot)) = entities.get_with_hot(unit) else {
+        return false;
+    };
+    let sleep = MissionId::from_known(MissionType::Sleep);
+    (hot.mission().queued() == sleep || hot.mission().current() == sleep)
+        && actor
+            .seldom
+            .radio_contacts
+            .slot(0)
+            .and_then(|id| entities.get(id))
+            .is_some_and(|bay| {
+                bay.seldom.radio_contacts.contains(unit)
+                    && interner
+                        .object_type(bay.type_ref(), rules)
+                        .is_some_and(|t| t.unit_repair)
+            })
+}
+
 fn within_repair_radius(distance: i32, hover_or_ship: bool) -> bool {
     distance < if hover_or_ship { 200 } else { 100 }
 }
@@ -2033,6 +2057,7 @@ pub(crate) fn mission_repair(
         };
         return plain.then_some(bunker_delay.unwrap_or(PLAIN_REPAIR_DELAY_FRAMES));
     }
+    let naval_bay = object.naval;
     let depot_mission = sim.substrate.entities.mission(depot)?;
     let status = depot_mission.handler_state();
     let current = depot_mission
@@ -2149,6 +2174,45 @@ pub(crate) fn mission_repair(
                 .mission_mut(depot)?
                 .set_handler_state(1);
             return Some(3);
+        }
+        // A ship sent to a waiting cell while the pad was occupied can
+        // keep its link after stopping one cell short. Retry the actual pad.
+        if rules.general.fix_original_bugs
+            && naval_bay
+            && let Some((ship, hot)) = sim.substrate.entities.get_with_hot(unit)
+            && ship.category() == crate::map::entities::EntityCategory::Unit
+            && hot.mission().effective().known() == Some(MissionType::Enter)
+            && (hot.mission().queued() == MissionId::NONE
+                || matches!(
+                    hot.mission().queued().known(),
+                    Some(MissionType::Enter | MissionType::Guard | MissionType::AreaGuard)
+                ))
+            && ship.navigation.nav_com().is_none()
+            && ship.seldom.radio_contacts.slot(0) == Some(depot)
+            && distance_to_pad(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                depot,
+                unit,
+            )
+            .is_some_and(|distance| (200..=768).contains(&distance))
+            && let Some((x, y)) = crate::sim::movement::building_dock_cell(
+                &sim.substrate.entities,
+                depot,
+                Some(unit),
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                &sim.interner,
+            )
+        {
+            let _ = sim.assign_destination_represented(
+                unit,
+                Some(crate::sim::components::NavTargetRef::cell(x, y)),
+                rules,
+                frame_effects,
+            );
         }
         // Original44C7E5..44C808: active YR House53A130 returns false,
         // then ILoco+58 restores power while admission is still pending.

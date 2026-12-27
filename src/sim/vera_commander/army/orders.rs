@@ -213,6 +213,14 @@ impl<'a> Orders<'a> {
         }
     }
 
+    // Separate from fleet movement so a naval attack does not take a
+    // patient back as soon as it crosses the withdrawal threshold.
+    pub(super) fn shore_move(&mut self, state: &mut ArmyState, ship: &Own, cell: Cell) {
+        self.issue(state, &[ship], super::shore::APPROACH, cell_key(cell), None, |entity_id| {
+            Command::Move { entity_id, target_rx: cell.0, target_ry: cell.1 }
+        });
+    }
+
     pub(super) fn watch_move(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
         self.move_with_kind(state, &[unit], WATCH_MOVE, cell);
     }

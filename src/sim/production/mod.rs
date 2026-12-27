@@ -89,7 +89,7 @@ pub(crate) use self::production_placement::entity_provides_build_area_for_owner;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::production_queue::house_for_test;
 pub use self::production_queue::{
-    build_options_for_owner, credits_for_owner, power_balance_for_owner,
+    build_options_for_owner, credits_for_owner, expected_infantry_clone, power_balance_for_owner,
     publish_production_changes, queue_view_for_owner, ready_buildings_for_owner,
 };
 #[cfg(any(test, feature = "test-support"))]

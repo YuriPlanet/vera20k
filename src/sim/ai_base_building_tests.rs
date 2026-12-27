@@ -2513,3 +2513,110 @@ fn exit_building_promotes_only_on_placed_and_abandon_clears_queue() {
     );
     assert!(sim.houses[&owner].ai_production().queued_buildings().is_empty());
 }
+
+#[test]
+fn a_robot_center_needed_by_the_tanks_lab_does_not_wait_for_the_tank() {
+    for requirement in ["CONTROL", "RADAR"] {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPrerequisiteRadar=CONTROL\n\
+             [VehicleTypes]\n0=SKIMMER\n[SKIMMER]\nStrength=180\nSpeed=10\nPoweredUnit=yes\n\
+             Primary=Gun\nMovementZone=AmphibiousDestroyer\nPrerequisite=CONTROL,LAB\n\
+             [Gun]\nDamage=30\nRange=5\n\
+             [BuildingTypes]\n0=CONTROL\n1=LAB\n[CONTROL]\nStrength=600\nPowersUnit=SKIMMER\n\
+             [LAB]\nStrength=600\nPrerequisite={requirement}\n",
+        ))).unwrap();
+        let (mut sim, owner) = computer_house(true);
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        house.base_plan_mut().rebuild(["CONTROL", "LAB"].map(|name| rules.building_type_index(name).unwrap()));
+        assert_eq!(find_node(
+            &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, -1, None,
+        ), Some(0), "{requirement}");
+    }
+}
+
+#[test]
+fn a_robot_center_must_complete_a_whole_purchase_route_before_price_matters() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=SKIMMER\n[SKIMMER]\nStrength=180\nSpeed=10\nPoweredUnit=yes\n\
+         Primary=Gun\nMovementZone=AmphibiousDestroyer\nPrerequisite=OLD,LAB\n\
+         Prerequisite.Lists=1\nPrerequisite.List1=CONTROL\n[Gun]\nDamage=30\nRange=5\n\
+         [BuildingTypes]\n0=OLD\n1=CONTROL\n2=LAB\n\
+         [OLD]\nStrength=600\nCost=100\nPowersUnit=SKIMMER\n\
+         [CONTROL]\nStrength=600\nCost=600\nPowersUnit=SKIMMER\n[LAB]\nStrength=600\n",
+    )).unwrap();
+    let (mut sim, owner) = computer_house(true);
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    house.base_plan_mut().rebuild(["OLD", "CONTROL"].map(|name| rules.building_type_index(name).unwrap()));
+    house.vera_commander_mut().unwrap().plan_mut_for_test().unit.push(
+        rules.type_array_index(ObjectCategory::Vehicle, "SKIMMER").unwrap(),
+    );
+    assert_eq!(find_node(
+        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, -1, None,
+    ), Some(1));
+}
+
+#[test]
+fn an_unneeded_robot_center_waits_without_blocking_the_next_node() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n[Americans]\nSide=Allied\n\
+         [VehicleTypes]\n0=ROBO\n1=SKIMMER\n[ROBO]\nStrength=200\n\
+         [SKIMMER]\nStrength=180\nSpeed=10\nPoweredUnit=yes\nPrimary=Gun\n\
+         MovementZone=AmphibiousDestroyer\nPrerequisite=CONTROL\n[Gun]\nDamage=30\nRange=5\n\
+         [BuildingTypes]\n0=GAROBO\n1=CONTROL\n2=POWR\n3=DECOY\n\
+         [GAROBO]\nStrength=600\nPowersUnit=ROBO\n\
+         [CONTROL]\nStrength=600\nPowersUnit=skimmer\n\
+         [DECOY]\nStrength=600\nPowersUnit=SKIMMER\n\
+         [POWR]\nStrength=600\nPower=100\nPowersUnit=SKIMMER",
+    )).unwrap();
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let owner = sim.interner.intern("AIHouse");
+    let mut house = HouseState::new(owner, 0, None, false, 5000, 10);
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    house.base_plan_mut().set_nodes_for_test(["CONTROL", "POWR"].into_iter().map(|name| BasePlanNode {
+        type_or_control: rules.building_type_index(name).unwrap(),
+        packed_cell: 0, filled: false, retry_count: 0,
+    }).collect());
+    sim.houses.register(house);
+    let next = |sim: &mut Simulation| find_node(
+        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, -1, None
+    );
+    assert_eq!(next(&mut sim), Some(1));
+    sim.vera_commander_mut(owner).unwrap().army.land_reach = Some(false);
+    assert_eq!(next(&mut sim), Some(1));
+    let index = |name| rules.type_array_index(ObjectCategory::Vehicle, name).unwrap();
+    sim.vera_commander_mut(owner).unwrap().plan_mut_for_test().unit.push(index("ROBO"));
+    assert_eq!(next(&mut sim), Some(1));
+    sim.vera_commander_mut(owner).unwrap().plan_mut_for_test().unit.push(index("SKIMMER"));
+    assert_eq!(next(&mut sim), Some(0));
+    // Another node powers the same tank but cannot unlock it.
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.insert(0, BasePlanNode {
+        type_or_control: rules.building_type_index("DECOY").unwrap(),
+        packed_cell: 0, filled: false, retry_count: 0,
+    });
+    assert_eq!(next(&mut sim), Some(1));
+    sim.houses.get_mut(&owner).unwrap().base_plan_mut().remove(0);
+    sim.vera_commander_mut(owner).unwrap().plan_mut_for_test().unit.clear();
+    let choice = |sim: &mut Simulation, id| {
+        sim.houses.get_mut(&owner).unwrap().ai_unit_choices_mut().set(UnitChoiceKind::Unit, id);
+    };
+    choice(&mut sim, index("SKIMMER"));
+    assert_eq!(next(&mut sim), Some(0));
+    choice(&mut sim, -1);
+    sim.spawn_object("ROBO", "AIHouse", 7, 7, 0, &rules).unwrap();
+    assert_eq!(next(&mut sim), Some(1));
+    sim.spawn_object("SKIMMER", "AIHouse", 12, 12, 0, &rules).unwrap();
+    assert_eq!(next(&mut sim), Some(0));
+
+    // Power is still needed if the only available site cannot unlock production.
+    sim.houses.get_mut(&owner).unwrap().base_plan_mut()
+        .rebuild([rules.building_type_index("DECOY").unwrap()]);
+    assert_eq!(next(&mut sim), Some(0));
+}
