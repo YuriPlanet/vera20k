@@ -154,6 +154,136 @@ fn terminal_saved_reached_clears_callback_navcom_and_only_live_queue_head() {
     );
 }
 
+/// Drive 0x004B2121..0x004B21A6 / Ship 0x006A1764..0x006A17E9: the NavCom
+/// cell, then the height against the destination's Z, which is 0 when the
+/// destination is empty.
+#[test]
+fn arrival_measures_an_empty_destination_from_height_zero() {
+    use crate::sim::components::NavTargetRef;
+    let rules = RuleSet::empty_for_test();
+    for family in [TrackFamily::Drive, TrackFamily::Ship] {
+        let (mut sim, _, _) = fixture(family, 0);
+        // The terminal has retired the head by the time it asks.
+        set_head(sim.substrate.entities.get_mut(1).unwrap(), family, None);
+        let mut reached = |z, destination, nav| {
+            let entity = sim.substrate.entities.get_mut(1).unwrap();
+            entity.position.set_exact_z_leptons_for_test(Some(z));
+            entity.navigation.set_nav_com_for_test(nav);
+            assert!(
+                entity
+                    .locomotor
+                    .as_mut()
+                    .unwrap()
+                    .store_track_destination(family, destination)
+            );
+            track_reached_destination(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.house_alliances,
+                sim.session.binary_frame(),
+                1,
+                family,
+                rules,
+            )
+            .unwrap()
+        };
+        let here = Some(NavTargetRef::cell(10, 10));
+        for (z, arrives) in [
+            (0, true),
+            (207, true),
+            (-207, true),
+            (208, false),
+            (-208, false),
+            (312, false),
+        ] {
+            assert_eq!(reached(z, None, here), arrives, "{family:?} z={z}");
+        }
+        // A destination on the same high ground still counts.
+        assert!(reached(312, Some(DriveCoord::cell(10, 10, 312)), here));
+        assert!(!reached(0, None, Some(NavTargetRef::cell(10, 9))));
+        assert!(!reached(0, None, None));
+    }
+}
+
+/// A vehicle whose locomotor is stopped on its way into the ordered cell
+/// still finishes that step. It has then arrived: the order ends, and the
+/// vehicle takes up its idle mission, which for a miner on ore is Harvest.
+#[test]
+fn a_vehicle_stopped_on_its_last_step_finishes_its_order_there() {
+    use crate::sim::components::NavTargetRef;
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[VehicleTypes]\n0=TANK\n1=SHIP\n2=MINER\n\
+         [TANK]\nStrength=300\nSpeed=6\nROT=5\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [SHIP]\nStrength=300\nSpeed=6\nROT=5\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={2BEA74E1-7CCA-11D3-BE14-00104B62A16C}\n\
+         [MINER]\nStrength=300\nSpeed=6\nROT=5\nSpeedType=Track\nMovementZone=Normal\n\
+         Harvester=yes\nResourceGatherer=yes\nStorage=20\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    ))
+    .unwrap();
+    let goal = (12, 10);
+    for (name, family, idle) in [
+        ("TANK", TrackFamily::Drive, MissionType::Guard),
+        ("SHIP", TrackFamily::Ship, MissionType::Guard),
+        ("MINER", TrackFamily::Drive, MissionType::Harvest),
+    ] {
+        for stopped in [false, true] {
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1097);
+            let id = sim
+                .spawn_object(name, "Americans", 10, 10, 0, &rules)
+                .unwrap();
+            sim.map
+                .resolved_terrain
+                .as_mut()
+                .unwrap()
+                .cell_mut_for_test(goal.0, goal.1)
+                .unwrap()
+                .land_type = crate::rules::terrain_rules::LandType::Tiberium.as_index();
+            let grid = sim.map.path_grid.clone();
+            let tick = |sim: &mut Simulation| {
+                sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 67);
+            };
+            assert!(sim.set_unit_destination(
+                id,
+                NavTargetRef::cell(goal.0, goal.1),
+                &rules,
+                true,
+                &mut FrameEffects::default(),
+            ));
+            sim.substrate
+                .entities
+                .mission_mut_for_test(id)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+            let last_step = (0..200).any(|_| {
+                tick(&mut sim);
+                cell(head(sim.substrate.entities.get(id).unwrap(), family)) == goal
+            });
+            assert!(last_step, "{name} never began its last step");
+            if stopped {
+                sim.foot_stop_driver(id, &rules).unwrap();
+            }
+            for _ in 0..60 {
+                if cell(head(sim.substrate.entities.get(id).unwrap(), family)) != goal {
+                    break;
+                }
+                tick(&mut sim);
+            }
+            let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+            let state = (
+                cell(position_world_coord(&entity.position)),
+                entity.navigation.nav_com(),
+                hot.mission().effective().known(),
+            );
+            assert_eq!(state, (goal, None, Some(idle)), "{name} stopped={stopped}");
+        }
+    }
+}
+
 #[test]
 fn accepted_chain_preserves_call_budget_and_reloads_callback_queue_once() {
     use super::super::drive_track;
