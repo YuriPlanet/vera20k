@@ -1001,6 +1001,11 @@ mod tests {
             .lookup(ModuleSource::ModLayer(1), "Shared")
             .unwrap();
         assert_ne!(mod_shared, layer_shared);
+        assert_eq!(layered_vars.declared_by(mod_shared), Some(ModuleSource::Mod));
+        assert_eq!(
+            layered_vars.declared_by(layer_shared),
+            Some(ModuleSource::ModLayer(1))
+        );
         assert!(layered_vars.lookup(ModuleSource::Mod, "FuelUsed").is_some());
 
         // Two minimal valid rules.wasm modules loaded via PreparedExtModules::load_many.
@@ -1049,6 +1054,44 @@ mod tests {
         assert!(status[0].1.is_some());
         assert_eq!(status[1].0, ModuleSource::ModLayer(1));
         assert!(status[1].1.is_none());
+    }
+
+    #[test]
+    fn an_ini_trigger_reaches_the_stacked_mod_that_has_its_action() {
+        use crate::sim::ext_modules::SimExtModulesExt;
+        use crate::sim::ext_modules::ini_triggers::IniTriggers;
+        use crate::sim::world::Simulation;
+
+        let base = wat::parse_str(r#"(module (memory (export "memory") 1))"#).unwrap();
+        let addon = wat::parse_str(
+            r#"(module
+                (@custom "vera.delivery" "\01\00\04\00\00\80\03\00\00")
+                (@custom "vera.actions" "\01\01\00\00\00\07\00giPanic\07\00\00\00")
+                (memory (export "memory") 1)
+                (func (export "on_events") (param i32 i32)))"#,
+        )
+        .unwrap();
+        let empty = IniFile::empty();
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=E1\n[E1]\nStrength=125\n",
+        ))
+        .unwrap();
+        let install = |action: &str| {
+            let modules: [(Option<String>, &[u8]); 2] =
+                [(Some("Base".into()), &base), (Some("Addon".into()), &addon)];
+            let prepared = PreparedExtModules::load_many(&empty, &modules, &empty, 0, 0).unwrap();
+            let mut sim = Simulation::with_seed(42);
+            sim.install_scenario_ext_modules(&rules, prepared, IniFile::empty())
+                .unwrap();
+            let triggers = IniTriggers::read(&IniFile::from_str(&format!(
+                "[E1]\nWasm.Tags=PanicTag\n[PanicTag]\nTrigger=Panic\n\
+                 [Panic]\nEvent=TakeDamage\nAction=Wasm:{action}\nRepeat=Repeating\n"
+            )))
+            .unwrap();
+            sim.install_ini_triggers(&rules, &triggers)
+        };
+        install("giPanic").unwrap();
+        assert!(install("nobodyHasThis").is_err());
     }
 
     #[test]

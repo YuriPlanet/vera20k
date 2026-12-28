@@ -444,7 +444,8 @@ impl DomainClaims {
     }
 
     /// The store as checksum bytes, in house order; a bot's house adds its
-    /// bits and seat, so one without bots reads as before.
+    /// bits and seat and stacked mod layers add theirs, so one without
+    /// either reads as before.
     pub(crate) fn state_bytes(&self) -> impl Iterator<Item = u8> + '_ {
         self.houses.iter().flat_map(|(index, claim)| {
             let bot = (claim.bot_seat != 0).then_some([claim.by_bot, claim.bot_seat]);
@@ -454,6 +455,7 @@ impl DomainClaims {
                 .chain([claim.by_mod, claim.by_map])
                 .chain(bot.into_iter().flatten())
                 .chain(claim.bot_policy.checksum_tag())
+                .chain(claim.by_mod_layer.iter().flat_map(|(&layer, &bits)| [layer, bits]))
         })
     }
 }
@@ -778,5 +780,27 @@ pub(crate) fn settle_module_seats(
             seat,
             rules,
         );
+    }
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+mod tests {
+    use super::*;
+
+    /// Players compare these bytes online, so a stacked mod's claims are in
+    /// them, and a game without a stack reads as before.
+    #[test]
+    fn a_stacked_mods_claims_are_in_the_checksum() {
+        let mut claims = DomainClaims::default();
+        assert_eq!(claims.write(3, ModuleSource::Mod, 0b0001), Status::Ok);
+        let bytes = |claims: &DomainClaims| claims.state_bytes().collect::<Vec<u8>>();
+        let base = bytes(&claims);
+        assert_eq!(claims.write(3, ModuleSource::ModLayer(1), 0b0010), Status::Ok);
+        let one = bytes(&claims);
+        assert_eq!(one.len(), base.len() + 2);
+        assert_eq!(claims.write(3, ModuleSource::ModLayer(1), 0), Status::Ok);
+        assert_eq!(bytes(&claims), base);
+        assert_eq!(claims.write(3, ModuleSource::ModLayer(2), 0b0010), Status::Ok);
+        assert_ne!(bytes(&claims), one);
     }
 }

@@ -196,7 +196,8 @@ pub struct Mods {
     /// The folder VERA.INI asks for, as written there, whatever this run
     /// plays: a switch, a missing folder or a start that died can differ.
     kept: Option<String>,
-    /// Ordered mod list saved in `[MultiMod]` when Multi-Mod Mode is active.
+    /// The ordered mod list Multi-Mod Mode starts with
+    /// (`PathsConfig::multi_mod_order`), whether or not the mode is on.
     kept_multi: Vec<String>,
     /// Ordered mod list composed for this run when Multi-Mod Mode is active.
     active_multi: Vec<String>,
@@ -671,6 +672,16 @@ fn resolve(
             .unwrap_or_else(|_| folder.clone());
         return Err(crate::i18n::tr_fill("VERA:ModEncrypted", &[("mod", &title)]));
     }
+    // Only the composer writes this folder. In an ordinary mod it would load
+    // stacked modules with Multi-Mod Mode off.
+    let reserved = crate::util::multi_mod_manifest::DIR_NAME;
+    if !folder.starts_with(crate::util::multi_mod_manifest::COMPOSITE_KEY_PREFIX)
+        && crate::util::case_insensitive_path::find(&dir, reserved).is_some()
+    {
+        return Err(format!(
+            "Mod {folder} has a folder named {reserved}, which VERA20k keeps for Multi-Mod Mode."
+        ));
+    }
     let info = ModDefinition::read(&dir)?;
     let title = info.title(&folder);
     let version = env!("VERA20K_VERSION");
@@ -871,7 +882,6 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
                 return None;
             }
             let info = ModDefinition::read(&dir).unwrap_or_default();
-            let full_conversion = is_full_conversion_mod(&dir, &info);
             Some(Listed {
                 title: info.title(&folder),
                 folder: Some(folder),
@@ -883,7 +893,7 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
                 needs: info
                     .needs
                     .filter(|needs| !version_serves(env!("VERA20K_VERSION"), needs)),
-                full_conversion,
+                full_conversion: false,
             })
         })
         .collect();
@@ -901,6 +911,22 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
         full_conversion: false,
     };
     std::iter::once(original).chain(mods).collect()
+}
+
+/// [`installed`] for Multi-Mod Mode's Mods page, which also warns about two
+/// full conversions in one stack. Telling them apart reads every mod's rules
+/// and AI, so no other page asks.
+pub fn installed_for_multi(paths: &PathsConfig) -> Vec<Listed> {
+    let mods_dir = paths.mods_dir();
+    let mut rows = installed(paths);
+    for row in &mut rows {
+        if let Some(folder) = &row.folder {
+            let dir = mods_dir.join(folder);
+            let info = ModDefinition::read(&dir).unwrap_or_default();
+            row.full_conversion = is_full_conversion_mod(&dir, &info);
+        }
+    }
+    rows
 }
 
 /// Order installed mods for Multi-Mod Mode: drops the synthetic "No mod" row
@@ -1139,18 +1165,18 @@ impl Mods {
                 Ok((index.to_string(), crate::util::config::ini_value(folder)?))
             })
             .collect::<std::io::Result<_>>()?;
+        // An empty list is saved as `0=`: without the section the next start
+        // would take the `[Paths] Mod` one.
+        let pairs: Vec<(&str, &str)> = if encoded.is_empty() {
+            vec![("0", "")]
+        } else {
+            encoded
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect()
+        };
         crate::app::persistence::profile_file::update(paths.settings_dir(), |bytes| {
-            if encoded.is_empty() {
-                crate::util::ini_writer::remove_ini_sections(bytes, |name| {
-                    name.eq_ignore_ascii_case("MultiMod")
-                })
-            } else {
-                let pairs: Vec<(&str, &str)> = encoded
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), v.as_str()))
-                    .collect();
-                crate::util::ini_writer::replace_ini_section(bytes, "MultiMod", &pairs)
-            }
+            crate::util::ini_writer::replace_ini_section(bytes, "MultiMod", &pairs)
         })?;
         self.kept_multi = folders.to_vec();
         Ok(())
@@ -1225,11 +1251,9 @@ fn claim(path: &Path, folder: &str) -> std::io::Result<Claim> {
 pub fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> Mods {
     let mut mods = Mods {
         kept: paths.mod_name().map(str::to_owned),
-        kept_multi: if paths.multi_mod_mode() {
-            paths.multi_mod_order().to_vec()
-        } else {
-            Vec::new()
-        },
+        // Also while the mode is off: the player can turn it on and open the
+        // Mods page in this run.
+        kept_multi: paths.multi_mod_order().to_vec(),
         ..Mods::default()
     };
     if !hidden && HAS_FOLDER && mods.record.is_none() {
@@ -1982,6 +2006,16 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_cannot_bring_its_own_stack_folder() {
+        let (root, paths) = settings("reserved-folder");
+        let folder = root.join("Mods").join("Winter War");
+        std::fs::create_dir_all(folder.join("Vera-MultiMod")).unwrap();
+        let refused = resolve(&paths, "Winter War", None).unwrap_err();
+        assert!(refused.contains("vera-multimod"), "{refused}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn full_conversion_detection_and_conflict_slots() {
         let root = tempfile::tempdir().unwrap();
         let exe = root.path().join("vera20k");
@@ -2020,7 +2054,8 @@ mod tests {
 
         std::fs::write(root.path().join("VERA.INI"), "[Paths]\nGameDir=game\n").unwrap();
         let cfg = crate::util::config::GameConfig::load_from(root.path(), &exe).unwrap();
-        let rows = installed(&cfg.paths);
+        assert!(!installed(&cfg.paths).iter().any(Listed::is_full_conversion));
+        let rows = installed_for_multi(&cfg.paths);
         let is_full = |folder: &str| {
             rows.iter()
                 .find(|r| r.folder.as_deref() == Some(folder))

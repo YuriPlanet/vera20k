@@ -47,6 +47,14 @@ pub(super) fn installed_mods(game_config: Option<&GameConfig>) -> Vec<crate::app
         .unwrap_or_default()
 }
 
+/// The rows of the Mods page: in Multi-Mod Mode with what its warning needs.
+fn page_mods(game_config: Option<&GameConfig>, multi_mod: bool) -> Vec<crate::app::mods::Listed> {
+    match game_config {
+        Some(config) if multi_mod => crate::app::mods::installed_for_multi(&config.paths),
+        _ => installed_mods(game_config),
+    }
+}
+
 /// Open the Mods page with what `Mods` holds now and the in-use row selected,
 /// or the mod Get Mods has just added.
 pub fn open_mods_page(
@@ -83,7 +91,7 @@ pub fn open_mods_page_for(
     multi_mod: bool,
 ) {
     super::shell_movies_credits::destroy_current_shell_dialog(chrome, main_menu, dialogs);
-    let installed = installed_mods(game_config);
+    let installed = page_mods(game_config, multi_mod);
     if multi_mod {
         mods.open_multi_draft(&installed);
         let draft = mods.multi_draft().unwrap_or_default();
@@ -116,7 +124,7 @@ pub fn refresh_mods_page(
     if !on_mods_page {
         return;
     }
-    let installed = installed_mods(game_config);
+    let installed = page_mods(game_config, mods.multi_draft().is_some());
     let rows = if let Some(draft) = mods.multi_draft().map(<[String]>::to_vec) {
         let kept: Vec<String> = draft
             .into_iter()

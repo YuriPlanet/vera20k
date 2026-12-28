@@ -57,6 +57,10 @@ Multi-Mod Mode keeps its configuration strictly separate from single-mod mode:
 
 - `[Paths] Mod` is never overwritten by Multi-Mod Mode. Turning Multi-Mod Mode
   off restores the previous single-mod selection immediately.
+- Until an order is saved, the list starts as the `[Paths] Mod` one, so turning
+  the mode on keeps the mod in use. An emptied list is saved as `0=` and means
+  the original game.
+- The mode is not a Play Profile setting: profiles never choose mods.
 - `[MultiMod]` stores the ordered load list as indexed entries (`0=<folder>`,
   `1=<folder>`, ... up to 32 mods), written atomically via
   `util::ini_writer::replace_ini_section`. Indexed keys avoid delimiter
@@ -98,7 +102,8 @@ into `/mods/<composite_key>` inside `file_system::memory` on Web):
    the private staging directory in load order (`0..n`), falling back to
    streaming copies across filesystems and rejecting symlinks or unsafe path
    components. The directory drops automatically when the process exits; no
-   installed mod folder under `Mods/` is ever modified.
+   installed mod folder under `Mods/` is ever modified, so a staged name is
+   removed before new text is written to it (it can be a hard link).
 
 ### Deterministic composition rules per artifact class
 
@@ -109,7 +114,7 @@ The composer handles each artifact class explicitly inside the staged folder:
 | Artifact class | How the composer combines `[M_0, ..., M_{n-1}]` | Why |
 | --- | --- | --- |
 | **Loose art, audio, 3D models, maps, campaigns, `hd_art/pack/`, `widescreen/`, `Taunts/`** | Ordered overlay; later mod wins on case-insensitive relative path collisions, non-colliding files union. | Matches standard retail and `ModPackage` override semantics with zero consumer changes. |
-| **Core INI roots** (`rulesmd.ini`, `artmd.ini`, `aimd.ini`, `soundmd.ini`, `evamd.ini`, `thememd.ini`, `battlemd.ini`, `missionmd.ini`, `mapselmd.ini`, `mpmodesmd.ini`, `missionsmd.pkt`) | If 0 mods supply a root, stock loads. If 1 mod supplies it, that filename stays in `[Files]`. If 2+ mods supply it: stock-named loose roots (e.g. `rulesmd.ini`) are staged under non-shadowing basenames (`mm-00-rules.ini`, `mm-01-rules.ini`), and the composer emits a synthetic root `mm-rules.ini` referenced by `[Files] Rules=mm-rules.ini` that includes stock `rulesmd.ini` first and then each contributing mod's root in exact user order. | Modular VERA20k mods (such as VERA20k Extended's `tc-rules.ini`) declare custom `[Files]` roots that `[$Include]` retail `rulesmd.ini`. Naive overwrite would discard earlier mods or invert order. Placing retail `rulesmd.ini` first lets Phobos `SavedIncludes` read stock once and skip duplicate `1=rulesmd.ini` lines while layering every mod in exact order. Because `rules::ini_directives::process_directives` selects one include dialect per root load, the composer emits `[#include]` for pure-Ares stacks and `[$Include]` otherwise (normalizing top-level `[#include]` headers in both root and nested Ares include files when mixing Ares and Phobos/VERA mods). |
+| **Core INI roots** (`rulesmd.ini`, `artmd.ini`, `aimd.ini`, `soundmd.ini`, `evamd.ini`, `thememd.ini`, `battlemd.ini`, `missionmd.ini`, `mapselmd.ini`, `mpmodesmd.ini`, `missionsmd.pkt`) | If 0 mods supply a root, stock loads. If 1 mod supplies it, that filename stays in `[Files]`. If 2+ mods supply it: stock-named loose roots (e.g. `rulesmd.ini`) are staged under non-shadowing basenames (`mm-00-rules.ini`, `mm-01-rules.ini`), and the composer emits a synthetic root `mm-rules.ini` referenced by `[Files] Rules=mm-rules.ini` that includes stock `rulesmd.ini` first and then each contributing mod's root in exact user order. | Modular VERA20k mods (such as VERA20k Extended's `tc-rules.ini`) declare custom `[Files]` roots that `[$Include]` retail `rulesmd.ini`. Naive overwrite would discard earlier mods or invert order. Placing retail `rulesmd.ini` first lets Phobos `SavedIncludes` read stock once and skip duplicate `1=rulesmd.ini` lines while layering every mod in exact order. Because `rules::ini_directives::process_directives` selects one include dialect per root load, the composer emits `[$Include]`, which every game expands, and rewrites the `[#include]` headers of root and nested Ares files to it (`[#include]` expands only in a game read the Ares way). `missionsmd.pkt` holds no includes: the mods' map lists merge into one `mm-mapcatalog.pkt`, and the later mod describes a map both list. |
 | **`strings.ini`, `strings.<tag>.ini`** | Merged key-by-key in mod order (case-insensitive key match keeping original spelling, later value wins) per language tag. Requires valid UTF-8 and refuses invalid encodings explicitly instead of corrupting characters. | Lossless text composition across mods with zero changes to `i18n`. |
 | **`veraui.ini`** | Merged section-by-section and key-by-key in mod order (later wins). Requires valid UTF-8. | Lets HUD and `[VeraStatus]` mods stack without touching `ui::match_layout`. |
 | **Colliding MIX archives** (`expandmdNN.mix`, `ecache*.mix`, `elocal*.mix`) | Later mods keep higher `expandmdNN` slots (`99` down) and colliding archives from earlier mods shift into unused lower `NN` slots, preserving both intra-mod and cross-mod priority. Whenever 2+ mods contribute to the `ecache*` or `elocal*` family, every archive in that family receives an inverted order-preserving prefix (`{family}_{inv_mod:02}_{rank:03}_{stem}.mix`) so later mods sort alphabetically first (matching `mount_wildcard_archives`'s first-match-wins index) while preserving each mod's internal ascending order. Over 100 total expansion archives returns an explicit error. | Prevents Mod 2's `expandmd99.mix` or `ecache*`/`elocal*` archives from silently erasing or losing to Mod 1's archives, with zero `AssetManager` changes. |
@@ -278,8 +283,8 @@ in `Mods/` in one ordered list:
 - `app/ui_modules/` — host-side `SlotOrigin`, `Origin::External(100 + k)` GUI
   isolation, and per-layer persistent `Storage`.
 - `ui/mods_shell.rs`, `app/shell_mods.rs`, `app/frontend/mods_render.rs`,
-  `ui/main_menu_dialogs/options*`, `app/persistence/options_profile.rs`,
-  `util/play_profiles.rs` — Options toggle and Multi-Mod Mods screen UI.
+  `ui/main_menu_dialogs/options*`, `app/persistence/options_profile.rs` —
+  Options toggle and Multi-Mod Mods screen UI.
 - **Untouched by design:** `assets/asset_manager/*`, `rules/*`, `map/*`,
   `render/*`, `audio/*`, `i18n/*`, `net/*`, `app/mod_files.rs`,
   `app/restart.rs`.
@@ -296,9 +301,16 @@ in `Mods/` in one ordered list:
   (`1=rulesmd.ini`) are stripped from layered addons. If a `ClientInstall` base
   root lives inside a MIX archive rather than loose on disk and itself uses
   `[#include]`/`[$Include]` directives, the composer does not peek inside the
-  MIX to rewrite its dialect, so addons layered on top must use the same
-  include dialect (or no include header) because
+  MIX to rewrite its dialect: the stack then loads with `[#include]` when an
+  addon uses it and none uses `[$Include]`, because
   `rules::ini_directives::process_directives` selects one dialect per root load.
+- Two mods that each include a file of the same name (such as `units.ini`)
+  share one staged file, so only the later mod's copy loads.
+- The stack is staged in the system's temporary folder. Where that is on
+  another drive than `Mods`, every start copies the mods instead of linking
+  them, and a game that did not exit normally leaves the copy behind.
+- A stack loads under `[$Include]`, where a listed file that does not exist
+  stops the load; Ares alone skips it.
 - More than 32 simultaneously enabled mods or more than 100 combined expansion
   `expandmdNN.mix` archives across the stack is refused at startup.
 - Public UI entry points preserve their single-mod signatures via additive

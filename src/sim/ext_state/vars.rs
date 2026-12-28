@@ -110,6 +110,12 @@ impl VarStore {
         self.decls.get(index).map(|(_, decl)| decl)
     }
 
+    /// The module that declared `var`.
+    pub fn declared_by(&self, var: i32) -> Option<ModuleSource> {
+        let index = usize::try_from(var.checked_sub(FIRST_DECLARED_VAR)?).ok()?;
+        self.decls.get(index).map(|(source, _)| *source)
+    }
+
     /// `lookup(Variable, name)` for a module of origin `own`: the `mod.` and
     /// `map.` prefixes address that origin's variables.
     pub fn lookup(&self, own: ModuleSource, name: &str) -> Option<i32> {

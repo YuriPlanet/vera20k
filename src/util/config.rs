@@ -228,7 +228,8 @@ impl PathsConfig {
         self.multi_mod_mode
     }
 
-    /// Ordered mod folder names from `[MultiMod]` (`0=`, `1=`, ...), capped at 32 entries.
+    /// Ordered mod folder names from `[MultiMod]` (`0=`, `1=`, ...), capped at
+    /// 32 entries; the `[Paths] Mod` one while that section was never saved.
     pub fn multi_mod_order(&self) -> &[String] {
         &self.multi_mod_order
     }
@@ -1976,6 +1977,22 @@ bad=Ignored
         assert!(!gated.paths.multi_mod_mode());
         assert_eq!(gated.paths.mod_name(), Some("SingleMod"));
         assert_eq!(gated.paths.multi_mod_order(), &["A"]);
+
+        // Turning the mode on keeps the mod in use, until a list is saved; an
+        // unreadable switch is off.
+        let order = |ini: &str| {
+            let config = StartupIni::new(ini.as_bytes())
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .unwrap();
+            (
+                config.paths.multi_mod_mode(),
+                config.paths.multi_mod_order().to_vec(),
+            )
+        };
+        let on = "[Paths]\nMod=Solo\n[VERA]\nExperimentalMaster=yes\nMultiModMode=yes\n";
+        assert_eq!(order(on), (true, vec!["Solo".to_owned()]));
+        assert_eq!(order(&format!("{on}[MultiMod]\n0=\n")), (true, vec![]));
+        assert!(!order("[VERA]\nExperimentalMaster=maybe\nMultiModMode=yes\n").0);
 
         // Capped at 32 non-empty entries in numeric order.
         let mut many = String::from("[MultiMod]\n");

@@ -103,6 +103,9 @@ impl<'a> StartupIni<'a> {
         self.decode_value(section, key, raw).map(Some)
     }
 
+    /// `[MultiMod]`'s mods in order. Without that section the list starts as
+    /// the mod `[Paths] Mod` names, so turning the mode on keeps it; an empty
+    /// list saved from the Mods page is `0=` and stays empty.
     fn multi_mod_order(&self) -> Result<Vec<String>> {
         let mut by_index = std::collections::BTreeMap::<usize, (&'a str, &'a [u8])>::new();
         for &(section, key, raw) in &self.entries {
@@ -113,6 +116,10 @@ impl<'a> StartupIni<'a> {
                 continue;
             };
             by_index.entry(index).or_insert((key, raw));
+        }
+        if by_index.is_empty() {
+            let single = self.get("Paths", "Mod")?.filter(|name| !name.is_empty());
+            return Ok(single.map(str::to_owned).into_iter().collect());
         }
         let mut order = Vec::new();
         for (_, (key, raw)) in by_index {
@@ -187,9 +194,10 @@ impl<'a> StartupIni<'a> {
         };
         ini.validate().map_err(anyhow::Error::msg)?;
         let replay = ReplayConfig::default();
-        let experimental_master = self.flag("VERA", "ExperimentalMaster", false)?;
-        let multi_mod_flag = self.flag("VERA", "MultiModMode", false)?;
-        let multi_mod_mode = experimental_master && multi_mod_flag;
+        // A value the Options page cannot read is off there too, and must not
+        // stop the game from starting.
+        let ticked = |key| self.flag("VERA", key, false).unwrap_or(false);
+        let multi_mod_mode = ticked("ExperimentalMaster") && ticked("MultiModMode");
         let multi_mod_order = self.multi_mod_order()?;
         Ok(GameConfig {
             ini,

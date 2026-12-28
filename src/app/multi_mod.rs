@@ -344,6 +344,12 @@ fn write_staged_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), S
         file_system::create_dir_all(parent)
             .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
     }
+    // The name may already hold a hard link to a file in the player's own mod
+    // folder. Writing in place would change that file too, so replace the name.
+    if file_system::exists(&dest) {
+        file_system::remove_file(&dest)
+            .map_err(|error| format!("Could not replace {}: {error}", dest.display()))?;
+    }
     file_system::write(&dest, bytes)
         .map_err(|error| format!("Could not write {}: {error}", dest.display()))
 }
@@ -419,6 +425,13 @@ fn copy_tree(
     Ok(())
 }
 
+/// Whether this INI's includes are read the Ares way. In a document that also
+/// has `[$Include]`, its `[#include]` does nothing and must stay that way.
+fn uses_ares_includes(bytes: &[u8]) -> bool {
+    let (has_phobos, has_ares) = detect_include_dialects(bytes);
+    has_ares && !has_phobos
+}
+
 /// Inspect raw INI text for top-level `[$Include]` or `[#include]` headers.
 fn detect_include_dialects(bytes: &[u8]) -> (bool, bool) {
     let text = String::from_utf8_lossy(bytes);
@@ -438,37 +451,95 @@ fn detect_include_dialects(bytes: &[u8]) -> (bool, bool) {
     (has_phobos, has_ares)
 }
 
-/// Rewrite top-level `[#include]` section headers to `[$Include]` so mixed
-/// Ares + Phobos/VERA stacks expand under one dialect.
+/// Rewrite top-level `[#include]` section headers to `[$Include]`, the one
+/// dialect a stack's wrapper loads with. Every other byte stays as it is: a
+/// mod's INI is often in a local encoding such as GBK.
 fn normalize_ares_includes_to_phobos(bytes: &[u8]) -> Vec<u8> {
-    let text = String::from_utf8_lossy(bytes);
-    let mut out = String::with_capacity(text.len());
-    for (idx, chunk) in text.split_inclusive('\n').enumerate() {
-        let without_bom = if idx == 0 {
-            chunk.strip_prefix('\u{feff}').unwrap_or(chunk)
+    let mut out = Vec::with_capacity(bytes.len());
+    for (idx, chunk) in bytes.split_inclusive(|&b| b == b'\n').enumerate() {
+        let line = if idx == 0 {
+            chunk.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(chunk)
         } else {
             chunk
         };
-        let trimmed = without_bom.trim_start();
-        let line_no_comment = trimmed.split(';').next().unwrap_or_default().trim();
-        let is_ares_header = line_no_comment
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-            .is_some_and(|h| h.trim().eq_ignore_ascii_case("#include"));
-        if is_ares_header {
-            let indent_len = without_bom.len().saturating_sub(trimmed.len());
-            out.push_str(&without_bom[..indent_len]);
-            out.push_str("[$Include]");
-            if chunk.ends_with("\r\n") {
-                out.push_str("\r\n");
-            } else if chunk.ends_with('\n') {
-                out.push('\n');
+        if ini_header(line).is_some_and(|name| name.eq_ignore_ascii_case(b"#include")) {
+            out.extend_from_slice(b"[$Include]");
+            if chunk.ends_with(b"\r\n") {
+                out.extend_from_slice(b"\r\n");
+            } else if chunk.ends_with(b"\n") {
+                out.push(b'\n');
             }
         } else {
-            out.push_str(chunk);
+            out.extend_from_slice(chunk);
         }
     }
-    out.into_bytes()
+    out
+}
+
+/// The section name when `line` is an INI section header.
+fn ini_header(line: &[u8]) -> Option<&[u8]> {
+    let text = line.split(|&b| b == b';').next()?.trim_ascii();
+    Some(text.strip_prefix(b"[")?.strip_suffix(b"]")?.trim_ascii())
+}
+
+/// One map list from several mods' `missionsmd.pkt` files: every listed map
+/// once, in load order, and for a map two mods describe the later mod's
+/// section. The game reads no includes from this file, so it is merged here.
+fn merge_map_catalogs(sources: &[Vec<u8>]) -> Vec<u8> {
+    let mut maps: Vec<&[u8]> = Vec::new();
+    let mut sections: Vec<(&[u8], Vec<&[u8]>)> = Vec::new();
+    for bytes in sources {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+        let mut own: Vec<(&[u8], Vec<&[u8]>)> = Vec::new();
+        let mut in_list = false;
+        for line in bytes.split(|&b| b == b'\n') {
+            if let Some(name) = ini_header(line) {
+                in_list = name.eq_ignore_ascii_case(b"MultiMaps");
+                if !in_list {
+                    own.push((name, Vec::new()));
+                }
+                continue;
+            }
+            let text = line.split(|&b| b == b';').next().unwrap_or_default();
+            if in_list {
+                let mut parts = text.splitn(2, |&b| b == b'=');
+                let map = parts.nth(1).unwrap_or_default().trim_ascii();
+                if !map.is_empty() && !maps.iter().any(|known| known.eq_ignore_ascii_case(map)) {
+                    maps.push(map);
+                }
+            } else if let Some((_, lines)) = own.last_mut() {
+                let text = text.trim_ascii();
+                if !text.is_empty() {
+                    lines.push(text);
+                }
+            }
+        }
+        for (name, lines) in own {
+            match sections
+                .iter_mut()
+                .find(|(known, _)| known.eq_ignore_ascii_case(name))
+            {
+                Some(section) => section.1 = lines,
+                None => sections.push((name, lines)),
+            }
+        }
+    }
+    let mut out = b"[MultiMaps]\n".to_vec();
+    for (idx, map) in maps.iter().enumerate() {
+        out.extend_from_slice(format!("{}=", idx + 1).as_bytes());
+        out.extend_from_slice(map);
+        out.push(b'\n');
+    }
+    for (name, lines) in sections {
+        out.extend_from_slice(b"\n[");
+        out.extend_from_slice(name);
+        out.extend_from_slice(b"]\n");
+        for line in lines {
+            out.extend_from_slice(line);
+            out.push(b'\n');
+        }
+    }
+    out
 }
 
 /// Extract plain include filenames from `[#include]` entries in raw INI text.
@@ -538,7 +609,7 @@ enum DeferredRootWrite {
 }
 
 /// Normalize nested `[#include]` files reachable from an Ares mod root so they
-/// continue expanding after the wrapper switches the root load to `[$Include]`.
+/// continue expanding under the wrapper's `[$Include]`.
 fn normalize_nested_ares_includes(
     source_dir: &Path,
     root_bytes: &[u8],
@@ -565,8 +636,7 @@ fn normalize_nested_ares_includes(
         remaining -= 1;
         let bytes = file_system::read(&path)
             .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-        let (_, has_ares) = detect_include_dialects(&bytes);
-        if has_ares {
+        if uses_ares_includes(&bytes) {
             for child in ares_include_names(&bytes) {
                 queue.push_back(child);
             }
@@ -835,6 +905,14 @@ fn stage_stack(
     });
     let mut emit_files_section =
         client_has_custom_files || sources.iter().any(|m| m.definition.declares_loading());
+    if let Some(suffix) = sources
+        .iter()
+        .rev()
+        .find_map(|m| m.resources.ini.theater_suffix.clone())
+    {
+        merged_files.theater_suffix = Some(suffix);
+        emit_files_section = true;
+    }
     if is_ra2_stack {
         merged_files.profile = IniProfile::Custom;
         merged_files.rules.get_or_insert_with(|| "rules.ini".to_owned());
@@ -885,19 +963,33 @@ fn stage_stack(
             }
             many => {
                 emit_files_section = true;
-                let mut any_phobos = false;
-                let mut any_ares = false;
                 let mut raw_contents = Vec::with_capacity(many.len());
                 for (_, _, path) in many {
-                    let bytes = file_system::read(path)
-                        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-                    let (p, a) = detect_include_dialects(&bytes);
-                    any_phobos |= p;
-                    any_ares |= a;
-                    raw_contents.push(bytes);
+                    raw_contents.push(file_system::read(path).map_err(|error| {
+                        format!("Could not read {}: {error}", path.display())
+                    })?);
                 }
-                let use_ares_dialect = any_ares && !any_phobos;
-                let normalize_ares = any_ares && any_phobos;
+                if slot.ini_key == "MapCatalog" {
+                    let name = format!("mm-{}.pkt", slot.stem);
+                    deferred_step1.push(DeferredRootWrite::Bytes {
+                        target_name: name.clone(),
+                        bytes: merge_map_catalogs(&raw_contents),
+                    });
+                    (slot.set)(&mut merged_files, Some(name));
+                    continue;
+                }
+                // A client install can keep its base root inside a MIX, where
+                // its `[#include]` cannot be rewritten: then the stack loads
+                // the Ares way, unless another root needs `[$Include]`.
+                let base_in_archive = has_custom_base
+                    && !many.iter().any(|(mod_idx, name, _)| {
+                        sources[*mod_idx].has_client_install
+                            && name.eq_ignore_ascii_case(base_name)
+                    });
+                let any_phobos = raw_contents.iter().any(|b| detect_include_dialects(b).0);
+                let keep_ares = base_in_archive
+                    && !any_phobos
+                    && raw_contents.iter().any(|b| uses_ares_includes(b));
                 let mut include_names = Vec::with_capacity(many.len());
                 for ((mod_idx, orig_name, _), mut bytes) in many.iter().zip(raw_contents) {
                     let is_client_loose_base = has_custom_base
@@ -907,7 +999,7 @@ fn stage_stack(
                         // Stage the ClientInstall base mod's loose root under
                         // `base_name` itself so `1={base_name}` resolves
                         // directly and includes it exactly once.
-                        let final_bytes = if normalize_ares {
+                        let final_bytes = if !keep_ares && uses_ares_includes(&bytes) {
                             normalize_nested_ares_includes(
                                 &sources[*mod_idx].dir,
                                 &bytes,
@@ -942,7 +1034,7 @@ fn stage_stack(
                     if has_custom_base && !sources[*mod_idx].has_client_install {
                         bytes = strip_include_target(&bytes, stock_name);
                     }
-                    let final_bytes = if normalize_ares {
+                    let final_bytes = if !keep_ares && uses_ares_includes(&bytes) {
                         normalize_nested_ares_includes(
                             &sources[*mod_idx].dir,
                             &bytes,
@@ -960,12 +1052,14 @@ fn stage_stack(
                     include_names.push(staged_name);
                 }
                 let wrapper_name = format!("mm-{}.ini", slot.stem);
-                let header = if use_ares_dialect {
+                // Every game expands `[$Include]`; `[#include]` only one read
+                // the Ares way, where it would also put an earlier mod's
+                // nested files after a later mod's root.
+                let mut wrapper = String::from(if keep_ares {
                     "[#include]\n"
                 } else {
                     "[$Include]\n"
-                };
-                let mut wrapper = String::from(header);
+                });
                 wrapper.push_str(&format!("1={base_name}\n"));
                 for (i, name) in include_names.iter().enumerate() {
                     wrapper.push_str(&format!("{}={name}\n", i + 2));
@@ -1980,5 +2074,94 @@ mod tests {
         assert!(sub_text.contains("[$Include]"), "{sub_text}");
         assert!(sub_text.contains("1=leaf.ini"), "{sub_text}");
         assert!(!sub_text.contains("stale.ini"), "{sub_text}");
+    }
+
+    #[test]
+    fn staging_never_changes_the_players_own_mod_files() {
+        let mods = tempfile::tempdir().unwrap();
+        let files: [(&str, &[u8]); 6] = [
+            ("First/mod.ini", b"[Mod]\nName=F\n[Files]\nRules=f.ini\n"),
+            ("First/f.ini", b"[$Include]\n1=rulesmd.ini\n"),
+            // Linked into the stage first, then replaced by Second's rewritten
+            // include of the same name.
+            ("First/sub.ini", b"[General]\nMine=yes\n"),
+            ("Second/rulesmd.ini", b"[#include]\n1=sub.ini\n"),
+            ("Second/sub.ini", b"[#include]\n1=leaf.ini\n"),
+            ("Second/leaf.ini", b"[General]\n"),
+        ];
+        for (rel, bytes) in files {
+            write(mods.path(), rel, bytes);
+        }
+        let staged = compose_in(
+            mods.path(),
+            &["First".into(), "Second".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let sub = std::fs::read_to_string(staged.dir.join("sub.ini")).unwrap();
+        assert!(sub.contains("1=leaf.ini"), "{sub}");
+        for (rel, bytes) in files {
+            assert_eq!(std::fs::read(mods.path().join(rel)).unwrap(), bytes, "{rel}");
+        }
+    }
+
+    #[test]
+    fn ares_only_stacks_load_everywhere_and_keep_local_encodings() {
+        let mods = tempfile::tempdir().unwrap();
+        write(mods.path(), "Plain/rulesmd.ini", b"[General]\nA=1\n");
+        write(
+            mods.path(),
+            "Ares/rulesmd.ini",
+            b"[#include]\r\n1=sub.ini\r\n[E1]\r\nName=\xB6\xAF\xD4\xB1\r\n",
+        );
+        write(mods.path(), "Ares/sub.ini", b"[General]\nB=2\n");
+        let staged = compose_in(
+            mods.path(),
+            &["Plain".into(), "Ares".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let wrapper = std::fs::read_to_string(staged.dir.join("mm-rules.ini")).unwrap();
+        assert!(wrapper.starts_with("[$Include]\n"), "{wrapper}");
+        assert_eq!(
+            std::fs::read(staged.dir.join("mm-01-rules.ini")).unwrap(),
+            b"[$Include]\r\n1=sub.ini\r\n[E1]\r\nName=\xB6\xAF\xD4\xB1\r\n"
+        );
+        let both = b"[$Include]\n1=a.ini\n[#include]\n1=b.ini\n";
+        assert!(!uses_ares_includes(both));
+    }
+
+    #[test]
+    fn map_lists_merge_and_a_theater_suffix_survives() {
+        let mods = tempfile::tempdir().unwrap();
+        write(
+            mods.path(),
+            "One/missionsmd.pkt",
+            b"[MultiMaps]\n1=ALPHA\n2=SHARED\n[ALPHA]\nMinPlayers=2\n[SHARED]\nMinPlayers=2\n",
+        );
+        write(
+            mods.path(),
+            "One/mod.ini",
+            b"[Mod]\nName=One\n[Files]\nTheaterSuffix=one\n",
+        );
+        write(
+            mods.path(),
+            "Two/missionsmd.pkt",
+            b"[MultiMaps]\r\n1=BRAVO\r\n2=shared\r\n[BRAVO]\r\nMinPlayers=4\r\n[shared]\r\nMinPlayers=3\r\n",
+        );
+        let staged = compose_in(
+            mods.path(),
+            &["One".into(), "Two".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(staged.dir.join("mm-mapcatalog.pkt")).unwrap(),
+            "[MultiMaps]\n1=ALPHA\n2=SHARED\n3=BRAVO\n\n[ALPHA]\nMinPlayers=2\n\n\
+             [SHARED]\nMinPlayers=3\n\n[BRAVO]\nMinPlayers=4\n"
+        );
+        let ini = std::fs::read_to_string(staged.dir.join("mod.ini")).unwrap();
+        assert!(ini.contains("MapCatalog=mm-mapcatalog.pkt\n"), "{ini}");
+        assert!(ini.contains("TheaterSuffix=one\n"), "{ini}");
     }
 }
