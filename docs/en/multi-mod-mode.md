@@ -60,7 +60,9 @@ Multi-Mod Mode keeps its configuration strictly separate from single-mod mode:
 - Until an order is saved, the list starts as the `[Paths] Mod` one, so turning
   the mode on keeps the mod in use. An emptied list is saved as `0=` and means
   the original game.
-- The mode is not a Play Profile setting: profiles never choose mods.
+- The mode and its list are not Play Profile settings. `ExperimentalMaster`
+  above it is one, as for every experimental feature.
+- An ordinary mod that ships a `vera-multimod` folder of its own is refused.
 - `[MultiMod]` stores the ordered load list as indexed entries (`0=<folder>`,
   `1=<folder>`, ... up to 32 mods), written atomically via
   `util::ini_writer::replace_ini_section`. Indexed keys avoid delimiter
@@ -309,6 +311,9 @@ in `Mods/` in one ordered list:
 - The stack is staged in the system's temporary folder. Where that is on
   another drive than `Mods`, every start copies the mods instead of linking
   them, and a game that did not exit normally leaves the copy behind.
+- The merged rules don't say which mod wrote an INI trigger. Its `Wasm:` names
+  go to the last mod that has them all, while a variable two mods both declare
+  is the first mod's, so mods should use names of their own.
 - A stack loads under `[$Include]`, where a listed file that does not exist
   stops the load; Ares alone skips it.
 - More than 32 simultaneously enabled mods or more than 100 combined expansion

@@ -673,9 +673,10 @@ fn resolve(
         return Err(crate::i18n::tr_fill("VERA:ModEncrypted", &[("mod", &title)]));
     }
     // Only the composer writes this folder. In an ordinary mod it would load
-    // stacked modules with Multi-Mod Mode off.
+    // stacked modules with Multi-Mod Mode off. A prepared folder is one this
+    // game already opened, a stack included.
     let reserved = crate::util::multi_mod_manifest::DIR_NAME;
-    if !folder.starts_with(crate::util::multi_mod_manifest::COMPOSITE_KEY_PREFIX)
+    if prepared.is_none()
         && crate::util::case_insensitive_path::find(&dir, reserved).is_some()
     {
         return Err(format!(

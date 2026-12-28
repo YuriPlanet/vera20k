@@ -918,6 +918,13 @@ fn stage_stack(
         merged_files.rules.get_or_insert_with(|| "rules.ini".to_owned());
         merged_files.art.get_or_insert_with(|| "art.ini".to_owned());
         merged_files.ai.get_or_insert_with(|| "ai.ini".to_owned());
+        // As for one RA2 mod: the archives are RA2's, so its modes and maps.
+        merged_files
+            .modes
+            .get_or_insert_with(|| "mpmodes.ini".to_owned());
+        merged_files
+            .map_catalog
+            .get_or_insert_with(|| "missions.pkt".to_owned());
     } else if emit_files_section {
         merged_files.profile = IniProfile::Custom;
         merged_files

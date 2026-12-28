@@ -123,7 +123,12 @@ impl<'a> StartupIni<'a> {
         }
         let mut order = Vec::new();
         for (_, (key, raw)) in by_index {
-            let value = self.decode_value("MultiMod", key, raw)?;
+            // A folder name that is not text names no mod, and must not stop
+            // a game that may not even use the mode.
+            let Ok(value) = self.decode_value("MultiMod", key, raw) else {
+                log::warn!("VERA.INI: [MultiMod] {key} is not readable text; skipped");
+                continue;
+            };
             if value.is_empty() {
                 continue;
             }
