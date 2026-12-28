@@ -1339,20 +1339,14 @@ impl RadiationState {
             // `min(radLevel, LevelMax - GetRadLevel())` to `RadSiteExt::Add`:
             // a signed subtraction native does not clamp, so a site raised
             // above a lowered `RadLevelMax` shrinks by the next merge.
-            let added = if phobos {
+            // Fix Original Gameplay Bugs uses the same capped amount for a
+            // stock merge (#7085): repeated same-cell detonations within
+            // `RadLevelMax` frames, such as a deployed Desolator force-firing
+            // its own cell every ROF or trigger Nukes on one waypoint, stop
+            // growing the site's level and lifetime without bound.
+            let added = if phobos || rules.general.fix_original_bugs {
                 det.rad_level
                     .min(effective.level_max.wrapping_sub(site.level))
-            } else if rules.general.fix_original_bugs {
-                // #7085: a stock merge otherwise adds `RadLevel` without a
-                // cap, so a deployed Desolator force-firing the ground raises
-                // the site's level and lifetime every ROF indefinitely.
-                // Cap the merged level at the site's current level or
-                // `RadLevelMax`, whichever is higher; a high-level Nuke site
-                // can still be refreshed to its own level, while the
-                // Desolator's 500-level site stays at 500 and fades in 500
-                // frames after it stops firing.
-                let ceiling = site.level.max(effective.level_max);
-                det.rad_level.min(ceiling.saturating_sub(current).max(0))
             } else {
                 det.rad_level
             };
@@ -1858,8 +1852,9 @@ mod tests {
         // A deployed Desolator force-firing one ground cell merges a new
         // RadEruptionWeapon site (RadLevel=500) into the existing one every
         // ROF=60 frames. Stock merge adds 500 to the decayed level without a
-        // cap; Fix Original Gameplay Bugs caps the site at its level or
-        // RadLevelMax (500), so it fades normally after firing stops (#7085).
+        // cap (500 + 440 + 440 = 1380); Fix Original Gameplay Bugs uses
+        // Phobos's `min(RadLevel, LevelMax - site.level)` cap, so the site
+        // stays at or below 500 and fades after firing stops (#7085).
         let mut stock = stock_rules();
         let mut fixed = stock_rules();
         fixed.general.fix_original_bugs = true;
@@ -1881,8 +1876,12 @@ mod tests {
                 );
                 let site = rad.site_at((10, 10)).expect("site alive");
                 if fixed_on {
-                    assert_eq!(site.level(), 500, "frame {frame}");
-                    assert_eq!(site.remaining(), 500, "frame {frame}");
+                    // The first shot creates 500; later merges add at most
+                    // `500 - site.level`, settling at 440 after 60-frame decay.
+                    let expected = if shot == 0 { 500 } else { 440 };
+                    assert_eq!(site.level(), expected, "shot {shot}");
+                    assert_eq!(site.remaining(), expected, "shot {shot}");
+                    assert!(site.level() <= 500, "shot {shot}");
                 }
             }
             if !fixed_on {
@@ -1891,8 +1890,8 @@ mod tests {
                 assert_eq!(site.remaining(), 1380);
                 continue;
             }
-            // With the fix on, 500 frames after the last shot the field is
-            // gone instead of lasting the stock stacked lifetime.
+            // With the fix on, the 440-frame site is gone 500 frames after the
+            // last shot instead of lasting the stock stacked lifetime.
             for frame in 121..=620 {
                 rad.tick_decay(frame, rules, None, &mut Vec::new());
             }
