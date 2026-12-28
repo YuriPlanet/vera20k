@@ -1,7 +1,7 @@
 //! The LAN room's join steps: each reads a join packet against the service,
 //! the session and the setup owner, and returns what the client does next.
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow, ensure};
 
@@ -36,7 +36,7 @@ pub enum LanJoinOutcome {
 
 /// A peer's admission, kept until the setup has taken the participant.
 pub struct LanPeer {
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     name: String,
     proof: LanSessionProof,
     then: LanPeerThen,
@@ -59,7 +59,7 @@ pub fn participant_details(
     lan_service: Option<&LanService>,
     session: &MatchSession,
     runtime: &MultiplayerShellRuntime,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     message: &LanMessage,
     fields: LanParticipantDetails,
 ) -> Result<LanJoinOutcome> {
@@ -127,7 +127,7 @@ pub fn confirm_join(
     protocol: &mut Option<NetworkSetupProtocol>,
     runtime: &MultiplayerShellRuntime,
     process_assets: &ProcessAssets,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     message: &LanMessage,
     now: u32,
 ) -> Result<LanJoinOutcome> {
@@ -222,7 +222,7 @@ pub fn cancel_join(
     lan_service: &mut Option<LanService>,
     session: &MatchSession,
     protocol: Option<&NetworkSetupProtocol>,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     message: &LanMessage,
 ) -> Result<LanJoinOutcome> {
     let proof = message
@@ -290,7 +290,7 @@ fn admit(
 fn queue_confirmed(
     lan_service: &mut Option<LanService>,
     session: &MatchSession,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     proof: &LanSessionProof,
 ) -> Result<()> {
     let identity = PeerAdmission {
@@ -325,7 +325,7 @@ mod direct_connect_tests {
     use std::net::Ipv4Addr;
 
     fn client() -> LanService {
-        let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         LanService::open_on(
             UdpBindConfig {
                 primary: local,

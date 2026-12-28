@@ -51,6 +51,11 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
 
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+# Explicit IPV6_V6ONLY before bind keeps the IPv4 and IPv6 sockets of one
+# logical channel independently bound to the same port on every platform.
+socket2 = "0.6"
+
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 web-time = { version = "1", optional = true }
 js-sys = { version = "0.3", optional = true }

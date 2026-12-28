@@ -3,7 +3,7 @@
 //! and replies here; only MatchSession owns admitted participants/setup.
 
 use std::collections::VecDeque;
-use std::net::{Ipv6Addr, SocketAddr, SocketAddrV4, ToSocketAddrs};
+use std::net::{Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use crate::app::PlatformState;
@@ -132,7 +132,7 @@ pub struct LanShellRuntime {
     /// VERA's Direct Connect box is up; its edit holds the target address.
     direct_connect: bool,
     /// Off-thread OS name resolution for a confirmed Direct Connect address.
-    direct_resolve: Option<Receiver<Result<SocketAddrV4, &'static str>>>,
+    direct_resolve: Option<Receiver<Result<SocketAddr, &'static str>>>,
     /// Hard deadline for the OS resolver so slow DNS cannot lock the lobby.
     direct_resolve_expires: Option<Instant>,
     pending_join: Option<PendingJoin>,
@@ -185,7 +185,7 @@ impl LanShellRuntime {
         }
     }
 
-    fn queue_direct_join(&mut self, endpoint: SocketAddrV4, observe: bool) {
+    fn queue_direct_join(&mut self, endpoint: SocketAddr, observe: bool) {
         self.pending_join = Some(PendingJoin {
             game_id: crate::app::lan_service::endpoint_id(endpoint),
             observe,
@@ -288,7 +288,7 @@ pub fn direct_connect_box_layout(
 /// text to the OS resolver, with the default LAN port when none was given.
 /// Only IPv4 endpoints can use this transport; an IPv6 answer is reported as
 /// such rather than silently dropped or mis-parsed.
-pub fn resolve_direct_target(input: &str) -> Result<SocketAddrV4, &'static str> {
+pub fn resolve_direct_target(input: &str) -> Result<SocketAddr, &'static str> {
     let text = input.trim();
     if text.is_empty() {
         return Err("VERA:DirectConnectInvalid");
@@ -331,7 +331,7 @@ pub fn resolve_direct_target(input: &str) -> Result<SocketAddrV4, &'static str> 
                     && !ip.is_broadcast()
                     && !ip.is_multicast()
                 {
-                    return Ok(endpoint);
+                    return Ok(endpoint.into());
                 }
             }
             SocketAddr::V6(_) => saw_ipv6 = true,
@@ -1598,7 +1598,7 @@ fn apply_direct_target(
     lan: &mut Option<LanShellRuntime>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
-    result: Result<SocketAddrV4, &'static str>,
+    result: Result<SocketAddr, &'static str>,
 ) {
     let Some(runtime) = lan.as_mut() else {
         return;
@@ -2018,7 +2018,7 @@ enum Work<'a> {
     /// The Direct Connect box's OK (`true`) or Cancel.
     CloseDirectConnect(bool),
     /// The OS resolver's answer for a confirmed Direct Connect address.
-    DirectResolve(Result<SocketAddrV4, &'static str>),
+    DirectResolve(Result<SocketAddr, &'static str>),
     /// A notice's OK.
     Acknowledge,
     /// A games-list row picked; a double-click's second press joins.
@@ -2592,10 +2592,10 @@ mod direct_connect_tests {
         let mut lan = Some(runtime);
         let local = MultiplayerShellRuntime::pending_startup(1).local_participant();
         let acceptance = |port| LanJoinAcceptance {
-            game_id: crate::app::lan_service::endpoint_id(SocketAddrV4::new(
+            game_id: crate::app::lan_service::endpoint_id(SocketAddr::from((
                 Ipv4Addr::LOCALHOST,
                 port,
-            )),
+            ))),
             local: local.clone(),
             host: local.clone(),
             observer_row: None,
@@ -2612,15 +2612,15 @@ mod direct_connect_tests {
     fn direct_target_hands_raw_input_to_the_os_resolver() {
         assert_eq!(
             resolve_direct_target("192.168.1.5"),
-            Ok(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 5), 1234))
+            Ok(SocketAddr::from((Ipv4Addr::new(192, 168, 1, 5), 1234)))
         );
         assert_eq!(
             resolve_direct_target("10.0.0.1:5000"),
-            Ok(SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 1), 5000))
+            Ok(SocketAddr::from((Ipv4Addr::new(10, 0, 0, 1), 5000)))
         );
         assert_eq!(
             resolve_direct_target(" 127.0.0.1 "),
-            Ok(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234))
+            Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, 1234)))
         );
     }
 

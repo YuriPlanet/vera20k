@@ -26,7 +26,7 @@ use crate::util::time::{Duration, Instant};
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{
     Arc,
@@ -459,7 +459,7 @@ pub struct WatchStart {
     pub host_name: String,
     pub users: Vec<(String, u32)>,
     pub seed: u32,
-    pub address: SocketAddrV4,
+    pub address: SocketAddr,
     pub grant: DecodedRelayGrant,
     /// The timing every player's game agreed (`timing_confirmed`).
     pub pings: Vec<i32>,

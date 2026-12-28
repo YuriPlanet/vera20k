@@ -1,7 +1,7 @@
 //! LAN lobby wire helpers (`Layer::Services`): chat packets,
 //! game-name resolution, and join denial/offer/confirmation message builders.
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::process_assets::ProcessAssets;
@@ -16,7 +16,7 @@ impl LanService {
     pub fn queue_join_request(
         &mut self,
         name: &str,
-        peer: SocketAddrV4,
+        peer: SocketAddr,
         request: LanJoinRequest,
     ) -> anyhow::Result<()> {
         let nonce = super::fresh_nonce()?;
@@ -40,7 +40,7 @@ impl LanService {
     /// Only answer a challenge from the host of the current join attempt.
     pub fn answer_join_challenge(
         &mut self,
-        peer: SocketAddrV4,
+        peer: SocketAddr,
         name: &str,
         proof: &LanSessionProof,
     ) -> anyhow::Result<()> {
@@ -143,7 +143,7 @@ pub fn join_denial(
     lan_service: Option<&LanService>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     name: &str,
     request: &LanJoinRequest,
     proof: &LanSessionProof,
@@ -202,7 +202,7 @@ pub fn join_denial(
 
 pub fn send_join_denial(
     lan_service: Option<&mut LanService>,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     reason: u32,
     proof: &LanSessionProof,
 ) -> anyhow::Result<()> {
@@ -239,7 +239,7 @@ pub fn offer_join(
     mut lan_service: Option<&mut LanService>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     message: &LanMessage,
     request: LanJoinRequest,
     now: u32,
@@ -315,7 +315,7 @@ pub fn offer_join(
 pub fn confirmed_join_message(
     lan_service: Option<&LanService>,
     session: &MatchSession,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     identity: PeerAdmission,
 ) -> anyhow::Result<LanMessage> {
     let source = session

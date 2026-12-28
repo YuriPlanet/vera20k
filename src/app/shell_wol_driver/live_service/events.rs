@@ -1245,7 +1245,7 @@ mod tests {
             session.keep_start_draw(picked);
             bind_relay_roster(&mut session, &names, 9).unwrap();
 
-            let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+            let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0).into();
             let transport = LanUdpTransport::bind(
                 UdpBindConfig {
                     primary: local,

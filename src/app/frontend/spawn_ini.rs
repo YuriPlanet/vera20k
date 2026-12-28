@@ -12,7 +12,7 @@
 //! transport.
 //! It does not load native saves or load extension DLLs.
 
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -233,7 +233,7 @@ fn preview_transport(
 
 /// The `game_started` identity and grant a launcher service handed over.
 pub struct RelaySpawn {
-    pub address: SocketAddrV4,
+    pub address: SocketAddr,
     pub match_id: String,
     pub player_id: String,
     pub grant: crate::app::shell_wol::DecodedRelayGrant,
@@ -306,7 +306,7 @@ impl std::fmt::Debug for RelaySpawn {
 pub struct DirectSpawn {
     pub local_port: u16,
     /// Indexed by SourceIndex; `None` at the local source.
-    pub peers: Vec<Option<SocketAddrV4>>,
+    pub peers: Vec<Option<SocketAddr>>,
 }
 
 #[derive(Debug)]
@@ -1463,8 +1463,8 @@ fn transport(
     let player_count = session.humans.len();
     if let Some(relay) = ini.section("Relay") {
         let address = text(relay, "Address")?
-            .parse::<SocketAddrV4>()
-            .map_err(|_| anyhow!("[Relay] Address must be IPv4:port"))?;
+            .parse::<SocketAddr>()
+            .map_err(|_| anyhow!("[Relay] Address must be ip:port"))?;
         let match_id = text(relay, "MatchId")?;
         let player_id = text(relay, "PlayerId")?;
         let ticket = text(relay, "Ticket")?;
@@ -1594,7 +1594,7 @@ fn transport(
             "[{}] Ip must name one host",
             section.name
         );
-        let endpoint = SocketAddrV4::new(ip, port(section)?);
+        let endpoint = SocketAddr::from((ip, port(section)?));
         ensure!(
             !peers.contains(&Some(endpoint)),
             "duplicate direct endpoint {endpoint}"

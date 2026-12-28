@@ -11,7 +11,7 @@
 //! in `crate::app::lan_service_driver` (`Layer::Entry`).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr};
 
 use crate::app::match_protocol::network_setup::NetworkSetupRequest;
 use crate::app::match_runtime::network_quality::{NetworkQualityReport, NetworkQualityStats};
@@ -104,7 +104,7 @@ impl PeerAdmissionRecord {
 
 #[derive(Clone)]
 struct PendingAdmission {
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     request: LanMessage,
     /// `request`'s join fields, read when it arrived.
     fields: LanJoinRequest,
@@ -114,7 +114,7 @@ struct PendingAdmission {
 
 #[derive(Debug, Clone)]
 struct DiscoveryRecord {
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     name: String,
     open: bool,
     last_seen: u32,
@@ -122,7 +122,7 @@ struct DiscoveryRecord {
 
 #[derive(Debug, Clone)]
 struct ObservedParticipant {
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     message: LanMessage,
     last_seen: u32,
 }
@@ -152,7 +152,7 @@ const KICK_KEEP_OUT_BUCKETS: u32 =
 /// A player the host kicked from VERA's room: joins from that address or
 /// name are refused until the wall bucket `until`.
 struct KeptOut {
-    address: Ipv4Addr,
+    address: SocketAddr,
     name: String,
     until: u32,
 }
@@ -185,7 +185,7 @@ pub struct LanService {
     admission_nonce: Option<[u8; 16]>,
     // Correlation only. MatchSession remains the sole admitted roster/address owner.
     pending_admissions: Vec<PendingAdmission>,
-    peer_admissions: BTreeMap<SocketAddrV4, PeerAdmissionRecord>,
+    peer_admissions: BTreeMap<SocketAddr, PeerAdmissionRecord>,
     setup_reassembly: crate::net::lan_messages::extended_setup::Reassembly,
     maps: maps::Transfers,
     pending_setup: VecDeque<(Vec<u8>, GlobalDestination)>,
@@ -204,8 +204,8 @@ pub struct LanService {
     /// Radio observations for BB only; never admitted as gameplay endpoints.
     observed_participants: Vec<ObservedParticipant>,
     selected_game: Option<u64>,
-    pending_host: Option<SocketAddrV4>,
-    admitted_host: Option<(String, SocketAddrV4)>,
+    pending_host: Option<SocketAddr>,
+    admitted_host: Option<(String, SocketAddr)>,
     departure: Option<DepartureWait>,
     /// Native5DF9E0's independent discovery/query/presence timers.
     discovery_timer: WallBucketTimer,
@@ -232,7 +232,7 @@ impl LanService {
         let broadcast = Ipv4Addr::BROADCAST;
         Self::open_on(
             UdpBindConfig::default(),
-            &[SocketAddrV4::new(broadcast, DEFAULT_LAN_PORT)],
+            &[SocketAddr::from((broadcast, DEFAULT_LAN_PORT))],
             build_version,
         )
     }
@@ -270,7 +270,7 @@ impl LanService {
     /// protocol timing, queues or gameplay state.
     pub fn open_on(
         bind: UdpBindConfig,
-        discovery_targets: &[SocketAddrV4],
+        discovery_targets: &[SocketAddr],
         build_version: String,
     ) -> std::io::Result<Self> {
         let mut transport = LanUdpTransport::bind(
@@ -478,13 +478,13 @@ impl LanService {
 
     pub fn accepts_join_reply(
         &self,
-        source: SocketAddrV4,
+        source: SocketAddr,
         proof: &LanSessionProof,
     ) -> bool {
         self.departure.is_none() && self.correlates_join_reply(source, proof)
     }
 
-    fn correlates_join_reply(&self, source: SocketAddrV4, proof: &LanSessionProof) -> bool {
+    fn correlates_join_reply(&self, source: SocketAddr, proof: &LanSessionProof) -> bool {
         self.pending_host == Some(source)
             && self.join_nonce == Some(proof.join_nonce)
             && proof.scope.epoch != [0; 16]
@@ -605,7 +605,7 @@ impl LanService {
             .find(|record| endpoint_id(record.endpoint) == id)
     }
 
-    pub fn game_endpoint(&self, id: u64) -> Option<SocketAddrV4> {
+    pub fn game_endpoint(&self, id: u64) -> Option<SocketAddr> {
         self.game(id).map(|record| record.endpoint)
     }
 
@@ -684,7 +684,7 @@ impl LanService {
     /// [`MAX_LAN_GAMES_PER_ADDRESS`] from its address.
     pub fn record_advertised_game(
         &mut self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         name: String,
         open: bool,
         now: u32,
@@ -701,7 +701,9 @@ impl LanService {
             && self
                 .games
                 .iter()
-                .filter(|record| record.endpoint.ip() == endpoint.ip())
+                .filter(|record| {
+                    crate::net::udp::same_host_address(record.endpoint, endpoint)
+                })
                 .count()
                 < MAX_LAN_GAMES_PER_ADDRESS
         {
@@ -719,7 +721,7 @@ impl LanService {
     /// [`MAX_LAN_PARTICIPANTS_PER_ADDRESS`] from its address.
     pub fn record_observed_participant(
         &mut self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         message: LanMessage,
         now: u32,
     ) {
@@ -734,7 +736,7 @@ impl LanService {
             && self
                 .observed_participants
                 .iter()
-                .filter(|peer| peer.endpoint.ip() == endpoint.ip())
+                .filter(|peer| crate::net::udp::same_host_address(peer.endpoint, endpoint))
                 .count()
                 < MAX_LAN_PARTICIPANTS_PER_ADDRESS
         {
@@ -786,10 +788,11 @@ impl LanService {
             // Several players can share an address, so each keeps its entry.
             self.kept_out.retain(|entry| {
                 (entry.until.wrapping_sub(now) as i32) > 0
-                    && !(entry.address == *endpoint.ip() && entry.name.eq_ignore_ascii_case(name))
+                    && !(crate::net::udp::same_host_address(entry.address, endpoint)
+                        && entry.name.eq_ignore_ascii_case(name))
             });
             self.kept_out.push(KeptOut {
-                address: *endpoint.ip(),
+                address: endpoint,
                 name: name.to_owned(),
                 until: now.wrapping_add(KICK_KEEP_OUT_BUCKETS),
             });
@@ -814,10 +817,11 @@ impl LanService {
 
     /// Whether a join from `endpoint` as `name` comes from a player the host
     /// kicked less than five minutes ago.
-    fn keeps_out(&self, endpoint: SocketAddrV4, name: &str, now: u32) -> bool {
+    fn keeps_out(&self, endpoint: SocketAddr, name: &str, now: u32) -> bool {
         self.kept_out.iter().any(|entry| {
             (entry.until.wrapping_sub(now) as i32) > 0
-                && (entry.address == *endpoint.ip() || entry.name.eq_ignore_ascii_case(name))
+                && (crate::net::udp::same_host_address(entry.address, endpoint)
+                    || entry.name.eq_ignore_ascii_case(name))
         })
     }
 
@@ -885,7 +889,7 @@ impl LanService {
     pub fn begin_kicked_exit(
         &mut self,
         session: &MatchSession,
-        source: SocketAddrV4,
+        source: SocketAddr,
         now: u32,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
@@ -931,7 +935,7 @@ impl LanService {
 
     fn join_offer(
         &mut self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         request: &LanMessage,
         now: u32,
     ) -> anyhow::Result<PeerAdmission> {
@@ -975,7 +979,7 @@ impl LanService {
     /// [`Self::in_room`].
     pub fn confirmed_request(
         &mut self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         proof: &LanSessionProof,
         now: u32,
     ) -> Option<(String, LanJoinRequest)> {
@@ -993,7 +997,7 @@ impl LanService {
 
     pub fn peer_admission_matches(
         &self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         proof: &LanSessionProof,
     ) -> bool {
         self.peer_admissions.get(&endpoint).is_some_and(|record| {
@@ -1005,7 +1009,7 @@ impl LanService {
 
     pub fn commit_peer_admission(
         &mut self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         name: &str,
         proof: &LanSessionProof,
     ) {
@@ -1022,13 +1026,13 @@ impl LanService {
             .retain(|entry| entry.endpoint != endpoint);
     }
 
-    pub fn remove_peer_admission(&mut self, endpoint: SocketAddrV4) {
+    pub fn remove_peer_admission(&mut self, endpoint: SocketAddr) {
         self.peer_admissions.remove(&endpoint);
     }
 
     fn replace_peer_admissions(
         &mut self,
-        entries: impl IntoIterator<Item = (SocketAddrV4, String, PeerAdmission)>,
+        entries: impl IntoIterator<Item = (SocketAddr, String, PeerAdmission)>,
     ) {
         let mut previous = std::mem::take(&mut self.peer_admissions);
         self.peer_admissions = entries
@@ -1162,7 +1166,7 @@ impl LanService {
         &mut self,
         session: &MatchSession,
         now: u32,
-    ) -> Option<(usize, SocketAddrV4)> {
+    ) -> Option<(usize, SocketAddr)> {
         let launch = session.network_setup()?;
         for source in 0..launch.humans.len() {
             if source == launch.local_player_index {
@@ -1192,7 +1196,7 @@ impl LanService {
         None
     }
 
-    pub fn retire_setup_peer(&mut self, endpoint: SocketAddrV4) -> bool {
+    pub fn retire_setup_peer(&mut self, endpoint: SocketAddr) -> bool {
         let host_left = self
             .admitted_host
             .as_ref()
@@ -1221,7 +1225,7 @@ impl LanService {
     pub fn accepts_participant(
         &self,
         host: bool,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         name: &str,
         proof: &LanSessionProof,
     ) -> bool {
@@ -1240,7 +1244,7 @@ impl LanService {
     /// request can retire its proposal, but can never revoke an admitted peer.
     pub fn cancel_peer_admission(
         &mut self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         proof: &LanSessionProof,
     ) -> bool {
         self.pending_admissions.retain(|entry| {
@@ -1258,7 +1262,7 @@ impl LanService {
 
     pub fn accept_cancel_receipt(
         &mut self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         proof: &LanSessionProof,
     ) -> bool {
         if !self.correlates_join_reply(endpoint, proof)
@@ -1373,13 +1377,13 @@ impl LanService {
         due
     }
 
-    pub fn admitted_host(&self) -> Option<(&str, SocketAddrV4)> {
+    pub fn admitted_host(&self) -> Option<(&str, SocketAddr)> {
         self.admitted_host
             .as_ref()
             .map(|(name, endpoint)| (name.as_str(), *endpoint))
     }
 
-    pub fn pending_host(&self) -> Option<SocketAddrV4> {
+    pub fn pending_host(&self) -> Option<SocketAddr> {
         self.pending_host
     }
 
@@ -1395,7 +1399,7 @@ impl LanService {
         self.admission_nonce
     }
 
-    pub fn begin_join_attempt(&mut self, peer: SocketAddrV4, nonce: [u8; 16]) {
+    pub fn begin_join_attempt(&mut self, peer: SocketAddr, nonce: [u8; 16]) {
         self.automation_consent=Default::default();
         self.pending_host = Some(peer);
         self.join_nonce = Some(nonce);
@@ -1410,7 +1414,7 @@ impl LanService {
     pub fn accept_join_confirmed(
         &mut self,
         scope: SessionScope,
-        host_endpoint: SocketAddrV4,
+        host_endpoint: SocketAddr,
         host_name: String,
     ) {
         self.setup_scope = Some(scope);
@@ -1573,8 +1577,27 @@ pub fn fresh_nonce() -> anyhow::Result<[u8; 16]> {
     Ok(nonce)
 }
 
-pub fn endpoint_id(endpoint: SocketAddrV4) -> u64 {
-    (u64::from(u32::from(*endpoint.ip())) << 16) | u64::from(endpoint.port())
+pub fn endpoint_id(endpoint: SocketAddr) -> u64 {
+    match endpoint {
+        // Keep the established IPv4 discovery ids stable.
+        SocketAddr::V4(endpoint) => {
+            (u64::from(u32::from(*endpoint.ip())) << 16) | u64::from(endpoint.port())
+        }
+        SocketAddr::V6(endpoint) => {
+            let mut hash = 0xcbf2_9ce4_8422_2325u64;
+            for byte in endpoint
+                .ip()
+                .octets()
+                .into_iter()
+                .chain(endpoint.port().to_be_bytes())
+                .chain(endpoint.scope_id().to_be_bytes())
+            {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            hash
+        }
+    }
 }
 
 pub fn compatibility(process_assets: &ProcessAssets) -> Option<LanCompatibility> {
@@ -1610,7 +1633,7 @@ pub fn send(
     )
 }
 
-pub fn direct(endpoint: SocketAddrV4) -> GlobalDestination {
+pub fn direct(endpoint: SocketAddr) -> GlobalDestination {
     GlobalDestination::Direct {
         endpoint,
         port_override: 0,

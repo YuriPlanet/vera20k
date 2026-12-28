@@ -1,8 +1,8 @@
 use super::*;
 use std::net::Ipv4Addr;
 
-fn endpoint(last_octet: u8) -> SocketAddrV4 {
-    SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, last_octet), 1234)
+fn endpoint(last_octet: u8) -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::new(192, 0, 2, last_octet), 1234))
 }
 
 fn timing() -> RetryTiming {
