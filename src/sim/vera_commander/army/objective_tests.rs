@@ -1413,6 +1413,52 @@ fn a_ship_escorts_off_the_bow_without_stopping_the_launcher() {
 }
 
 #[test]
+fn another_ship_passing_closer_does_not_swap_the_escort() {
+    let mut f = Field::new();
+    crate::sim::arena_fixture::flood(
+        &mut f.sim,
+        &f.rules,
+        64,
+        (1..62).flat_map(|y| (1..62).map(move |x| (x, y))),
+    );
+    let mut state = ArmyState::default();
+    let mut run = |gun, following, other, frame| {
+        let ship = |id, name: &str, cell| Own {
+            type_id: f.key(name),
+            kind: Kind::Naval,
+            cell,
+            ..f.tank(id)
+        };
+        let view = huts_view(
+            frame,
+            vec![
+                ship(1, "LAUNCHER", gun),
+                ship(2, "SCREEN", following),
+                ship(3, "SCREEN", other),
+            ],
+            vec![],
+        );
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let group: Vec<_> = view.army().collect();
+        escorts::advance(
+            &f.sim,
+            &view,
+            &f.profiles,
+            &mut state,
+            &mut orders,
+            &group,
+            &BTreeMap::new(),
+            (37, 24),
+        );
+        (orders.held(2), orders.held(3), orders.groups().len())
+    };
+    assert_eq!(run((24, 24), (20, 22), (30, 27), 1000), (true, false, 1));
+    assert_eq!(run((25, 24), (23, 21), (26, 24), 1015), (true, false, 0));
+    // A ship that fell out of reach gives way.
+    assert_eq!(run((34, 24), (23, 21), (30, 24), 1030), (false, true, 1));
+}
+
+#[test]
 fn a_destroyer_follows_astern_in_a_one_cell_channel() {
     let mut f = Field::new();
     crate::sim::arena_fixture::flood(&mut f.sim, &f.rules, 64, (1..62).map(|x| (x, 24)));

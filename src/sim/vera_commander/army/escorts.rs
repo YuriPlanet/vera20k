@@ -134,6 +134,13 @@ pub(super) fn advance(
             (
                 e.is_none(),
                 !p.hits_air(),
+                // Passing a ship a little closer must not swap the screen
+                // every turn. A chance to shoot still takes priority.
+                gun.kind == Kind::Naval
+                    && !state.orders.get(&u.id).is_some_and(|order| {
+                        order.kind == MOVE
+                            && distance_sq(decode_cell_key(order.target), gun.cell) <= 8 * 8
+                    }),
                 distance_sq(u.cell, gun.cell),
                 u.id,
             )
