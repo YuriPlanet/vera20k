@@ -2588,7 +2588,15 @@ pub fn techno_unlimbo_idle_mode(
             sim.unit_enter_idle_mode(id, rules, true, effects);
         }
         Some(EntityCategory::Infantry) => {
+            // `0x006F6E1B..0x006F6E34` holds Techno `+0x1F8` over the call.
+            // Of the setters it reaches, only a Teleport's Move_To reads it.
+            if let Some(entity) = sim.substrate.entities.get_mut(id) {
+                entity.seldom.setter_force_reassign.raise();
+            }
             sim.infantry_enter_idle_mode(id, rules, registry, effects);
+            if let Some(entity) = sim.substrate.entities.get_mut(id) {
+                entity.seldom.setter_force_reassign.clear();
+            }
         }
         Some(EntityCategory::Structure) => {
             building_enter_idle_mode(
