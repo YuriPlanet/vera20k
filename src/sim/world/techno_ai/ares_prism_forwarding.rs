@@ -33,10 +33,6 @@
 //! network test reads that clock; no DetachAll.
 //!
 //! RESIDUALS:
-//! - FireLaser's `IsRadBeam=` and `IsElectricBolt=` support weapons
-//!   (`10016490`) draw no beam or bolt (presentation; the bolt would also
-//!   take its Main draws and spark system). The `IsLaser=` beam, `Report=`
-//!   and `ROF=` of a support weapon are ported.
 //! - The BuildingExt destructor's RemoveFromNetwork: a building removed
 //!   without a Detach_All leaves its id in its neighbours' links, which every
 //!   walk below skips.
@@ -1250,19 +1246,7 @@ pub(super) fn update_prism(
                         damage_add.wrapping_add(own_damage),
                     );
                 }
-                fire_laser(
-                    &mut sim.substrate.entities,
-                    &sim.interner,
-                    &sim.terrain_objects,
-                    &sim.session,
-                    &mut sim.scenario_rng,
-                    &mut sim.lifecycle_outputs,
-                    &mut sim.sound_events,
-                    sim.map.resolved_terrain.as_ref(),
-                    rules,
-                    id,
-                    to,
-                );
+                fire_laser(sim, rules, id, to);
             }
         }
         DelayedFire::Weapon(slot) => {
@@ -1318,32 +1302,26 @@ pub(super) fn update_prism(
 
 /// `BuildingClass_FireLaser @ 10016490` (hook `0x44ABD0`): the support beam
 /// from the tower's weapon-0 FLH to `to`. With a support weapon in the base
-/// slot of its (elite) `SupportWeapon` index, an `IsLaser=` weapon draws its
-/// own beam (its colours, or the House's for `IsHouseColor=`, and its
-/// `LaserDuration=`), a `Report=` plays one item picked by a Scenario
-/// `RandomRanged(0, count - 1)`, and ReloadTimer (Techno+1FC, not the weapon
-/// rearm timer stock restarts) takes the weapon's `ROF=`; otherwise the stock
-/// House-colour beam and `PrismSupportDelay=`.
-/// A tower with SupportingPrisms thickens its beam by `-Intensity` (a
-/// negative one) or `Intensity` per link (a positive one), supported above
+/// slot of its (elite) `SupportWeapon` index, each `IsLaser=`, `IsRadBeam=`
+/// and `IsElectricBolt=` flag draws its own effect (all three, in that order,
+/// when several are set): an `IsLaser=` beam with its colours, or the House's
+/// for `IsHouseColor=`, for its `LaserDuration=`; a `RadBeam` with its
+/// `GetBeamColor` colour or the House's `LaserColor` for `Beam.IsHouseColor=`,
+/// `Beam.Duration=` and `Beam.Amplitude=`; an `ElectricBolt` with its
+/// `Bolt.Color1..3=`, `IsAlternateColor=` and Ares extension, from the same
+/// endpoints with `z_adjust` 0. A `Report=` plays one item picked by a
+/// Scenario `RandomRanged(0, count - 1)`, and ReloadTimer (Techno+1FC, not the
+/// weapon rearm timer stock restarts) takes the weapon's `ROF=`; otherwise the
+/// stock House-colour beam and `PrismSupportDelay=`.
+/// A tower with SupportingPrisms thickens its `IsLaser=` beam by `-Intensity`
+/// (a negative one) or `Intensity` per link (a positive one), supported above
 /// 5; SupportingPrisms is then 0.
-fn fire_laser(
-    entities: &mut EntityStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    rng: &mut SimRng,
-    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
-    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    terrain: Option<&ResolvedTerrainGrid>,
-    rules: &RuleSet,
-    id: u64,
-    to: ProjectileCoord,
-) {
-    let Some((object, prism)) = tower_type(&*entities, interner, rules, id) else {
+fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoord) {
+    let Some((object, prism)) = tower_type(&sim.substrate.entities, &sim.interner, rules, id)
+    else {
         return;
     };
-    let Some(entity) = entities.get(id) else {
+    let Some(entity) = sim.substrate.entities.get(id) else {
         return;
     };
     let owner = entity.owner();
@@ -1353,54 +1331,103 @@ fn fire_laser(
         .and_then(|index| object.weapon_at(index))
         .and_then(|name| rules.weapon(name));
     let Some(from) = crate::sim::combat::laser::support_source(
-        &*entities,
-        interner,
-        terrain_objects,
-        terrain,
-        session.binary_frame(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         rules,
         id,
     ) else {
         return;
     };
-    if weapon.is_none_or(|weapon| weapon.is_laser) {
-        crate::sim::combat::laser::support_beam(
-            session,
-            lifecycle_outputs,
+    let frame = sim.session.binary_frame();
+    match weapon {
+        None => crate::sim::combat::laser::support_beam(
+            &sim.session,
+            &mut sim.lifecycle_outputs,
             rules,
             owner,
             from,
             to,
-            weapon,
+            None,
             supporting,
             prism.intensity(),
-        );
+        ),
+        Some(weapon) => {
+            if weapon.is_laser {
+                crate::sim::combat::laser::support_beam(
+                    &sim.session,
+                    &mut sim.lifecycle_outputs,
+                    rules,
+                    owner,
+                    from,
+                    to,
+                    Some(weapon),
+                    supporting,
+                    prism.intensity(),
+                );
+            }
+            if weapon.is_rad_beam {
+                crate::sim::combat::radiation_beam::support_beam(
+                    &mut sim.lifecycle_outputs,
+                    frame,
+                    rules,
+                    owner,
+                    from,
+                    to,
+                    weapon,
+                );
+            }
+            if weapon.is_electric_bolt {
+                crate::sim::combat::electric_bolt::support_bolt(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &mut sim.terrain_objects,
+                    &mut sim.main_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_outputs,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.projectiles,
+                    &sim.effect_anims,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.alpha_shapes,
+                    frame,
+                    rules,
+                    from,
+                    to,
+                    weapon,
+                );
+            }
+        }
     }
     let rearm = match weapon {
         Some(weapon) => {
             let count = weapon.report_count();
             if count > 0 {
-                let pick = rng.next_range_i32_inclusive(0, count - 1);
+                let pick = sim.scenario_rng.next_range_i32_inclusive(0, count - 1);
                 if let Some(report) = usize::try_from(pick)
                     .ok()
                     .and_then(|pick| weapon.report_item(pick))
                 {
-                    sounds.emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
-                        rules.sound_name(report),
-                        crate::sim::anim_class::AnimWorldCoord {
-                            x: from.x,
-                            y: from.y,
-                            z: from.z,
-                        },
-                    ));
+                    sim.sound_events
+                        .emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
+                            rules.sound_name(report),
+                            crate::sim::anim_class::AnimWorldCoord {
+                                x: from.x,
+                                y: from.y,
+                                z: from.z,
+                            },
+                        ));
                 }
             }
             weapon.rof
         }
         None => rules.general.prism_support.delay,
     };
-    let now = session.binary_frame() as i32;
-    if let Some(entity) = entities.get_mut(id) {
+    let now = frame as i32;
+    if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.start_prism_support_downtime(now, rearm);
         entity.building.prism_support_count.reset();
     }
