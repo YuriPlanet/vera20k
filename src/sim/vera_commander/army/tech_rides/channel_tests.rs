@@ -7,12 +7,12 @@ fn channel() -> (Simulation, RuleSet, InternedId, u64) {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Water]\nFloat=100%\n[Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [InfantryTypes]\n0=WORKER\n[VehicleTypes]\n0=FERRY\n\
+         [InfantryTypes]\n0=WORKER\n[VehicleTypes]\n0=FERRY\n1=VAN\n\
          [BuildingTypes]\n0=HALL\n1=PUMP\n\
          [HALL]\nFactory=InfantryType\nStrength=600\nCost=500\nOwner=Americans,Russians\nSight=20\nTechLevel=1\n\
          [PUMP]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\nProduceCashAmount=20\nProduceCashDelay=30\n\
          [WORKER]\nEngineer=yes\nStrength=75\nSpeed=4\nSize=1\nCost=500\nOwner=Americans,Russians\nPrerequisite=HALL\nTechLevel=1\n\
-         [FERRY]\nPassengers=8\nSizeLimit=4\nMovementZone=Amphibious\nSpeedType=Hover\nSpeed=7\nStrength=300\n",
+         [VAN]\nPassengers=1\nSizeLimit=1\nMovementZone=Normal\nSpeed=7\nStrength=200\n[FERRY]\nPassengers=8\nSizeLimit=4\nMovementZone=Amphibious\nSpeedType=Hover\nSpeed=7\nStrength=300\n",
     )).unwrap();
     let mut sim = rival_arena(&rules, 91);
     flood(&mut sim, &rules, 32, (0..32).map(|y| (14, y)));
@@ -196,14 +196,13 @@ fn walking_engineers_claim_only_tech_on_their_bank() {
     assert_eq!(walk(&view), Some(pump));
 }
 
-#[test]
-fn a_returning_shuttle_unloads_on_the_home_bank() {
+fn returning(name: &str) -> (Simulation, RuleSet, Profiles, View, ArmyState, u64) {
     let (mut sim, rules, owner, pump) = channel();
     let engineer = sim
         .spawn_object("WORKER", "Russians", 16, 12, 0, &rules)
         .unwrap();
     let ferry = sim
-        .spawn_object("FERRY", "Russians", 15, 11, 0, &rules)
+        .spawn_object(name, "Russians", 15, 11, 0, &rules)
         .unwrap();
     let profiles = Profiles::new(sim.interner(), &rules);
     sim.entities_mut_for_test()
@@ -215,7 +214,7 @@ fn a_returning_shuttle_unloads_on_the_home_bank() {
         .set_passengers_for_test(vec![engineer]);
     let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     view.base_center = (13, 14);
-    let mut state = ArmyState {
+    let state = ArmyState {
         tech_ride: Some(TechRide {
             engineer,
             carrier: ferry,
@@ -226,6 +225,13 @@ fn a_returning_shuttle_unloads_on_the_home_bank() {
         }),
         ..Default::default()
     };
+    (sim, rules, profiles, view, state, ferry)
+}
+
+#[test]
+fn a_returning_shuttle_unloads_on_the_home_bank() {
+    let (sim, rules, profiles, mut view, mut state, ferry) = returning("FERRY");
+    view.frame = 2500;
     let orders = ride(&sim, &rules, &profiles, &view, &mut state);
     let [
         Command::Move {
@@ -246,5 +252,68 @@ fn a_returning_shuttle_unloads_on_the_home_bank() {
         [Command::UnloadPassengers {
             transport_id: ferry
         }]
+    );
+}
+
+#[test]
+fn a_ground_carrier_cut_off_from_home_releases_its_passenger_on_safe_land() {
+    let (mut sim, rules, profiles, mut view, mut state, van) = returning("VAN");
+    let unload = Command::UnloadPassengers { transport_id: van };
+    view.frame = 2300;
+    assert!(!ride(&sim, &rules, &profiles, &view, &mut state).contains(&unload));
+    view.frame = 2500;
+    view.seen.push(Seen {
+        id: 999,
+        owner: sim.interner().get("Americans").unwrap(),
+        type_id: sim.interner().get("VAN").unwrap(),
+        kind: Kind::Vehicle,
+        cell: (16, 11),
+        hp: 100,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    assert!(!ride(&sim, &rules, &profiles, &view, &mut state.clone()).contains(&unload));
+    view.seen.pop();
+    assert_eq!(
+        ride(&sim, &rules, &profiles, &view, &mut state),
+        [unload.clone()]
+    );
+    // If the door stayed blocked, wait for the ramp and then try another
+    // spot on this bank. Keep the passenger reserved until it steps out.
+    view.frame += 299;
+    assert!(ride(&sim, &rules, &profiles, &view, &mut state).is_empty());
+    view.frame += 1;
+    let orders = ride(&sim, &rules, &profiles, &view, &mut state);
+    let [
+        Command::Move {
+            entity_id,
+            target_rx: x,
+            target_ry: y,
+        },
+    ] = orders.as_slice()
+    else {
+        panic!("expected a second landing, got {orders:?}");
+    };
+    assert_eq!(*entity_id, van);
+    assert!(*x > 14 && distance_sq((*x, *y), (15, 11)) > 4);
+    view.own.iter_mut().find(|u| u.id == van).unwrap().cell = (*x, *y);
+    view.frame += 30;
+    assert_eq!(ride(&sim, &rules, &profiles, &view, &mut state), [unload]);
+    assert!(state.tech_ride.is_some());
+    sim.entities_mut_for_test()
+        .get_mut(van)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .cargo_mut()
+        .unwrap()
+        .set_passengers_for_test(vec![]);
+    view.frame += 30;
+    let orders = ride(&sim, &rules, &profiles, &view, &mut state);
+    assert!(state.tech_ride.is_none());
+    assert!(
+        !orders
+            .iter()
+            .any(|o| matches!(o, Command::CaptureBuilding { .. }))
     );
 }

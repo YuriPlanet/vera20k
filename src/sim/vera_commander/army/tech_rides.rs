@@ -280,6 +280,45 @@ fn landing_near(
 // with a passenger inside if all exits were blocked after arrival.
 const RETURN_UNLOAD: u8 = 31;
 
+// A broken bridge can cut off a ground carrier after boarding. A busy
+// ramp or nearby enemy alone is no reason to abandon the home bank.
+fn stranded_on_land(
+    sim: &Simulation,
+    profiles: &Profiles,
+    car: &Own,
+    home: Cell,
+    bank: Reach,
+) -> bool {
+    let Some(profile) = profiles.get(car.type_id) else {
+        return false;
+    };
+    if profile.flies || crosses(profile) {
+        return false;
+    }
+    let Some(road) = reach_of(sim, profiles, car) else {
+        return false;
+    };
+    let Some(grid) = sim.zone_grid() else {
+        return false;
+    };
+    let (Some(drive), Some(walk)) = (grid.map_for(road.zone()), grid.map_for(bank.zone())) else {
+        return false;
+    };
+    // Look throughout the return area, including places currently
+    // unsafe or occupied. Only terrain should rule out the way home.
+    !(-8i16..=8).any(|dx| {
+        let Some(x) = home.0.checked_add_signed(dx) else {
+            return false;
+        };
+        (-8i16..=8).any(|dy| {
+            home.1.checked_add_signed(dy).is_some_and(|y| {
+                drive.zone_at(x, y, MovementLayer::Ground) == road.component()
+                    && walk.zone_at(x, y, MovementLayer::Ground) == bank.component()
+            })
+        })
+    })
+}
+
 pub(super) fn return_passenger(
     sim: &Simulation,
     view: &View,
@@ -295,33 +334,51 @@ pub(super) fn return_passenger(
     if waiting.is_some_and(|o| view.frame.saturating_sub(o.frame) < 300) {
         return;
     }
+    let foot = reach_at(sim, MovementZone::Infantry, car.cell);
+    let home_bank = infantry_reach_near(sim, home);
+    let local = overdue
+        && foot.is_some()
+        && foot != home_bank
+        && home_bank.is_some_and(|bank| stranded_on_land(sim, profiles, car, home, bank));
+    let (goal, side) = if local {
+        (car.cell, foot)
+    } else {
+        (home, home_bank)
+    };
     // Keep a replacement destination while approaching it. Re-evaluate
     // terrain, walking access and threats on every decision.
     let previous = last
         .filter(|o| o.kind == MOVE)
         .map(|o| decode_cell_key(o.target))
-        .filter(|&cell| distance_sq(cell, home) <= 72);
-    let side = infantry_reach_near(sim, home);
+        .filter(|&cell| distance_sq(cell, goal) <= 72)
+        .filter(|&cell| !local || reach_at(sim, MovementZone::Infantry, cell) == foot);
     let next = side.and_then(|side| {
         landing_near(
             sim,
             view,
             profiles,
             car,
-            (home, side),
-            previous,
+            (goal, side),
+            previous.or_else(|| local.then_some(car.cell)),
             waiting.map(|_| car.cell),
         )
     });
-    let point = next.unwrap_or(home);
-    let ashore = reach_at(sim, MovementZone::Normal, car.cell).is_some()
-        && side.is_some_and(|r| reach_at(sim, MovementZone::Infantry, car.cell) == Some(r));
-    let near = overdue
-        && distance_sq(car.cell, home) <= 64
-        && (car.mission != Some(MissionType::Move) || previous.is_none());
-    if ashore
-        && (distance_sq(car.cell, point) <= 4 || (near && (waiting.is_none() || next.is_none())))
-    {
+    let point = next.unwrap_or(goal);
+    let unload = if local {
+        // The fallback must itself be safe, dry and clear of buildings.
+        next == Some(car.cell)
+    } else {
+        let ashore = reach_at(sim, MovementZone::Normal, car.cell).is_some()
+            && foot.is_some()
+            && foot == home_bank;
+        let near = overdue
+            && distance_sq(car.cell, home) <= 64
+            && (car.mission != Some(MissionType::Move) || previous.is_none());
+        ashore
+            && (distance_sq(car.cell, point) <= 4
+                || (near && (waiting.is_none() || next.is_none())))
+    };
+    if unload {
         if car.mission != Some(MissionType::Unload) {
             orders.unload(car.id);
         }
