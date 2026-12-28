@@ -103,29 +103,32 @@ fn options(sequence: u64, revision: u64) -> Value {
 }
 
 #[test]
-fn a_report_the_room_has_moved_past_brings_the_news_the_launcher_missed() {
-    let lobby = lobby(
-        |request| match request {
-            "post /v1/commands http/1.1" => Some((
-                409,
-                json!({ "error": { "code": "stale_revision", "message": "The room changed." } }),
-            )),
-            "get /v1/events?after=4 http/1.1" => Some((200, options(5, 8))),
-            other => panic!("{other}"),
-        },
-        Value::Null,
-    );
-    let app = mock_app();
-    let news = heard(&app, "lobby-events");
-    let launcher = signed_in(lobby, 4);
+fn a_refusal_for_missed_news_brings_that_news() {
+    for (operation, code) in [
+        ("map_status", "stale_revision"),
+        ("start", "stale_revision"),
+        ("options", "player_not_in_room"),
+    ] {
+        let lobby = lobby(
+            move |request| match request {
+                "post /v1/commands http/1.1" => Some((
+                    409,
+                    json!({ "error": { "code": code, "message": "Refused." } }),
+                )),
+                "get /v1/events?after=4 http/1.1" => Some((200, options(5, 8))),
+                other => panic!("{other}"),
+            },
+            Value::Null,
+        );
+        let app = mock_app();
+        let news = heard(&app, "lobby-events");
+        let launcher = signed_in(lobby, 4);
 
-    let report = launcher.send_command(app.handle(), "map_status", json!({ "revision": 7 }));
-    assert_eq!(
-        block_on(report).unwrap_err(),
-        "The room changed. (stale_revision)"
-    );
-    assert_eq!(news.try_recv(), Ok(options(5, 8)));
-    assert_eq!(block_on(launcher.session_cursor()), Some(5));
+        let command = launcher.send_command(app.handle(), operation, json!({ "revision": 7 }));
+        assert_eq!(block_on(command).unwrap_err(), format!("Refused. ({code})"));
+        assert_eq!(news.try_recv(), Ok(options(5, 8)), "{operation}");
+        assert_eq!(block_on(launcher.session_cursor()), Some(5));
+    }
 }
 
 #[test]

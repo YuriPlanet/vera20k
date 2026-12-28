@@ -652,10 +652,13 @@ impl LobbyManager {
             let txt = body.unwrap_or_default();
             let message = extract_api_error(st, &txt);
             emit_lobby_status_alert(app, st, &txt, &message);
-            // The room changed without this launcher hearing of it, and a
-            // refusal brings no news. Until it reads them, the lobby refuses
-            // its every report and start.
-            if extract_error_code(&txt).as_deref() == Some("stale_revision") {
+            // The room changed or lost a player without this launcher hearing
+            // of it, and a refusal brings no news. Until it reads them, the
+            // lobby refuses its every report, start and setting.
+            if matches!(
+                extract_error_code(&txt).as_deref(),
+                Some("stale_revision" | "player_not_in_room")
+            ) {
                 let _ = self.poll_events_once(app).await;
             }
             return Err(CommandError {
