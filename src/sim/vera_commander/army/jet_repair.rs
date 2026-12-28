@@ -99,10 +99,12 @@ pub(super) fn route(
         if last.is_none() && !contact(pad.id) {
             return true;
         }
-        // A failed repair may also have sent a damaged jet back to its pad.
-        // Recheck the queue before releasing it to the strike planner.
+        // A failed repair may also have sent a badly damaged jet back to its
+        // pad. Recheck the queue before releasing it to the strike planner. A
+        // lightly damaged one flies on, so an unpaid bay can't ground it.
         if last.is_some_and(|o| o.kind == ENTER && o.target == pad.id)
-            && landed(jet, contact(pad.id)) && jet.hp < ty.strength
+            && landed(jet, contact(pad.id))
+            && wait_for_bay(jet.hp, ty.strength, true)
         {
             state.orders.remove(&jet.id);
             last = None;
