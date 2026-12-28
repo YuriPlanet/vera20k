@@ -1272,3 +1272,141 @@ fn foreign_open_topped_escapee_clears_fire_latch_and_doing() {
         crate::sim::movement::infantry_action::DO_READY
     );
 }
+
+/// Water, which no soldier walks on, at the cell.
+fn flood(sim: &mut Simulation, rx: u16, ry: u16) {
+    let water = crate::rules::terrain_rules::LandType::Water.as_index();
+    let costs = crate::rules::terrain_rules::SpeedCostProfile::ZERO;
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    let cell = terrain.cell_mut_for_test(rx, ry).unwrap();
+    cell.land_type = water;
+    cell.base_land_type = water;
+    cell.speed_costs = costs;
+    cell.base_speed_costs = costs;
+}
+
+/// `ObjectClass::Unlimbo` (`0x005F4F3C`) refuses a vehicle's crewman any cell
+/// he cannot enter, on the floor or off it, where `InfantryClass::Unlimbo`
+/// picks no spot (`0x0051E021`). The refused crewman is deleted
+/// (`0x00738381`) and counts as no loss.
+#[test]
+fn a_destroyed_vehicles_crewman_needs_a_cell_he_can_enter() {
+    let rules = certain_crew_rules();
+    for lift in [0, 2] {
+        // The soldiers under the MCV, by owner, and what the cell is. A
+        // building's cell answers 7, as for an MCV on a Service Depot.
+        for (soldiers, ground, escapes) in [
+            (&[][..], "clear", true),
+            (&["AlliedHuman"][..], "clear", true),
+            (&["AlliedHuman"; 3][..], "clear", false),
+            (&["Russians"][..], "clear", false),
+            (&[][..], "building", false),
+            (&[][..], "water", false),
+        ] {
+            let context = format!("lift {lift}, over {soldiers:?}, {ground}");
+            let mut sim = sim_on_arena(9, &rules);
+            for owner in soldiers {
+                spawn(&mut sim, &rules, "E1", owner, 10, 10);
+            }
+            let mcv = sim.with_object_placement_scope(|sim| {
+                if ground == "building" {
+                    spawn(sim, &rules, "GAPOWR", "AlliedHuman", 10, 10);
+                }
+                spawn(sim, &rules, "AMCV", "AlliedHuman", 10, 10)
+            });
+            if ground == "water" {
+                flood(&mut sim, 10, 10);
+            }
+            let position = &mut sim.substrate.entities.get_mut(mcv).unwrap().position;
+            let mut at = crate::sim::movement::ground_pose::position_world_coord(position);
+            at.z += lift;
+            position.put_location(at);
+            let before = sim.substrate.entities.keys_sorted();
+            kill(&mut sim, &rules, mcv, ORDINARY);
+
+            let crew = new_ids(&sim, &before);
+            assert_eq!(crew.len(), usize::from(escapes), "{context}");
+            for id in crew {
+                let crewman = sim.substrate.entities.get(id).unwrap();
+                assert!(!sim.entities().in_limbo(id), "{context}");
+                assert_eq!(
+                    (crewman.position.rx(), crewman.position.ry()),
+                    (10, 10),
+                    "{context}"
+                );
+            }
+            let owner = sim.interner.intern("AlliedHuman");
+            let statistics = sim.houses.get(&owner).unwrap().stats();
+            assert_eq!(statistics.units_lost(), 1, "{context}: only the vehicle");
+        }
+    }
+}
+
+/// The crewman's Can_Enter_Cell alone: at level -1 a bridge cell answers for
+/// its deck, even to a crewman under it (`0x004D9E3E..0x004D9E5C`,
+/// `0x0051C0FB..0x0051C136`), it is skipped while `[0x00A8E7AC]` is raised
+/// (`0x005F4F1B`), and a refusal keeps only the constructor's draw.
+#[test]
+fn an_off_floor_crewman_is_refused_by_a_vehicle_on_the_plane_he_would_enter() {
+    const VEHICLE: u8 = crate::sim::cell_kernel::INFANTRY_OCCUPATION_VEHICLE_BIT;
+    let rules = rules();
+    for (bridge, on_bridge, ground_bits, deck_bits, scoped, admitted) in [
+        (false, false, 0, 0, false, true),
+        (false, false, VEHICLE, 0, false, false),
+        (false, false, 0, VEHICLE, false, true),
+        (false, false, VEHICLE, 0, true, true),
+        (true, true, 0, 0, false, true),
+        (true, true, VEHICLE, 0, false, true),
+        (true, true, 0, VEHICLE, false, false),
+        (true, true, 0, VEHICLE, true, true),
+        (true, false, 0, VEHICLE, false, false),
+    ] {
+        let context = format!(
+            "bridge {bridge}, on it {on_bridge}, {ground_bits:#x}/{deck_bits:#x}, scoped {scoped}"
+        );
+        let mut sim = sim_on_arena(31, &rules);
+        if bridge {
+            // A deck over water: the land under it does not matter.
+            flood(&mut sim, 15, 15);
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+            let cell = terrain.cell_mut_for_test(15, 15).unwrap();
+            cell.bridge_facts.raw_flags |= crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+            cell.has_bridge_deck = true;
+            cell.bridge_walkable = true;
+            cell.bridge_deck_level = cell.level + 4;
+        }
+        sim.substrate
+            .raw_cell_occupation
+            .mark_ground(15, 15, ground_bits);
+        sim.substrate
+            .raw_cell_occupation
+            .mark_deck(15, 15, deck_bits);
+        let owner = sim.interner.intern("Americans");
+        let exact = CrewUnlimbo::Exact {
+            rx: 15,
+            ry: 15,
+            z: if on_bridge { 4 } else { 0 },
+            raw_z: Some(if on_bridge { 416 } else { 2 }),
+            sub_x: SimFixed::from_num(94),
+            sub_y: SimFixed::from_num(147),
+            on_bridge,
+        };
+        let mut constructor_only = sim.scenario_rng.clone();
+        constructor_only.next_u32();
+        let construct = |sim: &mut Simulation| {
+            sim.construct_crew(&rules, "E1", owner, exact, &mut FrameEffects::default())
+        };
+        let id = if scoped {
+            sim.with_object_placement_scope(construct)
+        } else {
+            construct(&mut sim)
+        };
+        assert_eq!(id.is_some(), admitted, "{context}");
+        assert_eq!(new_ids(&sim, &[]).len(), usize::from(admitted), "{context}");
+        assert_eq!(
+            sim.scenario_rng.state(),
+            constructor_only.state(),
+            "{context}"
+        );
+    }
+}
