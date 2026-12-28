@@ -1768,3 +1768,8 @@ impl NuclearImpact<'_> {
             })
     }
 }
+
+/// The same owner and type checks used by the Eaten mission.
+pub fn accepts_salvage(sim: &Simulation, rules: &RuleSet, building: u64, unit: u64) -> bool {
+    sim.can_grind_techno(building, unit, rules)
+}

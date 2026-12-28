@@ -307,24 +307,38 @@ pub(crate) fn manage(
         && frame.saturating_sub(o.frame) <= 900);
     let old = old.filter(|(_, o)| o.kind == STAGE_MUTATION);
     if let Some((_, o)) = collecting {
-        let center = decode_cell_key(o.target);
         state.orders.insert(id, o);
-        for u in &mut view.own {
-            if u.in_team || u.type_id != output || u.docked {
-                continue;
-            }
-            let sent = state
-                .orders
-                .get(&u.id)
-                .is_some_and(|l| l.kind == ENTER && l.target == id);
-            if sent || (frame.saturating_sub(o.frame) <= 180 && area.covers(center, u.cell)) {
-                if u.mission != Some(MissionType::Eaten) {
-                    orders.recycle(state, u, id);
-                }
-                orders.hold(u.id);
-                u.in_team = true;
-            }
+    }
+    // The blast identifies new products only briefly. A dispatched unit
+    // keeps its own trip, even when training the next batch has started.
+    // A grinder can take the whole group at once.
+    for u in &mut view.own {
+        if u.type_id != output {
+            continue;
         }
+        let trip = state.orders.get(&u.id).copied()
+            .filter(|l| l.kind == ENTER && l.target == id);
+        let converted = collecting.is_some_and(|(_, o)| {
+            frame.saturating_sub(o.frame) <= 180 && area.covers(decode_cell_key(o.target), u.cell)
+        });
+        if (trip.is_none() && !converted)
+            || (u.in_team && (trip.is_none() || crate::sim::commander_bridge::in_team(sim, u.id)))
+            || !crate::sim::commander_bridge::accepts_salvage(sim, rules, id, u.id)
+        {
+            continue;
+        }
+        let en_route = u.mission == Some(MissionType::Eaten)
+            && sim.entities().get(u.id).is_some_and(|e| e.navigation.nav_com().is_some());
+        if !u.docked && !en_route
+            && trip.is_none_or(|last| frame.saturating_sub(last.frame) >= 90)
+        {
+            // A dropped destination can leave an Eaten or Move mission
+            // behind. Let the normal click path replace the stale order.
+            state.orders.remove(&u.id);
+            orders.recycle(state, u, id);
+        }
+        orders.hold(u.id);
+        u.in_team = true;
     }
     let eta = charge.map_or(1200, |r| r.1);
     let rival = sim
@@ -796,6 +810,32 @@ RechargeTime=5
         }
     }
     #[test]
+    fn a_late_product_keeps_its_trip_after_the_collection_window() {
+        let rules = fixture();
+        let mut sim = rival_arena_with_size(&rules, 5, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        sim.session_mut_for_test().game_options_mut_for_test().super_weapons = true;
+        let owner = sim.interner().get("Russians").unwrap();
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let plant = sim.spawn_object("RECYCLE", "Russians", 12, 12, 0, &rules).unwrap();
+        let late = sim.spawn_object("HULK", "Russians", 25, 26, 0, &rules).unwrap();
+        let other = sim.spawn_object("HULK", "Russians", 25, 28, 0, &rules).unwrap();
+        let mut view = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+        view.frame = 1200;
+        let mut state = ArmyState::default();
+        state.orders.insert(plant, LastOrder {kind: COLLECT_MUTANTS, target: cell_key((18,18)), frame: 1});
+        state.orders.insert(late, LastOrder {kind: ENTER, target: plant, frame: 90});
+        let mut orders = Orders::new(owner, 1200, 1200);
+        manage(&sim, &rules, &mut view, &profiles, &mut state, &mut orders,
+            &PlayerBuildRoster::of(&sim, &rules, owner));
+        assert!(orders.held(late));
+        assert!(!orders.held(other));
+        assert_eq!(state.orders[&late].frame, 1200);
+        assert_eq!(orders.groups().len(), 1);
+    }
+
+    #[test]
     fn workers_need_no_training_or_move_orders() {
         run_conversion(true, true);
     }
@@ -1001,11 +1041,15 @@ RechargeTime=5
         );
         let before = available_money(sim.houses(), owner);
         let mut dispatched = 0;
+        let mut peak = 0;
         for tick in 0..4000 {
             sim.advance_tick(&[], Some(&rules), None, None, 33);
             if tick % 15 == 0 {
                 let orders = run(&sim, &mut state);
-                dispatched += orders.iter().flatten().count();
+                let sent = orders.iter().flatten().filter(|e| matches!(e.payload,
+                    Command::MegaMission { mission: MissionType::Eaten, .. })).count();
+                peak = peak.max(sent);
+                dispatched += sent;
                 sim.apply_house_order_groups(
                     orders,
                     &rules,
@@ -1013,6 +1057,7 @@ RechargeTime=5
                 );
             }
         }
+        assert!(peak > 1, "batch was serialized, peak {peak}");
         assert!(dispatched >= MIN_BATCH.min(count as usize), "sent {dispatched}");
         assert_eq!(available_money(sim.houses(), owner) - before, count * 250);
     }
