@@ -1421,7 +1421,7 @@ pub(crate) fn choose_building(
         owner,
         -1,
         registry,
-        Some(type_tech_levels),
+        Some((type_tech_levels, power_states)),
     ) else {
         ai_observation::record_transition(owner, "building", "no_open_plan_node", None, 0, 0, 0);
         return;
@@ -1441,7 +1441,7 @@ pub(crate) fn choose_building(
             owner,
             -1,
             registry,
-            Some(type_tech_levels),
+            Some((type_tech_levels, power_states)),
         ) else {
             ai_observation::record_transition(
                 owner,
@@ -2661,21 +2661,32 @@ fn exit_building_placement(
             // AI's commander plays puts a tech building where it is safest from what
             // it knows (`sim::ai_tech_sites`).
             ore_site.or_else(|| {
-                crate::sim::ai_tech_sites::tech_site(
-                    sim.playfield_bounds(),
-                    sim.object_placement_scope_depth(),
-                    &sim.substrate,
-                    &sim.interner,
-                    &sim.terrain_objects,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &sim.house_alliances,
-                    &sim.houses,
-                    &sim.map,
+                let test = OpenSiteTest {
+                    bounds: sim.playfield_bounds(),
+                    placement_depth: sim.object_placement_scope_depth(),
+                    substrate: &sim.substrate,
+                    interner: &sim.interner,
+                    terrain_objects: &sim.terrain_objects,
+                    session: &sim.session,
+                    debug_tools: &sim.debug_tools,
+                    alliances: &sim.house_alliances,
+                    houses: &sim.houses,
+                    map: &sim.map,
+                    terrain: sim.map.resolved_terrain.as_ref()?,
                     rules,
                     owner,
                     ty,
-                )
+                };
+                gap_site(&test, &sim.power_states, &sim.ext_modules)
+                    .or_else(|| {
+                        let control = !module_claims(
+                            test.houses,
+                            &sim.ext_modules,
+                            owner,
+                            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+                        );
+                        crate::sim::ai_tech_sites::tech_site(&test, control)
+                    })
             })
         };
         if let Some(open) = vera_site
@@ -3238,6 +3249,227 @@ impl OpenSiteTest<'_> {
         }
         Some((sx, sy))
     }
+}
+
+/// An asset counts once, only when the new field finishes concealing
+/// all cells of its foundation that are still exposed.
+struct ExposedBuilding {
+    cells: Vec<(i32, i32)>,
+    cost: i32,
+}
+
+pub(crate) fn gap_site(
+    test: &OpenSiteTest<'_>,
+    power: &PowerStates,
+    modules: &ExtModules,
+) -> Option<(i16, i16)> {
+    use crate::sim::vision::{GapGeneratorSource, conceal_area_centre};
+    let ty = test.ty;
+    let owner = test.owner;
+    if !ty.gap_generator
+        || ty.gap_radius_in_cells <= 0
+        || ty.naval
+        || ty.wall
+        || ty.gate
+        || ty.building_upgrade().host().is_some()
+    {
+        return None;
+    }
+    let house = test.houses.get(&owner)?;
+    if !house.plays_commander()
+        || !house.ai_rules(test.rules).vera_brain_tuning()?.next_gen
+        || module_claims(
+            test.houses,
+            modules,
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+        )
+    {
+        return None;
+    }
+    let center = match house.base_plan_center() {
+        (0, 0) => house.base_origin(),
+        at => at,
+    };
+    let center = (i32::from(center.0), i32::from(center.1));
+    let entities = &test.substrate.entities;
+    let mut existing = Vec::new();
+    let mut assets = Vec::new();
+    for &id in house.base_projection().buildings() {
+        let Some((building, hot)) = entities.get_with_hot(id) else {
+            continue;
+        };
+        let status = hot.status();
+        if building.owner() != owner
+            || !status.is_live_on_map(hot.is_alive())
+            || status.is_dying()
+            || building.building_down(hot.mission())
+            || hot.mission().queued().known() == Some(MissionType::Selling)
+        {
+            continue;
+        }
+        let Some(t) = crate::sim::world::entity_object_type(test.interner, building, test.rules)
+        else {
+            continue;
+        };
+        if t.gap_generator {
+            // Let the field under construction come online before
+            // committing to another one for the same buildings.
+            if building.building_up(hot.mission()) || building.in_construction_bstate() {
+                return None;
+            }
+            if crate::sim::world::building_operational_state(
+                entities,
+                test.interner,
+                power,
+                test.session.binary_frame(),
+                id,
+                test.rules,
+            ) != Some(true)
+            {
+                continue;
+            }
+            let loc = crate::sim::movement::ground_pose::object_location(
+                building,
+                status.on_bridge(),
+                Some(test.terrain),
+            );
+            let (x, y) = conceal_area_centre([loc.x, loc.y, loc.z]);
+            let radius = if building.gap_supercharged() {
+                t.super_gap_radius_in_cells
+            } else {
+                t.gap_radius_in_cells
+            };
+            existing.push(GapGeneratorSource {
+                stable_id: id,
+                owner,
+                rx: x as u16,
+                ry: y as u16,
+                radius,
+            });
+        } else if !t.wall
+            && !t.gate
+            && !t.naval
+            && !t.is_base_defense
+            && !t.invisible_in_game
+            // A building that grants sight to all players can reveal
+            // its own position even while a field is running.
+            && !t.reveal_to_all
+            && t.cost > 0
+            && t.foundation.valid()
+            && let Some(cells) = gap_foundation(
+                test.terrain,
+                (building.position.rx(), building.position.ry()),
+                &t.foundation,
+            )
+        {
+            assets.push(ExposedBuilding {
+                cells,
+                cost: t.cost,
+            });
+        }
+    }
+    let providers = crate::sim::production::BuildAreaProviders::of(
+        &test.substrate.occupancy,
+        entities,
+        test.interner,
+        test.session,
+        test.debug_tools,
+        test.alliances,
+        test.houses,
+        test.rules,
+        owner,
+    );
+    let walls = crate::sim::ai_tech_sites::ring_walls(test);
+    let level = test.level(center.0, center.1);
+    gap_search(
+        center,
+        assets,
+        &existing,
+        |x, y| {
+            let (a, b) = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
+            if !providers.admits(ty, a, b) {
+                return None;
+            }
+            let z = test.level(x, y) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
+            let (rx, ry) = conceal_area_centre([x * 256 + 128, y * 256 + 128, z]);
+            Some(GapGeneratorSource {
+                stable_id: 0,
+                owner,
+                rx: rx as u16,
+                ry: ry as u16,
+                radius: ty.gap_radius_in_cells,
+            })
+        },
+        |x, y| test.admits_cached(x, y, level, Some(&providers), walls.as_ref()),
+    )
+}
+
+/// A building stays visible if any tile is visible. At odd elevations
+/// a tile can show through either of two cells on the shroud grid.
+fn gap_foundation(
+    terrain: &ResolvedTerrainGrid,
+    anchor: (u16, u16),
+    foundation: &crate::rules::foundation::Foundation,
+) -> Option<Vec<(i32, i32)>> {
+    let mut cells = Vec::new();
+    for (dx, dy) in foundation.cell_offsets() {
+        let at = (
+            anchor.0.checked_add_signed(dx)?,
+            anchor.1.checked_add_signed(dy)?,
+        );
+        let (first, second) = crate::sim::vision::cell_shroud_lattice(terrain, at);
+        for id in std::iter::once(first).chain(second) {
+            // A field cannot guarantee concealment on a missing map cell.
+            if let crate::map::cell_index::NativeCellIdentity::Dummy = id {
+                return None;
+            }
+            let (x, y) = terrain.native_cell_coord(id);
+            cells.push((i32::from(x), i32::from(y)));
+        }
+    }
+    (!cells.is_empty()).then_some(cells)
+}
+
+fn gap_search(
+    center: (i32, i32),
+    mut assets: Vec<ExposedBuilding>,
+    existing: &[crate::sim::vision::GapGeneratorSource],
+    project: impl Fn(i32, i32) -> Option<crate::sim::vision::GapGeneratorSource>,
+    legal: impl Fn(i32, i32) -> Option<(i16, i16)>,
+) -> Option<(i16, i16)> {
+    for asset in &mut assets {
+        asset
+            .cells
+            .retain(|&(x, y)| !existing.iter().any(|field| field.covers(x, y)));
+    }
+    assets.retain(|asset| !asset.cells.is_empty());
+    if assets.len() < 3 {
+        return None;
+    }
+    let mut best = None;
+    for dx in -OPEN_SITE_REACH..=OPEN_SITE_REACH {
+        for dy in -OPEN_SITE_REACH..=OPEN_SITE_REACH {
+            let (x, y) = (center.0 + dx, center.1 + dy);
+            let Some(field) = project(x, y) else { continue };
+            let mut value = 0_i64;
+            let mut count = 0;
+            for asset in &assets {
+                if asset.cells.iter().all(|&(cx, cy)| field.covers(cx, cy)) {
+                    count += 1;
+                    value += i64::from(asset.cost);
+                }
+            }
+            let key = (value, count, -(dx * dx + dy * dy));
+            if count >= 3
+                && best.is_none_or(|(old, _)| key > old)
+                && let Some(cell) = legal(x, y)
+            {
+                best = Some((key, cell));
+            }
+        }
+    }
+    best.map(|(_, cell)| cell)
 }
 
 /// VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): the site of a
@@ -4204,7 +4436,7 @@ pub(crate) fn find_node_with(
     owner: InternedId,
     wanted: i32,
     registry: Option<&OverlayTypeRegistry>,
-    type_tech_levels: Option<&TypeTechLevels>,
+    planning: Option<(&TypeTechLevels, &PowerStates)>,
 ) -> Option<usize> {
     let policy = session.rule_policy().ai_base();
     let tech_walls = crate::sim::ai_tech_sites::tech_walls_enabled(&*houses, rules, owner);
@@ -4259,7 +4491,7 @@ pub(crate) fn find_node_with(
             if node.type_or_control == -1 && !node.filled {
                 let house = houses.get(&owner)?;
                 if *capped.get_or_insert_with(|| {
-                    type_tech_levels.is_some_and(|type_tech_levels| {
+                    planning.is_some_and(|(type_tech_levels, _)| {
                         crate::sim::ai_base_defense::capped_defenses_wait(
                             &substrate.entities,
                             interner,
@@ -4293,8 +4525,8 @@ pub(crate) fn find_node_with(
                     .get(&owner)
                     .is_some_and(|house| house.commander_caps_towers(rules))
                 && crate::sim::ai_tower_caps::tower(rules, ty).is_some()
-                && !towers
-                    .get_or_insert_with(|| {
+                && !{
+                    let caps = towers.get_or_insert_with(|| {
                         crate::sim::ai_tower_caps::Towers::of_house(
                             &substrate.entities,
                             interner,
@@ -4303,8 +4535,16 @@ pub(crate) fn find_node_with(
                             owner,
                             session.binary_frame(),
                         )
-                    })
-                    .allows(rules, ty)
+                    });
+                    if let Some((_, grid)) = planning
+                        && houses.get(&owner)?.vera_commander().and_then(|s| s.wanted_building)
+                            == Some(node.type_or_control)
+                    {
+                        caps.allows_request(rules, ty, grid.get(&owner), session.binary_frame())
+                    } else {
+                        caps.allows(rules, ty)
+                    }
+                }
                 && !node_satisfied(substrate, overlays, rules, owner, &node, registry)
             {
                 index += 1;

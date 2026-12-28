@@ -49,6 +49,8 @@ mod claims;
 mod cooperation;
 mod formation;
 mod fronts;
+pub(super) mod oil_post;
+mod primary;
 #[cfg(all(test, tests_sim_commander))]
 use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
@@ -1434,11 +1436,17 @@ pub(crate) fn think_keeping(
     state
         .unreachable
         .retain(|id| memory.objects.contains_key(id));
-    let resting = if tuning.next_gen {
+    let mut resting = if tuning.next_gen {
         recovery::pull_back(sim, rules, view, profiles, state, orders)
     } else {
         BTreeSet::new()
     };
+    let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
+        crate::sim::commander_bridge::IncomePosts::read(sim.entities(), sim.interner(), rules, house)
+    });
+    if let Some(posts) = &posts {
+        oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
+    }
     if tuning.next_gen {
         charge_defenses(sim, view, profiles, state, orders);
     }
@@ -1763,9 +1771,14 @@ pub(crate) fn think_keeping(
     if distance_sq(rally, state.rally) > 16 || orders.blocks_ground_cell(state.rally, true) {
         state.rally = rally;
     }
+    // Keep the post's local rally separate from the army's common rally.
+    let post_rally = posts.as_ref().filter(|posts| {
+        !sim.uses_per_factory_commands(rules, view.owner) && oil_post::has_home(view, profiles, posts)
+    });
     let producers: Vec<u64> = view
         .own
         .iter()
+        .filter(|b| post_rally.is_none_or(|p| !oil_post::local(p, profiles, b)))
         .filter(|object| {
             profiles.get(object.type_id).is_some_and(|p| {
                 matches!(
@@ -1788,6 +1801,20 @@ pub(crate) fn think_keeping(
         || frame % 900 < tuning.think_frames.max(1) as u32)
     {
         state.factories_rally = state.rally;
+        if tuning.next_gen && producers.len() >= 2 && let Some(zones) = sim.zone_grid() {
+            primary::LandFactories {
+                entities: sim.entities(),
+                interner: sim.interner(),
+                production: sim.production(),
+                zones,
+                rules,
+            }
+            .select(view, profiles, state.rally, &producers, orders, |category, id| {
+                crate::sim::production::factories_able_to_take(
+                    sim, rules, sim.interner().resolve(view.owner), category.build_type(id),
+                )
+            });
+        }
         orders.rally(producers, state.rally);
     }
 
@@ -3686,13 +3713,13 @@ fn advance_with_team(
             missions(&group)
         ));
     }
-    // Long-range ground siege units focus visible defenses/power plants at
-    // standoff range while the main screen advances in front.
-    let firing = tactics::focus_siege_standoff(sim, view, profiles, tuning, state, orders, &group);
-    if tuning.next_gen && !firing.is_empty() {
-        escorts::cover(sim, view, profiles, state, orders, &group, &firing);
-    }
+    // The artillery can clear a defended position before the escorts move on.
+    let firing = tactics::focus_siege_standoff(sim, rules, view, profiles, tuning, state, orders, &group);
     let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
+    if tuning.next_gen && tuning.multi_tactics {
+        let goal = if close { target_cell } else { state.step };
+        escorts::advance(sim, view, profiles, state, orders, &group, &firing, goal);
+    }
     if tuning.next_gen {
         let contested = !local.is_empty();
         let on_site = close

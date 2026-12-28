@@ -1295,15 +1295,12 @@ pub(super) fn berserk_step(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get_mut_if(id, |entity| entity.berserk().is_active()) else {
-        return;
-    };
-    if !entity
-        .berserk_if_stored_mut()
-        .is_some_and(|berserk| berserk.count_down())
-    {
+    if !entities.count_down_berserk(id) {
         return;
     }
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
     let owner = entity.owner();
     let _ = crate::sim::mission::authority::leave_target_represented(
         &*entities,
@@ -1992,7 +1989,11 @@ pub(in crate::sim::world) fn retained_target(
         && target_scan::weapon_at_index(entities, interner, rules, entity.stable_id(), 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault);
-    (engineer || overpowers || occupiable || entity.berserk().is_active()).then_some(watch)
+    (engineer
+        || overpowers
+        || occupiable
+        || entities.berserk_is_active(entity.stable_id()))
+    .then_some(watch)
 }
 
 /// Whether `house`'s objects keep an own or allied target as a human house's

@@ -651,11 +651,9 @@ pub fn click_order_receivers(entities: &EntityStore, selection: &[u64], ares: bo
         .iter()
         .copied()
         .filter(|&id| {
-            !entities
-                .get_with_status(id)
-                .is_some_and(|(entity, status)| {
-                    entity.berserk().is_active() || (ares && status.is_offline())
-                })
+            !entities.get_with_status(id).is_some_and(|(_, status)| {
+                entities.berserk_is_active(id) || (ares && status.is_offline())
+            })
         })
         .collect()
 }

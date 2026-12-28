@@ -435,6 +435,54 @@ pub(crate) fn create_effect(
     );
 }
 
+/// Ares `BuildingClass_FireLaser` (`Ares.dll 10016490`, hook `0x44ABD0`):
+/// an `IsElectricBolt=` support weapon creates its bolt with `CreateBolt`
+/// (which gives it the weapon's Ares extension) and fires it from the
+/// supplied endpoints with `z_adjust = 0` (`EBolt::Fire(source, target, 0)`).
+/// It has no owner and keeps the `WeaponSlot` only for Ares's own bookkeeping.
+pub(crate) fn support_bolt(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    main_rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    effect_anims: &EffectAnims,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    alpha_shapes: &mut AlphaShapes,
+    binary_frame: u32,
+    rules: &crate::rules::ruleset::RuleSet,
+    from: ProjectileCoord,
+    to: ProjectileCoord,
+    weapon: &crate::rules::weapon_type::WeaponType,
+) {
+    emit(
+        substrate,
+        interner,
+        terrain_objects,
+        main_rng,
+        native_unique_ids_slot,
+        lifecycle_outputs,
+        lifecycle_test_events,
+        projectiles,
+        effect_anims,
+        terrain,
+        shared_cell_dummy,
+        alpha_shapes,
+        binary_frame,
+        rules,
+        from,
+        to,
+        0,
+        weapon,
+        None,
+        true,
+    );
+}
+
 /// `ares_ext` is whether the bolt carries the weapon's Ares WeaponTypeExt.
 fn emit(
     substrate: &mut ObjectSubstrate,

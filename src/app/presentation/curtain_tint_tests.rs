@@ -449,7 +449,6 @@ fn phobos_non_building_shp_colour_words_rebuild_the_curtain_and_berserk_parts() 
     let word = |category, kind, berserk, shield, marked| {
         let mut entity =
             GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
-        entity.berserk_mut().set_active_for_test(berserk);
         entity.set_invulnerability(Some(InvulnerabilityState::new(
             CdTimer::from_raw(1000, 100),
             shield,
@@ -458,7 +457,7 @@ fn phobos_non_building_shp_colour_words_rebuild_the_curtain_and_berserk_parts() 
             entity.seldom.airstrike.set_test_marker(Some(99));
         }
         shp_colour_word(
-            &ObjectRecord::of_test_in(&entity, None, &rules),
+            &ObjectRecord::of_test_in_with_berserk(&entity, None, &rules, berserk),
             &sim,
             &rules,
             || false,
@@ -535,13 +534,12 @@ fn phobos_non_building_shp_colour_words_rebuild_the_curtain_and_berserk_parts() 
     let stock_word = |category, kind, shield| {
         let mut entity =
             GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
-        entity.berserk_mut().set_active_for_test(true);
         entity.set_invulnerability(Some(InvulnerabilityState::new(
             CdTimer::from_raw(1000, 100),
             shield,
         )));
         shp_colour_word(
-            &ObjectRecord::of_test_in(&entity, None, &stock),
+            &ObjectRecord::of_test_in_with_berserk(&entity, None, &stock, true),
             &sim,
             &stock,
             || false,
@@ -615,7 +613,6 @@ fn phobos_voxel_colour_words_rebuild_unit_and_aircraft_arms() {
     let word = |category, kind, berserk, shield, marked| {
         let mut entity =
             GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
-        entity.berserk_mut().set_active_for_test(berserk);
         entity.set_invulnerability(Some(InvulnerabilityState::new(
             CdTimer::from_raw(1000, 100),
             shield,
@@ -624,7 +621,7 @@ fn phobos_voxel_colour_words_rebuild_unit_and_aircraft_arms() {
             entity.seldom.airstrike.set_test_marker(Some(99));
         }
         let (_, light) = unit_voxel_effect_light(
-            &ObjectRecord::of_test_in(&entity, None, &rules),
+            &ObjectRecord::of_test_in_with_berserk(&entity, None, &rules, berserk),
             [1.; 3],
             PaletteLight::color_scheme([1000; 3], 1000),
             Some(&rules),
@@ -694,13 +691,12 @@ fn phobos_voxel_colour_words_rebuild_unit_and_aircraft_arms() {
     let stock_word = |category, kind, shield| {
         let mut entity =
             GameEntity::test_default_of_category(1, kind, "Americans", 10, 10, category);
-        entity.berserk_mut().set_active_for_test(true);
         entity.set_invulnerability(Some(InvulnerabilityState::new(
             CdTimer::from_raw(1000, 100),
             shield,
         )));
         let (_, light) = unit_voxel_effect_light(
-            &ObjectRecord::of_test_in(&entity, None, &stock),
+            &ObjectRecord::of_test_in_with_berserk(&entity, None, &stock, true),
             [1.; 3],
             PaletteLight::color_scheme([1000; 3], 1000),
             Some(&stock),
@@ -803,7 +799,7 @@ fn infantry_shp_material_matches_original_gi_draws() {
     let rows = native["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 8);
     for row in rows {
-        let mut gi = GameEntity::test_default_of_category(
+        let gi = GameEntity::test_default_of_category(
             1,
             "E1",
             "Computer1",
@@ -811,9 +807,8 @@ fn infantry_shp_material_matches_original_gi_draws() {
             20,
             EntityCategory::Infantry,
         );
-        gi.berserk_mut()
-            .set_active_for_test(row["input"]["berserk"].as_bool().unwrap());
-        let gi = ObjectRecord::of_test(&gi);
+        let berserk = row["input"]["berserk"].as_bool().unwrap();
+        let gi = ObjectRecord::of_test_with_berserk(&gi, berserk);
         let light = body_palette_light(&grid, (10, 20), body_extra_light(&gi, rules, &sim, None));
         let (_, light) = techno_effect_light(&gi, [1.; 3], light, &sim, None, TechnoDraw::Shape);
         assert_eq!(
@@ -938,7 +933,7 @@ fn ordinary_stock_gas_refresh_and_expiry_reach_the_infantry_shp_material() {
                 assert_eq!(sim.interner().resolve(shot.weapon_id), "ChaosAttack");
                 gas_shots.push(step);
             }
-            let (entity, core) = sim
+            let (_entity, core) = sim
                 .entities()
                 .get_with_core(gi)
                 .expect("gas does not kill the GI");
@@ -946,7 +941,7 @@ fn ordinary_stock_gas_refresh_and_expiry_reach_the_infantry_shp_material() {
                 core.health().current(),
                 rules.object("E1").unwrap().strength
             );
-            let now = entity.berserk().is_active();
+            let now = sim.entities().berserk_is_active(gi);
             if now != active {
                 transitions.push((step, now));
                 active = now;
@@ -1234,8 +1229,12 @@ fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
         CdTimer::from_raw(1050, 1000),
         InvulnKind::IronCurtain,
     )));
-    unit.berserk_mut().set_active_for_test(true);
+    let unit_id = unit.stable_id();
     sim.entities_mut_for_test().insert(unit);
+    sim.entities_mut_for_test().set_berserk_for_test(
+        unit_id,
+        crate::sim::combat::BerserkState::for_test(true, 0),
+    );
 
     let type_id = sim.interner_mut_for_test().intern("DEPLOY");
     let descriptor = AnimClassSpawnDescriptor {

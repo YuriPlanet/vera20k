@@ -15,7 +15,6 @@ impl Attachments {
         capture_manager: None,
         parasite: FootParasite::UNLINKED,
         invulnerability: None,
-        berserk: BerserkState::CALM,
         flight_attitude: FlightAttitude::LEVEL,
         sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,
@@ -36,7 +35,7 @@ impl Default for Attachments {
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
     /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, berserk, cloak, passenger role, lift, temporal, gattling, EMP,
+    /// parasite, cloak, passenger role, lift, temporal, gattling, EMP,
     /// fall) is guaranteed to hold its default value.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
@@ -110,24 +109,6 @@ impl GameEntity {
     /// The curtain slot itself, for a writer that installs a state in it.
     pub fn invulnerability_slot_mut(&mut self) -> &mut Option<InvulnerabilityState> {
         &mut self.attachments_mut().invulnerability
-    }
-
-    /// The berserk status and countdown.
-    #[inline]
-    pub fn berserk(&self) -> BerserkState {
-        self.attachments().berserk
-    }
-
-    #[inline]
-    pub fn berserk_mut(&mut self) -> &mut BerserkState {
-        &mut self.attachments_mut().berserk
-    }
-
-    #[inline]
-    pub fn berserk_if_stored_mut(&mut self) -> Option<&mut BerserkState> {
-        self.attachments
-            .as_deref_mut()
-            .map(|fields| &mut fields.berserk)
     }
 
     /// The approach pitch.

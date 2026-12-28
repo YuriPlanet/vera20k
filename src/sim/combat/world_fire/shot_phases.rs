@@ -310,10 +310,9 @@ pub(super) fn rearm_firer(
 pub(super) fn berserk_rearm(
     rules: &RuleSet,
     obj: &ObjectType,
-    firer: &crate::sim::game_entity::GameEntity,
+    berserk: bool,
     rof: i32,
 ) -> i32 {
-    let berserk = firer.berserk().is_active();
     if !rules.ares() {
         return fireat_rearm_frames(rof, berserk);
     }

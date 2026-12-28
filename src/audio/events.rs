@@ -241,6 +241,13 @@ pub enum GameSoundEvent {
         sound_id: SoundName,
         source: Option<SoundSource>,
     },
+    /// [`Self::VocAt`] for one player alone, about something of their own: the
+    /// repair wrench's click, a sale, a crate picked up
+    /// ([`Self::is_own_cue`]).
+    OwnCue {
+        sound_id: SoundName,
+        source: SoundSource,
+    },
     /// One independent `VocClass::PlayAtCoord750E20` request. Unlike
     /// direct7509E0, it retains its source and re-drives/reaps at750EC0.
     /// Selected damage callers702760/7027A9/442706 use this route.
@@ -440,6 +447,7 @@ impl GameSoundEvent {
             | Self::CloakSound { sound_id, .. }
             | Self::WallCrushed { sound_id, .. }
             | Self::VocAt { sound_id, .. }
+            | Self::OwnCue { sound_id, .. }
             | Self::VocAtCoord { sound_id, .. }
             | Self::UiSound { sound_id }
             | Self::CreditTick { sound_id }
@@ -475,6 +483,17 @@ impl GameSoundEvent {
         }
     }
 
+    /// Whether only the player hears this, about something of their own: a
+    /// promotion, a building garrisoned or an [`Self::OwnCue`]. It plays where
+    /// it happened but belongs to the interface, so Distance Sound leaves it
+    /// be.
+    pub fn is_own_cue(&self) -> bool {
+        matches!(
+            self,
+            Self::OwnCue { .. } | Self::UnitPromoted { .. } | Self::BuildingGarrisonedSfx { .. }
+        )
+    }
+
     /// Get the positional source for spatial audio, if this event has one.
     pub fn source(&self) -> Option<SoundSource> {
         match self {
@@ -495,7 +514,7 @@ impl GameSoundEvent {
             | Self::ChuteSound { source, .. }
             | Self::BridgeRepaired { source, .. }
             | Self::SuperWeaponActivated { source, .. } => *source,
-            Self::VocAtCoord { source, .. } => Some(*source),
+            Self::OwnCue { source, .. } | Self::VocAtCoord { source, .. } => Some(*source),
             _ => None,
         }
     }

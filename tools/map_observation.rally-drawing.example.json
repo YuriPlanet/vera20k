@@ -1,5 +1,5 @@
 {
-  "schema_version": "vera20k.map-observation-profile.v2",
+  "schema_version": "vera20k.map-observation-profile.v3",
   "launch": {
     "mode": {
       "class": "Battle",
@@ -148,7 +148,10 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "DeployMcv": {
-          "entity_id": 1371
+          "entity_id": {
+            "type_id": "AMCV",
+            "owner": "VERA-OBSERVER"
+          }
         }
       }
     },
@@ -157,7 +160,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 272
+          "type_id": "GAPOWR"
         }
       }
     },
@@ -166,7 +169,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 272,
+          "type_id": "GAPOWR",
           "rx": 31,
           "ry": 89
         }
@@ -177,7 +180,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 275
+          "type_id": "GAPILE"
         }
       }
     },
@@ -186,7 +189,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 275,
+          "type_id": "GAPILE",
           "rx": 31,
           "ry": 85
         }
@@ -197,7 +200,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 127
+          "type_id": "E1"
         }
       }
     },
@@ -206,7 +209,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 127
+          "type_id": "E1"
         }
       }
     },
@@ -218,7 +221,10 @@
           "rx": 35,
           "ry": 89,
           "producer_ids": [
-            1477
+            {
+              "type_id": "GAPILE",
+              "owner": "VERA-OBSERVER"
+            }
           ]
         }
       }
@@ -229,7 +235,10 @@
       "payload": {
         "Select": {
           "entity_ids": [
-            1477
+            {
+              "type_id": "GAPILE",
+              "owner": "VERA-OBSERVER"
+            }
           ],
           "additive": false
         }

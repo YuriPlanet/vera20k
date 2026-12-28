@@ -1325,6 +1325,41 @@ sign-in. A ticket that could not be exchanged, or a sign-in the lobby refused, o
 normal sign-in form with `VERA:LauncherSignInFailed` and drops the launcher's sign-in
 for the rest of the run; unticking Remember password drops it too.
 
+## The mod library
+
+The service may keep a mod library: mods its operator adds, each kept once as a ZIP under its
+SHA-256. Both reads are public, need no session and also answer HEAD, or 503
+`service_unavailable` when the library's storage fails. A service without a library does not
+have these paths.
+
+`GET /v1/mods/catalog` returns `{mods:[…]}`, one entry for each mod:
+
+| Field | Meaning |
+|---|---|
+| `id` | Names the mod from one version to the next |
+| `name`, `version` | `Name=` and `Version=` of its `mod.ini` |
+| `author`, `about`, `terms`, `needs` | The same file's other lines, where it has them. `needs` is the oldest VERA20k that plays the mod |
+| `extensions` | The extensions its `mod.ini` turns on, where it does |
+| `file_name` | The ZIP's name. Without `.zip` it names the mod's folder in the player's `Mods` |
+| `sha256`, `byte_length` | The ZIP's checksum, in lower-case hex, and its length |
+| `installed_length` | The length of the files in it |
+| `previous` | The SHA-256 of the version before, where there was one |
+| `updated_at` | When it was published, in Unix seconds |
+
+The answer carries an `ETag` and is 304 for a matching `If-None-Match`, weak or not. A game
+leaves out an entry it cannot use, so later kinds can be added.
+
+`GET /v1/mods/files/<sha256>` downloads the ZIP. `Range: bytes=<from>-` returns the rest of it
+from that byte on (206 with `Content-Range`, or 416 at its end or later); any other range
+returns the whole file. What a SHA-256 names never changes.
+
+The game reads the catalog each time the player opens
+[Get Mods](modding.md#downloading-mods-in-game-get-mods) and keeps the last one beside its
+settings. A download that breaks off continues from the byte it reached. After four tries in a
+row that bring nothing it stops, and pressing Download again continues it. The game installs a
+mod only when its length and SHA-256 match the catalog, through the same checks as a ZIP the
+player imports.
+
 ## Survival leaderboard
 
 The survival leaderboard is separate from seasons and OS. It uses existing

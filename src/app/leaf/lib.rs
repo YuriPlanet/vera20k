@@ -120,6 +120,7 @@ pub mod app {
         target_os = "android"
     ))]
     pub mod mod_import_picker;
+    pub mod mod_library;
     pub mod mods;
     pub mod movie_playback;
     pub mod movie_subtitles;

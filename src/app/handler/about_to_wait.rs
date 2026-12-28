@@ -429,7 +429,7 @@ impl App {
             Self::campaign_score_animation_deadline(&state.shell_art, &state.frontend),
         ];
         // Captures and hidden runs replay sealed input: they never read
-        // the library, the login page's counts or the map pictures, no
+        // the libraries, the login page's counts or the map pictures, no
         // box tells them of a mod, and they never check for an update.
         let live_deadline = if live {
             [
@@ -446,6 +446,12 @@ impl App {
                     &state.settings,
                 ),
                 Self::about_to_wait_poll_mods(state),
+                crate::app::shell_get_mods::poll_get_mods(
+                    &state.platform.window,
+                    state.config.game_config(),
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                ),
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 Self::poll_updater(state),
             ]

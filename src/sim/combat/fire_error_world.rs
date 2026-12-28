@@ -418,6 +418,7 @@ impl<'a> FireSubject<'a> {
             .resolve_slot(firer_slot_hint, firer.stable_id())
             .expect("firer is stored");
         let firer_core = self.entities.core_at(firer_slot);
+        let berserk = self.entities.berserk_is_active_at(firer_slot);
         let firer_mission = self.entities.mission_at(firer_slot);
         let body_facing_now = firer_core.body_facing().current(frame);
         let firer_status = firer_core.status();
@@ -441,7 +442,7 @@ impl<'a> FireSubject<'a> {
             let temporal = firer.temporal();
             (
                 firer.emp_remaining(),
-                firer.berserk().is_active(),
+                berserk,
                 firer.is_falling_down(),
                 firer.sinking().is_active(),
                 firer.passenger_role().in_open_transport(),
@@ -485,7 +486,7 @@ impl<'a> FireSubject<'a> {
         } else {
             (
                 0,
-                false,
+                berserk,
                 false,
                 false,
                 false,

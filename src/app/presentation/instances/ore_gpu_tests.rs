@@ -434,7 +434,7 @@ impl Probe {
                     batch,
                     pool.get("cell-shadow-native"),
                     &shadow_instances,
-                    Some(&atlas.texture),
+                    Some(atlas.texture.for_shadow()),
                 );
             }
             let reads = [

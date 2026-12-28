@@ -883,6 +883,11 @@ pub trait SearchFootEntry {
         self.corridor_peer(pos, layer)
     }
 
+    /// Whether a friendly vehicle or soldier is parked in this cell.
+    fn corridor_parked(&self, pos: (u16, u16), layer: MovementLayer) -> bool {
+        self.corridor_traffic(pos, layer) == Some(pos)
+    }
+
     /// Vehicle groups may widen the corridor early at a shared opening.
     fn passage(&self, _grid: &PathGrid, _start: (u16, u16), _goal: (u16, u16)) -> Option<Passage> {
         None
@@ -990,6 +995,10 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
         (**self).corridor_traffic(pos, layer)
+    }
+    #[inline]
+    fn corridor_parked(&self, pos: (u16, u16), layer: MovementLayer) -> bool {
+        (**self).corridor_parked(pos, layer)
     }
     #[inline]
     fn passage(&self, grid: &PathGrid, start: (u16, u16), goal: (u16, u16)) -> Option<Passage> {

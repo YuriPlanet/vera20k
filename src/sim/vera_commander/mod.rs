@@ -1290,7 +1290,9 @@ fn think_with_cache(
         !army::hut_given_up(&state.army, id, view.frame)
             && state.army.tech_ride.is_none_or(|r| r.returning || r.target != id)
             && safe_for_engineer(&view, tuning.next_gen, cell)
-            && home_infantry_reach.is_none_or(|reach| army::reaches(sim, reach, cell, 3))
+            && home_infantry_reach.is_none_or(|home| {
+                army::tech_rides::site_reach(sim, home.zone(), cell) == Some(home)
+            })
     };
     let wants_tech_engineer = if tuning.smart_macro {
         let nearby_tech = view
@@ -2013,7 +2015,7 @@ fn think_with_cache(
                 .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, None))
                 .flatten();
         }
-        let towers = crate::sim::ai_tower_caps::Towers::of(
+        let mut towers = crate::sim::ai_tower_caps::Towers::of(
             sim.entities(),
             sim.interner(),
             rules,
@@ -2022,14 +2024,28 @@ fn think_with_cache(
             crate::sim::ai_tower_caps::recent_raid(state.army.raid, state.army.raid_frame, frame),
             tuning.next_gen,
         );
-        if towers.air.value <= anti_air_defenses(&view, profiles) || !towers.anti_air_room() {
+        if towers.air.salvo > 0 && let Some(power) = sim.power_states().get(&owner) {
+            towers.limit_to_grid(power, sim.session().binary_frame());
+        }
+        if !towers.anti_air_room()
+            || (towers.air.salvo == 0 && towers.air.value <= anti_air_defenses(&view, profiles))
+        {
             return None;
         }
-        anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, Some(&towers))
+        anti_air_defense_with_roster(
+            sim, rules, &view, profiles, &roster, Some((&towers, &state.memory)),
+        )
     };
     // `RebuildBarracks=`: a barracks it lost comes back ahead of the rest.
     let lost_barracks = || {
-        if !rebuilds_barracks(tuning, factories.barracks, refineries, first_refineries) {
+        // Do not let the surviving oil post mask a lost home barracks.
+        let lone_post = plans_strategy && has_yard && tuning.rebuild_barracks
+            && factories.barracks == 1
+            && army::oil_post::cannot_supply_home(
+                sim, rules, &view, profiles, home_infantry_reach,
+            );
+        let count = if lone_post { 0 } else { factories.barracks };
+        if !rebuilds_barracks(tuning, count, refineries, first_refineries) {
             return None;
         }
         let index = wanted_from_roster(
@@ -2073,6 +2089,37 @@ fn think_with_cache(
         }
         if refineries == 0 { refinery() } else { first_war_factory() }
     };
+    let can_defend = econ_ready && money >= 2000;
+    let outpost_raids = if tuning.next_gen && yard_count >= 2
+        && (can_defend || view.formation.force.hp > 0)
+    {
+        outpost_raiders(sim.entities(), sim.interner(), rules, &view, profiles)
+    } else {
+        Vec::new()
+    };
+    let exposed_yard = || {
+        if !can_defend || outpost_raids.is_empty() {
+            return None;
+        }
+        let house = sim.houses().get(&owner)?;
+        let mut caps = crate::sim::ai_tower_caps::Towers::with_commander(
+            sim.entities(), sim.interner(), sim.houses(), rules, owner, frame, Some(state),
+        );
+        if let Some(power) = sim.power_states().get(&owner) {
+            caps.limit_to_grid(power, sim.session().binary_frame());
+        }
+        expansion_defense(rules, sim.interner(), profiles, &caps, &outpost_raids, |tower, raid| {
+            if site_failed(house, tower.base_plan_type_index) || !roster.can_build(sim, rules, tower) {
+                return None;
+            }
+            let cost = sim.cost_of(owner, tower, rules).max(0);
+            if cost > money / 2 {
+                return None;
+            }
+            sim.yard_tower_site(rules, owner, tower, raid)?;
+            Some(cost)
+        })
+    };
     // Secure the PCV prerequisite before late-game structures consume
     // the remaining build area. A Slave Miner needs no refinery chain.
     let grinder = || {
@@ -2086,17 +2133,78 @@ fn think_with_cache(
         }
         mcv_prerequisite_with_roster(sim, rules, &view, &roster, McvPriority::CheapestGrinder)
     };
+    let oil_post = || {
+        if !plans_strategy
+            || !has_yard
+            || !econ_ready
+            || factories.barracks < 1
+            || factories.war_factories < 1
+            || money < 4000
+            || own_army_value < 4000
+            || situation.income_inactive
+            || situation.incoming_siege
+            || situation.save_for_mcv
+            || situation.wants_mcv
+            || army::oil_post::emergency(&view, &state.army)
+            || !state
+                .memory
+                .objects
+                .values()
+                .any(|e| e.building && !e.lost && e.hp > 0)
+        {
+            return None;
+        }
+        army::oil_post::building(
+            sim,
+            rules,
+            &view,
+            profiles,
+            &roster,
+            state,
+            factories.barracks,
+            money,
+        )
+    };
+    let gap_generator = || {
+        if !tuning.next_gen || !econ_ready || situation.income_inactive
+            || frame % 300 >= tuning.think_frames.max(1) as u32
+        {
+            return None;
+        }
+        let house = sim.houses().get(&owner)?;
+        let grid = sim.power_states().get(&owner)?;
+        if crate::sim::commander_bridge::gap_order_pending(
+            house, sim.production(), sim.interner(), rules, owner,
+        ) {
+            return None;
+        }
+        rules.all_objects()
+            .filter(|ty| {
+                ty.gap_generator && ty.gap_radius_in_cells > 0
+                    && ty.category == crate::rules::object_type::ObjectCategory::Building
+                    && !site_failed(house, ty.base_plan_type_index)
+                    && crate::sim::commander_bridge::gap_budget(
+                        grid, sim.session().binary_frame(), money, sim.cost_of(owner, ty, rules), ty.power,
+                    )
+                    && roster.can_build(sim, rules, ty)
+                    && sim.gap_site(rules, owner, ty).is_some()
+            })
+            .max_by_key(|ty| ty.gap_radius_in_cells)
+            .map(|ty| ty.base_plan_type_index)
+    };
     state.wanted_building = power_plant(true)
         .or_else(opening)
         .or_else(first_war_factory)
         .or_else(lost_barracks)
         .or_else(air_defense)
+        .or_else(exposed_yard)
         .or_else(grinder)
         .or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             power_plant(false)
                 .or_else(|| field_first().then(refinery).flatten())
                 .or(mcv_prerequisite)
+                .or_else(oil_post)
                 .or_else(|| {
                     if !tuning.next_gen || !tuning.smart_macro || !econ_ready
                         || factories.war_factories == 0 || situation.income_inactive
@@ -2106,6 +2214,7 @@ fn think_with_cache(
                 })
                 .or_else(tech)
                 .or_else(refinery)
+                .or_else(gap_generator)
         } else {
             refinery().or(mcv_prerequisite).or_else(tech)
         }
@@ -2246,6 +2355,42 @@ fn think_with_cache(
         plan.infantry.insert(0,index);
         plan.lead[2]=1;
         plan.near[2]=0;
+    }
+    if plans_strategy
+        && factories.barracks > 1
+        && !groups.iter().flatten().any(|env| match env.payload {
+            crate::sim::command::Command::TogglePrimaryFactory { entity_id } => view
+                .unit(entity_id)
+                .and_then(|b| profiles.get(b.type_id))
+                .is_some_and(|p| {
+                    p.factory == Some(crate::rules::object_type::FactoryType::InfantryType)
+                }),
+            _ => false,
+        })
+    {
+        let allow = !replace_yard
+            && has_yard
+            && reactor_recruit.is_none()
+            && !situation.income_inactive
+            && !situation.incoming_siege
+            && !situation.wants_mcv
+            && !situation.save_for_mcv
+            && !situation.repair_engineer
+            && !situation.wants_spy;
+        let mut local = army::Orders::new(owner, sim.session().tick(), frame)
+            .with_structure_avoidance(army::StructureAvoidance::new(sim, rules, &view, profiles));
+        army::oil_post::train(
+            sim,
+            rules,
+            &view,
+            profiles,
+            &roster,
+            &state.army,
+            &mut plan,
+            allow,
+            &mut local,
+        );
+        groups.extend(local.into_groups());
     }
     if log_on && tops(&plan) != tops(&state.plan) {
         log.push(format!("builds {}", notes.join(" ")));
@@ -2390,6 +2535,24 @@ fn think_with_cache(
             ));
         }
         }
+    }
+    // Placement runs after this think. Keep the actual local contact
+    // even if the unit representing its formation is far from the yard.
+    // Do this after the force totals already counted those members.
+    for (raid, _) in outpost_raids {
+        if state.memory.objects.contains_key(&raid.id) {
+            continue;
+        }
+        state.memory.objects.insert(raid.id, view::Remembered {
+            owner: raid.owner,
+            type_id: raid.type_id,
+            cell: raid.cell,
+            hp: raid.hp,
+            seen: frame,
+            building: false,
+            lost: false,
+            cargo: raid.cargo.clone(),
+        });
     }
     (groups, log)
 }
@@ -2615,13 +2778,92 @@ fn anti_air_defense(
     anti_air_defense_with_roster(sim, rules, view, profiles, &roster, None)
 }
 
+/// The nearest uncovered raider of each type at each remote yard.
+fn outpost_raiders<'a>(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    view: &'a view::View,
+    profiles: &model::Profiles,
+) -> Vec<(&'a view::Seen, crate::sim::ai_tower_caps::YardRaid)> {
+    use crate::sim::ai_tower_caps::{industrial_center, yard_raiders};
+    let owner = view.owner;
+    let Some(core) = industrial_center(entities, interner, rules, owner) else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    for yard in view
+        .own
+        .iter()
+        .filter(|u| u.cell != core && profiles.get(u.type_id).is_some_and(|p| p.construction_yard))
+    {
+        let Some(building) = entities.get(yard.id) else {
+            continue;
+        };
+        let intruders = view.intruders(profiles, std::iter::once((yard.cell, 24)));
+        let contacts = intruders
+            .iter()
+            .filter(|e| e.hp > 0 && view.enemies.contains(&e.owner))
+            .map(|e| (e.type_id, e.cell));
+        for threat in yard_raiders(entities, interner, rules, owner, core, building, contacts) {
+            if let Some(raid) = intruders.iter().copied().find(|e| {
+                e.type_id == threat.type_id
+                    && e.cell == threat.cell
+                    && e.hp > 0
+                    && view.enemies.contains(&e.owner)
+            }) {
+                result.push((raid, threat));
+            }
+        }
+    }
+    result
+}
+
+/// A nearby short-range attacker may warrant a tower even if all of
+/// the existing towers are near the home yard.
+fn expansion_defense(
+    rules: &RuleSet,
+    interner: &StringInterner,
+    profiles: &model::Profiles,
+    caps: &crate::sim::ai_tower_caps::Towers,
+    raids: &[(&view::Seen, crate::sim::ai_tower_caps::YardRaid)],
+    price: impl Fn(
+        &crate::rules::object_type::ObjectType,
+        &crate::sim::ai_tower_caps::YardRaid,
+    ) -> Option<i32>,
+) -> Option<i32> {
+    use crate::rules::object_type::ObjectCategory;
+    use crate::sim::ai_tower_caps::yard_gun;
+    raids.iter().find_map(|(raid, approach)| {
+        let target = profiles.get(raid.type_id)?;
+        let threat = interner.object_type(raid.type_id, rules)?;
+        rules
+            .type_array_ids(ObjectCategory::Building)
+            .iter()
+            .filter_map(|id| rules.building_type_at(rules.building_type_index(id)?))
+            .filter(|b| yard_gun(rules, b, threat) && caps.allows(rules, b))
+            .filter(|b| {
+                interner
+                    .get(&b.id)
+                    .and_then(|id| profiles.get(id))
+                    .is_some_and(|gun| gun.rate_vs(target) > 0)
+            })
+            .filter_map(|b| Some((price(b, approach)?, b.base_plan_type_index)))
+            .min()
+            .map(|(_, index)| index)
+    })
+}
+
 fn anti_air_defense_with_roster(
     sim: &Simulation,
     rules: &RuleSet,
     view: &view::View,
     profiles: &model::Profiles,
     roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
-    towers: Option<&crate::sim::ai_tower_caps::Towers>,
+    survey: Option<(
+        &crate::sim::ai_tower_caps::Towers,
+        &crate::sim::commander_state::Memory,
+    )>,
 ) -> Option<i32> {
     let house = sim.houses().get(&view.owner)?;
     let nodes = house.base_plan().nodes();
@@ -2638,8 +2880,19 @@ fn anti_air_defense_with_roster(
         })
         // The cheapest defense may draw more power than the next one,
         // or already be at the cap for powered towers.
-        .filter(|building| towers.is_none_or(|caps| caps.allows(rules, building)))
         .filter(|building| roster.can_build(sim, rules, building))
+        .filter(|building| {
+            survey.is_none_or(|(caps, memory)| {
+                caps.allows_request(
+                    rules,
+                    building,
+                    sim.power_states().get(&view.owner),
+                    sim.session().binary_frame(),
+                ) && (caps.air.uncovered_missiles.is_empty()
+                    || (caps.air.can_intercept(rules, building)
+                        && sim.missile_tower_site(rules, view.owner, building, memory).is_some()))
+            })
+        })
         .min_by_key(|building| (building.cost, building.base_plan_type_index))
         .map(|building| building.base_plan_type_index)
 }

@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 pub(super) mod abort_return;
 mod campaign_restart;
 pub(super) use campaign_restart::RestartTarget;
+mod get_mods;
+pub(crate) use get_mods::{GET_MODS_CHECKPOINTS, GetModsTarget};
 mod lan;
 pub(crate) use lan::{LAN_CHECKPOINTS, LanTarget};
 mod wol;
@@ -107,6 +109,8 @@ pub(super) enum MoviesTarget {
     Mods {
         press: ModsPress,
     },
+    /// Main Menu -> Options -> Mods -> Get Mods.
+    GetMods(GetModsTarget),
     /// A teardown slide held at `tick`: Exit Game on `0xE2` or Back on
     /// `0x129`.
     SlideOut {
@@ -244,6 +248,9 @@ enum Phase {
     OptionsSubpage,
     PlayProfiles,
     Mods,
+    GetMods,
+    /// Until the Get Mods page shows what the capture is of.
+    GetModsShown,
     Keyboard,
     Credits,
     Movie,
@@ -929,6 +936,7 @@ impl MoviesCapture {
                     if matches!(
                         self.target,
                         MoviesTarget::Mods { .. }
+                            | MoviesTarget::GetMods(_)
                             | MoviesTarget::PlayProfiles { .. }
                             | MoviesTarget::Keyboard0xA3 { .. }
                     ) {
@@ -1037,6 +1045,7 @@ impl MoviesCapture {
                         }
                         MoviesTarget::ExitConfirm
                         | MoviesTarget::Mods { .. }
+                        | MoviesTarget::GetMods(_)
                         | MoviesTarget::PlayProfiles { .. }
                         | MoviesTarget::Keyboard0xA3 { .. }
                         | MoviesTarget::SlideOut { .. }
@@ -1735,6 +1744,45 @@ impl MoviesCapture {
                     .push(json!({"dialog": DIALOG.0, "frame": frame, "action": "profile editor"}));
                 self.phase = Phase::Settling(SETTLE_FRAMES);
             }
+            (Phase::Mods, PresentedShell::Mods)
+                if matches!(self.target, MoviesTarget::GetMods(_)) =>
+            {
+                if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
+                    get_mods::open(host)?;
+                    self.route
+                        .push(json!({"dialog": crate::ui::mods_shell::DIALOG.0,
+                        "frame": frame, "action": "Get Mods through ordinary pointer handler"}));
+                    self.phase = Phase::GetMods;
+                }
+            }
+            (Phase::GetMods, _) => {
+                if let MoviesTarget::GetMods(target) = self.target
+                    && Self::slide_settled(&host.owners().frontend, ShellSlideKind::GetMods)
+                {
+                    target.list(host)?;
+                    self.route
+                        .push(json!({"dialog": crate::ui::get_mods_shell::DIALOG.0,
+                        "frame": frame, "action": "list the library"}));
+                    {
+                        let owners = host.owners_mut();
+                        Self::restore_neutral_pointer(
+                            &owners.renderer.gpu,
+                            owners.match_state.input,
+                        );
+                    }
+                    if target == GetModsTarget::List {
+                        entry::handle_mods_mouse(host, None);
+                    }
+                    self.phase = Phase::GetModsShown;
+                }
+            }
+            (Phase::GetModsShown, _) => {
+                if let MoviesTarget::GetMods(target) = self.target
+                    && target.reached(&host.owners().frontend)
+                {
+                    self.phase = Phase::Settling(SETTLE_FRAMES);
+                }
+            }
             (Phase::Mods, PresentedShell::Mods) => {
                 if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
                     if let MoviesTarget::Mods {
@@ -2371,11 +2419,13 @@ impl MoviesCapture {
             // The box covers the page's statics.
             MoviesTarget::Mods {
                 press: ModsPress::Use | ModsPress::Check | ModsPress::New,
-            } => true,
+            }
+            | MoviesTarget::GetMods(GetModsTarget::Downloading | GetModsTarget::Downloaded) => true,
             MoviesTarget::Page0x101
             | MoviesTarget::Mods {
                 press: ModsPress::Nothing,
             }
+            | MoviesTarget::GetMods(GetModsTarget::List)
             | MoviesTarget::Keyboard0xA3 { .. }
             | MoviesTarget::PlayProfiles { .. }
             | MoviesTarget::List0x129
@@ -2443,6 +2493,9 @@ impl MoviesCapture {
                 frontend.chrome.shell_route() == ShellRoute::Mods
                     && frontend.mods.page().is_some()
                     && frontend.main_menu.shell_message_box().is_some() == (press != ModsPress::Nothing)
+            }
+            MoviesTarget::GetMods(target) => {
+                frontend.chrome.shell_route() == ShellRoute::GetMods && target.reached(frontend)
             }
             MoviesTarget::List0x129
             | MoviesTarget::List0x129Selected

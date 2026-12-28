@@ -211,6 +211,100 @@ pub(crate) fn land_raid(view: &View, profiles: &Profiles) -> bool {
         .is_empty()
 }
 
+// A first specialist can cover a whole group. Ordinary production also
+// weighs a guessed opening force. Only real contacts justify this priority.
+fn specialist_for_group(
+    rules: &RuleSet,
+    sim: &Simulation,
+    object: &ObjectType,
+    profile: &Profile,
+    view: &View,
+    profiles: &Profiles,
+) -> bool {
+    let Some(weapon) = object.primary().and_then(|w| rules.weapon(w)) else {
+        return false;
+    };
+    let Some(warhead) = rules.weapon_warhead(weapon) else {
+        return false;
+    };
+    // A usable secondary must not qualify a disabled primary.
+    if weapon.spawner
+        || weapon.never_use
+        || weapon.suicide
+        || weapon.drain_weapon
+        || warhead.bomb_disarm
+        || warhead.is_locomotor
+        || warhead.temporal
+        || weapon.range_leptons <= 0
+        || weapon.minimum_range_leptons > weapon.range_leptons
+        || profile.only_submerged
+        || matches!(object.land_targeting, 1 | 2)
+        || (!object.can_passive_acquire && !object.can_attack_move())
+        || weapon
+            .projectile
+            .as_deref()
+            .and_then(|id| rules.projectile(id))
+            .is_some_and(|p| !p.ag || (rules.kratos() && p.aa && p.aa_only))
+    {
+        return false;
+    }
+    let range = weapon.range_leptons / 256;
+    let (kind, needed) = if profile.kind == Kind::Vehicle && warhead.mind_control {
+        (Kind::Vehicle, 3)
+    } else if profile.kind == Kind::Infantry
+        && !warhead.mind_control
+        && !warhead.ivan_bomb
+        && !warhead.psychedelic
+        && !warhead.parasite
+        && range >= 8
+        && weapon.damage > 0
+    {
+        (Kind::Infantry, 4)
+    } else {
+        return false;
+    };
+    let Some(can_target) = crate::sim::commander_bridge::specialist_target_check(
+        sim, rules, view.owner, object, weapon,
+    ) else {
+        return false;
+    };
+    let candidate = |id| {
+        profiles.get(id).is_some_and(|p| {
+            p.kind == kind
+                && !p.flies
+                && !p.naval
+                && !p.underwater
+                && (kind != Kind::Infantry || p.ground_range < range)
+        })
+    };
+    let eligible = |e: &&super::view::Seen| {
+        e.kind == kind && e.hp > 0 && !e.invulnerable && candidate(e.type_id) && can_target(e.id)
+    };
+    let individual = view.seen.iter().filter(eligible).take(needed).count();
+    if individual == needed {
+        return true;
+    }
+    // Avoid walking a grouped army that cannot supply the balance.
+    // Its shares count bodies, but capture and immunity are per unit.
+    let remaining = needed - individual;
+    let support: i64 = view
+        .formation
+        .force
+        .parts()
+        .filter_map(|(part, share, _)| match part {
+            Part::Plain(id) if candidate(id) => Some(share),
+            _ => None,
+        })
+        .sum();
+    support >= remaining as i64 * 100
+        && view
+            .formation_members()
+            .filter(eligible)
+            .take(remaining)
+            .count()
+            == remaining
+}
+
 /// Whether a factory keeps a choice worth `worth` beside the best, worth
 /// `best`, with `SaveForBest=` at `percent`: one worth less than that share
 /// of the best it would build only because it cannot pay for the best yet.
@@ -1212,6 +1306,37 @@ pub(crate) fn plan_with_roster(
         if !favored.is_empty() && scored.iter().any(|entry| favored.contains(&entry.2)) {
             scored.retain(|entry| favored.contains(&entry.2));
         }
+        let mut specialist = None;
+        if tuning.next_gen
+            && !needs_cover
+            && !prep
+            && situation.land_reach
+            && !situation.save_for_mcv
+            && !situation.wants_mcv
+            && !situation.income_inactive
+            && !situation.incoming_siege
+            && situation.approach != Approach::LastStand
+            && matches!(kind, UnitChoiceKind::Infantry | UnitChoiceKind::Unit)
+            && let Some(at) = scored.iter().position(|entry| {
+                let Some(object) = rules.type_array_at(category, entry.1) else {
+                    return false;
+                };
+                profiles.get(entry.2).is_some_and(|p| {
+                    specialist_for_group(rules, sim, object, p, view, profiles)
+                }) && cost_of(sim.interner(), sim.houses(), owner, object, rules)
+                    <= money.saturating_sub(situation.building_reserve)
+                    && house.is_some_and(|h| {
+                        !crate::sim::commander_bridge::owns_or_ordered(
+                            h, sim.production(), object, entry.2,
+                        )
+                    })
+            })
+        {
+            let top = scored[0].0.max(1);
+            scored[..=at].rotate_right(1);
+            scored[0].0 = top;
+            specialist = Some(scored[0].2);
+        }
         if kind == UnitChoiceKind::Unit {
             best_vehicle = scored.first().map_or(0, |entry| entry.0);
         }
@@ -1322,6 +1447,11 @@ pub(crate) fn plan_with_roster(
             .take(3)
             .take_while(|entry| best > 0 && entry.0 * 100 >= best * NEAR_UNIT_PERCENT)
             .count() as u8;
+        // A score tie ordinarily randomizes the factory order. Keep its
+        // mandatory orders ahead of this one, and the other troops behind.
+        if scored.first().is_some_and(|entry| Some(entry.2) == specialist) {
+            plan.near[kind_slot(kind)] = 1;
+        }
         // Keep even the cheapest payable fallback in a final push, when income
         // is inactive, or when SaveForBest relaxed after a bounded wait.
         let limit = if situation.approach == Approach::LastStand
