@@ -132,7 +132,7 @@ fn an_engineer_ifv_services_a_carrier_without_a_yard() {
     assert_eq!(pair_state.orders[&82].kind, APPROACH);
     assert_ne!(pair_state.orders[&80].target, pair_state.orders[&82].target);
     view.own[0].cell = (32, 24);
-    view.own[0].hp = 650;
+    view.own[0].hp = 630;
     view.own[0].mission = Some(MissionType::Move);
     let mut orders = Orders::new(view.owner, 90, 90);
     let held = super::recovery::pull_back(&sim, rules, &view, &profiles, &mut state, &mut orders);
@@ -141,6 +141,11 @@ fn an_engineer_ifv_services_a_carrier_without_a_yard() {
         (state.orders[&81].kind, state.orders[&81].target),
         (ATTACK, 80)
     );
+    // Finish active treatment even when the next pulse crosses 80%.
+    view.own[0].hp = 650;
+    let mut finish = Orders::new(view.owner, 105, 105);
+    let held = super::recovery::pull_back(&sim, rules, &view, &profiles, &mut state, &mut finish);
+    assert_eq!(held, BTreeSet::from([80, 81]));
     view.own[0].hp = 800;
     let mut done = Orders::new(view.owner, 120, 120);
     assert!(

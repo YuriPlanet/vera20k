@@ -4876,7 +4876,11 @@ const REPAIRERS_MOST: i64 = 3;
 /// A vehicle below this percent of its health gets mended; how far a
 /// repairer goes to one, in cells; and how far from a known enemy unit that
 /// vehicle must stand.
-const REPAIR_BELOW: i64 = 85;
+// Apply the same admission limit at home, in the field and in port.
+// A vehicle already being repaired can finish the job.
+fn needs_repair(hp: i32, max: i32) -> bool {
+    hp > 0 && i64::from(hp) * 5 < i64::from(max) * 4
+}
 const REPAIR_CELLS: i32 = 16;
 const REPAIR_SAFE: i32 = 6;
 /// Cells a repairer keeps behind the middle of the vehicles it follows.
@@ -5630,7 +5634,7 @@ fn repair_vehicles(
                 let profile = profiles.get(unit.type_id)?;
                 let missing = i64::from(profile.hp - unit.hp.clamp(0, profile.hp));
                 (kit.repair[profile.armor] > 0
-                    && missing > 0 && (current == Some(unit.id) || i64::from(unit.hp) * 100 < i64::from(profile.hp) * REPAIR_BELOW)
+                    && missing > 0 && (current == Some(unit.id) || needs_repair(unit.hp, profile.hp))
                     && safe(unit.cell))
                 .then(|| {
                     (

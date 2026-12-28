@@ -35,11 +35,14 @@ fn on_sortie(home: bool, recent_attack: bool, nearby_fight: bool, moving: bool) 
 }
 
 fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -> bool {
+    if !needs_repair(hp, max) {
+        return false;
+    }
     let max = i64::from(max);
     let hp = i64::from(hp);
     let (low, high) = if naval { (55, 80) } else { (35, 55) };
     let threshold = (low * max).saturating_add(incoming.saturating_mul(75) / 10).min(high * max);
-    hp > 0 && hp < max && (resting || hp * 100 <= threshold)
+    resting || hp * 100 <= threshold
 }
 
 // A shore launcher may outrange the weapon that actually engages a ship.
@@ -163,7 +166,9 @@ pub(in super::super) fn review(
     state: &mut ArmyState,
 ) {
     let hurt = |u: &Own| {
-        !u.in_team && u.hp > 0 && profiles.get(u.type_id).is_some_and(|p| u.hp < p.hp)
+        !u.in_team && u.hp > 0 && profiles.get(u.type_id).is_some_and(|p| {
+            u.hp < p.hp && (u.kind == Kind::Air || u.docked || needs_repair(u.hp, p.hp))
+        })
     };
     state.repair_queue.retain(|&id, (provider, _, _)| {
         view.unit(id).is_some_and(hurt) && view.unit(*provider).is_some_and(|b| {
@@ -260,7 +265,7 @@ pub(super) fn pull_back(
         // An unsuccessful Enter must not renew this link forever. Clear
         // the approach and let the shared line make a fresh assignment.
         let failed = state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER && o.target == id);
-        let (command, kind, target) = if u.hp < p.hp && !failed {
+        let (command, kind, target) = if needs_repair(u.hp, p.hp) && !failed {
             (Command::clicked_mission(u.id, MissionType::Enter, crate::sim::combat::TargetKind::Entity(id)), ENTER, id)
         } else {
             let reach = reach_of(sim, profiles, u);
@@ -358,7 +363,8 @@ pub(super) fn pull_back(
     // A trip already under way owns its bay before new patients compete.
     let mut trips = BTreeMap::new();
     for &(u, p) in &wounded {
-        if let Some(order) = state.orders.get(&u.id)
+        if (u.docked || needs_repair(u.hp, p.hp))
+            && let Some(order) = state.orders.get(&u.id)
             && order.kind == ENTER && view.frame.saturating_sub(order.frame) < 900
             && let Some(&(bay, sea, entity)) = bays.iter().find(|(b, _, _)| b.id == order.target)
             && sea == (u.kind == Kind::Naval || p.naval)
@@ -398,7 +404,7 @@ pub(super) fn pull_back(
         i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
     let mut meeting_cells = BTreeSet::new();
     for (u, p) in wounded {
-        if orders.held(u.id) {
+        if orders.held(u.id) || (!u.docked && !treating.contains_key(&u.id) && !needs_repair(u.hp, p.hp)) {
             continue;
         }
         if let Some(&bay) = trips.get(&u.id) {
@@ -878,10 +884,10 @@ fn regrouping_is_not_a_lull_immediately_after_losing_a_target() {
     assert!(!same_station(Some(&station), Some(&LastOrder { target: cell_key((40, 20)), ..peer })));
     assert!(!same_station(Some(&station), None));
     let rest = |home, frame| !on_sortie(home, sortie_order(&station, frame), false, false);
-    assert!(!needs_service(1000, 1200, 0, rest(false, 150), true));
+    assert!(!needs_service(950, 1200, 0, rest(false, 150), true));
     assert!(needs_service(400, 1200, 0, rest(false, 150), true));
-    assert!(needs_service(1000, 1200, 0, rest(true, 150), true));
-    assert!(needs_service(1000, 1200, 0, rest(false, 391), true));
+    assert!(needs_service(950, 1200, 0, rest(true, 150), true));
+    assert!(needs_service(950, 1200, 0, rest(false, 391), true));
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -892,21 +898,27 @@ fn withdraw_earlier_under_fire_and_top_up_in_quiet() {
     assert!(needs_service(219, 400, 5000, false, false));
     assert!(!needs_service(219, 400, 0, false, false));
     assert!(needs_service(139, 400, 0, false, false));
-    assert!(needs_service(399, 400, 0, true, false));
+    for naval in [false, true] {
+        assert!(needs_service(319, 400, 0, true, naval));
+        for hp in [320, 321, 399] {
+            assert!(!needs_service(hp, 400, 0, true, naval));
+            assert!(!needs_service(hp, 400, 5000, false, naval));
+        }
+    }
     assert!(!needs_service(400, 400, 0, true, false));
     assert!(needs_service(280, 400, 1000, false, true));
     for busy in [on_sortie(false,true,false,false), on_sortie(true,false,true,false),
         on_sortie(false,false,false,true)] {
-        assert!(!needs_service(559,600,0,!busy,true));
+        assert!(!needs_service(479,600,0,!busy,true));
         assert!(needs_service(300,600,0,!busy,true));
     }
-    assert!(needs_service(559,600,0,!on_sortie(true,true,false,false),true));
-    assert!(needs_service(559,600,0,!on_sortie(false,false,false,false),true));
+    assert!(needs_service(479,600,0,!on_sortie(true,true,false,false),true));
+    assert!(needs_service(479,600,0,!on_sortie(false,false,false,false),true));
 }
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
-fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
+fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     use super::tests::{engineer_at, huts_view};
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     let rules = RuleSet::from_ini(&clear_ground_ini(
@@ -936,7 +948,7 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     let obj = |id, name: &str, kind, x| Own {
         type_id: types[name],
         kind,
-        hp: 299,
+        hp: 239,
         ..engineer_at(id, (x, 22))
     };
     let view = huts_view(
@@ -976,9 +988,10 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         review(&sim, &rules, &check, &profiles, &mut line);
         assert_eq!(line.orders[&id].target, provider);
         line.repair_queue.insert(id, (provider, 90, (35, 22)));
-        check.own.iter_mut().find(|u| u.id == id).unwrap().hp = 300;
+        check.own.iter_mut().find(|u| u.id == id).unwrap().hp = 240;
         review(&sim, &rules, &check, &profiles, &mut line);
         assert!(!line.repair_queue.contains_key(&id));
+        assert!(!line.orders.contains_key(&id));
     }
     // A full vehicle on guard kept the depot reserved while aircraft waited.
     // A wounded guard should resume entry. Never disrupt an active repair.
@@ -986,7 +999,8 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     sim.entities_mut_for_test().get_mut(tank).unwrap().seldom.radio_contacts.insert(depot).unwrap();
     sim.entities_mut_for_test().get_mut(depot).unwrap().seldom.radio_contacts.insert(tank).unwrap();
     for (hp, mission, expected) in [
-        (280, MissionType::Guard, Some(ENTER)),
+        (239, MissionType::Guard, Some(ENTER)),
+        (240, MissionType::Guard, Some(MOVE)),
         (280, MissionType::Sleep, None),
         (300, MissionType::Move, None),
         (300, MissionType::AreaGuard, Some(MOVE)),
@@ -1008,7 +1022,7 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
             pull_back(&sim, &rules, &later, &profiles, &mut q, &mut retry);
             assert_eq!(q.orders[&tank].kind, MOVE);
         }
-        if expected == Some(MOVE) {
+        if expected == Some(MOVE) && hp == 300 {
             assert!(sim.apply_command("Russians", &commands[0][0].payload, Some(&rules)));
             assert!(!sim.entities().get(depot).unwrap().seldom.radio_contacts.contains(tank));
             assert!(!sim.entities().get(tank).unwrap().seldom.radio_contacts.contains(depot));
@@ -1117,7 +1131,7 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     lost.own[0].hp = 10;
     pull_back(&sim,&rules,&lost,&profiles,&mut line,&mut Orders::new(view.owner,570,570));
     assert!(line.repair_queue.is_empty());
-    view.own.iter_mut().find(|u| u.id == 80).unwrap().hp = 299;
+    view.own.iter_mut().find(|u| u.id == 80).unwrap().hp = 239;
     view.frame = 90;
     view.own.pop();
     view.own.pop();
