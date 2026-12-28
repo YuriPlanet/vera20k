@@ -13,6 +13,8 @@ const MIN_BATCH: usize = 48;
 // A fallback worker cast has a collection point but no home camp.
 const MUTATION_SITE: u8 = 35;
 const COLLECT_WORKERS: u8 = 37;
+// Tag income trips separately from ordinary boarding and wounded-unit disposal.
+const RETURN_PRODUCT: u8 = 42;
 
 fn train_only(eta: i32, collecting: bool) -> bool {
     eta > 2700 || (collecting && eta > 0)
@@ -271,7 +273,7 @@ pub(crate) fn manage(
         state.orders.remove(&id);
     }
     let charge = converter(sim, rules, owner);
-    if charge.is_none() && old.is_none() {
+    if charge.is_none() && old.is_none() && !state.orders.values().any(|o| o.kind == RETURN_PRODUCT) {
         return None;
     }
     let result = product(rules)?;
@@ -283,7 +285,7 @@ pub(crate) fn manage(
             .is_some_and(|e| e.building_online() && !e.in_construction_bstate())
     };
     let ty = |u: &Own| sim.interner().object_type(u.type_id, rules);
-    let plant = view
+    let mut plants: Vec<_> = view
         .own
         .iter()
         .filter(|u| {
@@ -291,13 +293,13 @@ pub(crate) fn manage(
                 && ty(u).is_some_and(|t| t.grinding && (!t.unit_absorb || t.infantry_absorb))
                 && online(u)
         })
-        .min_by_key(|u| {
-            (
-                old.is_none_or(|(id, _)| id != u.id),
-                distance_sq(u.cell, view.base_center),
-            )
-        })?;
-    let (id, home) = (plant.id, plant.cell);
+        .filter(|u| !matches!(u.mission, Some(MissionType::Selling)))
+        .map(|u| (u.id, u.cell))
+        .collect();
+    plants.sort_by_key(|&(id, cell)| (
+        old.is_none_or(|(prev, _)| prev != id), distance_sq(cell, view.base_center), id,
+    ));
+    let &(id, home) = plants.first()?;
     let frame = view.frame;
     let prior = old.filter(|(plant,o)| *plant==id && o.kind != COLLECT_WORKERS).map(|(_, o)| decode_cell_key(o.target));
     if let Some(c)=prior && charge.is_some() {
@@ -316,26 +318,42 @@ pub(crate) fn manage(
         if u.type_id != output {
             continue;
         }
-        let trip = state.orders.get(&u.id).copied()
-            .filter(|l| l.kind == ENTER && l.target == id);
+        let trip = state.orders.get(&u.id).copied().filter(|l| l.kind == RETURN_PRODUCT);
         let converted = collecting.is_some_and(|(_, o)| {
-            frame.saturating_sub(o.frame) <= 180 && area.covers(decode_cell_key(o.target), u.cell)
+            let center = decode_cell_key(o.target);
+            // A new product starts hunting immediately. Allow for its
+            // first steps between the explosion and the next think, but
+            // keep the blast footprint and assigned fighters unchanged.
+            let just_moved = trip.is_none() && u.mission == Some(MissionType::Hunt)
+                && !state.orders.contains_key(&u.id)
+                && slots(u.cell).any(|near| slots(near).any(|at| area.covers(center, at)));
+            frame.saturating_sub(o.frame) <= 180 && (area.covers(center, u.cell) || just_moved)
         });
         if (trip.is_none() && !converted)
             || (u.in_team && (trip.is_none() || crate::sim::commander_bridge::in_team(sim, u.id)))
-            || !crate::sim::commander_bridge::accepts_salvage(sim, rules, id, u.id)
         {
             continue;
         }
+        let reach = reach_of(sim, profiles, u);
+        let Some(&(destination, _)) = plants.iter().filter(|&&(plant, cell)| {
+            crate::sim::commander_bridge::accepts_salvage(sim, rules, plant, u.id)
+                && reach.is_none_or(|r| reaches(sim, r, cell, 2))
+        }).min_by_key(|&&(plant, cell)| (
+            trip.is_some_and(|o| o.target != plant), distance_sq(u.cell, cell), plant,
+        )) else { continue };
         let en_route = u.mission == Some(MissionType::Eaten)
-            && sim.entities().get(u.id).is_some_and(|e| e.navigation.nav_com().is_some());
-        if !u.docked && !en_route
-            && trip.is_none_or(|last| frame.saturating_sub(last.frame) >= 90)
+            && sim.entities().get(u.id).is_some_and(|e| {
+                e.navigation.nav_com() == Some(crate::sim::components::NavTargetRef::Object { id: destination })
+            });
+        if !u.docked && !en_route && trip.is_none_or(|last|
+            last.target != destination || frame.saturating_sub(last.frame) >= 90)
         {
-            // A dropped destination can leave an Eaten or Move mission
-            // behind. Let the normal click path replace the stale order.
-            state.orders.remove(&u.id);
-            orders.recycle(state, u, id);
+            orders.recycle(state, u, destination);
+            if let Some(last) = state.orders.get_mut(&u.id)
+                && last.kind == ENTER && last.target == destination
+            {
+                last.kind = RETURN_PRODUCT;
+            }
         }
         orders.hold(u.id);
         u.in_team = true;
@@ -825,7 +843,7 @@ RechargeTime=5
         view.frame = 1200;
         let mut state = ArmyState::default();
         state.orders.insert(plant, LastOrder {kind: COLLECT_MUTANTS, target: cell_key((18,18)), frame: 1});
-        state.orders.insert(late, LastOrder {kind: ENTER, target: plant, frame: 90});
+        state.orders.insert(late, LastOrder {kind: RETURN_PRODUCT, target: plant, frame: 90});
         let mut orders = Orders::new(owner, 1200, 1200);
         manage(&sim, &rules, &mut view, &profiles, &mut state, &mut orders,
             &PlayerBuildRoster::of(&sim, &rules, owner));
@@ -833,6 +851,42 @@ RechargeTime=5
         assert!(!orders.held(other));
         assert_eq!(state.orders[&late].frame, 1200);
         assert_eq!(orders.groups().len(), 1);
+        let spare = sim.spawn_object("RECYCLE", "Russians", 28, 24, 0, &rules).unwrap();
+        let mut view = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+        view.own.retain(|u| u.id != plant);
+        view.frame = 1230;
+        let mut orders = Orders::new(owner, 1230, 1230);
+        manage(&sim, &rules, &mut view, &profiles, &mut state, &mut orders,
+            &PlayerBuildRoster::of(&sim, &rules, owner));
+        assert_eq!(state.orders[&late].target, spare);
+        assert_eq!(state.orders[&late].kind, RETURN_PRODUCT);
+        assert_eq!(orders.groups().len(), 1);
+        assert!(!orders.held(other));
+    }
+
+    #[test]
+    fn fresh_products_that_walk_off_the_edge_are_still_collected() {
+        let mut rules = fixture();
+        rules.general.mutate_explosion = false;
+        let mut sim = rival_arena_with_size(&rules, 5, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        sim.session_mut_for_test().game_options_mut_for_test().super_weapons = true;
+        let owner = sim.interner().get("Russians").unwrap();
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let plant = sim.spawn_object("RECYCLE", "Russians", 12, 12, 0, &rules).unwrap();
+        let late = sim.spawn_object("HULK", "Russians", 20, 18, 0, &rules).unwrap();
+        let guard = sim.spawn_object("HULK", "Russians", 20, 19, 0, &rules).unwrap();
+        let mut v = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+        v.frame = 90;
+        v.own.iter_mut().find(|u| u.id == late).unwrap().mission = Some(MissionType::Hunt);
+        let mut state = ArmyState::default();
+        state.orders.insert(plant, LastOrder {kind: COLLECT_MUTANTS, target: cell_key((18,18)), frame: 1});
+        let mut orders = Orders::new(owner, 90, 90);
+        manage(&sim, &rules, &mut v, &profiles, &mut state, &mut orders,
+            &PlayerBuildRoster::of(&sim, &rules, owner));
+        assert!(orders.held(late));
+        assert!(!orders.held(guard));
     }
 
     #[test]
