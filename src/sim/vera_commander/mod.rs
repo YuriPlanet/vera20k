@@ -2124,6 +2124,33 @@ fn think_with_cache(
         }
         mcv_prerequisite_with_roster(sim, rules, &view, &roster, McvPriority::CheapestGrinder)
     };
+    let gap_generator = || {
+        if !tuning.next_gen || !econ_ready || situation.income_inactive
+            || frame % 300 >= tuning.think_frames.max(1) as u32
+        {
+            return None;
+        }
+        let house = sim.houses().get(&owner)?;
+        let grid = sim.power_states().get(&owner)?;
+        if crate::sim::commander_bridge::gap_order_pending(
+            house, sim.production(), sim.interner(), rules, owner,
+        ) {
+            return None;
+        }
+        rules.all_objects()
+            .filter(|ty| {
+                ty.gap_generator && ty.gap_radius_in_cells > 0
+                    && ty.category == crate::rules::object_type::ObjectCategory::Building
+                    && !site_failed(house, ty.base_plan_type_index)
+                    && crate::sim::commander_bridge::gap_budget(
+                        grid, sim.session().binary_frame(), money, sim.cost_of(owner, ty, rules), ty.power,
+                    )
+                    && roster.can_build(sim, rules, ty)
+                    && sim.gap_site(rules, owner, ty).is_some()
+            })
+            .max_by_key(|ty| ty.gap_radius_in_cells)
+            .map(|ty| ty.base_plan_type_index)
+    };
     state.wanted_building = power_plant(true)
         .or_else(opening)
         .or_else(first_war_factory)
@@ -2145,6 +2172,7 @@ fn think_with_cache(
                 })
                 .or_else(tech)
                 .or_else(refinery)
+                .or_else(gap_generator)
         } else {
             refinery().or(mcv_prerequisite).or_else(tech)
         }

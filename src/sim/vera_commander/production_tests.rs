@@ -1018,7 +1018,10 @@ fn retail_specialists_yuri_production() {
         }
         let mut world = view::FrameWorldIndex::default();
         world.rebuild(&battle, rules, &profiles, true);
-        view::View::read_with_index(&battle, rules, &profiles, owner, false, false, &world).unwrap()
+        let view =
+            view::View::read_with_index(&battle, rules, &profiles, owner, false, false, &world)
+                .unwrap();
+        (battle, view)
     };
     let on = rules
         .ai_rules(AiProfile::Adaptive)
@@ -1031,8 +1034,9 @@ fn retail_specialists_yuri_production() {
         let mut renamed = rules.object(id).unwrap().clone();
         renamed.id = "ModUnit".into();
         let p = model::Profile::of(&renamed, rules);
-        let qualifies =
-            |v: &View| specialist_for_group(rules, sim.interner(), &renamed, &p, v, &profiles);
+        let qualifies = |(battle, v): &(Simulation, View)| {
+            specialist_for_group(rules, battle, &renamed, &p, v, &profiles)
+        };
         let threshold = if cat == ObjectCategory::Infantry {
             4
         } else {
@@ -1040,10 +1044,10 @@ fn retail_specialists_yuri_production() {
         };
         assert!(!qualifies(&read(opponent, threshold - 1)));
         let group = read(opponent, threshold);
-        assert!(group.formation_members().count() > 0);
+        assert!(group.1.formation_members().count() > 0);
         assert!(qualifies(&group));
         assert!(!qualifies(&read("MIND", 8)));
-        let view = read(opponent, 12);
+        let (sim, view) = read(opponent, 12);
         let factories = Factories::of(&view, &profiles, rules, &sim);
         let enemy_units = enemy(&sim, &profiles, opponent, 12);
         let situation = Situation {
@@ -1083,9 +1087,13 @@ fn retail_specialists_yuri_production() {
 
 #[test]
 fn specialists_require_real_targets_and_a_usable_primary() {
-    let (rules, mut sim, owner) = arena_with(
+    let (mut rules, mut sim, owner) = arena_with(
         10000,
-        "[InfantryTypes]\n1=SCOUT\n2=SECOND\n3=FAKE\n4=TOUGH\n5=RIVAL\n6=MANUAL\n7=SUBONLY\n\
+        "[InfantryTypes]\n1=SCOUT\n2=SECOND\n3=FAKE\n4=TOUGH\n5=RIVAL\n6=MANUAL\n7=SUBONLY\n8=IMMORTAL\n9=RESIST\n10=DRY\n\
+         [IMMORTAL]\nStrength=100\nSpeed=4\nPrimary=Rifle\nImmune=yes\n\
+         [RESIST]\nStrength=100\nSpeed=4\nPrimary=Rifle\nImmuneToPoison=yes\n\
+         [DRY]\nStrength=100\nSpeed=4\nPrimary=Drain\n\
+         [Drain]\nDamage=125\nRange=10\nROF=50\nDrainWeapon=yes\nWarhead=AP\nProjectile=SHELL\n\
          [SCOUT]\nStrength=100\nCost=600\nSpeed=4\nPrimary=LongGun\n\
          [SECOND]\nStrength=100\nCost=600\nSpeed=4\nPrimary=LongGun\nSecondary=Rifle\nLandTargeting=2\n\
          [FAKE]\nStrength=100\nCost=600\nSpeed=4\nPrimary=Scanner\nSecondary=Rifle\n\
@@ -1093,13 +1101,15 @@ fn specialists_require_real_targets_and_a_usable_primary() {
          [MANUAL]\nStrength=100\nCost=600\nSpeed=4\nPrimary=LongGun\nCanPassiveAquire=no\nPreventAttackMove=yes\n\
          [SUBONLY]\nStrength=100\nCost=600\nSpeed=4\nPrimary=LongGun\nNavalTargeting=2\n\
          [RIVAL]\nStrength=100\nCost=600\nSpeed=4\nPrimary=LongGun\n\
-         [LongGun]\nDamage=125\nROF=100\nRange=10\nWarhead=AP\nProjectile=SHELL\n\
+         [LongGun]\nDamage=125\nROF=100\nRange=10\nWarhead=Toxic\nProjectile=SHELL\n\
          [Scanner]\nDamage=125\nROF=100\nRange=10\nWarhead=AP\nProjectile=SHELL\nNeverUse=yes\n\
-         [VehicleTypes]\n6=CATCH\n7=IMMUNE\n\
+         [VehicleTypes]\n6=CATCH\n7=IMMUNE\n8=CARRIER\n\
+         [CARRIER]\nStrength=300\nPassengers=4\nSizeLimit=6\nSpeed=6\n\
+         [BuildingTypes]\n3=FORT\n[FORT]\nStrength=300\nBunker=yes\n\
          [CATCH]\nStrength=300\nArmor=heavy\nCost=8000\nSpeed=6\nPrimary=Control\nTechLevel=1\nOwner=Russians\nPrerequisite=GAWEAP\n\
          [IMMUNE]\nStrength=100\nArmor=heavy\nSpeed=6\nImmuneToPsionics=yes\nPrimary=PeaGun\n\
          [Control]\nDamage=3\nROF=20\nRange=6\nWarhead=Psi\nProjectile=SHELL\n\
-         [Warheads]\n2=Psi\n[Psi]\nMindControl=yes\nVerses=100%,100%,100%,100%,100%,100%,0%,0%,0%,0%,0%\n",
+         [Warheads]\n2=Psi\n3=Toxic\n[Toxic]\nPoison=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n[Psi]\nMindControl=yes\nVerses=100%,100%,100%,100%,100%,100%,0%,0%,0%,0%,0%\n",
     );
     sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules)
         .unwrap();
@@ -1111,12 +1121,16 @@ fn specialists_require_real_targets_and_a_usable_primary() {
                 .spawn_object(opponent, "Americans", 16 + i, 16, 0, &rules)
                 .unwrap();
         }
-        View::read(&trial, &rules, &profiles, owner, false, false).unwrap()
+        let mut index = view::FrameWorldIndex::default();
+        index.rebuild(&trial, &rules, &profiles, true);
+        let view =
+            View::read_with_index(&trial, &rules, &profiles, owner, false, false, &index).unwrap();
+        (trial, view)
     };
-    let qualifies = |name: &str, v: &View| {
+    let qualifies = |name: &str, (world, v): &(Simulation, View)| {
         let object = rules.object(name).unwrap();
         let p = profiles.get(sim.interner().get(name).unwrap()).unwrap();
-        specialist_for_group(&rules, sim.interner(), object, p, v, &profiles)
+        specialist_for_group(&rules, world, object, p, v, &profiles)
     };
     let empty = read("GOOD", 0);
     let tuning = BrainTuning {
@@ -1124,7 +1138,7 @@ fn specialists_require_real_targets_and_a_usable_primary() {
         prior_enemy: vec!["GOOD".to_owned(); 3],
         ..Default::default()
     };
-    let planned = planning_enemy(&empty, &Memory::default(), &profiles, &tuning, &sim);
+    let planned = planning_enemy(&empty.1, &Memory::default(), &profiles, &tuning, &sim);
     assert_eq!(planned.units.parts().map(|(_, n, _)| n).sum::<i64>(), 300);
     assert!(!qualifies("CATCH", &empty));
     assert!(!qualifies("CATCH", &read("IMMUNE", 4)));
@@ -1147,11 +1161,11 @@ fn specialists_require_real_targets_and_a_usable_primary() {
         orders.unit.first().copied()
     };
     let controller = Some(index(&rules, ObjectCategory::Vehicle, "CATCH"));
-    assert_ne!(choose(&sim, &empty, 0, false), controller);
-    assert_eq!(choose(&sim, &tanks, 0, false), controller);
-    assert_ne!(choose(&sim, &tanks, 10000, false), controller);
-    assert_ne!(choose(&sim, &tanks, 0, true), controller);
-    let mut production = sim.clone();
+    assert_ne!(choose(&empty.0, &empty.1, 0, false), controller);
+    assert_eq!(choose(&tanks.0, &tanks.1, 0, false), controller);
+    assert_ne!(choose(&tanks.0, &tanks.1, 10000, false), controller);
+    assert_ne!(choose(&tanks.0, &tanks.1, 0, true), controller);
+    let mut production = tanks.0.clone();
     let category = crate::sim::production::ProductionCategory::Vehicle;
     let tank_id = sim.interner().get("GOOD").unwrap();
     let controller_id = sim.interner().get("CATCH").unwrap();
@@ -1161,7 +1175,7 @@ fn specialists_require_real_targets_and_a_usable_primary() {
             .factories_mut()
             .test_enqueue_kernel(owner, category, tank_id, 1, 2000)
     );
-    assert_eq!(choose(&production, &tanks, 0, false), controller);
+    assert_eq!(choose(&production, &tanks.1, 0, false), controller);
     production
         .production_mut_for_test()
         .factories_mut()
@@ -1173,16 +1187,75 @@ fn specialists_require_real_targets_and_a_usable_primary() {
             .holders_insertion_ordered()
             .any(|(_, f)| f.queue().iter().any(|q| q.type_id == controller_id))
     );
-    assert_ne!(choose(&production, &tanks, 0, false), controller);
-    let mut active = sim.clone();
+    assert_ne!(choose(&production, &tanks.1, 0, false), controller);
+    let mut active = tanks.0.clone();
     assert!(
         active
             .production_mut_for_test()
             .factories_mut()
             .test_enqueue_kernel(owner, category, controller_id, 1, 8000)
     );
-    assert_ne!(choose(&active, &tanks, 0, false), controller);
-    tanks.seen[0].invulnerable = true;
+    assert_ne!(choose(&active, &tanks.1, 0, false), controller);
+    // A loaded specialist is absent from the field survey but still owned.
+    let mut loaded = tanks.0.clone();
+    let rider = loaded
+        .spawn_object("CATCH", "Russians", 11, 10, 0, &rules)
+        .unwrap();
+    let transport = loaded
+        .spawn_object("CARRIER", "Russians", 13, 10, 0, &rules)
+        .unwrap();
+    crate::sim::commander_bridge::fixtures::set_inside_transport(
+        loaded.entity_mut_for_test(rider).unwrap(),
+        transport,
+        false,
+    );
+    loaded
+        .entities_mut_for_test()
+        .status_mut(rider)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
+    let hidden = View::read(&loaded, &rules, &profiles, owner, false, false).unwrap();
+    assert!(hidden.own.iter().all(|u| u.id != rider));
+    assert!(crate::sim::commander_bridge::owns_or_ordered(
+        &loaded.houses()[&owner],
+        loaded.production(),
+        rules.object("CATCH").unwrap(),
+        controller_id
+    ));
+    assert_ne!(choose(&loaded, &hidden, 0, false), controller);
+
+    // These contacts share a type, but one of the grouped vehicles
+    // cannot be captured. Its neighbors alone are below the threshold.
+    let member = tanks.1.formation_members().next().unwrap().id;
+    let existing = tanks
+        .0
+        .spawn_object("CATCH", "Americans", 10, 24, 0, &rules)
+        .unwrap();
+    let fort = tanks
+        .0
+        .spawn_object("FORT", "Americans", 21, 24, 0, &rules)
+        .unwrap();
+    tanks
+        .0
+        .entity_mut_for_test(member)
+        .unwrap()
+        .seldom
+        .mind_control
+        .set_controller_for_test(Some(existing));
+    assert!(!qualifies("CATCH", &tanks));
+    let target = tanks.0.entity_mut_for_test(member).unwrap();
+    target.seldom.mind_control.set_controller_for_test(None);
+    target.bunker.install_in(fort);
+    assert!(!qualifies("CATCH", &tanks));
+    tanks
+        .0
+        .entity_mut_for_test(member)
+        .unwrap()
+        .bunker
+        .leave_bunker();
+    assert!(qualifies("CATCH", &tanks));
+    tanks.1.seen[0].invulnerable = true;
     assert!(!qualifies("CATCH", &tanks));
     let group = read("E1", 4);
     assert!(qualifies("SCOUT", &group));
@@ -1192,4 +1265,16 @@ fn specialists_require_real_targets_and_a_usable_primary() {
     assert!(!qualifies("SUBONLY", &group));
     assert!(!qualifies("SCOUT", &read("TOUGH", 4)));
     assert!(!qualifies("SCOUT", &read("RIVAL", 4)));
+    assert!(!qualifies("SCOUT", &read("IMMORTAL", 4)));
+    assert!(!qualifies("SCOUT", &read("RESIST", 4)));
+    assert!(!qualifies("DRY", &group));
+
+    // RA2 gives this same weapon a single capture link.
+    tanks.1.seen[0].invulnerable = false;
+    rules.set_ra2_for_test(true);
+    let control = rules.object("CATCH").unwrap();
+    let profile = profiles.get(controller_id).unwrap();
+    assert!(!specialist_for_group(
+        &rules, &tanks.0, control, profile, &tanks.1, &profiles
+    ));
 }

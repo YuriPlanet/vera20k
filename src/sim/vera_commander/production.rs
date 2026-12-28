@@ -215,13 +215,12 @@ pub(crate) fn land_raid(view: &View, profiles: &Profiles) -> bool {
 // weighs a guessed opening force. Only real contacts justify this priority.
 fn specialist_for_group(
     rules: &RuleSet,
-    interner: &crate::sim::intern::StringInterner,
+    sim: &Simulation,
     object: &ObjectType,
     profile: &Profile,
     view: &View,
     profiles: &Profiles,
 ) -> bool {
-    use crate::rules::object_type::ObjectCategory;
     let Some(weapon) = object.primary().and_then(|w| rules.weapon(w)) else {
         return false;
     };
@@ -232,6 +231,10 @@ fn specialist_for_group(
     if weapon.spawner
         || weapon.never_use
         || weapon.suicide
+        || weapon.drain_weapon
+        || warhead.bomb_disarm
+        || warhead.is_locomotor
+        || warhead.temporal
         || weapon.range_leptons <= 0
         || weapon.minimum_range_leptons > weapon.range_leptons
         || profile.only_submerged
@@ -246,70 +249,60 @@ fn specialist_for_group(
         return false;
     }
     let range = weapon.range_leptons / 256;
-    let controller = profile.kind == Kind::Vehicle
-        && warhead.mind_control
-        && (weapon.infinite_mind_control || weapon.damage > 1);
-    let marksman = profile.kind == Kind::Infantry
+    let (kind, needed) = if profile.kind == Kind::Vehicle && warhead.mind_control {
+        (Kind::Vehicle, 3)
+    } else if profile.kind == Kind::Infantry
         && !warhead.mind_control
         && !warhead.ivan_bomb
         && !warhead.psychedelic
         && !warhead.parasite
         && range >= 8
-        && weapon.damage > 0;
-    let (kind, category, needed) = if controller {
-        (Kind::Vehicle, ObjectCategory::Vehicle, 300)
-    } else if marksman {
-        (Kind::Infantry, ObjectCategory::Infantry, 400)
+        && weapon.damage > 0
+    {
+        (Kind::Infantry, 4)
     } else {
         return false;
     };
-    // The formation totals include only the other members, in hundredths.
-    // Read their type counts once, without expanding a formation into units.
-    let support = view
+    let Some(can_target) = crate::sim::commander_bridge::specialist_target_check(
+        sim, rules, view.owner, object, weapon,
+    ) else {
+        return false;
+    };
+    let candidate = |id| {
+        profiles.get(id).is_some_and(|p| {
+            p.kind == kind
+                && !p.flies
+                && !p.naval
+                && !p.underwater
+                && (kind != Kind::Infantry || p.ground_range < range)
+        })
+    };
+    let eligible = |e: &&super::view::Seen| {
+        e.kind == kind && e.hp > 0 && !e.invulnerable && candidate(e.type_id) && can_target(e.id)
+    };
+    let individual = view.seen.iter().filter(eligible).take(needed).count();
+    if individual == needed {
+        return true;
+    }
+    // Avoid walking a grouped army that cannot supply the balance.
+    // Its shares count bodies, but capture and immunity are per unit.
+    let remaining = needed - individual;
+    let support: i64 = view
         .formation
         .force
         .parts()
         .filter_map(|(part, share, _)| match part {
-            Part::Plain(id) => Some((id, share)),
+            Part::Plain(id) if candidate(id) => Some(share),
             _ => None,
-        });
-    let seen = view
-        .seen
-        .iter()
-        .filter(|e| e.kind == kind && e.hp > 0 && !e.invulnerable)
-        .map(|e| (e.type_id, 100));
-    let mut count = 0;
-    for (id, share) in support.chain(seen) {
-        let Some(target) = profiles.get(id) else {
-            continue;
-        };
-        if target.kind != kind
-            || target.flies
-            || target.naval
-            || target.underwater
-            || (controller && target.immune_psionics)
-            || (marksman && target.ground_range >= range)
-        {
-            continue;
-        }
-        let Some(ty) = interner.object_type_in_category(id, category, rules) else {
-            continue;
-        };
-        let effect = warhead.interaction(ty.armor_id());
-        let multiplier = f64::from_bits(effect.multiplier().bits());
-        if !effect.can_fire()
-            || !effect.can_passively_acquire()
-            || multiplier <= 0.0
-            || (marksman && f64::from(target.hp) > f64::from(weapon.damage) * multiplier)
-        {
-            continue;
-        }
-        count += share;
-        if count >= needed {
-            return true;
-        }
-    }
-    false
+        })
+        .sum();
+    support >= remaining as i64 * 100
+        && view
+            .formation_members()
+            .filter(eligible)
+            .take(remaining)
+            .count()
+            == remaining
 }
 
 /// Whether a factory keeps a choice worth `worth` beside the best, worth
@@ -1329,14 +1322,13 @@ pub(crate) fn plan_with_roster(
                     return false;
                 };
                 profiles.get(entry.2).is_some_and(|p| {
-                    specialist_for_group(rules, sim.interner(), object, p, view, profiles)
+                    specialist_for_group(rules, sim, object, p, view, profiles)
                 }) && cost_of(sim.interner(), sim.houses(), owner, object, rules)
                     <= money.saturating_sub(situation.building_reserve)
-                    && !view.own.iter().any(|u| u.type_id == entry.2)
-                    && !sim.production().factories().holders_insertion_ordered().any(|(_, factory)| {
-                        factory.owner() == owner
-                            && (factory.object().is_some_and(|unit| unit.type_id == entry.2)
-                                || factory.queue().iter().any(|unit| unit.type_id == entry.2))
+                    && house.is_some_and(|h| {
+                        !crate::sim::commander_bridge::owns_or_ordered(
+                            h, sim.production(), object, entry.2,
+                        )
                     })
             })
         {
