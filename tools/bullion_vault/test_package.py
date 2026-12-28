@@ -1,8 +1,10 @@
 """The release contains one optional, portable mod, with no replacement game INIs."""
 
+from bisect import bisect_right
 import configparser
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import shutil
 import struct
@@ -193,6 +195,54 @@ class ExtendedRelease(unittest.TestCase):
         )
         sampler = clip["samplers"][rotation["sampler"]]
         self.assertGreater(model["accessors"][sampler["input"]]["count"], 1)
+
+    def test_the_antenna_reaches_every_tilt_and_keeps_it_while_the_tracks_roll(self):
+        data = (package.SOURCE / "Skywarden.glb").read_bytes()
+        length = struct.unpack_from("<I", data, 12)[0]
+        model = json.loads(data[20:20 + length])
+        clips = {clip["name"]: clip for clip in model["animations"]}
+
+        def read(index):
+            accessor = model["accessors"][index]
+            width = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[accessor["type"]]
+            view = model["bufferViews"][accessor["bufferView"]]
+            start = 28 + length + view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+            values = struct.unpack_from(f"<{width * accessor['count']}f", data, start)
+            return [values[i:i + width] for i in range(0, len(values), width)]
+
+        def keys(clip):
+            return max((read(s["input"]) for s in clips[clip]["samplers"]), key=len)
+
+        def pose(sampler, key):
+            return read(sampler["output"])[max(0, bisect_right(read(sampler["input"]), key) - 1)]
+
+        # Live radar control spreads 0 to 60 degrees evenly over the turret's keys.
+        # The panel leans back about -X.
+        tilts = keys("turret")
+        panel = next(
+            clips["turret"]["samplers"][c["sampler"]] for c in clips["turret"]["channels"]
+            if model["nodes"][c["target"]["node"]]["name"] == "ELEVATION"
+        )
+        for degree in range(61):
+            x, y, z, w = pose(panel, tilts[(degree * (len(tilts) - 1) + 30) // 60])
+            self.assertAlmostEqual(math.degrees(2 * math.atan(-x / w)), degree, 2)
+            self.assertAlmostEqual(math.hypot(y, z), 0, 4)
+
+        # Without it the turret draws the body's key number, so those keys must
+        # hold one pose. Channels with fewer keys only hold theirs with STEP.
+        rolling = keys("body")
+        self.assertGreater(len(rolling), 1)
+        for sampler in clips["turret"]["samplers"]:
+            self.assertEqual(sampler.get("interpolation"), "STEP")
+            self.assertEqual(len({pose(sampler, key) for key in tilts[:len(rolling)]}), 1)
+
+        # Each of the body's keys shows its own set of tracks and hides the others.
+        shown = [
+            [model["nodes"][c["target"]["node"]]["name"] for c in clips["body"]["channels"]
+             if any(pose(clips["body"]["samplers"][c["sampler"]], key))]
+            for key in rolling
+        ]
+        self.assertEqual(shown, [[f"Running gear {n + 1}"] for n in range(len(rolling))])
 
     def test_missing_radar_art_blocks_packaging(self):
         for name in ("Skywarden.glb", "Skywarden.mask.png", "graphics.ini"):

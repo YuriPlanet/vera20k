@@ -562,6 +562,8 @@ const engineCtrl = createEngineController({
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
   applyLobbySnapshot: (snap) => onlineCtrl.applyLobbySnapshot(snap),
   ensureMyProfileLoaded: (force) => onlineCtrl.ensureMyProfileLoaded(force),
+  abandonUnstartedMatch: (matchId) => onlineCtrl.abandonUnstartedMatch(matchId),
+  leaveQuickMatchRoom: (match) => onlineCtrl.leaveQuickMatchRoom(match),
 });
 
 const dropAndStartupCtrl = createFileDropAndStartupController({
@@ -1026,6 +1028,7 @@ function renderAll(): void {
           publishHostOptions: (upload) => onlineCtrl.publishHostOptions(upload),
           sendGuestChoice: (obs) => onlineCtrl.sendGuestChoice(obs),
           syncGuestMapAndReady: (rev, opts, retry) => onlineCtrl.syncGuestMapAndReady(rev, opts, retry),
+          retryMapUpload: () => onlineCtrl.retryMapUpload(),
           toggleGuestReady: () => onlineCtrl.toggleGuestReady(),
           startOnlineRoomMatch: () => onlineCtrl.startOnlineRoomMatch(),
           triggerResumeOnlineMatch: () => onlineCtrl.triggerResumeOnlineMatch(),

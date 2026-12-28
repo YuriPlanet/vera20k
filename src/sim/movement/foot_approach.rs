@@ -376,7 +376,7 @@ fn approach_crush(
     let TargetKind::Entity(target) = entities.attack_target_of(id)? else {
         return None;
     };
-    if actor.category() != EntityCategory::Unit || !entities.contains(target) {
+    if !actor.category().is_unit() || !entities.contains(target) {
         return None;
     }
     let object = interner.object_type(actor.type_ref(), rules)?;
@@ -562,7 +562,7 @@ pub(crate) fn balloon_hover_approach(
     let actor = entities.get(id)?;
     let target = entities.attack_target_of(id)?;
     let object = interner.object_type(actor.type_ref(), rules)?;
-    if actor.category() != EntityCategory::Unit || !object.balloon_hover {
+    if !actor.category().is_unit() || !object.balloon_hover {
         return None;
     }
     let (_, selected) = foot_target_weapon(
@@ -790,7 +790,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .filter(|actor| actor.category() == EntityCategory::Infantry)
+            .filter(|actor| actor.category().is_infantry())
             .and_then(|actor| self.object_type(actor.type_ref(), rules))
             .is_some_and(|object| rules.infantry_auto_deploy_for(object))
         {
@@ -1207,7 +1207,7 @@ pub(crate) fn approach_target_is_noop(
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
         return true;
     };
-    if actor.category() == EntityCategory::Infantry && rules.infantry_auto_deploy_for(object) {
+    if actor.category().is_infantry() && rules.infantry_auto_deploy_for(object) {
         return false;
     }
     let owns = matches!(
@@ -1684,7 +1684,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(id)
-                .filter(|t| t.category() == EntityCategory::Structure)
+                .filter(|t| t.category().is_structure())
                 .map(|t| {
                     let (width, height) = t.seldom.type_facts.foundation().dimensions();
                     (i32::from(width), i32::from(height))
@@ -1712,7 +1712,7 @@ impl Simulation {
                     .entities
                     .get_with_status(id)
                     .is_some_and(|(target, target_status)| {
-                        target.category() != EntityCategory::Structure && target_status.on_bridge()
+                        !target.category().is_structure() && target_status.on_bridge()
                     })
             }
         };
@@ -1735,7 +1735,7 @@ impl Simulation {
         let close_range = object.close_range;
         //4D5CFE..5D2F: a CloseRange= infantryman's radius under 332.8
         // (0x7E9248) becomes 332.
-        if category == EntityCategory::Infantry && close_range {
+        if category.is_infantry() && close_range {
             radius = radius.max(332);
         }
         let forced = close_range && {
@@ -1806,7 +1806,7 @@ impl Simulation {
         //4D6093..60F9: a CloseRange= infantryman's candidate is the spot
         // PlaceInfantryInCell picks in the radial cell for the Target's
         // coordinate; anyone else's is the cell centre (4D60FB..613A).
-        let spots = category == EntityCategory::Infantry && close_range;
+        let spots = category.is_infantry() && close_range;
         // Every candidate's In_Range measures the same attacker, target and
         // weapon ([`approach_accepts`]). Threat-weighted zone precheck memos
         // are shared across Approach calls via `self.approach_threat_memos`,
@@ -1948,7 +1948,7 @@ impl Simulation {
                 };
                 //4D642D..6437: an infantryman goes on to the next candidate
                 // without the neighbour walk.
-                if !admitted && category != EntityCategory::Infantry {
+                if !admitted && !category.is_infantry() {
                     for direction in 0..8 {
                         let (dx, dy) = cell_delta_unchecked(direction);
                         candidate = (
@@ -2137,7 +2137,7 @@ impl Simulation {
         //4D68E7..6919: a HunterSeeker, or a VehicleThief infantryman, takes
         // the Target itself as its destination (4D6A71, vt+0x480(TarCom, 1))
         // and returns it. Neither key is set in retail.
-        if object.hunter_seeker || category == EntityCategory::Infantry && object.vehicle_thief {
+        if object.hunter_seeker || category.is_infantry() && object.vehicle_thief {
             self.assign_destination_represented(id, Some(target_reference), rules, frame_effects)
                 .map_err(|e| format!("Approach Target destination: {e}"))?;
             return Ok(Some(target_reference));
@@ -2725,7 +2725,7 @@ fn build_approach_key(
                     }
                     (
                         Some(super::ground_pose::position_world_coord(&t.position)),
-                        t.category() != EntityCategory::Structure && t_status.on_bridge(),
+                        !t.category().is_structure() && t_status.on_bridge(),
                         Some(t.owner()),
                         Some(t.type_ref()),
                         t.cloak().is_some_and(|c| c.is_fully_cloaked()),
@@ -2859,11 +2859,11 @@ fn plan_foot_approach_readonly(
     let object = interner.object_type(actor.type_ref(), rules)?;
     if object.close_range
         || object.hunter_seeker
-        || (actor.category() == EntityCategory::Infantry && object.vehicle_thief)
+        || (actor.category().is_infantry() && object.vehicle_thief)
     {
         return None;
     }
-    if actor.category() == EntityCategory::Infantry && rules.infantry_auto_deploy_for(object) {
+    if actor.category().is_infantry() && rules.infantry_auto_deploy_for(object) {
         return None;
     }
     if matches!(target, TargetKind::Cell(rx, ry) if terrain.is_destroyable_cliff(rx, ry)) {
@@ -3031,7 +3031,7 @@ fn plan_foot_approach_readonly(
     let foundation = match target {
         TargetKind::Entity(tid) => entities
             .get(tid)
-            .filter(|t| t.category() == EntityCategory::Structure)
+            .filter(|t| t.category().is_structure())
             .map(|t| {
                 let (width, height) = t.seldom.type_facts.foundation().dimensions();
                 (i32::from(width), i32::from(height))
@@ -3050,7 +3050,7 @@ fn plan_foot_approach_readonly(
         TargetKind::Entity(tid) => entities
             .get_with_status(tid)
             .is_some_and(|(t, t_status)| {
-                t.category() != EntityCategory::Structure && t_status.on_bridge()
+                !t.category().is_structure() && t_status.on_bridge()
             }),
     };
     let category = actor.category();
@@ -3159,7 +3159,7 @@ fn plan_foot_approach_readonly(
             if matches!(radial_pass, cell_rect::IsClearToMoveResult::Occupied { .. }) {
                 skipped_for_raw_occ = true;
             }
-            if !admitted && category != EntityCategory::Infantry {
+            if !admitted && !category.is_infantry() {
                 for direction in 0..8 {
                     let (dx, dy) = cell_delta_unchecked(direction);
                     candidate = (
@@ -3402,11 +3402,11 @@ pub(crate) fn answer_batched_approaches(
         };
         if object.close_range
             || object.hunter_seeker
-            || (cat == EntityCategory::Infantry && object.vehicle_thief)
+            || (cat.is_infantry() && object.vehicle_thief)
         {
             continue;
         }
-        if cat == EntityCategory::Infantry && rules.infantry_auto_deploy_for(object) {
+        if cat.is_infantry() && rules.infantry_auto_deploy_for(object) {
             continue;
         }
         if matches!(target, TargetKind::Cell(rx, ry) if terrain.is_destroyable_cliff(rx, ry)) {
@@ -3724,7 +3724,7 @@ fn approach_search_radius(
     let range = foundation.map_or(range, |(width, height)| {
         range.wrapping_add(width.wrapping_add(height).wrapping_mul(64))
     });
-    let whole = if class == EntityCategory::Infantry {
+    let whole = if class.is_infantry() {
         281
     } else {
         179

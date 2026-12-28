@@ -305,7 +305,7 @@ mod map_wall_owner_candidate_tests {
             assert!(status.is_object_alive());
             assert!(status.cell_marked());
             assert!(!status.in_limbo());
-            if entity.category() == EntityCategory::Structure {
+            if entity.category().is_structure() {
                 for (dx, dy) in entity.seldom.type_facts.foundation().cell_offsets() {
                     let cell = terrain
                         .cell((origin.0 as i16 + dx) as u16, (origin.1 as i16 + dy) as u16)
@@ -3606,7 +3606,7 @@ fn load_map_first_step(
             .entities
             .iter()
             .find(|e| {
-                e.category == crate::map::entities::EntityCategory::Structure
+                e.category.is_structure()
                     && e.owner.eq_ignore_ascii_case(&owner)
             })
             .map(|e| (e.cell_x, e.cell_y))
@@ -3828,6 +3828,9 @@ fn load_map_first_step(
                                                                     });
                                                                     let overlay_assets =
                                                             build_overlay_presentation(
+                                                                terrain_template.as_ref()
+                                                                    .or_else(|| simulation.as_ref()?.resolved_terrain())
+                                                                    .is_some_and(ResolvedTerrainGrid::has_high_bridge_tiles),
                                                                 &overlays_connected,
                                                                 &map_data.terrain_objects,
                                                                 services.asset_manager,
@@ -4119,7 +4122,6 @@ mod random_map_retail_tests {
     //! never that it matches the original.
 
     use super::*;
-    use crate::map::entities::EntityCategory;
     use crate::map::rmg::RmgOptions;
 
     struct SilentProgress;
@@ -4270,7 +4272,7 @@ mod random_map_retail_tests {
                     .map_data
                     .entities
                     .iter()
-                    .filter(|entity| entity.category == EntityCategory::Structure)
+                    .filter(|entity| entity.category.is_structure())
                     .count();
             }
         }

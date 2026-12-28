@@ -52,6 +52,7 @@ mod tasks;
 mod lifecycle;
 use crate::sim::commander_state::Duty;
 mod fronts;
+mod primary;
 #[cfg(all(test, tests_sim_commander))]
 use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
@@ -77,6 +78,8 @@ pub(crate) mod reach;
 pub(crate) mod spy_watch;
 pub(crate) mod rewards;
 mod staging;
+pub(crate) mod insertion;
+pub(crate) mod captured_sites;
 mod superweapons;
 pub(crate) use superweapons::sphere_eta;
 pub(super) mod tactics;
@@ -104,7 +107,7 @@ use crate::sim::command::Command;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneId, ZoneMap};
+use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneGrid, ZoneId, ZoneMap};
 use crate::sim::world::Simulation;
 
 pub(crate) use crate::sim::commander_state::{
@@ -412,11 +415,15 @@ pub(crate) fn reach_at(sim: &Simulation, zone: MovementZone, cell: (u16, u16)) -
 
 /// `unit`'s reach; a unit on a bridge reaches what the bridge's ends do.
 pub(crate) fn reach_of(sim: &Simulation, profiles: &Profiles, unit: &Own) -> Option<Reach> {
+    reach_in_grid(sim.zone_grid()?, profiles, unit)
+}
+
+fn reach_in_grid(grid: &ZoneGrid, profiles: &Profiles, unit: &Own) -> Option<Reach> {
     let zone = profiles.get(unit.type_id)?.zone;
     if zone == MovementZone::Fly {
         return None;
     }
-    let map = sim.zone_grid()?.map_for(zone)?;
+    let map = grid.map_for(zone)?;
     let layers = if unit.on_bridge {
         [MovementLayer::Bridge, MovementLayer::Ground]
     } else {
@@ -501,8 +508,10 @@ pub(crate) fn ground_connected(sim: &Simulation, from: (u16, u16), to: (u16, u16
 
 /// A cell of `zone` near `around`, for a unit of that zone to start from.
 pub(super) fn zone_cell(sim: &Simulation, zone: MovementZone, around: (u16, u16)) -> Option<(u16, u16)> {
-    let grid = sim.zone_grid()?;
-    let map = grid.map_for(zone)?;
+    zone_cell_near(sim.zone_grid()?.map_for(zone)?, around)
+}
+
+fn zone_cell_near(map: &ZoneMap, around: (u16, u16)) -> Option<(u16, u16)> {
     for r in 0..=8i32 {
         for dy in -r..=r {
             for dx in -r..=r {
@@ -1129,6 +1138,14 @@ fn army_way_with_fire(
     route::find(sim, dangers, fire, hp, reach, from, to, &[])
 }
 
+// An in-progress leg already paid for its heading. A new turn must
+// save more than two cells plus one sixth of the remaining trip.
+fn change_course(from: (u16, u16), old: (u16, u16), new: (u16, u16), goal: (u16, u16)) -> bool {
+    let cost = |via| isqrt(distance_sq(from, via)) + isqrt(distance_sq(via, goal));
+    let remaining = cost(old);
+    cost(new) + 2 + remaining / 6 < remaining
+}
+
 /// The way's turns before its end: the cells an attack passes on its way.
 fn turns_before_end(way: &Way) -> Vec<(u16, u16)> {
     way.turns[..way.turns.len().saturating_sub(1)].to_vec()
@@ -1514,6 +1531,7 @@ pub(crate) fn think_keeping(
     for unit in view.army() {
         // A charging crew cannot also board a transport this turn.
         if resting.contains(&unit.id)
+            || insertion::reserved(state, unit.id)
             || (orders.held(unit.id) && profiles.get(unit.type_id).is_some_and(|p| p.charges_buildings))
         {
             continue;
@@ -1832,6 +1850,20 @@ pub(crate) fn think_keeping(
         || frame % 900 < tuning.think_frames.max(1) as u32)
     {
         state.factories_rally = state.rally;
+        if tuning.next_gen && producers.len() >= 2 && let Some(zones) = sim.zone_grid() {
+            primary::LandFactories {
+                entities: sim.entities(),
+                interner: sim.interner(),
+                production: sim.production(),
+                zones,
+                rules,
+            }
+            .select(view, profiles, state.rally, &producers, orders, |category, id| {
+                crate::sim::production::factories_able_to_take(
+                    sim, rules, sim.interner().resolve(view.owner), category.build_type(id),
+                )
+            });
+        }
         orders.rally(producers, state.rally);
     }
 
@@ -2380,6 +2412,10 @@ pub(crate) fn think_keeping(
         .into_iter()
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
+    insertion::manage_raids(
+        sim, rules, view, profiles, dangers, state, orders, &free, tuning, !raided && !threatened,
+    );
+    let free: Vec<_> = free.into_iter().filter(|u| !orders.held(u.id)).collect();
     // A turtle (`Turtle=`) keeps every unit home.
     transports.retain(|unit| !orders.held(unit.id));
     let boarding = if tuning.turtle {
@@ -2466,7 +2502,7 @@ pub(crate) fn think_keeping(
         .filter(|unit| !air_guard.contains(&unit.id))
         .filter(|unit| !boarding.contains(&unit.id))
         .filter(|unit| !dropping.contains(&unit.id))
-        .filter(|unit| !crewing.contains(&unit.id))
+        .filter(|unit| !crewing.contains(&unit.id) && !insertion::reserved(state, unit.id))
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
     // Repairers keep with the vehicles and mend them.
@@ -2718,7 +2754,7 @@ pub(crate) fn think_keeping(
 
     if !tuning.turtle {
         if tuning.next_gen {
-            jet_repair::route(sim, rules, view, state, orders, &mut strike);
+            orders.during(Duty::Service, |orders| jet_repair::route(sim, rules, view, state, orders, &mut strike));
         }
         let mut priority = intruders.clone();
         if tuning.next_gen {
@@ -2734,7 +2770,7 @@ pub(crate) fn think_keeping(
             strikes::screen_air(sim, view, profiles, state, orders, &mut naval);
         }
         if tuning.next_gen && !tuning.turtle {
-            counterbattery::respond(sim,view,profiles,state,orders,&mut naval);
+            orders.during(Duty::BerthAvoidance, |orders| counterbattery::respond(sim,view,profiles,state,orders,&mut naval));
         }
         // Ships that hit aircraft keep to the water by the base while it
         // remembers enemy aircraft (`AirGuardShips=`); the navy goes on

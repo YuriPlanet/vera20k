@@ -536,8 +536,17 @@ In a LAN game, turns between command frames run at the next one.
   holds each kind of base defense to a small count the threat it has seen
   sets. Those that hit aircraft (Patriot missiles, flak and gattling
   cannons): one per 1500 of the enemy aircraft that threaten its buildings,
-  at least one and at most four, and none while two of them reach every
-  building those aircraft threaten. Those that cost 1500 or more and draw
+  normally one to four. Two guns in reach of every threatened building
+  are usually enough. When a naval missile launcher approaches, the AI
+  counts its full salvo even if the ship is damaged. It can request one
+  more gun than the number of incoming missiles, up to six in total.
+  A building exposed to three or more missiles at once needs three guns.
+  Only working guns that can acquire and damage the approaching missiles
+  count as cover. The commander checks for a legal site on the incoming
+  side and the available power. Only its chosen interceptor can use the
+  extra slots. Ordinary defenses keep their usual limits.
+
+  Those that cost 1500 or more and draw
   power (prism towers, tesla coils, psychic towers, grand cannons): one per
   5000 of the raid its home guard is sized by (`Guard=`, the biggest
   lately), for 5400 frames after it saw that raid, one to three. The rest

@@ -404,7 +404,7 @@ pub(crate) fn ares_can_kill_driver(
     if !matches!(
         actor.category(),
         EntityCategory::Unit | EntityCategory::Aircraft
-    ) || actor.category() == EntityCategory::Aircraft
+    ) || actor.category().is_aircraft()
         && (kind.airport_bound || !kind.dock.is_empty())
         || status.is_warped_out()
         || crate::sim::superweapon::invulnerability::is_invulnerable(
@@ -414,7 +414,7 @@ pub(crate) fn ares_can_kill_driver(
     {
         return false;
     }
-    if actor.category() == EntityCategory::Unit {
+    if actor.category().is_unit() {
         //1004352A..1004355F compares the cell's building with RADIO
         //slot0 (+E4 items[0]), not the head of its object list.
         let building = resolved_terrain.and_then(|terrain| {

@@ -309,8 +309,8 @@ pub fn building_spotlight(
     if !light.alive
         || light.mode == 0
         || !parent_status.is_object_alive()
-        || (parent.category() != EntityCategory::Structure && !rules.ares())
-        || (parent.category() == EntityCategory::Structure
+        || (!parent.category().is_structure() && !rules.ares())
+        || (parent.category().is_structure()
             && building_operational_state(
                 entities,
                 interner,
@@ -507,7 +507,7 @@ pub(crate) fn construct_spotlight(
     rules: &RuleSet,
 ) {
     let Some(parent) = substrate.entities.get(parent_id).filter(|e| {
-        (e.category() == EntityCategory::Structure || (rules.ares() && e.category().is_foot()))
+        (e.category().is_structure() || (rules.ares() && e.category().is_foot()))
             && entity_object_type(interner, e, rules)
                 .map_or(e.building.building_light.spotlight_capable(), |o| {
                     o.has_spotlight
@@ -586,7 +586,7 @@ impl Simulation {
         };
         match entity.building.building_light.light() {
             Some(id)
-                if entity.category() == EntityCategory::Structure && !context.rules().ares() =>
+                if entity.category().is_structure() && !context.rules().ares() =>
             {
                 self.uninit_with_context(id, context)
             }

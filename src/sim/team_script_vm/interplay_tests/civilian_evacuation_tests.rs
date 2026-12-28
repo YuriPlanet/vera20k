@@ -4,7 +4,6 @@
 //! House polling -> event18. The flat arena isolates this authored mission
 //! route; original gamemd.exe instructions establish the expected predicates.
 
-use crate::map::entities::EntityCategory;
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -114,7 +113,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
             if sim
                 .entities()
                 .values()
-                .any(|e| e.category() == EntityCategory::Aircraft)
+                .any(|e| e.category().is_aircraft())
             {
                 break;
             }
@@ -122,7 +121,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
         let plane = sim
             .entities()
             .values()
-            .find(|e| e.category() == EntityCategory::Aircraft)
+            .find(|e| e.category().is_aircraft())
             .unwrap()
             .stable_id();
         let passenger = sim

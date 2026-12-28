@@ -502,6 +502,66 @@ fn map_metadata_has_independent_verification_gate_and_transferred_filename_autho
     assert!(session.network_map_metadata().is_none());
 }
 
+/// Dropships opens off in every new room; the room its host gets back after
+/// the match keeps it, and nobody else's does.
+#[test]
+fn a_room_back_after_a_match_keeps_its_hosts_dropships() {
+    use super::NetworkReturnContext::{LanLobby, Wol};
+    use super::NetworkRoomReturn;
+
+    for context in [LanLobby, Wol] {
+        for (host, ticked) in [(true, true), (true, false), (false, true)] {
+            let mut launch = network_fixture();
+            launch.local_player_index = usize::from(!host);
+            let new_room = launch.clone();
+            launch.options.host_rules.dropship_loadout = ticked;
+            let mut session = MatchSession::default();
+            session.enter_network(context);
+            session
+                .accept_network_setup(launch, host, None, true)
+                .unwrap();
+            let dropships = session.hosts_network_dropships();
+            assert_eq!(dropships, host && ticked);
+            session.prepare_network_timing(2, || 0).unwrap();
+            session.freeze_network_start(73, None).unwrap();
+            session.set_network_room_return(match context {
+                LanLobby => NetworkRoomReturn::LanHost { dropships },
+                Wol => NetworkRoomReturn::Wol {
+                    dropships,
+                    cooperative: None,
+                    campaign: None,
+                },
+            });
+            session.return_to_network_lobby();
+            let room_return = session.take_network_room_return();
+            assert_eq!(room_return.dropships(), host && ticked);
+
+            // A room that could not open has no setup to change.
+            session.keep_network_dropships();
+            assert!(session.network_setup().is_none());
+
+            session
+                .accept_network_setup(new_room, host, None, true)
+                .unwrap();
+            assert!(!session.hosts_network_dropships());
+            if room_return.dropships() {
+                session.keep_network_dropships();
+            }
+            assert_eq!(session.hosts_network_dropships(), host && ticked);
+        }
+    }
+
+    // A guest's options stay the host's to change.
+    let mut guest = MatchSession::default();
+    guest.enter_network(LanLobby);
+    guest
+        .accept_network_setup(network_fixture(), false, None, true)
+        .unwrap();
+    guest.keep_network_dropships();
+    let options = &guest.network_setup().unwrap().options;
+    assert!(!options.host_rules.dropship_loadout);
+}
+
 #[test]
 fn host_packet_preserves_admission_and_rejects_source_identity_changes_atomically() {
     let mut session = MatchSession::default();

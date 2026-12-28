@@ -16,7 +16,6 @@ pub(super) enum DispatchOrder {
 use std::collections::BTreeMap;
 
 use super::{RuleSet, Simulation};
-use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::ObjectType;
 use crate::sim::ext_state::{ModuleSource, VarStore, vars::Holder};
@@ -545,7 +544,7 @@ impl Simulation {
         use super::EntryClickAction;
         let entities = &self.substrate.entities;
         let (target, hot) = entities.get_with_hot(target_id)?;
-        if target.category() != EntityCategory::Structure {
+        if !target.category().is_structure() {
             return None;
         }
         let ty = self.interner.object_type(target.type_ref(), rules)?;
@@ -553,7 +552,7 @@ impl Simulation {
             return None;
         }
         let actor = entities.get(actor_id)?;
-        if actor.category() != EntityCategory::Unit
+        if !actor.category().is_unit()
             || actor.owner() != target.owner()
             || !control.can_order(actor.owner())
             || self
@@ -648,8 +647,8 @@ impl Simulation {
         let mut vehicles = Vec::new();
         let mut suspended = Vec::new();
         for (id, e, hot) in self.substrate.entities.iter_with_core() {
-            let building = e.category() == EntityCategory::Structure;
-            if !building && e.category() != EntityCategory::Unit {
+            let building = e.category().is_structure();
+            if !building && !e.category().is_unit() {
                 continue;
             }
             let Some(ty) = self.interner.object_type(e.type_ref(), rules) else {

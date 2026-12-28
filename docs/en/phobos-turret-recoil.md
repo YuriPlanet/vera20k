@@ -78,7 +78,7 @@ per-weapon meaning.
 - `rules/weapon_type.rs` — `phobos_turret_recoil_suppress`, read with the Phobos
   reader so the weapon key opens the switch; `turret_recoil_suppressed` also
   asks whether Phobos plays.
-- `sim/game_entity/voxel_recoil.rs` — the two parts, native `fire`, Phobos's
+- `sim/entity_store/voxel_recoil.rs` and `sim/game_entity/voxel_recoil_state.rs` — the two parts, native `fire`, Phobos's
   zero-then-arm record, the visit transitions and the immutable drawing outputs.
 - `sim/world/world_spawn/construction.rs` — `InitManagers`'s copy at spawn.
 - `sim/combat/world_fire.rs` — the arm after a successful launch, the Unit

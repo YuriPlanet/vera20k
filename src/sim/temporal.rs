@@ -280,7 +280,7 @@ impl Simulation {
                     }
                 }
                 match entity.bunker.link().installed_in() {
-                    Some(bunker) if entity.category() == EntityCategory::Unit => {
+                    Some(bunker) if entity.category().is_unit() => {
                         // vtable +0x3C8 Assign_Target(bunker) on the firer.
                         let requested = Some(crate::sim::combat::TargetKind::Entity(bunker));
                         let before = module_target_before(
@@ -518,7 +518,7 @@ impl Simulation {
         // forces its independent online latch off and freezes its slot anims
         // (`0x004521C0`), then marks the House's Super passes.
         if let Some(owner) = self.substrate.entities.get(target).and_then(|entity| {
-            (entity.category() == EntityCategory::Structure).then_some(entity.owner())
+            (entity.category().is_structure()).then_some(entity.owner())
         }) {
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false); //71B126, before release
             self.substrate.set_building_online_for_temporal(
@@ -1059,7 +1059,7 @@ fn phobos_temporal_chain_damage(
                     multiplier /= armor;
                 }
                 if apply_versus {
-                    if category == EntityCategory::Infantry {
+                    if category.is_infantry() {
                         if deployed {
                             multiplier *= warhead.phobos_damage_deployed();
                         } else if prone {
@@ -1261,7 +1261,7 @@ impl Simulation {
         else {
             return;
         };
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             // Ares 3.0 100177B0 (hook 0x71A995): an erased last tunnel
             // entrance kills its owner's network, credited to the eraser
             // (`sim::ares_tunnel`).
@@ -1333,7 +1333,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(bunker)
-                .is_some_and(|building| building.category() == EntityCategory::Structure)
+                .is_some_and(|building| building.category().is_structure())
         {
             crate::sim::docking::bunker_link::clear_bunker(
                 self.object_placement_scope_depth(),
@@ -1392,7 +1392,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             return;
         }
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             // 0x0071AA3A vtable +0x3B8: `BuildingClass::Death_Announcement @
             // 0x0044D760`, the warp's owner as its Killer.
             building_death_announcement(
@@ -1447,7 +1447,7 @@ impl Simulation {
         self.uninit_with_context(target, UninitContext::new(rules).with_effects(effects));
         //71AA5A..71AA60 requests the owner's House tail; the actual late
         //Building destructor separately calls hold/revoke43BEF0.
-        if category == EntityCategory::Structure
+        if category.is_structure()
             && let Some(owner) = target_owner
         {
             self.houses.request_house_tech_tree_recheck(owner);
@@ -1687,7 +1687,7 @@ impl Simulation {
                     substrate.clear_temporal_target(target);
                     substrate.set_building_online_for_temporal(target, true, refresh_factories);
                     if let Some(owner) = substrate.entities.get(target).and_then(|entity| {
-                        (entity.category() == EntityCategory::Structure).then_some(entity.owner())
+                        (entity.category().is_structure()).then_some(entity.owner())
                     }) {
                         Self::invalidate_house_power(&*houses, power_states, owner, false); //71AC36
                         houses.request_house_tech_tree_recheck(owner); //71AC49
@@ -2019,7 +2019,7 @@ impl Simulation {
             return false;
         }
         // Infantry sparkles before its head's Update; the others after.
-        if category == EntityCategory::Infantry {
+        if category.is_infantry() {
             warp_foot_sparkle(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -2075,7 +2075,7 @@ impl Simulation {
                 rules,
             );
         }
-        if category != EntityCategory::Structure
+        if !category.is_structure()
             && self
                 .substrate
                 .entities
@@ -2135,7 +2135,7 @@ impl Simulation {
         {
             return false;
         }
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             temporal_building_sparkle(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -2176,7 +2176,7 @@ impl Simulation {
             // Tesla Trooper's automatic charging intent at51B33F.
             let _ = self.assign_target_represented(id, None, rules, &mut ctx.effects);
         }
-        let clears_destination = category != EntityCategory::Structure
+        let clears_destination = !category.is_structure()
             && self
                 .substrate
                 .entities
@@ -2224,7 +2224,7 @@ fn warp_foot_sparkle(
     {
         return;
     }
-    let offset = if entity.category() == EntityCategory::Aircraft {
+    let offset = if entity.category().is_aircraft() {
         0
     } else {
         SPARKLE_OFFSET_LEPTONS

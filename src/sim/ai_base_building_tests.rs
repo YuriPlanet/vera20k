@@ -2787,3 +2787,308 @@ fn radar_with_a_repeatable_bonus_keeps_its_plan_slot() {
         );
     }
 }
+
+#[test]
+fn gap_generator_adds_coverage_only_at_a_legal_site() {
+    let owner = Simulation::new().interner.intern("House");
+    let field = |x, y, radius| crate::sim::vision::GapGeneratorSource {
+        stable_id: 0,
+        owner,
+        rx: x,
+        ry: y,
+        radius,
+    };
+    let choose = |existing: &[_], radius: i32, wide: bool, blocked: bool| {
+        let mut assets = [
+            ((10, 10), 500),
+            ((11, 10), 500),
+            ((10, 11), 500),
+            ((22, 10), 900),
+            ((22, 11), 900),
+            ((23, 10), 900),
+        ]
+        .map(|(cell, cost)| ExposedBuilding {
+            cells: vec![cell],
+            cost,
+        });
+        if wide {
+            assets[5].cells.push((26, 10));
+        }
+        gap_search(
+            (16, 10),
+            assets.into(),
+            existing,
+            |x, y| Some(field(x as u16, y as u16, radius)),
+            |x, y| (y == 10 && (x == 10 || (!blocked && x == 22))).then_some((x as i16, y as i16)),
+        )
+    };
+    assert_eq!(choose(&[], 3, false, false), Some((22, 10)));
+    assert_eq!(choose(&[], 3, false, true), Some((10, 10)));
+    assert_eq!(choose(&[field(22, 10, 3)], 3, false, false), Some((10, 10)));
+    assert_eq!(
+        choose(&[field(22, 10, 3), field(10, 10, 3)], 3, false, false),
+        None
+    );
+    assert_eq!(choose(&[], 0, false, false), None);
+    assert_eq!(choose(&[field(12, 7, 10)], 3, false, false), None);
+    // A cell exactly four cells out is beyond a radius-three field.
+    assert_eq!(choose(&[], 3, true, false), Some((10, 10)));
+    assert_eq!(choose(&[field(26, 10, 1)], 3, true, false), Some((22, 10)));
+}
+
+#[test]
+fn gap_coverage_projects_every_tile_at_even_and_odd_elevations() {
+    use crate::map::resolved_terrain::ResolvedTerrainCell;
+    let owner = Simulation::new().interner.intern("House");
+    let terrain = ResolvedTerrainGrid::from_cells(
+        64,
+        64,
+        (0..64)
+            .flat_map(|y| (0..64).map(move |x| ResolvedTerrainCell::clear_for_test(x, y)))
+            .collect(),
+    );
+    let field = crate::sim::vision::GapGeneratorSource {
+        stable_id: 1,
+        owner,
+        rx: 30,
+        ry: 30,
+        radius: 10,
+    };
+    let choose = |x: u16, height: u8, existing: &[_]| {
+        let mut surface = terrain.clone();
+        surface.cell_mut_for_test(x, 30).unwrap().level = height;
+        let cells = gap_foundation(&surface, (x, 30), &"1x1".into()).unwrap();
+        let assets = vec![
+            ExposedBuilding {
+                cells: vec![(28, 30)],
+                cost: 100,
+            },
+            ExposedBuilding {
+                cells: vec![(30, 32)],
+                cost: 100,
+            },
+            ExposedBuilding { cells, cost: 100 },
+        ];
+        gap_search(
+            (30, 30),
+            assets,
+            existing,
+            |a, b| ((a, b) == (30, 30)).then_some(field),
+            |_, _| Some((30, 30)),
+        )
+    };
+    let site = Some((30, 30));
+    // On the near edge a higher tile moves out of reach. On the far
+    // edge it moves into reach, unless its second cell still shows.
+    assert_eq!(choose(20, 0, &[]), site);
+    assert_eq!(choose(20, 2, &[]), None);
+    assert_eq!(choose(20, 1, &[]), None);
+    assert_eq!(choose(41, 0, &[]), None);
+    assert_eq!(choose(41, 2, &[]), site);
+    assert_eq!(choose(41, 1, &[]), None);
+    let other = crate::sim::vision::GapGeneratorSource {
+        stable_id: 2,
+        rx: 42,
+        radius: 1,
+        ..field
+    };
+    assert_eq!(choose(41, 1, &[other]), site);
+    let mut edge = terrain;
+    edge.cell_mut_for_test(0, 0).unwrap().level = 2;
+    assert!(gap_foundation(&edge, (0, 0), &"2x2".into()).is_none());
+}
+
+#[test]
+fn gap_placement_uses_the_live_field_and_respects_production_control() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[AI]\nBuildConst=YARD\n[Countries]\n0=Americans\n1=Russians\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=YARD\n1=SHOP\n2=SCREEN\n3=BEACON\n\
+         [YARD]\nConstructionYard=yes\nFactory=BuildingType\nStrength=1000\nCost=3000\nOwner=Russians\nBaseNormal=yes\n\
+         [SHOP]\nStrength=500\nCost=1000\nOwner=Russians\nBaseNormal=yes\n\
+         [BEACON]\nStrength=500\nCost=5000\nRevealToAll=yes\nOwner=Russians\nBaseNormal=yes\n\
+         [SCREEN]\nStrength=500\nCost=1000\nGapGenerator=yes\nGapRadiusInCells=10\nOwner=Russians\nTechLevel=1\nAdjacent=3\n",
+    );
+    let art = IniFile::from_str(
+        "[YARD]\nFoundation=3x3\n[SHOP]\nFoundation=2x2\n[SCREEN]\nFoundation=1x1\n[BEACON]\nFoundation=2x2\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 3, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_country_for_test(Some(owner));
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    house.set_base_center_for_test(Some((31, 31)));
+    house.anchor_base_plan((31, 31));
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    let yard = sim
+        .spawn_object("YARD", "Russians", 30, 30, 0, &rules)
+        .unwrap();
+    sim.spawn_object("SHOP", "Russians", 26, 30, 0, &rules)
+        .unwrap();
+    let screen = rules.object("SCREEN").unwrap();
+    assert!(sim.gap_site(&rules, owner, screen).is_none());
+    let mut beacon = sim.clone();
+    beacon
+        .spawn_object("BEACON", "Russians", 35, 30, 0, &rules)
+        .unwrap();
+    assert!(rules.object("BEACON").unwrap().reveal_to_all);
+    assert!(beacon.gap_site(&rules, owner, screen).is_none());
+    sim.spawn_object("SHOP", "Russians", 35, 30, 0, &rules)
+        .unwrap();
+    let site = sim.gap_site(&rules, owner, screen).unwrap();
+    // A commander request ahead of an open plan node must reach the
+    // construction yard and suppress a second order while it waits.
+    let mut order = sim.clone();
+    let house = order.houses.get_mut(&owner).unwrap();
+    house.economy_mut().add_credits(5000);
+    house.enable_ai_deploy_latches();
+    house.base_plan_mut().set_nodes_for_test(vec![
+        BasePlanNode {
+            type_or_control: rules.building_type_index("YARD").unwrap(),
+            packed_cell: pack_base_plan_cell(30, 30),
+            filled: true,
+            ..Default::default()
+        },
+        BasePlanNode {
+            type_or_control: rules.building_type_index("SHOP").unwrap(),
+            ..Default::default()
+        },
+    ]);
+    order.bring_base_building_forward(owner, screen.base_plan_type_index);
+    assert_eq!(
+        order.houses[&owner].base_plan().nodes()[1].type_or_control,
+        screen.base_plan_type_index
+    );
+    run_choose_building(&mut order, &rules, owner);
+    assert_eq!(
+        order.houses[&owner].ai_production().building_choice(),
+        screen.base_plan_type_index
+    );
+    assert!(crate::sim::commander_bridge::gap_order_pending(
+        &order.houses[&owner],
+        order.production(),
+        order.interner(),
+        &rules,
+        owner
+    ));
+    let mut legacy = sim.clone();
+    legacy
+        .houses
+        .get_mut(&owner)
+        .unwrap()
+        .play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+    assert!(legacy.gap_site(&rules, owner, screen).is_none());
+    let mut claimed = sim.clone();
+    assert_eq!(
+        claimed.claim_for_test(
+            "Russians",
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION as u8,
+            &rules
+        ),
+        vera20k_wasm_ext_abi::Status::Ok
+    );
+    assert!(claimed.gap_site(&rules, owner, screen).is_none());
+
+    let mut effects = FrameEffects::default();
+    let product = sim
+        .construct_object_limbo_at_height("SCREEN", "Russians", 0, 0, 0, 0, &rules, &mut effects)
+        .unwrap();
+    assert_eq!(
+        exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+        BuildingExit::Placed
+    );
+    let placed = sim.entities().get(product).unwrap();
+    assert_eq!(
+        (placed.position.rx() as i16, placed.position.ry() as i16),
+        site
+    );
+    assert!(sim.gap_site(&rules, owner, screen).is_none());
+    // A product that has just left the yard finishes construction before concealing.
+    let mut active = legacy;
+    active
+        .houses
+        .get_mut(&owner)
+        .unwrap()
+        .play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    let id = active
+        .spawn_object(
+            "SCREEN",
+            "Russians",
+            site.0 as u16,
+            site.1 as u16,
+            0,
+            &rules,
+        )
+        .unwrap();
+    assert!(active.gap_site(&rules, owner, screen).is_none());
+    active
+        .entity_mut_for_test(id)
+        .unwrap()
+        .set_building_online_for_test(false);
+    assert!(active.gap_site(&rules, owner, screen).is_some());
+}
+
+#[test]
+fn gap_requests_leave_spare_money_and_power_and_skip_queued_orders() {
+    use crate::sim::commander_bridge::{gap_budget, gap_order_pending};
+    let mut grid = PowerState::default();
+    grid.set_total_output_for_test(300);
+    grid.set_total_drain_for_test(100);
+    assert!(gap_budget(&grid, 0, 3500, 1000, -100));
+    assert!(!gap_budget(&grid, 0, 3499, 1000, -100));
+    assert!(!gap_budget(&grid, 0, 3500, 1000, -101));
+    assert!(!gap_budget(&grid, 0, i32::MAX, i32::MAX, -100));
+    grid.set_has_drained_power_source_for_test(true);
+    assert!(!gap_budget(&grid, 0, 3500, 1000, -100));
+    grid.set_has_drained_power_source_for_test(false);
+    grid.start_blackout(0, 90);
+    assert!(!gap_budget(&grid, 0, 3500, 1000, -100));
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=OTHER\n1=SCREEN\n2=COMBAT\n[SCREEN]\nGapGenerator=yes\n[COMBAT]\nBuildCat=Combat\nGapGenerator=yes\n",
+    ))
+    .unwrap();
+    let sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
+    let owner = sim.interner.get("Russians").unwrap();
+    let mut house = HouseState::new(owner, 0, None, false, 5000, 10);
+    let pending =
+        |h: &HouseState| gap_order_pending(h, sim.production(), sim.interner(), &rules, owner);
+    assert!(!pending(&house));
+    let screen = rules.building_type_index("SCREEN").unwrap();
+    house.ai_production_mut().set_for_test(0, screen, true);
+    assert!(pending(&house));
+    house.ai_production_mut().clear_building_choice();
+    assert!(house.ai_production_mut().push_queued_building(screen));
+    assert!(pending(&house));
+    use crate::sim::production::ProductionCategory;
+    let clean = HouseState::new(owner, 0, None, false, 5000, 10);
+    for (id, category) in [
+        ("SCREEN", ProductionCategory::Building),
+        ("COMBAT", ProductionCategory::Defense),
+    ] {
+        let mut producing = sim.clone();
+        producing.intern_rule_type_ids(&rules);
+        assert_eq!(
+            crate::sim::production::category_for_object(rules.object(id).unwrap()),
+            category
+        );
+        let kind = producing.interner.get(id).unwrap();
+        assert!(
+            producing
+                .production_mut_for_test()
+                .factories_mut()
+                .test_enqueue_kernel(owner, category, kind, 1, 1000)
+        );
+        assert!(gap_order_pending(
+            &clean,
+            producing.production(),
+            producing.interner(),
+            &rules,
+            owner
+        ));
+    }
+}

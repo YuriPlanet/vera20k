@@ -187,7 +187,7 @@ pub(super) fn post_air_guard(
             .collect();
         orders.intercept(state, &available, post);
     } else {
-        orders.march(state, &away, post, tuning.next_gen);
+        orders.during(super::Duty::AirGuard, |orders| orders.march(state, &away, post, tuning.next_gen));
     }
     if !kept.is_empty() && view.frame % 900 < tuning.think_frames.max(1) as u32 {
         log.push(format!(
@@ -346,7 +346,7 @@ pub(super) fn post_air_guard_ships(
     }
     for &(ship, water) in &kept {
         if distance_sq(ship.cell, water) > AIR_GUARD_STAND * AIR_GUARD_STAND {
-            orders.march(state, &[ship], water, tuning.next_gen);
+            orders.during(super::Duty::AirGuard, |orders| orders.march(state, &[ship], water, tuning.next_gen));
         }
     }
     if !kept.is_empty() && view.frame % 900 < tuning.think_frames.max(1) as u32 {

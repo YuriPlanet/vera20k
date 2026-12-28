@@ -231,7 +231,7 @@ pub(super) fn direct(
                 .filter(|u| committed(state, u.id) && !orders.held(u.id) && !u.docked)
                 .collect();
             main.retain(|u| !committed(state, u.id));
-            orders.move_to(state, &recalled, state.rally);
+            orders.during(Duty::Withdraw, |orders| orders.move_to(state, &recalled, state.rally));
             for unit in recalled {
                 orders.hold(unit.id);
             }
@@ -282,7 +282,7 @@ pub(super) fn direct(
             || age > 3600
             || (staging && age > 1200)
         {
-            orders.move_to(state, &units, state.rally);
+            orders.during(Duty::Withdraw, |orders| orders.move_to(state, &units, state.rally));
             for u in &units {
                 orders.hold(u.id);
             }
@@ -299,7 +299,7 @@ pub(super) fn direct(
     }
     if active.is_empty() || (staging && active.len() != 2) {
         for (_, recalled) in active {
-            orders.move_to(state, &recalled, state.rally);
+            orders.during(Duty::Withdraw, |orders| orders.move_to(state, &recalled, state.rally));
             for u in &recalled {
                 orders.hold(u.id);
             }
@@ -314,13 +314,13 @@ pub(super) fn direct(
     }
     for (p, units) in active {
         if p.launch.is_none() {
-            orders.move_to(state, &units, p.stage);
+            orders.during(Duty::Assemble, |orders| orders.move_to(state, &units, p.stage));
         } else if let Some(e) = view.contact(p.target)
             && distance_sq(centroid(&units).unwrap_or(p.stage), p.goal) <= 8 * 8
         {
             orders.attack(state, &units, e);
         } else {
-            orders.attack_move(state, &units, p.goal);
+            orders.during(Duty::Advance, |orders| orders.attack_move(state, &units, p.goal));
         }
         for u in units {
             orders.hold(u.id);

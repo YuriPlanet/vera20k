@@ -26,7 +26,7 @@ fn owned_lists(entity: &GameEntity) -> impl Iterator<Item = (InternedId, OwnedLi
     let owner = entity.owner();
     let category = entity.category();
     std::iter::once((owner, OwnedList::Category(category))).chain(
-        (category == EntityCategory::Structure)
+        (category.is_structure())
             .then(|| (owner, OwnedList::Building(entity.type_ref()))),
     )
 }
@@ -232,7 +232,7 @@ impl EntityStore {
                     .iter_sorted()
                     .filter(|(_, entity)| {
                         entity.owner() == owner
-                            && entity.category() == EntityCategory::Structure
+                            && entity.category().is_structure()
                             && entity.type_ref() == kind
                     })
                     .map(|(id, _)| id)),

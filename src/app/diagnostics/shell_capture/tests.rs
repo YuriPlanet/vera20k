@@ -312,6 +312,18 @@ fn options_hover_checkpoints_round_trip_their_names() {
 }
 
 #[test]
+fn get_mods_checkpoints_start_from_the_mods_page() {
+    for &(name, target) in movies::GET_MODS_CHECKPOINTS {
+        let checkpoint = ShellCaptureCheckpoint::parse(name).expect("Get Mods checkpoint");
+        assert_eq!(checkpoint.as_str(), name);
+        assert_eq!(
+            checkpoint.movies_target(),
+            Some(movies::MoviesTarget::GetMods(target))
+        );
+    }
+}
+
+#[test]
 fn lan_checkpoints_route_through_production_network() {
     for &(name, target) in movies::LAN_CHECKPOINTS {
         let checkpoint = ShellCaptureCheckpoint::parse(name).expect("LAN checkpoint");

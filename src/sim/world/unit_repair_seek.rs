@@ -15,7 +15,6 @@
 //! `RepairBay=` list. It establishes contact before handing off to Enter;
 //! the existing docking service owns movement, payment, healing and release.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
@@ -219,7 +218,7 @@ pub(crate) fn unit_ai_seek_repair(
     let mission = substrate.entities.mission_at(slot);
     let current = mission.current();
     let area_guard = current == MissionId::from_known(MissionType::AreaGuard);
-    if unit.category() != EntityCategory::Unit
+    if !unit.category().is_unit()
         || !(area_guard || current == MissionId::from_known(MissionType::Guard))
         || houses
             .get(&unit.owner())

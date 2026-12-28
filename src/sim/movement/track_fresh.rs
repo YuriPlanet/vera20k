@@ -216,7 +216,7 @@ pub(super) fn clearing_lane(
             return false;
         };
         if driver.owner() != other.owner()
-            || other.category() != EntityCategory::Unit
+            || !other.category().is_unit()
             || other_core.status().on_bridge() != deck
         {
             return false;
@@ -522,7 +522,7 @@ impl Simulation {
             && !status.in_limbo()
             && !status.on_bridge()
             && actor.seldom.tether.partner().is_none()
-            && actor.category() == EntityCategory::Unit
+            && actor.category().is_unit()
             && crate::sim::occupancy::cell_list_layer_for_entity(actor, status, Some(terrain))
                 == Some(MovementLayer::Ground)
             && loc_cell.0 >= 0
@@ -2226,7 +2226,7 @@ pub fn find_blocking_object(
         .find(|entry| {
             entities
                 .get(entry.entity_id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
+                .is_some_and(|entity| entity.category().is_aircraft())
         })
     {
         return Some(BlockingObject::Entity(aircraft.entity_id));

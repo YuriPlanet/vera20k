@@ -445,7 +445,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             ShpDraw::Member(_) => (None, None),
         };
         // Only a Unit is lifted (`Simulation::carryall_tote_target`).
-        if carrier.is_some() && entity.category() != EntityCategory::Unit {
+        if carrier.is_some() && !entity.category().is_unit() {
             return;
         }
         // `0x00487950` on the local player's map: a sandbox view, or a viewer
@@ -475,14 +475,14 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             (x, y)
         } else {
             let [x, y] = entity.pose.screen;
-            if entity.category() == EntityCategory::Structure {
+            if entity.category().is_structure() {
                 crate::render::locomotor_visual::building_art_anchor(x, y)
             } else {
                 // Infantry DrawIt519524/51958A uses the signed Foot+6B4 lift.
                 (x, y - f32::from(entity.ion_blast_lift_pixels()))
             }
         };
-        let type_bounds = (entity.category() == EntityCategory::Structure)
+        let type_bounds = (entity.category().is_structure())
             .then(|| {
                 *type_bounds_seen
                     .entry(entity.type_ref())
@@ -532,7 +532,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             disguise.is_disguised()
                 && DrawState::draws_disguise(entity, sim.session().binary_frame(), observer)
         });
-        let type_name = if entity.category() == EntityCategory::Unit {
+        let type_name = if entity.category().is_unit() {
             // Phobos `UnitClass_Draw_It_KeepUnitVisible` (hook 0x73CF46):
             // `DeployingAnim.KeepUnitVisible=yes` keeps the body drawn while
             // the deployment animation plays; a deploying unit without an
@@ -575,7 +575,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // type's image replaces GetImage, after DrawIt's SHP/VXL dispatch and
         // over a disguise. A null image skips the draw (`0x0073CE00`); the
         // atlas miss below does the same.
-        let type_name = if entity.category() == EntityCategory::Unit {
+        let type_name = if entity.category().is_unit() {
             super::units::water_image_type(entity, sim.interner(), rules, cells.as_ref())
                 .map_or(type_name, std::borrow::Cow::Borrowed)
         } else {
@@ -612,7 +612,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // Wall buildings render as overlays (auto-tiled connectivity frames).
         // Their fixed-cell overlay pass owns the connected wall frame.
         // Skip them here to avoid drawing frame0 (an isolated pillar).
-        if entity.category() == EntityCategory::Structure && object_type.is_some_and(|o| o.wall) {
+        if entity.category().is_structure() && object_type.is_some_and(|o| o.wall) {
             return;
         }
         let pos = &entity.position;
@@ -685,7 +685,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // turret sort and clip against the height they are drawn at.
         let lift_px = crate::render::locomotor_visual::screen_lift_px(entity, high_terrain);
         let draw_state = draw_decision.state;
-        if entity.category() == EntityCategory::Unit
+        if entity.category().is_unit()
             && rules.is_some_and(|rules| {
                 rules
                     .terrain_object_type_case_insensitive(type_str)
@@ -728,10 +728,10 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // Only BState 0 runs the construction animation; a pack-up shows
         // the completed body until Sell's stage 1 starts it again
         // (`Begin_Mode(0)`).
-        let is_building_up: bool = entity.category() == EntityCategory::Structure
+        let is_building_up: bool = entity.category().is_structure()
             && !entity.building_down()
             && entity.in_construction_bstate();
-        let is_building_down: bool = entity.category() == EntityCategory::Structure
+        let is_building_down: bool = entity.category().is_structure()
             && entity.building_down()
             && entity.in_construction_bstate();
         // The image DrawBody draws. A building not yet opened outside BState
@@ -750,7 +750,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // and turret below; every reader is a building's, so infantry skip
         // the search. A building with no rules record reads its own section
         // for light and Z (`structure_entry`), as with no `Image=`.
-        let is_structure = entity.category() == EntityCategory::Structure;
+        let is_structure = entity.category().is_structure();
         let art_entry = object_type.filter(|_| is_structure).and_then(|object| {
             art_reg.and_then(|registry| registry.resolve_metadata_entry(type_str, &object.image))
         });
@@ -861,7 +861,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             atlas.warm_type(type_str);
         }
         // Mission Unload's war-factory art ([`factory_unload_art`]).
-        let unload_art = (entity.category() == EntityCategory::Structure
+        let unload_art = (entity.category().is_structure()
             && !is_building_up
             && !is_building_down)
             .then(|| rules.zip(art_entry))
@@ -924,7 +924,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             _ if null_image => (key.clone(), None),
             Some(e) => (key.clone(), Some(e)),
             None if shp_frame != 0
-                && entity.category() == EntityCategory::Structure
+                && entity.category().is_structure()
                 && object_type.is_some_and(|o| o.can_be_occupied) =>
             {
                 let fallback_key = ShpSpriteKey {
@@ -943,7 +943,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             // frames are all empty and its SuperAnims are the silo. The body
             // draw paints nothing and the building's bib, anims and turret
             // still draw after it.
-            None if entity.category() == EntityCategory::Structure => (key.clone(), None),
+            None if entity.category().is_structure() => (key.clone(), None),
             None => return,
         };
 
@@ -1031,7 +1031,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                 crate::util::native_x87::adjust_for_z_standard(z_leptons)
                     + i32::from(entity.ion_blast_lift_pixels())
                     - drop
-            } else if entity.category() == EntityCategory::Structure {
+            } else if entity.category().is_structure() {
                 lift_px
             } else {
                 placement.as_ref().map_or(
@@ -1048,7 +1048,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                 smooth_lift,
             )
         };
-        let palette_light = if entity.category() == EntityCategory::Structure {
+        let palette_light = if entity.category().is_structure() {
             let crate::sim::components::DriveCoord { x, y, .. } = entity.hud.center();
             let coords_cell = (
                 crate::util::lepton::lepton_to_cell(x) as u16,
@@ -1094,7 +1094,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             match rules {
                 Some(rules) => {
                     crate::app::presentation::lighting::shp_colour_word(entity, sim, rules, || {
-                        let cell = if entity.category() == EntityCategory::Structure {
+                        let cell = if entity.category().is_structure() {
                             let crate::sim::components::DriveCoord { x, y, .. } =
                                 entity.hud.center();
                             ((x / 256) as u16, (y / 256) as u16)
@@ -1118,8 +1118,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // ordinary sprites walk gradient 2. Infantry (`InfantryClass Draw_It`, flags 0x2E00) walks
         // entry 2 from `Get_Z_Adjust - 2`, whose base term also cancels the
         // lift, and never writes.
-        let (z_adjust, z_gradient, zshape_origin) = if entity.category()
-            == EntityCategory::Structure
+        let (z_adjust, z_gradient, zshape_origin) = if entity.category().is_structure()
         {
             let normal_z_adjust: i32 = match &door_body {
                 Some((_, _, z_adjust, _)) => *z_adjust,
@@ -1188,7 +1187,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // leaf drops the word. Infantry518F90 uses 0x2E00 (Z read only),
         // whose raw and RLE leaves both OR it. The retained mobile parent
         // already owns that policy; use the same parent below for emission.
-        let body_policy = if entity.category() == EntityCategory::Structure {
+        let body_policy = if entity.category().is_structure() {
             BlitPolicy::opaque(SpriteEncoding::Plain)
         } else {
             parent_policy
@@ -1228,7 +1227,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         });
 
         building_pieces.clear();
-        if entity.category() == EntityCategory::Structure {
+        if entity.category().is_structure() {
             if let Some((target, instance)) = body {
                 building_pieces.push(PlannedBuildingPieceInstance {
                     kind: if draws_buildup {
@@ -1293,7 +1292,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                     rules,
                 )
             });
-            let ares_unit = entity.category() == EntityCategory::Unit
+            let ares_unit = entity.category().is_unit()
                 && rules.is_some_and(crate::rules::ruleset::RuleSet::ares);
             let depth_world = super::foot_depth::DepthWorld {
                 runtime: Some(runtime),
@@ -1304,7 +1303,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             // `UnitClass_DrawSHP_DrawShadowEarlier` sends a Unit whose
             // disguise shows (TechnoClass::IsClearlyVisibleTo(player)
             // `0x0070EE30` false) to the no-turret branch (`0x0073CE0D`).
-            let turret_start = if entity.category() == EntityCategory::Unit
+            let turret_start = if entity.category().is_unit()
                 && !(ares_unit
                     && DrawState::draws_disguise(entity, sim.session().binary_frame(), observer))
             {
@@ -1494,7 +1493,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // Emit building animation overlays and bib — but NOT during build-up/down.
         // Bibs and anims use the raw cell position (sy) — their own SHP offsets
         // (baked into the canvas) handle correct placement relative to the cell.
-        if entity.category() == EntityCategory::Structure && !is_building_up && !is_building_down {
+        if entity.category().is_structure() && !is_building_up && !is_building_down {
             if !null_image {
                 // Bib is drawn INSIDE BuildingClass_DrawBody in the original engine,
                 // right after the main body sprite, as part of the same object pass.
@@ -1553,7 +1552,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                 );
             }
         }
-        if entity.category() == EntityCategory::Structure {
+        if entity.category().is_structure() {
             // VERA-only, experimental (docs/en/picture-model-art.md): guns whose
             // art declares `Model=` draw the model; `Some(None)`, a refused
             // model, draws nothing. None keeps the VXL path below.
@@ -1660,7 +1659,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             }
         }
 
-        if entity.category() == EntityCategory::Structure
+        if entity.category().is_structure()
             && let (ShpDraw::Member(objects), Some(parent)) = (&mut draw, parent)
         {
             objects.building(parent, building_pieces.drain(..));
@@ -1681,7 +1680,7 @@ fn embedded_shp_shadow_admitted(
 ) -> bool {
     matches!(decision.native_visual_state, 0 | 1)
         && !object.is_some_and(|object| object.no_shadow)
-        && !(entity.category() == EntityCategory::Unit
+        && !(entity.category().is_unit()
             && object.is_some_and(crate::rules::object_type::ObjectType::visceroid))
         && (!matches!(
             entity.category(),
@@ -3464,7 +3463,7 @@ fn resolve_object_shp_frame_with_facing(
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Option<(u16, u16)> {
     let interner = runtime.map(|runtime| runtime.simulation.interner());
-    let type_id = if entity.category() == EntityCategory::Unit {
+    let type_id = if entity.category().is_unit() {
         interner.map_or(type_id, |interner| interner.resolve(entity.type_ref()))
     } else {
         type_id
@@ -3479,7 +3478,7 @@ fn resolve_object_shp_frame_with_facing(
         }
         None => rules.animation_sequence_in_category(category, type_id),
     });
-    if entity.category() == EntityCategory::Unit
+    if entity.category().is_unit()
         && entity.animation.as_ref().is_none_or(|anim_state| {
             matches!(
                 anim_state.sequence(),

@@ -9,6 +9,35 @@ These are bounded native executions. The navigation addition includes a saved
 production comparison for four states; no witness certifies the whole bridge
 mechanism or executes the full native scenario loader.
 
+## Shared native scenario harness
+
+Although this directory is named for its original Anytown bridge packet, it is
+also a shared owner for the rest of `tools/` (listed in the
+[spatial shared fixture owners](../README.md#shared-fixture-owners)):
+
+- `mission.py` and `foot_missions.py` provide the native `Mission` and
+  `FootMissions` scenario/runtime boundaries used by other mission producers.
+- `mtnk_attack.py` exports `prepare`, `sound_inputs` and `layers`;
+  `navigation.py` and `navigation_inputs.py` export `Navigation`, `Inputs`,
+  map/tile binding and navigation setup; `unit_unlimbo.py` exports
+  `initialize_unit_geometry` and `GEOMETRY_CALLS`; `next_family_native.py`,
+  `inputs.py`, `publication.py`, `anytown_occupants.py` and the other helper
+  modules are reused by the same producers.
+
+Consumers include `tools/input_oracle/`, `procedural_drawing_oracle/`,
+`projectile_oracle/`, `sidebar_oracle/`, `superweapon_oracle.py`,
+`tools/spatial_oracle/` families such as `fv_cell_attack/` and
+`shrapnel_damage/`, and shared test/tool code. An edit here can change every
+importer's inputs and published vectors. Follow the
+[shared fixture validation instructions](../README.md#shared-fixture-owners)
+before publishing.
+
+Keep the existing module paths stable: receipts and sidecars record them as
+provenance (for example `shrapnel_damage/navigation_restore.meta.json` names
+`navigation_owner`, and cross-packet metadata hashes `navigation.json.gz`).
+If shared code is ever extracted, keep the old module paths working as
+replay-compatible entry points and preserve the published path strings.
+
 ## Witnesses and boundaries
 
 | Runner | Executed original behavior | Main excluded boundary |

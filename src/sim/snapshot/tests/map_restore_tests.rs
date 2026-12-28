@@ -648,7 +648,7 @@ fn saveload_rebuild_is_deterministic() {
         let mut entity = GameEntity::test_default(stable_id, type_id, "Americans", rx, ry);
         entity.set_owner_for_test(owner);
         entity.set_category_for_test(category);
-        if category == EntityCategory::Infantry {
+        if category.is_infantry() {
             entity.set_sub_cell_for_test(Some(2));
         }
         sim.substrate.entities.insert(entity);

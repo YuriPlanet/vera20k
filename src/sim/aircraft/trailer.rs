@@ -1,4 +1,3 @@
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -53,7 +52,7 @@ pub(crate) fn emit_aircraft_trailer(
     let Some(entity) = substrate.entities.get(id) else {
         return Ok(());
     };
-    if entity.category() != EntityCategory::Aircraft {
+    if !entity.category().is_aircraft() {
         return Ok(());
     }
     let coord = AnimWorldCoord::from(position_world_coord(&entity.position));

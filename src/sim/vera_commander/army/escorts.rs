@@ -116,9 +116,9 @@ pub(super) fn cover(
                 && let Some(cell) = reach_cell(sim, reach, toward(gun.cell, u.cell, 2), 1)
             {
                 if threats.is_empty() {
-                    orders.reposition(state, u, cell);
+                    orders.during(Duty::Escort, |orders| orders.reposition(state, u, cell));
                 } else {
-                    orders.move_to(state, &[u], cell);
+                    orders.during(Duty::Escort, |orders| orders.move_to(state, &[u], cell));
                 }
             } else if state
                 .orders

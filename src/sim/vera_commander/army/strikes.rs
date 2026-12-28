@@ -592,7 +592,7 @@ pub(super) fn hunt_with_drones(
         })
         .filter(|enemy| {
             sim.entities().get(enemy.id).is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Unit
+                entity.category().is_unit()
                     && !entity.parasite().is_infested()
             })
         })
@@ -908,11 +908,22 @@ pub(super) fn screen_air(
                 }
             }
             if let Some((_, _, _, at)) = best {
-                orders.move_to_exact(state, ship, at);
+                orders.during(Duty::Evade, |orders| orders.move_to_exact(state, ship, at));
                 return false;
             }
         }
-        contacts.sort_by_key(|&(d, e)| (d, e.hp, e.id));
+        // Keep a legal firing target through small range fluctuations.
+        // Never chase a distant contact past one already in range.
+        let current = state.orders.get(&ship.id).filter(|o| o.kind == ATTACK);
+        let heading = state.orders.get(&ship.id)
+            .filter(|o| o.kind == ATTACK_MOVE && view.frame.saturating_sub(o.frame) < 240
+                && matches!(ship.mission, Some(MissionType::Move | MissionType::AttackMove)))
+            .map(|o| decode_cell_key(o.target));
+        contacts.sort_by_key(|&(d, e)| {
+            let keep = current.is_some_and(|o| o.target == e.id)
+                || heading.is_some_and(|at| distance_sq(at, e.cell) <= p.air_range.min(64).pow(2));
+            (d > p.air_range.min(64).pow(2), if keep { d * 4 } else { d * 5 }, e.hp, e.id)
+        });
         for (d, enemy) in contacts.into_iter().take(6) {
             if d <= p.air_range.min(64).pow(2) {
                 orders.attack(state, &[ship], enemy);
@@ -925,12 +936,27 @@ pub(super) fn screen_air(
                 if !safe_course(ship.cell, at, &threats, wet) {
                     continue;
                 }
-                orders.attack_move(state, &[ship], at);
+                if let Some(old) = heading
+                    && distance_sq(ship.cell, old) > 9
+                    && distance_sq(old, enemy.cell) <= p.air_range.min(64).pow(2)
+                    && wet(old) && exposure(old) == 0
+                    && safe_course(ship.cell, old, &threats, wet)
+                    && !change_course(ship.cell, old, at, enemy.cell)
+                {
+                    return false;
+                }
+                orders.during(Duty::AirIntercept, |orders| orders.attack_move(state, &[ship], at));
                 return false;
             }
         }
         true
     });
+}
+
+// Compare only candidates that still pass the reach and safety checks.
+// A challenger must pay a quarter of the current value plus a tie break.
+fn fleet_score(value: i64, current: bool) -> i64 {
+    if current { value * 5 + 1 } else { value * 4 }
 }
 
 /// An undefended building a single destroyer can hit from connected water.
@@ -1075,7 +1101,7 @@ pub(super) fn lead_navy(
     {
         state.naval_target=Some(id);
         if at==naval[0].cell {orders.attack(state,naval,target);}
-        else {orders.move_to_exact(state,naval[0],at);}
+        else {orders.during(Duty::FleetAdvance, |orders| orders.move_to_exact(state,naval[0],at));}
         return;
     }
     let Some(from) = naval.first().map(|unit| unit.cell) else {
@@ -1199,7 +1225,7 @@ pub(super) fn lead_navy(
             let mut combined = force.clone();
             combined.merge(&force_of(&nearby, profiles));
             if ratio(&combined, &defense, profiles) >= i64::from(tuning.attack_percent) {
-                let score = building_worth(profiles,type_id);
+                let score = fleet_score(building_worth(profiles,type_id), state.naval_target == Some(id));
                 if supporting.is_none_or(|(s,b,_)|score>s || (score==s && id<b)){
                     supporting=Some((score,id,water));
                 }
@@ -1208,12 +1234,8 @@ pub(super) fn lead_navy(
         }
         let worth = building_worth(profiles, type_id);
         let distance = i64::from(isqrt(distance_sq(cell, from)));
-        let weight = if tuning.next_gen && state.naval_target == Some(id) {
-            120
-        } else {
-            100
-        };
-        let score = worth * weight / (40 + distance);
+        let score = fleet_score(worth * 100 / (40 + distance),
+            tuning.next_gen && state.naval_target == Some(id));
         if best.is_none_or(|(s, b, _)| score > s || score == s && id < b) {
             best = Some((score, id, water));
         }
@@ -1254,9 +1276,9 @@ pub(super) fn lead_navy(
                         })
                     });
                 orders.attack(state, &sieging, contact);
-                orders.march(state, &others, water, tuning.next_gen);
+                orders.during(Duty::FleetAdvance, |orders| orders.march(state, &others, water, tuning.next_gen));
             } else {
-                orders.march(state, naval, water, tuning.next_gen);
+                orders.during(Duty::FleetAdvance, |orders| orders.march(state, naval, water, tuning.next_gen));
             }
         }
         _ => {
@@ -1280,7 +1302,7 @@ pub(super) fn lead_navy(
                 .copied()
                 .filter(|unit| distance_sq(unit.cell, home) > 64)
                 .collect();
-            orders.march(state, &away, home, tuning.next_gen);
+            orders.during(Duty::FleetPatrol, |orders| orders.march(state, &away, home, tuning.next_gen));
         }
     }
 }
@@ -1288,6 +1310,12 @@ pub(super) fn lead_navy(
 #[cfg(all(test, tests_sim_commander))]
 mod shore_tests {
     use super::*;
+
+    #[test]
+    fn changing_a_live_fleet_target_costs_more_than_a_tie() {
+        assert!(fleet_score(100, true) > fleet_score(125, false));
+        assert!(fleet_score(100, true) < fleet_score(126, false));
+    }
 
     #[test]
     fn next_gen_fleet_uses_its_actual_reach_and_stays_in_connected_water() {

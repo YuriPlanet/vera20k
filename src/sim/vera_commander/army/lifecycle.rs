@@ -15,25 +15,56 @@ pub(super) struct Schedule {
 }
 
 fn temporary(d: Duty) -> bool {
-    matches!(d, Service | Evade | Defend | Intercept | Support)
+    matches!(d, Service | Evade | Defend | Intercept | Support | AirIntercept | BerthAvoidance)
+}
+
+// Only compare competing movement plans. Firing and emergency orders
+// have separate admission rules and must not be delayed by a patrol.
+fn station(duty: Duty) -> Option<u8> {
+    Some(match duty {
+        FleetPatrol => 0,
+        FleetAdvance => 1,
+        AirGuard => 2,
+        Escort => 3,
+        AirIntercept => 4,
+        _ => return None,
+    })
 }
 
 fn can_interrupt(previous: UnitTask, next: Duty, wave: bool) -> bool {
+    // Let the dodge finish before sending the same unit back into the blast.
+    if previous.duty == Evade && matches!(next, Defend | Objective) {
+        return false;
+    }
     if previous.duty == next || matches!(next, Withdraw | Evade | Service | Defend) {
         return true;
+    }
+    if matches!(next, BerthAvoidance | ReturnToPort) {
+        return true;
+    }
+    if let Some(priority) = station(next) {
+        if let Some(old) = station(previous.duty) {
+            return priority > old;
+        }
+        return !matches!(previous.duty, Service | Evade | Withdraw | Transport
+            | BerthAvoidance | ReturnToPort | Engage | Defend | Support);
     }
     // A mechanic, a passenger and an escaping unit must finish their trip
     // before routine planners may redirect them. A fresh attack may supersede
     // a guard post, but a prediction cannot cancel a launch.
     match previous.duty {
+        BerthAvoidance | ReturnToPort => next == Transport,
+        Escort => !matches!(next, Rally | Guard | Assemble | Intercept | Advance),
+        AirGuard | AirIntercept | FleetAdvance => !matches!(next, Rally | Guard | Assemble),
         Service | Evade | Transport | Withdraw => !matches!(
             next,
             Rally | Guard | Intercept | Assemble | Advance | Harvest | Support
         ),
         Support => !matches!(next, Rally | Guard | Intercept),
         Engage => !matches!(next, Rally | Assemble | Guard | Intercept),
-        Advance | Assemble if wave => !matches!(next, Rally | Guard | Intercept),
-        Defend | Intercept => !matches!(next, Rally | Guard),
+        Advance | Assemble if wave || next == Intercept => !matches!(next, Rally | Guard | Intercept),
+        Defend => !matches!(next, Rally | Guard | Support | Intercept),
+        Intercept => !matches!(next, Rally | Guard),
         _ => true,
     }
 }
@@ -56,7 +87,10 @@ impl Schedule {
             view.frame.saturating_sub(t.confirmed) <= 180
                 && match t.duty {
                     Engage => u.mission == Some(MissionType::Attack),
-                    Withdraw | Evade => moving,
+                    Withdraw | Evade | ReturnToPort | BerthAvoidance => moving,
+                    FleetPatrol | FleetAdvance | AirGuard | Escort | AirIntercept => {
+                        moving || u.mission == Some(MissionType::AttackMove)
+                    }
                     Service | Transport => {
                         moving || u.docked || u.mission == Some(MissionType::Enter)
                     }
@@ -81,8 +115,18 @@ impl Schedule {
         std::mem::replace(&mut self.context, duty)
     }
 
+    // Counter-battery fire owns attacks. Only its break-off moves and
+    // stop orders protect the stand-off distance from a defended berth.
+    fn classify(&self, proposed: Duty) -> Duty {
+        match (self.context, proposed) {
+            (Some(BerthAvoidance), Engage) => Engage,
+            (Some(context), _) => context,
+            _ => proposed,
+        }
+    }
+
     pub(super) fn admit(&mut self, id: u64, proposed: Duty, command: &Command) -> bool {
-        let next = self.context.unwrap_or(proposed);
+        let next = self.classify(proposed);
         let old = self.active.get(&id).copied();
         let wave = self.launch.is_some() && self.wave.contains(&id);
         let accepted = old.is_none_or(|t| can_interrupt(t, next, wave));
@@ -113,8 +157,9 @@ impl Schedule {
     }
 
     pub(super) fn renew(&mut self, id: u64, duty: Duty) {
+        let duty = self.classify(duty);
         if let Some(t) = self.active.get_mut(&id)
-            && t.duty == self.context.unwrap_or(duty)
+            && t.duty == duty
         {
             t.confirmed = self.frame;
         }
@@ -193,6 +238,24 @@ pub(super) fn raw(c: &Command) -> Duty {
 mod tests {
     use super::super::tests::{engineer_at, huts_view};
     use super::*;
+
+    #[test]
+    fn routine_fleet_moves_cannot_cancel_intercepts_or_safety() {
+        let permits = |duty, next| can_interrupt(UnitTask {
+            duty, since: 0, confirmed: 0, resume_wave: None,
+        }, next, false);
+        assert!(!permits(Evade, Defend));
+        assert!(!permits(Advance, Intercept));
+        assert!(!permits(Escort, Advance));
+        assert!(!permits(Defend, Support));
+        for (low, high) in [(FleetPatrol, AirGuard), (FleetAdvance, Escort),
+            (AirGuard, AirIntercept), (FleetAdvance, BerthAvoidance),
+            (FleetPatrol, ReturnToPort), (AirIntercept, Engage)] {
+            assert!(permits(low, high));
+            assert!(!permits(high, low));
+            assert!(permits(high, Evade));
+        }
+    }
 
     #[test]
     fn diversion_holds_the_launch_until_release_but_never_a_new_wave() {

@@ -5,7 +5,6 @@
 //! regenerates them), and drops on retail rules through production frames.
 
 use super::{ParaDropKind, Payload, board_passengers, launch, retarget, send_planes};
-use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ini_parser::IniFile;
@@ -730,7 +729,7 @@ fn send_paradrop_planes_matches_native() {
             .substrate
             .entities
             .values()
-            .filter(|entity| entity.category() == EntityCategory::Infantry)
+            .filter(|entity| entity.category().is_infantry())
             .map(|entity| entity.stable_id())
             .collect();
         infantry.sort_unstable();

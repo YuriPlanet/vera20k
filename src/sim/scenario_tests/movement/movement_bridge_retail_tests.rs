@@ -925,7 +925,7 @@ fn record_until(
             panic!("the mover left the path grid at {cell:?}");
         };
         let loco_layer = entity.movement_layer_or_ground();
-        if entity.category() == crate::map::entities::EntityCategory::Infantry
+        if entity.category().is_infantry()
             && facts.bridge_structural
             && !sim.entities().on_bridge(entity_id)
         {

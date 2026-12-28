@@ -1,6 +1,5 @@
 //! Destination, reachability and exact-5 fire-admission helpers.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -193,7 +192,7 @@ pub(super) fn candidate_admitted(
     if peek == FireError::Illegal {
         return false;
     }
-    if candidate.category() == EntityCategory::Unit
+    if candidate.category().is_unit()
         && (candidate_object.resource_gatherer || candidate.bunker.link().installed_in().is_some())
     {
         return false;

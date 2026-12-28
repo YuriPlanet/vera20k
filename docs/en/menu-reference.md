@@ -114,7 +114,8 @@ Launch
     │   ├─ Enhancements, Experimental, Extensions and General
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
     │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
-    │   │   Open Mods Folder, Check Files, New Mod
+    │   │   Open Mods Folder, Check Files, New Mod, Add Mod,
+    │   │   Get Mods (desktop only) → the mods in VERA20k's library: Download, Back
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
     │
@@ -156,6 +157,8 @@ In Extended local skirmishes, select a radar building or Skywarden to see its co
 Select Skywarden and drag **Hold** to aim. **Spin** keeps the array turning. **Auto** chooses a direction and an arc, switches to air tracking when it acquires aircraft and restores the ground display when it loses the last track.
 
 **Air Track** searches for aircraft at up to 1.5 times the ground range. Skywarden can track three aircraft at once. Each beam follows a live contact, and the panel shows how many tracks are in use. Ground coverage and ground contacts stay hidden in this mode, even while searching.
+
+In a local skirmish, the lamp on top of your Skywarden’s antenna shows its tilt: green when low, as for ground coverage, and amber when raised, as for aircraft. The **Tilt** arrows change it too. It goes dark when the radar is off or the antenna is level.
 
 Click **Arc** to cycle through Auto, 120° (30 cells on the ground), 90° (36 cells) and 60° (45 cells). The corresponding air ranges are 45, 54 and 67.5 cells. Expand the panel to see range and returns. **Pin map** keeps combined coverage visible after deselection. EMP, transport and loss of the radar link interrupt scanning.
 

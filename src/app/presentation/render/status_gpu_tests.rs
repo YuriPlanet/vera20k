@@ -1041,7 +1041,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 let object = rules.object(name).expect("native actor type");
                 let type_ref = sim.intern(name);
                 let actor_category = EntityCategory::from(object.category);
-                row_has_building |= actor_category == EntityCategory::Structure;
+                row_has_building |= actor_category.is_structure();
                 let xyz: [i32; 3] =
                     std::array::from_fn(|i| actor["location"][i].as_i64().unwrap() as i32);
                 let (mut entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
@@ -1175,7 +1175,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 }
                 if object.passengers > 0 || object.max_number_occupants > 0 {
                     use crate::sim::passenger::{PassengerCargo, PassengerRole};
-                    let is_garrison = actor_category == EntityCategory::Structure
+                    let is_garrison = actor_category.is_structure()
                         && object.can_be_occupied
                         && !object.absorbs_passengers();
                     let capacity = if is_garrison {
@@ -1720,7 +1720,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     );
                 }
                 let draw = display.object_draw(id, SpriteEncoding::Plain).unwrap();
-                let mut parent = if actor_category == EntityCategory::Structure {
+                let mut parent = if actor_category.is_structure() {
                     OwnedPlannedObject::building(draw, vec![])
                 } else {
                     OwnedPlannedObject::object(draw, vec![])
@@ -1964,7 +1964,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 font.as_ref().map(|font| font.atlas()),
                 &layer,
             );
-            if category == EntityCategory::Unit {
+            if category.is_unit() {
                 if row["name"] == "healthy_a127" {
                     use super::draw_plan_lowering::{ObjectExtrasRun, ObjectLayerPass};
                     let mut fenced = ObjectLayerPass::default();
