@@ -1,6 +1,6 @@
 //! Cached sidebar and command bar artwork. At native size add a small
-//! amount of local contrast. When enlarged, blend bicubic interpolation
-//! with xBR before sharpening. Each piece is processed in isolation so
+//! amount of local contrast. Enlarged pieces use the original colours
+//! blended with 40% xBR. Each piece is processed in isolation so
 //! neighbours in the atlas cannot bleed into the result.
 //!
 //! Keep the original silhouettes and the letters painted into the cameos.
@@ -25,8 +25,7 @@ pub struct SmoothSource {
     size: [u32; 2],
     /// `[x, y, width, height]` of each piece in `rgba`.
     pieces: Vec<[u32; 4]>,
-    /// Only the cameo sheet has a mask. Even an unlabelled cameo is
-    /// painted artwork and uses the softer of the two edge treatments.
+    /// Only the cameo sheet has a mask for the painted lettering.
     cameo_names: Option<Vec<bool>>,
 }
 
@@ -56,13 +55,6 @@ impl SmoothSource {
     /// rest. Return None without a usable factor. Always restore name pixels
     /// from the original, including over HD pictures.
     pub fn upscale(&self, scale: u32, hd_art: bool) -> Option<Vec<u8>> {
-        let filter = if hd_art {
-            ArtFilter::HdPack
-        } else if self.cameo_names.is_some() {
-            ArtFilter::Cameo
-        } else {
-            ArtFilter::Frame
-        };
         let factor = match scale {
             0 => return None,
             1 if !hd_art => 1,
@@ -72,7 +64,7 @@ impl SmoothSource {
         let stride = self.size[0] as usize;
         let row = stride * scale;
         let mut out = vec![0; row * self.size[1] as usize * scale * 4];
-        let scaled_pieces = scale_pieces(&self.rgba, stride, &self.pieces, factor, filter);
+        let scaled_pieces = scale_pieces(&self.rgba, stride, &self.pieces, factor, hd_art);
         for (&piece, scaled) in self.pieces.iter().zip(scaled_pieces) {
             let [x, y, width, _] = piece.map(|value| value as usize);
             let Some(scaled) = scaled else {
@@ -169,13 +161,6 @@ pub fn cameo_name_pixels(
     sharp
 }
 
-#[derive(Clone, Copy)]
-enum ArtFilter {
-    Frame,
-    Cameo,
-    HdPack,
-}
-
 /// [`scale_piece`] of each of `pieces`, in order: split among a few threads
 /// where the build has them, since with HD art on each piece opens and
 /// resamples a pack picture, and the sidebar's copies have hundreds.
@@ -184,11 +169,11 @@ fn scale_pieces(
     stride: usize,
     pieces: &[[u32; 4]],
     factor: usize,
-    filter: ArtFilter,
+    hd_art: bool,
 ) -> Vec<Option<Vec<u8>>> {
     let scale = |part: &[[u32; 4]]| -> Vec<Option<Vec<u8>>> {
         part.iter()
-            .map(|&piece| scale_piece(rgba, stride, piece, factor, filter))
+            .map(|&piece| scale_piece(rgba, stride, piece, factor, hd_art))
             .collect()
     };
     #[cfg(not(target_arch = "wasm32"))]
@@ -225,7 +210,7 @@ fn scale_piece(
     stride: usize,
     piece: [u32; 4],
     factor: usize,
-    filter: ArtFilter,
+    hd_art: bool,
 ) -> Option<Vec<u8>> {
     let [_, _, width, height] = piece.map(|value| value as usize);
     if width == 0 || height == 0 {
@@ -237,34 +222,10 @@ fn scale_piece(
         sharpen(&pixels, &mut result, width, 0.64);
         return Some(result);
     }
-    // xBR follows clean outlines well. The painted pictures need more of
-    // the cubic sample to retain fine texture and slightly more contrast.
-    let (edge_weight, gain) = match filter {
-        ArtFilter::Frame => (0.78, 0.33),
-        ArtFilter::Cameo => (0.46, 0.59),
-        ArtFilter::HdPack => {
-            return Some(
-                hd_picture(&pixels, width, height, factor)
-                    .unwrap_or_else(|| hd_fallback(&pixels, width, height, factor)),
-            );
-        }
-    };
-    let image = image::RgbaImage::from_raw(width as u32, height as u32, pixels)?;
-    let mut blended = image::imageops::resize(
-        &image,
-        (width * factor) as u32,
-        (height * factor) as u32,
-        image::imageops::FilterType::CatmullRom,
-    )
-    .into_raw();
-    let mut result = xbr::scale(image.as_raw(), width, height, factor);
-    for (sample, &edge) in blended.iter_mut().zip(&result) {
-        let value = f32::from(*sample);
-        *sample = (value + (f32::from(edge) - value) * edge_weight).round() as u8;
+    if hd_art && let Some(picture) = hd_picture(&pixels, width, height, factor) {
+        return Some(picture);
     }
-    // Reuse xBR's allocation, whose alpha already matches each source pixel.
-    sharpen(&blended, &mut result, width * factor, gain);
-    Some(result)
+    Some(blend_xbr(&pixels, width, height, factor))
 }
 
 /// Restore fine detail without bright fringes. Apply the same luminance
@@ -310,7 +271,8 @@ fn sharpen(src: &[u8], dst: &mut [u8], width: usize, gain: f32) {
     }
 }
 
-fn hd_fallback(pixels: &[u8], width: usize, height: usize, factor: usize) -> Vec<u8> {
+/// Blend each colour channel with 40% xBR. xBR keeps the source alpha.
+fn blend_xbr(pixels: &[u8], width: usize, height: usize, factor: usize) -> Vec<u8> {
     let mut scaled = xbr::scale(pixels, width, height, factor);
     let row = width * factor;
     for (index, pixel) in scaled.chunks_exact_mut(4).enumerate() {

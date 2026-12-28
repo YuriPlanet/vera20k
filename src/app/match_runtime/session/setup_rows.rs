@@ -307,14 +307,7 @@ impl MatchSession {
         if self.network_display_ai(row).is_some()
             && let Some(ai) = launch.opponents.iter().find(|ai| ai.raw_slot_index == row)
         {
-            return Some(SkirmishLocalSlot {
-                country: ai.country,
-                country_random: ai.country_random,
-                color_index: ai.color_index,
-                color_random: ai.color_random,
-                start_position: ai.start_position,
-                team: ai.team,
-            });
+            return Some(ai.choices());
         }
         inactive_choices.get(usize::from(row)).cloned()
     }
@@ -665,12 +658,7 @@ impl MatchSession {
                 .iter_mut()
                 .find(|ai| ai.raw_slot_index == row)
             {
-                ai.country = choices.country;
-                ai.country_random = choices.country_random;
-                ai.color_index = choices.color_index;
-                ai.color_random = choices.color_random;
-                ai.start_position = choices.start_position;
-                ai.team = choices.team;
+                ai.set_choices(choices);
             } else {
                 inactive_choices[usize::from(row)] = choices;
             }

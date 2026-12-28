@@ -4,7 +4,7 @@
 //! Both use their native coordinates for layout and hit testing. The
 //! original column is 168 pixels wide and the bottom strip 32 pixels tall.
 //! Stock art follows the combined sidebar size and interface zoom. At 150%
-//! the final copy averages a 3x surface down to the display size.
+//! the bars draw directly at the display size using the original artwork.
 //!
 //! Drawing into the surfaces also keeps the sidebar's depth there: the frame's
 //! column keeps the cleared depth, so the tooltips and the software cursor
@@ -175,6 +175,17 @@ pub fn sidebar_frame_in(
 /// Reference captures keep the original pixels unless they opt in.
 pub fn filter_stock_sidebar(capture: Option<&CapturePresentation>, touch_hud: bool) -> bool {
     !touch_hud && capture.is_none_or(|capture| capture.smooth_sidebar)
+}
+
+/// The optional HD radar needs an integer terrain grid. Keep its 3x grid
+/// at 150% even though the stock bars now draw directly at 1.5x. Native
+/// reference captures still use their unfiltered fractional surface.
+pub fn hd_radar_scale(frame: SidebarFrame, capture: Option<&CapturePresentation>) -> Option<u32> {
+    let scale = frame.draw_scale();
+    if scale == 1.5 && filter_stock_sidebar(capture, touch_hud_active()) {
+        return Some(3);
+    }
+    (scale > 1.0 && scale.fract() == 0.0).then_some(scale as u32)
 }
 
 fn frame_at_zoom(
@@ -1187,9 +1198,32 @@ mod tests {
     }
 
     #[test]
+    fn hd_radar_keeps_its_grid_with_direct_large_bars() {
+        let settings = crate::app::persistence::options_profile::RetailOptionsProfile::default();
+        let mut capture = CapturePresentation {
+            hd_radar: true,
+            smooth_sidebar: true,
+            ..Default::default()
+        };
+        for (size, zoom) in [(150, 100), (100, 150)] {
+            let frame = SidebarFrame::new(1920, 1080, size);
+            let bars = frame_at_zoom(frame, zoom, &settings, Some(&capture), false, 8192);
+            assert_eq!(bars.draw_scale(), 1.5);
+            assert_eq!(hd_radar_scale(bars, Some(&capture)), Some(3));
+            assert_eq!(hd_radar_scale(bars, None), Some(3));
+        }
+        capture.smooth_sidebar = false;
+        let reference = SidebarFrame::new(1920, 1080, 150).in_window(100, true);
+        assert_eq!(hd_radar_scale(reference, Some(&capture)), None);
+        assert_eq!(hd_radar_scale(SidebarFrame::native(1920, 1080), None), None);
+        let xl = SidebarFrame::new(1920, 1080, 200).in_window(100, false);
+        assert_eq!(hd_radar_scale(xl, None), Some(2));
+    }
+
+    #[test]
     fn automatic_filtering_keeps_the_pack_at_its_original_large_scale() {
         let settings = crate::app::persistence::options_profile::RetailOptionsProfile::default();
-        for (zoom, stock) in [(150, 3.0), (350, 4.0)] {
+        for (zoom, stock) in [(100, 1.5), (150, 3.0), (350, 4.0)] {
             let large = SidebarFrame::new(5120 * 100 / zoom, 2880 * 100 / zoom, 150);
             let pack = frame_at_zoom(large, zoom, &settings, None, true, 8192);
             let balanced = frame_at_zoom(large, zoom, &settings, None, false, 8192);
@@ -1204,8 +1238,10 @@ mod tests {
     #[test]
     fn column_text_goes_where_its_pixels_are_shown() {
         let camera = [64.0, 32.0];
-        // A reference capture at 150% can copy its surface 1:1.
-        let large = SidebarFrame::new(1920, 1080, 150).in_window(100, true);
+        // Stock 150% draws live text directly on its 1:1 surface.
+        let large = SidebarFrame::new(1920, 1080, 150)
+            .in_window(100, true)
+            .with_balanced_draw_scale(8192);
         let ColumnText::Surface(Some(raster)) = place_column_text(large, camera, None) else {
             panic!("Large's 1:1 copy keeps its text in the surface");
         };
@@ -1213,9 +1249,9 @@ mod tests {
         let corner = [camera[0] + large.layout_left(), camera[1]];
         assert_eq!(raster.point(corner), [0.0, 0.0]);
         assert_eq!(raster.point([corner[0] + 10.0, 36.0]), [15.0, 6.0]);
-        // At the same size in play, only the artwork is supersampled.
-        let balanced = large.with_balanced_draw_scale(8192);
-        let ColumnText::Frame(raster) = place_column_text(balanced, camera, None) else {
+        // With the HD pack, only the artwork is supersampled.
+        let hd = large.with_whole_draw_scale();
+        let ColumnText::Frame(raster) = place_column_text(hd, camera, None) else {
             panic!("text must stay out of the half-size copy");
         };
         assert_eq!(raster.scale, 1.5);
@@ -1285,11 +1321,11 @@ mod tests {
         }
     }
 
-    /// The two ways to reach 150% average the same 2x2 pixels, all the way
-    /// to the seam where the bar meets the column.
+    /// At 150% both stock paths copy each surface pixel directly through
+    /// the seam. The HD pack still averages each 2x2 block.
     #[test]
     #[ignore = "requires a wgpu adapter; executes both production sidebar copies"]
-    fn balanced_sidebar_and_zoom_share_the_same_half_size_copy() {
+    fn large_stock_bars_copy_directly_while_hd_downsamples() {
         const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
         let gpu = gpu();
         let make = |width, height, size, zoom| {
@@ -1314,10 +1350,15 @@ mod tests {
         };
         let pixels = render(large);
         assert_eq!(pixel(&pixels, 1200, 947, 851), [9, 9, 9, 255]);
-        assert_eq!(pixel(&pixels, 1200, 947, 852), [0, 60, 0, 255]);
-        assert_eq!(pixel(&pixels, 1200, 948, 852), [60, 0, 0, 255]);
-        assert_eq!(pixel(&pixels, 1200, 1199, 899), [60, 0, 0, 255]);
+        assert_eq!(pixel(&pixels, 1200, 947, 852), [0, 40, 0, 255]);
+        assert_eq!(pixel(&pixels, 1200, 948, 852), [0, 0, 0, 255]);
+        assert_eq!(pixel(&pixels, 1200, 1199, 899), [120, 0, 0, 255]);
         assert!(render(normal) == pixels);
+
+        let hd = render(large.with_whole_draw_scale());
+        assert_eq!(pixel(&hd, 1200, 947, 852), [0, 60, 0, 255]);
+        assert_eq!(pixel(&hd, 1200, 948, 852), [60, 0, 0, 255]);
+        assert_eq!(pixel(&hd, 1200, 1199, 899), [60, 0, 0, 255]);
     }
 
     /// Zoomed to 300%, the surfaces draw 3x3 window pixels per sidebar
