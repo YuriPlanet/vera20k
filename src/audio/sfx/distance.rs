@@ -1,5 +1,5 @@
 //! Distance Sound (`[VERA] DistanceSound=`): VERA's own layer over the
-//! original's volume rule, off by default.
+//! original's volume rule, on by default.
 //!
 //! The original fades a sound past the edge of the view and changes nothing
 //! else about it. With the setting on:
