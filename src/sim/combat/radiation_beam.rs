@@ -195,6 +195,51 @@ pub(crate) fn create(
     );
 }
 
+/// Ares `BuildingClass_FireLaser` (`Ares.dll 10016490`, hook `0x44ABD0`):
+/// an `IsRadBeam=` support weapon directly allocates a `RadBeam` and sets its
+/// endpoints, colour and timing. It does not enter `SpawnRadBeam` (`0x6FD620`),
+/// so `z_adjust` stays 0. `Beam.IsHouseColor` uses the owner's `LaserColor`
+/// (`House+0x56FC`); otherwise `GetBeamColor` supplies the colour, with the
+/// warhead check that lets a support weapon omit `Warhead=`.
+pub(crate) fn support_beam(
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    binary_frame: u32,
+    rules: &crate::rules::ruleset::RuleSet,
+    owner: crate::sim::intern::InternedId,
+    from: ProjectileCoord,
+    to: ProjectileCoord,
+    weapon: &crate::rules::weapon_type::WeaponType,
+) {
+    let visuals = &weapon.ares_visuals;
+    let temporal = rules
+        .weapon_warhead(weapon)
+        .is_some_and(|warhead| warhead.temporal);
+    let color = visuals.beam_color(
+        temporal,
+        mode_color(rules, CopiedBeamMode::Chrono),
+        mode_color(rules, CopiedBeamMode::Radiation),
+    );
+    emit(
+        lifecycle_outputs,
+        RadiationBeamBirth {
+            frame: binary_frame as i32,
+            from,
+            to,
+            z_adjust: 0,
+            color,
+            house: Some(owner),
+            house_color: if visuals.beam_is_house_color {
+                BeamHouseColor::Laser
+            } else {
+                BeamHouseColor::None
+            },
+            duration: visuals.beam_duration,
+            amplitude: visuals.beam_amplitude,
+            eruption: false,
+        },
+    );
+}
+
 /// 6FD752's mode colour: retained Rules.ChronoBeamColor for mode1, RadColor
 /// for mode0.
 fn mode_color(rules: &crate::rules::ruleset::RuleSet, mode: CopiedBeamMode) -> [u8; 3] {

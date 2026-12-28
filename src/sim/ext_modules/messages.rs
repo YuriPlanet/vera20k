@@ -53,6 +53,12 @@ pub fn receive_module_message(
     let source = match source {
         0 => ModuleSource::Mod,
         1 => ModuleSource::Map,
+        s if (crate::sim::command::MODULE_MESSAGE_MOD_LAYER_BASE
+            ..crate::sim::command::MODULE_MESSAGE_MOD_LAYER_BASE + 32)
+            .contains(&s) =>
+        {
+            ModuleSource::ModLayer(s - crate::sim::command::MODULE_MESSAGE_MOD_LAYER_BASE)
+        }
         _ => return Err(CommandRefusal::Other),
     };
     if data.len() > MAX_MESSAGE_BYTES

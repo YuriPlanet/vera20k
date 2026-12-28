@@ -110,6 +110,26 @@ impl ModFolder {
             Storage::Prepared(_) => true,
         }
     }
+
+    /// Wrap an already-populated private staging directory as a prepared mod folder.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn from_prepared(dir: tempfile::TempDir) -> Self {
+        Self(Storage::Prepared(std::sync::Arc::new(dir)))
+    }
+
+    /// Create a private staging directory with the same permissions policy as
+    /// packaged mod expansion.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn new_staging_dir(prefix: &'static str) -> io::Result<tempfile::TempDir> {
+        native::staging_directory(prefix).tempdir()
+    }
+
+    /// Hardlink a regular file into `destination`, falling back to a streaming
+    /// copy across filesystems and rejecting symlinks or special files.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn link_or_copy_file(source: &Path, destination: &Path) -> io::Result<()> {
+        native::link_or_copy_file(source, destination)
+    }
 }
 
 impl Deref for ModFolder {
@@ -212,7 +232,7 @@ mod native {
         Ok(())
     }
 
-    fn staging_directory(prefix: &'static str) -> tempfile::Builder<'static, 'static> {
+    pub(super) fn staging_directory(prefix: &'static str) -> tempfile::Builder<'static, 'static> {
         let mut builder = tempfile::Builder::new();
         builder.prefix(prefix);
         #[cfg(unix)]
@@ -221,6 +241,24 @@ mod native {
             builder.permissions(fs::Permissions::from_mode(0o700));
         }
         builder
+    }
+
+    pub(super) fn link_or_copy_file(source: &Path, destination: &Path) -> io::Result<()> {
+        let mut input = regular_file(source)?;
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if destination.exists() || destination.is_symlink() {
+            fs::remove_file(destination)?;
+        }
+        if fs::hard_link(source, destination).is_err() {
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(destination)?;
+            io::copy(&mut input, &mut output)?;
+        }
+        Ok(())
     }
 
     fn invalid(message: impl Into<String>) -> io::Error {

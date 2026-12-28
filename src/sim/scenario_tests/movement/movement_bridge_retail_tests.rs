@@ -457,9 +457,29 @@ fn issue_ordinary_move(
 /// 4. Repathing actually happened — Find_Path reinstalled the crosser's
 ///    Foot+5E0 route at least once while it was on the deck. Without this the
 ///    test could pass by the two units never meeting.
+/// 5. The crosser reaches the far bank. The blocker faces it and will not make
+///    room, so a crosser that waits behind it loses its order.
 #[test]
 #[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
 fn tank_repathing_around_a_deck_blocker_stays_on_the_bridge_layer() {
+    cross_past_a_deck_blocker("MTNK", false);
+}
+
+/// The same crossing with batched path searches, as real matches run them.
+#[test]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
+fn tank_repathing_in_a_batch_passes_a_deck_blocker() {
+    cross_past_a_deck_blocker("MTNK", true);
+}
+
+/// A soldier facing the tank makes no more room for it than a tank does.
+#[test]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or VERA.INI)"]
+fn tank_repathing_in_a_batch_passes_a_soldier_on_the_deck() {
+    cross_past_a_deck_blocker("E1", true);
+}
+
+fn cross_past_a_deck_blocker(blocker_type: &str, batched: bool) {
     let Some(retail) = retail_dir() else {
         eprintln!("SKIPPED: no retail root (set RA2_DIR or provide VERA.INI)");
         return;
@@ -476,6 +496,9 @@ fn tank_repathing_around_a_deck_blocker_stays_on_the_bridge_layer() {
         find_high_bridge_span(grid).unwrap_or_else(|| panic!("{map_file} exposes no span"))
     };
     let owner_name = prepare_commanding_house(&mut scenario);
+    if batched {
+        scenario.runtime.simulation.batch_path_searches();
+    }
     assert!(
         span.deck.len() >= 6,
         "{map_file}: a {}-cell deck leaves no room to park ahead of the crosser",
@@ -545,7 +568,7 @@ fn tank_repathing_around_a_deck_blocker_stays_on_the_bridge_layer() {
         } = &mut scenario.runtime;
         simulation
             .spawn_object(
-                "MTNK",
+                blocker_type,
                 &owner_name,
                 far_bank.0,
                 far_bank.1,
@@ -729,6 +752,10 @@ fn tank_repathing_around_a_deck_blocker_stays_on_the_bridge_layer() {
             "deck frame without on_bridge during the blocked crossing: {row:?}"
         );
     }
+    assert_eq!(
+        last.cell, span.approach_b,
+        "the crosser stopped short of its destination behind the parked tank"
+    );
     println!(
         "T2-03: {rebuilds_while_on_deck} on-deck repath(s), 0 Ground-layered frames on stamped \
          cells, last cell {:?} (target {:?})",

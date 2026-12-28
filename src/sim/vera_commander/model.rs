@@ -199,6 +199,7 @@ pub(crate) struct Profile {
     pub spyable: bool,
     /// Spots disguised spies (`DetectDisguise=`: Attack Dog, Psychic Sensor).
     pub detect_disguise: bool,
+    pub teleport_move: bool,
     /// Building that a `DrainWeapon=yes` unit (Floating Disc) can drain (`Drainable=`).
     pub drainable: bool,
     /// Organic unit (`Organic=yes`), killed by Iron Curtain / Chronosphere.
@@ -660,6 +661,7 @@ impl Profile {
             can_c4: object.category == ObjectCategory::Building && object.can_c4,
             spyable: object.category == ObjectCategory::Building && object.spyable,
             detect_disguise: object.detect_disguise,
+            teleport_move: object.locomotor == crate::rules::locomotor_type::LocomotorKind::Teleport,
             drainable: object.category == ObjectCategory::Building && object.drainable,
             organic: object.organic,
             siege_range: 0,

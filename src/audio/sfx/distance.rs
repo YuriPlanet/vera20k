@@ -1,5 +1,5 @@
 //! Distance Sound (`[VERA] DistanceSound=`): VERA's own layer over the
-//! original's volume rule, off by default.
+//! original's volume rule, on by default.
 //!
 //! The original fades a sound past the edge of the view and changes nothing
 //! else about it. With the setting on:
@@ -37,8 +37,9 @@ const OCTAVES_PER_ZOOM_OUT: f32 = 0.9;
 const ZOOM_OUT_DB: f32 = 5.0;
 /// Decibels won each time it doubles past the normal view.
 const ZOOM_IN_DB: f32 = 1.5;
-/// How many cells past the view a blast the player saw still carries.
-const RUMBLE_CELLS: i32 = 45;
+/// How many cells past the view a blast the player saw still carries: about
+/// twice the reach the original gives nearly every sound.
+const RUMBLE_CELLS: i32 = 22;
 /// The rumble's volume at the edge of the view, on `Volume=`'s scale (10 dB
 /// per halving). It fades to nothing over [`RUMBLE_CELLS`].
 const RUMBLE_VOLUME: f32 = 0.6;
@@ -301,7 +302,7 @@ mod tests {
         let (original, blast, ranked) = volumes(8);
         assert!(original > 0.0 && blast > original);
         assert_eq!(ranked, Some((original * VOLUME_SCALE as f32) as i32));
-        let far = [10, 20, 30, 40].map(volumes);
+        let far = [10, 13, 16, 19].map(volumes);
         assert!(far.iter().all(|far| (far.0, far.2) == (0.0, Some(0))));
         assert!(far.is_sorted_by(|near, far| near.1 > far.1), "{far:?}");
         assert!(far[3].1 > 0.0);
@@ -310,7 +311,7 @@ mod tests {
 
     #[test]
     fn a_rumble_stays_on_its_side_without_leaving_an_ear_empty() {
-        let [_, blast] = past_edge(20, true);
+        let [_, blast] = past_edge(15, true);
         let pan = blast.expect("a carried blast").pan;
         assert!(pan > PAN_CENTRE && pan < PAN_CENTRE * 2, "{pan}");
     }
@@ -386,7 +387,7 @@ mod tests {
     /// original's again. The original would not play one that only carried.
     #[test]
     fn switching_it_off_brings_the_original_back() {
-        for (cells, loudness) in [(5, 1.0), (20, 0.0)] {
+        for (cells, loudness) in [(8, 1.0), (15, 0.0)] {
             let [_, blast] = past_edge(cells, true);
             let distance = blast.and_then(|gain| gain.distance);
             assert!(distance.is_some());

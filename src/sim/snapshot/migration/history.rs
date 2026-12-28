@@ -1348,6 +1348,21 @@ const HISTORY: &[Writer] = &[
         after: &[0x9AD2_E705],
         adds: &[Fields("ArmyState", &["tasks", "assembly", "courses", "repair_queue"])],
     },
+    // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
+    Writer {
+        layout: 0xEC49_47C1,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Variant("ModuleSource", "ModLayer"),
+            Fields("HouseClaim", &["by_mod_layer"]),
+        ],
+    },
+    // Both unit assignments and mod-layer claims can now be present.
+    Writer {
+        layout: 0xED77_ADE3,
+        after: &[0xA8BF_2081, 0xEC49_47C1],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
