@@ -1730,7 +1730,7 @@ pub fn friendly_shot(
         sonic: wh.sonic,
         raw: w.damage,
         damage: (f64::from(w.damage) * wh.verses_f64[armor]).round() as i32,
-        spread_sq: (wh.cell_spread_f64.max(0.0).powi(2)).floor() as i32,
+        spread_sq: { let radius=wh.cell_spread_f64.max(0.0); (radius*radius).floor() as i32 },
         min_range: w.minimum_range_leptons,
         range: w.range_leptons,
     })

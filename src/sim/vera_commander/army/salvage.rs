@@ -68,7 +68,7 @@ fn useful(kind: Kind, p: &super::super::model::Profile) -> bool {
             && p.cost >= 1500)
 }
 
-fn retreat(
+fn infestation_retreat(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
@@ -300,7 +300,7 @@ pub(crate) fn plan(
         {
             continue;
         }
-        if let Some(cell) = retreat(sim, rules, view, profiles, u) {
+        if let Some(cell) = infestation_retreat(sim, rules, view, profiles, u) {
             if distance_sq(cell, u.cell) > 9
                 || !quiet(view, profiles, u.cell, 0)
                 || matches!(u.mission, Some(MissionType::Move | MissionType::Attack))
