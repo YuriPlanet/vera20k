@@ -708,3 +708,113 @@ fn expand_early_harvesters_do_not_wait_for_fighting_vehicles() {
         );
     }
 }
+
+#[test]
+fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nHarvesterUnit=MINER\nHarvestersPerRefinery=2,2,2\nBaseUnit=RIG\n\
+         [IQ]\nHarvester=0\n[AI]\nBuildRefinery=REF\nBuildConst=YARD\n\
+         [Countries]\n0=Russians\n1=Americans\n[Russians]\nSide=Nod\n[Americans]\nSide=GDI\n\
+         [VehicleTypes]\n0=RIG\n1=MINER\n\
+         [RIG]\nStrength=400\nCost=3000\nSpeed=6\nOwner=Russians\nTechLevel=1\nDeploysInto=YARD\n\
+         [MINER]\nStrength=600\nCost=1400\nSpeed=4\nOwner=Russians\nTechLevel=1\nHarvester=yes\nResourceGatherer=yes\n\
+         [BuildingTypes]\n0=REF\n1=FACTORY\n2=YARD\n\
+         [FACTORY]\nStrength=1000\nCost=2000\nOwner=Russians\nTechLevel=1\nFactory=UnitType\n\
+         [YARD]\nStrength=800\nCost=3000\nOwner=Russians\nTechLevel=1\nConstructionYard=yes\nFactory=BuildingType\n\
+         [REF]\nStrength=900\nCost=2000\nOwner=Russians\nTechLevel=1\nRefinery=yes\nResourceDestination=yes\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 71, 48);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    let miner = rules
+        .type_array_index(ObjectCategory::Vehicle, "MINER")
+        .unwrap();
+    let rig = rules
+        .type_array_index(ObjectCategory::Vehicle, "RIG")
+        .unwrap();
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_country_for_test(Some(owner));
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    assert!(house.commander_uses_player_rules(sim.session.rule_policy()));
+    let plan = house.vera_commander_mut().unwrap().plan_mut_for_test();
+    plan.unit = vec![rig];
+    plan.reserve = 3000;
+    sim.spawn_object("REF", "Russians", 8, 8, 0, &rules)
+        .unwrap();
+    sim.spawn_object("FACTORY", "Russians", 14, 14, 0, &rules)
+        .unwrap();
+    let pick = |sim: &mut Simulation, money, cached| {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.economy_mut_for_test().set_credits_for_test(money);
+        house
+            .ai_unit_choices_mut()
+            .set(UnitChoiceKind::Unit, cached);
+        choose(
+            &TeamDemand::new(&*sim.team_script_vm, &sim.substrate.entities, owner),
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            UnitChoiceKind::Unit,
+        );
+        sim.houses[&owner]
+            .ai_unit_choices()
+            .get(UnitChoiceKind::Unit)
+    };
+    assert_eq!(pick(&mut sim, 3000, -1), miner);
+    assert_eq!(pick(&mut sim, 3000, rig), miner);
+    sim.spawn_object("MINER", "Russians", 12, 8, 0, &rules)
+        .unwrap();
+    assert_eq!(pick(&mut sim, 2999, -1), -1);
+    assert_eq!(pick(&mut sim, 2999, rig), -1);
+    assert_eq!(pick(&mut sim, 3000, -1), rig);
+    assert_eq!(pick(&mut sim, 4399, miner), rig);
+    assert_eq!(pick(&mut sim, 4400, -1), miner);
+    // The vehicle is already being paid for, so the new plan only
+    // has the amount still owed. Don't let an old miner order spend it.
+    let plan = sim
+        .houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .unwrap()
+        .plan_mut_for_test();
+    plan.unit.clear();
+    plan.reserve = 850;
+    assert_eq!(pick(&mut sim, 2249, miner), -1);
+    assert_eq!(pick(&mut sim, 2250, -1), miner);
+    // Another vehicle finished before this cached order could start.
+    sim.spawn_object("RIG", "Russians", 21, 8, 0, &rules)
+        .unwrap();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .unwrap()
+        .plan_mut_for_test()
+        .reserve = 0;
+    assert_ne!(pick(&mut sim, 6000, rig), rig);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .unwrap()
+        .plan_mut_for_test()
+        .reserve = 850;
+    sim.spawn_object("YARD", "Russians", 18, 8, 0, &rules)
+        .unwrap();
+    assert_eq!(pick(&mut sim, 1400, -1), miner);
+}

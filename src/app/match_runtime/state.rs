@@ -441,6 +441,14 @@ impl MatchState {
         self.control.debug_pause() || self.paused_excluding_debug_pause()
     }
 
+    /// Whether anything but an open menu pauses the match. An online match
+    /// runs on behind a menu.
+    pub(crate) fn paused_besides_menus(&self) -> bool {
+        self.control.debug_pause()
+            || self.local_pause_with_menu(false)
+            || self.multiplayer_paused()
+    }
+
     pub(crate) fn local_paused(&self) -> bool {
         self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
@@ -451,10 +459,7 @@ impl MatchState {
     /// Sidebar clocks and every other reader still see the menu's pause.
     pub(crate) fn frame_pause_inputs(&self) -> (bool, bool) {
         if !self.session_mode().is_network() && self.dropship_phase_under_screen() {
-            let paused = self.control.debug_pause()
-                || self.local_pause_with_menu(false)
-                || self.multiplayer_paused();
-            (paused, false)
+            (self.paused_besides_menus(), false)
         } else {
             (self.paused(), self.menus.is_open())
         }

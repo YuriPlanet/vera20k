@@ -42,7 +42,7 @@ fn native_foot_archive_expiry_matches_all_22_original_class_rows() {
             category,
             0,
             0,
-            category != EntityCategory::Infantry,
+            !category.is_infantry(),
         );
         listener_hot
             .mission_mut_for_test()

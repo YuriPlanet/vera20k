@@ -1,5 +1,5 @@
 {
-  "schema_version": "vera20k.map-observation-profile.v2",
+  "schema_version": "vera20k.map-observation-profile.v3",
   "launch": {
     "mode": {
       "class": "Battle",
@@ -148,7 +148,10 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "DeployMcv": {
-          "entity_id": 1371
+          "entity_id": {
+            "type_id": "AMCV",
+            "owner": "VERA-OBSERVER"
+          }
         }
       }
     },
@@ -157,7 +160,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 283
+          "type_id": "GAPOWR"
         }
       }
     },
@@ -168,7 +171,7 @@
         "PlaceReadyBuilding": {
           "rx": 31,
           "ry": 89,
-          "type_id": 283
+          "type_id": "GAPOWR"
         }
       }
     },
@@ -177,7 +180,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 286
+          "type_id": "GAPILE"
         }
       }
     },
@@ -188,7 +191,7 @@
         "PlaceReadyBuilding": {
           "rx": 31,
           "ry": 85,
-          "type_id": 286
+          "type_id": "GAPILE"
         }
       }
     },
@@ -197,7 +200,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 295
+          "type_id": "GAWALL"
         }
       }
     },
@@ -208,7 +211,7 @@
         "PlaceReadyBuilding": {
           "rx": 33,
           "ry": 87,
-          "type_id": 295
+          "type_id": "GAWALL"
         }
       }
     },
@@ -217,7 +220,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 295
+          "type_id": "GAWALL"
         }
       }
     },
@@ -226,7 +229,14 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "Move": {
-          "entity_id": 1376,
+          "entity_id": {
+            "type_id": "MTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              32,
+              84
+            ]
+          },
           "target_rx": 37,
           "target_ry": 88
         }
@@ -239,7 +249,7 @@
         "PlaceReadyBuilding": {
           "rx": 33,
           "ry": 90,
-          "type_id": 295
+          "type_id": "GAWALL"
         }
       }
     },
@@ -248,7 +258,14 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "ForceAttackCell": {
-          "attacker_id": 1376,
+          "attacker_id": {
+            "type_id": "MTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              37,
+              88
+            ]
+          },
           "target_rx": 33,
           "target_ry": 89
         }

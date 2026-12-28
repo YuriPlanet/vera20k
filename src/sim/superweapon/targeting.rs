@@ -144,7 +144,7 @@ pub(super) fn prepare(
         let inhibitor = entity.owner() != owner
             && !alliances.is_allied(interner, owner, entity.owner())
             && (influence.any_inhibitor || matches(&influence.inhibitors))
-            && (entity.category() != EntityCategory::Structure
+            && (!entity.category().is_structure()
                 || building_operational_state(
                     entities,
                     interner,

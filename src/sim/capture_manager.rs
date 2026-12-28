@@ -73,7 +73,6 @@
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::mind_control_rules::CaptureReason;
@@ -418,7 +417,7 @@ impl CaptureVictimFacts {
         // 471CF0); 7: the Iron Curtain; 9: Selling or Construction. A
         // module's `ImmunityFlags` bit 0 replaces gate 3.
         let refused = target.module_immune(MindControl, target_obj.immune_to_psionics)
-            || (target.category() == EntityCategory::Unit
+            || (target.category().is_unit()
                 && target.bunker.link().installed_in().is_some())
             || target.seldom.mind_control.is_mind_controlled()
             || target.seldom.mind_control.house_controller().is_some()
@@ -462,6 +461,31 @@ pub(crate) struct CaptureControllerFacts {
 }
 
 impl CaptureControllerFacts {
+    /// Capacity of a fresh recruit that can hold multiple victims.
+    /// A single replacement link can hold only one at a time.
+    pub(crate) fn new_multi(owner: InternedId, unit: &ObjectType, rules: &RuleSet) -> Option<Self> {
+        let manager = init_capture_manager(unit, rules)?;
+        let max_control = manager.max_control();
+        if max_control <= 1
+            && (!manager.infinite() || (!cfg!(feature = "phobos") && max_control == 1))
+        {
+            return None;
+        }
+        Some(Self {
+            owner,
+            max_control,
+            count: 0,
+            total_size: 0,
+            infinite: manager.infinite(),
+            #[cfg(feature = "phobos")]
+            ignore_size: rules.mind_control_ignore_size_for(unit),
+            #[cfg(not(feature = "phobos"))]
+            ignore_size: true,
+            // There is no earlier victim to release.
+            release_victim: false,
+        })
+    }
+
     /// `None` without a manager or resolvable owner type. GetFireError
     /// dereferences the manager unconditionally for a MindControl warhead
     /// (`0x006FCB3B`); a type whose weapon 0 is not MindControl but whose
@@ -914,7 +938,7 @@ fn announce_controlled_building(
 ) {
     if entities
         .get(target_id)
-        .is_some_and(|target| target.category() == EntityCategory::Structure)
+        .is_some_and(|target| target.category().is_structure())
     {
         announce_building_capture(
             entities, interner, session, sounds, houses, target_id, new_owner, rules,
@@ -1292,7 +1316,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     if rules.ares_form() && object.driver_killed() {
         return false;
     }
-    if object.category() == EntityCategory::Structure {
+    if object.category().is_structure() {
         return false;
     }
     let Some(object_type) = interner.object_type(object.type_ref(), rules) else {
@@ -1816,7 +1840,7 @@ fn reset_captured_orders(
         return;
     };
     let target_mission = target_hot.mission();
-    let simple_deployer_unloading = target.category() == EntityCategory::Unit
+    let simple_deployer_unloading = target.category().is_unit()
         && target_mission.current().known() == Some(MissionType::Unload)
         && interner
             .object_type(target.type_ref(), rules)
@@ -1846,7 +1870,7 @@ pub(crate) fn mind_control_ring_z_offset(
     rules: &RuleSet,
 ) -> Option<i32> {
     let object = interner.object_type(target.type_ref(), rules)?;
-    Some(if target.category() == EntityCategory::Structure {
+    Some(if target.category().is_structure() {
         let height = rules
             .art()
             .get(&object.image)
@@ -1885,7 +1909,7 @@ fn attach_control_ring(
     let Some(target) = substrate.entities.get(target_id) else {
         return;
     };
-    let building = target.category() == EntityCategory::Structure;
+    let building = target.category().is_structure();
     let Some(offset) = mind_control_ring_z_offset(target, interner, rules) else {
         return;
     };
@@ -2026,7 +2050,7 @@ impl Simulation {
         ) {
             return false;
         }
-        let foot = target.category() != EntityCategory::Structure;
+        let foot = !target.category().is_structure();
         if !self.transfer_and_enlist(
             controller_id,
             target_id,
@@ -2349,7 +2373,7 @@ fn decide_unit_fate(
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;
     };
-    if unit.category() != EntityCategory::Structure {
+    if !unit.category().is_structure() {
         let left = substrate.call_follow_ups.len();
         crate::sim::teams::leave_team(
             object_placement_scope.depth(),
@@ -2489,7 +2513,7 @@ pub(crate) fn decide_unit_fate_tail(
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;
     };
-    let unit_is_foot = unit.category() != EntityCategory::Structure;
+    let unit_is_foot = !unit.category().is_structure();
     let Some(object) = interner.object_type(unit.type_ref(), rules) else {
         return;
     };
@@ -2878,10 +2902,7 @@ pub(crate) fn capture_overload_aftermath(
         );
         substrate
             .entities
-            .get_mut(controller_id)
-            .expect("live overload controller remains represented")
-            .rocking_mut()
-            .set_vel_sideways_native(velocity);
+            .set_vel_sideways_native(controller_id, velocity);
     }
 }
 

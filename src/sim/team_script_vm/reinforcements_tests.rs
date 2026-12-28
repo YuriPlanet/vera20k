@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use super::*;
-use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::{test_flat_cell, test_grid};
 use crate::map::waypoints::Waypoint;
@@ -709,14 +708,14 @@ fn droppod_reinforcements_bypass_a_nearby_refinery() {
         assert_eq!(
             sim.entities()
                 .values()
-                .filter(|entity| entity.category() == EntityCategory::Aircraft)
+                .filter(|entity| entity.category().is_aircraft())
                 .count(),
             1
         );
         let members: Vec<_> = sim
             .entities()
             .values_with_status()
-            .filter(|(entity, _)| entity.category() == EntityCategory::Infantry)
+            .filter(|(entity, _)| entity.category().is_infantry())
             .collect();
         assert_eq!(members.len(), 2);
         assert!(members.iter().all(|(_, status)| status.in_limbo()));
@@ -766,7 +765,7 @@ fn ares_droppod_reinforcement_carrier_is_the_countrys_paradrop_plane() {
     let planes: Vec<_> = sim
         .entities()
         .values()
-        .filter(|entity| entity.category() == EntityCategory::Aircraft)
+        .filter(|entity| entity.category().is_aircraft())
         .map(|entity| sim.interner().resolve(entity.type_ref()).to_owned())
         .collect();
     assert_eq!(planes, ["CARGOPLANE"]);
@@ -915,7 +914,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
         let limbo: Vec<_> = sim
             .entities()
             .values_with_status()
-            .filter(|(entity, _)| entity.category() == EntityCategory::Infantry)
+            .filter(|(entity, _)| entity.category().is_infantry())
             .map(|(_, status)| status.in_limbo())
             .collect();
         assert_eq!(

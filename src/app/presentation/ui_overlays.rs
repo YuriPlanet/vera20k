@@ -146,7 +146,7 @@ impl HudFacts {
         let sim = at.sim;
         let rules = at.rules;
         let id = entity.stable_id();
-        let structure = (entity.category() == EntityCategory::Structure).then(|| StructureHud {
+        let structure = (entity.category().is_structure()).then(|| StructureHud {
             center: crate::sim::movement::ground_pose::object_center_xy(entity),
             sensor_range: object.map_or(0, |object| {
                 object.building_sensor_range(
@@ -186,7 +186,7 @@ impl HudFacts {
             radial_radius: object
                 .filter(|object| {
                     rules.ares()
-                        && entity.category() != EntityCategory::Structure
+                        && !entity.category().is_structure()
                         && object.has_radial_indicator()
                         && !status.is_offline()
                 })
@@ -245,7 +245,7 @@ impl HudFacts {
             // A tick's worth of countdowns, read here rather than at draw time:
             // the label is per-frame text like DrawExtraInfo's, and the
             // simulation may move on before the frame reaches the screen.
-            super_charges: if entity.category() == EntityCategory::Structure {
+            super_charges: if entity.category().is_structure() {
                 crate::sim::superweapon::building_super_charges(sim, rules, id)
             } else {
                 Vec::new()
@@ -400,7 +400,7 @@ impl StatusInfo {
             .filter(|&remaining| remaining > 0)
             .map(|remaining| remaining / FRAMES_PER_SECOND);
         // Building repair: the repair's own owner answers what is left.
-        let repair = (entity.category() == EntityCategory::Structure)
+        let repair = (entity.category().is_structure())
             .then(|| crate::sim::production::repair_remaining(entity, health, object, rules, frame))
             .flatten()
             .map(|(frames, cost)| (frames / FRAMES_PER_SECOND, cost));
@@ -603,7 +603,7 @@ fn health_strip_visibility(
     // -20) whose cell the player senses as selected here, when Ares plays.
     let selected = if ares {
         selected
-            || (entity.category() != crate::map::entities::EntityCategory::Aircraft
+            || (!entity.category().is_aircraft()
                 && entity.place.flight_height <= -20
                 && (sim.session().is_observer_view()
                     || player.is_some_and(|player| {
@@ -816,7 +816,7 @@ pub(crate) fn module_status_anchor(
         return None;
     }
     if object
-        .is_some_and(|object| EntityCategory::from(object.category) == EntityCategory::Structure)
+        .is_some_and(|object| EntityCategory::from(object.category).is_structure())
     {
         return Some(BuildingBarGeometry::new(rules?, object?).first_pip(sx, sy));
     }
@@ -870,7 +870,7 @@ fn entity_status_pips_drawable(
     ) {
         return false;
     }
-    let building_type = (entity.category() == EntityCategory::Structure)
+    let building_type = (entity.category().is_structure())
         .then(|| rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules)))
         .flatten();
     if let Some(object) = building_type
@@ -943,7 +943,7 @@ pub fn control_group_status_labels(
             // RESIDUAL: VERA-only cell test; DrawPipScale draws the digit
             // from +0x214 at 0x0070A6FD without one. It always passes for
             // the player's own buildings.
-            || (entity.category() == EntityCategory::Structure
+            || (entity.category().is_structure()
                 && !status_entity_visible_plain(
                     current_house_id,
                     sim.fog(),
@@ -1138,7 +1138,7 @@ pub fn build_control_group_status_render_instances(
         let coord = entity.hud.center();
         let (mut screen_x, mut screen_y) =
             crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-        let building = entity.category() == EntityCategory::Structure;
+        let building = entity.category().is_structure();
         if building {
             //6F659E's third Dimension2 projection deliberately uses Z=0.
             // Production reads the canonical type query; reader-less fixtures
@@ -1163,7 +1163,7 @@ pub fn build_control_group_status_render_instances(
         // `DrawHealthBar` pre-adjusts non-buildings by (-10,+10); the shared
         // tail subtracts X=4 and only gives Infantry its additional -3 Y.
         let (caller_offset_x, caller_offset_y) = if building { (0.0, 0.0) } else { (-10.0, 10.0) };
-        let tail_offset_y = if entity.category() == EntityCategory::Infantry {
+        let tail_offset_y = if entity.category().is_infantry() {
             -0x27 as f32
         } else {
             -0x24 as f32
@@ -2086,7 +2086,7 @@ fn shield_bar_instances(
         return;
     }
     let globals = rules.shield_globals();
-    let building = entity.category() == EntityCategory::Structure;
+    let building = entity.category().is_structure();
     let strength = ty.strength();
     let total = if shield.active && strength != 0 {
         ((f64::from(shield.hp) / f64::from(strength) * f64::from(length)).round() as i32)
@@ -2128,7 +2128,7 @@ fn shield_bar_instances(
         .pips_background()
         .or_else(|| globals.pips_background())
         .and_then(|name| overlay.shield_background(name));
-    let infantry = entity.category() == EntityCategory::Infantry;
+    let infantry = entity.category().is_infantry();
     let custom = custom_background.is_some();
     let board = custom_background.or_else(|| overlay.pipbrd());
     if entity.selected
@@ -2473,7 +2473,7 @@ fn repair_wrench_admitted(
     local_owner: Option<&str>,
 ) -> bool {
     let ares_form = rules.is_some_and(RuleSet::ares_form);
-    let repairing = entity.category() == EntityCategory::Structure && entity.repairing;
+    let repairing = entity.category().is_structure() && entity.repairing;
     if ares_form {
         let observer = sim.session().is_observer_view()
             || local_owner
@@ -2503,7 +2503,7 @@ fn repair_wrench_admitted(
 /// Ares power-off marker over a building whose last power toggle switched it
 /// off, shown for the local player's buildings or in any observer view.
 fn power_off_marker_admitted(sim: &crate::sim::world::Simulation, entity: &ObjectRecord) -> bool {
-    entity.category() == EntityCategory::Structure
+    entity.category().is_structure()
         && entity.hud.toggled_off()
         && (sim.house_is_human_player(entity.owner()) || sim.session().is_observer_view())
 }
@@ -2603,7 +2603,7 @@ pub(crate) fn techno_extras_for_parent(
         // Virtual+AC: Building459EF0 uses Location-128XY; the ordinary
         // mobile5F65A0 uses its existing GetCoords owner. Tactical6D2140
         // projects integer XYZ, independently of the status caller's point.
-        let render = if entity.category() == EntityCategory::Structure {
+        let render = if entity.category().is_structure() {
             crate::sim::movement::ground_pose::building_render_order_parts(
                 entity.hud.location,
                 false,
@@ -2837,7 +2837,7 @@ pub(crate) fn techno_extras_for_parent(
         ))
         .clamp(1, count)
     };
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         let (Some(rules), Some(object), Some(shape)) = (rules, object, overlay.pips()) else {
             return strip;
         };
@@ -2927,7 +2927,7 @@ pub(crate) fn techno_extras_for_parent(
         return strip;
     }
     let delta = object.map_or(0.0, |object| object.pixel_selection_bracket_delta as f32);
-    let infantry = entity.category() == EntityCategory::Infantry;
+    let infantry = entity.category().is_infantry();
     // DrawHealthBar's unit arm draws PIPBRD.SHP ([0x00AC1478]) frame 1 for
     // infantry (0x006F68AB) and frame 0 otherwise (0x006F693F), with no limpet
     // term (`health_templates`). Firestorm's limpet +8 (0x0062C3D3..0x0062C409)
@@ -3175,7 +3175,7 @@ fn ares_passenger_pip_frames(
     };
     let mut unit_frame = 5;
     let mut by_size = object.ares_passengers_by_size();
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         if object.absorbs_passengers() {
             unit_frame = 4;
             by_size = false;
@@ -3240,7 +3240,7 @@ pub(crate) fn scale_pip_draws<'a>(
         && !entity.sinking
         && !entity.inside_transport
         && entity_status_pips_drawable(sim, entity, hovered_id, local_owner_id, Some(rules));
-    let step = generic_pip_step(rules, entity.category() == EntityCategory::Structure);
+    let step = generic_pip_step(rules, entity.category().is_structure());
     show.then_some(&entity.hud)
         .into_iter()
         .flat_map(move |hud| {
@@ -3274,7 +3274,7 @@ fn scale_pip_rows(
     let Some(object) = object else {
         return rows;
     };
-    let building = entity.category() == EntityCategory::Structure;
+    let building = entity.category().is_structure();
     // Phobos `Pips.Generic.*Size` and `Pips.Ammo.*Size` replace the stock
     // per-slot step; the switch Off path keeps the native (4,0)/(4,2).
     let stock_step = if building { [4, 2] } else { [4, 0] };

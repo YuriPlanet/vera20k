@@ -48,7 +48,6 @@
 //! - Part of sim/ — sim/radio, sim/mission, sim/movement, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::components::BaleDepositEvent;
@@ -746,7 +745,7 @@ pub(crate) fn per_cell_release_dock_contact(
                 .radio_contacts
                 .slot(0)
                 .and_then(|contact| substrate.entities.get(contact))
-                .filter(|contact| contact.category() == EntityCategory::Structure)
+                .filter(|contact| contact.category().is_structure())
                 .and_then(|contact| interner.object_type(contact.type_ref(), rules))
                 .is_some_and(|building| {
                     if weeder {

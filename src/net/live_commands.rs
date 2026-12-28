@@ -509,6 +509,14 @@ impl LiveCommandSession {
             .is_some_and(|session| session.slowed())
     }
 
+    /// The frames waiting here, as this PC's pace reports to the relay count
+    /// them, while they say how fast it runs the match: not while it rejoins,
+    /// leaves or watches one, or nobody plays.
+    pub fn pace_backlog(&self) -> Option<u32> {
+        let waiting = self.sequenced.as_ref()?.pace_backlog()?;
+        Some(u32::try_from(waiting).unwrap_or(u32::MAX))
+    }
+
     /// App-only counts of this match's ordered delivery.
     pub fn delivery_counters(&self) -> Option<DeliveryCounters> {
         self.sequenced

@@ -406,8 +406,14 @@ describe('Independent mode preferences', () => {
     access.click();
     expect(password.required).toBe(true);
     expect(password.hidden || password.disabled).toBe(false);
-    password.value = 'local-test';
+    // Only passwords that the game's own password box can also enter.
+    const allowed = new RegExp(`^(?:${password.pattern})$`, 'v');
+    expect(['a', 'Pa55-w_d', '~!@#$%^&'].every((entry) => allowed.test(entry))).toBe(true);
+    expect(['', 'ninechars', 'a b', 'a,b', 'a;b', 'pässe', '密码'].some((entry) => allowed.test(entry))).toBe(false);
+    expect(document.getElementById('cr-pass-hint')!.hidden).toBe(false);
+    password.value = 'letmein';
     access.click();
+    expect(document.getElementById('cr-pass-hint')!.hidden).toBe(true);
     expect(password.value).toBe('');
     expect(password.required).toBe(false);
     expect(password.disabled && password.hidden).toBe(true);

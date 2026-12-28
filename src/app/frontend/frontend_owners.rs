@@ -447,6 +447,21 @@ impl ShellMessageBox {
         false
     }
 
+    /// A mod of the library on its way here: how many of its bytes have
+    /// arrived, and of how many.
+    pub fn mod_download(&self) -> Option<(u64, u64)> {
+        #[cfg(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        if let ShellMessageBoxPurpose::ModImport(import) = &self.purpose {
+            return import.download_progress();
+        }
+        None
+    }
+
     pub fn menu_settings(
         &self,
     ) -> Option<&crate::ui::main_menu_dialogs::OptionsDialogState> {

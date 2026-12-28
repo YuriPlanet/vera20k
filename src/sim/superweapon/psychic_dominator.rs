@@ -1134,7 +1134,7 @@ fn ares_fire(
         {
             continue;
         }
-        let foot = entity.category() != crate::map::entities::EntityCategory::Structure;
+        let foot = !entity.category().is_structure();
         sim.ares_dominate(
             id,
             owner,

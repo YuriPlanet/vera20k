@@ -42,7 +42,6 @@
 //! Spend_Money, only marks `SiloDamage=` buildings for redraw; VERA draws
 //! every frame and UpdateAnimation reads the store (`sim::building_art`).
 
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::ares_tiberium::ares_tiberium_batch_ready;
@@ -702,7 +701,7 @@ pub(crate) fn ares_storage_added_to_game(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let owner = entity.owner();

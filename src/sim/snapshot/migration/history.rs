@@ -1330,6 +1330,18 @@ const HISTORY: &[Writer] = &[
         after: &[0x9DF2_FFC9],
         adds: &[Fields("ArmyState", &["tech_ride"])],
     },
+    // An older army has no passenger raids, spy destinations or retry delay.
+    Writer {
+        layout: 0xC301_EB3F,
+        after: &[0x8C1D_CCA7],
+        adds: &[Fields("ArmyState", &["insertions", "spy_goals", "insertion_retry"])],
+    },
+    // Older commanders have no pending sales.
+    Writer {
+        layout: 0x9AD2_E705,
+        after: &[0xC301_EB3F],
+        adds: &[Fields("ArmyState", &["pending_sales"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

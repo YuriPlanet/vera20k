@@ -7,7 +7,6 @@ use super::{
 };
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::types::HoverTargetKind;
-use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::world::ControlProjection;
@@ -53,7 +52,7 @@ pub(super) fn infantry_garrisons_with(
     ) && sim
         .entities()
         .get(building_id)
-        .filter(|target| target.category() == EntityCategory::Structure)
+        .filter(|target| target.category().is_structure())
         .and_then(|target| sim.interner().object_type(target.type_ref(), rules))
         .is_some_and(|object| object.can_be_occupied)
         && object_key_action_with(
@@ -226,11 +225,11 @@ fn entry_action_with(
         && sim
             .entities()
             .get(actor_id)
-            .is_some_and(|actor| actor.category() == EntityCategory::Unit)
+            .is_some_and(|actor| actor.category().is_unit())
         && sim
             .entities()
             .get(target_id)
-            .is_some_and(|target| target.category() == EntityCategory::Structure);
+            .is_some_and(|target| target.category().is_structure());
     let key = object_key_action_with(
         sim,
         control,
@@ -272,7 +271,7 @@ fn entry_action_with(
     };
     let deployed_deployer_moves = moves
         && sim.entities().get(actor_id).is_some_and(|actor| {
-            actor.category() == EntityCategory::Infantry
+            actor.category().is_infantry()
                 && control.can_order(actor.owner())
                 && actor.infantry_deploy_doing()
                 && sim
@@ -538,7 +537,7 @@ pub(super) fn engineer_capture_orders(
         let Some(actor) = sim.entities().get(id) else {
             return true;
         };
-        if actor.category() != EntityCategory::Infantry
+        if !actor.category().is_infantry()
             || !sim
                 .interner()
                 .object_type(actor.type_ref(), rules)
