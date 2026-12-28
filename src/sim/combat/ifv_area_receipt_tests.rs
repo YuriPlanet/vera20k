@@ -750,3 +750,93 @@ fn protected_primary_outside_the_radius_cancels_even_without_receivers() {
         assert_eq!(result.area_result, expected);
     }
 }
+
+/// A blast close to a ramp's surface reaches tracked airborne units in range
+/// when it is above the ground at the cell's centre
+/// (`0x00489377..0x004893BD`): on the ramp's upper half it does, on the lower
+/// half it does not. A vehicle just lifting off is tracked and still on the
+/// ground list, so it takes the blast once or twice.
+#[test]
+fn ramp_blast_reaches_airborne_units_from_the_upper_half_only() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[InfantryTypes]\n0=ROCKETEER\n[VehicleTypes]\n0=TANK\n[AircraftTypes]\n\
+         [BuildingTypes]\n[Warheads]\n0=BLAST\n\
+         [ROCKETEER]\nStrength=1000\nArmor=none\n\
+         Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n\
+         [TANK]\nStrength=1000\nArmor=heavy\nSpeed=6\nSpeedType=Track\n\
+         MovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [BLAST]\nCellSpread=2\nPercentAtMax=1\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    assert!(!rules.ares() && !rules.phobos());
+
+    // (ramp, impact X in the cell, height over the surface there, reached)
+    for (ramp, sub_x, over_surface, reached) in [
+        (true, 240, 10, true),
+        (true, 240, 0, true),
+        (true, 16, 10, false),
+        (true, 16, 0, false),
+        (false, 240, 10, true),
+        (false, 16, 10, true),
+        (false, 16, 0, false),
+    ] {
+        let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
+        intern_rule_type_ids(&mut world.interner, &rules);
+        world.resolve_type_handles(&rules);
+        if ramp {
+            // Ground rising along +X.
+            let terrain = world.map.resolved_terrain.as_mut().unwrap();
+            terrain.cell_mut_for_test(10, 20).unwrap().slope_type = 1;
+        }
+        let (x, y) = (10 * 256 + sub_x, 20 * 256 + 128);
+        let surface = crate::sim::movement::ground_pose::query_ground_height(
+            &crate::map::resolved_terrain::NativeCellQuery::canonical(
+                world.map.resolved_terrain.as_ref().unwrap(),
+            ),
+            crate::sim::components::DriveCoord { x, y, z: 0 },
+        )
+        .unwrap();
+        let place = |world: &mut Simulation, kind: &str, rx: u16, sub_x: i32, z: i32| {
+            let id = world
+                .spawn_object(kind, "Americans", rx, 20, 0, &rules)
+                .unwrap_or_else(|| panic!("{kind} spawns"));
+            let actor = world.substrate.entities.get_mut(id).unwrap();
+            actor.position.set_sub_x_for_test(SimFixed::from_num(sub_x));
+            actor.position.set_sub_y_for_test(SimFixed::from_num(128));
+            actor.position.set_exact_z_leptons_for_test(Some(z));
+            id
+        };
+        let lifting = place(&mut world, "TANK", 10, sub_x, surface);
+        let hovering = place(&mut world, "ROCKETEER", 11, 16, 300);
+        // In flight: off the ground list, still marked.
+        world.remove_entity_occupancy(hovering);
+        let status = world.substrate.entities.status_mut_for_test(hovering);
+        status
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
+        for id in [hovering, lifting] {
+            Simulation::aircraft_tracker_add(&world.session, &mut world.substrate, id);
+        }
+        let origin = (RAD_NO_ATTACKER, None, world.interner.intern("BLAST"));
+        apply_area_damage(
+            &mut world,
+            &rules,
+            None,
+            ProjectileCoord::new(x, y, surface + over_surface),
+            100,
+            rules.warhead("BLAST").unwrap(),
+            true,
+            origin,
+            &mut FrameEffects::default(),
+        );
+        let lost = |id| 1000 - world.substrate.entities.health(id).unwrap().current();
+        assert_eq!(
+            (lost(hovering), lost(lifting)),
+            if reached { (100, 200) } else { (0, 100) },
+            "ramp={ramp} sub_x={sub_x} over_surface={over_surface}"
+        );
+    }
+}

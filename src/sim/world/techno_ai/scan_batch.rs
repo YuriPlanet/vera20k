@@ -706,6 +706,7 @@ fn scan_ahead(
 ) -> Option<(ScanMission, Option<[i32; 3]>)> {
     let id = entity.stable_id();
     let status = core.status();
+    let in_tube = reads.world.entities.active_tube(id).is_some();
     let ScanWorld {
         occupancy,
         entities,
@@ -735,7 +736,7 @@ fn scan_ahead(
             || (matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
-            ) && entity.active_tube().is_some()))
+            ) && in_tube))
     {
         return None;
     }

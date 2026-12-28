@@ -1339,9 +1339,18 @@ impl RadiationState {
             // `min(radLevel, LevelMax - GetRadLevel())` to `RadSiteExt::Add`:
             // a signed subtraction native does not clamp, so a site raised
             // above a lowered `RadLevelMax` shrinks by the next merge.
+            // Fix Original Gameplay Bugs caps a stock merge at `RadLevelMax`
+            // (#7085): repeated same-cell detonations, such as a deployed
+            // Desolator force-firing its own cell every ROF or trigger Nukes
+            // on one waypoint, stop growing the site's level and lifetime
+            // without bound. The cap counts what is left of the old site, so
+            // a faded field is still refreshed to full strength.
             let added = if phobos {
                 det.rad_level
                     .min(effective.level_max.wrapping_sub(site.level))
+            } else if rules.general.fix_original_bugs {
+                det.rad_level
+                    .min(effective.level_max.saturating_sub(current).max(0))
             } else {
                 det.rad_level
             };
@@ -1840,6 +1849,82 @@ mod tests {
         );
         assert_eq!(rad.cell_level((2, 2)), 500.0);
         assert!(rad.cell_level((0, 0)) > 0.0);
+    }
+
+    #[test]
+    fn desolator_ground_force_fire_merge_follows_fix_original_bugs() {
+        // A deployed Desolator force-firing one ground cell merges a new
+        // RadEruptionWeapon site (RadLevel=500) into the existing one every
+        // ROF=60 frames. Stock merge adds 500 to the decayed level without a
+        // cap (500 + 440 + 440 = 1380); Fix Original Gameplay Bugs adds at
+        // most what the site has lost, so each shot restores 500 and the
+        // field fades after firing stops (#7085).
+        let mut stock = stock_rules();
+        let mut fixed = stock_rules();
+        fixed.general.fix_original_bugs = true;
+        for (rules, fixed_on) in [(&mut stock, false), (&mut fixed, true)] {
+            let mut rad = RadiationState::default();
+            for (shot, frame) in [0u32, 60, 120].into_iter().enumerate() {
+                if shot > 0 {
+                    for decay_frame in (frame - 60 + 1)..=frame {
+                        rad.tick_decay(decay_frame, rules, None, &mut Vec::new());
+                    }
+                }
+                rad.apply_detonation(
+                    desolator_det(10, 10),
+                    frame,
+                    "TEMPERATE",
+                    rules,
+                    None,
+                    &mut Vec::new(),
+                );
+                let site = rad.site_at((10, 10)).expect("site alive");
+                if fixed_on {
+                    assert_eq!(site.level(), 500, "shot {shot}");
+                    assert_eq!(site.remaining(), 500, "shot {shot}");
+                }
+            }
+            if !fixed_on {
+                let site = rad.site_at((10, 10)).expect("stock site alive");
+                assert_eq!(site.level(), 1380);
+                assert_eq!(site.remaining(), 1380);
+                continue;
+            }
+            // With the fix on, the site is gone 500 frames after the last
+            // shot instead of lasting the stock stacked lifetime.
+            for frame in 121..=620 {
+                rad.tick_decay(frame, rules, None, &mut Vec::new());
+            }
+            assert!(rad.site_at((10, 10)).is_none());
+        }
+    }
+
+    #[test]
+    fn a_capped_merge_refreshes_a_faded_site_and_never_weakens_one() {
+        let mut rules = stock_rules();
+        rules.general.fix_original_bugs = true;
+        let level_after = |first: i32, gap: u32| {
+            let mut rad = RadiationState::default();
+            let hit = |rad: &mut RadiationState, rad_level, frame| {
+                let det = RadDetonation {
+                    rad_level,
+                    ..desolator_det(10, 10)
+                };
+                rad.apply_detonation(det, frame, "TEMPERATE", &rules, None, &mut Vec::new());
+            };
+            hit(&mut rad, first, 0);
+            for frame in 1..=gap {
+                rad.tick_decay(frame, &rules, None, &mut Vec::new());
+            }
+            let before = rad.site_at((10, 10)).expect("site alive").remaining();
+            hit(&mut rad, 500, gap);
+            let site = rad.site_at((10, 10)).expect("site alive");
+            (before, site.level(), site.remaining())
+        };
+        // A field that has almost faded comes back to full strength.
+        assert_eq!(level_after(500, 450), (50, 500, 500));
+        // One created above the cap by its rules keeps what it has left.
+        assert_eq!(level_after(2000, 1000), (1000, 1000, 1000));
     }
 
     #[test]

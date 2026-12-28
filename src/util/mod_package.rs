@@ -76,6 +76,8 @@ enum Storage {
     Loose(PathBuf),
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     Prepared(std::sync::Arc<tempfile::TempDir>),
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    Stack(std::sync::Arc<StackFolder>),
 }
 
 impl ModFolder {
@@ -87,7 +89,7 @@ impl ModFolder {
     /// The browser continues to use the files imported into its memory store.
     pub fn open(dir: &Path, stop: Option<&AtomicBool>) -> io::Result<Self> {
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-        if let Some(prepared) = native::prepare(dir, stop)? {
+        if let Some(prepared) = native::prepare(dir, stop, None)? {
             return Ok(Self(Storage::Prepared(std::sync::Arc::new(prepared))));
         }
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -100,6 +102,8 @@ impl ModFolder {
             Storage::Loose(path) => path,
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Storage::Prepared(dir) => dir.path(),
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            Storage::Stack(stack) => stack.root(),
         }
     }
 
@@ -107,8 +111,63 @@ impl ModFolder {
         match &self.0 {
             Storage::Loose(_) => false,
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            Storage::Prepared(_) => true,
+            Storage::Prepared(_) | Storage::Stack(_) => true,
         }
+    }
+
+    /// The mod that a finished stack folder holds.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn from_stack(stack: StackFolder) -> Self {
+        Self(Storage::Stack(std::sync::Arc::new(stack)))
+    }
+
+    /// Hardlink a regular file into `destination`, falling back to a streaming
+    /// copy across filesystems and rejecting symlinks or special files.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn link_or_copy_file(source: &Path, destination: &Path) -> io::Result<()> {
+        native::link_or_copy_file(source, destination)
+    }
+}
+
+/// The private folder a stack of mods is assembled in, deleted with the last
+/// [`ModFolder`] that uses it. It is beside the mods, on their drive, so that
+/// their files can be linked instead of copied. Where the drive has no links
+/// or the folder cannot be written it is in the system's temporary folder.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[derive(Debug)]
+pub struct StackFolder {
+    // Closed before the folder goes: Windows deletes no open file.
+    _lock: std::fs::File,
+    root: PathBuf,
+    folder: tempfile::TempDir,
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+impl StackFolder {
+    pub fn create(mods_dir: &Path) -> io::Result<Self> {
+        native::stack::create(mods_dir)
+    }
+
+    /// The stack itself. The mods it is made of open beside it.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// [`ModFolder::open`] for a mod of this stack: what must be unpacked
+    /// for it is unpacked where the stack can link it.
+    pub fn open_mod(&self, dir: &Path) -> io::Result<ModFolder> {
+        let prepared = native::prepare(dir, None, Some(self.folder.path()))?;
+        Ok(match prepared {
+            Some(prepared) => ModFolder(Storage::Prepared(std::sync::Arc::new(prepared))),
+            None => ModFolder::loose(dir.to_path_buf()),
+        })
+    }
+
+    /// Delete the stacks of the mods in `mods_dir` whose game was closed
+    /// without its own cleanup. A running game's stack stays.
+    pub fn discard_closed(mods_dir: &Path) {
+        native::stack::discard_closed(mods_dir, native::stack::STARTING);
+        native::stack::discard_closed(&std::env::temp_dir(), native::stack::STARTING);
     }
 }
 
@@ -212,7 +271,7 @@ mod native {
         Ok(())
     }
 
-    fn staging_directory(prefix: &'static str) -> tempfile::Builder<'static, 'static> {
+    pub(super) fn staging_directory(prefix: &'static str) -> tempfile::Builder<'static, 'static> {
         let mut builder = tempfile::Builder::new();
         builder.prefix(prefix);
         #[cfg(unix)]
@@ -221,6 +280,117 @@ mod native {
             builder.permissions(fs::Permissions::from_mode(0o700));
         }
         builder
+    }
+
+    pub(super) fn link_or_copy_file(source: &Path, destination: &Path) -> io::Result<()> {
+        let mut input = regular_file(source)?;
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if destination.exists() || destination.is_symlink() {
+            fs::remove_file(destination)?;
+        }
+        if fs::hard_link(source, destination).is_err() {
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(destination)?;
+            io::copy(&mut input, &mut output)?;
+        }
+        Ok(())
+    }
+
+    pub(super) mod stack {
+        use std::fs::{self, File};
+        use std::io;
+        use std::path::Path;
+        use std::time::{Duration, SystemTime};
+
+        use super::super::StackFolder;
+        use super::{regular_file, staging_directory};
+
+        /// Like the installer's own folders it starts with a dot, so no list
+        /// of mods shows it.
+        const PREFIX: &str = ".vera20k-stack-";
+        /// Locked while a game uses the folder. The system lets go of it
+        /// however the game ends.
+        const LOCK: &str = "lock";
+        /// A folder this new can belong to a game that has not locked it yet.
+        pub const STARTING: Duration = Duration::from_secs(60);
+
+        pub fn create(mods_dir: &Path) -> io::Result<StackFolder> {
+            let temporary = std::env::temp_dir();
+            match linking(mods_dir) {
+                Ok(stack) => Ok(stack),
+                Err(error) => {
+                    log::info!(
+                        "Assembling the mods in {}, not in {}: {error}",
+                        temporary.display(),
+                        mods_dir.display()
+                    );
+                    // Without the lock no other game deletes the folder.
+                    new_in(&temporary).map(|(stack, _)| stack)
+                }
+            }
+        }
+
+        /// A locked folder in `mods_dir`, if files there can be linked.
+        fn linking(mods_dir: &Path) -> io::Result<StackFolder> {
+            let (stack, locked) = new_in(mods_dir)?;
+            locked?;
+            let link = stack.folder.path().join("link");
+            fs::hard_link(stack.folder.path().join(LOCK), &link)?;
+            fs::remove_file(link)?;
+            Ok(stack)
+        }
+
+        fn new_in(parent: &Path) -> io::Result<(StackFolder, io::Result<()>)> {
+            let folder = staging_directory(PREFIX).tempdir_in(parent)?;
+            let lock = File::create_new(folder.path().join(LOCK))?;
+            let locked = lock.try_lock().map_err(io::Error::from);
+            let root = folder.path().join("mod");
+            fs::create_dir(&root)?;
+            let stack = StackFolder {
+                _lock: lock,
+                root,
+                folder,
+            };
+            Ok((stack, locked))
+        }
+
+        pub fn discard_closed(parent: &Path, starting: Duration) {
+            let Ok(entries) = fs::read_dir(parent) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let ours = entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with(PREFIX));
+                if !ours || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    continue;
+                }
+                let folder = entry.path();
+                let is_new = fs::symlink_metadata(&folder)
+                    .and_then(|facts| facts.modified())
+                    .is_ok_and(|changed| {
+                        let age = SystemTime::now().duration_since(changed);
+                        age.is_ok_and(|age| age < starting)
+                    });
+                if is_new {
+                    continue;
+                }
+                match regular_file(&folder.join(LOCK)) {
+                    Ok(lock) if lock.try_lock().is_ok() => drop(lock),
+                    // An earlier try deleted the lock but not everything.
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    _ => continue,
+                }
+                if let Err(error) = fs::remove_dir_all(&folder) {
+                    log::warn!("Could not delete {}: {error}", folder.display());
+                }
+            }
+        }
     }
 
     fn invalid(message: impl Into<String>) -> io::Error {
@@ -371,11 +541,20 @@ mod native {
         }
     }
 
-    pub(super) fn prepare(dir: &Path, stop: Option<&AtomicBool>) -> io::Result<Option<TempDir>> {
+    /// `within`: the folder to assemble in, else the system's temporary one.
+    pub(super) fn prepare(
+        dir: &Path,
+        stop: Option<&AtomicBool>,
+        within: Option<&Path>,
+    ) -> io::Result<Option<TempDir>> {
         let Some(package) = package(dir, stop)? else {
             return Ok(None);
         };
-        let prepared = staging_directory("vera20k-mod-").tempdir()?;
+        let staging = staging_directory("vera20k-mod-");
+        let prepared = match within {
+            Some(folder) => staging.tempdir_in(folder)?,
+            None => staging.tempdir()?,
+        };
         package.expand(&mut Merge::new(prepared.path(), stop))?;
         Ok(Some(prepared))
     }
@@ -1493,6 +1672,57 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error.to_string().contains("unsafe mod package path"));
         assert_eq!(fs::read_dir(package.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_stack_links_its_mods_beside_them_and_goes_with_its_game() {
+        let mods = tempfile::tempdir().unwrap();
+        write_files(&mods.path().join("Snow"), &[("snow.mix", b"snow")]);
+        fs::create_dir(mods.path().join("Pack")).unwrap();
+        write_zip(
+            &mods.path().join("Pack/part.zip"),
+            &[("rules.ini", b"rules")],
+            zip::CompressionMethod::Stored,
+        );
+        let stack = StackFolder::create(mods.path()).unwrap();
+        let folder = stack.root().parent().unwrap().to_owned();
+        assert_eq!(folder.parent(), Some(mods.path()));
+        let packed = stack.open_mod(&mods.path().join("Pack")).unwrap();
+        assert_eq!(packed.parent(), Some(&*folder));
+        for (source, name) in [
+            (mods.path().join("Snow/snow.mix"), "snow.mix"),
+            (packed.join("rules.ini"), "rules.ini"),
+        ] {
+            ModFolder::link_or_copy_file(&source, &stack.root().join(name)).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let links = fs::metadata(stack.root().join("snow.mix")).unwrap().nlink();
+            assert_eq!(links, 2);
+        }
+        drop(packed);
+        let active = ModFolder::from_stack(stack);
+        assert!(active.is_prepared());
+        assert_eq!(fs::read(active.join("rules.ini")).unwrap(), b"rules");
+
+        // Another start leaves a running game's stack alone, and one that is
+        // being made.
+        native::stack::discard_closed(mods.path(), std::time::Duration::ZERO);
+        assert!(active.join("snow.mix").is_file());
+        let crashed = mods.path().join(".vera20k-stack-crashed");
+        write_files(&crashed, &[("lock", b""), ("mod/snow.mix", b"copy")]);
+        StackFolder::discard_closed(mods.path());
+        assert!(crashed.is_dir());
+        native::stack::discard_closed(mods.path(), std::time::Duration::ZERO);
+        assert!(!crashed.exists());
+
+        drop(active);
+        assert!(!folder.exists());
+        assert_eq!(fs::read(mods.path().join("Snow/snow.mix")).unwrap(), b"snow");
+        // Without a Mods folder to write to, the system's temporary one.
+        let elsewhere = StackFolder::create(&mods.path().join("none")).unwrap();
+        assert!(elsewhere.root().is_dir());
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

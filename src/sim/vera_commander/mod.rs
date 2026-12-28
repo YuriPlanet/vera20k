@@ -296,7 +296,12 @@ pub fn run_vera_commanders(
             let reopen_naval = production
                 && tuning.expand_bases
                 && !house.ai_production().naval_allowed()
-                && army::expand::yard_can_build_naval(sim, rules, owner);
+                && (army::expand::yard_can_build_naval(sim, rules, owner)
+                    || (tuning.next_gen && sim.session().battle_frame() % 600 < 90
+                        && crate::sim::ai_buildable::first_buildable_from_array(
+                            rules, &rules.shipyard_types, sim.interner().resolve(house.house_type_id()),
+                            house.side_index(), sim.session().game_options().super_weapons)
+                            .is_some_and(|ty| crate::sim::commander_bridge::additional_sea(sim, rules, owner, ty).is_some())));
             (tuning, reopen_naval)
         };
         if reopen_naval {
@@ -1055,6 +1060,9 @@ fn think_with_cache(
             owner,
             vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         );
+    let evacuation = (tuning.next_gen && controls_forces).then(|| {
+        army::evacuation::prepare(sim, rules, profiles, &view, &state.army, plans_strategy)
+    }).unwrap_or_default();
     if plans_strategy {
         let was_defending = state.army.strategy.approach == Approach::Defend;
         army::strategy::assess(
@@ -1124,7 +1132,9 @@ fn think_with_cache(
         // Last Stand owns liquidation. It weighs outstanding production
         // and the last building before issuing a single sale.
         state.army.pending_sales.clear();
-        return (orders.into_groups(), log);
+        let mut groups = orders.into_groups();
+        evacuation.apply(&mut state.army, &mut groups);
+        return (groups, log);
     }
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     // Units that see through disguises guard its buildings against enemy
@@ -1416,6 +1426,7 @@ fn think_with_cache(
     let mut ship_busy = false;
     let replace_yard = tuning.next_gen && !has_yard && !has_mcv && factories.war_factories > 0;
     let mut mcv_owed = None;
+    let mut current_ship = None;
     for (_, factory) in sim.production().factories().holders_insertion_ordered() {
         if factory.owner() != owner {
             continue;
@@ -1425,6 +1436,7 @@ fn think_with_cache(
                 vehicle_busy |= factory.object().is_some()
             }
             crate::sim::production::ProductionCategory::Ship => {
+                current_ship = current_ship.or_else(|| factory.object().map(|o| o.type_id));
                 ship_busy |= factory.object().is_some()
             }
             _ => continue,
@@ -1485,6 +1497,10 @@ fn think_with_cache(
                 army::reaches(sim, r, goal, 0) && army::reaches(sim, r, view.base_center, 4)
             })
     }));
+    let crate_lift = tuning.next_gen && !tuning.turtle && factories.naval_yards > 0
+        && money >= 2500 && has_yard && !committed_mcv && !early_mcv
+        && transports < tuning.ferry_transports.max(1).saturating_add(1)
+        && army::pickups::wants_boat(sim, rules, &view, profiles, &state.army);
     let need_lift = island && !have_lift && factories.naval_yards > 0
         && transports < tuning.ferry_transports.max(1);
     let wants_mcv = early_mcv || have_lift
@@ -1615,7 +1631,7 @@ fn think_with_cache(
         } else {
             0
         }
-        .max(i32::from(need_lift || flank_lift)),
+        .max(i32::from(need_lift || flank_lift || crate_lift)),
         ferry_full: ferry && waiting > capacity.max(12) * 2,
         wants_mcv,
         gunner_seats: seats.gunners,
@@ -1999,6 +2015,45 @@ fn think_with_cache(
             }
         })
     };
+    let extend_navy = || {
+        if !tuning.next_gen || !tuning.expand_bases || factories.war_factories == 0
+            || !econ_ready || money < 4500 || view.frame % 600 >= 90 || situation.income_inactive
+        { return None; }
+        let house = sim.houses().get(&owner)?;
+        let index = wanted_from_roster(sim, rules, &view, Some(&roster), &rules.shipyard_types)?;
+        let yard = rules.building_type_at(index)?;
+        let failed = site_failed(house, index);
+        if factories.naval_yards == 0 && !failed { return None; }
+        // Extra yards share the ship queue. Only invest in faster production
+        // when a warship is in production and another yard really speeds it up.
+        let capacity = (!land_reach || view.contacts().any(|e| e.kind == model::Kind::Naval)) && !situation.save_for_mcv && !situation.wants_mcv
+            && current_ship.and_then(|id| profiles.get(id)).is_some_and(|p|
+                p.kind == model::Kind::Naval && p.hits_ships)
+            && !yard.exclude_from_multiple_factory_bonus()
+            && yard_capacity(factories.naval_yards, money.saturating_sub(situation.building_reserve),
+                yard.cost, rules.production.multiple_factory.bits())
+            && sim.power_states().get(&owner).is_some_and(|power| {
+                let (output, drain) = power.effective_totals();
+                output.saturating_add(yard.power) > drain
+            });
+        let site = crate::sim::commander_bridge::planned_sea(
+            sim, rules, owner, yard, capacity, &state.memory);
+        match site {
+            Some(true) if factories.naval_yards > 0 && !failed && house.ai_production().naval_allowed() => Some(index),
+            None if failed && factories.naval_yards == 0 => {
+                let plant = wanted_power()?;
+                let ty = rules.building_type_at(plant)?;
+                (ty.base_normal
+                    && ty.power > 0
+                    && crate::sim::commander_bridge::safe_shore_power(rules, ty)
+                    && !site_failed(house, plant)
+                    && view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == ty.id).count() < 4
+                    && crate::sim::commander_bridge::planned_sea(sim, rules, owner, ty, false, &state.memory) == Some(true))
+                    .then_some(plant)
+            }
+            _ => None,
+        }
+    };
     let power_plant = |low: bool| power.filter(|need| need.low == low).and_then(|_| wanted_power());
     // While the enemy aircraft it remembers near its base outweigh its
     // anti-aircraft defenses, one more goes ahead of the rest
@@ -2203,6 +2258,7 @@ fn think_with_cache(
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             power_plant(false)
                 .or_else(|| field_first().then(refinery).flatten())
+                .or_else(extend_navy)
                 .or(mcv_prerequisite)
                 .or_else(oil_post)
                 .or_else(|| {
@@ -2322,6 +2378,18 @@ fn think_with_cache(
         &own_army,
         Some(&roster),
     );
+    if controls_forces && tuning.next_gen && factories.naval_yards > 1 {
+        let mut launch = army::Orders::new(owner, sim.session().tick(), frame);
+        army::shipyard::select_primary_yard(
+            sim,
+            &view,
+            profiles,
+            current_ship,
+            plan.naval.first().copied(),
+            &mut launch,
+        );
+        groups.extend(launch.into_groups());
+    }
     plan.reserve = situation.building_reserve;
     // A house without a yard cannot spend a stale building reserve.
     // Use the vehicle the factory can actually build. A captured factory
@@ -2355,6 +2423,39 @@ fn think_with_cache(
         plan.infantry.insert(0,index);
         plan.lead[2]=1;
         plan.near[2]=0;
+    }
+    if tuning.next_gen && !tuning.turtle && factories.barracks > 0
+        && reactor_recruit.is_none() && !situation.wants_engineer && !situation.repair_engineer
+        && !situation.wants_spy && situation.detector.is_none()
+        && !matches!(situation.approach, Approach::LastStand | Approach::Defend)
+    {
+        use crate::sim::ai_unit_choice::UnitChoiceKind;
+        // An affordable fast scout can start collecting long before
+        // teleport technology or an advanced infantry factory is available.
+        let runner = |p: &model::Profile| p.kind == model::Kind::Infantry
+            && (p.teleport_move || (p.detect_disguise && p.hits_ground && p.speed>=6))
+            && p.speed > 0 && !p.flies && !p.spy && !p.c4 && !p.repairs;
+        let have = view.own.iter().filter(|u| profiles.get(u.type_id).is_some_and(runner)).count();
+        if have < 2 && profiles.production_candidates(UnitChoiceKind::Infantry).iter()
+            .any(|&(_, _, i)| runner(profiles.profile_at(i)))
+            && have < army::pickups::remote_land(sim, rules, &view, profiles)
+            && !sim.production().factories().holders_insertion_ordered()
+                .filter(|(_, f)| f.owner() == owner).filter_map(|(_, f)| f.object())
+                .any(|o| profiles.get(o.type_id).is_some_and(runner))
+            && let Some((_, index)) = profiles.production_candidates(UnitChoiceKind::Infantry)
+                .iter().filter_map(|&(index, id, i)| {
+                    let ty = sim.interner().object_type(id, rules)?;
+                    let cost = sim.cost_of(owner, ty, rules);
+                    (runner(profiles.profile_at(i)) && roster.can_build(sim, rules, ty)
+                        && money.saturating_sub(situation.building_reserve) >= cost.saturating_mul(2))
+                        .then_some(((!profiles.profile_at(i).teleport_move,cost), index as i32))
+                }).min()
+        {
+            plan.infantry.retain(|&i| i != index);
+            plan.infantry.insert(0, index);
+            plan.lead[2] = 1;
+            plan.near[2] = 0;
+        }
     }
     if plans_strategy
         && factories.barracks > 1
@@ -2554,6 +2655,7 @@ fn think_with_cache(
             cargo: raid.cargo.clone(),
         });
     }
+    evacuation.apply(&mut state.army, &mut groups);
     (groups, log)
 }
 
@@ -3125,6 +3227,25 @@ fn shared_thinks_hold_the_period_after_one_phase_change() {
 #[cfg(all(test, tests_sim_commander))]
 #[path = "home_rally_tests.rs"]
 mod home_rally_tests;
+
+fn yard_capacity(yards: i32, spare: i32, cost: i32, multiplier: u32) -> bool {
+    // Positive IEEE-754 factors below one reduce the time per ship.
+    (1..=2).contains(&yards) && multiplier > 0 && multiplier < 1.0f32.to_bits()
+        && spare >= cost.max(1500).saturating_mul(4 * yards)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn extra_yards_need_surplus_and_a_real_speed_bonus() {
+    let fast = 0.8f32.to_bits();
+    assert!(yard_capacity(1, 9000, 2000, fast));
+    assert!(!yard_capacity(2, 9000, 2000, fast));
+    assert!(yard_capacity(2, 20000, 2000, fast));
+    assert!(!yard_capacity(3, 90000, 2000, fast));
+    for factor in [0.0f32, 1.0, 1.5, -0.8] {
+        assert!(!yard_capacity(1, 90000, 2000, factor.to_bits()));
+    }
+}
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]

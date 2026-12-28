@@ -746,6 +746,39 @@ fn gattling_idle_decay_matches_the_original() {
     }
 }
 
+#[test]
+fn gattling_negative_rate_down_charges_an_idle_cannon_from_zero() {
+    let rules = rules(36, -5, true);
+    let (mut sim, building, _) = fixture(&rules, "GAT", (8, 5));
+    prepare(&mut sim, building, &serde_json::json!({"mission": "guard"}));
+    assert!(!sim.entities().gattling_is_stored(building));
+
+    // The original starts charging on the first frame past the idle delay.
+    for (since, charge, animation) in [(41, 0, 0), (42, 5, 1)] {
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .last_fire_frame_mut_for_test(building)
+            .unwrap()
+            .set_for_test(i64::from(FRAME) - since);
+        let parts = sim.test_parts_owners_mut();
+        gattling_idle(
+            parts.interner,
+            parts.session,
+            parts.substrate,
+            building,
+            &rules,
+        );
+        let entities = sim.entities();
+        assert_eq!(entities.gattling(building).value(), charge);
+        assert_eq!(
+            entities.turret_anim_frame(building).unwrap().frame(),
+            animation
+        );
+        assert_eq!(entities.gattling_is_stored(building), charge > 0);
+    }
+}
+
 /// One cadence row's event, applied before frame `k`.
 enum Event {
     Acquire,

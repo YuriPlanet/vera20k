@@ -167,7 +167,7 @@ impl LiveService {
             revision: 0,
             room: RoomAgreement::default(),
             start_preparation: None,
-            locally_refused_start: false,
+            given_up_start: None,
             player_id: String::new(),
             member_ids: BTreeMap::new(),
             pending: None,
@@ -317,12 +317,40 @@ impl LiveService {
         self.start_preparation = preparation;
     }
 
-    pub fn locally_refused_start(&self) -> bool {
-        self.locally_refused_start
+    /// The start this game gave up ([`Self::give_up_start`]), until the lobby
+    /// says it ended.
+    pub fn given_up_start(&self) -> Option<&str> {
+        self.given_up_start.as_deref()
     }
 
-    pub fn take_locally_refused_start(&mut self) -> bool {
-        std::mem::take(&mut self.locally_refused_start)
+    /// Whether the lobby may still be preparing the start this game gave up:
+    /// neither its answer to the `finish` nor its echo is here yet.
+    pub fn giving_up_start(&self) -> bool {
+        self.given_up_start.is_some() && self.finishing.is_some()
+    }
+
+    /// Give up a start: the existing authenticated `finish` cancels it for
+    /// everyone while the lobby still prepares it. Once its match has begun,
+    /// only this game is out of it.
+    pub fn give_up_start(&mut self, match_id: String, now: Instant) {
+        if !self.spawned {
+            self.given_up_start = Some(match_id.clone());
+        }
+        self.hold_match(Some(match_id));
+        self.begin_finish(now);
+    }
+
+    /// The lobby ended a start. True when it is the one this game gave up:
+    /// the `finish` for it is then done, though its reply is still being read
+    /// or was lost, and the room's map check and next start need not wait.
+    pub fn given_up_start_ended(&mut self) -> bool {
+        let Some(match_id) = self.given_up_start.take() else {
+            return false;
+        };
+        if self.match_id.as_ref() == Some(&match_id) {
+            self.room_came_back();
+        }
+        true
     }
 
     pub fn pending(&self) -> Option<&PendingStart> {
@@ -351,6 +379,7 @@ impl LiveService {
             relay_reported: false,
             probes_started: false,
             latencies_reported: false,
+            began: false,
             resume_pings,
             report: None,
         });
@@ -381,17 +410,24 @@ impl LiveService {
         }
     }
 
-    /// Validate `timing_confirmed` against the pending admission.
-    pub fn validate_timing_confirmed(&self, match_id: &str) -> anyhow::Result<()> {
+    /// Validate `timing_confirmed` against the pending admission, whose match
+    /// the lobby has then begun.
+    pub fn validate_timing_confirmed(&mut self, match_id: &str) -> anyhow::Result<()> {
         let pending = self
             .pending
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| anyhow::anyhow!("no pending match"))?;
         anyhow::ensure!(
             pending.match_id == match_id && pending.latencies_reported,
             "timing was not measured for this start"
         );
+        pending.began = true;
         Ok(())
+    }
+
+    /// Whether the lobby has begun the pending start's match.
+    pub fn pending_began(&self) -> bool {
+        self.pending.as_ref().is_some_and(|pending| pending.began)
     }
 
     /// Service the pending relay handshake transport and take it once ready.
@@ -438,16 +474,21 @@ impl LiveService {
         Some(pending.match_id.clone())
     }
 
-    /// A fresh custom-room start (`back_to_room` without `resume_pings`) that
-    /// fails admission locally cancels the lobby's pending match via `finish`
-    /// (`abortPending`) without leaving the room. Resumed matches are already
-    /// playing on the lobby and must not be forfeited by a failed reconnect.
-    pub fn pending_abort_match_id(&self) -> Option<String> {
+    /// A fresh custom-room start (without `resume_pings`) that fails
+    /// admission locally cancels the lobby's pending match via `finish`
+    /// (`abortPending`) without leaving the room: a launcher's `back_to_room`
+    /// match, or one from this game's own room (`keeps_room`). Resumed matches
+    /// are already playing on the lobby and must not be forfeited by a failed
+    /// reconnect.
+    pub fn pending_abort_match_id(&self, keeps_room: bool) -> Option<String> {
+        let keeps_room = if self.spawned {
+            self.back_to_room
+        } else {
+            keeps_room
+        };
         self.pending
             .as_ref()
-            .filter(|pending| {
-                self.spawned && self.back_to_room && pending.resume_pings.is_none()
-            })
+            .filter(|pending| keeps_room && pending.resume_pings.is_none())
             .map(|pending| pending.match_id.clone())
     }
 
@@ -823,7 +864,7 @@ impl LiveService {
         {
             return Ok(());
         }
-        self.locally_refused_start = false;
+        self.given_up_start = None;
         let match_id = payload["match_id"]
             .as_str()
             .context("missing start match")?;
@@ -835,9 +876,7 @@ impl LiveService {
         });
         self.start_preparation = None;
         if result.is_err() {
-            self.locally_refused_start = true;
-            self.hold_match(Some(match_id));
-            self.begin_finish(Instant::now());
+            self.give_up_start(match_id, Instant::now());
         }
         result
     }
@@ -967,6 +1006,11 @@ impl LiveService {
         !std::mem::take(&mut self.left_for_match)
     }
 
+    /// Whether this game's leave of its room waits for the lobby's answer.
+    pub fn leaving(&self) -> bool {
+        self.leaving.is_some()
+    }
+
     pub fn begin_leave(&mut self, now: Instant) {
         if self.leaving.is_none() {
             self.leaving = Some(self.retrying_command("leave", json!({}), now));
@@ -1017,7 +1061,7 @@ impl LiveService {
 
     pub fn clear_cleanup(&mut self) {
         self.room.published_options = None;
-        self.locally_refused_start = false;
+        self.given_up_start = None;
         self.finishing = None;
         self.leaving = None;
         self.left_for_match = false;

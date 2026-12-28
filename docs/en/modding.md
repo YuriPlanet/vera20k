@@ -711,8 +711,8 @@ Command-line flags override `VERA.INI` for one launch (handy for desktop shortcu
 
 #### Downloading mods in-game (`Get Mods`)
 
-On Windows, macOS and Linux, **Options → Mods → Get Mods** lists the mods in VERA20k's own
-library and installs the one you pick:
+On Windows, macOS and Linux, **Options → Mods → Get Mods** lists mods, opponent bots
+and co-pilots. For a mod, follow these steps.
 
 1. Select a mod to see its size, its maker, what it does and its terms, then press
    **Download**. The button stays dark if you already have that version or a newer one, and
@@ -725,6 +725,23 @@ library and installs the one you pick:
   the latest unfinished download, in a file whose name starts with `.vera20k-download-`.
 - **New version** marks a mod you have an older version of. The new one gets a folder of its
   own, and the old one stays until you delete it.
+
+#### Downloading bots and co-pilots
+
+Choose **Download** for a bot or co-pilot in **Get Mods**, then open **Skirmish**.
+Each download is a single checked WebAssembly file. You can use it without restarting
+or changing your active mod.
+
+- **Bot** takes a computer seat. Choose it in that seat's AI list. Bots go in `Bots/`.
+- **Co-pilot** helps you play your own side. Choose it in the **Co-pilot** menu, which
+  appears for installed modules, saved selections or an active automation permission.
+  **Off** clears the selection.
+- The same menu has a separate **Allow Automation** switch. It starts off. Turning it on
+  lets client modules issue automatic orders, including other modules in that game.
+  Choosing or clearing a co-pilot leaves this permission unchanged.
+
+Changed your mind during a module download? **Cancel** discards the unfinished file.
+Updates keep the old version. Choose the new version in Skirmish when you want to switch.
 
 #### Importing mods in-game (`Add Mod`)
 
@@ -946,6 +963,7 @@ tell us on [Discord](https://discord.gg/kmjRUn5m5F) or
 
 - [INI roots and archive names](ini-roots.md): complete `mod.ini` `[Files]` / `[Archives]` tables and CLI inspection.
 - [INI directives](ini-directives.md): `[#include]`, `$Inherits`, and `asset ini-expand`.
+- [Multi-Mod Mode](multi-mod-mode.md): experimental ordered multi-mod composition into one ephemeral `ActiveMod`, including sequential Wasm execution.
 - [Personal rules](personal-rules.md): why `VERARULES.INI` was retired in favor of **New Mod**.
 
 ### Art, audio, movies, text, and UI

@@ -2,6 +2,7 @@
 //! roster, targeting sweeps, per-entity and anim expiry forwards, and
 //! projectile target loss.
 
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
 use crate::map::entities::EntityCategory;
@@ -29,6 +30,7 @@ use crate::sim::airstrike::airstrike_detach_preserves_target;
 use crate::sim::airstrike::airstrike_pointer_expired;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::{OccupancyGrid, entity_occupancy_cells};
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
@@ -1009,6 +1011,13 @@ impl Simulation {
             });
         }
 
+        bypass_casualty_in_cell_lists(
+            &mut self.substrate.entities,
+            &mut self.substrate.occupancy,
+            &self.terrain_objects,
+            expired_id,
+        );
+
         // gamemd-derived: the House pointer-expiry handler reached by this
         // synchronous broadcast stable-removes a BuildConst Building while it
         // is still alive, marked, and resolvable. Keeping the House mutation
@@ -1082,6 +1091,37 @@ pub(in crate::sim::world) fn announce_detach_all(
             id: expired_id,
             facing,
         });
+    }
+}
+
+/// The killing hit's Detach_All(1) (`0x005F57A7..0x005F57AF`) has each
+/// object standing before the casualty in a cell's list link past it
+/// (`0x005F5230`), so the body or wreck that stays marked for its death
+/// frames no longer covers what stands behind it.
+fn bypass_casualty_in_cell_lists(
+    entities: &mut EntityStore,
+    occupancy: &mut OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    expired_id: u64,
+) {
+    let Some((entity, hot)) = entities.get_with_hot(expired_id) else {
+        return;
+    };
+    if hot.health().current() != 0 {
+        return;
+    }
+    let building = entity.category() == EntityCategory::Structure;
+    let mut bypassed = BTreeSet::new();
+    for cell in entity_occupancy_cells(entity) {
+        let terrain_ahead = terrain_objects.members_at(cell).next().is_some();
+        if occupancy.bypass_expired(cell.0, cell.1, expired_id, terrain_ahead) {
+            bypassed.insert(cell);
+        }
+    }
+    if building {
+        // An object at rest behind it may now count as hidden
+        // (`HiddenOccupationGrid::cell_hides_objects`).
+        entities.wake_hidden_cells(&bypassed);
     }
 }
 

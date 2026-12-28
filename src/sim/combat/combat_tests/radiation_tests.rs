@@ -824,6 +824,104 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
     assert!(site.level() > 500, "re-detonation merged effective + added");
 }
 
+#[test]
+fn deployed_desolator_ground_force_fire_follows_fix_original_bugs() {
+    use crate::sim::command::{Command, CommandSender};
+
+    let art = IniFile::from_str(
+        "[DESO]\nSequence=DesoFixture\n[DesoFixture]\nDeployed=100,1,0\nDeployedFire=100,3,0\n",
+    );
+    // Native InfantryClass::GetFireError I8 (`0x0051CB08`): AreaFire=yes
+    // fires only at the infantry's own cell, so the force-fired ground cell
+    // must be the cell the deployed Desolator stands on.
+    let target = (10, 10);
+    for fixed in [false, true] {
+        let mut rules = radiation_rules_with_art(&art);
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules.general.fix_original_bugs = fixed;
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0);
+        sim.set_input_delay_ticks(0);
+        let deso = sim
+            .spawn_object("DESO", "Americans", 10, 10, 0, &rules)
+            .expect("desolator spawns");
+        sim.substrate
+            .entities
+            .get_mut(deso)
+            .unwrap()
+            .mission_leaf
+            .set_infantry_doing_verified(28)
+            .unwrap();
+        sim.session.set_binary_frame_for_test(0);
+        let force = Command::ForceAttackCell {
+            attacker_id: deso,
+            target_rx: target.0,
+            target_ry: target.1,
+        };
+        sim.apply_command_with_overlays(
+            CommandSender::HouseOrder,
+            "Americans",
+            &force,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("force-fire order admitted");
+
+        let mut max_level = 0;
+        let mut max_remaining = 0;
+        let mut shots = 0;
+        let mut previous_remaining = None;
+        for frame in 1..=360u32 {
+            sim.session.set_binary_frame_for_test(frame);
+            assert!(
+                sim.advance_tick(&[], Some(&rules), None, None, 100)
+                    .frame_committed
+            );
+            if let Some(site) = sim.radiation.site_at(target) {
+                if previous_remaining.is_none_or(|remaining| site.remaining() > remaining) {
+                    shots += 1;
+                }
+                previous_remaining = Some(site.remaining());
+                max_level = max_level.max(site.level());
+                max_remaining = max_remaining.max(site.remaining());
+            }
+        }
+        assert!(
+            shots >= 3,
+            "fix={fixed}: the ground target was fired on repeatedly ({shots})"
+        );
+        if fixed {
+            assert_eq!(max_level, 500, "the fixed site stays at RadLevelMax");
+            assert_eq!(
+                max_remaining, 500,
+                "each refresh lasts only RadLevelMax frames"
+            );
+        } else {
+            assert!(
+                max_level > 500 && max_remaining > 500,
+                "stock merge stacks the force-fired site ({max_level}/{max_remaining})"
+            );
+        }
+
+        // Withdraw the Desolator so its Guard self-irradiation cannot keep
+        // refreshing the field. The fixed 500-level site then expires after
+        // 500 frames; stock's stacked site outlives the same span.
+        sim.despawn_entity_for_test(deso);
+        for frame in 361..=860u32 {
+            sim.session.set_binary_frame_for_test(frame);
+            assert!(
+                sim.advance_tick(&[], Some(&rules), None, None, 100)
+                    .frame_committed
+            );
+        }
+        assert_eq!(
+            sim.radiation.site_at(target).is_none(),
+            fixed,
+            "fix={fixed}: only the fixed field ends within 500 frames after the Desolator leaves"
+        );
+    }
+}
+
 /// A field from a save written before the Phobos radiation types keeps
 /// hurting and fading when a game with the Phobos switch on loads it: the
 /// load moves it into the per-site levels the Phobos damage and decay read.

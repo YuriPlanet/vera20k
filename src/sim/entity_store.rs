@@ -49,6 +49,7 @@ mod hot_status;
 pub mod hot_status_state;
 mod indexes;
 mod layout;
+mod low_bridge_tube;
 mod mut_views;
 mod records;
 mod rest;
@@ -78,6 +79,7 @@ use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::sparse::Sparse;
@@ -175,6 +177,12 @@ struct Columns {
     /// with a nonzero timer is distinct from `CALM`. `insert` installs
     /// `CALM` and a load transfers the wire's value by move.
     berserk: Vec<BerserkState>,
+    /// Low-bridge tube transit, slot-aligned with `slots.ids()`.
+    /// `None` until a producer's first write materialises a `Box`;
+    /// `Some` (even `cursor: 0`) is a real saved/hash state, distinct
+    /// from `None`. `insert` installs `None` and a load transfers the
+    /// wire's value by move.
+    low_bridge_tube_state: Vec<Option<Box<LowBridgeTubeMovementState>>>,
     /// Gattling wind-up, slot-aligned with `slots.ids()`. An absent row
     /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
     /// transfers the wire's value by move.

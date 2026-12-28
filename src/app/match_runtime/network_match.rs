@@ -221,7 +221,7 @@ pub fn receive_departure(
     session: &mut MatchSession,
     sim: &mut Simulation,
     live: &mut LiveCommandSession,
-    endpoint: std::net::SocketAddrV4,
+    endpoint: std::net::SocketAddr,
 ) -> Option<ConnectionDestroyed> {
     // In sequenced play only the relay's committed departure can mutate
     // gameplay membership. Global shell traffic has no simulation authority.
@@ -618,7 +618,7 @@ pub fn participant_color(session: &MatchSession, source_index: usize) -> i32 {
 /// endpoint still can.
 pub fn chat_sender(
     session: &MatchSession,
-    endpoint: std::net::SocketAddrV4,
+    endpoint: std::net::SocketAddr,
     packet_name: String,
     packet_color: i32,
 ) -> (String, i32) {
@@ -755,7 +755,7 @@ pub fn encode_kick_proposal(
 pub fn decode_kick_proposal(
     session: &MatchSession,
     sim: &Simulation,
-    sender: std::net::SocketAddrV4,
+    sender: std::net::SocketAddr,
     packet: &[u8],
 ) -> Option<(usize, usize)> {
     if packet.len() != 455 || packet[..4] != 0x1c_u32.to_le_bytes() {

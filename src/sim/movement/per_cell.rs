@@ -782,7 +782,7 @@ impl Simulation {
                     &mut self.scenario_rng,
                     &mut self.sound_events,
                     &mut self.map,
-                    self.session.binary_frame(),
+                    &self.session,
                     id,
                     rules,
                 )
@@ -922,8 +922,7 @@ impl Simulation {
             cursor = self
                 .substrate
                 .occupancy
-                .get(at.0, at.1)
-                .and_then(|list| list.next_on_layer(layer, victim));
+                .next_entity(at.0, at.1, layer, victim);
             if victim == id {
                 continue;
             }

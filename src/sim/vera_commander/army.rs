@@ -34,18 +34,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod island_ore;
+pub(crate) mod evacuation;
 mod transports;
 pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
 mod sorties;
 mod strikes;
+pub(super) mod shipyard;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 pub(crate) mod counterbattery;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod claims;
+pub(crate) mod pickups;
 mod cooperation;
 mod formation;
 mod fronts;
@@ -67,6 +70,7 @@ mod liquidation;
 pub(super) mod strategy;
 mod objective;
 mod escorts;
+mod lift;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
@@ -1448,6 +1452,7 @@ pub(crate) fn think_keeping(
         oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
     }
     if tuning.next_gen {
+        lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
     }
     if tuning.deploy_infantry {
@@ -1646,18 +1651,31 @@ pub(crate) fn think_keeping(
                 .iter()
                 .take(3)
                 .any(|&reach| reaches(sim, reach, home, 5));
-        let yard = view
+        let mut yards = view
             .own
             .iter()
-            .find(|object| {
+            .filter(|object| {
                 profiles
                     .get(object.type_id)
                     .is_some_and(|p| p.naval_factory)
             })
             .map(|object| object.cell);
-        let naval_reach = yard
-            .and_then(|yard| zone_cell(sim, MovementZone::Water, yard))
-            .is_some_and(|from| reachable_near(sim, MovementZone::Water, from, home, 14).is_some());
+        let connects = |yard| zone_cell(sim, MovementZone::Water, yard)
+            .and_then(|from| reach_at(sim, MovementZone::Water, from))
+            .is_some_and(|sea| {
+                reaches(sim, sea, home, 14) || tuning.next_gen
+                    && memory.objects.values().filter(|o| !o.lost).any(|o| {
+                        profiles.get(o.type_id).is_some_and(|p| {
+                            if p.naval {
+                                reaches(sim, sea, o.cell, 2)
+                            } else {
+                                o.building && !p.is_wall && !p.is_insignificant
+                                    && reaches(sim, sea, o.cell, 14)
+                            }
+                        })
+                    })
+            });
+        let naval_reach = if tuning.next_gen { yards.any(connects) } else { yards.next().is_some_and(connects) };
         if state.land_reach != Some(land_reach) || state.naval_reach != Some(naval_reach) {
             log.push(format!(
                 "reach enemy base {:?}: land={} water={}",
@@ -2256,6 +2274,28 @@ pub(crate) fn think_keeping(
     let air_guard = post_air_guard(
         sim, view, memory, profiles, tuning, state, orders, &land, &defenders, log,
     );
+
+    // Reserve an empty collector before assigning new ferry trips. Existing
+    // trips, island expansion and home defense always keep their units.
+    if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
+        let collectors = pickups::dispatch_collectors(
+            sim, view, profiles, state, orders,
+            walkers.iter().chain(&transports).chain(&naval).copied()
+                .filter(|u| !defenders.iter().any(|d| d.id == u.id))
+                .filter(|u| !air_guard.contains(&u.id))
+                .chain(view.own.iter().filter(|u| {
+                    pickets.contains(&u.id) || (u.kind == Kind::Harvester
+                        && !resting.contains(&u.id)
+                        && sim.miner(u.id).is_some_and(|m| m.cargo().is_empty())
+                        && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_none()))
+                })),
+            &pickups::live(sim, rules),
+            !alarms.is_empty(),
+        );
+        naval.retain(|ship| !collectors.contains(&ship.id));
+        transports.retain(|ship| !collectors.contains(&ship.id));
+        defenders.extend(walkers.iter().copied().filter(|u| collectors.contains(&u.id)));
+    }
 
     // Terror drones go after enemy vehicles.
     let drones: Vec<&Own> = walkers

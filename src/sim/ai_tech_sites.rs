@@ -1170,7 +1170,7 @@ fn room_round(test: &OpenSiteTest, at: (i32, i32), size: (i32, i32)) -> bool {
 
 /// Conservative candidate top-left bounding boxes for `ty` admitted by live
 /// build-area providers of `owner` (matching `production::is_within_build_area`).
-fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32, i32, i32, i32)> {
+pub(crate) fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32, i32, i32, i32)> {
     let adjacent = test.ty.adjacent;
     if adjacent < 0 {
         return Vec::new();

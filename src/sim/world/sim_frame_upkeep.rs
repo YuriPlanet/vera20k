@@ -637,6 +637,7 @@ pub(crate) fn spawn_wakes_for_frame(
             let underwater = object.underwater;
             let (world, name) = wake_anchor_for(
                 entity,
+                substrate.entities.active_tube(slot.id()),
                 slot.body_facing(),
                 false,
                 object,

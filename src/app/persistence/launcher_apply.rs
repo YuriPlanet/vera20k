@@ -541,7 +541,7 @@ pub(crate) fn dispatch_launcher_parent_result(
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
             persist_options_profile_mut(config, settings);
-            crate::app::shell_mods::open_mods_page(
+            crate::app::shell_mods::open_mods_page_for(
                 config.game_config(),
                 &renderer.gpu,
                 &mut frontend.chrome,
@@ -549,6 +549,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                 &mut frontend.mods,
                 dialogs,
                 shell_layout,
+                settings.effective_multi_mod_mode(),
             );
         }
         LauncherParentResult::Profiles => {

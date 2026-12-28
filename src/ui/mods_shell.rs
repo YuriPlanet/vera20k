@@ -38,6 +38,12 @@ pub const PIN: u16 = 0x7E38;
 /// Android: rename the selected mod's folder.
 #[cfg(target_os = "android")]
 pub const RENAME: u16 = 0x7E39;
+/// Multi-Mod Mode: enable or disable the selected mod without deleting files.
+pub const MULTI_TOGGLE: u16 = 0x7E3A;
+/// Multi-Mod Mode: move the selected enabled mod earlier in load order.
+pub const MULTI_UP: u16 = 0x7E3B;
+/// Multi-Mod Mode: move the selected enabled mod later in load order.
+pub const MULTI_DOWN: u16 = 0x7E3C;
 
 /// The Options button's caption and the page's heading.
 pub const TITLE_KEY: &str = "VERA:Mods";
@@ -56,6 +62,10 @@ pub const LIST_ID: i32 = 0x1_0001;
 pub const HINT_TEXT: u16 = 0x7E40;
 pub const DETAIL_TEXTS: [u16; 5] = [0x7E41, 0x7E42, 0x7E43, 0x7E44, 0x7E45];
 pub const PROMPT_TEXT: u16 = 0x7E46;
+/// Multi-Mod Mode: non-blocking top banner warning when 2+ enabled mods ship
+/// conflicting full-conversion rulesets. Hidden (empty text) otherwise.
+// Get Mods shares this layout and uses 0x7E48 for Download.
+pub const WARNING_TEXT: u16 = 0x7E4A;
 
 /// Android: New Mod's and Rename Mod's name dialog, a page dialog rather than
 /// a message box so the edit keeps its text and focus across frames. Hidden
@@ -69,7 +79,21 @@ pub const NAME_CLOSE: u16 = 0x7E64;
 
 /// The page's buttons, then its statics in the order they paint.
 pub fn nodes() -> NodeSpec {
-    let page = nodes_of(&PAGE, PROMPT_KEY);
+    nodes_for(false)
+}
+
+/// The page's buttons and statics for single-mod (`false`) or Multi-Mod (`true`).
+pub fn nodes_for(multi_mod: bool) -> NodeSpec {
+    let spec = if multi_mod { &MULTI_PAGE } else { &PAGE };
+    let mut page = nodes_of(spec, PROMPT_KEY);
+    if multi_mod {
+        let align = ShellAlign(ShellAlign::H_CENTER.0 | ShellAlign::V_CENTER.0);
+        page = page.child(
+            NodeSpec::new(NodeKind::Text)
+                .id(WARNING_TEXT.into())
+                .with(Prop::Align, Value::Int(align.0.into())),
+        );
+    }
     #[cfg(target_os = "android")]
     let page = page.children(name_dialog_nodes());
     page
@@ -194,11 +218,63 @@ pub const PAGE: MenuPageSpec = MenuPageSpec {
     back: MenuPageButtonSpec::new(BACK, 346, "GUI:Back", "STT:MsnDltButtonBack").returning(-1),
 };
 
+/// Multi-Mod Mode actions: deliberately omits [`ADD`] so players do not mix
+/// destructive on-disk part merging with non-destructive multi-mod composition.
+#[cfg(target_os = "android")]
+pub const MULTI_ACTIONS: &[MenuPageButtonSpec] = &[
+    MenuPageButtonSpec::new(USE, 122, "VERA:ModApplyOrder", "VERA:ModApplyOrderHelp"),
+    MenuPageButtonSpec::new(MULTI_TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
+    MenuPageButtonSpec::new(MULTI_UP, 176, "VERA:ModMoveUp", "VERA:ModMoveUpHelp"),
+    MenuPageButtonSpec::new(MULTI_DOWN, 203, "VERA:ModMoveDown", "VERA:ModMoveDownHelp"),
+    MenuPageButtonSpec::new(CHECK, 230, "VERA:ModCheck", "VERA:ModCheckHelp"),
+    MenuPageButtonSpec::new(NEW, 257, "VERA:ModNew", "VERA:ModNewHelp"),
+    MenuPageButtonSpec::new(OPEN_FOLDER, 284, "VERA:ModExport", "VERA:ModExportHelp"),
+];
+
+#[cfg(not(target_os = "android"))]
+pub const MULTI_ACTIONS: &[MenuPageButtonSpec] = &[
+    MenuPageButtonSpec::new(USE, 122, "VERA:ModApplyOrder", "VERA:ModApplyOrderHelp"),
+    MenuPageButtonSpec::new(MULTI_TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
+    MenuPageButtonSpec::new(MULTI_UP, 176, "VERA:ModMoveUp", "VERA:ModMoveUpHelp"),
+    MenuPageButtonSpec::new(MULTI_DOWN, 203, "VERA:ModMoveDown", "VERA:ModMoveDownHelp"),
+    MenuPageButtonSpec::new(CHECK, 230, "VERA:ModCheck", "VERA:ModCheckHelp"),
+    MenuPageButtonSpec::new(NEW, 257, "VERA:ModNew", "VERA:ModNewHelp"),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    MenuPageButtonSpec::new(GET, 284, "VERA:GetMods", "VERA:GetModsHelp"),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    MenuPageButtonSpec::new(
+        OPEN_FOLDER,
+        311,
+        "VERA:ModsOpenFolder",
+        "VERA:ModsOpenFolderHelp",
+    ),
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    MenuPageButtonSpec::new(
+        OPEN_FOLDER,
+        284,
+        "VERA:ModsOpenFolder",
+        "VERA:ModsOpenFolderHelp",
+    ),
+];
+
+pub const MULTI_PAGE: MenuPageSpec = MenuPageSpec {
+    dialog: DIALOG,
+    title_key: TITLE_KEY,
+    stacked: MULTI_ACTIONS,
+    back: MenuPageButtonSpec::new(BACK, 346, "GUI:Back", "STT:MsnDltButtonBack").returning(-1),
+};
+
 /// Whether the button column of a retail-size window holds the page. In a
 /// window too short for it, this page and Get Mods are the 800x600 ones scaled
 /// down.
 pub fn retail_column_fits(screen_w: i32, screen_h: i32) -> bool {
-    right_panel_rects(screen_w, screen_h).tile_count > PAGE.stacked.len() as i32
+    retail_column_fits_for(screen_w, screen_h, false)
+}
+
+/// [`retail_column_fits`] for single-mod (`false`) or Multi-Mod (`true`).
+pub fn retail_column_fits_for(screen_w: i32, screen_h: i32, multi_mod: bool) -> bool {
+    let spec = if multi_mod { &MULTI_PAGE } else { &PAGE };
+    right_panel_rects(screen_w, screen_h).tile_count > spec.stacked.len() as i32
 }
 
 /// Where the page's own parts go, left of the right panel.
@@ -227,7 +303,12 @@ const LINE: i32 = ROW_HEIGHT;
 const ROW_SLACK: i32 = 10;
 
 pub fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
-    layout_of(&PAGE, screen_w, screen_h)
+    compute_layout_for(screen_w, screen_h, false)
+}
+
+pub fn compute_layout_for(screen_w: u32, screen_h: u32, multi_mod: bool) -> ModsLayout {
+    let spec = if multi_mod { &MULTI_PAGE } else { &PAGE };
+    layout_of(spec, screen_w, screen_h)
 }
 
 /// [`compute_layout`] with the buttons of `page`.
@@ -275,7 +356,16 @@ pub(super) fn layout_of(page: &MenuPageSpec, screen_w: u32, screen_h: u32) -> Mo
 /// [`menu_page::compute_wide_layout`] docks it, the rest moved to the middle
 /// of the space left of it. None in a window no wider than 4:3.
 pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ModsLayout> {
-    wide_layout_of(&PAGE, screen_w, screen_h)
+    compute_wide_layout_for(screen_w, screen_h, false)
+}
+
+pub fn compute_wide_layout_for(
+    screen_w: u32,
+    screen_h: u32,
+    multi_mod: bool,
+) -> Option<ModsLayout> {
+    let spec = if multi_mod { &MULTI_PAGE } else { &PAGE };
+    wide_layout_of(spec, screen_w, screen_h)
 }
 
 /// [`compute_wide_layout`] with the buttons of `page`.
@@ -313,6 +403,19 @@ vera20k_gui::scaled_rects!(ModsLayout {
 });
 
 impl ModsLayout {
+    fn scaled_px(&self, px: i32) -> i32 {
+        (px as f32 * self.page.scale.factor()).round() as i32
+    }
+
+    /// Non-blocking Multi-Mod warning banner above [`Self::prompt`], flush
+    /// with the list column and clear of the top frame border.
+    pub fn warning_banner_rect(&self) -> RectPx {
+        let top = self.page.scale.dialog_rect().y + self.scaled_px(10);
+        let gap = self.scaled_px(4);
+        let bottom = (self.prompt.y - gap).max(top);
+        RectPx::new(self.list.x, top, self.list.w, (bottom - top).max(0))
+    }
+
     /// Control `id`'s window: a button, or one of the page's statics. The
     /// hint runs across the list's rows from the third, eight pixels in from
     /// either side, to the list's end; it shows only while no mod is in the
@@ -323,6 +426,17 @@ impl ModsLayout {
         }
         match id {
             PROMPT_TEXT => Some(self.prompt),
+            WARNING_TEXT => {
+                let banner = self.warning_banner_rect();
+                let pad_x = self.scaled_px(6);
+                let pad_y = self.scaled_px(2);
+                Some(RectPx::new(
+                    banner.x + pad_x,
+                    banner.y + pad_y,
+                    (banner.w - 2 * pad_x).max(0),
+                    (banner.h - 2 * pad_y).max(0),
+                ))
+            }
             HINT_TEXT => {
                 let metrics = ListMetrics::scaled(self.page.scale);
                 let list = ShellListGeometry::new(list_box_rect(self.list), 0, 0, metrics);
@@ -452,5 +566,63 @@ mod tests {
         for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
             assert!(compute_wide_layout(w, h).is_none(), "{w}x{h}");
         }
+    }
+
+    #[test]
+    fn multi_mod_page_fits_without_overlap_and_omits_add() {
+        for layout in [
+            compute_layout_for(800, 600, true),
+            fit_window(640, 480, |w, h| compute_layout_for(w, h, true)),
+            fit_window(1280, 720, |w, h| compute_layout_for(w, h, true)),
+            fit_window(1920, 1080, |w, h| compute_layout_for(w, h, true)),
+        ] {
+            #[cfg(any(
+                windows,
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "android"
+            ))]
+            assert!(layout.page.button_rect(ADD).is_none());
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            assert!(layout.page.button_rect(GET).is_some());
+            let mut prev_bottom = 0;
+            for spec in MULTI_ACTIONS {
+                let rect = layout.page.button_rect(spec.id).unwrap();
+                assert!(rect.y >= prev_bottom, "{rect:?} prev_bottom={prev_bottom}");
+                prev_bottom = rect.y + rect.h;
+            }
+            let back = layout.page.button_rect(BACK).unwrap();
+            assert!(
+                prev_bottom <= back.y,
+                "prev_bottom={prev_bottom} back={back:?} warning={:?}",
+                layout.page.warning_monitor
+            );
+            let banner = layout.warning_banner_rect();
+            let warning_text = layout.rect_of(WARNING_TEXT).unwrap();
+            assert!(banner.w > 0 && banner.h > 0, "{banner:?}");
+            assert!(
+                banner.y + banner.h <= layout.prompt.y,
+                "banner={banner:?} prompt={:?}",
+                layout.prompt
+            );
+            assert!(
+                banner.x >= 0 && banner.x + banner.w < layout.page.right_panel.top.x,
+                "banner={banner:?} right_panel={:?}",
+                layout.page.right_panel.top
+            );
+            assert!(
+                warning_text.x >= banner.x
+                    && warning_text.x + warning_text.w <= banner.x + banner.w
+                    && warning_text.y >= banner.y
+                    && warning_text.y + warning_text.h <= banner.y + banner.h
+                    && warning_text.w > 0
+                    && warning_text.h > 0,
+                "warning_text={warning_text:?} banner={banner:?}"
+            );
+        }
+        let wide = compute_wide_layout_for(1920, 1080, true).unwrap();
+        let wide_banner = wide.warning_banner_rect();
+        assert!(wide_banner.y + wide_banner.h <= wide.prompt.y);
+        assert!(wide_banner.x + wide_banner.w < wide.page.right_panel.top.x);
     }
 }

@@ -153,12 +153,13 @@ fn stationary_move(
     {
         return None;
     }
+    let in_tube = entities.active_tube_at(slot).is_some();
     let entity = entities.get_slot(slot)?;
     let nav = &entity.navigation;
     if nav.destination_setter_owed()
         || nav.nav_com().is_none()
         || entity.ai_frozen(status)
-        || entity.active_tube().is_some()
+        || in_tube
         || entity.is_tethered()
         || entity.pending_entry().is_some()
         || entity.is_falling_down()

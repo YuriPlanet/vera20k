@@ -129,24 +129,18 @@ impl EntityStore {
         self.cols.gattling[slot].set_value(state);
     }
 
-    /// Building idle decay: wake unconditionally when the id is
-    /// present, apply `GattlingState::idle_decay` to a stored row,
-    /// and return whether the value is above zero after decay (the
-    /// caller's anim-steps fact). An unwritten row is already at
-    /// the default, so decay changes nothing and allocates nothing;
-    /// absent ids return `false`.
+    /// Apply the building's idle step and report whether its turret should advance.
+    /// A negative RateDown can charge a cannon even before its first shot.
     pub fn idle_decay_gattling(&mut self, id: u64, table: &GattlingStages, elite: bool) -> bool {
         let Some(slot) = self.slot(id) else {
             return false;
         };
         self.prepare_actor_edit(id, slot);
-        if !self.cols.gattling[slot].is_stored() {
+        let row = &mut self.cols.gattling[slot];
+        if !row.is_stored() && table.rate_down() >= 0 {
             return false;
         }
-        let Some(state) = self.cols.gattling[slot].stored_mut() else {
-            return false;
-        };
-        state.idle_decay(table, elite);
-        state.value() > 0
+        row.idle_decay(table, elite);
+        row.value() > 0
     }
 }

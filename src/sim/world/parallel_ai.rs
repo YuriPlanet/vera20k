@@ -371,7 +371,7 @@ fn compute_pre_move_one(
     }
     // Both the cached decision and a fresh plan require an actor outside
     // tunnels with no warp work. Entering either wakes the actor.
-    debug_assert!(!entity.ai_frozen(status) && entity.active_tube().is_none());
+    debug_assert!(!entity.ai_frozen(status) && world.entities.active_tube_at(slot).is_none());
     let retry = if already_steady {
         PreMovePlan::DeferredFullAi
     } else {
