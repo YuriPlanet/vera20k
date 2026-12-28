@@ -1292,29 +1292,20 @@ pub(super) fn manage_mcv(
             orders.deploy_mcv(state, mcv);
             continue;
         }
-        let step = dangers
+        let mut legs = dangers
             .and_then(|dangers| army_way(sim, profiles, dangers, &[mcv], mcv.cell, dest))
-            .and_then(|way| turns_before_end(&way).first().copied())
-            .unwrap_or(dest);
-        // Keep a safe, reachable turn while it still leads towards this
-        // site. Never stick to an old deploy cell or delay final placement.
-        if step != dest && tuning.next_gen
-            && mcv.mission == Some(super::MissionType::Move)
-            && let Some(last) = state.orders.get(&mcv.id)
-            && last.kind == super::MOVE && view.frame.saturating_sub(last.frame) < 240
-            && let old = super::decode_cell_key(last.target)
-            && old != step && distance_sq(mcv.cell, old) > 16
-            && distance_sq(old, dest) < d_sq
-            && reach.is_some_and(|r| reaches(sim, r, old, 0))
-            && !super::change_course(mcv.cell, old, step, dest)
-            && let Some(dangers) = dangers
-            && !dangers.threats.iter().any(|e| profiles.get(e.type_id).is_some_and(|p| {
-                let reach = if e.cargo.is_empty() { p.ground_range } else { p.ground_range.max(7) };
-                reach > 0 && super::distance_to_way_sq(e.cell, mcv.cell, old) <= (reach.min(64) + 3).pow(2)
-            }))
-        {
-            continue;
-        }
+            .map(|way| turns_before_end(&way)).unwrap_or_default();
+        legs.push(dest);
+        let step = if tuning.next_gen && d_sq > 16 {
+            super::lifecycle::follow(state, mcv, super::Duty::Objective, dest, view.frame, 0, legs, |at| {
+                reach.is_some_and(|r| reaches(sim,r,at,0))
+                    && dangers.is_none_or(|d| !d.threats.iter().any(|e|
+                        profiles.get(e.type_id).is_some_and(|gun| {
+                            let range = if e.cargo.is_empty() { gun.ground_range } else { gun.ground_range.max(7) };
+                            range > 0 && super::distance_to_way_sq(e.cell,mcv.cell,at) <= (range.min(64)+3).pow(2)
+                        })))
+            })
+        } else if tuning.next_gen { dest } else { legs[0] };
         if super::super::logging_enabled()
             && view.frame % 300 < tuning.think_frames.max(1) as u32
         {

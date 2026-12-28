@@ -2172,8 +2172,14 @@ pub(crate) fn think_keeping(
                     });
             // Do not pull responders off a different live alarm merely
             // because the two groups exchanged rank on this think.
-            if tuning.next_gen && state.mode != Mode::Retreat {
+            if tuning.next_gen {
                 pool.retain(|unit| {
+                    if state.mode == Mode::Retreat && alarm.approach.is_some() && distance_sq(unit.cell,cell)>64 {
+                        return false;
+                    }
+                    if !formation::safe_return(view, profiles, unit, cell) {
+                        return false;
+                    }
                     let Some(last) = state.orders.get(&unit.id) else { return true };
                     let age = frame.saturating_sub(last.frame);
                     // Local threats can always be engaged. A distant alarm
@@ -2187,10 +2193,20 @@ pub(crate) fn think_keeping(
                     }
                     if last.kind != INTERCEPT || age >= 300 { return true; }
                     let prior = decode_cell_key(last.target);
-                    distance_sq(prior, cell) <= 64 || !alarms.iter().any(|other| {
+                    let score = |a: &Alarm| {
+                        let asset = a.approach.map_or_else(|| {
+                            view.own.iter().filter(|b| b.kind.building()
+                                && distance_sq(b.cell, a.cell) <= 100)
+                                .map(|b| building_worth(profiles, b.type_id)).max().unwrap_or(0)
+                        }, |(ty,_)| building_worth(profiles, ty));
+                        let threat = a.force.value + a.raiders.value + asset;
+                        threat.saturating_mul(100) / (20 + i64::from(isqrt(distance_sq(unit.cell, a.cell))))
+                    };
+                    distance_sq(prior, cell) <= 100 || !alarms.iter().any(|other| {
                         (other.approach.is_none() || alarm.approach.is_some())
                             && distance_sq(prior, other.cell) <= 100
-                            && distance_sq(other.cell, cell) > 64
+                            && distance_sq(other.cell, cell) > 100
+                            && score(alarm).saturating_mul(4) <= score(other).saturating_mul(5)
                     })
                 });
             }
@@ -2678,7 +2694,8 @@ pub(crate) fn think_keeping(
             log,
         ),
         Mode::Retreat => {
-            let (back, away) = split_by_rally(sim, profiles, state, &main);
+            let (mut back, away) = split_by_rally(sim, profiles, state, &main);
+            if tuning.next_gen { back.retain(|u| formation::safe_return(view,profiles,u,state.rally)); }
             orders.move_to(state, &back, state.rally);
             hold_elsewhere(sim, profiles, state, orders, &away, tuning);
             let center = centroid(&back);
@@ -3648,6 +3665,21 @@ fn advance_with_team(
         }
         _ => wave_center,
     };
+    if tuning.next_gen {
+        // A moving wave shifts the join point on every think. Keep a safe
+        // unfinished leg unless the new route saves a meaningful detour.
+        relief.retain(|u| {
+            let Some(last) = state.orders.get(&u.id) else { return true };
+            if last.kind != ATTACK_MOVE || view.frame.saturating_sub(last.frame) >= 180
+                || !matches!(u.mission,Some(MissionType::Move | MissionType::AttackMove)) { return true; }
+            let old = decode_cell_key(last.target);
+            distance_sq(u.cell,old) <= 16 || old == relief_to
+                || change_course(u.cell,old,relief_to,wave_center)
+                || dangers.is_some_and(|d| d.threats.iter().any(|e|
+                    profiles.get(e.type_id).is_some_and(|p| p.ground_range > 0
+                        && distance_to_way_sq(e.cell,u.cell,old) <= (p.ground_range.min(64)+3).pow(2))))
+        });
+    }
     orders.march(state, &relief, relief_to, tuning.next_gen);
     let rest: Vec<&Own> = main
         .iter()
@@ -3664,7 +3696,9 @@ fn advance_with_team(
         })
         .filter(|unit| !tuning.next_gen || !keep_heading(state, unit, state.rally, frame))
         .collect();
-    orders.march(state, &away, state.rally, tuning.next_gen);
+    let away: Vec<_> = away.into_iter().filter(|u| !tuning.next_gen
+        || formation::safe_return(view, profiles, u, state.rally)).collect();
+    orders.during(Duty::Rally, |o| o.march(state, &away, state.rally, tuning.next_gen));
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
     let center = column_center(&group, state.step, target_cell, on_route).unwrap_or(wave_center);
     if new_way
@@ -3825,13 +3859,13 @@ fn advance_with_team(
             missions(&group)
         ));
     }
-    // Long-range ground siege units focus visible defenses/power plants at
-    // standoff range while the main screen advances in front.
-    let firing = tactics::focus_siege_standoff(sim, view, profiles, tuning, state, orders, &group);
-    if tuning.next_gen && !firing.is_empty() {
-        escorts::cover(sim, view, profiles, state, orders, &group, &firing);
-    }
+    // The artillery can clear a defended position before the escorts move on.
+    let firing = tactics::focus_siege_standoff(sim, rules, view, profiles, tuning, state, orders, &group);
     let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
+    if tuning.next_gen && tuning.multi_tactics {
+        let goal = if close { target_cell } else { state.step };
+        escorts::advance(sim, view, profiles, state, orders, &group, &firing, goal);
+    }
     if tuning.next_gen {
         let contested = !local.is_empty();
         let on_site = close
@@ -5221,9 +5255,10 @@ fn fill_carriers(
         .collect();
     for (id, to) in boarding {
         if let (Some(unit), Some(carrier)) = (find(id), find(to)) {
+            if orders.held(to) || !orders.reserve(to, Duty::Crew) { continue; }
             orders.enter(state, &[unit], to);
             if !orders.held(to) {
-                orders.move_to(state, &[carrier], carrier.cell);
+                orders.during(Duty::Crew, |o| o.move_to(state, &[carrier], carrier.cell));
                 orders.hold(to);
             }
             crewing.push(id);
@@ -5269,8 +5304,9 @@ fn fill_carriers(
             if frame.saturating_sub(since) >= CREW_WAIT_FRAMES {
                 continue;
             }
+            if !orders.reserve(carrier.id, Duty::Crew) { continue; }
             if distance_sq(carrier.cell, state.rally) > CREW_RALLY_CELLS * CREW_RALLY_CELLS {
-                orders.move_to(state, &[carrier], state.rally);
+                orders.during(Duty::Crew, |o| o.move_to(state, &[carrier], state.rally));
             }
             crewing.push(carrier.id);
         }

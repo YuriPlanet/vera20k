@@ -805,10 +805,12 @@ pub(super) fn engineers(
                             &[],
                         ) && way.lost < ENGINEER_LOSS
                         {
-                            let step = way
-                                .next_from(engineer.cell, ROUTE_NEAR)
-                                .unwrap_or(home);
-                            orders.move_to(state, &[engineer], step);
+                            let step = lifecycle::follow(state, engineer, Duty::Recall, home,
+                                view.frame, 0, way.turns, |at| {
+                                    reach.is_some_and(|r| reaches(sim, r, at, 0))
+                                        && !dangers.defended(at)
+                                });
+                            orders.during(Duty::Recall, |o| o.move_to(state, &[engineer], step));
                             recalled = true;
                         }
                     }

@@ -1090,6 +1090,8 @@ fn think_with_cache(
             ));
         state.army.assembly=None;
         state.army.tasks.clear();
+        state.army.repair_queue.clear();
+        state.army.courses.clear();
         orders.start_tasks(&mut state.army,&view,log_on);
         state.wanted_building = None;
         state.team.report = None;
@@ -1162,6 +1164,8 @@ fn think_with_cache(
         orders.start_tasks(&mut state.army,&view,log_on);
     } else {
         state.army.tasks.clear();
+        state.army.repair_queue.clear();
+        state.army.courses.clear();
         state.army.assembly=None;
     }
     let mut outlook = army::reach::Outlook::default();

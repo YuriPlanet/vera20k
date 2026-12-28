@@ -111,7 +111,7 @@ impl Crossing<'_> {
         })
     }
 
-    fn turn(&self, ship: &Own, goal: (u16, u16), returning: bool) -> Option<(u16, u16)> {
+    fn turn(&self, ship: &Own, goal: (u16, u16), returning: bool) -> Option<Vec<(u16, u16)>> {
         let reach = reach_of(self.sim, self.profiles, ship)?;
         let profile = self.profiles.get(ship.type_id)?;
         let fire = self.dangers.fire_at(self.profiles, profile);
@@ -142,17 +142,16 @@ impl Crossing<'_> {
         if !returning && (way.lost > 200 || self.exposed(goal)) {
             return None;
         }
-        // Raw tile centres can lie behind the ship as the route is
-        // recomputed along a coast. Follow the connected turns on return.
-        let points = if returning { &way.turns } else { &way.path };
-        let turn = points.iter().copied()
+        let mut turns: Vec<_> = way.turns.iter().copied()
             .filter_map(|cell| reach_cell(self.sim, reach, cell, 2))
-            .find(|&cell| distance_sq(ship.cell, cell) > 16)
+            .collect();
+        if turns.last() != Some(&end) { turns.push(end); }
+        let turn = turns.iter().copied().find(|&cell| distance_sq(ship.cell, cell) > 16)
             .unwrap_or(end);
         if shun.iter().any(|&(at, r)| distance_to_way_sq(at, ship.cell, turn) <= r * r) {
             return None;
         }
-        Some(turn)
+        Some(turns)
     }
 }
 
@@ -586,43 +585,28 @@ fn sail(
             continue;
         };
         let finishing = finishing_return(state, transport, rally);
-        let prior = state.orders.get(&transport.id).copied();
-        // Apply the same switch cost in both directions. A newly blocked
-        // landing, a finished leg or a different trip bypasses it entirely.
-        let steer = |s: &Crossing<'_>, next, goal| {
-            if transport.mission == Some(MissionType::Move)
-                && let Some(o) = prior
-                && o.kind == MOVE && o.frame >= trip.frame && frame.saturating_sub(o.frame) < 240
-            {
-                let old = decode_cell_key(o.target);
-                if old != next && distance_sq(transport.cell, old) > 16
-                    && reach_of(s.sim, s.profiles, transport)
-                        .is_some_and(|r| reaches(s.sim, r, old, 0))
-                    && s.clear_leg(transport, old)
-                    && (!s.clear_leg(transport, next)
-                        || !change_course(transport.cell, old, next, goal))
-                {
-                    return old;
-                }
-            }
-            next
-        };
         let ramp = safety.filter(|_| trip.leg == Leg::Returning && finishing
             && distance_sq(transport.cell, rally) > 64)
             .and_then(|s| s.home_ramp(transport, rally, orders));
-        let home = || {
-            let Some(s) = safety else { return rally };
-            if let Some(at) = ramp {
-                return at;
-            }
-            let next = s.turn(transport, rally, true).unwrap_or(rally);
-            if trip.leg == Leg::Returning { steer(s, next, rally) } else { next }
+        let mut steer = |s: &Crossing<'_>, goal, duty, turns| {
+            let reach = reach_of(s.sim, s.profiles, transport);
+            lifecycle::follow(state, transport, duty, goal, frame, trip.frame, turns,
+                |at| reach.is_some_and(|r| reaches(s.sim, r, at, 0)) && s.clear_leg(transport, at))
         };
         let outbound = safety.zip(landing).filter(|_|matches!(trip.leg,Leg::Crossing|Leg::Landing)
             && transport.passengers>0).map(|(s,goal)| {
                 if s.exposed(goal) {None} else if distance_sq(transport.cell,goal)<=9 {Some(goal)}
-                else {s.turn(transport,goal,false).map(|turn| steer(s, turn, goal))}
+                else {s.turn(transport,goal,false).map(|turns| steer(s,goal,Duty::Transport,turns))}
             });
+        let returning = if trip.leg == Leg::Returning {
+            safety.and_then(|s| ramp.map(|at| vec![at]).or_else(|| s.turn(transport,rally,true))
+                .map(|turns| steer(s,rally,Duty::ReturnToPort,turns)))
+        } else { None };
+        let home = || returning.unwrap_or_else(|| {
+            safety.and_then(|s| s.turn(transport, rally, true))
+                .and_then(|v| v.into_iter().find(|&at| distance_sq(transport.cell,at)>16))
+                .unwrap_or(rally)
+        });
         if outbound == Some(None) {
             // A temporarily blocked exit is not a failed landing. Keep the
             // cargo briefly and retry without resetting the trip clock.

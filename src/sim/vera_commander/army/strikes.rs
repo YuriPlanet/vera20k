@@ -883,8 +883,19 @@ pub(super) fn screen_air(
                 .map(|&(at, r)| i64::from((r * r - distance_sq(cell, at)).max(0)))
                 .sum::<i64>()
         };
+        // Automatic area guard chases contacts from the edge of enemy
+        // range. Leave space for that chase and finish a safe escape leg.
         let here = exposure(ship.cell);
         if here > 0 {
+            if let Some(o) = state.orders.get(&ship.id)
+                && o.kind == MOVE && ship.mission == Some(MissionType::Move)
+                && view.frame.saturating_sub(o.frame) < 150
+                && let old = decode_cell_key(o.target)
+                && wet(old) && exposure(old) == 0 && safe_course(ship.cell,old,&threats,wet)
+            {
+                orders.reserve(ship.id,Duty::Evade);
+                return false;
+            }
             let (x, y) = ship.cell;
             let mut best = None;
             for row in y.saturating_sub(9)..=y.saturating_add(9) {
@@ -896,6 +907,7 @@ pub(super) fn screen_air(
                     let danger = exposure(at);
                     let key = (
                         danger,
+                        threats.iter().any(|&(gun,r)| distance_sq(at,gun) < (r + 5).pow(2)),
                         distance_sq(at, view.base_center),
                         distance_sq(at, ship.cell),
                         at,
@@ -907,7 +919,7 @@ pub(super) fn screen_air(
                     }
                 }
             }
-            if let Some((_, _, _, at)) = best {
+            if let Some((_, _, _, _, at)) = best {
                 orders.during(Duty::Evade, |orders| orders.move_to_exact(state, ship, at));
                 return false;
             }
@@ -1267,6 +1279,9 @@ pub(super) fn lead_navy(
                 ));
             }
             state.naval_target = Some(id);
+            if tuning.next_gen && tuning.multi_tactics {
+                escorts::advance(sim, view, profiles, state, orders, naval, &BTreeMap::new(), water);
+            }
             let center = centroid(naval).unwrap_or(from);
             if distance_sq(center, water) <= 12 * 12
                 && let Some(contact) = view.contact(id)

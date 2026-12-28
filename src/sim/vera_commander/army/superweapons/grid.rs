@@ -208,36 +208,40 @@ pub(super) fn gather(
     {
         return false;
     }
-    for (u, c) in moves {
-        let going_to_slot = u.mission == Some(MissionType::Move)
-            && sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
-                == Some(crate::sim::components::NavTargetRef::cell(c.0, c.1));
-        if !going_to_slot {
-            orders.push([Command::Move {
-                entity_id: u.id,
-                target_rx: c.0,
-                target_ry: c.1,
-            }]);
+    orders.during(Duty::PowerAssembly, |orders| {
+        for (u, c) in moves {
+            let going_to_slot = u.mission == Some(MissionType::Move)
+                && sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
+                    == Some(crate::sim::components::NavTargetRef::cell(c.0, c.1));
+            if !orders.reserve(u.id, Duty::PowerAssembly) { continue; }
+            if !going_to_slot {
+                orders.push([Command::Move {
+                    entity_id: u.id,
+                    target_rx: c.0,
+                    target_ry: c.1,
+                }]);
+            }
+            present.push(u);
         }
-        present.push(u);
-    }
-    for u in present {
-        if inside(u.cell, center)
-            && matches!(u.mission, Some(MissionType::Move | MissionType::Attack))
-            && !hot
-        {
-            orders.push([Command::Stop { entity_id: u.id }]);
+        for u in present {
+            if !orders.reserve(u.id, Duty::PowerAssembly) { continue; }
+            if inside(u.cell, center)
+                && matches!(u.mission, Some(MissionType::Move | MissionType::Attack))
+                && !hot
+            {
+                orders.push([Command::Stop { entity_id: u.id }]);
+            }
+            state.orders.insert(
+                u.id,
+                LastOrder {
+                    kind,
+                    target: cell_key(center),
+                    frame: start,
+                },
+            );
+            orders.hold(u.id);
         }
-        state.orders.insert(
-            u.id,
-            LastOrder {
-                kind,
-                target: cell_key(center),
-                frame: start,
-            },
-        );
-        orders.hold(u.id);
-    }
+    });
     true
 }
 

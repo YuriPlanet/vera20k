@@ -338,6 +338,18 @@ pub enum Duty {
     Rally, Assemble, Advance, Engage, Guard, Intercept, Defend,
     Support, Transport, Objective, Service, Evade, Withdraw, Harvest,
     FleetPatrol, FleetAdvance, AirGuard, AirIntercept, Escort, ReturnToPort, BerthAvoidance,
+    Crew, PowerAssembly, Reinforce, Recall, Infiltrate,
+}
+
+/// Remaining legs of one trip, in reverse order for advancing from the end.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Course {
+    pub goal: (u16,u16),
+    pub turns: Vec<(u16,u16)>,
+    pub duty: Duty,
+    pub started: u32,
+    pub progress: u32,
+    pub remaining: i32,
 }
 
 /// A temporary diversion remembers the launch, never a stale movement command.
@@ -550,6 +562,11 @@ pub struct ArmyState {
     pub tasks: BTreeMap<u64, UnitTask>,
     #[serde(default)]
     pub assembly: Option<Assembly>,
+    #[serde(default)]
+    pub courses: BTreeMap<u64, Course>,
+    /// Patient -> (facility, arrival frame, waiting cell).
+    #[serde(default)]
+    pub repair_queue: BTreeMap<u64, (u64, u32, (u16, u16))>,
     /// Landings where a drop failed lately, and when (`DropLessons=`).
     #[serde(default)]
     pub drop_fails: Vec<((u16, u16), u32)>,

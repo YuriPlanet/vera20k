@@ -8,9 +8,18 @@ use crate::sim::vera_commander::team::{TeamBrief, team_scaled_odds};
 // rally must not send the unit straight back through a nearby bomb run.
 fn crosses_fire(from: (u16, u16), to: (u16, u16), threat: (u16, u16), range: i32) -> bool {
     let now = distance_sq(from, threat);
-    let radius = range.clamp(1, 8) + 3;
+    let radius = range.clamp(3, 8) + 4;
     now <= (radius + 6).pow(2)
         && distance_to_way_sq(threat, from, to) < now.min(radius * radius)
+}
+
+pub(super) fn safe_return(view: &View, profiles: &Profiles, unit: &Own, post: (u16,u16)) -> bool {
+    !profiles.get(unit.type_id).is_some_and(|own| view.contacts().any(|e| {
+        e.kind == Kind::Air && profiles.get(e.type_id).is_some_and(|gun| {
+            gun.flies && crosses_fire(unit.cell, post, e.cell, gun.ground_range)
+                && gun.rate_vs(own) > 0 && own.rate_vs(gun) <= 0
+        })
+    }))
 }
 
 #[cfg(all(test, tests_sim_commander))]

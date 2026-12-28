@@ -95,6 +95,16 @@ impl<'a> Orders<'a> {
         result
     }
 
+    pub(super) fn protect_patient(&mut self, id: u64) {
+        if let Some(s) = &mut self.schedule {
+            s.protect_patient(id);
+        }
+    }
+
+    pub(super) fn reserve(&mut self, id: u64, duty: Duty) -> bool {
+        self.schedule.as_mut().is_none_or(|s| s.renew(id, duty))
+    }
+
     pub(super) fn returning(&self,state:&ArmyState,id:u64)->bool {
         self.schedule.as_ref().is_some_and(|s|s.returning(state,id))
     }
@@ -297,7 +307,10 @@ impl<'a> Orders<'a> {
             if self.held(u.id) || u.docked { continue; }
             if let Some(last) = state.orders.get_mut(&u.id)
                 && last.kind == INTERCEPT
-                && distance_sq(decode_cell_key(last.target), cell) <= 36
+                && (distance_sq(decode_cell_key(last.target), cell) <= 36
+                    || (distance_sq(u.cell, cell) > 16 * 16
+                        && distance_sq(decode_cell_key(last.target), cell) <= 100
+                        && distance_sq(u.cell, decode_cell_key(last.target)) > 64))
                 && self.frame.saturating_sub(last.frame) < 210
                 && !self.repeat(u, last, Some(cell))
             {
@@ -537,7 +550,11 @@ impl<'a> Orders<'a> {
                         && self.frame.saturating_sub(last.frame) < if self.schedule.is_some()
                             && unit.mission == Some(MissionType::Move) { 360 } else { 90 }
                 });
-                if already || !self.admit(unit.id,Duty::Support,&attack_move(unit.id,step)) {
+                if already {
+                    self.reserve(unit.id, Duty::Reinforce);
+                    continue;
+                }
+                if !self.admit(unit.id,Duty::Reinforce,&attack_move(unit.id,step)) {
                     continue;
                 }
                 state.orders.insert(

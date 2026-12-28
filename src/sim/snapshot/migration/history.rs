@@ -1344,9 +1344,9 @@ const HISTORY: &[Writer] = &[
     },
     // Older commanders rebuild unit assignments and the next assembly on demand.
     Writer {
-        layout: 0x8B7D_F9E4,
+        layout: 0xA8BF_2081,
         after: &[0x9AD2_E705],
-        adds: &[Fields("ArmyState", &["tasks", "assembly"])],
+        adds: &[Fields("ArmyState", &["tasks", "assembly", "courses", "repair_queue"])],
     },
 ];
 
