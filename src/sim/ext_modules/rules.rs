@@ -1053,15 +1053,11 @@ mod tests {
 
     #[test]
     fn read_mod_files_loads_nested_vera_multimod_rules_via_asset_manager() {
-        let root = std::env::temp_dir().join(format!(
-            "vera20k-rules-multimod-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        let base = root.join("base");
-        let staged = root.join("staged");
-        let manifest_dir = staged.join(crate::util::multi_mod_manifest::DIR_NAME);
-        std::fs::create_dir_all(&base).unwrap();
+        use crate::assets::asset_manager::{AssetManager, test_support::TestDirectory};
+
+        let base = TestDirectory::new("rules-multimod-base");
+        let staged = TestDirectory::new("rules-multimod-staged");
+        let manifest_dir = staged.path().join(crate::util::multi_mod_manifest::DIR_NAME);
         std::fs::create_dir_all(&manifest_dir).unwrap();
         std::fs::write(manifest_dir.join("00-rules.wasm"), b"layer-zero").unwrap();
         std::fs::write(manifest_dir.join("01-rules.wasm"), b"layer-one").unwrap();
@@ -1083,17 +1079,13 @@ mod tests {
             ui: Vec::new(),
         };
         std::fs::write(
-            staged.join(crate::util::multi_mod_manifest::WASM_MANIFEST),
+            staged.path().join(crate::util::multi_mod_manifest::WASM_MANIFEST),
             manifest.encode(),
         )
         .unwrap();
 
-        let assets = crate::assets::asset_manager::AssetManager::from_loose_roots_with_mod_for_test(
-            &base,
-            &staged,
-        );
+        let assets = AssetManager::from_loose_roots_with_mod_for_test(base.path(), staged.path());
         let loaded = PreparedExtModules::read_mod_files(&assets).unwrap();
-        let _ = std::fs::remove_dir_all(&root);
         assert_eq!(loaded.len(), 2);
         assert_eq!(loaded[0].0.as_deref(), Some("ModA"));
         assert_eq!(&*loaded[0].1, b"layer-zero");

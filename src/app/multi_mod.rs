@@ -443,16 +443,21 @@ fn detect_include_dialects(bytes: &[u8]) -> (bool, bool) {
 fn normalize_ares_includes_to_phobos(bytes: &[u8]) -> Vec<u8> {
     let text = String::from_utf8_lossy(bytes);
     let mut out = String::with_capacity(text.len());
-    for chunk in text.split_inclusive('\n') {
-        let trimmed = chunk.trim_start();
+    for (idx, chunk) in text.split_inclusive('\n').enumerate() {
+        let without_bom = if idx == 0 {
+            chunk.strip_prefix('\u{feff}').unwrap_or(chunk)
+        } else {
+            chunk
+        };
+        let trimmed = without_bom.trim_start();
         let line_no_comment = trimmed.split(';').next().unwrap_or_default().trim();
         let is_ares_header = line_no_comment
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
             .is_some_and(|h| h.trim().eq_ignore_ascii_case("#include"));
         if is_ares_header {
-            let indent_len = chunk.len().saturating_sub(trimmed.len());
-            out.push_str(&chunk[..indent_len]);
+            let indent_len = without_bom.len().saturating_sub(trimmed.len());
+            out.push_str(&without_bom[..indent_len]);
             out.push_str("[$Include]");
             if chunk.ends_with("\r\n") {
                 out.push_str("\r\n");
@@ -496,8 +501,13 @@ fn ares_include_names(bytes: &[u8]) -> Vec<String> {
 fn strip_include_target(bytes: &[u8], target_name: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut in_include = false;
-    for chunk in bytes.split_inclusive(|&b| b == b'\n') {
-        let trimmed = chunk
+    for (idx, chunk) in bytes.split_inclusive(|&b| b == b'\n').enumerate() {
+        let line = if idx == 0 {
+            chunk.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(chunk)
+        } else {
+            chunk
+        };
+        let trimmed = line
             .split(|&b| b == b';')
             .next()
             .unwrap_or_default()
@@ -890,6 +900,30 @@ fn stage_stack(
                 let normalize_ares = any_ares && any_phobos;
                 let mut include_names = Vec::with_capacity(many.len());
                 for ((mod_idx, orig_name, _), mut bytes) in many.iter().zip(raw_contents) {
+                    let is_client_loose_base = has_custom_base
+                        && sources[*mod_idx].has_client_install
+                        && orig_name.eq_ignore_ascii_case(base_name);
+                    if is_client_loose_base {
+                        // Stage the ClientInstall base mod's loose root under
+                        // `base_name` itself so `1={base_name}` resolves
+                        // directly and includes it exactly once.
+                        let final_bytes = if normalize_ares {
+                            normalize_nested_ares_includes(
+                                &sources[*mod_idx].dir,
+                                &bytes,
+                                &mut handled_root_files[*mod_idx],
+                                &mut deferred_step1,
+                            )?;
+                            normalize_ares_includes_to_phobos(&bytes)
+                        } else {
+                            bytes
+                        };
+                        deferred_step1.push(DeferredRootWrite::Bytes {
+                            target_name: base_name.to_owned(),
+                            bytes: final_bytes,
+                        });
+                        continue;
+                    }
                     let needs_rename = orig_name.eq_ignore_ascii_case(stock_name)
                         || orig_name.eq_ignore_ascii_case(base_name)
                         || many
@@ -1602,6 +1636,95 @@ mod tests {
         let stripped_str = std::str::from_utf8(&stripped).unwrap();
         assert!(!stripped_str.contains("rulesmd.ini"), "{stripped_str}");
         assert!(stripped_str.contains("2=dogs-of-war-rules.ini"), "{stripped_str}");
+
+        // UTF-8 BOM-prefixed INIs must still strip stock self-includes for both
+        // [$Include] and [#include], and normalize BOM-prefixed [#include].
+        let bom_phobos = strip_include_target(
+            b"\xEF\xBB\xBF[$Include]\r\n1=rulesmd.ini\r\n2=addon-delta.ini\r\n",
+            "rulesmd.ini",
+        );
+        let bom_phobos_str = std::str::from_utf8(&bom_phobos).unwrap();
+        assert!(!bom_phobos_str.contains("rulesmd.ini"), "{bom_phobos_str}");
+        assert!(bom_phobos_str.contains("2=addon-delta.ini"), "{bom_phobos_str}");
+
+        let bom_ares = strip_include_target(
+            b"\xEF\xBB\xBF[#include]\n1=rulesmd.ini\n2=addon-delta.ini\n",
+            "rulesmd.ini",
+        );
+        let bom_ares_str = std::str::from_utf8(&bom_ares).unwrap();
+        assert!(!bom_ares_str.contains("rulesmd.ini"), "{bom_ares_str}");
+        assert!(bom_ares_str.contains("2=addon-delta.ini"), "{bom_ares_str}");
+
+        let bom_norm = normalize_ares_includes_to_phobos(b"\xEF\xBB\xBF[#include]\r\n1=sub.ini\r\n");
+        let bom_norm_str = std::str::from_utf8(&bom_norm).unwrap();
+        assert!(bom_norm_str.contains("[$Include]"), "{bom_norm_str}");
+        assert!(!bom_norm_str.contains("[#include]"), "{bom_norm_str}");
+
+        // Loose custom base root (e.g. rulesmo.ini loose on disk) must stage
+        // directly as `rulesmo.ini` without renaming or duplicating in either
+        // [ClientMod, Addon] or [Addon, ClientMod] order.
+        for client_first in [true, false] {
+            let loose = tempfile::tempdir().unwrap();
+            let stage = tempfile::tempdir().unwrap();
+            write(loose.path(), "ClientMod/rulesmo.ini", b"[General]\nName=MO\n");
+            write(
+                loose.path(),
+                "Addon/addon-rules.ini",
+                b"\xEF\xBB\xBF[$Include]\n1=rulesmd.ini\n2=delta.ini\n",
+            );
+            write(loose.path(), "Addon/delta.ini", b"[General]\nExtra=yes\n");
+
+            let client_dir = ModFolder::loose(loose.path().join("ClientMod"));
+            let mut client_res = ResourceConfig::from_ini(IniRootConfig::default());
+            client_res.ini.profile = IniProfile::Custom;
+            client_res.ini.rules = Some("rulesmo.ini".into());
+            let client_src = SourceMod {
+                folder: "ClientMod".into(),
+                title: "ClientMod".into(),
+                dir: client_dir,
+                definition: ModDefinition::default(),
+                resources: client_res,
+                is_classic_ra2: false,
+                has_client_install: true,
+                pure_additions: false,
+            };
+
+            let addon_dir = ModFolder::loose(loose.path().join("Addon"));
+            let addon_def =
+                ModDefinition::parse("[Mod]\nName=Addon\n[Files]\nRules=addon-rules.ini\n")
+                    .unwrap();
+            let addon_res = addon_def.resources(&IniRootConfig::default());
+            let addon_src = SourceMod {
+                folder: "Addon".into(),
+                title: "Addon".into(),
+                dir: addon_dir,
+                definition: addon_def,
+                resources: addon_res,
+                is_classic_ra2: false,
+                has_client_install: false,
+                pure_additions: false,
+            };
+
+            let sources = if client_first {
+                vec![client_src, addon_src]
+            } else {
+                vec![addon_src, client_src]
+            };
+            stage_stack(&sources, stage.path(), false, "expandmd").unwrap();
+
+            assert!(
+                stage.path().join("rulesmo.ini").is_file(),
+                "client_first={client_first}: rulesmo.ini must exist at root"
+            );
+            assert!(!stage.path().join("mm-00-rules.ini").exists());
+            assert!(!stage.path().join("mm-01-rules.ini").exists());
+            let wrapper = std::fs::read_to_string(stage.path().join("mm-rules.ini")).unwrap();
+            assert_eq!(wrapper, "[$Include]\n1=rulesmo.ini\n2=addon-rules.ini\n");
+            let addon_staged =
+                std::fs::read_to_string(stage.path().join("addon-rules.ini")).unwrap();
+            assert!(!addon_staged.contains("rulesmd.ini"), "{addon_staged}");
+            assert!(addon_staged.contains("2=delta.ini"), "{addon_staged}");
+        }
 
         // Custom archive prefixes (like Mental Omega's expandmo/mapsmo/multimo.mix)
         // must NOT be overwritten back to stock defaults by later addons.

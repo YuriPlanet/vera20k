@@ -282,10 +282,17 @@ in `Mods/` in one ordered list:
 
 - Stacking two full-copy `rulesmd.ini` mods overwrites keys baked into the
   later copy; modular mods using `[$Include]` deltas compose cleanly.
-- Mixing a classic RA2 mod with a Yuri's Revenge mod, stacking two external
-  `ClientInstall` launcher folders, or combining a `ClientInstall` mod with a
-  mod requiring synthesized `[Files]`, `[Archives]`, or `[Extensions]`
-  overrides is refused at startup with an explanation.
+- Mixing a classic RA2 mod with a Yuri's Revenge mod or stacking two external
+  `ClientInstall` launcher folders is refused at startup with an explanation.
+  A single `ClientInstall` base mod (such as Mental Omega) can layer
+  non-`ClientInstall` addons on top; its custom INI root (e.g. `rulesmo.ini`)
+  always acts as the base layer (`1={base_name}`), and stock self-includes
+  (`1=rulesmd.ini`) are stripped from layered addons. If a `ClientInstall` base
+  root lives inside a MIX archive rather than loose on disk and itself uses
+  `[#include]`/`[$Include]` directives, the composer does not peek inside the
+  MIX to rewrite its dialect, so addons layered on top must use the same
+  include dialect (or no include header) because
+  `rules::ini_directives::process_directives` selects one dialect per root load.
 - More than 32 simultaneously enabled mods or more than 100 combined expansion
   `expandmdNN.mix` archives across the stack is refused at startup.
 - Public UI entry points preserve their single-mod signatures via additive
