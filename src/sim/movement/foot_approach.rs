@@ -2239,7 +2239,7 @@ fn approach_nav_center(
     cells: &NativeCellQuery<'_>,
 ) -> Result<DriveCoord, String> {
     let id = match target {
-        NavTargetRef::Cell { rx, ry } => {
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
             let cell = TargetKind::Cell(rx, ry)
                 .cell_identity(cells.terrain())
                 .unwrap();

@@ -863,7 +863,9 @@ fn entity_targets_dummy(
         .chain(entity.navigation.nav_queue().iter().copied())
         .chain(entity.navigation.nav_list().iter().copied())
         .any(|target| match target {
-            NavTargetRef::Cell { rx, ry } => keeps_dummy(TargetKind::Cell(rx, ry)),
+            NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
+                keeps_dummy(TargetKind::Cell(rx, ry))
+            }
             _ => false,
         })
 }

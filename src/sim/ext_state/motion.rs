@@ -282,7 +282,9 @@ impl Simulation {
         let moving = crate::sim::movement::motion_query::is_moving(entity) == Some(true);
         let (other, cell) = match entity.navigation.nav_com() {
             Some(NavTargetRef::Object { id: target }) => (target, None),
-            Some(NavTargetRef::Cell { rx, ry }) => (0, Some((rx, ry))),
+            Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }) => {
+                (0, Some((rx, ry)))
+            }
             None => (0, None),
         };
         // Every Process entry completes a deferred destination setter first.

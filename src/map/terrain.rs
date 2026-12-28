@@ -447,6 +447,19 @@ fn rounded_lookup_cell(rx: f32, ry: f32) -> Option<(u16, u16)> {
     Some((rx.round() as u16, ry.round() as u16))
 }
 
+/// Resolve the visible authored surface inside a cell already picked by
+/// the tactical inverse. Input is in world pixels after camera and zoom.
+pub fn tactical_deck_hit(
+    spans: &crate::map::bridge_spans::BridgeSpans,
+    cell: (u16, u16),
+    (x, y): (f32, f32),
+) -> Option<(crate::map::bridge_spans::Deck, (f32, f32))> {
+    spans.decks(cell).rev().find_map(|deck| {
+        let (rx, ry) = screen_to_iso(x.floor(), y.floor() + f32::from(deck.level) * HEIGHT_STEP);
+        (rounded_lookup_cell(rx, ry) == Some(cell)).then_some((deck, (rx, ry)))
+    })
+}
+
 fn apply_tactical_bridge_inverse(
     input_x: f32,
     input_y: f32,
@@ -467,13 +480,8 @@ fn apply_tactical_bridge_inverse(
         && !spans.column((cell_rx, cell_ry)).is_empty()
     {
         // A lower span can be visible beyond the upper deck's footprint.
-        for d in spans.decks((cell_rx, cell_ry)).rev() {
-            let (rx, ry) = screen_to_iso(input_x, input_y + f32::from(d.level) * HEIGHT_STEP);
-            if rounded_lookup_cell(rx, ry) == Some((cell_rx, cell_ry)) {
-                return Some(TacticalInverseResult::Cell { rx, ry });
-            }
-        }
-        return None;
+        return tactical_deck_hit(spans, (cell_rx, cell_ry), (input_x, input_y))
+            .map(|(_, (rx, ry))| TacticalInverseResult::Cell { rx, ry });
     }
     let dir2 = tactical_bridge_neighbor(bridge_cells, cell_rx, cell_ry, DIR_EAST);
     let dir4 = tactical_bridge_neighbor(bridge_cells, cell_rx, cell_ry, DIR_SOUTH);

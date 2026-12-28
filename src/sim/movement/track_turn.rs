@@ -10,7 +10,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -103,8 +102,13 @@ impl Simulation {
         // before the turn observation, Process_Movement and Process_Track.
         // A quiet unit has no NavCom (`world::quiet_units`).
         if !self.quiet(id)
-            && matches!(entity.navigation.nav_com(), Some(NavTargetRef::Cell { rx, ry })
-                if (rx, ry) == (entity.position.rx(), entity.position.ry()))
+            && entity.navigation.nav_com().is_some_and(|target| {
+                target.reached_cell(
+                    (entity.position.rx(), entity.position.ry()),
+                    i16::from(entity.position.z()),
+                    status.on_bridge(),
+                )
+            })
         {
             track_navcom_stop(
                 self.playfield_bounds(),

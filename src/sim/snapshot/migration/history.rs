@@ -1352,6 +1352,15 @@ const HISTORY: &[Writer] = &[
             Fields("BridgeRuntimeState", &["span_changes"]),
         ],
     },
+    // Older pending commands and retained navigation targets have no selected deck.
+    Writer {
+        layout: 0xB09A_885D,
+        after: &[0xA1E9_AC75],
+        adds: &[
+            Variant("Command", "MoveToDeck"),
+            Variant("NavTargetRef", "Deck"),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

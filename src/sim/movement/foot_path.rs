@@ -132,6 +132,7 @@ struct FootSearchEntry<'a> {
     /// from one cell.
     previous: LastRealCell,
     start_level: i16,
+    destination: Option<crate::sim::components::NavTargetRef>,
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
     corridor_vehicle: Option<(u64, InternedId)>,
@@ -221,7 +222,9 @@ impl FootSearchEntry<'_> {
                     return None;
                 }
                 match e.navigation.nav_com() {
-                    Some(NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+                    Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }) => {
+                        Some((rx, ry))
+                    }
                     None => Some(pos),
                     Some(NavTargetRef::Object { id }) if any_friend => {
                         let target = &self.entities.get(id)?.position;
@@ -236,6 +239,9 @@ impl FootSearchEntry<'_> {
 impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     fn start_level(&self) -> Option<i16> {
         Some(self.start_level)
+    }
+    fn goal_deck_level(&self, cell: (u16, u16)) -> Option<i16> {
+        self.destination?.deck_level_at(cell)
     }
     fn corridor_window(&self) -> Option<u16> {
         self.corridor_window
@@ -310,7 +316,9 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
                             return None;
                         }
                         let target = match peer.navigation.nav_com() {
-                            Some(NavTargetRef::Cell { rx, ry }) => (rx, ry),
+                            Some(
+                                NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. },
+                            ) => (rx, ry),
                             None => (x, y),
                             _ => return None,
                         };
@@ -1563,6 +1571,7 @@ pub(super) fn foot_core_search(
         observations: std::cell::Cell::new(SearchObservations::default()),
         previous: LastRealCell::default(),
         start_level: i16::from(actor.position.z()),
+        destination: actor.navigation.nav_com(),
         train_pose: is_train.then(|| TrainSearchPose {
             facing_octant: dir_from_facing16(body_facing_current),
             level: ground_pose::position_world_coord(&actor.position).z
@@ -2144,6 +2153,16 @@ pub(crate) fn find_path_redirect(
     rules: &RuleSet,
 ) -> Result<Option<(i16, i16)>, String> {
     let target = ((destination.x / 256) as i16, (destination.y / 256) as i16);
+    // Native nearby-cell redirects have no layer. Keep the requested
+    // support for A* even if a vehicle is parked on the other deck.
+    if entities
+        .get(id)
+        .and_then(|actor| actor.navigation.nav_com())
+        .and_then(|nav| nav.deck_level_at((target.0 as u16, target.1 as u16)))
+        .is_some()
+    {
+        return Ok(None);
+    }
     let cell = resolved_terrain
         .ok_or("Find_Path goal requires map cells")?
         .native_cell_identity(target);

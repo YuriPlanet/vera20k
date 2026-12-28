@@ -235,38 +235,147 @@ fn elevated_bridge_engineer_crosses_under_a_higher_span_without_switching_decks(
     );
 }
 
+use super::entry_test_fixture::crossing_fixture;
+
+#[test]
+fn elevated_bridge_orders_roundtrip_and_stop_on_the_selected_deck() {
+    use super::bridge_orchestrator::repair_frame;
+    use crate::sim::command::{MEGAMISSION_SECONDARY_VALUE_OFFSET, MegaMissionRecord};
+    let (mut sim, rules, registry) = crossing_fixture();
+    let owner = sim.interner.intern("Americans");
+    for (x, y, level) in [(16, 13, 8), (12, 18, 4)] {
+        let id = sim
+            .spawn_object("MTNK", "Americans", x, y, 0, &rules)
+            .unwrap();
+        let order = Command::MoveToDeck {
+            entity_id: id,
+            target_rx: 16,
+            target_ry: 18,
+            level,
+        };
+        let record = sim.encode_megamission_record(owner, &order).unwrap();
+        assert_eq!(
+            sim.decode_native_command_record(&record, 0)
+                .unwrap()
+                .payload,
+            order
+        );
+        let mut bad = record.clone();
+        bad.payload_mut()[MEGAMISSION_SECONDARY_VALUE_OFFSET] = 128;
+        assert!(MegaMissionRecord::decode(&bad).is_none());
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::SynchronizedRecord { record },
+            Some(&rules)
+        ));
+        assert_eq!(
+            sim.substrate.entities.get(id).unwrap().navigation.nav_com(),
+            Some(NavTargetRef::Deck {
+                rx: 16,
+                ry: 18,
+                level
+            })
+        );
+        for _ in 0..250 {
+            repair_frame(&mut sim, &rules, &registry);
+        }
+        let actor = sim.substrate.entities.get(id).unwrap();
+        let p = actor.position;
+        assert_eq!((p.rx(), p.ry(), i16::from(p.z())), (16, 18, level));
+        assert!(actor.navigation.nav_com().is_none());
+    }
+}
+
+#[test]
+fn elevated_bridge_engineer_retains_a_lower_deck_destination() {
+    use super::bridge_orchestrator::repair_frame;
+    let (mut sim, rules, registry) = crossing_fixture();
+    let id = sim
+        .spawn_object("ENGINEER", "Americans", 12, 18, 0, &rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::MoveToDeck {
+            entity_id: id,
+            target_rx: 16,
+            target_ry: 18,
+            level: 4,
+        },
+        Some(&rules)
+    ));
+    let actor = sim.substrate.entities.get(id).unwrap();
+    let saved = crate::util::save_codec::serialize(&actor.navigation).unwrap();
+    let restored: crate::sim::movement::navcom::NavigationState =
+        crate::util::save_codec::deserialize(&saved).unwrap();
+    assert_eq!(
+        restored.nav_com(),
+        Some(NavTargetRef::Deck {
+            rx: 16,
+            ry: 18,
+            level: 4
+        })
+    );
+    for _ in 0..320 {
+        repair_frame(&mut sim, &rules, &registry);
+    }
+    let actor = sim.substrate.entities.get(id).unwrap();
+    let p = actor.position;
+    assert_eq!((p.rx(), p.ry(), p.z()), (16, 18, 4));
+    assert!(sim.substrate.entities.on_bridge(id));
+    assert!(actor.navigation.nav_com().is_none());
+}
+
+#[test]
+fn elevated_bridge_stale_order_does_not_redirect_to_other_deck() {
+    use super::bridge_orchestrator::apply_bridge_damage_events;
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    let (mut sim, rules, _) = crossing_fixture();
+    let id = sim
+        .spawn_object("MTNK", "Americans", 12, 18, 0, &rules)
+        .unwrap();
+    let go = |level| Command::MoveToDeck {
+        entity_id: id,
+        target_rx: 16,
+        target_ry: 18,
+        level,
+    };
+    assert!(!sim.apply_command("Americans", &go(6), Some(&rules)));
+    assert!(!sim.apply_command(
+        "Americans",
+        &Command::MoveToDeck {
+            entity_id: id,
+            target_rx: 16,
+            target_ry: 16,
+            level: 4,
+        },
+        Some(&rules)
+    ));
+    assert!(sim.apply_command("Americans", &go(4), Some(&rules)));
+    let hit = BridgeDamageEvent {
+        rx: 16,
+        ry: 18,
+        damage: 301,
+        warhead_ref: sim.interner.intern("SA"),
+        is_ion_cannon: true,
+        impact_z_leptons: 832,
+    };
+    assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+    assert!(!sim.apply_command("Americans", &go(8), Some(&rules)));
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().navigation.nav_com(),
+        Some(NavTargetRef::Deck {
+            rx: 16,
+            ry: 18,
+            level: 4
+        })
+    );
+}
+
 #[test]
 fn elevated_bridge_driving_and_collapse_preserve_the_other_level() {
     use super::bridge_orchestrator::{apply_bridge_damage_events, repair_frame};
-    use crate::map::bridge_spans::BridgeSpans;
     use crate::sim::bridge_state::BridgeDamageEvent;
-    use crate::sim::house_state::HouseState;
-    let (mut sim, rules, registry) = super::entry_test_fixture::fixture_with_rules(
-        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=400\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
-    );
-    let owner = sim.interner.intern("Americans");
-    let mut house = HouseState::new(owner, 0, None, false, 1000, 10);
-    house.set_player_control_for_test(true);
-    sim.houses.register(house);
-    let ini = IniFile::from_str(
-        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,13,18,19,18,4\n2=Wood,Y,16,14,16,21,8",
-    );
-    let t = sim.map.resolved_terrain.as_mut().unwrap();
-    for (x, y, z) in [(12, 18, 4), (20, 18, 4), (16, 13, 8), (16, 22, 8)] {
-        t.cell_mut_for_test(x, y).unwrap().level = z;
-    }
-    t.install_bridge_spans(
-        BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
-            .unwrap()
-            .unwrap(),
-    );
-    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
-        t,
-        true,
-        300,
-        (16, 16),
-    ));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    let (mut sim, rules, registry) = crossing_fixture();
     // Park a tank on the upper row first. The lower mover must be able
     // to enter that very same cell, including its reservation.
     let upper = sim

@@ -721,14 +721,17 @@ impl PlanningState {
 }
 
 impl PlanningNode {
-    fn target(&self) -> Option<MegaMissionTarget> {
+    fn first_record(&self) -> Option<&CommandRecord> {
         self.live_members
             .values()
             .next()
             .and_then(|actor| self.orders.get(actor))
             .and_then(|orders| orders.front())
             .map(|order| &order.record)
-            .and_then(planning_record_target)
+    }
+
+    fn target(&self) -> Option<MegaMissionTarget> {
+        self.first_record().and_then(planning_record_target)
     }
 
     /// `PlanningNodeClass::AddMember @ 0x00633FA0`'s node half: the member
@@ -956,6 +959,9 @@ pub fn encode_planning_order_record(
     // this auxiliary token, so the group retains one shared waypoint.
     let mut mission = MegaMissionRecord::decode(&record)?;
     if let MegaMissionOrder::Move { target_x, target_y }
+    | MegaMissionOrder::MoveToDeck {
+        target_x, target_y, ..
+    }
     | MegaMissionOrder::AttackMove {
         destination:
             MegaMissionTarget::Cell {
@@ -1549,7 +1555,10 @@ impl Simulation {
     pub fn planning_move_destination(&self, actor: u64) -> Option<(i16, i16)> {
         let order = planning_tail_node(&self.planning, actor)?.order(actor)?;
         match MegaMissionRecord::decode_planned(order)?.0.order {
-            MegaMissionOrder::Move { target_x, target_y } => Some((target_x, target_y)),
+            MegaMissionOrder::Move { target_x, target_y }
+            | MegaMissionOrder::MoveToDeck {
+                target_x, target_y, ..
+            } => Some((target_x, target_y)),
             MegaMissionOrder::AttackMove {
                 destination: MegaMissionTarget::Cell { x, y },
                 ..
@@ -3030,7 +3039,10 @@ fn prune_target(record: &CommandRecord) -> Option<MegaMissionTarget> {
     if record.opcode() != MEGAMISSION_OPCODE {
         return None;
     }
-    let offset = if record.payload()[MEGAMISSION_SECONDARY_KIND_OFFSET] != NULL_TARGET_KIND {
+    let offset = if !matches!(
+        record.payload()[MEGAMISSION_SECONDARY_KIND_OFFSET],
+        NULL_TARGET_KIND | crate::sim::command::DECK_LEVEL_KIND_V1
+    ) {
         MEGAMISSION_SECONDARY_VALUE_OFFSET
     } else {
         MEGAMISSION_DESTINATION_VALUE_OFFSET
@@ -3441,6 +3453,19 @@ fn planning_append(
     // (0x00638208, 0x00634290), before the disposition check 0x00638CE0:
     // the other members' events of a group append reach this.
     let frame = record.frame_stamp();
+    // A same-frame click can name the same cell on two distinct bridges.
+    // The native node index groups XY candidates; compare the ordered surface too.
+    let deck_level = |event: &CommandRecord| {
+        if event.payload()[MEGAMISSION_SECONDARY_KIND_OFFSET]
+            == crate::sim::command::DECK_LEVEL_KIND_V1
+            && let MegaMissionOrder::MoveToDeck { level, .. } =
+                MegaMissionRecord::decode_planned(event)?.0.order
+        {
+            return Some(level);
+        }
+        None
+    };
+    let requested_level = deck_level(record);
     let shared = planning
         .locations
         .get(&(cell, frame))
@@ -3450,6 +3475,7 @@ fn planning_append(
         .copied()
         .filter(|id| {
             planning.nodes[id].frame == frame
+                && planning.nodes[id].first_record().and_then(deck_level) == requested_level
                 && planning_node_house(entities, session, houses, planning, *id) == Some(group)
                 && planning_node_coords(
                     entities,
@@ -3881,7 +3907,11 @@ fn planning_promote_patrol(
         node.moves_promoted = true;
         for orders in node.orders.values_mut() {
             for order in orders {
-                if order.record.payload()[MEGAMISSION_ACTION_OFFSET] == 2 {
+                // An exact bridge stop must retain its move-only height token.
+                if order.record.payload()[MEGAMISSION_ACTION_OFFSET] == 2
+                    && order.record.payload()[MEGAMISSION_SECONDARY_KIND_OFFSET]
+                        != crate::sim::command::DECK_LEVEL_KIND_V1
+                {
                     order.record.payload_mut()[MEGAMISSION_ACTION_OFFSET] = 29;
                 }
             }

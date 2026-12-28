@@ -144,7 +144,7 @@ pub const fn action_is_ported(action_id: i32, ares: bool) -> bool {
 /// A member's NavCom as a team target, for `Distance`.
 pub(super) fn nav_target(nav: NavTargetRef) -> TeamTarget {
     match nav {
-        NavTargetRef::Cell { rx, ry } => TeamTarget::Cell {
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => TeamTarget::Cell {
             x: rx as i16,
             y: ry as i16,
         },

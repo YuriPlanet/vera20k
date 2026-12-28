@@ -640,7 +640,9 @@ pub(super) fn foot_land_zone_clear(
         object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
     });
     let (requested, object) = match destination {
-        NavTargetRef::Cell { rx, ry } => ((rx as i16, ry as i16), None),
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
+            ((rx as i16, ry as i16), None)
+        }
         NavTargetRef::Object { id: object } => {
             let Some(center) = fire_location_center(
                 entities,
@@ -728,7 +730,10 @@ pub(super) fn foot_land_zone_clear(
                 && status.is_object_alive()
                 && !status.in_limbo()
                 && match (object, other.navigation.nav_com()) {
-                    (None, Some(NavTargetRef::Cell { rx, ry })) => {
+                    (
+                        None,
+                        Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }),
+                    ) => {
                         resolved_terrain.map_or((rx, ry) == (cell.0 as u16, cell.1 as u16), |t| {
                             use crate::map::cell_index::NativeCellIdentity;
                             //4DDDBF compares retained pointers. Do not
@@ -838,7 +843,7 @@ pub(super) fn finish_fly_layer_transition(
                     Some(NavTargetRef::Object { id }) => {
                         e.seldom.radio_contacts.slot(0) != Some(id)
                     }
-                    Some(NavTargetRef::Cell { .. }) => true,
+                    Some(NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. }) => true,
                     None => false,
                 }
         }) {

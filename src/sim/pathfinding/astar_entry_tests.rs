@@ -219,25 +219,43 @@ fn elevated_bridge_crossing_keeps_exact_height_and_rejects_midspan_turns() {
             .unwrap()
             .unwrap(),
     );
-    struct Entry(i16);
+    struct Entry(i16, Option<i16>, bool);
     impl SearchFootEntry for Entry {
         fn start_level(&self) -> Option<i16> {
             Some(self.0)
+        }
+        fn goal_deck_level(&self, _: (u16, u16)) -> Option<i16> {
+            self.1
         }
         fn classify(&self, q: SearchEntryQuery) -> Result<u8, String> {
             let SearchEntryCandidate::CopiedCoord(p) = q.candidate else {
                 return Ok(7);
             };
-            Ok(if p.0 == 16 || p.1 == 16 { 0 } else { 7 })
+            let outer =
+                (p.0 == 9 && (9..=16).contains(&p.1)) || (p.1 == 9 && (9..=16).contains(&p.0));
+            Ok(if p.0 == 16 || p.1 == 16 || (self.2 && outer) {
+                0
+            } else {
+                7
+            })
         }
     }
-    let search = |t: &ResolvedTerrainGrid, a, b, z, layer| {
+    let exact = |t: &ResolvedTerrainGrid, a, b, z, layer, level| {
         let grid = PathGrid::from_resolved_terrain(t);
-        let entry = Entry(z);
+        let entry = Entry(z, level, layer == MovementLayer::Bridge && level.is_some());
         let mut opt = AStarOptions::new(&entry);
         opt.resolved_terrain = Some(t);
         astar_search(&grid, a, layer, b, &opt)
     };
+    let search = |t: &ResolvedTerrainGrid, a, b, z, layer| exact(t, a, b, z, layer, None);
+    let crossing = |t: &ResolvedTerrainGrid, level| {
+        exact(t, (9, 16), (16, 16), 4, MovementLayer::Ground, Some(level))
+    };
+    assert_eq!(
+        crossing(&terrain, 4).unwrap().last().unwrap().path_height(),
+        4
+    );
+    assert!(crossing(&terrain, 8).is_err());
     for (a, b, z) in [((9, 16), (23, 16), 4), ((16, 9), (16, 23), 8)] {
         let route = search(&terrain, a, b, z, MovementLayer::Ground).unwrap();
         assert_eq!(route.len(), 15);
@@ -249,6 +267,48 @@ fn elevated_bridge_crossing_keeps_exact_height_and_rejects_midspan_turns() {
         assert!(search(&terrain, (16, 16), a, z, MovementLayer::Bridge).is_ok());
     }
     assert!(search(&terrain, (9, 16), (16, 23), 4, MovementLayer::Ground).is_err());
+    // The exact same XY is a real trip if the banks are joined by a
+    // walkable approach. It must leave the first bridge and re-enter.
+    let mut linked = terrain.clone();
+    for n in 9..=16 {
+        linked.cell_mut_for_test(9, n).unwrap().level = (20 - n).min(8) as u8;
+        linked.cell_mut_for_test(n, 9).unwrap().level = 8;
+    }
+    let around = exact(
+        &linked,
+        (16, 16),
+        (16, 16),
+        4,
+        MovementLayer::Bridge,
+        Some(8),
+    )
+    .unwrap();
+    assert_eq!(around.first().unwrap().path_height(), 4);
+    assert_eq!(around.last().unwrap().path_height(), 8);
+    let transitions = around
+        .windows(2)
+        .filter(|pair| pair[0].layer != pair[1].layer)
+        .collect::<Vec<_>>();
+    assert_eq!(transitions.len(), 2, "{around:?}");
+    let exit = &transitions[0][1];
+    let entry = &transitions[1][0];
+    assert_eq!(
+        (exit.rx, exit.ry, exit.path_height()),
+        (9, 16, 4),
+        "{around:?}"
+    );
+    // The upper approach is level across two cells. A diagonal step
+    // through the adjacent lane is as valid as the centre of the bank.
+    assert!(
+        matches!((entry.rx, entry.ry, entry.path_height()), (15 | 16, 9, 8)),
+        "{around:?}"
+    );
+    assert!(
+        around.iter().any(|step| (step.rx, step.ry) == (9, 13)
+            && step.layer == MovementLayer::Ground
+            && step.path_height() == 7),
+        "{around:?}"
+    );
     let row = terrain
         .bridge_spans()
         .unwrap()
@@ -256,6 +316,7 @@ fn elevated_bridge_crossing_keeps_exact_height_and_rejects_midspan_turns() {
         .unwrap()
         .section;
     terrain.damage_span_section(row, true);
+    assert!(crossing(&terrain, 4).is_err());
     assert!(search(&terrain, (9, 16), (23, 16), 4, MovementLayer::Ground).is_err());
     assert!(search(&terrain, (16, 9), (16, 23), 8, MovementLayer::Ground).is_ok());
 }

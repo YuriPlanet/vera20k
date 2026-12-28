@@ -1347,7 +1347,10 @@ fn fused_team_plan(
                                 if near {
                                     if is_move {
                                         let nav_ok = match nav {
-                                            Some(NavTargetRef::Cell { rx, ry }) => terrain
+                                            Some(
+                                                NavTargetRef::Cell { rx, ry }
+                                                | NavTargetRef::Deck { rx, ry, .. },
+                                            ) => terrain
                                                 .native_fixed_cell_index(rx as i16, ry as i16)
                                                 .is_some(),
                                             _ => true,

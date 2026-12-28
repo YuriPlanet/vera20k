@@ -169,6 +169,7 @@ impl Scene {
     fn nav(&self, nav: Option<NavTargetRef>) -> Value {
         match nav {
             None => Value::Null,
+            Some(NavTargetRef::Deck { .. }) => panic!("unexpected deck in native fixture"),
             Some(NavTargetRef::Cell { rx, ry }) => json!([rx, ry]),
             Some(NavTargetRef::Object { id }) => self.name(Some(id)),
         }

@@ -20,6 +20,44 @@ pub fn fixture() -> (
     fixture_with_rules("")
 }
 
+/// The local player may approach (16, 18) from either bank, on two
+/// independent spans. Shared by tactical input and live simulation tests.
+pub fn crossing_fixture() -> (
+    Simulation,
+    RuleSet,
+    crate::rules::overlay_types::OverlayTypeRegistry,
+) {
+    use crate::map::bridge_spans::BridgeSpans;
+    use crate::sim::house_state::HouseState;
+    let (mut sim, rules, registry) = fixture_with_rules(
+        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=400\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    );
+    let owner = sim.interner.intern("Americans");
+    let mut house = HouseState::new(owner, 0, None, false, 1000, 10);
+    house.set_player_control_for_test(true);
+    sim.houses.register(house);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,13,18,19,18,4\n2=Wood,Y,16,14,16,21,8",
+    );
+    let t = sim.map.resolved_terrain.as_mut().unwrap();
+    for (x, y, z) in [(12, 18, 4), (20, 18, 4), (16, 13, 8), (16, 22, 8)] {
+        t.cell_mut_for_test(x, y).unwrap().level = z;
+    }
+    t.install_bridge_spans(
+        BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+            .unwrap()
+            .unwrap(),
+    );
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        t,
+        true,
+        300,
+        (16, 16),
+    ));
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    (sim, rules, registry)
+}
+
 pub fn fixture_with_rules(
     extra: &str,
 ) -> (

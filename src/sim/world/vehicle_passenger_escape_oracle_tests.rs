@@ -130,7 +130,9 @@ fn state(sim: &Simulation, id: u64) -> Value {
     let position = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
     let nav = entity.navigation.nav_com().map(|nav| match nav {
         NavTargetRef::Cell { rx, ry } => [rx, ry],
-        NavTargetRef::Object { .. } => panic!("unexpected object NavCom"),
+        NavTargetRef::Object { .. } | NavTargetRef::Deck { .. } => {
+            panic!("unexpected object NavCom")
+        }
     });
     // The native Drive destination is a zero CoordStruct when Rust has None.
     let destination = entity

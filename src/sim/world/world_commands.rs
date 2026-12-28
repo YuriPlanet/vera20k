@@ -506,6 +506,7 @@ impl Simulation {
             ),
             Command::Scatter { .. }
             | Command::Move { .. }
+            | Command::MoveToDeck { .. }
             | Command::MoveToObject { .. }
             | Command::Stop { .. }
             | Command::Attack { .. }
@@ -1137,6 +1138,27 @@ impl Simulation {
                     frame_effects,
                 )
                 .result(),
+            Command::MoveToDeck {
+                entity_id,
+                target_rx,
+                target_ry,
+                level,
+            } => {
+                if !self.accepts_deck_move(*entity_id, (*target_rx, *target_ry), *level) {
+                    return Err(CommandRefusal::Other);
+                }
+                self.apply_megamission_with_deck(
+                    *entity_id,
+                    MissionType::Move,
+                    None,
+                    Some(combat::TargetKind::Cell(*target_rx, *target_ry)),
+                    auxiliary,
+                    Some(*level),
+                    rules,
+                    frame_effects,
+                )
+                .result()
+            }
             Command::MoveToObject {
                 entity_id,
                 target_id,
@@ -3365,6 +3387,57 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> MegaMissionExecution {
+        self.apply_megamission_with_deck(
+            entity_id,
+            mission,
+            target,
+            destination,
+            auxiliary,
+            None,
+            rules,
+            frame_effects,
+        )
+    }
+
+    /// Both click generation and command execution check the live support.
+    /// A delayed command must never fall back to the surviving bridge.
+    pub fn accepts_deck_move(&self, id: u64, cell: (u16, u16), level: i16) -> bool {
+        use crate::rules::locomotor_type::LocomotorKind;
+        self.map
+            .resolved_terrain
+            .as_ref()
+            .and_then(|t| t.bridge_spans())
+            .and_then(|s| s.walkable_deck(cell, level))
+            .is_some()
+            && self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|e| e.locomotor.as_ref())
+                .is_some_and(|l| {
+                    matches!(
+                        l.active_kind(),
+                        LocomotorKind::Drive | LocomotorKind::Walk | LocomotorKind::Mech
+                    )
+                })
+    }
+
+    fn apply_megamission_with_deck(
+        &mut self,
+        entity_id: u64,
+        mission: MissionType,
+        target: Option<combat::TargetKind>,
+        destination: Option<combat::TargetKind>,
+        auxiliary: MegaMissionTarget,
+        deck_level: Option<i16>,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> MegaMissionExecution {
+        use crate::sim::components::NavTargetRef;
+        let nav_target = |target| match (target, deck_level) {
+            (combat::TargetKind::Cell(rx, ry), Some(level)) => NavTargetRef::Deck { rx, ry, level },
+            _ => NavTargetRef::from(target),
+        };
         // A capture after issue does not revoke an event. Event4C7353 queues
         // Move and clears Target before the class applies its own refusal.
         // Infantry51AA40 tests human Doing; Unit741970 tests deployment
@@ -3538,7 +3611,7 @@ impl Simulation {
             );
             if let Err(cause) = self.assign_destination_represented(
                 entity_id,
-                destination.map(Into::into),
+                destination.map(nav_target),
                 rules,
                 frame_effects,
             ) {
@@ -3576,7 +3649,7 @@ impl Simulation {
         );
         if let Err(cause) = self.assign_destination_represented(
             entity_id,
-            destination.map(Into::into),
+            destination.map(nav_target),
             rules,
             frame_effects,
         ) {

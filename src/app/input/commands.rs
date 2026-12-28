@@ -1301,6 +1301,7 @@ pub fn encode_ordinary_local_command(
     } = envelope;
     match payload {
         Command::Move { .. }
+        | Command::MoveToDeck { .. }
         | Command::MoveToObject { .. }
         | Command::Attack { .. }
         | Command::ForceAttackCell { .. }

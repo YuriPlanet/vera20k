@@ -883,6 +883,11 @@ pub trait SearchFootEntry {
     fn start_level(&self) -> Option<i16> {
         None
     }
+    /// Only the actual ordered cell carries a level. Intermediate searches
+    /// (approach, followers, partial paths) choose their own heights.
+    fn goal_deck_level(&self, _cell: (u16, u16)) -> Option<i16> {
+        None
+    }
     /// How many directions the mover can consume before asking again.
     /// Only movers opting into partial refinement may return a window.
     fn corridor_window(&self) -> Option<u16> {
@@ -1001,6 +1006,9 @@ pub trait SearchFootEntry {
 impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     fn start_level(&self) -> Option<i16> {
         (**self).start_level()
+    }
+    fn goal_deck_level(&self, cell: (u16, u16)) -> Option<i16> {
+        (**self).goal_deck_level(cell)
     }
     #[inline]
     fn corridor_window(&self) -> Option<u16> {
@@ -1293,28 +1301,39 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
         .and_then(|s| s.at_level(start, foot_entry.start_level()?))
         .map(|d| d.level)
         .or_else(|| corrected_deck(start, start_cell));
+    let ordered_deck = match foot_entry.goal_deck_level(goal) {
+        Some(level) => Some(
+            spans
+                .and_then(|s| s.walkable_deck(goal, level))
+                .ok_or(PathSearchFailure::CellSearchExhausted)?
+                .level,
+        ),
+        None => None,
+    };
     let (mut start_height, goal_height) = initial_search_heights(
         start_cell,
         start_layer,
         goal_cell,
         [
             start_deck,
-            spans
-                .and_then(|s| {
-                    let start_level = if start_layer == MovementLayer::Bridge {
-                        start_deck?
-                    } else {
-                        start_cell.signed_level()
-                    };
-                    // Cell orders have no Z. Keep the current span when the goal
-                    // lies on it, otherwise prefer a deck matching the approach.
-                    let goal_deck = s.at_level(goal, start_level)?;
-                    if start_layer == MovementLayer::Bridge {
-                        s.deck(start, goal_deck.section.span)?;
-                    }
-                    Some(goal_deck.level)
-                })
-                .or_else(|| corrected_deck(goal, goal_cell)),
+            ordered_deck.or_else(|| {
+                spans
+                    .and_then(|s| {
+                        let start_level = if start_layer == MovementLayer::Bridge {
+                            start_deck?
+                        } else {
+                            start_cell.signed_level()
+                        };
+                        // Cell orders have no Z. Keep the current span when the goal
+                        // lies on it, otherwise prefer a deck matching the approach.
+                        let goal_deck = s.at_level(goal, start_level)?;
+                        if start_layer == MovementLayer::Bridge {
+                            s.deck(start, goal_deck.section.span)?;
+                        }
+                        Some(goal_deck.level)
+                    })
+                    .or_else(|| corrected_deck(goal, goal_cell))
+            }),
         ],
     );
     // AStar_main_loop 0x00429B64..0x00429BB0: Location.Z / LevelHeight is

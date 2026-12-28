@@ -594,6 +594,69 @@ fn dispatch_context_order_in_sim(
     )
 }
 
+#[cfg(all(test, tests_app_input_a_c))]
+#[test]
+fn bridge_click_tests_dispatch_the_visible_level_through_the_move_record() {
+    use crate::app::match_runtime::sim_tick::{tactical_cells, world_point_to_cell};
+    use crate::sim::vision_fixtures::FogStateFixtures;
+    let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::crossing_fixture();
+    let owner = sim.intern("Americans");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(33, 33);
+    sim.fog_mut_for_test().reveal_all_for_owner(owner);
+    let id = sim
+        .spawn_object("MTNK", "Americans", 12, 18, 0, &rules)
+        .unwrap();
+    sim.entities_mut_for_test().set_selected_for_test(id, true);
+    for level in [4, 8] {
+        let (x, y) = crate::map::terrain::iso_to_screen(16, 18, level);
+        let point = (x + 30.25, y + 15.75);
+        let cell = world_point_to_cell(point.0, point.1, tactical_cells(&sim));
+        assert_eq!(cell, (16, 18));
+        let click = ClickInputs {
+            config: &crate::app::config::Config::new(None),
+            painted_anchors: &PaintedAnchors::default(),
+            sandbox_full_visibility: true,
+            target: ContextOrderTarget::ScreenPoint(point.0, point.1),
+            raw_cell: cell,
+            world_point: Some(point),
+            modifier: OrderModifier::Normal,
+            force_move_key: false,
+            force_fire_key: false,
+            order_mode: OrderMode::Move,
+            owner: "Americans".into(),
+            owner_id: owner,
+            translucent_viewer: None,
+            selected_ids: vec![id],
+            select_friendly_clicks: false,
+            planning: false,
+            formation_locks: &crate::app::input::formation_lock::FormationLocks::default(),
+        };
+        let ContextDispatchResult::Finish { queued, .. } =
+            dispatch_context_order_in_sim(&sim, &rules, &click)
+        else {
+            panic!("expected move on deck {level}");
+        };
+        let issued = queued
+            .iter()
+            .find(|e| matches!(e.payload, Command::MoveToDeck { .. }))
+            .unwrap_or_else(|| panic!("deck {level}, orders {queued:?}"));
+        let decoded =
+            crate::app::input::commands::roundtrip_ordinary_local_megamission(&sim, issued.clone())
+                .unwrap();
+        assert_eq!(
+            decoded.payload,
+            Command::MoveToDeck {
+                entity_id: id,
+                target_rx: 16,
+                target_ry: 18,
+                level: i16::from(level),
+            }
+        );
+    }
+}
+
 fn foot_shrouded(
     sim: &Simulation,
     rules: &RuleSet,
@@ -1947,6 +2010,17 @@ fn dispatch_mobile_ground_and_object_orders(
         )
     })
     .flatten();
+    // Resolve the same projected diamond as the camera. Radar, contacts,
+    // clamped destinations and object actions have no clicked surface.
+    let deck = click.world_point.and_then(|point| {
+        if resolved.hover_object.is_some()
+            || click.raw_cell != (resolved.target_rx, resolved.target_ry)
+        {
+            return None;
+        }
+        let spans = sim.resolved_terrain()?.bridge_spans()?;
+        crate::map::terrain::tactical_deck_hit(spans, click.raw_cell, point).map(|(deck, _)| deck)
+    });
     let selected_units = std::mem::take(&mut acc.selected_units);
     for stable_id in selected_units {
         let payload = if let Some(target_id) = attack_target {
@@ -2132,8 +2206,31 @@ fn dispatch_mobile_ground_and_object_orders(
                 }
             }
         };
-        acc.queued
-            .push(CommandEnvelope::new(click.owner_id, resolved.execute_tick, payload));
+        let payload = match (payload, deck) {
+            (
+                Command::Move {
+                    entity_id,
+                    target_rx,
+                    target_ry,
+                },
+                Some(deck),
+            ) if (target_rx, target_ry) == click.raw_cell
+                && sim.accepts_deck_move(entity_id, click.raw_cell, deck.level) =>
+            {
+                Command::MoveToDeck {
+                    entity_id,
+                    target_rx,
+                    target_ry,
+                    level: deck.level,
+                }
+            }
+            (order, _) => order,
+        };
+        acc.queued.push(CommandEnvelope::new(
+            click.owner_id,
+            resolved.execute_tick,
+            payload,
+        ));
     }
 
     let fallback_consumed = acc.consumed_attack_action;

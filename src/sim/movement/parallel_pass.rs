@@ -1423,11 +1423,13 @@ fn compute_track(
 
     // Outer `process_track_turn`: same-cell Cell NavCom stops via world callbacks.
     if !quiet
-        && matches!(
-            entity.navigation.nav_com(),
-            Some(NavTargetRef::Cell { rx, ry })
-                if (rx, ry) == (entity.position.rx(), entity.position.ry())
-        )
+        && entity.navigation.nav_com().is_some_and(|target| {
+            target.reached_cell(
+                (entity.position.rx(), entity.position.ry()),
+                i16::from(entity.position.z()),
+                status.on_bridge(),
+            )
+        })
     {
         return MovePlan::Deferred;
     }
@@ -1474,7 +1476,7 @@ fn compute_track(
                 return tail(TrackStop::Idle);
             }
             let coord = match target {
-                NavTargetRef::Cell { rx, ry } => {
+                NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
                     let Some(terrain) = view.entry.terrain else {
                         return MovePlan::Deferred;
                     };
@@ -1511,7 +1513,7 @@ fn compute_track(
                     coord
                 }
             };
-            let dest = super::navcom::adjusted_destination(coord, view.entry.terrain);
+            let dest = super::navcom::adjusted_destination(Some(target), coord, view.entry.terrain);
             return MovePlan::Pure {
                 slot,
                 update: PureMove::TrackSetDest {

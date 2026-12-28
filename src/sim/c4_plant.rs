@@ -551,7 +551,9 @@ fn nav_com_cell_is_water(
     };
     let cells = NativeCellQuery::canonical(terrain);
     let target = match nav_com {
-        NavTargetRef::Cell { rx, ry } => TargetKind::Cell(rx, ry),
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
+            TargetKind::Cell(rx, ry)
+        }
         NavTargetRef::Object { id } => TargetKind::Entity(id),
     };
     crate::sim::movement::ground_pose::target_get_coords(

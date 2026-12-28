@@ -2604,7 +2604,7 @@ fn aircraft_move_here(
             .get(id)
             .filter(|entity| entity.category().is_structure())
             .map(|_| id),
-        NavTargetRef::Cell { .. } => None,
+        NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. } => None,
     });
     let mission = match dock {
         Some(dock) => {
@@ -2928,7 +2928,9 @@ fn foot_move_here(
     // toward zero; the receiver's is its Location's (`vt+0x1B8`).
     let terrain = resolved_terrain;
     let target_cell = payload.target.and_then(|target| match target {
-        NavTargetRef::Cell { rx, ry } => Some((i32::from(rx), i32::from(ry))),
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
+            Some((i32::from(rx), i32::from(ry)))
+        }
         NavTargetRef::Object { id } => {
             let (target_entity, target_status) = entities.get_with_status(id)?;
             let coords = crate::sim::movement::ground_pose::object_get_coords(

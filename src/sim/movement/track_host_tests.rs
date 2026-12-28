@@ -557,6 +557,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         };
         let nav = |target: Option<NavTargetRef>| match target {
             None => Value::Null,
+            Some(NavTargetRef::Deck { .. }) => panic!("unexpected deck in native fixture"),
             Some(NavTargetRef::Cell { rx, ry }) => json!([rx, ry]),
             Some(NavTargetRef::Object { id }) => name(Some(id)),
         };

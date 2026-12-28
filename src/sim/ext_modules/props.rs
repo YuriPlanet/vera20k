@@ -325,7 +325,9 @@ impl Reader<'_> {
             },
             "Destination" => match entity.navigation.nav_com() {
                 None => 0,
-                Some(NavTargetRef::Cell { rx, ry }) => cell_ref(rx, ry),
+                Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }) => {
+                    cell_ref(rx, ry)
+                }
                 Some(NavTargetRef::Object { id }) => id as i64,
             },
             "WeaponReady" => i64::from(

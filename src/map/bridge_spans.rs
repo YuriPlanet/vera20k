@@ -447,6 +447,10 @@ impl BridgeSpans {
     pub fn at_level(&self, p: Point, level: i16) -> Option<Deck> {
         self.decks(p).find(|d| d.level == level)
     }
+    pub fn walkable_deck(&self, p: Point, level: i16) -> Option<Deck> {
+        self.at_level(p, level)
+            .filter(|deck| deck.slot != BridgeStampSlot::Forward2)
+    }
     pub fn below(&self, p: Point, level: i16) -> Option<Deck> {
         self.decks(p).rev().find(|d| d.level < level)
     }
@@ -603,6 +607,13 @@ Size=0,0,32,32
                 TacticalInverseResult::Cell { rx: 32., ry: 32. },
                 "deck {z}"
             );
+            let hit = crate::map::terrain::tactical_deck_hit(
+                grid.bridge_spans().unwrap(),
+                (32, 32),
+                (x + 30.75, y + 15.5),
+            )
+            .unwrap();
+            assert_eq!(hit.0.level, i16::from(z));
         }
     }
 

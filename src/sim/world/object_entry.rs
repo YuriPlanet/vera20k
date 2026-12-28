@@ -1090,7 +1090,10 @@ impl<'a> EntryMover<'a> {
         };
         let nav_com_cell = if infantry_tests_targets {
             match (nav_com, live.terrain) {
-                (Some(NavTargetRef::Cell { rx, ry }), Some(terrain)) => Some(
+                (
+                    Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }),
+                    Some(terrain),
+                ) => Some(
                     terrain
                         .native_fixed_cell_index(rx as i16, ry as i16)
                         .map(Cell::Real)

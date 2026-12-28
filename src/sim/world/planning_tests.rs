@@ -227,6 +227,50 @@ fn native_loop_consumption_rotates_head_and_updates_pending() {
 }
 
 #[test]
+fn bridge_planning_keeps_same_frame_stops_on_different_levels_distinct() {
+    use crate::sim::command::{MegaMissionOrder, MegaMissionRecord};
+    let (mut sim, rules, owner) = fixture();
+    for (entity_id, level) in [(1, 4), (2, 8)] {
+        let cmd = Command::MoveToDeck {
+            entity_id,
+            target_rx: 12,
+            target_ry: 15,
+            level,
+        };
+        let record = encode_planning_order_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            owner,
+            &cmd,
+            None,
+        )
+        .unwrap();
+        apply(&mut sim, &rules, record);
+        assert_eq!(sim.planning_move_destination(entity_id), Some((12, 15)));
+    }
+    assert_eq!(sim.planning.nodes.len(), 2);
+    let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
+    apply(&mut sim, &rules, commit);
+    for (entity_id, level) in [(1, 4), (2, 8)] {
+        let path = &sim.planning.paths[&entity_id];
+        let record = path
+            .current
+            .as_ref()
+            .or_else(|| sim.planning.nodes[&path.nodes[0]].order(entity_id))
+            .unwrap();
+        assert_eq!(
+            MegaMissionRecord::decode_planned(record).unwrap().0.order,
+            MegaMissionOrder::MoveToDeck {
+                target_x: 12,
+                target_y: 15,
+                level
+            }
+        );
+    }
+}
+
+#[test]
 fn edit_append_commit_preserves_missions_and_shares_same_frame_nodes() {
     let (mut sim, rules, owner) = fixture();
     let before = sim.substrate.entities.mission(1).unwrap();

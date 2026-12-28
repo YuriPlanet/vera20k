@@ -280,6 +280,9 @@ pub const CELL_TARGET_KIND: u8 = 0x0b;
 /// VERA orders v1. The kind distinguishes two cell words from every
 /// retail token, including noncanonical signed values in old recordings.
 pub const EXTENDED_CELL_TARGET_KIND_V1: u8 = 0x8b;
+/// Only MOVE may use this secondary token. The destination remains a native
+/// (or extended) cell, leaving the planning auxiliary token independent.
+pub const DECK_LEVEL_KIND_V1: u8 = 0x8c;
 pub const NULL_TARGET_KIND: u8 = 0;
 const MOVE_ACTION: u8 = 2;
 const AREA_GUARD_ACTION: u8 = 11;
@@ -1552,6 +1555,11 @@ pub enum MegaMissionOrder {
         target_x: i16,
         target_y: i16,
     },
+    MoveToDeck {
+        target_x: i16,
+        target_y: i16,
+        level: i16,
+    },
     /// Move with an object as its destination token, which the object
     /// receiver `0x004D74E0` sends (`0x004D7C76`).
     MoveToObject {
@@ -1665,7 +1673,10 @@ impl MegaMissionRecord {
                 target,
                 destination,
             } => (29, target, destination),
-            MegaMissionOrder::Move { target_x, target_y } => (
+            MegaMissionOrder::Move { target_x, target_y }
+            | MegaMissionOrder::MoveToDeck {
+                target_x, target_y, ..
+            } => (
                 MOVE_ACTION,
                 MegaMissionTarget::Null,
                 MegaMissionTarget::Cell {
@@ -1687,7 +1698,10 @@ impl MegaMissionRecord {
                 destination,
             } => (mission as u8, target, destination),
         };
-        let (target_value, target_kind) = target.order_token()?;
+        let (target_value, target_kind) = match self.order {
+            MegaMissionOrder::MoveToDeck { level, .. } => (i32::from(level), DECK_LEVEL_KIND_V1),
+            _ => target.order_token()?,
+        };
         let (destination_value, destination_kind) = destination.order_token()?;
         let (auxiliary_value, auxiliary_kind) = match self.auxiliary {
             MegaMissionTarget::Null => (self.source_id, NULL_TARGET_KIND),
@@ -1751,10 +1765,16 @@ impl MegaMissionRecord {
         if payload[MEGAMISSION_SOURCE_KIND_OFFSET] != ABSTRACT_OBJECT_TARGET_KIND {
             return None;
         }
-        let target = MegaMissionTarget::from_order_token(
-            secondary,
-            payload[MEGAMISSION_SECONDARY_KIND_OFFSET],
-        )?;
+        let secondary_kind = payload[MEGAMISSION_SECONDARY_KIND_OFFSET];
+        let deck = secondary_kind == DECK_LEVEL_KIND_V1;
+        let target = if deck {
+            if action != MOVE_ACTION || !(4..=127).contains(&secondary) {
+                return None;
+            }
+            MegaMissionTarget::Null
+        } else {
+            MegaMissionTarget::from_order_token(secondary, secondary_kind)?
+        };
         let destination = MegaMissionTarget::from_order_token(
             destination,
             payload[MEGAMISSION_DESTINATION_KIND_OFFSET],
@@ -1780,6 +1800,14 @@ impl MegaMissionRecord {
                 target,
                 destination,
             },
+            (MOVE_ACTION, _, MegaMissionTarget::Cell { x, y }) if deck => {
+                MegaMissionOrder::MoveToDeck {
+                    target_x: x,
+                    target_y: y,
+                    level: secondary as i16,
+                }
+            }
+            _ if deck => return None,
             (MOVE_ACTION, MegaMissionTarget::Null, MegaMissionTarget::Cell { x, y }) => {
                 MegaMissionOrder::Move {
                     target_x: x,
@@ -2217,6 +2245,14 @@ pub enum Command {
     /// The issuing House's picks while it still chooses (0x39), shown to
     /// observers, watchers and replays, and accepted when the time runs out.
     DropshipDraft { picks: Vec<u8>, base: Vec<u8> },
+    /// A tactical click on an authored bridge. (cell, level) uniquely
+    /// identifies a deck, even when its section subsequently disappears.
+    MoveToDeck {
+        entity_id: u64,
+        target_rx: u16,
+        target_ry: u16,
+        level: i16,
+    },
 }
 
 /// A local selection clears first, removes individual members, then
@@ -2282,6 +2318,7 @@ impl Command {
             | Self::Select { .. }
             | Self::SelectGesture { .. }
             | Self::Move { .. }
+            | Self::MoveToDeck { .. }
             | Self::MoveToObject { .. }
             | Self::Stop { .. }
             | Self::Attack { .. }
@@ -2341,6 +2378,7 @@ impl Command {
             | Self::CancelPaidSuperWeapon { .. } => false,
             Self::PlanningRecord { .. }
             | Self::Move { .. }
+            | Self::MoveToDeck { .. }
             | Self::MoveToObject { .. }
             | Self::Stop { .. }
             | Self::Attack { .. }
@@ -2414,6 +2452,7 @@ impl Command {
     pub fn megamission_actor(&self) -> Option<u64> {
         match self {
             Self::Move { entity_id, .. }
+            | Self::MoveToDeck { entity_id, .. }
             | Self::MoveToObject { entity_id, .. }
             | Self::AttackMove { entity_id, .. }
             | Self::Guard { entity_id, .. }
