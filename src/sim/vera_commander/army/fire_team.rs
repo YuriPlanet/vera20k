@@ -200,6 +200,52 @@ pub(super) fn waiting(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, u:
             })
 }
 
+/// Unit CAN_LOAD rejects a vehicle whose center is over a building,
+/// including walkable factory exits. Keep the same post while approaching.
+pub(super) fn loading_post(
+    sim: &Simulation,
+    profiles: &Profiles,
+    state: &ArmyState,
+    orders: &Orders<'_>,
+    u: &Own,
+) -> (u16, u16) {
+    let clear = |at: (u16, u16)| {
+        sim.occupancy()
+            .first_building_on_layer(at.0, at.1, MovementLayer::Ground)
+            .is_none()
+    };
+    if let Some(last) = state.orders.get(&u.id).filter(|o| o.kind == GUARD_AREA) {
+        let old = decode_cell_key(last.target);
+        if distance_sq(old, u.cell) <= 36
+            && clear(old)
+            && (old == u.cell || !orders.blocks_ground_cell(old, false))
+        {
+            return old;
+        }
+    }
+    if clear(u.cell) {
+        return u.cell;
+    }
+    let (x, y) = u.cell;
+    (1i16..=4)
+        .find_map(|r| {
+            (-r..=r)
+                .flat_map(|dx| (-r..=r).map(move |dy| (dx, dy)))
+                .filter(|(dx, dy)| dx.abs().max(dy.abs()) == r)
+                .filter_map(|(dx, dy)| Some((x.checked_add_signed(dx)?, y.checked_add_signed(dy)?)))
+                .filter(|&at| {
+                    clear(at)
+                        && !orders.blocks_ground_cell(at, false)
+                        && sim.occupancy().get(at.0, at.1).is_none_or(|occ| {
+                            occ.iter_layer(MovementLayer::Ground).next().is_none()
+                        })
+                        && unit_reaches(sim, profiles, u, at, 0)
+                })
+                .min_by_key(|&at| distance_sq(at, u.cell))
+        })
+        .unwrap_or(u.cell)
+}
+
 /// Keep a home crew together until it boards. Suppressing later orders alone
 /// would still let a defense or ferry planner count these units and remove
 /// them from the pool that renews their seat.
@@ -506,7 +552,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_parked_vehicle_does_not_need_another_stop_until_it_moves() {
+    fn a_local_loading_post_is_issued_once_per_destination() {
         let mut car = super::super::tests::engineer_at(7, (7, 8));
         car.mission = Some(MissionType::AreaGuard);
         car.kind = Kind::Vehicle;
@@ -514,13 +560,13 @@ mod tests {
         for (frame, x, n) in [(1, 7, 1), (31, 7, 0), (61, 8, 1)] {
             car.cell.0 = x;
             let mut orders = Orders::new(InternedId::default(), 1, frame);
-            orders.park(&mut state, &car);
+            orders.park(&mut state, &car, car.cell);
             assert_eq!(
                 orders
                     .groups()
                     .iter()
                     .flatten()
-                    .filter(|e| matches!(e.payload, Command::Stop { entity_id: 7 }))
+                    .filter(|e| matches!(e.payload, Command::Guard { entity_id: 7, target: Some(TargetKind::Cell(rx, 8)) } if rx == x))
                     .count(),
                 n
             );
@@ -736,4 +782,37 @@ mod tests {
         }
         panic!("No crush, warp started at {start:?}");
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_loading_post_clears_the_factory_footprint() {
+    use super::tests::engineer_at;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let id = sim
+        .spawn_object("BFRT", "Americans", 44, 45, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAWEAP", "Americans", 45, 45, 0, rules)
+        .unwrap();
+    let car = Own {
+        kind: Kind::Vehicle,
+        type_id: sim.interner().get("BFRT").unwrap(),
+        ..engineer_at(id, (45, 45))
+    };
+    let ps = Profiles::new(sim.interner(), rules);
+    let orders = Orders::new(sim.interner().get("Americans").unwrap(), 1, 1);
+    let post = loading_post(&sim, &ps, &ArmyState::default(), &orders, &car);
+    assert_ne!(post, car.cell);
+    assert!(
+        sim.occupancy()
+            .first_building_on_layer(post.0, post.1, MovementLayer::Ground)
+            .is_none()
+    );
+    assert!(distance_sq(post, car.cell) <= 32);
 }

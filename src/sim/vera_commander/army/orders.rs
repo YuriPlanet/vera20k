@@ -508,11 +508,12 @@ impl<'a> Orders<'a> {
         self.move_with_kind(state, units, MOVE, cell);
     }
 
-    /// The cell is the stop's identity. Area guard can persist while
-    /// stationary, so send another stop only if the vehicle moved.
-    pub(super) fn park(&mut self, state: &mut ArmyState, unit: &Own) {
-        self.issue(state, &[unit], MOVE, cell_key(unit.cell), Some(unit.cell),
-            |entity_id| Command::Stop { entity_id });
+    /// Give the guard mission an explicit local post. A plain stop
+    /// leaves the AI free to return to a distant default guard position.
+    pub(super) fn park(&mut self, state: &mut ArmyState, unit: &Own, post: Cell) {
+        self.issue(state, &[unit], GUARD_AREA, cell_key(post), Some(post), |entity_id| {
+            Command::Guard { entity_id, target: Some(TargetKind::Cell(post.0, post.1)) }
+        });
     }
 
     /// Deployment requires the chosen cell, even if an obstruction stopped

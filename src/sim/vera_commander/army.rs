@@ -5453,12 +5453,9 @@ fn fill_carriers(
         // A single stop serves every assigned rider. Holding the vehicle
         // after the first passenger used to silence the rest of the group.
         if profiles.get(carrier.type_id).is_some_and(|p| p.open_topped && !p.gunner) {
-            // Move-to-self can leave AreaGuard running. Stop a moving
-            // carrier before boarding so its riders do not chase it.
-            if !carrier.docked && matches!(carrier.mission, Some(MissionType::Move
-                | MissionType::AttackMove | MissionType::AreaGuard))
-            {
-                orders.during(Duty::Crew, |o| o.park(state, carrier));
+            if !carrier.docked && !orders.firing(carrier.id) {
+                let post = fire_team::loading_post(sim, profiles, state, orders, carrier);
+                orders.during(Duty::Crew, |o| o.park(state, carrier, post));
             }
             let ready: Vec<_> = riders.iter().copied()
                 .filter(|u| sim.can_enter_transport(rules, u.id, to)).collect();
@@ -5516,8 +5513,9 @@ fn fill_carriers(
                 // No forward rally while waiting for a fighting crew. The
                 // timeout frees specialist seats, never an unfinished team.
                 if !orders.held(carrier.id) && orders.reserve(carrier.id, Duty::Crew) {
-                    if matches!(carrier.mission, Some(MissionType::Move | MissionType::AttackMove | MissionType::AreaGuard)) {
-                        orders.during(Duty::Crew, |o| o.park(state, carrier));
+                    if !orders.firing(carrier.id) {
+                        let post = fire_team::loading_post(sim, profiles, state, orders, carrier);
+                        orders.during(Duty::Crew, |o| o.park(state, carrier, post));
                     }
                     orders.hold(carrier.id);
                 }
