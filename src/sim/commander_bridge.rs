@@ -392,8 +392,33 @@ pub fn specialist_target_check<'a>(
             sim.houses(),
             target.phobos_armor_multiplier(),
         );
+        let mut damage = damage::receive::defence_divides(shot, &divisors);
+        if rules.ares() {
+            if let Some(settings) = warhead.ares_rules()
+                && !settings.can_affect_house(
+                    true,
+                    owner == target.owner(),
+                    sim.house_alliances()
+                        .is_allied(sim.interner(), owner, target.owner()),
+                    warhead.affects_allies,
+                )
+            {
+                return false;
+            }
+            // Only the marksman branch reaches this check. As in combat,
+            // relative infantry damage replaces the packet before Verses.
+            if let Some(relative) = warhead.ares_combat().and_then(|combat| {
+                combat.relative_damage(
+                    Some(crate::rules::ares_warhead::RelativeDamageKind::Infantry),
+                    hot.health().current(),
+                    Some(ty.strength),
+                )
+            }) {
+                damage = relative;
+            }
+        }
         damage::kernel::apply_warhead_damage(
-            damage::receive::defence_divides(shot, &divisors),
+            damage,
             warhead.cell_spread_f64,
             warhead.percent_at_max_f64,
             interaction.multiplier(),

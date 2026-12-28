@@ -1278,3 +1278,48 @@ fn specialists_require_real_targets_and_a_usable_primary() {
         &rules, &tanks.0, control, profile, &tanks.1, &profiles
     ));
 }
+
+#[test]
+fn specialist_uses_ares_enemy_and_relative_damage_rules() {
+    let qualifies = |settings: &str, ares: bool| {
+        let (mut rules, mut sim, owner) = {
+            let _read = crate::rules::ares_switch::read_ares_way(true);
+            arena_with(
+                5000,
+                &format!(
+                    "[InfantryTypes]\n1=RANGER\n\
+                 [RANGER]\nStrength=90\nCost=700\nSpeed=4\nPrimary=Scope\n\
+                 [Scope]\nDamage=125\nRange=10\nROF=60\nProjectile=SHELL\nWarhead=Round\n\
+                 [Warheads]\n2=Round\n\
+                 [Round]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{settings}\n"
+                ),
+            )
+        };
+        rules.set_ares_for_test(ares);
+        sim.spawn_object("GAPILE", "Russians", 6, 6, 0, &rules)
+            .unwrap();
+        for i in 0..4 {
+            sim.spawn_object("E1", "Americans", 16 + i, 16, 0, &rules)
+                .unwrap();
+        }
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let object = rules.object("RANGER").unwrap();
+        let profile = profiles.get(sim.interner().get("RANGER").unwrap()).unwrap();
+        specialist_for_group(&rules, &sim, object, profile, &view, &profiles)
+    };
+    let weak = "RelativeDamage=yes\nRelativeDamage.Infantry=20";
+    for keys in [
+        "AffectsEnemies=no",
+        weak,
+        "RelativeDamage=yes\nRelativeDamage.Infantry=0",
+    ] {
+        assert!(qualifies(keys, false), "{keys}");
+        assert!(!qualifies(keys, true), "{keys}");
+    }
+    assert!(qualifies("AffectsEnemies=yes", true));
+    assert!(qualifies(
+        "RelativeDamage=yes\nRelativeDamage.Infantry=100",
+        true
+    ));
+}
