@@ -322,10 +322,9 @@ mod direct_connect_tests {
     };
     use crate::net::udp::UdpBindConfig;
     use crate::ui::multiplayer_setup::{SetupDialog, SetupFlavor};
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, Ipv6Addr};
 
-    fn client() -> LanService {
-        let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    fn client_at(local: SocketAddr) -> LanService {
         LanService::open_on(
             UdpBindConfig {
                 primary: local,
@@ -335,6 +334,14 @@ mod direct_connect_tests {
             "test-build".into(),
         )
         .unwrap()
+    }
+
+    fn client() -> LanService {
+        client_at(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+    }
+
+    fn client_ipv6() -> LanService {
+        client_at(SocketAddr::from((Ipv6Addr::LOCALHOST, 0)))
     }
 
     #[track_caller]
@@ -351,13 +358,14 @@ mod direct_connect_tests {
         LanMessage::decode(&packet.payload).unwrap()
     }
 
-    #[test]
-    fn direct_connect_admits_a_guest_over_udp_without_discovery() {
-        let mut host = client();
-        let mut guest = client();
+    fn direct_connect_round_trip(
+        mut host: LanService,
+        mut guest: LanService,
+        input: impl Fn(u16) -> String,
+    ) {
         let host_addr = host.test_transport().primary_addr().unwrap();
         let guest_addr = guest.test_transport().primary_addr().unwrap();
-        let endpoint = resolve_direct_target(&format!("localhost:{}", host_addr.port())).unwrap();
+        let endpoint = resolve_direct_target(&input(host_addr.port())).unwrap();
         assert_eq!(endpoint, host_addr);
         assert_eq!(resolve_direct_target(&host_addr.to_string()), Ok(endpoint));
         assert!(guest.game_rows().is_empty());
@@ -465,5 +473,68 @@ mod direct_connect_tests {
         assert_eq!(guest.admitted_host(), Some(("Host", host_addr)));
         assert_eq!(guest.pending_host(), None);
         assert!(guest.game_rows().is_empty());
+    }
+
+    #[test]
+    fn direct_connect_admits_a_guest_over_udp_without_discovery() {
+        direct_connect_round_trip(client(), client(), |port| format!("localhost:{port}"));
+    }
+
+    #[test]
+    fn direct_connect_admits_a_guest_over_ipv6_udp_without_discovery() {
+        if std::net::UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).is_err() {
+            return;
+        }
+        direct_connect_round_trip(client_ipv6(), client_ipv6(), |port| {
+            format!("[::1]:{port}")
+        });
+    }
+
+    #[test]
+    fn wildcard_host_accepts_an_ipv6_direct_connect_join() {
+        if std::net::UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).is_err() {
+            return;
+        }
+        let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+        let mut host = client_at(wildcard);
+        let mut guest = client_ipv6();
+        let host_addr = host.test_transport().primary_addr().unwrap();
+        let endpoint = resolve_direct_target(&format!("[::1]:{}", host_addr.port())).unwrap();
+        assert_eq!(
+            endpoint,
+            SocketAddr::from((Ipv6Addr::LOCALHOST, host_addr.port()))
+        );
+        let request = LanJoinRequest {
+            country: -2,
+            color: -2,
+            version: LanVersionInterval::RETAIL,
+            compatibility: LanCompatibility {
+                field_0x43: 1,
+                field_0x47: 2,
+                field_0x4b: 3,
+                field_0x4f: crate::ui::wol_lobby::EX_INFO_VERSION as u32,
+            },
+            observer_request: 0,
+        };
+        guest
+            .queue_join_request("Guest", endpoint, request)
+            .unwrap();
+        let start = guest.test_transport().global().retry_delta() + 1;
+        assert!(
+            guest.test_transport().service(start).sent_datagrams > 0,
+            "IPv6 join request was not sent"
+        );
+        crate::net::udp::test_support::settle_loopback();
+        let received = host.test_transport().service(start);
+        assert!(received.received_datagrams > 0, "{received:?}");
+        let packet = host
+            .pop_global_received()
+            .expect("wildcard host receives the IPv6 join request");
+        assert_eq!(
+            packet.source,
+            guest.test_transport().primary_addr().unwrap()
+        );
+        let message = LanMessage::decode(&packet.payload).unwrap();
+        assert!(matches!(message.payload(), LanPayload::JoinRequest(_)));
     }
 }

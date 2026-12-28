@@ -291,6 +291,33 @@ fn relay_spawn_admission_timeout_defaults_to_a_minute_and_honors_overrides() {
 }
 
 #[test]
+fn spawn_ini_accepts_ipv6_direct_peer_and_relay_addresses() {
+    let direct = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=2001:db8::2");
+    let network = parse_network(&direct);
+    let SpawnTransport::Direct(spawn) = network.transport else {
+        panic!("direct transport")
+    };
+    assert_eq!(spawn.local_port, 1300);
+    assert_eq!(
+        spawn.peers,
+        vec![None, Some("[2001:db8::2]:1234".parse().unwrap())]
+    );
+    let invalid = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=224.0.0.1");
+    assert!(SpawnRequest::parse(&invalid).is_err());
+
+    let relay = network_spawn(2, 0, &relay_section(0, 0b11))
+        .replace("Address=203.0.113.5:5000", "Address=[2001:db8::5]:5000");
+    let network = parse_network(&relay);
+    let SpawnTransport::Relay(spawn) = network.transport else {
+        panic!("relay transport")
+    };
+    assert_eq!(
+        spawn.address,
+        "[2001:db8::5]:5000".parse().unwrap()
+    );
+}
+
+#[test]
 fn one_human_with_ai_uses_the_certified_relay_transport() {
     let text = network_spawn(1, 0, &relay_section(0, 1)).replacen(
         "[Settings]\n",

@@ -12,7 +12,7 @@
 //! transport.
 //! It does not load native saves or load extension DLLs.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -1587,14 +1587,16 @@ fn transport(
             .section(&format!("Other{house}"))
             .expect("validated human section");
         let ip = text(section, "Ip")?
-            .parse::<Ipv4Addr>()
-            .map_err(|_| anyhow!("[{}] Ip must be an IPv4 address", section.name))?;
+            .parse::<IpAddr>()
+            .map_err(|_| anyhow!("[{}] Ip must be an IP address", section.name))?;
         ensure!(
-            !ip.is_unspecified() && !ip.is_broadcast() && !ip.is_multicast(),
+            !ip.is_unspecified()
+                && !ip.is_multicast()
+                && !matches!(ip, IpAddr::V4(ip) if ip.is_broadcast()),
             "[{}] Ip must name one host",
             section.name
         );
-        let endpoint = SocketAddr::from((ip, port(section)?));
+        let endpoint = SocketAddr::new(ip, port(section)?);
         ensure!(
             !peers.contains(&Some(endpoint)),
             "duplicate direct endpoint {endpoint}"

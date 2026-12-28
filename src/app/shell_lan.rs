@@ -3,7 +3,7 @@
 //! and replies here; only MatchSession owns admitted participants/setup.
 
 use std::collections::VecDeque;
-use std::net::{Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use crate::app::PlatformState;
@@ -284,64 +284,97 @@ pub fn direct_connect_box_layout(
     shell_layout::on(gpu, crate::ui::shell::modal::lan_direct_connect_layout_on)
 }
 
+const DIRECT_CONNECT_INVALID: &str = "VERA:DirectConnectInvalid";
+
+/// Only send to an endpoint a host can bind: port zero would be sent to the
+/// default port but never match its reply, and no host owns an unspecified,
+/// broadcast or multicast destination.
+fn direct_target_usable(address: SocketAddr) -> bool {
+    address.port() != 0
+        && !address.ip().is_unspecified()
+        && !address.ip().is_multicast()
+        && !matches!(address.ip(), IpAddr::V4(ip) if ip.is_broadcast())
+}
+
+fn direct_port(text: &str) -> Option<u16> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<u16>().ok()
+}
+
+fn resolve_ipv6_literal(host: &str, port: u16) -> Result<SocketAddr, &'static str> {
+    let query = format!("[{host}]:{port}");
+    query
+        .to_socket_addrs()
+        .map_err(|_| DIRECT_CONNECT_INVALID)?
+        .find(|address| address.is_ipv6() && direct_target_usable(*address))
+        .ok_or(DIRECT_CONNECT_INVALID)
+}
+
 /// Resolve what the player typed without policing its format: hand the raw
 /// text to the OS resolver, with the default LAN port when none was given.
-/// Only IPv4 endpoints can use this transport; an IPv6 answer is reported as
-/// such rather than silently dropped or mis-parsed.
+/// IPv4, IPv6 (including a scope/zone id on a link-local literal) and
+/// hostnames are accepted; a hostname with both A and AAAA records keeps the
+/// IPv4 preference, while an AAAA-only hostname resolves to its IPv6 address.
 pub fn resolve_direct_target(input: &str) -> Result<SocketAddr, &'static str> {
     let text = input.trim();
     if text.is_empty() {
-        return Err("VERA:DirectConnectInvalid");
+        return Err(DIRECT_CONNECT_INVALID);
     }
-    // A bare or bracketed IPv6 literal, optionally with a scope/zone id
-    // (`fe80::1%eth0`, `[fe80::1%eth0]:1234`).
-    let bracketed = text
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once(']').map(|(ip, _)| ip));
-    let bare = bracketed
-        .unwrap_or(text)
+    let default_port = crate::net::udp::DEFAULT_LAN_PORT;
+
+    // A bracketed IPv6 literal, optionally with a port and scope/zone id
+    // (`[fe80::1%eth0]:1234`).
+    if let Some(rest) = text.strip_prefix('[') {
+        let (host, suffix) = rest.split_once(']').ok_or(DIRECT_CONNECT_INVALID)?;
+        let port = if suffix.is_empty() {
+            default_port
+        } else {
+            let digits = suffix.strip_prefix(':').ok_or(DIRECT_CONNECT_INVALID)?;
+            direct_port(digits).ok_or(DIRECT_CONNECT_INVALID)?
+        };
+        return resolve_ipv6_literal(host, port);
+    }
+
+    // A bare IPv6 literal has no port syntax; only the scope/zone may follow
+    // `%` (`fe80::1%eth0`), and the default LAN port is used.
+    let bare_ipv6 = text
         .split('%')
         .next()
-        .unwrap_or(text);
-    if bare.parse::<Ipv6Addr>().is_ok() {
-        return Err("VERA:DirectConnectIPv6Unsupported");
+        .unwrap_or(text)
+        .parse::<Ipv6Addr>()
+        .is_ok();
+    if bare_ipv6 {
+        return resolve_ipv6_literal(text, default_port);
     }
+
     // Otherwise let the OS parse the input, adding the LAN port only when it
     // did not already supply one; no character or format filtering is applied.
     let has_port = text.rsplit_once(':').is_some_and(|(_, port)| {
         !port.is_empty() && port.bytes().all(|digit| digit.is_ascii_digit())
     });
-    let candidates = if has_port {
-        text.to_socket_addrs()
+    let query = if has_port {
+        text.to_owned()
     } else {
-        format!("{text}:{}", crate::net::udp::DEFAULT_LAN_PORT).to_socket_addrs()
-    }
-    .map_err(|_| "VERA:DirectConnectInvalid")?;
-    let mut saw_ipv4 = false;
-    let mut saw_ipv6 = false;
-    for addr in candidates {
-        match addr {
-            SocketAddr::V4(endpoint) => {
-                // Only send to a host the match can bind. In particular, port
-                // zero would be sent to the default port but never match its reply.
-                saw_ipv4 = true;
-                let ip = endpoint.ip();
-                if endpoint.port() != 0
-                    && !ip.is_unspecified()
-                    && !ip.is_broadcast()
-                    && !ip.is_multicast()
-                {
-                    return Ok(endpoint.into());
-                }
+        format!("{text}:{default_port}")
+    };
+    let mut ipv6 = None;
+    for address in query
+        .to_socket_addrs()
+        .map_err(|_| DIRECT_CONNECT_INVALID)?
+    {
+        if !direct_target_usable(address) {
+            continue;
+        }
+        match address {
+            SocketAddr::V4(_) => return Ok(address),
+            SocketAddr::V6(_) => {
+                ipv6.get_or_insert(address);
             }
-            SocketAddr::V6(_) => saw_ipv6 = true,
         }
     }
-    Err(if saw_ipv6 && !saw_ipv4 {
-        "VERA:DirectConnectIPv6Unsupported"
-    } else {
-        "VERA:DirectConnectInvalid"
-    })
+    ipv6.ok_or(DIRECT_CONNECT_INVALID)
 }
 
 /// MainMenu52E418 and setup-return5DC624/5DC964 construct a fresh BB.
@@ -2534,7 +2567,7 @@ mod tests {
 #[cfg(all(test, tests_app_online))]
 mod direct_connect_tests {
     use super::*;
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
 
     #[test]
     fn direct_connect_modal_blocks_the_touch_chat_enter_shortcut() {
@@ -2626,29 +2659,65 @@ mod direct_connect_tests {
 
     #[test]
     fn direct_target_refuses_addresses_that_cannot_identify_a_host() {
-        for input in ["127.0.0.1:0", "0.0.0.0", "255.255.255.255:1234", "224.0.0.1"] {
+        for input in [
+            "127.0.0.1:0",
+            "0.0.0.0",
+            "255.255.255.255:1234",
+            "224.0.0.1",
+            "::",
+            "[::]",
+            "[::]:1234",
+            "[::1]:0",
+            "[ff02::1]:1234",
+            "ff02::1",
+        ] {
             assert_eq!(resolve_direct_target(input), Err("VERA:DirectConnectInvalid"));
         }
     }
 
     #[test]
-    fn direct_target_reports_ipv6_and_unresolvable_input() {
+    fn direct_target_accepts_ipv6_literals_with_default_and_explicit_ports() {
         assert_eq!(
             resolve_direct_target("::1"),
-            Err("VERA:DirectConnectIPv6Unsupported")
+            Ok(SocketAddr::from((Ipv6Addr::LOCALHOST, 1234)))
         );
         assert_eq!(
-            resolve_direct_target("[::1]:1234"),
-            Err("VERA:DirectConnectIPv6Unsupported")
+            resolve_direct_target("  ::1  "),
+            Ok(SocketAddr::from((Ipv6Addr::LOCALHOST, 1234)))
         );
         assert_eq!(
-            resolve_direct_target("fe80::1%eth0"),
-            Err("VERA:DirectConnectIPv6Unsupported")
+            resolve_direct_target("[::1]:5000"),
+            Ok(SocketAddr::from((Ipv6Addr::LOCALHOST, 5000)))
         );
         assert_eq!(
-            resolve_direct_target("[fe80::1%eth0]:1234"),
-            Err("VERA:DirectConnectIPv6Unsupported")
+            resolve_direct_target("[2001:db8::1]"),
+            Ok(SocketAddr::from(("2001:db8::1".parse::<Ipv6Addr>().unwrap(), 1234)))
         );
+        assert_eq!(
+            resolve_direct_target("2001:db8::1"),
+            Ok(SocketAddr::from(("2001:db8::1".parse::<Ipv6Addr>().unwrap(), 1234)))
+        );
+        assert_eq!(
+            resolve_direct_target("[2001:db8::1]:5000"),
+            Ok(SocketAddr::from(("2001:db8::1".parse::<Ipv6Addr>().unwrap(), 5000)))
+        );
+    }
+
+    #[test]
+    fn direct_target_accepts_ipv6_scope_ids() {
+        let link_local: Ipv6Addr = "fe80::1".parse().unwrap();
+        assert_eq!(
+            resolve_direct_target("[fe80::1%1]:1234"),
+            Ok(SocketAddr::V6(SocketAddrV6::new(link_local, 1234, 0, 1)))
+        );
+        assert_eq!(
+            resolve_direct_target("fe80::1%1"),
+            Ok(SocketAddr::V6(SocketAddrV6::new(link_local, 1234, 0, 1)))
+        );
+    }
+
+    #[test]
+    fn direct_target_refuses_unresolvable_and_empty_input() {
         assert_eq!(
             resolve_direct_target("   "),
             Err("VERA:DirectConnectInvalid")
@@ -2657,6 +2726,13 @@ mod direct_connect_tests {
             resolve_direct_target("this-is-not-a-resolvable-host.invalid"),
             Err("VERA:DirectConnectInvalid")
         );
+        for input in ["[::1", "[]:1234", "[::1]:abc", "[::1]:", "example.invalid:1234"] {
+            assert_eq!(
+                resolve_direct_target(input),
+                Err("VERA:DirectConnectInvalid"),
+                "{input}"
+            );
+        }
     }
 
     #[test]
