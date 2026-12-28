@@ -583,7 +583,7 @@ mod tests {
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -636,7 +636,7 @@ mod tests {
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -692,7 +692,7 @@ mod tests {
         // Rocking, berserk and low-bridge tube state are store columns, not
         // attachments: their round trips are covered by the store tests
         // (`entity_store_tests.rs`), which serialise through `EntityStore`.
-        let cases: [(&str, fn(&mut GameEntity)); 10] = [
+        let cases: [(&str, fn(&mut GameEntity)); 9] = [
             ("paralysis", |e| e.parasite_mut().arm_paralysis(8, 9)),
             ("parasite class", |e| e.parasite_mut().allocate_class(36)),
             ("invulnerability", |e| {

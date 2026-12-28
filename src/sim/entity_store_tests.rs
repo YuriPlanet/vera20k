@@ -1339,13 +1339,18 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
     let mut store = EntityStore::new();
     let mut entity = GameEntity::test_default(42, "MTNK", "Americans", 3, 4);
     entity.open_door(10, 50);
-    entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(2),
-        3,
-        DriveCoord::cell(5, 6, 0),
-    )));
     store.insert(entity);
-    // Rocking lives in the store column, not on the record.
+    // Low-bridge tube state and rocking live in store columns, not on
+    // the record; only the door legitimately materialises
+    // `Attachments`.
+    store.set_low_bridge_tube_state(
+        42,
+        Some(LowBridgeTubeMovementState::for_test(
+            TubeId(2),
+            3,
+            DriveCoord::cell(5, 6, 0),
+        )),
+    );
     assert!(store.set_rocking_for_test(
         42,
         Some(RockingState::from_native_for_test(
@@ -1355,8 +1360,6 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
             NativeF32Bits::POSITIVE_ZERO,
         )),
     ));
-    // Door and low-bridge-tube state legitimately materialise
-    // `Attachments`; the point is that rocking itself does not.
 
     let bytes = save(&store);
     let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
@@ -1368,7 +1371,7 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
         restored.rocking_angles_native(42),
         store.rocking_angles_native(42)
     );
-    assert_eq!(got.low_bridge_tube_state(), orig.low_bridge_tube_state());
+    assert_eq!(restored.low_bridge_tube_state(42), store.low_bridge_tube_state(42));
     assert_eq!(save(&restored), bytes);
 }
 
