@@ -1795,6 +1795,17 @@ pub(crate) fn plan_with_roster(
             plan.unit.push(index);
         }
     }
+    // A preferred war-factory order can otherwise sit behind the naval
+    // share forever on an island. Preserve rescue and local defense.
+    if air_expansion && naval_target.is_none() && !under_raid
+        && (screen >= 4 || !situation.naval_reach)
+        && plan.unit.first().and_then(|&index| rules.type_array_at(
+            crate::rules::object_type::ObjectCategory::Vehicle,index))
+            .and_then(|ty|sim.interner().get(&ty.id)).and_then(|id|profiles.get(id))
+            .is_some_and(mobile_drain)
+    {
+        plan.naval_first = false;
+    }
     (plan, notes)
 }
 
