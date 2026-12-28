@@ -1396,13 +1396,25 @@ fn recorded_uploads_reach_the_passes_after_them_frame_after_frame() {
     let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
     let dv = depth.create_view(&Default::default());
     let mut pool = InstanceBufferPool::new();
-    // The left half; the right half from more instances than the pool's first
-    // buffer holds; the left half again, from a reused chunk.
-    for (left, count) in [(0, 1), (8, 65), (0, 1)] {
+    // Grow the buffer, then move just its middle quad. Alternate the two
+    // upload paths on the same storage before shrinking and growing again.
+    for (left, count, queued) in [
+        (0, 1, false),
+        (8, 65, false),
+        (0, 65, false),
+        (8, 65, true),
+        (0, 1, false),
+        (8, 65, false),
+    ] {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let instance = sprite([left as f32, 0.0], [8.0, 4.0], 0.0);
-        pool.record_uploads(&gpu.device, &mut encoder)
-            .upload("recorded", &vec![instance; count]);
+        let mut instances = vec![sprite([-32.0, 0.0], [8.0, 4.0], 0.0); count];
+        instances[count / 2] = sprite([left as f32, 0.0], [8.0, 4.0], 0.0);
+        if queued {
+            pool.upload_on_device(&gpu.device, &gpu.queue, "recorded", &instances);
+        } else {
+            pool.record_uploads(&gpu.device, &mut encoder)
+                .upload("recorded", &instances);
+        }
         clear(
             &mut encoder,
             &cv,
