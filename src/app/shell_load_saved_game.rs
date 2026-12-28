@@ -232,6 +232,7 @@ mod tests {
         );
         let mut header = GameSnapshot::read_header(&bytes).unwrap();
         header.layout = 0x8FD1_415D;
+        header.build_version.clear();
         let path = PathBuf::from("older.bin");
         let open = |mode| {
             let entry = crate::app::persistence::SaveEntry {
@@ -306,6 +307,7 @@ mod tests {
         );
         let mut header = GameSnapshot::read_header(&bytes).unwrap();
         header.layout = 0;
+        header.build_version.clear();
         let path = PathBuf::from("old.bin");
         let open = |mode| {
             let entry = crate::app::persistence::SaveEntry {
@@ -344,6 +346,34 @@ mod tests {
                 .iter()
                 .all(|row| row.file_name.is_none()),
             "Save offers only the new slot"
+        );
+    }
+
+    #[test]
+    fn a_recorded_build_version_labels_a_save_even_for_an_unknown_layout() {
+        let bytes = GameSnapshot::save_validated(
+            &crate::sim::world::Simulation::new(),
+            0,
+            0,
+            "Old campaign",
+            0,
+        );
+        let mut header = GameSnapshot::read_header(&bytes).unwrap();
+        header.layout = 0;
+        header.build_version = "0.6.0-alpha".into();
+        let row = crate::app::shell_saved_games::saved_game_row(
+            crate::app::persistence::SaveEntry {
+                path: PathBuf::from("future.bin"),
+                header,
+            },
+            5,
+            SavedSeedMode::Load,
+            "(other version)",
+        );
+        assert!(!row.loadable);
+        assert_eq!(
+            row.list_description(),
+            "Old campaign (other version) (v0.6.0-alpha)"
         );
     }
 }

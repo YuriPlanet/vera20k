@@ -13,9 +13,12 @@ load list. After confirming an overwrite during conversion, the previous
 contents of the destination slot can be recovered from
 `saves/backups/replaced/`.
 
-The saved-game list appends the release label of a known layout after the
-description (for example `(v0.5.3)`); this build's own layout shows this
-build's version. The label is display-only and is not saved in the description.
+The saved-game list appends the save's recorded build version after the
+description (for example `(v0.5.3)`). New saves record the version of the build
+that wrote them in the snapshot header. Older saves without that field fall
+back to the release mapped to their layout, and this build's own layout shows
+this build's version. The label is display-only and is not saved in the
+description.
 
 Loading requires the resources used by the save. Ordinary single-player loads
 use the save's retained processed rules; the recorded rules digest is
@@ -249,6 +252,10 @@ id they were saved with.
 Layout `0xA335AD26` adds `ActionHeld::routines` to store engine-side Wasm micro
 routines attached by `AttachRoutine` (1043, RFC 0001 version 0.6.5). Every
 earlier layout converts with an empty routine map.
+
+Layout `0xF235CD0E` adds the writing build's version (`build_version`) to the
+snapshot and its header. Earlier saves convert with an empty version, so their
+list rows use the layout fallback until the next ordinary save.
 
 [Fix Original Gameplay Bugs](original-bug-fixes.md) now decides three
 corrections VERA used to play in every game: a War Factory captured while it

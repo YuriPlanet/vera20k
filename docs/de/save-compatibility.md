@@ -10,10 +10,13 @@ lang: de
 
 Das Standard-Desktopspiel unterstützt Spielerspeicherungen ab Version 0.3.8. Ein passender Speichervorgang erfolgt über den normalen Loader. Eine Speicherung in einem unterstützten älteren Layout wird beim Laden im Arbeitsspeicher in das Layout dieses Builds umgewandelt. „Laden“ funktioniert daher direkt und die ursprüngliche Datei bleibt unverändert; die nächste normale Speicherung schreibt das aktuelle Layout. „Konvertieren“ bleibt in beiden Lademenüs verfügbar, um einen separaten aktualisierten Slot zu schreiben. Der Speicherdialog wird geöffnet. Der leere Steckplatz ist ausgewählt und die ursprüngliche Beschreibung kann bearbeitet werden. Erstellen Sie damit einen neuen Slot oder wählen Sie einen kompatiblen Speicher aus und bestätigen Sie das Überschreiben. Ältere Speicherungen bleiben als Referenz sichtbar. Bei der Konvertierung wird das Original gesichert und das Ergebnis in der Ladeliste ausgewählt. Nachdem ein Überschreiben während der Konvertierung bestätigt wurde, kann der vorherige Inhalt des Zielslots von `saves/backups/replaced/` wiederhergestellt werden.
 
-Die Speicherliste hängt bei bekannten Layouts die Versionsbezeichnung an die
-Beschreibung an (zum Beispiel `(v0.5.3)`); das Layout dieses Builds zeigt die
-Version dieses Builds. Die Bezeichnung dient nur zur Anzeige und wird nicht in
-die Beschreibung geschrieben.
+Die Speicherliste hängt die im Speicherstand aufgezeichnete Build-Version an
+die Beschreibung an (zum Beispiel `(v0.5.3)`). Neue Speicherungen zeichnen die
+Version des schreibenden Builds im Snapshot-Header auf. Ältere Speicherungen
+ohne dieses Feld fallen auf die ihrem Layout zugeordnete Veröffentlichung
+zurück; das Layout dieses Builds zeigt die Version dieses Builds. Die
+Bezeichnung dient nur zur Anzeige und wird nicht in die Beschreibung
+geschrieben.
 
 Das Laden erfordert die vom Speichern verwendeten Ressourcen. Normale Einzelspieler-Ladevorgänge verwenden die im Speicherstand enthaltenen verarbeiteten Regeln; der aufgezeichnete Regelauszug dient als Herkunftsnachweis, sodass ein Build mit einem anderen aktuellen Auszug die Speicherung weiterhin lädt und eine Warnung protokolliert. Das Offline-Cheat-Profil verlangt weiterhin einen exakten Auszug. Konvertierte Speicherungen tragen `CONVERTED_RULES_HASH`; beim nächsten normalen Speichern wird der aktuelle Auszug aufgezeichnet. Ein Spielstand aus einem modifizierten Spiel sollte mit der gleichen installierten Mod geladen oder konvertiert werden.
 
@@ -38,6 +41,8 @@ Layout `0xF7DB4561` kombiniert den Phobos-PipScale-Unkrautspeicher der Häuser u
 Layout `0x85527908` speichert [OverlayTypes](map-format.md)-IDs über 254: Jede `OverlayCell` behält das Byte, das jeder ältere Writer als niederwertiges Byte der ID schrieb, und erhält daneben `overlay_id_high`. Ein gespeichertes Byte ist 0..=254 und braucht nie eines, sodass der Factory-Restrictions-Writer `0x954F3458` und jede ältere Layout mit einem hochwertigen Byte 0 konvertieren und ihre Mauern, Erze und Kisten die ID behalten, mit der sie gespeichert wurden.
 
 Layout `0xA335AD26` ergänzt `ActionHeld::routines` zum Speichern von Engine-seitigen Wasm-Mikroroutinen (`AttachRoutine` 1043, RFC 0001 Version 0.6.5). Jedes ältere Layout konvertiert mit einer leeren Routinen-Tabelle.
+
+Layout `0xF235CD0E` speichert die Version des schreibenden Builds (`build_version`) im Snapshot und seinem Header. Ältere Speicherungen werden mit einer leeren Version konvertiert; ihre Listeneinträge verwenden daher die Layout-Rückfallversion, bis zur nächsten normalen Speicherung.
 
 Führen Sie mit diesem Befehl die Menü- und Kompatibilitätstests aus.
 

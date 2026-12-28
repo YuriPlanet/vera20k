@@ -949,8 +949,7 @@ fn resume_player_file(
             // The manager-store writer drops the six entity caches and appends
             // its table block; those bytes are peeled off before the body
             // comparison so every other historical byte is still audited.
-            let original_body =
-                &original[crate::util::save_codec::serialize(&header).unwrap().len()..];
+            let original_body = GameSnapshot::read_stored_header(&original).unwrap().1;
             let converted_body =
                 &converted[crate::util::save_codec::serialize(&converted_header)
                     .unwrap()

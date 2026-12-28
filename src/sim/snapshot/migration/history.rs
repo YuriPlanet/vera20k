@@ -1334,13 +1334,26 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xC301_EB3F,
         after: &[0x8C1D_CCA7],
-        adds: &[Fields("ArmyState", &["insertions", "spy_goals", "insertion_retry"])],
+        adds: &[Fields(
+            "ArmyState",
+            &["insertions", "spy_goals", "insertion_retry"],
+        )],
     },
     // Older commanders have no pending sales.
     Writer {
         layout: 0x9AD2_E705,
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
+    },
+    // New saves record the VERA20K release that wrote them. Older saves have
+    // no stored version and keep relying on their saved layout id.
+    Writer {
+        layout: 0xF235_CD0E,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Fields("GameSnapshot", &["build_version"]),
+            Fields("GameSnapshotHeader", &["build_version"]),
+        ],
     },
 ];
 

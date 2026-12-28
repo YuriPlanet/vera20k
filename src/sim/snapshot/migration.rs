@@ -65,18 +65,28 @@ const RELEASED_LAYOUT_VERSIONS: &[(u32, &str)] = &[
     (0xE752_322A, "v0.5.1"),
     (0xE6BC_4DF9, "v0.5.2"),
     (0x8FD1_415D, "v0.5.3"),
-    (0x9AD2_E705, "v0.5.4"),
 ];
 
-/// The release label shown beside a saved game, from its saved layout id.
+/// The release label shown beside a saved game. New saves carry their writer's
+/// version in the header; older saves fall back to their saved layout id, and
 /// `current_version` labels this build's not-yet-released layout.
-pub fn save_version_label(layout: u32, current_version: &str) -> Option<String> {
-    if layout == snapshot_layout() {
+pub fn save_version_label(header: &GameSnapshotHeader, current_version: &str) -> Option<String> {
+    let stored = header.build_version.trim();
+    if !stored.is_empty() {
+        return Some(if stored.starts_with('v') {
+            stored.to_owned()
+        } else {
+            format!("v{stored}")
+        });
+    }
+    if header.layout == snapshot_layout() {
         Some(format!("v{current_version}"))
     } else {
         RELEASED_LAYOUT_VERSIONS
             .iter()
-            .find_map(|&(released, version)| (released == layout).then_some(version.to_owned()))
+            .find_map(|&(released, version)| {
+                (released == header.layout).then_some(version.to_owned())
+            })
     }
 }
 

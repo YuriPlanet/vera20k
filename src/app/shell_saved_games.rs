@@ -344,7 +344,7 @@ pub fn saved_game_row(
     let loadable = compatible || (mode == SavedSeedMode::Load && can_upgrade);
     let migratable = mode == SavedSeedMode::Load && SaveRepository::can_migrate(&entry.header);
     let version_label = crate::sim::snapshot::migration::save_version_label(
-        entry.header.layout,
+        &entry.header,
         crate::util::version::GAME_VERSION,
     );
     let description = if compatible || can_upgrade {
