@@ -1,5 +1,3 @@
-//! Short reactions between strategic decisions share the same command clock.
-//! A bomber can recover its building target after automatic retaliation.
 //! A firing Mirage can be clicked between two strategic thinks. Sample once
 //! per four frames, or on LAN command boundaries. Only the first sample
 //! after a shot can react, and only if the blink is still active. Never
@@ -61,21 +59,6 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
     if !sim.houses().order().iter().copied().any(eligible) {
         return Vec::new();
     }
-    let mut responses = Vec::new();
-    for owner in sim.houses().order().iter().copied().filter(|&h| eligible(h)) {
-        army::restore_runs(sim, owner, &mut responses);
-    }
-    responses.extend(flash_orders(sim, rules, frame, period, eligible));
-    responses
-}
-
-fn flash_orders(
-    sim: &Simulation,
-    rules: &RuleSet,
-    frame: u32,
-    period: u32,
-    eligible: impl Fn(InternedId) -> bool,
-) -> Vec<Vec<CommandEnvelope>> {
     let entities = sim.entities();
     let mut flashes = Vec::new();
     for (target, status) in entities.values_of_category_with_status(EntityCategory::Unit) {

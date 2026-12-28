@@ -341,7 +341,7 @@ impl<'a> Orders<'a> {
         self.issue_attack_kind(state, units, ATTACK, target);
     }
 
-    pub(super) fn issue_attack_kind(&mut self, state: &mut ArmyState, units: &[&Own], kind: u8, target: u64) {
+    fn issue_attack_kind(&mut self, state: &mut ArmyState, units: &[&Own], kind: u8, target: u64) {
         self.issue(state, units, kind, target, None, |attacker_id| {
             Command::Attack {
                 attacker_id,

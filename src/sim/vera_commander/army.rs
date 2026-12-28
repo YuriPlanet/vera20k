@@ -73,7 +73,6 @@ mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
 mod barrage;
-pub(super) use barrage::restore_runs;
 pub(crate) mod rewards;
 mod staging;
 mod superweapons;

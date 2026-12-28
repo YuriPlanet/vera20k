@@ -450,7 +450,18 @@ pub(crate) fn should_retaliate(
     ) {
         return false;
     }
-    if human {
+    // A commander directing an air strike gets the same explicit attack
+    // protection as a player. Use the live mission and target so recorded
+    // commanders make the same decision without a private plan or orders.
+    let directed_strike = !human
+        && house.is_some_and(|h| h.commander_uses_player_rules(session.rule_policy()))
+        && victim_mission.current().known() == Some(crate::sim::mission::MissionType::Attack)
+        && matches!(victim_target, Some(TargetKind::Entity(id))
+            if entities.get_if_object_alive(id).is_some_and(|e| e.category() == crate::map::entities::EntityCategory::Structure))
+        && crate::sim::movement::air_movement::is_high_flying(
+            victim, victim_status, terrain, Some((rules, interner)),
+        );
+    if human || directed_strike {
         // 0x007089E8..0x00708A26 admits Guard, Area Guard and Patrol.
         // Attack-move travels on Move. Outside campaigns its scans skip passive houses.
         // Let the hit itself identify a neutral attacker during that order.
