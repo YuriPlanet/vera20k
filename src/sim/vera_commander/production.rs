@@ -973,6 +973,16 @@ pub(crate) fn plan_with_roster(
         && !land_raid(view, profiles)
         && (launchers == 0 || (!situation.income_inactive && screen >= 3 * launchers));
     let mut priority_ship = None;
+    let mobile_drain=|p:&Profile|p.flies && p.drains_buildings && !p.airport_bound
+        && p.speed>0 && p.hits_ground() && p.rate_vs_buildings()>0;
+    let drain_count=view.army().filter(|u|profiles.get(u.type_id).is_some_and(mobile_drain)).count();
+    let reserve=money.saturating_sub(situation.building_reserve);
+    let air_expansion=tuning.next_gen && !tuning.turtle && reserve>=10000
+        && !situation.save_for_mcv && !situation.wants_mcv && !situation.income_inactive
+        && situation.approach != Approach::LastStand
+        && !situation.incoming_siege
+        && !situation.land_reach
+        && air_defense < (army.value / 3).max(i64::from(reserve / 2));
     for kind in [
         UnitChoiceKind::Unit,
         UnitChoiceKind::NavalUnit,
@@ -1396,6 +1406,10 @@ pub(crate) fn plan_with_roster(
                 }
             }
         }
+        let raiding_air = (kind == UnitChoiceKind::Unit && air_expansion && !prep && transport.is_none())
+            .then(||scored.iter().position(|entry| profiles.get(entry.2).is_some_and(|p| mobile_drain(p)
+                && p.cost > 0 && (drain_count < 6 || reserve >= 20000 || drain_count < (reserve / p.cost) as usize))))
+            .flatten().map(|at| scored.remove(at).1);
         if want_ship
             && kind == UnitChoiceKind::NavalUnit
             && transport.is_none()
@@ -1451,6 +1465,7 @@ pub(crate) fn plan_with_roster(
             .chain(detector)
             .chain(repairer)
             .chain(transport)
+            .chain(raiding_air)
             .chain(priority_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
             .collect();
@@ -1629,10 +1644,10 @@ pub(crate) fn plan_with_roster(
             let Some(target) = profiles.get(e.type_id) else {continue};
             if checked.iter().any(|&(at, ty)| ty == e.type_id && same_sea(sim, at, e.cell)) {continue;}
             checked.push((e.cell,e.type_id));
-            let demand = threats.iter().filter(|other| same_sea(sim, other.cell,e.cell)).take(8).count();
+            let demand = threats.iter().filter(|other| same_sea(sim, other.cell,e.cell)).take(12).count();
             let funded = money.saturating_sub(situation.building_reserve) >= 8000;
-            let needed = if urgent { (2*demand).min(8) }
-                else if funded && demand >= 2 { (demand+1).clamp(4,8) }
+            let needed = if funded { super::army::flotilla::wave_size(demand,true) }
+                else if urgent { (2*demand).min(8) }
                 else { demand.min(2) };
             let fleet: Vec<_> = view.army().filter(|u| u.kind==Kind::Naval && !u.docked
                 && (!urgent || distance_sq(u.cell,e.cell)<=64*64)
@@ -1655,12 +1670,13 @@ pub(crate) fn plan_with_roster(
                     // Keep ranged hunters in the screen as contact weapons
                     // commit to individual hulls.
                     let diversity = if close {peers*3 < total} else {peers*3 <= 2*total};
-                    let rank = (specialist(p), !target.underwater || ty.sensors,
+                    let rank = (ranged_counter(p,target), specialist(p), !target.underwater || ty.sensors,
                         diversity, rate.saturating_mul(1000)/i64::from(cost),std::cmp::Reverse(index));
                     Some((rank, p, index))
                 }).max_by_key(|r|r.0);
             if let Some((_,p,index))=best {
                 let ready = fleet.iter().filter(|q| (!specialist(p) || specialist(q))
+                    && (!ranged_counter(p,target) || ranged_counter(q,target))
                     && q.rate_vs(target).saturating_mul(4) >= p.rate_vs(target)).count();
                 // A remote patrol must not perpetually displace the
                 // launcher once a minimum local screen exists.
@@ -1886,4 +1902,12 @@ fn prepare_for_grapplers_without_displacing_an_emergency_intercept() {
     assert!(!need_rescuer(false, true, true));
     assert!(need_rescuer(true, false, true));
     assert!(!need_rescuer(false, false, false));
+}
+
+
+// A contact attacker must cross the full firing arc of a submerged
+// launcher. When available, build ranged submarine hunters first.
+pub(super) fn ranged_counter(gun: &Profile, target: &Profile) -> bool {
+    target.underwater && target.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE
+        && gun.hits_submerged && gun.ground_range > 2 && super::army::counterbattery::specialist(gun)
 }

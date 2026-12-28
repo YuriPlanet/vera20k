@@ -122,7 +122,6 @@ pub(super) fn respond(
     if fleet.is_empty() {
         return;
     }
-    sonar::direct(sim, rules, view, profiles, state, orders, fleet);
     let screens: Vec<_> = view.own.iter().filter_map(|unit| {
         if unit.kind != Kind::Naval {
             return None;
@@ -179,7 +178,7 @@ pub(super) fn respond(
         if orders.held(ship.id) || ship.docked || !specialist(gun) { return true; }
         let current = state.orders.get(&ship.id).filter(|o| o.kind == ATTACK);
         let target = view.contacts().filter(|e| {
-            e.kind == Kind::Naval && !e.invulnerable && !sheltered.contains(&e.id)
+            e.kind == Kind::Naval && orders.needs_fire(e) && !sheltered.contains(&e.id)
                 && !(grabs(ship) && berths.contains_key(&e.id))
                 && distance_sq(ship.cell, e.cell) <= gun.ground_range.clamp(0, 64).pow(2)
                 && profiles.get(e.type_id).is_some_and(|q| hunter(gun, q)
@@ -189,18 +188,22 @@ pub(super) fn respond(
             !profiles.get(e.type_id).is_some_and(|p|
                 p.rate_vs(gun) > 0 && distance_sq(e.cell,ship.cell) <= p.ground_range.clamp(1,64).pow(2)),
             !current.is_some_and(|o| o.target == e.id),
+            orders.remaining_hp(e) >= i64::from(e.hp),
             !profiles.get(e.type_id).is_some_and(|q| q.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE),
             e.hp, distance_sq(ship.cell, e.cell), e.id,
         ));
         if let Some(e) = target {
-            orders.attack(state, &[ship], e);
+            if !strikes::clear_shot(sim, rules, view, profiles, state, orders, ship, e) {
+                if let Some(target) = profiles.get(e.type_id) {
+                    let damage = objective::damage_in_reach(sim, ship, gun, e, target, distance_sq(ship.cell,e.cell));
+                    orders.assign_damage(e,damage);
+                }
+                orders.attack(state, &[ship], e);
+            }
             return false;
         }
         true
     });
-    // Do not peel single fresh ships off a growing wave to chase a
-    // distant prediction. An actual bombardment still needs a response.
-    flotilla::assemble(sim, view, profiles, state, orders, fleet);
     let can_reach = |s: &Own, e: &Seen, p: &Profile, danger: u8| {
         let d = distance_sq(s.cell, e.cell);
         (d <= if danger > 0 || p.underwater { 64 * 64 } else { 32 * 32 }
@@ -248,7 +251,9 @@ pub(super) fn respond(
             distance_sq(s.cell, e.cell), s.id));
         // Send nearby hunters before distant ones. Reinforce a base
         // already under fire without stripping the fleet on a prediction.
-        ships.truncate(if danger >= 2 { 5 } else { 3 });
+        // Keep an assembled group together against a common threat.
+        // Leave a second wave for other targets in this sea.
+        ships.truncate(12);
         if ships.is_empty() {
             continue;
         }
@@ -328,6 +333,10 @@ fn retail_interceptors_are_distinct_from_bombardment_and_air_cover() {
     for name in ["HYD","DRED","CARRIER"] {assert!(!specialist(get(name)));}
     assert!(!hunter(get("HYD"),get("BSUB")));
     assert!(hunter(get("DEST"),get("BSUB")));
+    let ranged = super::super::production::ranged_counter;
+    assert!(ranged(get("SUB"),get("BSUB")));
+    assert!(!ranged(get("SQD"),get("BSUB")));
+    assert!(!ranged(get("SUB"),get("DRED")));
 }
 
 #[cfg(all(test, tests_sim_commander))]

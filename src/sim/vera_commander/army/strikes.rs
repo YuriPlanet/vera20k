@@ -783,9 +783,11 @@ pub(super) fn hunt_with_drones(
 /// A routine post must not draw an air screen back across the very
 /// anti-ship fire it just escaped. Combat orders can still take risks.
 pub(super) fn safe_post(view: &View, profiles: &Profiles, ship: &Own, goal: (u16,u16)) -> bool {
-    let Some(hull) = profiles.get(ship.type_id).filter(|p| p.hits_air() && p.air_range > 0) else {
-        return true;
-    };
+    let Some(hull) = profiles.get(ship.type_id) else {return true;};
+    if !hull.hits_air() || hull.air_range <= 0 {
+        let guns = firing_arcs(view, profiles, hull, true);
+        return clear_water(goal, &guns) && safe_course(ship.cell, goal, &guns, |_|true);
+    }
     let threats: Vec<_> = view.contacts().filter_map(|e| {
         let p = profiles.get(e.type_id)?;
         (!p.flies && p.ground_range > 0 && p.hits_ships && p.rate_vs(hull) > 0)
@@ -1007,7 +1009,12 @@ fn raider(ship: &Profile) -> bool {
 type FireArc = ((u16, u16), i32);
 
 fn coastal_fire(view: &View, profiles: &Profiles, ship: &Profile) -> Vec<FireArc> {
+    firing_arcs(view, profiles, ship, false)
+}
+
+fn firing_arcs(view: &View, profiles: &Profiles, ship: &Profile, shore_only: bool) -> Vec<FireArc> {
     view.contacts()
+        .filter(|e| !shore_only || e.kind.building() || matches!(e.kind, Kind::Infantry | Kind::Vehicle))
         .filter_map(|e| {
             let hull = profiles.get(e.type_id)?;
             let gun = e
@@ -1034,6 +1041,166 @@ fn coastal_fire(view: &View, profiles: &Profiles, ship: &Profile) -> Vec<FireArc
             (reach > 0).then_some((e.cell, reach.min(64) + 1))
         })
         .collect()
+}
+
+// Check the same tile window as the engine's level projectile collision.
+// The closest navigable water is not necessarily a clear firing lane.
+fn lane(from: (u16, u16), to: (u16, u16), open: impl Fn((u16, u16)) -> bool) -> bool {
+    (from.0.min(to.0)..=from.0.max(to.0)).all(|x| {
+        (from.1.min(to.1)..=from.1.max(to.1))
+            .all(|y| !sonar::crosses(from, to, (x, y)) || open((x, y)))
+    })
+}
+
+fn naval_weapon(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Seen) -> Option<(i32, bool)> {
+    use crate::sim::combat::{TargetKind, combat_weapon};
+    let ent = sim.entities().get(ship.id)?;
+    let ty = sim.interner().object_type(ship.type_id, rules)?;
+    let facts = combat_weapon::attacker_facts(ent, sim.entities().mission(ship.id)?, ty);
+    let (_, selected) = combat_weapon::select_weapon_against_in_query(
+        rules,
+        ent,
+        ty,
+        &facts,
+        Some(&TargetKind::Entity(enemy.id)),
+        sim.entities(),
+        sim.terrain_objects(),
+        sim.overlay_grid(),
+        sim.session().binary_frame(),
+        sim.interner(),
+        None,
+        Some(sim.house_alliances()),
+    )?;
+    let gun = selected?.weapon;
+    (gun.range_leptons >= 256).then_some(((gun.range_leptons / 256).min(24),
+        rules.weapon_projectile(gun).is_some_and(|p| p.level)))
+}
+
+// True when this ship needs a different position before it can fire.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn clear_shot(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    ship: &Own,
+    enemy: &Seen,
+) -> bool {
+    if enemy.kind != Kind::Naval || distance_sq(ship.cell, enemy.cell) > 24 * 24 {
+        return false;
+    }
+    let Some((range,true)) = naval_weapon(sim, rules, ship, enemy) else {
+        return false;
+    };
+    // Do not continually move the firing position during a long pursuit.
+    if distance_sq(ship.cell,enemy.cell)>(range+1).pow(2) {return false;}
+    let (Some(map), Some(hull)) = (sim.resolved_terrain(), profiles.get(ship.type_id)) else {
+        return false;
+    };
+    let open = |(x, y)| {
+        map.cell(x, y)
+            .is_some_and(|c| map.tile_is_water_set(c.final_tile_index))
+    };
+    if lane(ship.cell, enemy.cell, open) {
+        return false;
+    }
+    let guns = firing_arcs(view, profiles, hull, true);
+    let wet = |c| counterbattery::same_sea(sim, ship.cell, c);
+    if let Some(dest) = firing_water(ship.cell, enemy.cell, range, |at| {
+        at != enemy.cell
+            && distance_sq(at,ship.cell)<=36
+            && open(at)
+            && wet(at)
+            && lane(at, enemy.cell, open)
+            && clear_water(at, &guns)
+            && safe_course(ship.cell, at, &guns, &wet)
+    }) {
+        orders.move_to_exact(state, ship, dest);
+        return true;
+    }
+    false
+}
+
+pub(super) fn reposition(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    ship: &Own,
+) -> bool {
+    if ship.docked || orders.held(ship.id) {
+        return false;
+    }
+    let Some(hull) = profiles
+        .get(ship.type_id)
+        .filter(|p| p.speed > 0 && !p.hits_air() && (p.hits_ships || p.rate_vs_buildings()>0))
+    else {
+        return false;
+    };
+    let guns = firing_arcs(view, profiles, hull, true);
+    if let Some(dest) = escape(ship.cell, &guns, |at| {
+        counterbattery::same_sea(sim, ship.cell, at)
+    }) {
+        orders.move_to_exact(state, ship, dest);
+        return true;
+    }
+    if hull.ground_range>=crate::sim::ai_tower_caps::SIEGE_RANGE {
+        // A bombardment hold must not silence the anti-ship weapon.
+        let attackers:Vec<_>=view.contacts().filter_map(|e|{
+            if e.kind!=Kind::Naval || e.invulnerable {return None;}
+            let gun=profiles.get(e.type_id)?;
+            let d=distance_sq(ship.cell,e.cell);
+            let directed=sim.entities().attack_target_of(e.id).and_then(|t|t.object_id())==Some(ship.id);
+            if !gun.hits_ships || gun.rate_vs(hull)<=0 || d>gun.ground_range.clamp(1,32).pow(2)
+                || !(directed || (counterbattery::specialist(gun) && d<=8*8))
+                || !counterbattery::same_sea(sim,ship.cell,e.cell) {return None;}
+            Some((e,gun,d))
+        }).collect();
+        if let Some(&(enemy,_,_))=attackers.iter().filter(|(e,gun,d)|
+            counterbattery::hunter(hull,gun)
+            && !crate::sim::commander_bridge::strike_sheltered(sim,rules,e.id)
+            && naval_weapon(sim,rules,ship,e).is_some_and(|(r,_)|*d<=r*r))
+            .min_by_key(|(e,_,d)|(*d,e.hp,e.id)){
+            if !clear_shot(sim,rules,view,profiles,state,orders,ship,enemy){
+                orders.attack(state,&[ship],enemy);
+            }
+            return true;
+        }
+        if !attackers.is_empty(){
+            let mut arcs=guns;
+            arcs.extend(attackers.iter().map(|(e,p,_)|(e.cell,p.ground_range.clamp(1,32)+3)));
+            if let Some(dest)=escape(ship.cell,&arcs,|at|counterbattery::same_sea(sim,ship.cell,at)){
+                orders.move_to_exact(state,ship,dest);
+                return true;
+            }
+        }
+    }
+    ship.mission == Some(MissionType::Attack)
+        && sim
+            .entities()
+            .attack_target_of(ship.id)
+            .and_then(|t| t.object_id())
+            .and_then(|id| view.contact(id))
+            .is_some_and(|e| clear_shot(sim, rules, view, profiles, state, orders, ship, e))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn torpedoes_need_an_open_lane_even_in_one_connected_sea() {
+    let open = |at| at != (31, 30);
+    assert!(!lane((28, 30), (34, 30), open));
+    assert!(!lane((28, 29), (34, 31), open));
+    assert!(lane((28, 33), (34, 30), open));
+    assert!(!lane((34, 30), (28, 30), open));
+}
+
+pub(super) fn shore_blocked(view:&View, profiles:&Profiles, hull:&Profile, from:(u16,u16),to:(u16,u16))->bool {
+    let guns=firing_arcs(view,profiles,hull,true);
+    !guns.is_empty() && !safe_course(from,to,&guns,|_|true)
 }
 
 fn clear_water(at: (u16, u16), guns: &[FireArc]) -> bool {
@@ -1351,6 +1518,9 @@ pub(super) fn lead_navy(
     } else {
         None
     };
+    let shore: Vec<_> = naval.iter().filter_map(|s| profiles.get(s.type_id))
+        .max_by_key(|p|p.ground_range).filter(|_|tuning.next_gen)
+        .map(|p| firing_arcs(view,profiles,p,true)).unwrap_or_default();
     for &(id, cell, type_id) in buildings {
         let contact = view.contact(id).is_some();
         if recheck {
@@ -1409,6 +1579,8 @@ pub(super) fn lead_navy(
             approach_reach(recheck, contact, range, sight).and_then(|r| {
                 firing_water(origin, cell, r, |(x, y)| {
                     map.zone_at(x, y, MovementLayer::Ground) == sea.component()
+                        && clear_water((x,y),&shore)
+                        && (shore.is_empty() || safe_course(from,(x,y),&shore,|_|true))
                 })
             })
         } else {
@@ -1506,6 +1678,7 @@ pub(super) fn lead_navy(
                                 && distance_sq(water, contact.cell) <= radius * radius
                         })
                     });
+                let sieging = safe_advance(view, profiles, &sieging, water, tuning.next_gen);
                 orders.attack(state, &sieging, contact);
                 let sailing = safe_advance(view, profiles, &others, water, tuning.next_gen && tuning.air_guard_ships);
                 orders.attack_move(state, &sailing, water);

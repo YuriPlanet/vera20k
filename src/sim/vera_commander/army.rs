@@ -43,7 +43,7 @@ mod strikes;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 pub(crate) mod counterbattery;
-mod flotilla;
+pub(crate) mod flotilla;
 pub(crate) mod sonar;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
@@ -1518,10 +1518,13 @@ pub(crate) fn think_keeping(
     // Recovery and immediate evasive orders have already had first choice.
     if tuning.next_gen && !tuning.turtle {
         for ship in &naval {
-            if counterbattery::firing(sim, rules, view, profiles, ship) {
+            if strikes::reposition(sim, rules, view, profiles, state, orders, ship)
+                || counterbattery::firing(sim, rules, view, profiles, ship) {
                 orders.hold(ship.id);
             }
         }
+        sonar::direct(sim, rules, view, profiles, state, orders, &mut naval);
+        flotilla::assemble(sim, view, profiles, state, orders, &mut naval);
     }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
 

@@ -33,7 +33,7 @@ fn footprint(at: Cell, size: (u16, u16)) -> impl Iterator<Item = Cell> {
 // Intersect a center-to-center ray with the open square of each cell.
 // Rounding a projected point to whole cells misses shallow diagonals.
 // Ignore a corner-only touch. Actual wave damage remains engine-owned.
-fn crosses(from: Cell, to: Cell, cell: Cell) -> bool {
+pub(super) fn crosses(from: Cell, to: Cell, cell: Cell) -> bool {
     let (dx, dy) = (i64::from(to.0) - i64::from(from.0), i64::from(to.1) - i64::from(from.1));
     let (x, y) = (i64::from(cell.0) - i64::from(from.0), i64::from(cell.1) - i64::from(from.1));
     let along = x * dx + y * dy;
