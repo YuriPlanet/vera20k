@@ -1052,7 +1052,8 @@ fn lane(from: (u16, u16), to: (u16, u16), open: impl Fn((u16, u16)) -> bool) -> 
     })
 }
 
-fn naval_weapon(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Seen) -> Option<(i32, bool)> {
+fn selected_weapon<'a>(sim: &Simulation, rules: &'a RuleSet, ship: &Own, enemy: &Seen)
+    -> Option<&'a crate::rules::weapon_type::WeaponType> {
     use crate::sim::combat::{TargetKind, combat_weapon};
     let ent = sim.entities().get(ship.id)?;
     let ty = sim.interner().object_type(ship.type_id, rules)?;
@@ -1068,10 +1069,14 @@ fn naval_weapon(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Seen) -> 
         sim.overlay_grid(),
         sim.session().binary_frame(),
         sim.interner(),
-        None,
+        sim.resolved_terrain().map(crate::map::resolved_terrain::NativeCellQuery::canonical).as_ref(),
         Some(sim.house_alliances()),
     )?;
-    let gun = selected?.weapon;
+    Some(selected?.weapon)
+}
+
+fn naval_weapon(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Seen) -> Option<(i32, bool)> {
+    let gun=selected_weapon(sim,rules,ship,enemy)?;
     (gun.range_leptons >= 256).then_some(((gun.range_leptons / 256).min(24),
         rules.weapon_projectile(gun).is_some_and(|p| p.level)))
 }
@@ -1123,6 +1128,86 @@ pub(super) fn clear_shot(
     false
 }
 
+// Anti-submarine aircraft have their own launch and rearm cycle. Their
+// parent's ordinary gun gives neither the launch range nor readiness.
+fn patrol_aircraft(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, ship: &Own, hull: &Profile,
+) -> bool {
+    use crate::sim::combat::{self, TargetKind, line_of_fire};
+    use crate::sim::spawn_manager::SpawnSlotState;
+    let Some(manager) = sim.spawn_manager(ship.id) else { return false };
+    let Some(wing) = sim.interner().object_type(manager.spawn_type(),rules) else {return false};
+    if manager.slots().is_empty() || wing.missile_spawn
+        || !profiles.get(manager.spawn_type()).is_some_and(|p|p.only_submerged)
+        || !wing.weapon_list.iter().flatten().any(|id| rules.weapon(id)
+            .is_some_and(|w| !w.never_use && w.damage>0)) {
+        return false;
+    }
+    let assigned = manager.current_target().and_then(|t| t.object_id())
+        .or_else(|| state.orders.get(&ship.id).filter(|o|o.kind==ATTACK).map(|o|o.target));
+    let armed=manager.slots().iter().filter(|s|s.state()==SpawnSlotState::ReadyDocked).count();
+    let ready = armed > 0;
+    let contact = view.contacts().filter_map(|e|{
+        let dist=distance_sq(ship.cell,e.cell);
+        if e.kind!=Kind::Naval || e.invulnerable || (ready && !orders.needs_fire(e)) || dist>24*24 {return None;}
+        let enemy=profiles.get(e.type_id)?;
+        if !enemy.underwater || !counterbattery::same_sea(sim,ship.cell,e.cell)
+            || crate::sim::commander_bridge::strike_sheltered(sim,rules,e.id) {return None;}
+        let gun=selected_weapon(sim,rules,ship,e)?;
+        if !gun.spawner || gun.never_use {return None;}
+        let attacked=sim.entities().attack_target_of(e.id).and_then(|t|t.object_id())==Some(ship.id);
+        let payload = wing.weapon_list.iter().flatten().filter_map(|id| {
+            let w=rules.weapon(id)?;
+            if w.never_use || w.damage<=0 {return None;}
+            let factor = *rules.weapon_warhead(w)?.verses_f64.get(enemy.armor)?;
+            let blow = i64::from(w.damage)*i64::from(w.burst.max(1))*i64::from(wing.ammo.max(1));
+            Some((blow as f64*factor).round() as i64)
+        }).max().filter(|&d|d>0)?;
+        Some(((!attacked,assigned!=Some(e.id),dist,e.id),e,gun,payload))
+    }).min_by_key(|(key,_,_,_)| *key);
+    let Some((_,enemy,launcher,payload))=contact else {return false};
+    let wet=|at|counterbattery::same_sea(sim,ship.cell,at);
+    if !ready {
+        let guns=firing_arcs(view,profiles,hull,false);
+        if let Some(at)=escape(ship.cell,&guns,wet) {
+            orders.move_to_exact(state,ship,at);
+        } else if matches!(ship.mission,Some(MissionType::Move|MissionType::AttackMove))
+            && !state.orders.get(&ship.id).is_some_and(|last| last.kind==MOVE
+                && distance_sq(enemy.cell,decode_cell_key(last.target))>=distance_sq(enemy.cell,ship.cell)) {
+            orders.push([Command::Stop{entity_id:ship.id}]);
+            state.orders.remove(&ship.id);
+        }
+        return true;
+    }
+    let Some(terrain)=sim.resolved_terrain() else {return false};
+    // The engine understands unlimited launch range. Never chase an
+    // underwater contact into its torpedoes just to bring the deck gun near.
+    let target=TargetKind::Entity(enemy.id);
+    if combat::can_fire_at_target(sim.entities(),sim.terrain_objects(),sim.overlay_grid(),
+        sim.session().binary_frame(),rules,sim.interner(),ship.id,&target,terrain,Some(sim.house_alliances()),
+        &line_of_fire::LineOfFireInputs{
+            overlay_grid:sim.overlay_grid(),overlay_registry:None,alliances:Some(sim.house_alliances()),
+            buildings:Some(line_of_fire::CellBuildings::of(sim.occupancy(),sim.entities())),
+        }) {
+        orders.attack(state,&[ship],enemy);
+        orders.assign_damage(enemy,payload.saturating_mul(armed as i64));
+        return true;
+    }
+    // Finite-range variants approach only a safe launch point.
+    let r=(launcher.range_leptons/256).clamp(0,64);
+    if r>0 && distance_sq(ship.cell,enemy.cell)>r*r {
+        let at=toward(enemy.cell,ship.cell,(r-1).max(1));
+        let guns=firing_arcs(view,profiles,hull,false);
+        if wet(at) && clear_water(at,&guns) && safe_course(ship.cell,at,&guns,wet) {
+            orders.move_to_exact(state,ship,at);
+            return true;
+        }
+    }
+    false
+}
+
+
 pub(super) fn reposition(
     sim: &Simulation,
     rules: &RuleSet,
@@ -1146,6 +1231,9 @@ pub(super) fn reposition(
         counterbattery::same_sea(sim, ship.cell, at)
     }) {
         orders.move_to_exact(state, ship, dest);
+        return true;
+    }
+    if patrol_aircraft(sim,rules,view,profiles,state,orders,ship,hull) {
         return true;
     }
     if hull.ground_range>=crate::sim::ai_tower_caps::SIEGE_RANGE {
@@ -1808,4 +1896,42 @@ fn a_covered_near_bank_leaves_a_flank_until_reinforcements_arrive() {
     assert!(sea(out) && clear_water(out, &guns));
     assert!(opening(out, goal, 8, &guns, sea).is_none());
     assert!(opening(out, goal, 8, &[gun], sea).is_some());
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn anti_submarine_wing_launches_withdraws_and_reengages_after_reload() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::spawn_manager::SpawnSlotState;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules=&retail.rules;
+    let mut sim=crate::sim::arena_fixture::rival_arena_with_size(rules,7,96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    crate::sim::arena_fixture::flood(&mut sim,rules,96,(32..70).flat_map(|x|(32..70).map(move|y|(x,y))));
+    let id=sim.spawn_object("DEST","Americans",46,46,0,rules).unwrap();
+    let sub=sim.spawn_object("SUB","Russians",50,46,0,rules).unwrap();
+    let profiles=Profiles::new(sim.interner(),rules);
+    let key=|name:&str| sim.interner().get(name).unwrap();
+    let ship=Own{type_id:key("DEST"),kind:Kind::Naval,..engineer_at(id,(46,46))};
+    let mut v=huts_view(1000,vec![ship.clone()],vec![]);
+    v.owner=key("Americans");
+    v.seen=vec![Seen{id:sub,type_id:key("SUB"),kind:Kind::Naval,owner:key("Russians"),
+        hp:600,cell:(50,46),cargo:vec![],invulnerable:false,on_bridge:false}];
+    let mut state=ArmyState::default();
+    for (stage,ready) in [(SpawnSlotState::ReadyDocked,true),(SpawnSlotState::InFlight,false),
+        (SpawnSlotState::Reloading,false),(SpawnSlotState::ReadyDocked,true)] {
+        v.frame+=300;
+        sim.spawn_manager_mut_for_test(id).unwrap().slots_mut_for_test()[0].set_state_for_test(stage);
+        let mut orders=Orders::new(v.owner,0,v.frame);
+        assert!(reposition(&sim,rules,&v,&profiles,&mut state,&mut orders,&ship),"{stage:?}");
+        if ready { assert!(orders.remaining_hp(&v.seen[0]) < 600); }
+        let o=&state.orders[&id];
+        if ready {
+            assert_eq!((o.kind,o.target),(ATTACK,sub));
+        } else {
+            assert_eq!(o.kind,MOVE);
+            assert!(distance_sq(decode_cell_key(o.target),v.seen[0].cell)>16);
+        }
+    }
 }
