@@ -17,6 +17,9 @@ pub struct IceRules {
     /// freezes over, Rules+0x1660 int: constructor 0x667438 500, ReadAudioVisual
     /// 0x66b543 (Firestorm 2.0 Rules+0xE00).
     pub solidify_frame_time: i32,
+    /// Optional final part of a broken tile's recovery, in simulation
+    /// frames. Requires VeraIceRisk. Zero keeps single-stage recovery.
+    pub thin_ice_frames: i32,
     /// `[General] IceCrackingWeight=`, Rules+0x638 double: constructor
     /// 0x665ef8 2.0, ReadGeneral 0x66f192 (Firestorm 2.0 Rules+0x368). Kept
     /// as `Weight=` is, so the two compare alike.
@@ -41,6 +44,7 @@ impl Default for IceRules {
         Self {
             growth_rate: 1.0,
             solidify_frame_time: 500,
+            thin_ice_frames: 0,
             cracking_weight: weight(CRACKING_WEIGHT),
             breaking_weight: weight(BREAKING_WEIGHT),
             variable_strength: false,
@@ -60,6 +64,15 @@ impl IceRules {
         self.growth_rate = audio_visual.read_double("IceGrowthRate", self.growth_rate);
         self.solidify_frame_time =
             audio_visual.read_int("IceSolidifyFrameTime", self.solidify_frame_time);
+        // Keep at least one frame of open water even on very short timers.
+        let limit = if self.growth_rate.is_finite() && self.growth_rate > 0.0 {
+            crate::rules::ruleset::native_minutes_to_frames(self.growth_rate).max(0)
+        } else {
+            0
+        };
+        self.thin_ice_frames = audio_visual
+            .read_int("VeraThinIceFrames", self.thin_ice_frames)
+            .clamp(0, limit);
     }
 
     /// ReadGeneral's two weights, over the constructor's.
@@ -70,8 +83,10 @@ impl IceRules {
     }
 
     pub fn strength_pattern(&self, seed: u64) -> Option<IceStrength> {
-        self.variable_strength
-            .then_some(IceStrength(seed as u32 ^ (seed >> 32) as u32))
+        self.variable_strength.then_some(IceStrength {
+            seed: seed as u32 ^ (seed >> 32) as u32,
+            staged_regrowth: self.thin_ice_frames > 0,
+        })
     }
 
     /// Large ships need connectivity across water and solid ice. Use a
@@ -107,11 +122,14 @@ impl IceRules {
 /// A match-stable field shared by movement and terrain shading. Reading
 /// the field never advances the simulation's random stream.
 #[derive(Debug, Clone, Copy)]
-pub struct IceStrength(u32);
+pub struct IceStrength {
+    seed: u32,
+    pub staged_regrowth: bool,
+}
 
 impl IceStrength {
     fn sample(self, x: u32, y: u32) -> u32 {
-        let n = self.0 ^ x.wrapping_mul(1_597_334_677) ^ y.wrapping_mul(3_812_015_801);
+        let n = self.seed ^ x.wrapping_mul(1_597_334_677) ^ y.wrapping_mul(3_812_015_801);
         let n = (n ^ (n >> 16)).wrapping_mul(2_246_822_519);
         (n ^ (n >> 13)).wrapping_mul(3_266_489_917) >> 24
     }

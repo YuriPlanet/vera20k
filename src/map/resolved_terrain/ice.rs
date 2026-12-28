@@ -47,6 +47,13 @@ impl IceTiles {
         self.ice.contains(&tile)
     }
 
+    /// On maps with staged regrowth, the third family's zero-neighbour
+    /// piece denotes thin ice. Smoothing writes the base for zero open
+    /// sides, so it never creates this piece. It already has ice terrain.
+    pub fn thin_ice_tile(self) -> i32 {
+        self.ice[2].wrapping_add(1)
+    }
+
     /// Offset 0x10, cracked ice.
     pub fn is_cracked(self, tile: i32) -> bool {
         self.ice.iter().any(|&base| tile == base.wrapping_add(0x10))

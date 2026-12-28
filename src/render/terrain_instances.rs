@@ -128,6 +128,10 @@ fn ice_surface(
     let mut sheet = 0u32;
     let mut water = 0u32;
     let mut cracked = 0u32;
+    let mut thin = 0u32;
+    let thin_tile = strength
+        .filter(|field| field.staged_regrowth)
+        .map(|_| tiles.thin_ice_tile());
     let mut water_uv = 0;
     for dy in -1_i16..=1 {
         for dx in -1_i16..=1 {
@@ -141,7 +145,9 @@ fn ice_surface(
             let id = other.final_tile_index;
             if tiles.is_smoothed_family(id) {
                 sheet |= bit;
-                if tiles.is_cracked(id) {
+                if Some(id) == thin_tile {
+                    thin |= bit;
+                } else if tiles.is_cracked(id) {
                     cracked |= bit;
                 }
             } else if tiles.is_edge_piece(id) {
@@ -168,6 +174,19 @@ fn ice_surface(
     // cliff out of the mask lets the water reach the straight edge of
     // its diamond. Keep the actual snow and cliff art on the dry side.
     if water_uv != 0 {
+        // Preserve the artwork of small breaks. A channel turning along
+        // land can reach opposite rows or columns via diagonal cells,
+        // even when neither pair of opposite sides is open.
+        if water.count_ones() <= 4 {
+            let through =
+                water & 0b000_101_000 == 0b000_101_000 || water & 0b010_000_010 == 0b010_000_010;
+            let near_land = (sheet | water) != 0x1ff;
+            let spans_x = water & 0b001_001_001 != 0 && water & 0b100_100_100 != 0;
+            let spans_y = water & 0b000_000_111 != 0 && water & 0b111_000_000 != 0;
+            if !through && !(near_land && (spans_x || spans_y)) {
+                water_uv = 0;
+            }
+        }
         sheet = !water & 0x1ff;
     }
     if sheet == 0 {
@@ -201,22 +220,55 @@ fn ice_surface(
             }
         }
     }
+    // A diagonal ship cut alternates between two rows of diamonds.
+    // The points on its banks belong to solid tiles. Give just those
+    // points the same water underlay as the cut, so the shader can
+    // chip into the bank as well as leave fragments out on the water.
+    if sheet & 16 != 0 && snow == [0.0; 4] {
+        let tip = match water {
+            0b000_001_011 => Some((-2, -2)),
+            0b000_100_110 => Some((2, -2)),
+            0b011_001_000 => Some((-2, 2)),
+            0b110_100_000 => Some((2, 2)),
+            _ => None,
+        };
+        // Both arms must continue past the corner and there must be
+        // ice across the cut. Open coasts can have the same two arms.
+        if let Some((dx, dy)) = tip
+            && terrain
+                .cell(
+                    cell.rx.wrapping_add_signed(dx),
+                    cell.ry.wrapping_add_signed(dy),
+                )
+                .is_some_and(|t| tiles.is_smoothed_family(t.final_tile_index))
+            && [(dx, 0), (0, dy)].into_iter().all(|(x, y)| {
+                terrain
+                    .cell(
+                        cell.rx.wrapping_add_signed(x),
+                        cell.ry.wrapping_add_signed(y),
+                    )
+                    .is_some_and(|t| tiles.is_edge_piece(t.final_tile_index))
+            })
+            && let Some(here) = terrain.cell(cell.rx, cell.ry)
+            && let Some(i) = tiles
+                .ice
+                .iter()
+                .position(|&base| (0..=0x10).contains(&(here.final_tile_index - base)))
+        {
+            water_uv = water_uvs[i];
+        }
+    }
     // The ice remaining on a broken tile shares its neighbours' tint.
     let weak = if (sheet | water) & 16 != 0 {
         strength.map_or(0, |field| u32::from(field.weak_corners(cell.rx, cell.ry)))
     } else {
         0
     };
-    // A compact break fits in a 2x2 block. On longer runs or wide
-    // openings the same loose chips repeat on every exposed edge.
-    // Supply the open-water tile from the matching ice family there.
-    let through = water & 0b000_101_000 == 0b000_101_000
-        || water & 0b010_000_010 == 0b010_000_010;
-    if !through && water.count_ones() <= 4 {
-        water_uv = 0;
-    }
+    // The fracture bit normally implies a sheet bit. Use the remaining
+    // combination (fracture alone) for new ice. This keeps all nine
+    // samples available for seamless shading without another attribute.
     DrawState {
-        remap_row: sheet | (water << 9) | (cracked << 18) | (weak << 27),
+        remap_row: (sheet & !thin) | (water << 9) | ((cracked | thin) << 18) | (weak << 27),
         fx_flags: water_uv,
         fx_params: snow,
         ..Default::default()

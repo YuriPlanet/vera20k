@@ -44,15 +44,15 @@ use crate::sim::world::sim_navigation_rebuild::{NavigationRequests, publish_reca
 use crate::sim::world::sinking::begin_ice_sinking;
 use crate::util::fixed_math::SimFixed;
 
-/// A crack or, with variable strength, an opening waiting to freeze over.
-/// The existing list also preserves individual openings across saves.
+/// A crack, an opening, or its new ice waiting for the next transition.
+/// The saved terrain tile identifies the phase. There is only one timer
+/// per recovering cell when variable strength is enabled.
 /// An entry of Firestorm 2.0
 /// MapClass+0x14C, appended by Crack_Ice (0x52073d..0x52079a).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CrackedIce {
     cell: (i16, i16),
-    /// The crack's frame plus `IceSolidifyFrameTime=`; Solidify waits until
-    /// the native frame has passed it.
+    /// Last frame in the current phase. Solidify waits until it has passed.
     frame: i32,
 }
 
@@ -164,6 +164,7 @@ impl ExplosionIce {
 /// its publication.
 struct IceRun {
     tiles: IceTiles,
+    thin_tile: Option<i32>,
     /// MapClass+0xDC, the coordinates Recalc_Ice recalculates. Update_Ice,
     /// Smooth and Edge move each one they touch to its end. Every caller
     /// that runs Recalc_Ice clears it first, so it never outlives a run.
@@ -177,9 +178,12 @@ struct IceRun {
 }
 
 impl IceRun {
-    fn new(tiles: IceTiles) -> Self {
+    fn new(tiles: IceTiles, rules: &RuleSet) -> Self {
+        let ice = &rules.general.ice;
         Self {
             tiles,
+            thin_tile: (ice.variable_strength && ice.thin_ice_frames > 0)
+                .then(|| tiles.thin_ice_tile()),
             dirty: Vec::new(),
             changed: Vec::new(),
             recalced: Vec::new(),
@@ -288,7 +292,8 @@ fn smooth_ice(
 ) {
     let tiles = run.tiles;
     let tile = ice_tile(resolved_terrain.as_ref(), coord);
-    if !tiles.smooth_eligible(tile) {
+    // Neighbour changes must not harden new ice ahead of its deadline.
+    if Some(tile) == run.thin_tile || !tiles.smooth_eligible(tile) {
         return;
     }
     let mask = [((0, -1), 1), ((1, 0), 2), ((0, 1), 4), ((-1, 0), 8)]
@@ -435,7 +440,7 @@ fn crack_ice(
     let tiles = run.tiles;
     let coord = (cell.0 as i16, cell.1 as i16);
     let tile = ice_tile(map.resolved_terrain.as_ref(), coord);
-    if tiles.is_cracked(tile) {
+    if tiles.is_cracked(tile) || Some(tile) == run.thin_tile {
         return break_ice(
             entities,
             call_follow_ups,
@@ -491,7 +496,8 @@ fn open_ice_cell(
             .and_then(|terrain| terrain.cell(coord.0 as u16, coord.1 as u16))
             .is_some_and(|cell| cell.legacy_ice_byte != 0);
         if can_grow && ice.growth_rate.is_finite() && ice.growth_rate > 0.0 {
-            let delay = crate::rules::ruleset::native_minutes_to_frames(ice.growth_rate).max(1);
+            let total = crate::rules::ruleset::native_minutes_to_frames(ice.growth_rate).max(1);
+            let delay = total - ice.thin_ice_frames.min(total);
             map.ice_cracks.push(CrackedIce {
                 cell: coord,
                 frame: (binary_frame as i32).wrapping_add(delay),
@@ -621,7 +627,10 @@ impl Simulation {
         // open water first, then prefer unoccupied ice in stable map order.
         let elbow = if centre.0.abs_diff(from.0) == 1 && centre.1.abs_diff(from.1) == 1 {
             let corners = [(from.0, centre.1), (centre.0, from.1)];
-            if corners.iter().any(|&cell| tiles.edge_eligible(tile_at(cell))) {
+            if corners
+                .iter()
+                .any(|&cell| tiles.edge_eligible(tile_at(cell)))
+            {
                 None
             } else {
                 corners
@@ -642,7 +651,7 @@ impl Simulation {
         if !cut_centre && elbow.is_none() {
             return;
         }
-        let mut run = IceRun::new(tiles);
+        let mut run = IceRun::new(tiles, rules);
         for cell in elbow.into_iter().chain(cut_centre.then_some(centre)) {
             open_ice_cell(
                 &mut self.map,
@@ -849,7 +858,7 @@ pub fn tick_ice_growth(
     {
         return;
     }
-    let mut run = IceRun::new(tiles);
+    let mut run = IceRun::new(tiles, rules);
     if grow_ice(
         playfield_bounds,
         playfield_size_height,
@@ -914,7 +923,7 @@ pub fn solidify_ice(
         return;
     }
     let now = session.binary_frame() as i32;
-    let mut run = IceRun::new(tiles);
+    let mut run = IceRun::new(tiles, rules);
     let mut closed_channel = false;
     for index in (0..ice_cracks.len()).rev() {
         let CrackedIce { cell: coord, frame } = ice_cracks[index];
@@ -933,7 +942,16 @@ pub fn solidify_ice(
                     continue;
                 }
                 closed_channel = true;
-            } else if !tiles.is_cracked(tile) {
+                if let Some(thin) = run.thin_tile {
+                    // The water is now traversable ice, but still fragile.
+                    // A ship that kept this cell open delays both stages.
+                    stamp_ice(resolved_terrain, &mut run, coord, thin);
+                    update_ice(rng, resolved_terrain, &mut run, coord);
+                    ice_cracks[index].frame =
+                        now.wrapping_add(rules.general.ice.thin_ice_frames - 1);
+                    continue;
+                }
+            } else if !tiles.is_cracked(tile) && Some(tile) != run.thin_tile {
                 ice_cracks.swap_remove(index);
                 continue;
             }
@@ -1090,15 +1108,24 @@ pub(crate) fn unit_arrival_ice_start(
             return None;
         }
         let cracked = tiles.is_cracked(tile);
+        let thin = pattern.staged_regrowth && tile == tiles.thin_ice_tile();
         let weak = cracked || pattern.is_weak(cell.0, cell.1);
-        // Each two units of Weight add 1% per arrival, doubled on weak ice.
+        // Each two units of Weight add 1% per arrival. Newly frozen
+        // ice carries twice the risk of ordinary weak or cracked ice.
         // Roll in the same fixed-point units to preserve fractional weights.
         const ROLL_RANGE: u32 = 200 * SimFixed::ONE.to_bits() as u32;
         let load = weight.to_bits().max(0) as u32;
-        let threshold = if weak { 2 * load } else { load };
+        let multiplier = if thin {
+            4
+        } else if weak {
+            2
+        } else {
+            1
+        };
+        let threshold = load.saturating_mul(multiplier);
         if rng.next_range_u32(ROLL_RANGE) < threshold {
             true
-        } else if weak && !cracked {
+        } else if weak && !cracked && !thin {
             false
         } else {
             return None;
@@ -1107,7 +1134,7 @@ pub(crate) fn unit_arrival_ice_start(
         overweight
     };
     let binary_frame = session.binary_frame();
-    let mut run = IceRun::new(tiles);
+    let mut run = IceRun::new(tiles, rules);
     let broke = if collapse {
         break_ice(
             entities,
@@ -1180,7 +1207,7 @@ pub(crate) fn explosion_ice(
             return None;
         }
     }
-    let mut run = IceRun::new(tiles);
+    let mut run = IceRun::new(tiles, rules);
     let broke = crack_ice(
         entities,
         call_follow_ups,

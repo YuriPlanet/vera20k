@@ -68,6 +68,15 @@ fn ice_air(p: vec2f) -> f32 {
     return max(max(core, ring), max(0.54 * beads, dust));
 }
 
+// Use the same blue range for old ice and for the diffuse colour
+// beneath the snow. Only the old ice carries individual plate shapes.
+fn ice_colour(density: f32) -> vec3f {
+    let old = smoothstep(0.30, 0.73, density);
+    let clear = 1.0 - smoothstep(0.23, 0.495, density);
+    let sheet = mix(vec3f(0.392, 0.611, 0.70), vec3f(0.719, 0.809, 0.856), old);
+    return mix(sheet, vec3f(0.236, 0.545, 0.648), clear * 0.79);
+}
+
 fn ice_refrozen(
     p: vec2f, coarse: f32, cloud: f32, mid: f32, chips: f32,
     wisp: f32, fleck: f32, grain_scale: f32,
@@ -76,10 +85,7 @@ fn ice_refrozen(
     let tint = ice_plate_tint((p + warp) / vec2f(59.0, 35.0));
     let density = cloud * 0.52 + coarse * 0.19 + tint * 0.29
         + mid * 0.21 + wisp * 0.096 + fleck * 0.058;
-    let old = smoothstep(0.30, 0.73, density);
-    let clear = 1.0 - smoothstep(0.23, 0.495, density);
-    var sheet = mix(vec3f(0.392, 0.611, 0.70), vec3f(0.719, 0.809, 0.856), old);
-    sheet = mix(sheet, vec3f(0.236, 0.545, 0.648), clear * 0.79);
+    var sheet = ice_colour(density);
     sheet += vec3f((coarse - 0.5) * 0.08 + mid * 0.071 + wisp * 0.04);
 
     let air = ice_air(p);
@@ -202,6 +208,63 @@ fn ice_terrain(art_uv: vec2f, local: vec2f, fallback: vec3f) -> vec3f {
     return sample_color.rgb / sample_color.a;
 }
 
+// A few slanted fracture planes cut each slab. The packed fragments
+// around them are bluer than the flat, frost-covered faces.
+fn ice_fragments(
+    p: vec2f, depth: f32, chips: f32, fleck: f32, water: vec3f,
+    snow_uv: vec2f, local: vec2f,
+) -> vec3f {
+    if (depth < -0.038) { return water; }
+    let q = (p + vec2f(chips * 2.1 + fleck, fleck * 0.74 - chips * 1.3)) / vec2f(10.5, 6.4);
+    var plate = -1.0;
+    var cut = 0.0;
+    var slope = 0.0;
+    var shade = 0.0;
+    // A shard stays within one grid step of its anchor, including
+    // jitter. Both banks evaluate the same four sites in map space.
+    for (var i = 0u; i < 4u; i++) {
+        let grid = floor(q) + vec2f(f32(i & 1u), f32(i >> 1u));
+        let seed = ice_hash(grid);
+        let jitter = fract(seed * vec2f(319.8, 127.3)) - 0.5;
+        let v = q - grid - jitter * 0.67;
+        let r = fract(seed * vec4f(71.41, 227.31, 43.74, 391.67));
+        let u = vec2f(v.x + v.y * (r.y - 0.5) * 0.81, v.y + v.x * (r.z - 0.5) * 1.32);
+        let along = select(u.x, -u.x, r.w > 0.5);
+        let sides = max(abs(along), abs(u.y) * (1.12 + 0.66 * r.y));
+        let ends = max(along + 0.92 * u.y, -0.82 * along - 1.16 * u.y + 0.09);
+        // Blend the silhouette before shading so the tips wear down
+        // while the lit cuts and the blue underside stay distinct.
+        let fractured = 0.285 + 0.307 * r.x - max(sides, ends);
+        let extent = max(abs(v.x), abs(v.y));
+        let worn = 0.23 + 0.35 * r.x - extent - 0.37 * min(abs(v.x), abs(v.y));
+        let face = min(mix(fractured, worn, 0.5), 0.57 - extent);
+        if (face > plate) {
+            plate = face;
+            cut = along - 0.59 * u.y + (r.w - 0.5) * 0.72;
+            slope = u.y + 0.34 * v.x;
+            shade = (r.z - 0.5) * 0.109;
+        }
+    }
+    let grain = ice_hash(floor(p)) - 0.5;
+    let facet = min(plate, depth * 4.6) + grain * 0.059;
+    // A band of small chips joins the plates to the bank, with pockets
+    // of open water between groups. Avoid a uniform dark outline.
+    let grit = ice_noise((p + vec2f(p.y * 0.44, 0.0)) / vec2f(2.9, 1.85)) - 0.5;
+    let rubble = min(depth * 3.3, plate + 0.21) + grit * 0.29 + grain * 0.143;
+    let crushed = vec3f(0.37, 0.51, 0.68) + vec3f(grit * 0.38 + grain * 0.21);
+    let bed = mix(water, crushed, smoothstep(-0.062, 0.134, rubble) * 0.86);
+    if (facet < -0.09) { return bed; }
+
+    // Pale horizontal faces, a narrow lit cut and a blue underside.
+    let frost = ice_terrain(snow_uv, local, vec3f(0.863, 0.91, 0.945));
+    let split = 0.062 * smoothstep(-0.045, 0.035, cut) - 0.035;
+    let top = mix(vec3f(0.687, 0.777, 0.877), frost, 0.42)
+        + vec3f(shade + split + grain * 0.067 + fleck * 0.076);
+    let bevel = 1.0 - smoothstep(0.005, 0.14, facet);
+    let side = mix(vec3f(0.36, 0.49, 0.67), top + vec3f(0.075), smoothstep(-0.12, 0.27, -slope));
+    return mix(bed, mix(top, side, bevel), smoothstep(-0.09, 0.022, facet));
+}
+
 // Broad patches of packed snow, with shorter broken ridges on top.
 fn ice_snow_depth(flow: vec2f) -> f32 {
     let body = vec2f(flow.x + 0.49 * flow.y, flow.y - 0.10 * flow.x);
@@ -210,7 +273,13 @@ fn ice_snow_depth(flow: vec2f) -> f32 {
         + ice_noise(grooves / vec2f(24.0, 8.5)) * 0.32;
 }
 
-fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f, ice_uvs: vec4f) -> vec3f {
+fn frozen_lake(base: vec3f, packed_mask: u32, snow: vec4f, origin: vec2f, local: vec2f, ice_uvs: vec4f) -> vec3f {
+    // Fracture without a sheet denotes new ice. Restore its coverage
+    // for the waterline, keeping the ordinary crack art separate.
+    let fragile = (packed_mask >> 18u) & 511u;
+    let thin = fragile & ~packed_mask;
+    let cracks = fragile & packed_mask;
+    let mask = packed_mask | thin;
     let p = origin + local;
     let delta = local - vec2f(30.0, 15.0);
     let uv = clamp(vec2f(delta.x, -delta.x) / 60.0 + vec2f(local.y / 30.0),
@@ -233,33 +302,92 @@ fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f,
     let mid = ice_noise(p / vec2f(31.0, 19.0)) - 0.5;
     let chips = ice_noise(p / vec2f(12.0, 7.0)) - 0.5;
     let fleck = ice_noise(p / vec2f(4.0, 3.0)) - 0.5;
+    let bank = mix(mix(snow.x, snow.y, uv.x), mix(snow.z, snow.w, uv.x), uv.y);
+
+    // Look for three wet neighbours sharing a vertex with this tile.
+    // The four possible 2x2 blocks start at bits 0, 1, 3 and 4 of
+    // the 3x3 mask. Leave straight banks and land transitions alone.
+    let wet = (mask >> 9u) & 511u;
+    let filled = wet | 16u;
+    let pairs = filled & (filled >> 1u);
+    let sides = countOneBits(wet & 0xAAu);
+    let corner = (pairs & (pairs >> 3u) & 0x1bu) != 0u
+        && sides != 3u && all(snow == vec4f(0.0));
+    // Two adjacent exits and water on the opposite diagonal form
+    // the repeating bends of a narrow cut. The solid tips have a
+    // water underlay only where the cut continues on both sides.
+    let diagonal = (wet & 0x101u) == 0x101u || (wet & 0x44u) == 0x44u;
+    let bend = diagonal && sides == 2u && countOneBits(wet & 0x28u) == 1u;
+    let lane = channel && (!opening || (bend && !corner && all(snow == vec4f(0.0))));
+    var bank_rim = 0.0;
     var edge = 1.0;
     var below = base;
-    if (channel && cover < 0.5) {
+    if (lane && cover < 0.56) {
+        // Let the same contour cut through the tips from both sides.
+        // Keep clear water between groups of detached ice.
+        let shore = cover + mid * 0.122 + chips * 0.164 + fleck * 0.091;
+        edge = smoothstep(0.352, 0.415, shore);
+        if (edge < 1.0) {
+            let cluster = ice_noise(p / vec2f(21.0, 13.0)) + chips * 0.16;
+            let reach = 0.145 * smoothstep(0.41, 0.76, cluster);
+            let depth = cover - 0.329 + reach + chips * 0.077 + fleck * 0.055;
+            let sea = ice_terrain(ice_uvs.zw, local, base);
+            below = ice_fragments(p, depth, chips, fleck, sea, ice_uvs.xy, local);
+            if (edge == 0.0) { return below; }
+        }
+    } else if (channel && (cover < 0.5 || bank > 0.20 || corner)) {
         // Keep the facets of a larger piece together. Smaller grain can
         // chip the bank without cutting every loose floe into specks.
         let cluster = ice_noise(p / vec2f(18.0, 11.0)) + mid * 0.16 + chips * 0.13;
         let loose = smoothstep(0.552, 0.655, cluster) * 0.96;
         let roughness = mid * 0.16 + chips * 0.20 + fleck * 0.075;
-        edge = max(smoothstep(0.163, 0.28, cover + roughness), loose);
 
-        // Only two sides connect along a single lane. The two banks
-        // contribute a combined quarter of the weight at its centre.
-        // Keep a clear strip there, including around a bend.
-        if (countOneBits((mask >> 9u) & 0xAAu) <= 2u) {
+        if (corner) {
+            // Adjacent corners can use identical painted floes.
+            // Vary whole groups in map space and fade their shadows
+            // into the ice where they meet the opposite face.
+            let scatter = ice_noise(p / vec2f(50.0, 29.0)) - mid * 0.36;
+            let pieces = loose * smoothstep(0.426, 0.632, scatter);
+            let shelf = smoothstep(0.214, 0.306, cover + roughness * 0.55);
+            edge = max(shelf, pieces);
+            bank_rim = smoothstep(0.247, 0.365, cover) * 0.93;
+        } else if (sides <= 2u) {
+            // The two banks of a single lane give a combined quarter
+            // of the weight at its centre. Leave a clear strip there.
             let lip = smoothstep(0.302, 0.398, cover + roughness * 0.52);
             edge = max(lip, loose) * smoothstep(0.25, 0.329, cover);
+        } else {
+            edge = max(smoothstep(0.163, 0.28, cover + roughness), loose);
+        }
+
+        // Each group is the four cells sharing one vertex. Three wet
+        // cells leave a point of snow or ice sticking into the channel.
+        // Blend across the shared corners so both banks round the turn
+        // together without narrowing the straight run beyond it.
+        if (bank > 0.20) {
+            let groups = vec4u(wet) & vec4u(0x1bu, 0x36u, 0xd8u, 0x1b0u);
+            let turns = select(vec4f(0.0), vec4f(1.0), countOneBits(groups) == vec4u(3u));
+            let turn = mix(mix(turns.x, turns.y, uv.x), mix(turns.z, turns.w, uv.x), uv.y);
+            let contact = smoothstep(0.20, 0.43, bank) * smoothstep(0.045, 0.44, turn);
+            let line = mix(0.351, 0.240, smoothstep(0.115, 0.86, turn));
+            let face = smoothstep(-0.028, 0.028, cover - line + roughness * 0.414 + fleck * 0.044);
+            let nearby_chips = loose * smoothstep(line - 0.096, line + 0.002, cover);
+            edge = mix(edge, max(face, nearby_chips), contact);
+            bank_rim = contact * smoothstep(0.0, 0.3, face);
         }
         if (edge < 1.0) {
             below = ice_terrain(ice_uvs.zw, local, base);
             if (edge == 0.0) { return below; }
         }
     }
-    // Let the shadow of each floe disappear with its bright face.
-    if (opening && value <= 0.32) { return mix(below, base, edge); }
+    // The new pieces have their own shading. Keeping even a partial
+    // shadow from the painted tile leaves dots behind the new bank.
+    let painted_opening = opening && !lane;
+    if (painted_opening && value <= 0.32 && bank_rim == 0.0) {
+        return mix(below, base, edge);
+    }
     let surface = select(cover, cover + water, lake);
     let near_water = smoothstep(0.002, 0.10, water);
-    let bank = mix(mix(snow.x, snow.y, uv.x), mix(snow.z, snow.w, uv.x), uv.y);
 
     // Keep the directions of the drift and the snow grain independent.
     let grain = ice_hash(floor(p)) - 0.5;
@@ -282,7 +410,7 @@ fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f,
     let crust = mix(frost, snow_art, snow_scale);
     let deposits = ice_noise((p + vec2f(29.0 * mid, 13.0 * wisp)) / vec2f(125.0, 63.0));
     let swath = cloud * 0.26 + coarse * 0.42 + deposits * 0.32 + mid * 0.08 + wisp * 0.04;
-    let mottling = grain * 0.39 + fleck * 0.20 + rime * 0.12;
+    let mottling = grain * 0.24 + fleck * 0.21 + rime * 0.12;
     let shade = clamp(swath + 0.04 + mottling * snow_scale, 0.0, 1.0);
     let tone = mix(shade, floor(shade * 5.0 + 0.5) / 5.0, snow_scale);
     var sheet = mix(cold, pale, tone) + (crust - frost) * 0.92;
@@ -303,7 +431,6 @@ fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f,
 
     // Blend the whole damaged patch once, including the fragments on
     // adjacent tiles. Keep its edge soft against snow and open water.
-    let cracks = (mask >> 18u) & 511u;
     var damage = 0.0;
     if (cracks != 0u && (mask & 16u) != 0u) {
         let stress = ice_tile_weight(cracks, x, y);
@@ -321,6 +448,13 @@ fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f,
     if (exposed > 0.0) {
         let bold = ice_refrozen(p, coarse, cloud, mid, chips, wisp, fleck, grain_scale);
         sheet = mix(sheet, bold, ICE_BOLD_MIX * exposed);
+
+        // Cool exposed ice with a continuous colour field. Keep the
+        // existing fracture art, waterline and snowy banks untouched.
+        let bare = exposed * (1.0 - shelter) * (1.0 - near_water) * (1.0 - damage);
+        let density = cloud * 0.52 + coarse * 0.19 + deposits * 0.29
+            + mid * 0.21 + wisp * 0.096 + fleck * 0.058;
+        sheet = mix(sheet, ice_colour(density), 0.18 * bare);
 
         // Thin ice shows darker blue runs with a few pale stress lines
         // before a vehicle crosses. The simulation supplies the corners.
@@ -356,21 +490,54 @@ fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f,
         let dust = smoothstep(0.51, 0.76, depth);
         let slope = clamp((layer.z - layer.y) * 3.8, -1.0, 1.0);
         let crest = crust + vec3f(0.062, 0.055, 0.037) * slope;
+        // Broad highlights lie along the wind, fading under snow.
+        // Their direction and position are fixed in map space.
+        let polish = bare * (1.0 - dust);
+        if (polish > 0.0) {
+            let streak = ice_noise((drift + vec2f(fleck * 4.0, mid * 4.5)) / vec2f(87.0, 7.0));
+            let gleam = smoothstep(0.50, 0.90, streak + wisp * 0.19 + rime * 0.12);
+            let light = gleam * (0.55 + cloud * 0.45);
+            sheet = mix(sheet, vec3f(0.884, 0.952, 1.0), 0.14 * light * polish);
+        }
         let shadow = smoothstep(0.63, 0.84, layer.y) * (1.0 - dust);
         sheet -= vec3f(0.078, 0.065, 0.043) * shadow * exposed;
         let drift_cover = mix(0.41 + deposit * 0.43, 1.0, shelter);
         sheet = mix(sheet, crest, exposed * drift_cover * (0.29 * dust + 0.53 * packed));
+
+        // Keep the snow tile's own fine grain visible through the blue
+        // tint. Thin, patchy frost catches in the hollows between drifts.
+        let frost_weight = exposed * (1.0 - damage) * (1.0 - packed);
+        let pockets = smoothstep(0.24, 0.64, layer.x + chips * 0.20 + fleck * 0.12);
+        let frost_grain = clamp(crust - frost, vec3f(-0.063), vec3f(0.063));
+        sheet += frost_grain * (0.28 + 0.35 * pockets) * frost_weight;
+        sheet = mix(sheet, crust, (0.045 + 0.22 * pockets) * frost_weight);
+    }
+
+    // A translucent blue skin with pale stress seams shows where a cut
+    // has just sealed. Interpolate the live neighbours across the whole
+    // cut, and let frost drift over the margins as on older ice.
+    if (thin != 0u && lake) {
+        let coverage = ice_tile_weight(thin, x, y);
+        let skin = smoothstep(0.04, 0.66, coverage * (1.0 + 0.28 * chips + 0.17 * fleck))
+            * smoothstep(0.24, 0.64, cover) * (1.0 - powder * 0.78);
+        if (skin > 0.0) {
+            let clear = vec3f(0.20, 0.44, 0.58) + vec3f(0.10 * mid + 0.08 * chips + 0.06 * rime);
+            let frost_line = ice_hairlines(p + vec2f(51.0, 23.0));
+            let film = mix(sheet, clear, 0.58 + 0.16 * wisp);
+            let veins = frost_line.x * 0.38 + frost_line.y * 0.16;
+            sheet = mix(sheet, mix(film, crust, veins), skin);
+        }
     }
 
     // Keep the chips tight to the waterline. A tank's trail of
     // cracked ice can extend farther, independently of the opening.
-    let lip = smoothstep(0.38, 0.57, water);
-    let relief = max(damage, lip);
+    let lip = smoothstep(0.38, 0.57, water) * select(1.0, 0.10, corner && !opening);
+    let relief = select(mix(max(damage, lip), 0.105, bank_rim), damage, lane);
     if (relief > 0.0) {
         sheet = mix(sheet, ice_relief(sheet, base), relief);
     }
 
-    let ice = select(1.0, smoothstep(0.32, 0.54, value), opening);
+    let ice = select(1.0, max(bank_rim, smoothstep(0.32, 0.54, value)), painted_opening);
     let opacity = smoothstep(0.002, 0.235, surface + (chips + fleck) * min(0.115, surface * 0.8));
     let rim = mix(base, clamp(sheet, vec3f(0.0), vec3f(1.0)), opacity * ice);
     return mix(below, rim, edge);
