@@ -49,6 +49,7 @@ mod claims;
 mod cooperation;
 mod formation;
 mod fronts;
+mod primary;
 #[cfg(all(test, tests_sim_commander))]
 use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
@@ -1788,6 +1789,20 @@ pub(crate) fn think_keeping(
         || frame % 900 < tuning.think_frames.max(1) as u32)
     {
         state.factories_rally = state.rally;
+        if tuning.next_gen && producers.len() >= 2 && let Some(zones) = sim.zone_grid() {
+            primary::LandFactories {
+                entities: sim.entities(),
+                interner: sim.interner(),
+                production: sim.production(),
+                zones,
+                rules,
+            }
+            .select(view, profiles, state.rally, &producers, orders, |category, id| {
+                crate::sim::production::factories_able_to_take(
+                    sim, rules, sim.interner().resolve(view.owner), category.build_type(id),
+                )
+            });
+        }
         orders.rally(producers, state.rally);
     }
 
