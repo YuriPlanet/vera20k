@@ -566,3 +566,56 @@ fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {
         cell:(45,40),hp:800,on_bridge:false,cargo:vec![],invulnerable:false});
     assert!(raid(&view).is_none());
 }
+
+/// The post lies around a headland. The straight line to it stays clear of
+/// a ship that covers the only channel, so a check along that line sends the
+/// guard back under fire each time it has escaped.
+#[test]
+fn an_air_guard_judges_the_channel_it_sails_not_the_line_to_its_post() {
+    use crate::sim::vera_commander::view::Seen;
+    let mut arena = arena();
+    // Two basins joined only by a channel along the south.
+    flood(
+        &mut arena.sim,
+        &arena.rules,
+        SIZE,
+        (0..SIZE).flat_map(|y| (28..=60).map(move |x| (x, y)))
+            .filter(|&(x, y)| !(40..=44).contains(&x) || y >= 60),
+    );
+    let mut view = arena.view();
+    view.own.retain(|u| u.kind.building());
+    let mut ship = arena.own(3, "AEGIS", Kind::Naval, (56, 20));
+    ship.mission = Some(crate::rules::mission_data::MissionType::Guard);
+    view.own.push(ship);
+    view.own.push(arena.own(4, "AEGIS", Kind::Naval, (57, 20)));
+    for id in 5..=9 {
+        view.own.push(arena.own(id, "DEST", Kind::Naval, (50 + id as u16 - 5, 40)));
+    }
+    let memory = arena.kirov_memory((20, 24));
+    let tuning = BrainTuning { next_gen: true, ..on() };
+    let moves = |view: &View| {
+        let (kept, commands) = arena.guard(view, &memory, &tuning);
+        assert!(!kept.is_empty(), "the ship stays assigned either way");
+        commands.iter().any(|c| matches!(c, Command::AttackMove { .. } | Command::Move { .. }))
+    };
+    assert!(moves(&view));
+    view.seen.push(Seen {
+        id: 61,
+        owner: arena.enemy,
+        type_id: arena.key("DEST"),
+        kind: Kind::Naval,
+        cell: (42, 70),
+        hp: 800,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    let post = arena.water((56, 20), (20, 20));
+    for from in [(56, 20), (57, 20)] {
+        assert!(super::super::distance_to_way_sq((42, 70), from, post) > 40 * 40);
+    }
+    assert!(!moves(&view));
+    // A ship that covers neither the channel nor the post is no reason to stay.
+    view.seen[0].cell = (58, 4);
+    assert!(moves(&view));
+}

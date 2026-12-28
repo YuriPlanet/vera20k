@@ -10,6 +10,7 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::intern::InternedId;
 use crate::sim::vera_commander::model::{Force, Profile, Profiles, distance_sq};
+use crate::sim::vera_commander::route::{self, Dangers};
 use crate::sim::vera_commander::view::{Memory, Own, View};
 use crate::sim::world::Simulation;
 
@@ -348,17 +349,14 @@ pub(super) fn post_air_guard_ships(
         if distance_sq(ship.cell, water) > AIR_GUARD_STAND * AIR_GUARD_STAND {
             // Keep this ship assigned, but do not send it back through
             // the same firing arc that just forced it away from its post.
-            if tuning.next_gen && profiles.get(ship.type_id).is_some_and(|hull|
-                view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|gun| {
-                    !gun.flies && gun.hits_ships && gun.ground_range > 0
-                        && gun.rate_vs(hull) > 0
-                        && super::distance_to_way_sq(e.cell, ship.cell, water)
-                            < (gun.ground_range.min(64) + 2).pow(2)
-                })))
-            {
+            let Some(leg) = (if tuning.next_gen {
+                post_leg(sim, view, memory, profiles, ship, water)
+            } else {
+                Some(water)
+            }) else {
                 continue;
-            }
-            orders.during(super::Duty::AirGuard, |orders| orders.march(state, &[ship], water, tuning.next_gen));
+            };
+            orders.during(super::Duty::AirGuard, |orders| orders.march(state, &[ship], leg, tuning.next_gen));
         }
     }
     if !kept.is_empty() && view.frame % 900 < tuning.think_frames.max(1) as u32 {
@@ -372,6 +370,42 @@ pub(super) fn post_air_guard_ships(
         ));
     }
     kept.into_iter().map(|(ship, _)| ship.id).collect()
+}
+
+/// Where a ship sails next on its way to its post at `water`: the post, or
+/// the next turn around the guns that cover the way there. None while every
+/// way passes one. A straight line over land says nothing about the channel
+/// the ship has to follow.
+fn post_leg(
+    sim: &Simulation,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    ship: &Own,
+    water: (u16, u16),
+) -> Option<(u16, u16)> {
+    let Some(hull) = profiles.get(ship.type_id) else { return Some(water) };
+    let guns: Vec<((u16, u16), i32)> = view
+        .contacts()
+        .filter_map(|e| {
+            let gun = profiles.get(e.type_id)?;
+            (!gun.flies && gun.hits_ships && gun.ground_range > 0 && gun.rate_vs(hull) > 0)
+                .then(|| (e.cell, (gun.ground_range.min(64) + 2).pow(2)))
+        })
+        .collect();
+    if guns.is_empty() {
+        return Some(water);
+    }
+    let dangers = Dangers::new(view, memory, profiles, &[]);
+    let fire = dangers.fire_at(profiles, hull);
+    let sea = super::reach_at(sim, MovementZone::Water, ship.cell);
+    let hp = i64::from(ship.hp);
+    let way = route::find(sim, &dangers, &fire, hp, Some(sea?), ship.cell, water, &[])?;
+    // The tile it starts on is behind it once it moves.
+    let crossed = way.path.iter().skip(1).chain([&water]).any(|&at| {
+        guns.iter().any(|&(gun, reach)| distance_sq(gun, at) < reach)
+    });
+    if crossed { None } else { way.next_from(ship.cell, 4) }
 }
 
 /// How far from the building it guards, in cells, its anti-aircraft ships
