@@ -2221,3 +2221,16 @@ fn missile_cover_places_a_legal_tower_on_the_incoming_side_only() {
         .set_building_online_for_test(false);
     assert!(site(&sim).is_some());
 }
+
+#[test]
+fn a_remote_rear_provider_can_win_for_a_lab_or_explosive_generator() {
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    sim.spawn_object("POWR", "Russians", 7, 31, 0, &rules).unwrap();
+    for name in ["LAB", "REACTOR", "VAULT"] {
+        let ty = rules.object(name).unwrap();
+        let site = tech_site(&sim, &rules, owner, ty).unwrap();
+        assert!(site.0 < 11, "{name} on the exposed side at {site:?}");
+    }
+}

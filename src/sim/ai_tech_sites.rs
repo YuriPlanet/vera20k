@@ -57,7 +57,7 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{ObjectSubstrate, WorldMap};
 
 /// How far from the base's middle, in cells across and down, a tech
-/// building's middle may go.
+/// building's middle may go with the classic commander.
 pub(crate) const SITE_REACH: i32 = 20;
 /// Cells kept clear between a tech building and a construction yard,
 /// factory or refinery: room for the walls and a way round them.
@@ -327,11 +327,11 @@ pub(crate) fn score(scene: &Scene, at: (i32, i32), size: (i32, i32), room: bool)
 
 // A few extra cells inland should not put a superweapon on the front line.
 fn exposure_penalty(scene: &Scene, at: (i32, i32)) -> i64 {
-    let outside = (distance(at, scene.center) - 8).max(0);
-    let forward = scene.threats.iter()
-        .map(|&t| distance(scene.center, t) - distance(at, t))
-        .max().unwrap_or(0).max(0);
-    i64::from(outside) * 60 + i64::from(forward) * 35
+    // Compare the nearest danger at each site. A distant front in the
+    // opposite direction must not make the actual rear look exposed.
+    let clearance = |cell| scene.threats.iter().chain(&scene.raids)
+        .map(|&t| distance(cell, t)).min().unwrap_or(0);
+    i64::from((clearance(scene.center) - clearance(at)).max(0)) * 95
 }
 
 /// `owner`'s commander tuning, when a commander plays it.
@@ -1113,7 +1113,11 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
     if naval {
         let terrain = test.terrain;
         let range = reach.min(SHIP_RANGE_MOST);
-        let margin = SITE_REACH + 4 + range + 1;
+        let reach = if tuning(test.houses, test.rules, test.owner).is_some_and(|t| t.next_gen) {
+            terrain.heights().map(|((x,y),_)| (i32::from(x) - center.0).abs()
+                .max((i32::from(y) - center.1).abs())).max().unwrap_or(SITE_REACH)
+        } else { SITE_REACH };
+        let margin = reach + 4 + range + 1;
         let water = LandType::Water.as_index();
         scene.shore = Some(Shore::read(
             (center.0 - margin, center.1 - margin),
@@ -1247,7 +1251,7 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
 
 /// VERA improvement (`TechSiting=`): the site of tech building `test.ty` a
 /// house VERA AI's commander plays builds ([`read_scene`], [`score`]), the
-/// best that `test` admits within `SITE_REACH` of its base's middle; `None`
+/// best legal site across all build areas for next-gen commanders; `None`
 /// for any other building or house, or with no such site.
 pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Option<(i16, i16)> {
     let (ty, houses, rules, owner) = (test.ty, test.houses, test.rules, test.owner);
@@ -1284,25 +1288,35 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
     };
     let center = scene.center;
     let center_level = test.level(center.0, center.1);
-    let mut sites = Vec::new();
-    for dy in -SITE_REACH..=SITE_REACH {
-        for dx in -SITE_REACH..=SITE_REACH {
-            let at = (center.0 + dx - size.0 / 2, center.1 + dy - size.1 / 2);
-            if !build_anywhere
-                && !provider_boxes.iter().any(|&(min_x, max_x, min_y, max_y)| {
-                    at.0 >= min_x && at.0 <= max_x && at.1 >= min_y && at.1 <= max_y
-                })
-            {
-                continue;
+    let mut candidates = std::collections::BTreeSet::new();
+    if build_anywhere {
+        candidates.extend(test.terrain.heights().map(|((x,y),_)| (i32::from(x), i32::from(y))));
+    } else {
+        for (left, right, top, bottom) in provider_boxes {
+            for y in top.max(0)..=bottom {
+                for x in left.max(0)..=right {
+                    candidates.insert((x, y));
+                }
             }
-            let room = walls && room_round(test, at, size);
-            let order = (dx.abs().max(dy.abs()), dy, dx);
-            let mut points = score(&scene, at, size, room);
-            if tuning.next_gen && !explodes(ty) {
-                points -= exposure_penalty(&scene, (center.0 + dx, center.1 + dy));
-            }
-            sites.push((points, order, at));
         }
+    }
+    let mut sites = Vec::new();
+    for at in candidates {
+        let middle = (at.0 + size.0 / 2, at.1 + size.1 / 2);
+        let (dx, dy) = (middle.0 - center.0, middle.1 - center.1);
+        let order = (dx.abs().max(dy.abs()), dy, dx);
+        if !tuning.next_gen && order.0 > SITE_REACH {
+            continue;
+        }
+        let room = walls && room_round(test, at, size);
+        let mut points = score(&scene, at, size, room);
+        if tuning.next_gen {
+            points -= exposure_penalty(&scene, middle);
+            // Reward real separation even beyond the old search radius.
+            points += 45 * i64::from(scene.threats.iter().chain(&scene.raids)
+                .map(|&t| distance(middle, t)).min().unwrap_or(0));
+        }
+        sites.push((points, order, at));
     }
     sites.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     // Every site in reach is tried, best first: the best ones often lie
@@ -1312,7 +1326,8 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
         .iter()
         .enumerate()
         .find_map(|(rank, &(points, _, at))| {
-            test.admits(at.0, at.1, center_level)
+            let level = if tuning.next_gen { test.level(at.0, at.1) } else { center_level };
+            test.admits(at.0, at.1, level)
                 .map(|site| (rank, points, site))
         });
     match found {
@@ -1329,7 +1344,7 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
         }
         None => {
             log::debug!(
-                "{} finds no open site for {} within {SITE_REACH} cells",
+                "{} finds no open site for {}",
                 test.houses.display_name(test.owner, test.interner),
                 ty.id
             );
