@@ -1342,6 +1342,14 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older commanders start without pending bomber flight paths and launcher progress.
+    Writer {
+        layout: 0xC7CC_1547,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Fields("ArmyState", &["barrage", "barrage_retry", "sortie_progress", "bomb_runs"]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
