@@ -254,6 +254,22 @@ pub(super) fn pull_back(
         )?;
         Some((at, (bay.id, next)))
     }).collect();
+    // A freshly disconnected vehicle can spend a tick changing mission
+    // before it can move. Keep the pad closed until it actually clears.
+    let mut meeting_cells = BTreeSet::new();
+    for u in view.army().filter(|u| matches!(u.kind, Kind::Vehicle | Kind::Naval)) {
+        if let Some(&(id, next)) = waiting_pads.get(&u.cell)
+            && next != u.id
+        {
+            used.insert(id);
+        }
+        if let Some(o) = state.orders.get(&u.id)
+            && o.kind == MOVE && u.mission == Some(MissionType::Move)
+            && orders.duty_of(state, u.id) == Some(Duty::Service)
+        {
+            meeting_cells.insert(decode_cell_key(o.target));
+        }
+    }
     // A vehicle can stop short of the pad and go on guard while both
     // radio links still occupy the dock. It may even heal there without
     // the depot. A normal move breaks that stale contact. Never pull a
@@ -268,13 +284,7 @@ pub(super) fn pull_back(
             id
         } else {
             let (id, next) = waiting_pads[&u.cell];
-            if next == u.id {
-                continue;
-            }
-            // Until the blocker actually moves, Enter can route the
-            // next patient to a temporary cell and leave it stranded.
-            used.insert(id);
-            if u.in_team || actor.seldom.radio_contacts.iter_live().next().is_some()
+            if next == u.id || u.in_team || actor.seldom.radio_contacts.iter_live().next().is_some()
                 || !matches!(orders.duty_of(state, u.id), None | Some(Duty::Service | Duty::Guard | Duty::Rally))
             {
                 continue;
@@ -312,7 +322,9 @@ pub(super) fn pull_back(
         } else {
             let reach = reach_of(sim, profiles, u);
             let Some(at) = waiting_cell(bay.cell, u.cell, None, None, |at| {
-                at != u.cell && reach.is_none_or(|r| reaches(sim, r, at, 0))
+                at != u.cell && !meeting_cells.contains(&at)
+                    && !state.repair_queue.values().any(|q| q.2 == at)
+                    && reach.is_none_or(|r| reaches(sim, r, at, 0))
                     && !orders.blocks_ground_cell(at, false)
                     && sim.occupancy().get(at.0, at.1).is_none_or(|occ|
                         occ.iter_layer(MovementLayer::Ground).next().is_none())
@@ -322,6 +334,9 @@ pub(super) fn pull_back(
             (Command::Move { entity_id: u.id, target_rx: at.0, target_ry: at.1 }, MOVE, cell_key(at))
         };
         if orders.reserve(u.id, Duty::Service) {
+            if kind == MOVE {
+                meeting_cells.insert(decode_cell_key(target));
+            }
             orders.push([command]);
             state.orders.insert(u.id, LastOrder { kind, target, frame: view.frame });
             resting.insert(u.id);
@@ -445,7 +460,6 @@ pub(super) fn pull_back(
     wounded.sort_by_key(|(u, p)| (!treating.contains_key(&u.id),
         queue.get(&u.id).map_or(u32::MAX, |q| q.1),
         i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
-    let mut meeting_cells = BTreeSet::new();
     for (u, p) in wounded {
         if orders.held(u.id) {
             continue;
@@ -1106,20 +1120,25 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         }
         // A fully healed unit can remain idle right on the pad even
         // after disconnect. It should move only when someone needs it.
+        let closest_exit = decode_cell_key(q.orders[&id].target);
         here.own[1].hp = 300;
         here.own[1].docked = false;
         for busy in [false, true] {
             let mut q = ArmyState::default();
             if busy {
                 let next = view.own[index].clone();
-                q.repair_queue.insert(next.id, (provider, 900, next.cell));
+                q.repair_queue.insert(next.id, (provider, 900, closest_exit));
                 here.own.push(next);
             }
             let mut out = Orders::new(here.owner, 1200, 1200);
             pull_back(&sim, &rules, &here, &profiles, &mut q, &mut out);
             assert_eq!(q.orders.get(&id).map(|o| o.kind), busy.then_some(MOVE));
             if busy {
-                assert_eq!(q.repair_queue[&view.own[index].id].1, 900);
+                let exit = decode_cell_key(q.orders[&id].target);
+                assert_ne!(exit, closest_exit);
+                let line = q.repair_queue[&view.own[index].id];
+                assert_eq!(line.1, 900);
+                assert_ne!(exit, line.2);
             }
         }
     }
