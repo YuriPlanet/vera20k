@@ -32,7 +32,7 @@ impl InitialPayloadState {
     /// (FootClass_Put skips Infantry and a conversion keeps the class), so it
     /// is not folded.
     pub fn hash_state(&self, category: EntityCategory, hasher: &mut impl std::hash::Hasher) {
-        if self.created && category != EntityCategory::Infantry {
+        if self.created && !category.is_infantry() {
             std::hash::Hash::hash(b"ares-initial-payload-created-v1", hasher);
         }
     }

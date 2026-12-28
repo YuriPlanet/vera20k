@@ -35,7 +35,6 @@
 //!
 //! [`HouseState::harvester_no_ore`]: crate::sim::house_state::HouseState::harvester_no_ore
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -199,7 +198,7 @@ impl OreReach<'_> {
             .entities
             .iter_with_core()
             .filter_map(|(_, unit, core)| {
-                if unit.owner() != owner || unit.category() != EntityCategory::Unit || !live(core) {
+                if unit.owner() != owner || !unit.category().is_unit() || !live(core) {
                     return None;
                 }
                 let kind = self

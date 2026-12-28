@@ -1,6 +1,8 @@
 //! Form the source square with individual moves. The original spell checks
 //! still decide on actual occupants, including late arrivals and bystanders.
 use super::*;
+#[cfg(test)]
+use crate::map::entities::EntityCategory;
 
 const SHIELD: u8 = 20;
 const WARP: u8 = 21;

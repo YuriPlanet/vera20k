@@ -2638,6 +2638,7 @@ impl App {
             | ScreenPage::MoviesAndCredits
             | ScreenPage::MovieList
             | ScreenPage::Mods
+            | ScreenPage::GetMods
             | ScreenPage::Campaign => true,
             ScreenPage::LoadSavedGame => {
                 super::shell_load_saved_game::load_saved_game_leaves_escape(saved_games.browser())
@@ -2919,20 +2920,44 @@ impl App {
         polled.next
     }
 
-    // --- Mods page mouse driver ---
+    // --- Mods and Get Mods page mouse driver ---
 
     pub(super) fn handle_mods_mouse(state: &mut AppState, down: Option<bool>) {
-        let on_mods_page = crate::app::input::precedence::route_page(
+        let page = crate::app::input::precedence::route_page(
             &state.frontend,
             &state.saved_games,
             &state.movies,
-        ) == ScreenPage::Mods;
+        );
         let rules = crate::app::shell_rules::active_rules(
             state.frontend.chrome.rules_source(),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        if let Some(ModsAction::BackToOptions) = super::shell_mods::handle_mods_mouse(
+        if page == ScreenPage::GetMods {
+            if super::shell_get_mods::handle_get_mods_mouse(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &state.frontend.mods,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.match_state.input,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio.sfx_player,
+                &state.settings,
+                down,
+            ) {
+                let then = ShellExitThen::CloseGetMods;
+                Self::leave_shell_dialog_then(state, ShellSlideKind::GetMods, then);
+            }
+            return;
+        }
+        let then = match super::shell_mods::handle_mods_mouse(
             &state.platform,
             &state.config,
             &state.renderer,
@@ -2948,11 +2973,15 @@ impl App {
             &state.strings,
             &mut state.audio.sfx_player,
             &state.settings,
-            on_mods_page,
+            page == ScreenPage::Mods,
             down,
         ) {
-            Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, ShellExitThen::CloseMods);
-        }
+            Some(ModsAction::BackToOptions) => ShellExitThen::CloseMods,
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            Some(ModsAction::GetMods) => ShellExitThen::OpenGetMods,
+            None => return,
+        };
+        Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, then);
     }
 
     // --- Skirmish, Choose Map, and Random Map Entry drivers ---

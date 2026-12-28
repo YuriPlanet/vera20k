@@ -1220,23 +1220,19 @@ fn phobos_mind_control_threat_delay_blocks_retaliation_until_expiry() {
     assert!(retaliates(&mut sim), "the delay expires on frame 120");
 
     sim.session.set_binary_frame_for_test(0);
-    sim.substrate
-        .entities
-        .get_mut(GATE_VICTIM)
-        .unwrap()
-        .berserk_mut()
-        .set_active_for_test(true);
+    sim.substrate.entities.set_berserk_for_test(
+        GATE_VICTIM,
+        crate::sim::combat::BerserkState::for_test(true, 0),
+    );
     assert!(
         retaliates(&mut sim),
         "a berserk retaliator ignores the delay"
     );
 
-    sim.substrate
-        .entities
-        .get_mut(GATE_VICTIM)
-        .unwrap()
-        .berserk_mut()
-        .set_active_for_test(false);
+    sim.substrate.entities.set_berserk_for_test(
+        GATE_VICTIM,
+        crate::sim::combat::BerserkState::for_test(false, 0),
+    );
     sim.install_house_alliances(
         crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(
             crate::map::houses::HouseAllianceMap::new(),

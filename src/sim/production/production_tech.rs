@@ -75,7 +75,7 @@ pub fn construction_options_for_owner(
 pub fn initial_construction_options(sim: &Simulation, rules: &RuleSet) -> Vec<BuildTypeId> {
     let mut additions = Vec::new();
     for (id, building) in sim.entities().iter_sorted() {
-        if building.category() == EntityCategory::Structure {
+        if building.category().is_structure() {
             append_construction_options(
                 &sim.substrate.entities,
                 &sim.interner,

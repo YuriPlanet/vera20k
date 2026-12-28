@@ -63,12 +63,6 @@
 //!     retains the previous cloak state. Ordinary in-playfield MTNK
 //!     passengers do not meet this gate; cloakable passengers at the map
 //!     edge remain a separate placement limitation.
-//!   - A foreign open-topped escapee's Assign_Target(NULL) runs
-//!     `InfantryClass::Assign_Target`'s head (`0x0051B203..0x0051B24F`).
-//!     The head clears the fire latch `+0x68D`, then forces Deployed,
-//!     Prone or Ready by its Doing. VERA clears the target only. Trigger:
-//!     an open-topped transport dying with a passenger of another house.
-//!     Frequency: rare. Risk: that escapee's Doing.
 //!
 //!   Each infantry escapee spends Scatter's RandomRanged(0,4). Unit null
 //!   Scatter sets a destination without RNG or immediate movement. Its new
@@ -102,7 +96,6 @@
 
 mod ares_survivors;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::FactoryType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -671,7 +664,7 @@ impl Simulation {
             .substrate
             .entities
             .get(passenger)
-            .map(|entity| entity.category() == EntityCategory::Infantry)
+            .map(|entity| entity.category().is_infantry())
         else {
             return;
         };
@@ -1040,7 +1033,7 @@ impl Simulation {
         if entity.passenger_role().inside_transport_id() == Some(unit_id) {
             entity.passenger_role_mut().clear_carrier_relation();
         }
-        let infantry = entity.category() == EntityCategory::Infantry;
+        let infantry = entity.category().is_infantry();
         let passenger_owner = entity.owner();
         let Some((unit, unit_status)) = self.substrate.entities.get_with_status(unit_id) else {
             return;
@@ -1183,7 +1176,10 @@ impl Simulation {
                 entity.passenger_role_mut().clear_transporter();
             }
 
-            // `0x00738104..0x0073812A`: Assign_Target(NULL).
+            // `0x00738104..0x0073812A`: Assign_Target(NULL). On a changed
+            // target, the Infantry setter head (`0x0051B203..0x0051B24F`)
+            // clears the fire latch `+0x68D` and requests the Doing-derived
+            // idle pose before the Techno target write.
             if open_topped && passenger_owner != unit_owner {
                 let _ = self.assign_target_represented(passenger, None, rules, effects);
             }
@@ -1332,7 +1328,7 @@ fn unlimbo_crew_request(
     let infantry = substrate
         .entities
         .get(id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
+        .is_some_and(|entity| entity.category().is_infantry());
     let (rx, ry, z) = unlimbo.cell_level();
     let requested_z = match unlimbo {
         CrewUnlimbo::Place { raw_z, .. } | CrewUnlimbo::Exact { raw_z, .. } => raw_z,

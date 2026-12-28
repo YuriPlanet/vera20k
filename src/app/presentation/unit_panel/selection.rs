@@ -6,7 +6,6 @@ use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::presentation::health_templates::HealthBand;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::strings::Strings;
-use crate::map::entities::EntityCategory;
 use crate::render::sidebar_cameo_atlas::{SidebarCameoAtlas, SidebarCameoEntry};
 use crate::rules::{object_type::ObjectType, ruleset::RuleSet};
 use crate::sim::combat::veterancy::VeterancyRank;
@@ -195,7 +194,7 @@ impl Source<'_> {
         let Some(entity) = sim.entities().get(id) else {
             return;
         };
-        let mobile = entity.category() != EntityCategory::Structure;
+        let mobile = !entity.category().is_structure();
         let transport = object.passengers > 0 || entity.passenger_role().passenger_count() > 0;
         // A defusing tool or a disguise scanner isn't a ground weapon.
         let specialist = object.engineer || object.infiltrate || object.vehicle_thief;
@@ -453,7 +452,7 @@ impl Selection {
             let occupants = role.occupants().count();
             let gauge = fuel.as_ref().and_then(|readings| readings.read(id, object));
             // Leave the building UI, including the Treasury, to its owner.
-            if record.category() == EntityCategory::Structure
+            if record.category().is_structure()
                 && (view.ids.len() != 1
                     || (occupants == 0
                         && (FuelBuilding::for_type(object).is_none() || gauge.is_none())))

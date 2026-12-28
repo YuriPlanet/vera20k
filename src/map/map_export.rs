@@ -206,7 +206,7 @@ fn write_map_text(
     let mut derelicts = map
         .entities
         .iter()
-        .filter(|entity| entity.category == EntityCategory::Structure)
+        .filter(|entity| entity.category.is_structure())
         .enumerate()
         .filter(|(_, entity)| entity.structure_columns.derelict)
         .peekable();

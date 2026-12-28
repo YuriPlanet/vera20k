@@ -27,7 +27,7 @@ fn takes_allied_building_arm(
     config: &vision::VisionConfig,
 ) -> bool {
     crate::sim::world::Simulation::in_ally_bracket_walk(status)
-        && entity.category() == EntityCategory::Structure
+        && entity.category().is_structure()
         && entity.owner() != viewer
         && vision::reveal_admits(alliances, entity.owner(), viewer, config, interner)
 }
@@ -490,7 +490,7 @@ pub(super) fn walk_map_sight(
         let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             continue;
         };
-        let structure = entity.category() == EntityCategory::Structure;
+        let structure = entity.category().is_structure();
         if !crate::sim::world::Simulation::in_ally_bracket_walk(status)
             || (skip_buildings && structure)
         {

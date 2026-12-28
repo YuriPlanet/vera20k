@@ -382,7 +382,7 @@ impl OrderAccumulator {
                 || sim
                     .entities()
                     .get(*id)
-                    .is_some_and(|actor| actor.category() == EntityCategory::Structure)
+                    .is_some_and(|actor| actor.category().is_structure())
         });
     }
 }
@@ -679,7 +679,7 @@ fn resolve_click_context(
         let Some(entity) = sim.entities().get(sid) else {
             continue;
         };
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             selected_units.push(sid);
         }
     }
@@ -1238,7 +1238,7 @@ fn dispatch_attack_and_building_branches(
                 && sim
                     .entities()
                     .get(target.stable_id)
-                    .is_some_and(|e| e.category() == EntityCategory::Structure)
+                    .is_some_and(|e| e.category().is_structure())
         });
         let receivers: Vec<u64> = acc
             .selected_ids
@@ -1250,7 +1250,7 @@ fn dispatch_attack_and_building_branches(
                     ra2_structure_target.filter(|_| {
                         sim.entities()
                             .get(id)
-                            .is_some_and(|e| e.category() == EntityCategory::Unit)
+                            .is_some_and(|e| e.category().is_unit())
                     })
                 });
                 !target.is_some_and(|target| {
@@ -1380,7 +1380,7 @@ fn dispatch_attack_and_building_branches(
     let structure_selected = acc.selected_ids.iter().any(|&id| {
         sim.entities()
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            .is_some_and(|entity| entity.category().is_structure())
     });
 
     // Each selected building answers its own What_Action in the click

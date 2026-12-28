@@ -1,13 +1,14 @@
 //! VERA's Mods page, opened by the Mods button of Options; gamemd has none.
 //! A family page shaped like the movie list `0x129`: the mods in the `Mods`
 //! folder with the original game first, what the selected one says of itself,
-//! and Use This Mod, Check Files, New Mod, Add Mod, Open Mods Folder and Back
-//! (docs/en/modding.md).
+//! and Use This Mod, Check Files, New Mod, Get Mods, Add Mod, Open Mods Folder
+//! and Back (docs/en/modding.md).
 //!
-//! The rows and the choice belong to `app::mods`; this is the page's shape.
+//! The rows and the choice belong to `app::mods`; this is the page's shape,
+//! which Get Mods ([`crate::ui::get_mods_shell`]) shares.
 
 use crate::ui::shell::descriptor::DialogResourceId;
-use crate::ui::shell::geom::{RectPx, ShellAlign};
+use crate::ui::shell::geom::{RectPx, ShellAlign, right_panel_rects};
 use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
 use vera20k_gui::shell::list::{ListMetrics, ROW_HEIGHT, ShellListGeometry, list_box_rect};
 use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
@@ -26,6 +27,8 @@ pub const NEW: u16 = 0x7E35;
     target_os = "android"
 ))]
 pub const ADD: u16 = 0x7E36;
+/// Opens Get Mods, in the desktop game.
+pub const GET: u16 = 0x7E47;
 /// Android: remove the selected mod's folder (the app owns it).
 #[cfg(target_os = "android")]
 pub const DELETE: u16 = 0x7E37;
@@ -66,19 +69,23 @@ pub const NAME_CLOSE: u16 = 0x7E64;
 
 /// The page's buttons, then its statics in the order they paint.
 pub fn nodes() -> NodeSpec {
+    let page = nodes_of(&PAGE, PROMPT_KEY);
+    #[cfg(target_os = "android")]
+    let page = page.children(name_dialog_nodes());
+    page
+}
+
+/// [`nodes`] for `page`, with `prompt` as the caption over its list.
+pub(super) fn nodes_of(page: &MenuPageSpec, prompt: &'static str) -> NodeSpec {
     let text = |id: u16, align: ShellAlign| {
         NodeSpec::new(NodeKind::Text)
             .id(id.into())
             .with(Prop::Align, Value::Int(align.0.into()))
     };
-    let page = PAGE
-        .nodes()
+    page.nodes()
         .child(text(HINT_TEXT, ShellAlign::NONE))
         .children(DETAIL_TEXTS.map(|id| text(id, ShellAlign::NONE)))
-        .child(text(PROMPT_TEXT, ShellAlign::H_CENTER).label(PROMPT_KEY));
-    #[cfg(target_os = "android")]
-    let page = page.children(name_dialog_nodes());
-    page
+        .child(text(PROMPT_TEXT, ShellAlign::H_CENTER).label(prompt))
 }
 
 /// Android: the name dialog in window pixels, on the message box template's
@@ -169,10 +176,12 @@ pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(CHECK, 149, "VERA:ModCheck", "VERA:ModCheckHelp"),
     MenuPageButtonSpec::new(NEW, 176, "VERA:ModNew", "VERA:ModNewHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    MenuPageButtonSpec::new(ADD, 203, "VERA:ModAdd", "VERA:ModAddHelp"),
+    MenuPageButtonSpec::new(GET, 203, "VERA:GetMods", "VERA:GetModsHelp"),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    MenuPageButtonSpec::new(ADD, 230, "VERA:ModAdd", "VERA:ModAddHelp"),
     MenuPageButtonSpec::new(
         OPEN_FOLDER,
-        230,
+        257,
         "VERA:ModsOpenFolder",
         "VERA:ModsOpenFolderHelp",
     ),
@@ -184,6 +193,13 @@ pub const PAGE: MenuPageSpec = MenuPageSpec {
     stacked: ACTIONS,
     back: MenuPageButtonSpec::new(BACK, 346, "GUI:Back", "STT:MsnDltButtonBack").returning(-1),
 };
+
+/// Whether the button column of a retail-size window holds the page. In a
+/// window too short for it, this page and Get Mods are the 800x600 ones scaled
+/// down.
+pub fn retail_column_fits(screen_w: i32, screen_h: i32) -> bool {
+    right_panel_rects(screen_w, screen_h).tile_count > PAGE.stacked.len() as i32
+}
 
 /// Where the page's own parts go, left of the right panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,7 +227,12 @@ const LINE: i32 = ROW_HEIGHT;
 const ROW_SLACK: i32 = 10;
 
 pub fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
-    let page = menu_page::compute_layout(&PAGE, screen_w, screen_h);
+    layout_of(&PAGE, screen_w, screen_h)
+}
+
+/// [`compute_layout`] with the buttons of `page`.
+pub(super) fn layout_of(page: &MenuPageSpec, screen_w: u32, screen_h: u32) -> ModsLayout {
+    let page = menu_page::compute_layout(page, screen_w, screen_h);
     // The page left of the right panel and above the lower strip: 632x568 at
     // 800x600 and 472x448 at 640x480, the two sizes the retail layout runs at.
     let width = page.right_panel.top.x;
@@ -254,8 +275,17 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
 /// [`menu_page::compute_wide_layout`] docks it, the rest moved to the middle
 /// of the space left of it. None in a window no wider than 4:3.
 pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ModsLayout> {
-    let page = menu_page::compute_wide_layout(&PAGE, screen_w, screen_h)?;
-    let authored = compute_layout(800, 600);
+    wide_layout_of(&PAGE, screen_w, screen_h)
+}
+
+/// [`compute_wide_layout`] with the buttons of `page`.
+pub(super) fn wide_layout_of(
+    page: &MenuPageSpec,
+    screen_w: u32,
+    screen_h: u32,
+) -> Option<ModsLayout> {
+    let authored = layout_of(page, 800, 600);
+    let page = menu_page::compute_wide_layout(page, screen_w, screen_h)?;
     let placed = |rect| page.wide_content(rect);
     Some(ModsLayout {
         prompt: placed(authored.prompt),
@@ -322,16 +352,6 @@ mod tests {
     fn the_list_and_the_details_fit_beside_the_panel_at_both_retail_sizes() {
         for (size, rows) in [((800, 600), 9), ((640, 480), 7)] {
             let layout = compute_layout(size.0, size.1);
-            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-            {
-                let add = layout.page.button_rect(ADD).unwrap();
-                let new = layout.page.button_rect(NEW).unwrap();
-                let back = layout.page.button_rect(BACK).unwrap();
-                assert!(
-                    add.y >= new.y + new.h && add.y + add.h <= back.y,
-                    "{size:?}"
-                );
-            }
             let right = layout.page.right_panel.top.x;
             let bottom = layout.page.lower_strip.y;
             let mut above = 0;
@@ -362,8 +382,27 @@ mod tests {
         }
         assert_eq!(
             compute_layout(800, 600).page.button_rect(OPEN_FOLDER),
-            Some(RectPx::new(644, 367, 156, 42))
+            Some(RectPx::new(644, 409, 156, 42))
         );
+    }
+
+    /// No button covers another at either retail size.
+    #[test]
+    fn every_button_has_its_own_place_at_both_retail_sizes() {
+        for (width, height) in [(800, 600), (640, 480)] {
+            let layout = if retail_column_fits(width, height) {
+                compute_layout(width as u32, height as u32)
+            } else {
+                fit_window(width as u32, height as u32, compute_layout)
+            };
+            let mut above = 0;
+            for button in PAGE.stacked.iter().chain([&PAGE.back]) {
+                let rect = layout.page.button_rect(button.id).unwrap();
+                assert!(rect.y >= above, "{width}x{height} {:#x}", button.id);
+                above = rect.y + rect.h;
+            }
+            assert!(above <= height, "{width}x{height}");
+        }
     }
 
     /// A fitted window shows the nine rows 800x600 shows, at the sizes whose

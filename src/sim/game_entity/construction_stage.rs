@@ -25,11 +25,11 @@ impl GameEntity {
     }
     /// Construction is the effective mission, including a queued entry.
     pub fn building_up(&self, mission: MissionCom) -> bool {
-        self.category == crate::map::entities::EntityCategory::Structure && mission.is_construction()
+        self.category.is_structure() && mission.is_construction()
     }
     /// Selling is the effective mission, including a queued entry.
     pub fn building_down(&self, mission: MissionCom) -> bool {
-        self.category == crate::map::entities::EntityCategory::Structure && mission.is_selling()
+        self.category.is_structure() && mission.is_selling()
     }
     pub fn install_building_down(&mut self, route: BuildingDown) {
         self.building.building_sale = Some(route);

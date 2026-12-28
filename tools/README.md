@@ -2,8 +2,9 @@
 
 Start here before writing a session-local helper. Run commands from the checkout
 root with Python 3.12 or newer (the build runner alone supports 3.11). Individual native tools also require Unicorn;
-see [native setup](native_oracle.md). This index covers the shared entry points;
-oracle families index their own fixtures and producers.
+see [native setup](native_oracle.md). This index covers the shared entry points
+and the two shared oracle harness packages; oracle families index their own
+fixtures and producers.
 
 | Job | Owner / entry point |
 | --- | --- |
@@ -42,6 +43,7 @@ oracle families index their own fixtures and producers.
 | Reproduce ground-height setters and Unit/Infantry placement leaves | [checked ramp-height oracle](ramp_height_oracle.md) |
 | Reproduce native animation boundary decisions and stores | [checked Anim boundary oracle](anim_oracle/README.md) |
 | Replay the Anytown packet's native witnesses and check its receipt | [checked native replay and receipt](spatial_oracle/anytown_damage/README.md) |
+| Reuse or change the shared oracle scenario and evidence-packet harness | [`spatial_oracle/anytown_damage/`](spatial_oracle/anytown_damage/README.md) (native `Mission`/`FootMissions`/`Navigation`/`mtnk_attack` builders) and [`spatial_oracle/shrapnel_repair/`](spatial_oracle/shrapnel_repair/README.md) (`packet_io`, `map_facts`, `retail_inputs`, repair compositions); [shared fixture owners and blast radius](spatial_oracle/README.md#shared-fixture-owners) |
 | Compare empty-IFV bridge pursuit, missiles, collapse, Stop and restoration | [conditional native continuation and input provenance](spatial_oracle/fv_cell_attack/README.md) |
 | Read/disassemble native VAs; scan callers, fields and bytes | [native inspection](native_inspect.md), `python -m tools.native_inspect` |
 | Refresh the compiled mouse-cursor descriptor and action-to-row tables | [mouse cursor tables](mouse_oracle/cursor_table.md), `python -m tools.mouse_oracle.cursor_table` |

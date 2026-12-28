@@ -5,12 +5,18 @@ or writes `<name>.json` with a `<name>.meta.json` sidecar. See the
 [shared native runner](../native_oracle.md) for setup, `--check`/`--write` and
 evidence limits. Subdirectories hold larger packets with their own README
 (for example [anytown_damage](anytown_damage/README.md) and
-[fv_cell_attack](fv_cell_attack/README.md)).
+[fv_cell_attack](fv_cell_attack/README.md)). Two of those subdirectories,
+[`anytown_damage/`](anytown_damage/README.md) and
+[`shrapnel_repair/`](shrapnel_repair/README.md), are also shared harness
+owners even though their names describe the first packet that created them;
+their published module paths are kept stable for evidence replay.
 
 ## Shared fixture owners
 
 Most producers build on a few fixtures. Extend these instead of copying their
-setup.
+setup. The two shared packages below own native scenario, map and packet
+plumbing imported across oracle families; edit them with the same care as a
+top-level fixture.
 
 | Module | Provides | Importers |
 | --- | --- | ---: |
@@ -21,9 +27,20 @@ setup.
 | `building_construction` | `JoinedFixture` and `joined_inputs`, the joined building world reused by building death, sale, repair, capture and factory output | ~30 |
 | `anim_bouncer_launch` | Anim constructor through Bouncer; `constructor_state` decodes Anim state for construction, deploy, death, shrapnel, FV and AnyTown snapshots | ~20 |
 | `guarded_arena` | `Arena`, guarded supplied malloc/free for fixtures that allocate | 2 |
+| `anytown_damage/` | Shared native scenario harness: `Mission`/`FootMissions`, `mtnk_attack` `prepare`/`sound_inputs`/`layers`, `Navigation`/`navigation_inputs`, `unit_unlimbo`, `next_family_native` and their shared packet inputs/publication | ~55 |
+| `shrapnel_repair/` | Shared packet and raw-map harness: `packet_io`, `map_facts` (`decode_cells`), `retail_inputs` (`Rules`/`theater`), `shrapnel_repair` (`ResidentRepair`/`rng_state`), `zone_composition`/`hierarchy_composition` | ~67 |
 
-A change to a shared owner changes every importer's inputs. Run the importers'
-`--check` before publishing, and list affected corpora in the PR.
+Before publishing a shared fixture change, run each affected tool's
+documented validation command and list the affected corpora in the PR.
+Many producers accept `--check`. The [Shrapnel navigation comparison](shrapnel_damage/navigation.md)
+takes an export prefix instead.
+
+The two package paths are also part of published provenance: sidecars record
+module paths such as `shrapnel_damage/navigation_restore.meta.json`'s
+`navigation_owner`, and receipts/cross-packet metadata name runner modules and
+output files under these directories. Do not rename or relocate a shared
+module as cleanup; any extraction must keep old module paths working as
+replay-compatible entry points and preserve published evidence paths.
 
 ## Finding producers and consumers
 

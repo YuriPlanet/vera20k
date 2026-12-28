@@ -577,7 +577,7 @@ pub(crate) fn scan_for_tiberium_within_elevation(
     let Some(entity) = entities.get(id) else {
         return Ok(None);
     };
-    let native = if entity.category() == crate::map::entities::EntityCategory::Structure {
+    let native = if entity.category().is_structure() {
         // A Building has storage, not a weed harvester arm: native
         // `TechnoClass::Scan_For_Tiberium @ 0x0070F8F0` reads only LandType 5.
         if field != HarvestField::Ore {

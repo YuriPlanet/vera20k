@@ -3,7 +3,7 @@ import { freshRoomOptions } from '../state/store';
 import { persistConfig } from '../state/persistence';
 import { renderRuleSummary } from '../features/ruleSummary';
 import { playText } from '../features/playText';
-import { participantReadiness, roomReadiness, type Readiness } from '../features/roomReadiness';
+import { participantReadiness, roomReadiness, withoutNotices, type Readiness } from '../features/roomReadiness';
 import { speedCodes } from '../ui/matchChoices';
 import {
   resumeLobbyMatch,
@@ -67,6 +67,7 @@ export interface RoomStudioViewContext {
   publishHostOptions: (uploadMapIfNeeded?: boolean) => Promise<void>;
   sendGuestChoice: (observer?: boolean) => Promise<void>;
   syncGuestMapAndReady: (revision: number, hostOptions: Record<string, unknown>, forceProbe?: boolean) => Promise<void>;
+  retryMapUpload: () => Promise<void>;
   toggleGuestReady: () => Promise<void>;
   startOnlineRoomMatch: () => Promise<void>;
   triggerResumeOnlineMatch: () => Promise<void>;
@@ -99,6 +100,17 @@ function syncActions(isHost: boolean) {
     missingRoomMap: !isHost && status === 'mapNeeded',
     roomProbeError: room.inRoom && room.hostOptions && retry ? room.roomProbe?.error || statusText(status) : '',
   };
+}
+
+/** The host's map upload: under way, or failed with a button to send it again. */
+function mapUploadStatus(): string {
+  const room = state.online.room;
+  const tone = 'px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#241b07] border border-[#f59e0b]/50 text-[#fbbf24]';
+  if (room.mapUploading) {
+    return `<span class="${tone}">${esc(L('Uploading map…', '上传地图中…', 'Karte wird hochgeladen…', 'กำลังอัปโหลดแผนที่…', 'Đang tải bản đồ lên…'))}</span>`;
+  }
+  if (!room.isHost || !room.mapUploadFailed || room.mapUploadFailed !== room.localMapPath) return '';
+  return `<button id="room-retry-upload-btn" class="${tone} cursor-pointer hover:text-white">${esc(playText('retryUpload'))}</button>`;
 }
 
 function statusText(status: Readiness): string {
@@ -155,14 +167,13 @@ function paintReadiness(stage: HTMLElement, live: boolean) {
   const readyBtn = stage.querySelector<HTMLButtonElement>('#room-guest-ready-btn');
   if (readyBtn) {
     const self = participants.get(me) ?? roomReadiness(rm, me, true, false);
-    const isReady = self === 'ready';
+    const isReady = roomReadiness(withoutNotices(rm), me, true, false) === 'ready';
     const hasVerifiedPayload = rm.pendingReadyPayload?.revision === rm.revision;
     const canToggle =
       !rm.readyTogglePending &&
       hasVerifiedPayload &&
       rm.localSync === null &&
-      rm.mapStatusMap[me] === 1 &&
-      !rm.compatibility.has(me);
+      rm.mapStatusMap[me] === 1;
     readyBtn.disabled = !canToggle;
     readyBtn.dataset.readiness = self;
     readyBtn.classList.toggle('btn-amber', !isReady);
@@ -222,9 +233,7 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
   // 1. Local map upload
   const uploadHost = stage.querySelector<HTMLElement>('[data-room-uploading-host]');
   if (uploadHost) {
-    uploadHost.innerHTML = rm.mapUploading
-      ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#241b07] border border-[#f59e0b]/50 text-[#fbbf24]">${esc(L('Uploading map…', '上传地图中…', 'Karte wird hochgeladen…', 'กำลังอัปโหลดแผนที่…', 'Đang tải bản đồ lên…'))}</span>`
-      : '';
+    uploadHost.innerHTML = mapUploadStatus();
   }
   // 2. Resume match CTA host (`relay_renewed` / `timing_confirmed`)
   const resumeHost = stage.querySelector<HTMLElement>('[data-room-resume-host]');
@@ -436,7 +445,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(localizeRoomTitle(r.name, r.nameZh, r.nameDe))}</h1>
           ${liveRoom ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#0b2a1c]/85 border border-[#36e388]/50 text-[#5ef0a2]">LIVE · ${esc(lobbyHostLabel())}</span>` : ''}
           ${rm.isQuickMatch ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#241b07] border border-[#f59e0b]/50 text-[#fbbf24]">${esc(L('QUICK MATCH', '快速匹配', 'SCHNELLSPIEL', 'จับคู่ด่วน', 'ĐẤU NHANH'))}</span>` : ''}
-          <span data-room-uploading-host class="contents">${rm.mapUploading ? `<span class="px-2 py-0.5 rounded-[2px] text-xs font-mono bg-[#241b07] border border-[#f59e0b]/50 text-[#fbbf24]">${esc(L('Uploading map…', '上传地图中…', 'Karte wird hochgeladen…', 'กำลังอัปโหลดแผนที่…', 'Đang tải bản đồ lên…'))}</span>` : ''}</span>
+          <span data-room-uploading-host class="contents">${mapUploadStatus()}</span>
 
         </div>
         <p class="text-xs mt-1.5 flex items-center gap-2 drop-shadow">
@@ -1179,6 +1188,10 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           state.activeRoom.optionsTab = 'options';
           ctx.renderAll();
         }
+        return;
+      }
+      if (target.closest('#room-retry-upload-btn')) {
+        void ctx.retryMapUpload();
         return;
       }
       if (target.closest('#room-resume-match-btn')) {

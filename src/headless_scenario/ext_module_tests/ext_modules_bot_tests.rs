@@ -1176,7 +1176,7 @@ fn structures(scene: &HeadlessScenario, index: usize) -> usize {
         .iter_sorted()
         .filter(|&(id, entity)| {
             entity.owner() == owner
-                && entity.category() == crate::map::entities::EntityCategory::Structure
+                && entity.category().is_structure()
                 && sim.entities().is_object_alive(id)
         })
         .count()
