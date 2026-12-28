@@ -87,6 +87,8 @@ impl EntityStore {
         let stored = self.len();
         self.touched.note(id, stored);
         self.looks.note(id, stored);
+        // No construction installs gattling; a fresh actor reads
+        // the sparse default.
         let (index, changed_owner) = self.cols.put(
             id,
             entity,
@@ -95,12 +97,8 @@ impl EntityStore {
             voxel_recoil,
             None,
             BerserkState::CALM,
+            Sparse::EMPTY,
         );
-        let (index, changed_owner) =
-            // No construction installs gattling; a fresh actor reads
-            // the sparse default.
-            self.cols
-                .put(id, entity, hot, Sparse::EMPTY, voxel_recoil, None, Sparse::EMPTY);
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
         }
@@ -214,7 +212,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         let mut store = Self::new();
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
-            let (entity, hot, damage_fires, voxel_recoil, rocking, berserk) =
+            let (entity, hot, damage_fires, voxel_recoil, rocking, berserk, gattling) =
                 wire.into_parts();
             store.cols.put(
                 id,
@@ -224,12 +222,8 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 voxel_recoil,
                 rocking,
                 berserk,
+                gattling,
             );
-            let (entity, hot, damage_fires, voxel_recoil, rocking, gattling) =
-                wire.into_parts();
-            store
-                .cols
-                .put(id, entity, hot, damage_fires, voxel_recoil, rocking, gattling);
         }
         Ok(store)
     }
