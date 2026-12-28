@@ -300,11 +300,16 @@ sends no names, so current games show their own line alone. Nothing else new tra
 A start that fails in a VERA Online room ends in that room: everyone still there stays
 signed in and reads the line in the room's chat. The lobby gives the room a new revision,
 so each game sends its map status and Ready again, as after any settings change, and the
-host can press Start again. A game whose own deadline passes before the lobby's
-`start_rejected` arrives also finishes the pending match. The original game leaves the
-room and signs out here. A Quick Match start still does, and so does a game whose match
-the lobby began without it, since its room is closed until that match ends; both keep the
-line for the chat the player lands in next.
+host can press Start again. The original game leaves the room and signs out here. What
+the start drew for the Random picks (country, colour, start position) goes back to Random,
+and the host's game publishes its options once more to say so. A game whose own deadline
+passes before the lobby's `start_rejected` arrives also finishes the pending match, and
+sends nothing for the room but a leave until the lobby has ended that start.
+
+Two failed starts still leave their room, and keep their line for the chat the player
+lands in next. A Quick Match start returns to the online lobby, still signed in. A game
+whose match the lobby began without it finishes that match for itself, leaves and signs
+out, since its room is closed until the match ends.
 
 In network games, the trigger actions that only play audio (19, 20, 21, 98 and 99)
 keep the map's sound, EVA or theme name, or its numeric sound slot, until the local

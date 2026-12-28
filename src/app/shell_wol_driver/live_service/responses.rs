@@ -10,7 +10,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::process_random::ProcessRandom;
 use crate::app::services_protocol::Awaiting;
-use crate::app::shell_network_setup::NetworkSetupEvent;
+use crate::app::shell_network_setup::{NetworkSetupEvent, NetworkSetupProtocol, start_keeps_room};
 use crate::app::shell_wol::live_service::launcher_sign_in;
 use crate::app::shell_wol::live_service::sign_in::{
     forget_sign_in, remember_online_name, remember_sign_in, settings_dir,
@@ -700,19 +700,13 @@ fn room(
             // status again, with the host's ready; a guest's ready follows
             // its Accept, the automatic one in VERA's room.
             "map_status" | "ready" if failure == http::CommandFailure::StaleRevision => Vec::new(),
-            "finish" => {
-                let first_failure = service
-                    .finishing()
-                    .is_some_and(|finish| finish.request_id == id && finish.failures == 0);
-                if service.finish_failed(id, failure, Instant::now()) {
-                    // No room comes back: the waiting runner goes to the lobby.
-                    vec![Effect::Responses(Step::RoomRefused)]
-                } else if first_failure && failure != http::CommandFailure::AlreadyFinished {
-                    vec![Effect::Notice(tr("VERA:FinishingPreviousMatch"))]
-                } else {
-                    Vec::new()
-                }
-            }
+            "finish" => refused_finish(
+                frontend.network_setup_protocol.as_ref(),
+                service,
+                id,
+                failure,
+                Instant::now(),
+            ),
             // A refused ladder lookup leaves the tables as they were; the
             // high-score sink only logs a failure (`0x007A3B30`).
             "ladder" => Vec::new(),
@@ -732,13 +726,13 @@ fn room(
                     })]
                 })
                 .unwrap_or_default(),
-            "relay_ready" | "latency_ready" => {
-                if service.report_failed(id, failure, Instant::now()) {
-                    Vec::new()
-                } else {
-                    vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))]
-                }
-            }
+            "relay_ready" | "latency_ready" => refused_report(
+                frontend.network_setup_protocol.as_ref(),
+                service,
+                id,
+                failure,
+                Instant::now(),
+            ),
             _ => vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))],
         },
         http::Response::Failure(label) => vec![Effect::Notice(tr(label))],
@@ -775,6 +769,47 @@ fn room(
     }
 }
 
+/// A `finish` the lobby did not take goes again until it does, and the player
+/// hears of it once. Not in the room of a start that failed: no match was
+/// played, and the room knows why.
+fn refused_finish(
+    protocol: Option<&NetworkSetupProtocol>,
+    service: &mut LiveService,
+    id: u64,
+    failure: http::CommandFailure,
+    now: Instant,
+) -> Vec<Effect> {
+    let first_failure = service
+        .finishing()
+        .is_some_and(|finish| finish.request_id == id && finish.failures == 0);
+    let start_failed = start_keeps_room(protocol) && service.given_up_start().is_some();
+    if service.finish_failed(id, failure, now) {
+        // No room comes back: the waiting runner goes to the lobby.
+        vec![Effect::Responses(Step::RoomRefused)]
+    } else if first_failure && !start_failed && failure != http::CommandFailure::AlreadyFinished {
+        vec![Effect::Notice(tr("VERA:FinishingPreviousMatch"))]
+    } else {
+        Vec::new()
+    }
+}
+
+/// A start's report the lobby did not take goes again, or the player hears of
+/// it. Not once that start is over in its room, which knows why.
+fn refused_report(
+    protocol: Option<&NetworkSetupProtocol>,
+    service: &mut LiveService,
+    id: u64,
+    failure: http::CommandFailure,
+    now: Instant,
+) -> Vec<Effect> {
+    let over = start_keeps_room(protocol) && service.pending().is_none();
+    if over || service.report_failed(id, failure, now) {
+        Vec::new()
+    } else {
+        vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))]
+    }
+}
+
 /// A policy refusal cannot be fixed by discarding the host's rules. A
 /// lobby advertising Auto-ready already accepts all six older host switches.
 /// Per-seat credits and Dropships came later and still need their
@@ -784,7 +819,7 @@ fn refused_publication(
     id: u64,
     failure: http::CommandFailure,
     supports_auto_ready: bool,
-    protocol: &mut Option<crate::app::shell_network_setup::NetworkSetupProtocol>,
+    protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut crate::app::match_runtime::session::MatchSession,
 ) -> Vec<Effect> {
     let Some(sent) = service
@@ -949,6 +984,26 @@ mod tests {
         };
         assert_eq!(refused_locale(&failure("locales")), Some(42));
         assert_eq!(refused_locale(&failure("set_locale")), None);
+    }
+
+    /// A room knows why its start failed: the commands of that start which the
+    /// lobby did not take add no line. A Quick Match keeps its lines.
+    #[test]
+    fn a_failed_start_adds_no_line_for_its_lost_commands() {
+        use http::CommandFailure::{Rejected, Retryable};
+        let now = Instant::now();
+        for quick_match in [false, true] {
+            let protocol = NetworkSetupProtocol::verifying_for_test(quick_match, Vec::new());
+            let (mut service, _input, _output) = LiveService::test_detached();
+            service.give_up_start("m".into(), now);
+            let id = service.finishing().unwrap().request_id;
+            let protocol = Some(&protocol);
+            let finish = refused_finish(protocol, &mut service, id, Retryable, now);
+            let report = refused_report(protocol, &mut service, id + 1, Rejected(1), now);
+            let lines = if quick_match { 1 } else { 0 };
+            assert_eq!((finish.len(), report.len()), (lines, lines));
+            assert!(service.finishing().is_some(), "it goes again");
+        }
     }
 
     #[test]

@@ -491,8 +491,10 @@ fn a_start_this_game_gave_up_is_over_with_the_lobbys_echo() {
     };
     assert_eq!(payload, json!({"match_id": "m"}));
     assert_eq!(service.given_up_start(), Some("m"));
+    assert!(service.giving_up_start());
 
     assert!(service.given_up_start_ended());
+    assert!(!service.giving_up_start());
     assert_eq!(service.match_id(), None);
     assert!(!service.admission_blocked());
     assert!(!service.given_up_start_ended(), "it ends once");
@@ -501,7 +503,15 @@ fn a_start_this_game_gave_up_is_over_with_the_lobbys_echo() {
     service.finish_completed(id);
     assert!(!service.finish_failed(id, http::CommandFailure::AlreadyFinished, now));
     assert_eq!(service.match_id(), Some("next"));
-    assert!(service.report_failed(4, http::CommandFailure::Rejected(0x8000_4005), now));
+
+    // The lobby's answer to the `finish` is as good as its echo.
+    let (mut service, _input, _output) = control_service(None);
+    service.give_up_start("m".into(), now);
+    let id = service.finishing().expect("a finish").request_id;
+    assert!(!service.finish_failed(id, http::CommandFailure::Retryable, now));
+    assert!(service.giving_up_start(), "a lost one goes again");
+    service.finish_completed(id);
+    assert!(!service.giving_up_start());
 
     // A launcher's game reports its failed start itself.
     let (mut service, _input, _output) = control_service(None);

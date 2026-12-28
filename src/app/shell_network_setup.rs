@@ -382,6 +382,7 @@ impl NetworkSetupProtocol {
             locked: true,
             start_phase: StartPhase::Submitted,
             wol_verify: Some(crate::ui::wol_verify::WolVerifyDialog::open(names)),
+            requests: Vec::new(),
             ..Self::new(dialog, quick_match)
         }
     }
@@ -483,6 +484,16 @@ impl NetworkSetupProtocol {
 
     pub fn take_service_requests(&mut self) -> Vec<NetworkSetupRequest> {
         std::mem::take(&mut self.requests)
+    }
+
+    /// The requests a lobby takes for a room whose start it still prepares:
+    /// only the leave, which makes the others moot. Without one they wait.
+    pub fn take_leave_request(&mut self) -> Vec<NetworkSetupRequest> {
+        if !self.requests.contains(&NetworkSetupRequest::Leave) {
+            return Vec::new();
+        }
+        self.requests.clear();
+        vec![NetworkSetupRequest::Leave]
     }
 
     fn record_remote_user_left(&mut self, host: bool, operator: bool) {
@@ -1693,6 +1704,25 @@ mod tests {
         );
         guest.record_remote_user_left(false, false);
         assert!(guest.take_service_requests().is_empty());
+    }
+
+    /// While the lobby still prepares a start this game gave up, the room's
+    /// requests wait. A leave goes at once, and takes the others with it.
+    #[test]
+    fn only_a_leave_goes_before_a_given_up_start_has_ended() {
+        let mut room = NetworkSetupProtocol::verifying_for_test(false, Vec::new());
+        room.requests.push(NetworkSetupRequest::PublishOptions);
+        assert!(room.take_leave_request().is_empty());
+        room.requests.push(NetworkSetupRequest::Leave);
+        assert_eq!(room.take_leave_request(), vec![NetworkSetupRequest::Leave]);
+        assert!(room.take_service_requests().is_empty());
+
+        room.requests.push(NetworkSetupRequest::PublishOptions);
+        assert!(room.take_leave_request().is_empty());
+        assert_eq!(
+            room.take_service_requests(),
+            vec![NetworkSetupRequest::PublishOptions]
+        );
     }
 
     /// The online service prepares the host's StartGame before it submits

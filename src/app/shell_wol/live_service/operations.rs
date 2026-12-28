@@ -318,13 +318,20 @@ impl LiveService {
     }
 
     /// The start this game gave up ([`Self::give_up_start`]), until the lobby
-    /// ends it.
+    /// says it ended.
     pub fn given_up_start(&self) -> Option<&str> {
         self.given_up_start.as_deref()
     }
 
-    /// Give up a start the lobby still prepares: the existing authenticated
-    /// `finish` cancels it for everyone, who all keep the room.
+    /// Whether the lobby may still be preparing the start this game gave up:
+    /// neither its answer to the `finish` nor its echo is here yet.
+    pub fn giving_up_start(&self) -> bool {
+        self.given_up_start.is_some() && self.finishing.is_some()
+    }
+
+    /// Give up a start: the existing authenticated `finish` cancels it for
+    /// everyone while the lobby still prepares it. Once its match has begun,
+    /// only this game is out of it.
     pub fn give_up_start(&mut self, match_id: String, now: Instant) {
         if !self.spawned {
             self.given_up_start = Some(match_id.clone());
@@ -470,9 +477,9 @@ impl LiveService {
     /// A fresh custom-room start (without `resume_pings`) that fails
     /// admission locally cancels the lobby's pending match via `finish`
     /// (`abortPending`) without leaving the room: a launcher's `back_to_room`
-    /// match, or this game's own room when it stays open (`keeps_room`).
-    /// Resumed matches are already playing on the lobby and must not be
-    /// forfeited by a failed reconnect.
+    /// match, or one from this game's own room (`keeps_room`). Resumed matches
+    /// are already playing on the lobby and must not be forfeited by a failed
+    /// reconnect.
     pub fn pending_abort_match_id(&self, keeps_room: bool) -> Option<String> {
         let keeps_room = if self.spawned {
             self.back_to_room
@@ -999,6 +1006,11 @@ impl LiveService {
         !std::mem::take(&mut self.left_for_match)
     }
 
+    /// Whether this game's leave of its room waits for the lobby's answer.
+    pub fn leaving(&self) -> bool {
+        self.leaving.is_some()
+    }
+
     pub fn begin_leave(&mut self, now: Instant) {
         if self.leaving.is_none() {
             self.leaving = Some(self.retrying_command("leave", json!({}), now));
@@ -1264,9 +1276,8 @@ impl LiveService {
         }
     }
 
-    /// Whether the refused report needs no word: it will be resent, or the
-    /// start it was for is over. Only a busy or unreachable lobby is asked
-    /// again, any other refusal stands.
+    /// Whether the refused report will be resent: only a busy or unreachable
+    /// lobby is asked again, any other refusal stands.
     pub fn report_failed(
         &mut self,
         id: u64,
@@ -1274,7 +1285,7 @@ impl LiveService {
         now: Instant,
     ) -> bool {
         let Some(pending) = self.pending.as_mut() else {
-            return true;
+            return false;
         };
         let Some(report) = pending
             .report

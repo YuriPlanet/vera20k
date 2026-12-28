@@ -359,8 +359,9 @@ pub struct LiveService {
     room: RoomAgreement,
     start_preparation: Option<StartPreparation>,
     /// The start this game refused or failed for itself and asked the lobby to
-    /// end. The local reason was already shown. The ordered lobby stream will
-    /// echo the cancellation before announcing another match.
+    /// end. The local reason was already shown. Unless its match had begun by
+    /// then, the ordered lobby stream will echo the cancellation before
+    /// announcing another match.
     given_up_start: Option<String>,
     player_id: String,
     member_ids: BTreeMap<String, String>,

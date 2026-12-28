@@ -462,7 +462,8 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             service.set_switching_room(None);
         }
         let session_mode = state.match_state.session_mode();
-        for request in setup_requests(&mut state.frontend, session_mode, &service) {
+        let protocol = state.frontend.network_setup_protocol.as_mut();
+        for request in setup_requests(protocol, session_mode, &service) {
             let starts = matches!(request, NetworkSetupRequest::StartGame { .. });
             let sent = request_setup(
                 &mut state.frontend,
@@ -634,25 +635,26 @@ fn suppresses_setup_requests(service: &LiveService) -> bool {
 
 /// The room setup's requests this poll sends to the lobby.
 fn setup_requests(
-    frontend: &mut FrontendState,
+    protocol: Option<&mut NetworkSetupProtocol>,
     session_mode: SessionMode,
     service: &LiveService,
 ) -> Vec<NetworkSetupRequest> {
+    let Some(protocol) = protocol else {
+        return Vec::new();
+    };
     if suppresses_setup_requests(service) {
         // A watcher's setup is no room's: it tells the lobby nothing.
-        if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
-            protocol.take_service_requests();
-        }
+        protocol.take_service_requests();
         return Vec::new();
     }
     if session_mode != SessionMode::Wol {
         return Vec::new();
     }
-    let requests = frontend
-        .network_setup_protocol
-        .as_mut()
-        .map(|protocol| protocol.take_service_requests())
-        .unwrap_or_default();
+    let requests = if service.giving_up_start() {
+        protocol.take_leave_request()
+    } else {
+        protocol.take_service_requests()
+    };
     let prepares_start = requests
         .iter()
         .any(|request| matches!(request, NetworkSetupRequest::StartGame { .. }));
@@ -694,21 +696,22 @@ fn refused_setup_text(strings: &Strings, error: &anyhow::Error) -> String {
 }
 
 /// A start whose relay admission failed ends with `line`. Where the room
-/// outlives it, the lobby match already formed for it finishes, which ends the
-/// start for everyone. A match the lobby has begun plays on without this game,
-/// and its room is closed until it ends.
+/// outlives it, this game finishes the lobby match already formed for it,
+/// which ends the start for everyone. A match the lobby has begun plays on
+/// without this game, which leaves the room: it is closed until that match
+/// ends.
 fn abandon_admission(
     protocol: Option<&NetworkSetupProtocol>,
     service: &mut LiveService,
     line: &str,
     now: Instant,
 ) -> Effect {
-    let left_behind = !service.spawned() && service.pending_began();
-    let keeps_room = !left_behind && crate::app::shell_network_setup::start_keeps_room(protocol);
+    let keeps_room = crate::app::shell_network_setup::start_keeps_room(protocol);
+    let began = service.pending_began();
     if let Some(match_id) = service.pending_abort_match_id(keeps_room) {
         service.give_up_start(match_id, now);
     }
-    if left_behind {
+    if keeps_room && began {
         Effect::LeaveStart(tr(line))
     } else {
         Effect::FailStart(tr(line))
