@@ -13,7 +13,6 @@
 //! ## Dependency rules
 //! - Internal to sim/movement — called via re-export in mod.rs.
 
-use crate::map::entities::EntityCategory;
 #[cfg(any(test, feature = "test-support"))]
 use crate::map::houses::HouseAllianceMap;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -545,7 +544,7 @@ fn advance_ordinary_mover(
 
     // Steering / rotation: rotate in place, then move. ROT=0 means an
     // instant turn.
-    if snap.category != EntityCategory::Infantry {
+    if !snap.category.is_infantry() {
         match movement_step::handle_vehicle_rotation(body_facing, native_frame) {
             movement_step::RotationResult::StillRotating => return,
             movement_step::RotationResult::ReadyToMove => {}

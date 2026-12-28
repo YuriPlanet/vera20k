@@ -12,7 +12,6 @@
 mod grid;
 use super::tactics::friendly_infantry_in_3x3;
 use super::*;
-use crate::map::entities::EntityCategory;
 use crate::rules::superweapon_type::SuperWeaponKind;
 
 /// Minimum vehicle cluster worth before launching Iron Curtain or Chronosphere.
@@ -479,7 +478,7 @@ fn enemy_cluster(view: &View, profiles: &Profiles, ships: bool, adaptive: bool) 
     for ally in view
         .allies
         .iter()
-        .filter(|u| u.category != EntityCategory::Structure)
+        .filter(|u| !u.category.is_structure())
     {
         cells.entry(ally.cell).or_default().2 = true;
     }
@@ -605,7 +604,7 @@ fn find_friendly_chrono_cluster(
         // Never warp allied units, non-combat/excluded own units (Harvester,
         // MCV, Transport, scout, etc.), or enemy vehicles along with our squad.
         let bystander_inside = view.allies.iter().any(|a| {
-            a.category != EntityCategory::Structure
+            !a.category.is_structure()
                 && (i32::from(a.cell.0) - cx).abs() <= 1
                 && (i32::from(a.cell.1) - cy).abs() <= 1
         }) || view.own.iter().any(|u| {
@@ -687,7 +686,7 @@ impl LandingObstacles {
             }
         }
         for unit in &view.allies {
-            if unit.category == EntityCategory::Structure {
+            if unit.category.is_structure() {
                 buildings.insert((unit.cell, unit.type_id));
             } else {
                 cells.insert(unit.cell);

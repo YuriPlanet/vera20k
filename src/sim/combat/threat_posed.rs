@@ -3,7 +3,6 @@
 //! Native identity: TechnoClass::Get_ThreatPosed708B40 (vt+2C0).
 //! Executable comparisons: tools/spatial_oracle/base_defense_response.{json,md}.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -23,7 +22,7 @@ pub fn live_threat_posed(
     let Some(candidate_type) = candidate_type else {
         return 0;
     };
-    if candidate.category() == EntityCategory::Structure {
+    if candidate.category().is_structure() {
         let occupants = candidate.passenger_role().occupants().count();
         if occupants > 0 {
             return occupants.wrapping_mul(rules.general.threat_per_occupant);

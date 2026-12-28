@@ -59,7 +59,8 @@ pub(crate) fn update_building_damage_fire(
     rules: &RuleSet,
     houses: Option<&crate::sim::houses::Houses>,
 ) {
-    let Some((current, type_ref, position, prior_state, category)) = substrate
+    let prior_state = substrate.entities.damage_fires(building_id).is_active();
+    let Some((current, type_ref, position, category)) = substrate
         .entities
         .get_with_core(building_id)
         .map(|(entity, core)| {
@@ -67,14 +68,13 @@ pub(crate) fn update_building_damage_fire(
                 core.health().current(),
                 entity.type_ref(),
                 entity.position,
-                entity.damage_fires().is_active(),
                 entity.category(),
             )
         })
     else {
         return;
     };
-    if category != crate::map::entities::EntityCategory::Structure {
+    if !category.is_structure() {
         return;
     }
     let Some(object_type) = interner.object_type(type_ref, rules) else {
@@ -147,10 +147,7 @@ pub(crate) fn update_building_damage_fire(
             crate::sim::movement::ground_pose::building_render_order_parts(location, false, false);
 
         for slot in 0..DAMAGE_FIRE_SLOT_COUNT {
-            let occupied = substrate
-                .entities
-                .get(building_id)
-                .and_then(|entity| entity.damage_fires().anim_ids()[slot]);
+            let occupied = substrate.entities.damage_fire_slot_id(building_id, slot);
             if occupied.is_some() {
                 break;
             }
@@ -229,9 +226,9 @@ pub(crate) fn update_building_damage_fire(
                 .get_mut(anim_id)
                 .expect("new damage fire")
                 .enter_damage_fire_slot(building_id, slot as u8);
-            if let Some(entity) = substrate.entities.get_mut(building_id) {
-                entity.damage_fires_mut().fill_slot(slot, anim_id);
-            }
+            substrate
+                .entities
+                .fill_damage_fire_slot(building_id, slot, anim_id);
 
             let scaled = offset
                 .pixel_y
@@ -257,10 +254,10 @@ pub(crate) fn update_building_damage_fire(
     // Original43FC92 calls the producer (or43FCA4 recovery) before
     // 43FCBE stores5E8, including a producer's early slot/type exit.
     // Native replay: building_death_anims_joined.json, full target AI.
-    if let Some(entity) = substrate.entities.get_mut(building_id)
-        && (active || entity.damage_fires_is_stored())
-    {
-        entity.damage_fires_mut().store_transition(active);
+    if active || substrate.entities.damage_fires_is_stored(building_id) {
+        substrate
+            .entities
+            .store_damage_fire_transition(building_id, active);
     }
 }
 
@@ -333,11 +330,7 @@ fn clear_building_damage_fire_slots(
         return;
     }
     for slot in 0..DAMAGE_FIRE_SLOT_COUNT {
-        let anim_id = substrate
-            .entities
-            .get(building_id)
-            .and_then(|entity| entity.damage_fires().anim_ids()[slot]);
-        let Some(anim_id) = anim_id else {
+        let Some(anim_id) = substrate.entities.damage_fire_slot_id(building_id, slot) else {
             continue;
         };
         destroy_anim_with_context(
@@ -367,10 +360,8 @@ fn clear_building_damage_fire_slots(
             anim_id,
             rules,
         );
-        if let Some(entity) = substrate.entities.get_mut(building_id)
-            && entity.damage_fires_is_stored()
-        {
-            entity.damage_fires_mut().clear_slot(slot);
-        }
+        substrate
+            .entities
+            .clear_damage_fire_slot_if_stored(building_id, slot);
     }
 }

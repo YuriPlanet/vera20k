@@ -2618,7 +2618,7 @@ fn owned_live_buildings<'w>(
         .flat_map(|house| house.base_projection().buildings())
         .filter_map(|&id| entities.get_with_status(id))
         .filter(move |&(building, status)| {
-            building.category() == crate::map::entities::EntityCategory::Structure
+            building.category().is_structure()
                 && !status.is_dying()
                 && !status.in_limbo()
                 && building.owner() == owner

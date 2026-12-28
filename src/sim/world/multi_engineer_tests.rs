@@ -189,3 +189,41 @@ fn multi_engineer_damage_matches_the_native_slice() {
         );
     }
 }
+
+#[test]
+fn a_walking_engineer_reports_the_captured_building_to_its_commander() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::clear_ground_ini;
+    use crate::sim::house_state::HouseDifficulty;
+    let rules = &RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [InfantryTypes]\n0=ENGINEER\n[ENGINEER]\nEngineer=yes\nStrength=75\nSpeed=4\n\
+         [BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=750\nCapturable=yes\nRepairable=yes\nCost=800\n",
+    )).unwrap();
+    let (mut sim, building) = scene(rules, ScenarioGameMode::Skirmish, false);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let ai = sim.interner.get("Russians").unwrap();
+    let other = sim.interner.get("Americans").unwrap();
+    let house = sim.houses.get_mut(&ai).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+    assert!(!enter(&mut sim, rules, building));
+    let pending = |sim: &Simulation| {
+        sim.houses[&ai]
+            .vera_commander()
+            .unwrap()
+            .army
+            .pending_sales
+            .contains_key(&building)
+    };
+    assert_eq!(sim.entities().get(building).unwrap().owner(), ai);
+    assert!(pending(&sim));
+
+    // The old decision must not survive the loss, even if this site
+    // is given back to the same house before the next decision.
+    sim.change_owner_with_rules(building, other, rules, None, &mut FrameEffects::default());
+    assert!(!pending(&sim));
+    sim.change_owner_with_rules(building, ai, rules, None, &mut FrameEffects::default());
+    assert!(!pending(&sim));
+}

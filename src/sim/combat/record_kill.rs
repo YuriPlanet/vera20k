@@ -493,7 +493,7 @@ fn record_kill_and_award(
     };
     let victim_owner = victim.owner();
     let victim_type = interner.object_type(victim.type_ref(), rules);
-    let insignificant_building = victim.category() == EntityCategory::Structure
+    let insignificant_building = victim.category().is_structure()
         && victim_type.is_some_and(|object| object.insignificant);
     // `0x00702E64` asks the killer's house `HouseClass::IsAlly @ 0x004F9A90`,
     // which reads only the asker's own ally bits: a one-way test.
@@ -620,7 +620,7 @@ fn unit_destruction_tags_first(
             || trigger_runtime.has_any_module_listener()
             || rules.ares())
         && entities.get(victim_id).is_some_and(|victim| {
-            victim.category() == EntityCategory::Unit
+            victim.category().is_unit()
                 && !(victim.seldom.capture_infantry_type_index.get() != -1
                     && trigger_runtime.object_tag_is_transferable(victim_id))
         })
@@ -731,7 +731,7 @@ impl crate::sim::world::Simulation {
                 .entities
                 .get_with_status(victim_id)
                 .is_some_and(|(entity, status)| {
-                    status.is_object_alive() && entity.category() != EntityCategory::Unit
+                    status.is_object_alive() && !entity.category().is_unit()
                 })
             {
                 self.raise_destruction_tags(victim_id, source, true, context.reborrow());
@@ -922,7 +922,7 @@ fn record_kill_credit(
         house.economy_mut().add_score(points);
     }
     if !insignificant_building {
-        if (victim.category() != EntityCategory::Structure || victim.building_loss_index() != -1)
+        if (!victim.category().is_structure() || victim.building_loss_index() != -1)
             && let Some(house) = houses.get_mut(&victim.owner())
         {
             house.stats_mut().record_loss(victim.category());

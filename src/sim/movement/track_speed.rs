@@ -258,7 +258,7 @@ pub(super) fn advance_pure_with_track(
     let destination = loco.track_destination(family);
     let prefix = super::drive_locomotion::TrackSpeedPrefix {
         accelerates: mover_facts.drive_accelerates(),
-        unit_passive: entity.category() == crate::map::entities::EntityCategory::Unit
+        unit_passive: entity.category().is_unit()
             && object.is_some_and(|object| object.passive),
         selector,
         // Drive's brake reads the object's max speed (vt+0x38C at
@@ -303,7 +303,7 @@ pub(super) fn advance_pure_with_track(
     // hand-off even on equality, when the setter above was skipped.
     let first_car = if prefix.applies_acceleration()
         && retained_target.is_some()
-        && entity.category() == crate::map::entities::EntityCategory::Unit
+        && entity.category().is_unit()
     {
         entity.unit_follower()
     } else {

@@ -1541,6 +1541,10 @@ impl App {
                 &mut state.frontend.mods,
                 &mut state.dialogs,
             );
+            crate::app::shell_get_mods::refresh_get_mods_page(
+                state.config.game_config(),
+                &mut state.frontend.mods,
+            );
             crate::app::shell_play_profiles::refresh_play_profiles_page(
                 &state.config,
                 route_page == ScreenPage::PlayProfiles,
@@ -1755,7 +1759,7 @@ impl App {
         }
     }
 
-    fn window_event_redraw(&mut self, event_loop: &ActiveEventLoop) {
+    pub(super) fn window_event_redraw(&mut self, event_loop: &ActiveEventLoop) {
         let state = {
             self.release_held_events(event_loop);
             let Some(state) = self.state.as_mut() else {

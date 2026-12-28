@@ -295,6 +295,8 @@ pub(super) fn controls(
                 next_y += 50;
             }
             slider(&mut row, Slider::EvaNotificationCompensation, x, next_y, width);
+            // The right column is free beside the last slider.
+            check(&mut row, Check::DistanceSound, right, next_y + 22);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.

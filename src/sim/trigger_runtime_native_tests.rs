@@ -1308,7 +1308,7 @@ struct All01ChargeInputs {
 #[test]
 #[ignore = "slow; CI runs it"]
 fn all01_due_charge_and_damage_share_the_production_house_power_phase() {
-    use crate::map::{entities::EntityCategory, resolved_terrain, waypoints::Waypoint};
+    use crate::map::{resolved_terrain, waypoints::Waypoint};
     use crate::rules::{ini_parser::IniFile, team_ai_ini::TeamAiIniRegistry};
     use crate::sim::world::TickLane;
     let charge: Value = serde_json::from_str(crate::test_fixture::text(
@@ -1390,7 +1390,7 @@ fn all01_due_charge_and_damage_share_the_production_house_power_phase() {
         .entities
         .iter()
         .filter(|entity| {
-            entity.category == EntityCategory::Structure
+            entity.category.is_structure()
                 && entity.owner == "Confederation"
                 && matches!(entity.type_id.as_str(), "NANRCT" | "YAPPET")
         })

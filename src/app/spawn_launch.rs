@@ -265,8 +265,9 @@ impl MatchSeedClock for SpawnSeedClock {
 /// delay is inside the cost the relay's pace reports carry; the unreported
 /// one is spent on each tick too but outside it, as a world copy for the
 /// picture is (2026-11-21, match 1e9fac21: 8 ms ticks, 55 frames a second).
-/// Both may be set; their tick delays add up. Read only for such launches;
-/// ordinary play never consults them.
+/// Both may be set; their tick delays add up. `spawn_screen` gives the
+/// hidden window a screen. Read only for such launches; ordinary play never
+/// consults them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct SpawnSlowPc {
     /// Each frame pass, drawn or not (the plan).

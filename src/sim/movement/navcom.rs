@@ -316,7 +316,7 @@ pub(crate) fn object_navigation_coordinate(
     requester_coordinate: impl FnOnce() -> Result<DriveCoord, String>,
 ) -> Result<DriveCoord, String> {
     let id = entity.stable_id();
-    if entity.category() == crate::map::entities::EntityCategory::Structure {
+    if entity.category().is_structure() {
         let phobos = rules.is_some_and(|(rules, _)| rules.phobos());
         let (rules, interner) =
             rules.ok_or_else(|| format!("Building {id} navigation requires type data"))?;
@@ -759,7 +759,7 @@ pub(crate) fn foot_null_destination(
         return;
     };
     let attack = MissionId::from_known(MissionType::Attack);
-    let attacking_aircraft = entity.category() == crate::map::entities::EntityCategory::Aircraft
+    let attacking_aircraft = entity.category().is_aircraft()
         && (hot.mission().current() == attack || hot.mission().queued() == attack)
         && hot.attack_target().target().is_some();
     if !attacking_aircraft {

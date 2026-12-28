@@ -1302,6 +1302,18 @@ fn build_shell_message_box_overlay(
         draw.text.extend(import_parts.texts);
         controls
     });
+    // Get Mods' download, as the map downloads' boxes show theirs.
+    if let Some(progress) = message_box.mod_download() {
+        use crate::app::frontend::skirmish_shell_render::{SHELL_LABEL_TEXT_RGB, gui_paint};
+        gui_paint::push_progress(
+            &mut draw.sprites,
+            atlas.white_pixel,
+            parts.progress_track(),
+            SHELL_LABEL_TEXT_RGB,
+            progress,
+            EXIT_CONFIRM_MODAL_DEPTHS.button,
+        );
+    }
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     draw.sprites.extend(notes.into_iter().flatten());
     #[cfg(any(

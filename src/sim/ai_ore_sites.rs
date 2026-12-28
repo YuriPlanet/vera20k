@@ -12,7 +12,6 @@
 
 use std::collections::BTreeSet;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -125,7 +124,7 @@ impl OreSites {
         let mut refineries = Vec::new();
         let mut buildings = Vec::new();
         for slot in world.entities.live_slots() {
-            if slot.owner() != owner || slot.category() != EntityCategory::Structure {
+            if slot.owner() != owner || !slot.category().is_structure() {
                 continue;
             }
             let status = slot.status();

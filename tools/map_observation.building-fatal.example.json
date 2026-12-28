@@ -148,7 +148,10 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "DeployMcv": {
-          "entity_id": 1371
+          "entity_id": {
+            "type_id": "AMCV",
+            "owner": "VERA-OBSERVER"
+          }
         }
       }
     },
@@ -186,7 +189,14 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "Attack": {
-          "attacker_id": 1374,
+          "attacker_id": {
+            "type_id": "MTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              28,
+              92
+            ]
+          },
           "target_id": {
             "type_id": "GAPOWR",
             "owner": "VERA-OBSERVER"

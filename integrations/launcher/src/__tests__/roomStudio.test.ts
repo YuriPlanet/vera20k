@@ -234,6 +234,472 @@ describe('Host room settings', () => {
     expect(mocks.uploadRoomMap).not.toHaveBeenCalled();
   });
 
+  it('shows a failed map upload and sends it again on Retry or with the next settings', async () => {
+    const rm = app.state.online.room;
+    app.state.activeRoom.seats.pop();
+    app.openActiveRoom();
+    const retry = () => document.getElementById('room-retry-upload-btn');
+    mocks.sendLobbyCommand.mockClear();
+    mocks.uploadRoomMap.mockClear();
+    mocks.uploadRoomMap.mockRejectedValueOnce(new Error('Lobby offline'));
+    await app.publishHostOptions(true);
+    expect(document.getElementById('toast-root')?.textContent).toContain('Map upload failed: Error: Lobby offline');
+    expect(rm.mapUploading).toBe(false);
+    expect(retry()).not.toBeNull();
+
+    mocks.uploadRoomMap.mockRejectedValueOnce(new Error('Still offline'));
+    retry()!.click();
+    await flushAsync();
+    expect(mocks.uploadRoomMap).toHaveBeenCalledTimes(2);
+    expect(retry()).not.toBeNull();
+
+    // Settings the lobby accepts carry the missing map along, without being asked to.
+    await app.publishHostOptions(false);
+    expect(mocks.uploadRoomMap).toHaveBeenCalledTimes(3);
+    expect(retry()).toBeNull();
+    await app.publishHostOptions(false);
+    expect(mocks.uploadRoomMap).toHaveBeenCalledTimes(3);
+  });
+
+  it('says nothing about an upload that another map replaced', async () => {
+    const rm = app.state.online.room;
+    app.state.activeRoom.seats.pop();
+    document.getElementById('toast-root')?.replaceChildren();
+    mocks.uploadRoomMap.mockImplementationOnce(async () => {
+      rm.localMapPath = '/maps/ice.map';
+      throw new Error('The selected map changed. (map_changed)');
+    });
+    await app.publishHostOptions(true);
+    expect(document.getElementById('toast-root')?.textContent ?? '').not.toContain('Map upload failed');
+    expect(rm.mapUploadFailed).toBeNull();
+  });
+
+  describe('starting', () => {
+    const matchId = '99999999-2222-3333-4444-555555555555';
+    let sequence = 70_000;
+    const event = (kind: string, payload: Record<string, unknown>) =>
+      app.applyLobbyEvents({ cursor: ++sequence, events: [{ sequence, kind, payload }] });
+    const toasts = () => document.getElementById('toast-root')?.textContent ?? '';
+
+    beforeEach(() => {
+      const r = app.state.activeRoom;
+      r.seats = r.seats.slice(0, 2);
+      Object.assign(r.seats[0], { name: 'Halvor', isHost: true, isMe: true, country: 'America', colorRandom: false });
+      Object.assign(r.seats[1], { name: 'Tanya', isHost: false, isMe: false, isAi: false, country: 'Russia', colorRandom: false });
+      r.spectators = [];
+      app.state.online.nickname = 'Halvor';
+      app.state.online.resumableMatch = null;
+      app.state.engine.running = null;
+      Object.assign(app.state.online.room, {
+        hostName: 'Halvor', channelName: 'Test room', activeMatchId: null, isQuickMatch: false, tournament: null,
+        members: [
+          { name: 'Halvor', flags: 1, player_id: 'Halvor' },
+          { name: 'Tanya', flags: 0, player_id: 'Tanya' },
+        ],
+        autoReady: true, localSync: null, mapStatusMap: { Halvor: 1, Tanya: 1 }, readyMap: { Halvor: true },
+      });
+      app.state.online.room.compatibility.clear();
+      document.getElementById('toast-root')?.replaceChildren();
+      mocks.sendLobbyCommand.mockClear();
+      mocks.launchOnlineMatch.mockClear();
+    });
+
+    afterEach(() => {
+      app.state.online.room.activeMatchId = null;
+      app.state.online.room.isQuickMatch = false;
+      app.state.online.resumableMatch = null;
+      app.state.engine.running = null;
+      app.closeModal();
+    });
+
+    it('waits for every launcher to report ready, also where that is automatic', async () => {
+      const rm = app.state.online.room;
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+      expect(toasts()).toContain('Wait for all players to ready up');
+      rm.readyMap.Tanya = true;
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
+    });
+
+    it('leaves an announced mismatch to the lobby, which never says when it is fixed', async () => {
+      const rm = app.state.online.room;
+      rm.readyMap.Tanya = true;
+      rm.compatibility.set('Tanya', 'rulesMismatch');
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
+    });
+
+    it('lets a host start alone against the computer, but waits for a spectator', async () => {
+      const rm = app.state.online.room;
+      const r = app.state.activeRoom;
+      Object.assign(r.seats[1], { name: 'Brutal AI', isAi: true });
+      rm.members = rm.members.slice(0, 1);
+      rm.mapStatusMap = { Halvor: 1 };
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
+
+      rm.startPending = false;
+      mocks.sendLobbyCommand.mockClear();
+      rm.members = [...rm.members, { name: 'Kai', flags: 0, player_id: 'Kai' }];
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+      r.spectators = [{ ...r.seats[0], id: 'kai', name: 'Kai', isHost: false, isMe: false } as never];
+      rm.mapStatusMap.Kai = 1;
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+      rm.readyMap.Kai = true;
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
+    });
+
+    describe('when the game closes early', () => {
+      const exit = (over: Record<string, unknown> = {}) =>
+        app.handleEngineExit({
+          pid: 7778, mode: 'online', label: 'Online', exitCode: 1, result: 'failed', reason: null, failure: null,
+          rulesParts: null, durationSeconds: 3, frames: 0, watch: false, logTail: null, runDir: '/tmp/run', ...over,
+        });
+      const running = (secondsAgo: number) => {
+        app.state.engine.running = {
+          pid: 7778, mode: 'online', label: 'Online', runDir: '/tmp/run', startedEpochMs: Date.now() - secondsAgo * 1000,
+        } as never;
+      };
+      const start = async () => {
+        event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+        await flushAsync();
+        running(3);
+      };
+
+      it('gives the start back if the match had not begun', async () => {
+        await start();
+        exit();
+        await flushAsync();
+        expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('finish', { match_id: matchId, back_to_room: true });
+        expect(app.state.online.resumableMatch).toBeNull();
+        expect(toasts()).not.toContain('Reconnect to Match');
+      });
+
+      it.each([
+        ['the lobby confirmed play', async () => {
+          event('timing_confirmed', { match_id: matchId, pings: [20, 30] });
+        }, {}],
+        ['the game kept a record of play', async () => {
+          mocks.fetchRejoinOffer.mockResolvedValueOnce({ matchId, mapName: 'Ice', expiresEpochMs: Date.now() + 60_000 });
+        }, {}],
+        ['that record could not be read', async () => {
+          mocks.fetchRejoinOffer.mockRejectedValueOnce(new Error('locked'));
+        }, {}],
+        ['frames were played', async () => {}, { frames: 900 }],
+        // A crash leaves no report, so its frames and play time read as zero.
+        ['it crashed long after the start', async () => running(1200), { durationSeconds: 0 }],
+        ['its start time is unknown', async () => { app.state.engine.running = null; }, {}],
+        ['the lobby confirms play while the record is read', async () => {
+          mocks.fetchRejoinOffer.mockImplementationOnce(async () => {
+            event('timing_confirmed', { match_id: matchId, pings: [20, 30] });
+            return null;
+          });
+        }, {}],
+        ['the player had already come back once', async () => {
+          app.state.engine.running = null;
+          await app.triggerResumeOnlineMatch();
+          running(3);
+        }, {}],
+      ])('keeps the place in the match if %s', async (_why, arrange, over) => {
+        await start();
+        await arrange();
+        exit(over);
+        await flushAsync();
+        expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('finish', expect.anything());
+        expect(app.state.online.resumableMatch?.matchId).toBe(matchId);
+        expect(toasts()).toContain('Reconnect to Match');
+      });
+    });
+
+    it.each([
+      ['another player cancelled first', 'No matching active game. (unknown_match)', false],
+      ['the lobby could not be reached', 'Lobby command failed: offline', true],
+    ])('does not strand a Quick Match player when %s', async (_why, error, waits) => {
+      const rm = app.state.online.room;
+      rm.isQuickMatch = true;
+      mocks.launchOnlineMatch.mockRejectedValueOnce(new Error('Game file is missing'));
+      mocks.sendLobbyCommand.mockRejectedValueOnce(new Error(error));
+      event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+      await flushAsync();
+      expect(rm.inRoom).toBe(waits);
+      if (waits) event('start_rejected', { message: 'A player did not connect.' });
+      await flushAsync();
+      expect(rm.inRoom).toBe(false);
+      expect(rm.activeMatchId).toBeNull();
+      expect(app.state.online.resumableMatch).toBeNull();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+    });
+
+    it.each([
+      ['the other player cancelled while this game was loading', async () => {
+        event('start_rejected', { message: 'A player cancelled the game start.' });
+      }, 'failed'],
+      ['this game lost a match it had a record of', async () => {
+        mocks.fetchRejoinOffer.mockResolvedValueOnce({ matchId, mapName: 'Ice', expiresEpochMs: Date.now() + 60_000 });
+      }, 'disconnected'],
+    ])('leaves the Quick Match room when %s', async (_why, arrange, result) => {
+      const rm = app.state.online.room;
+      rm.isQuickMatch = true;
+      event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+      await flushAsync();
+      app.state.engine.running = { pid: 7778, mode: 'online', label: 'Online', startedEpochMs: Date.now() - 5000 } as never;
+      await arrange();
+      expect(rm.inRoom).toBe(true);
+      app.handleEngineExit({
+        pid: 7778, mode: 'online', label: 'Online', exitCode: 1, result, reason: null, failure: null,
+        rulesParts: null, durationSeconds: 0, frames: 0, watch: false, logTail: null, runDir: '/tmp/run',
+      });
+      await flushAsync();
+      expect(rm.inRoom).toBe(false);
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('finish', expect.anything());
+    });
+
+    describe('when a Quick Match is cancelled just after this game closed', () => {
+      const joins = () => mocks.sendLobbyCommand.mock.calls.filter(([op]) => op === 'join');
+      const cancel = () => event('start_rejected', { message: 'A player cancelled the game start.' });
+      const close = async (result: string, secondsAgo: number) => {
+        app.state.online.room.isQuickMatch = true;
+        event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+        await flushAsync();
+        mocks.sendLobbyCommand.mockClear();
+        app.state.engine.running = {
+          pid: 7778, mode: 'online', label: 'Online', startedEpochMs: Date.now() - secondsAgo * 1000,
+        } as never;
+        app.handleEngineExit({
+          pid: 7778, mode: 'online', label: 'Online', exitCode: result === 'quit' ? 0 : 1, result, reason: null, failure: null,
+          rulesParts: null, durationSeconds: 0, frames: 0, watch: false, logTail: null, runDir: '/tmp/run',
+        });
+      };
+      const expectLobby = () => {
+        expect(app.state.online.room.inRoom).toBe(false);
+        expect(app.state.online.room.activeMatchId).toBeNull();
+        expect(app.state.online.resumableMatch).toBeNull();
+      };
+
+      it('returns to the lobby after a long wait', async () => {
+        await close('failed', 75);
+        await flushAsync();
+        expect(app.state.online.room.inRoom).toBe(true);
+        cancel();
+        await flushAsync();
+        expectLobby();
+        expect(joins()).toEqual([['join', { channel: 'Lob_41_2', key: '' }]]);
+      });
+
+      it('returns once while the game record is still being read', async () => {
+        mocks.fetchRejoinOffer.mockImplementationOnce(async () => {
+          cancel();
+          return null;
+        });
+        await close('failed', 5);
+        await flushAsync();
+        expectLobby();
+        expect(joins()).toHaveLength(1);
+        expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('finish', expect.anything());
+      });
+
+      it('returns once while the start is being given back', async () => {
+        mocks.sendLobbyCommand.mockImplementation(async (op: string) => {
+          if (op === 'finish') cancel();
+          return { events: [] };
+        });
+        await close('failed', 5);
+        await flushAsync();
+        expectLobby();
+        expect(joins()).toHaveLength(1);
+      });
+
+      it('tries again when the lobby refused to let the player leave during the start', async () => {
+        refuseFirstLeave();
+        await close('disconnected', 75);
+        await flushAsync();
+        expect(app.state.online.resumableMatch?.matchId).toBe(matchId);
+        cancel();
+        await flushAsync();
+        expectLobby();
+        expect(joins()).toHaveLength(2);
+      });
+
+      const refuseFirstLeave = (meanwhile = () => {}, reason = 'HTTP 409 match_active') =>
+        mocks.sendLobbyCommand.mockImplementation(async (op: string) => {
+          if (op === 'join' && joins().length === 1) {
+            meanwhile();
+            throw new Error(reason);
+          }
+          return { events: [] };
+        });
+
+      it.each([
+        ['this game dropped out', 'disconnected', undefined],
+        ['this player quit', 'quit', undefined],
+        ['the connection failed', 'disconnected', 'Lobby command failed: timed out'],
+      ])('asks again when the start ends before the lobby answers and %s', async (_why, result, reason) => {
+        refuseFirstLeave(cancel, reason);
+        await close(result, 75);
+        await flushAsync();
+        expectLobby();
+        expect(joins()).toHaveLength(2);
+      });
+
+      it.each([
+        ['has joined another room', () => app.applyLobbyEvents({
+          events: [
+            { kind: 'start_rejected', payload: { message: 'A player cancelled the game start.' } },
+            { kind: 'joined', payload: {
+              channel: { id: 'next', name: 'Next room', kind: 41, game_flags: 0 },
+              members: [{ player_id: 'p1', name: 'Tanya', flags: 1 }, { player_id: 'p2', name: 'Halvor', flags: 0 }],
+            } },
+          ],
+        } as never)],
+        ['is searching again', () => {
+          app.state.qm.searching = true;
+          cancel();
+        }],
+      ])('leaves the player alone who %s', async (_why, moveOn) => {
+        refuseFirstLeave();
+        await close('disconnected', 75);
+        await flushAsync();
+        expect(joins()).toHaveLength(1);
+        moveOn();
+        await flushAsync();
+        expect(joins()).toHaveLength(1);
+        expect(app.state.online.resumableMatch).toBeNull();
+        app.state.qm.searching = false;
+      });
+
+      it('keeps the players of an ordinary room together', async () => {
+        await close('failed', 75);
+        app.state.online.room.isQuickMatch = false;
+        app.state.online.resumableMatch!.backToRoom = true;
+        cancel();
+        await flushAsync();
+        expect(app.state.online.room.inRoom).toBe(true);
+        expect(joins()).toHaveLength(0);
+      });
+    });
+
+    it('leaves a Quick Match whose cancellation arrived although the reply was lost', async () => {
+      const rm = app.state.online.room;
+      rm.isQuickMatch = true;
+      mocks.launchOnlineMatch.mockRejectedValueOnce(new Error('Game file is missing'));
+      mocks.sendLobbyCommand.mockImplementationOnce(async () => {
+        event('start_rejected', { message: 'A player cancelled the game start.' });
+        throw new Error('Lobby command failed: reply lost');
+      });
+      event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+      await flushAsync();
+      expect(rm.inRoom).toBe(false);
+      expect(rm.activeMatchId).toBeNull();
+    });
+
+    it('does not let a late failure end the next match', async () => {
+      const rm = app.state.online.room;
+      const next = '88888888-2222-3333-4444-555555555555';
+      const users = [{ name: 'Halvor' }, { name: 'Tanya' }];
+      rm.isQuickMatch = true;
+      mocks.launchOnlineMatch.mockRejectedValueOnce(new Error('Game file is missing'));
+      mocks.sendLobbyCommand.mockImplementationOnce(async () => {
+        event('game_started', { match_id: next, users });
+        throw new Error('Lobby command failed: offline');
+      });
+      event('game_started', { match_id: matchId, users });
+      await flushAsync();
+      expect(rm.inRoom).toBe(true);
+      expect(rm.activeMatchId).toBe(next);
+      expect(app.state.online.resumableMatch?.matchId).toBe(next);
+      event('start_rejected', { message: 'A player did not connect.' });
+      expect(rm.inRoom).toBe(true);
+      expect(rm.activeMatchId).toBe(next);
+    });
+
+    it('lets a guest press Ready after a mismatch, whose end the lobby never announces', async () => {
+      const rm = app.state.online.room;
+      Object.assign(rm, {
+        isHost: false, hostName: 'Tanya', autoReady: false, readyMap: {}, readyTogglePending: false,
+        pendingReadyPayload: { revision: rm.revision },
+      });
+      app.state.activeRoom.seats[0].isHost = false;
+      app.state.activeRoom.seats[1].isHost = true;
+      rm.compatibility.set('Halvor', 'rulesMismatch');
+      app.openActiveRoom();
+      const ready = document.getElementById('room-guest-ready-btn') as HTMLButtonElement;
+      expect(ready.disabled).toBe(false);
+      ready.click();
+      await flushAsync();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('ready', expect.objectContaining({ ready: true }));
+      expect(document.getElementById('room-guest-ready-btn')!.textContent).toContain('CANCEL');
+    });
+
+    it('gives the start back when this player\'s game cannot open', async () => {
+      const rm = app.state.online.room;
+      mocks.launchOnlineMatch.mockRejectedValueOnce(new Error('Game file is missing'));
+      event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+      await flushAsync();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('finish', { match_id: matchId, back_to_room: true });
+      expect(toasts()).toContain('Game file is missing');
+      expect(rm.activeMatchId).toBeNull();
+      expect(app.state.online.resumableMatch).toBeNull();
+      expect(rm.inRoom).toBe(true);
+    });
+
+    it('gives the start back when no game is set up', async () => {
+      app.state.engine.veraBin = null;
+      event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+      await flushAsync();
+      expect(mocks.launchOnlineMatch).not.toHaveBeenCalled();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('finish', { match_id: matchId, back_to_room: true });
+      expect(app.state.online.room.activeMatchId).toBeNull();
+    });
+
+    it('never ends a match whose own game is already open', async () => {
+      const users = [{ name: 'Halvor' }, { name: 'Tanya' }];
+      event('game_started', { match_id: matchId, users });
+      await flushAsync();
+      app.state.engine.running = { pid: 7778, mode: 'online', label: 'Online' } as never;
+      mocks.launchOnlineMatch.mockRejectedValueOnce(new Error('VERA20k is already running'));
+      event('game_started', { match_id: matchId, users });
+      await flushAsync();
+      expect(mocks.launchOnlineMatch).toHaveBeenCalledTimes(2);
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('finish', expect.anything());
+      expect(app.state.online.room.activeMatchId).toBe(matchId);
+    });
+
+    it('leaves a Quick Match pairing whose game cannot open', async () => {
+      const rm = app.state.online.room;
+      rm.isQuickMatch = true;
+      mocks.launchOnlineMatch.mockRejectedValueOnce(new Error('Game file is missing'));
+      event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+      await flushAsync();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('finish', { match_id: matchId, back_to_room: false });
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+      expect(rm.inRoom).toBe(false);
+    });
+
+    it('forgets a match the lobby took back and lets the host start again', async () => {
+      const rm = app.state.online.room;
+      app.openActiveRoom();
+      event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+      await flushAsync();
+      expect(app.state.online.resumableMatch).not.toBeNull();
+      event('start_rejected', { message: 'A player cancelled the game start.' });
+      await flushAsync();
+      expect(toasts()).toContain('A player cancelled the game start.');
+      expect(rm.activeMatchId).toBeNull();
+      expect(app.state.online.resumableMatch).toBeNull();
+      expect(document.getElementById('room-resume-match-btn')).toBeNull();
+      rm.mapStatusMap = { Halvor: 1, Tanya: 1 };
+      rm.readyMap = { Halvor: true, Tanya: true };
+      mocks.sendLobbyCommand.mockClear();
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
+    });
+  });
+
   it('ignores an older map probe that finishes after the newer selection was uploaded', async () => {
     const rm = app.state.online.room;
     app.state.activeRoom.seats.pop();
@@ -2336,6 +2802,12 @@ describe('Online Room Studio & protocol parity', () => {
       { id: 'g', name: 'Tanya', isHost: false, isMe: false, isAi: false, os: 20, badge: '', team: -1, country: 'Russia', colorIdx: 1, start: 2, ready: true },
     ];
     app.state.activeRoom.spectators = [];
+    rm.members = [
+      { name: 'Halvor', flags: 1, player_id: 'Halvor' },
+      { name: 'Tanya', flags: 0, player_id: 'Tanya' },
+    ];
+    rm.mapStatusMap = { Halvor: 1, Tanya: 1 };
+    rm.readyMap = { Halvor: true, Tanya: true };
     // A failed probe stops the start, and Start tries the probe again.
     mocks.probeRoomMap.mockRejectedValueOnce(new Error('Official ruleset download failed.'));
     mocks.sendLobbyCommand.mockClear();

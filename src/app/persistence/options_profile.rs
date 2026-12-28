@@ -183,6 +183,10 @@ pub struct RetailOptionsProfile {
     /// default, so each edition plays only its own, as the original games do
     /// (`ThemeRuntime::set_edition_songs_only`).
     mix_edition_playlists: bool,
+    /// `[VERA] DistanceSound=`: whether distance and the camera's height shape
+    /// the battle's sound ([`crate::audio::sfx::SpatialListener`]). Off by
+    /// default, so new profiles hear the original's.
+    distance_sound: bool,
     /// `[VERA] SkipIntro=`: start straight at the main menu, without the logo
     /// movie, the splash and the first-run intro that `Init_Game` plays before
     /// it. Off by default, so new profiles start like gamemd. A profile from
@@ -642,6 +646,7 @@ impl Default for RetailOptionsProfile {
             sidebar_columns: crate::ui::main_menu_dialogs::options::SidebarColumns::Two,
             yr_original_style: false,
             mix_edition_playlists: false,
+            distance_sound: false,
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
@@ -754,7 +759,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 92 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 93 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -890,6 +895,12 @@ impl RetailOptionsProfile {
         self.mix_edition_playlists
     }
 
+    /// Whether distance and the camera's height shape the battle's sound
+    /// (`[VERA] DistanceSound=`); off, it is the original's.
+    pub fn distance_sound(&self) -> bool {
+        self.distance_sound
+    }
+
     /// `OptionsClass::Set_Score_Volume` at `0x005FA4A0` stores an upper-only
     /// clamped f32. Reuse the INI reader's normalization so live setters retain
     /// negative and unordered inputs instead of copying the output clamp.
@@ -1002,6 +1013,7 @@ impl RetailOptionsProfile {
             self.yr_original_style = vera.read_bool("YROriginalStyle", self.yr_original_style);
             self.mix_edition_playlists =
                 vera.read_bool("MixEditionPlaylists", self.mix_edition_playlists);
+            self.distance_sound = vera.read_bool("DistanceSound", self.distance_sound);
             // `SkipStartupLogo=` named this switch while it skipped only the
             // logo; the writer drops it.
             let legacy_skip = vera.read_bool("SkipStartupLogo", self.skip_intro);
@@ -1328,6 +1340,10 @@ impl RetailOptionsProfile {
                 (
                     "MixEditionPlaylists",
                     format_bool(self.mix_edition_playlists).to_string(),
+                ),
+                (
+                    "DistanceSound",
+                    format_bool(self.distance_sound).to_string(),
                 ),
                 ("SkipIntro", format_bool(self.skip_intro).to_string()),
                 ("ShiftQueue", format_bool(self.shift_queue).to_string()),
@@ -2321,6 +2337,7 @@ macro_rules! stored_box {
             C::OriginalShape => $($borrow)+ $profile.original_shape,
             C::YrOriginalStyle => $($borrow)+ $profile.yr_original_style,
             C::MixEditionPlaylists => $($borrow)+ $profile.mix_edition_playlists,
+            C::DistanceSound => $($borrow)+ $profile.distance_sound,
             C::ShiftQueue => $($borrow)+ $profile.shift_queue,
             C::AutoRepair => $($borrow)+ $profile.auto_repair,
             #[cfg(target_os = "android")]
@@ -3129,6 +3146,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert_eq!(load.retained_profile.sidebar, SidebarSize::Large);
         assert!(!load.retained_profile.yr_original_style);
         assert!(!load.retained_profile.mix_edition_playlists);
+        assert!(!load.retained_profile.distance_sound);
         assert!(!load.retained_profile.skip_intro);
         assert!(load.retained_profile.shift_queue);
         assert!(load.retained_profile.solo_skirmish);
@@ -3156,6 +3174,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             skip_intro: true,
             show_string_keys: true,
             mix_edition_playlists: true,
+            distance_sound: true,
             shift_queue: true,
             shift_queue_count: 7,
             solo_skirmish: true,
@@ -3166,7 +3185,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 .unwrap();
         assert!(
             output.contains(
-                "[VERA]\r\nFullScreen=yes\r\nZoom=150\r\nOriginalShape=yes\r\nSidebar=200\r\nSidebarColumns=4\r\nYROriginalStyle=yes\r\nMixEditionPlaylists=yes\r\nSkipIntro=yes\r\nShiftQueue=yes\r\nShiftQueueCount=7\r\nSoloSkirmish=yes\r\n"
+                "[VERA]\r\nFullScreen=yes\r\nZoom=150\r\nOriginalShape=yes\r\nSidebar=200\r\nSidebarColumns=4\r\nYROriginalStyle=yes\r\nMixEditionPlaylists=yes\r\nDistanceSound=yes\r\nSkipIntro=yes\r\nShiftQueue=yes\r\nShiftQueueCount=7\r\nSoloSkirmish=yes\r\n"
             ),
             "{output}"
         );
@@ -3181,6 +3200,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         );
         assert!(reread.retained_profile.yr_original_style);
         assert!(reread.retained_profile.mix_edition_playlists);
+        assert!(reread.retained_profile.distance_sound);
         assert!(reread.retained_profile.skip_intro);
         assert!(reread.retained_profile.show_string_keys);
         assert!(reread.retained_profile.shift_queue);
