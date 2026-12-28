@@ -190,6 +190,31 @@ fn server_requires_loopback_and_a_bearer_header() {
 }
 
 #[test]
+fn an_exited_listener_retires_its_address_until_a_manual_restart() {
+    if !super::SUPPORTED {
+        return;
+    }
+    let mut owner = super::CheatRpcOwner::default();
+    owner.start().unwrap();
+    assert!(!owner.retire_exited_listener());
+    owner.request_token_copy();
+    // End just the underlying listener, leaving its owner on the game thread.
+    owner.server.as_mut().unwrap().stop();
+    assert!(owner.retire_exited_listener());
+    assert!(!owner.is_running());
+    assert!(owner.endpoint().is_none());
+    assert!(owner.auto_start_disabled());
+    assert!(!owner.retire_exited_listener());
+    owner.start().unwrap();
+    assert!(owner.is_running());
+    assert!(
+        owner
+            .copy_token_if_requested(|_| panic!("stale copy"))
+            .is_none()
+    );
+}
+
+#[test]
 fn only_an_explicit_copy_returns_the_current_listeners_token() {
     if !super::SUPPORTED {
         return;

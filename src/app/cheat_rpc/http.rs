@@ -111,6 +111,14 @@ impl CheatRpcServer {
         self.addr
     }
 
+    pub(super) fn listener_exited(&self) -> bool {
+        self.shared.stop.load(Ordering::Acquire)
+            || self
+                .accept_thread
+                .as_ref()
+                .is_none_or(|thread| thread.is_finished())
+    }
+
     /// Encode the credential only for a copy requested by the player.
     pub(super) fn token(&self) -> String {
         use std::fmt::Write;
@@ -191,10 +199,8 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
                 thread::sleep(POLL);
             }
             Err(_) => {
-                for handle in workers {
-                    let _ = handle.join();
-                }
-                return;
+                // Notify the match before waiting for any worker replies.
+                shared.stop.store(true, Ordering::Release);
             }
         }
     }
