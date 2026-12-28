@@ -3638,6 +3638,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             COMMANDER_MEMORY,
         ),
         ("sim/house_state.rs", "vera_commander_mut", COMMANDER_MEMORY),
+        ("map/resolved_terrain/terrain_cells.rs", "all_mut", TERRAIN),
         ("map/resolved_terrain/terrain_cells.rs", "get_mut", TERRAIN),
         ("map/resolved_terrain/terrain_cells.rs", "iter_mut", TERRAIN),
         (
