@@ -93,6 +93,153 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, id: u64) {
 }
 
 #[test]
+fn variable_ice_collapse_uses_vehicle_weight_and_doubles_on_weak_or_cracked_ice() {
+    use crate::sim::rng::SimRng;
+    use crate::util::fixed_math::SimFixed;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nVeraIceRisk=yes\nIceCrackingWeight=2\nIceBreakingWeight=6\n\
+         [VehicleTypes]\n0=MTNK\n1=HTNK\n2=APOC\n3=CUSTOM\n\
+         [MTNK]\nWeight=2\n[HTNK]\nWeight=4\n[APOC]\nWeight=5\n[CUSTOM]\nWeight=3.5\n",
+    ))
+    .unwrap();
+    let cell = (5, 5);
+    let roll_range = 200 * SimFixed::ONE.to_bits() as u32;
+    for (weak, cracked) in [(false, false), (true, false), (false, true), (true, true)] {
+        let seed = (0..1000)
+            .find(|&seed| {
+                let pattern = rules.general.ice.strength_pattern(seed).unwrap();
+                pattern.is_weak(cell.0, cell.1) == weak
+            })
+            .unwrap();
+        for (kind, normal_percent) in [
+            ("MTNK", 1.0),
+            ("HTNK", 2.0),
+            ("APOC", 2.5),
+            ("CUSTOM", 1.75),
+        ] {
+            let percent = if weak || cracked {
+                2.0 * normal_percent
+            } else {
+                normal_percent
+            };
+            let limit = (f64::from(roll_range) * percent / 100.0) as u32;
+            for (draw, sinks) in [(limit - 1, true), (limit, false)] {
+                let mut sim = snow(true);
+                sim.test_parts_mut().session.set_seed_for_test(seed);
+                if cracked {
+                    let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
+                    terrain.set_ice_tile((5, 5), TILES.ice[0] + 16, true);
+                    terrain.recalc_ice_cell((5, 5));
+                }
+                place(&mut sim, 1, kind, cell);
+                // The upper bound must be rejected, then the boundary draw decides.
+                *sim.test_parts_mut().scenario_rng =
+                    SimRng::with_next_draws_for_test(&[roll_range, draw]);
+                arrive(&mut sim, &rules, 1);
+                let unit = sim.entities().get(1).unwrap();
+                assert_eq!(
+                    unit.sinking().is_ice(),
+                    sinks,
+                    "{kind} {weak} {cracked} {draw}"
+                );
+                assert_eq!(tile(&sim, cell).1 == LandType::Water.as_index(), sinks);
+                assert_eq!(
+                    TILES.is_cracked(tile(&sim, cell).0),
+                    !sinks && (weak || cracked)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn heavy_ships_cut_slowly_and_a_channel_only_refreezes_after_the_ship_leaves() {
+    use crate::rules::locomotor_type::SpeedType;
+    use crate::util::fixed_math::SimFixed;
+
+    let mut ini = String::from(
+        "[General]\nVeraIceRisk=yes\n[AudioVisual]\nIceGrowthRate=4\n\
+         [Ice]\nFloat=0%\n[Water]\nFloat=100%\n[Beach]\nFloat=0%\nFloatBeach=100%\n\
+         [VehicleTypes]\n0=DEST\n1=HYD\n2=DLPH\n3=CARRIER\n",
+    );
+    for (kind, weight) in [("DEST", 3), ("HYD", 2), ("DLPH", 1), ("CARRIER", 5)] {
+        ini.push_str(&format!(
+            "[{kind}]\nWeight={weight}\nNaval=yes\nStrength=100\nSpeedType=Float\n\
+             MovementZone=Water\nLocomotor={{2BEA74E1-7CCA-11d3-BE14-00104B62A16C}}\n"
+        ));
+    }
+    let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
+    for (kind, cuts) in [
+        ("DEST", true),
+        ("HYD", false),
+        ("DLPH", false),
+        ("CARRIER", true),
+    ] {
+        let speed = rules.object(kind).unwrap().speed_type;
+        let cost = |land| {
+            rules
+                .terrain_rules
+                .row(land)
+                .speed_costs
+                .speed_multiplier_for(speed)
+        };
+        assert_eq!(cost(LandType::Water), SimFixed::ONE);
+        assert_eq!(cost(LandType::Beach), SimFixed::ZERO);
+        assert_eq!(speed == SpeedType::Float, !cuts);
+        let ice_speed = cost(LandType::Ice);
+        assert_eq!(
+            ice_speed,
+            if cuts {
+                SimFixed::from_num(0.4)
+            } else {
+                SimFixed::ZERO
+            }
+        );
+
+        let mut sim = snow(true);
+        let grid = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
+        grid.cell_mut_for_test(5, 5).unwrap().legacy_ice_byte = 1;
+        place(&mut sim, 1, kind, (5, 5));
+        sim.cut_ship_channel(1, (5, 6), &rules, None, &mut FrameEffects::default());
+        assert_eq!(tile(&sim, (4, 5)).1, LandType::Ice.as_index());
+        assert_eq!(tile(&sim, (6, 5)).1, LandType::Ice.as_index());
+        arrive(&mut sim, &rules, 1);
+        assert!(!sim.entities().get(1).unwrap().sinking().is_active());
+        assert_eq!(tile(&sim, (5, 5)).1 == LandType::Water.as_index(), cuts);
+        assert_eq!(tile(&sim, (5, 4)).1, LandType::Ice.as_index());
+        if !cuts {
+            assert!(sim.map_for_test().ice_cracks_for_test().is_empty());
+            continue;
+        }
+        assert_eq!(
+            sim.map_for_test().ice_cracks_for_test(),
+            [CrackedIce::new_for_test((5, 5), 3610)]
+        );
+        sim.tick_ice_growth_for_test(&rules);
+        sim.test_parts_mut().session.set_binary_frame_for_test(3611);
+        sim.solidify_ice_for_test(&rules);
+        assert_eq!(tile(&sim, (5, 5)).1, LandType::Water.as_index());
+        sim.test_parts_mut().substrate.occupancy.remove(5, 5, 1);
+        sim.test_parts_mut().session.set_binary_frame_for_test(3702);
+        sim.solidify_ice_for_test(&rules);
+        assert_eq!(tile(&sim, (5, 5)).1, LandType::Ice.as_index());
+        assert!(sim.map_for_test().ice_cracks_for_test().is_empty());
+
+        // A bend crosses cells that never get a full arrival callback.
+        // One elbow keeps a diagonal connected without widening it.
+        let mut bend = snow(true);
+        place(&mut bend, 1, kind, (6, 5));
+        bend.cut_ship_channel(1, (5, 6), &rules, None, &mut FrameEffects::default());
+        for cell in [(6, 5), (5, 5)] {
+            assert_eq!(tile(&bend, cell).1, LandType::Water.as_index());
+        }
+        assert_eq!(tile(&bend, (6, 6)).1, LandType::Ice.as_index());
+        assert_eq!(tile(&bend, (7, 4)).1, LandType::Ice.as_index());
+    }
+}
+
+#[test]
 fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     let rules = rules();
     // A snow map without the ice sets: no draw, no tile write, no list.

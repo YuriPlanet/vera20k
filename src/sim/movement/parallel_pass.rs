@@ -1945,6 +1945,18 @@ impl TrackStep {
         let new_cell = ((target.x / 256) as u16, (target.y / 256) as u16);
         self.new_pos.put_location(target);
         if new_cell != old_cell {
+            // Cutting ice changes terrain, occupancy and the navigation grid.
+            // Let the ordered track visit own just these ship crossings.
+            if self.family == TrackFamily::Ship
+                && view.entry.rules.general.ice.variable_strength
+                && view.entry.terrain.is_some_and(|terrain| {
+                    terrain.ice_tiles().is_some_and(|tiles| {
+                        tiles.is_smoothed_family(terrain.ice_tile_at((new_cell.0 as i16, new_cell.1 as i16)))
+                    })
+                })
+            {
+                return None;
+            }
             if !may_cross
                 || self.crossing.is_some()
                 || !can_pure_cross_cell(

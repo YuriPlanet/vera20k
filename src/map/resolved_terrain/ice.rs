@@ -69,6 +69,12 @@ impl IceTiles {
         self.any_window(tile, 0x11, ICE_SET_TILES)
     }
 
+    /// Solid ice and mixed ice/water tiles. Only the last tile in
+    /// each family shows open water across the whole diamond.
+    pub fn has_ice_cover(self, tile: i32) -> bool {
+        self.any_window(tile, 0, ICE_SET_TILES - 1)
+    }
+
     /// `[WaterSet, WaterSet+14)`.
     pub fn is_water(self, tile: i32) -> bool {
         self.water <= tile && tile < self.water.wrapping_add(14)

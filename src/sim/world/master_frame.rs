@@ -684,6 +684,7 @@ impl Simulation {
             FrameStep::IceSolidify => solidify_ice(
                 self.playfield_bounds(),
                 &self.substrate.entities,
+                &self.substrate.occupancy,
                 &self.interner,
                 &self.session,
                 &mut self.scenario_rng,

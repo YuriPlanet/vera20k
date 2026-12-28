@@ -5,6 +5,7 @@
 //! parsing and static projection; the app render pass is the only caller.
 
 use crate::map::lighting::CellLightGrid;
+use crate::map::resolved_terrain::{IceTiles, ResolvedTerrainGrid};
 use crate::map::terrain::{
     HEIGHT_STEP, TILE_HEIGHT, TILE_WIDTH, TerrainCell, TerrainGrid, TilePlacement, UvLookupFn,
 };
@@ -12,6 +13,7 @@ use crate::render::batch::SpriteInstance;
 use crate::render::draw_state::DrawState;
 use crate::render::native_z;
 use crate::render::palette_light::PaletteLight;
+use crate::rules::ice_rules::IceStrength;
 
 /// Cull margin in screen pixels beyond the viewport on every side.
 const CULL_MARGIN: f32 = 120.0;
@@ -110,6 +112,115 @@ impl TerrainDrawGrid {
     }
 }
 
+/// Each transition tile has three 3x3 masks, in row order. The same cell
+/// contributes to both sides of every join, including adjacent beach and
+/// snow art. A hole or refreeze changes the masks with the live tiles.
+/// The terrain pass uses the unused house remap attribute for these bits.
+fn ice_surface(
+    terrain: &ResolvedTerrainGrid,
+    tiles: IceTiles,
+    cell: &TerrainCell,
+    strength: Option<IceStrength>,
+    water_uvs: [u32; 3],
+) -> DrawState {
+    use crate::rules::terrain_rules::LandType;
+
+    let mut sheet = 0u32;
+    let mut water = 0u32;
+    let mut cracked = 0u32;
+    let mut water_uv = 0;
+    for dy in -1_i16..=1 {
+        for dx in -1_i16..=1 {
+            let Some(other) = terrain.cell(
+                cell.rx.wrapping_add_signed(dx),
+                cell.ry.wrapping_add_signed(dy),
+            ) else {
+                continue;
+            };
+            let bit = 1u32 << ((dy + 1) * 3 + dx + 1);
+            let id = other.final_tile_index;
+            if tiles.is_smoothed_family(id) {
+                sheet |= bit;
+                if tiles.is_cracked(id) {
+                    cracked |= bit;
+                }
+            } else if tiles.is_edge_piece(id) {
+                water |= bit;
+                if bit == 16
+                    && let Some(i) = tiles
+                        .ice
+                        .iter()
+                        .position(|&base| (0x11..0x3f).contains(&(id - base)))
+                {
+                    water_uv = water_uvs[i];
+                }
+            } else if tiles.is_water(id) || other.base_land_type == LandType::Water.as_index() {
+                // Only the ice tiles have chips to shade. Normal water
+                // keeps the theatre's own colour and lighting.
+                if bit == 16 {
+                    return DrawState::default();
+                }
+                water |= bit;
+            }
+        }
+    }
+    // A compact break fits in a 2x2 block. A turn can span three rows
+    // or columns with just four wet cells, including diagonal neighbours.
+    // Keep both masks on a channel so the shader can distinguish the
+    // cliff or snow bank from the ice on the opposite side.
+    if water_uv != 0 {
+        let spans_x = water & 0b001_001_001 != 0 && water & 0b100_100_100 != 0;
+        let spans_y = water & 0b000_000_111 != 0 && water & 0b111_000_000 != 0;
+        if !spans_x && !spans_y {
+            sheet = !water & 0x1ff;
+            water_uv = 0;
+        }
+    }
+    if sheet == 0 && water_uv == 0 {
+        return DrawState::default();
+    }
+    // Distance to snow at shared vertices, in half-cell steps. Across an
+    // edge both diamonds find the same banks, including at inside corners.
+    // Openings in the ice never turn into new banks.
+    let mut snow = [0.0_f32; 4];
+    for dy in -2_i16..=2 {
+        for dx in -2_i16..=2 {
+            let Some(other) = terrain.cell(
+                cell.rx.wrapping_add_signed(dx),
+                cell.ry.wrapping_add_signed(dy),
+            ) else {
+                continue;
+            };
+            let id = other.final_tile_index;
+            if tiles.is_water(id) || tiles.is_smoothed_family(id) || tiles.is_edge_piece(id) {
+                continue;
+            }
+            for (weight, (x, y)) in snow.iter_mut().zip([(-1, -1), (1, -1), (-1, 1), (1, 1)]) {
+                let distance_sq = (dx * 2 - x).pow(2) + (dy * 2 - y).pow(2);
+                let amount = match distance_sq {
+                    2 => 1.0,
+                    10 => 0.51,
+                    18 => 0.23,
+                    _ => 0.0,
+                };
+                *weight = weight.max(amount);
+            }
+        }
+    }
+    // The ice remaining on a broken tile shares its neighbours' tint.
+    let weak = if (sheet | water) & 16 != 0 {
+        strength.map_or(0, |field| u32::from(field.weak_corners(cell.rx, cell.ry)))
+    } else {
+        0
+    };
+    DrawState {
+        remap_row: sheet | (water << 9) | (cracked << 18) | (weak << 27),
+        fx_flags: water_uv,
+        fx_params: snow,
+        ..Default::default()
+    }
+}
+
 /// Generate SpriteInstance data for all tiles visible in the current viewport.
 ///
 /// Single-layer rendering: each cell draws exactly one tile. LAT transition
@@ -142,6 +253,7 @@ pub fn build_visible_instances(
         instances,
         false,
         None,
+        None,
     )
 }
 
@@ -161,6 +273,7 @@ pub fn build_visible_instances_with_smooth(
     mut instances: TerrainInstances,
     smooth_lighting: bool,
     has_z_data: Option<&dyn Fn(u16, u8, u8) -> bool>,
+    strength: Option<IceStrength>,
 ) -> TerrainInstances {
     let view_left: f32 = camera_x - CULL_MARGIN;
     let view_right: f32 = camera_x + screen_width + CULL_MARGIN;
@@ -170,6 +283,37 @@ pub fn build_visible_instances_with_smooth(
     instances.normal.clear();
     instances.walk.clear();
     let grid = terrain.grid();
+    let ice = live_terrain
+        .filter(|t| t.uses_bundled_ice())
+        .and_then(|t| t.ice_tiles().map(|tiles| (t, tiles)));
+    // Bundled ice uses the stock snow theater. Tile zero is its plain
+    // snow. Only use normal diamonds already present in the tile atlas.
+    let mut snow_uvs = [[0.0; 2]; 27]; // base and lettered variants
+    let mut snow_count = 0;
+    let mut water_uvs = [0; 3];
+    if let (Some((_, tiles)), Some(lookup)) = (ice, uv_fn) {
+        // Terrain does not use sprite effect flags. Pack the atlas origin
+        // as two UNORM16s in that slot, reserving zero for no transition.
+        for (uv, base) in water_uvs.iter_mut().zip(tiles.ice) {
+            if let Ok(id) = u16::try_from(base + 0x3f)
+                && let Some(tile) = lookup(id, 0, 0)
+                && tile.pixel_size == [TILE_WIDTH, TILE_HEIGHT]
+                && tile.draw_offset == [0.0, 0.0]
+            {
+                let [u, v] = tile.uv_origin.map(|x| (x * 65535.0).round() as u32);
+                *uv = (u | (v << 16)).wrapping_add(1);
+            }
+        }
+        for variant in 0..snow_uvs.len() {
+            if let Some(tile) = lookup(0, 0, variant as u8)
+                && tile.pixel_size == [TILE_WIDTH, TILE_HEIGHT]
+                && tile.draw_offset == [0.0, 0.0]
+            {
+                snow_uvs[snow_count] = tile.uv_origin;
+                snow_count += 1;
+            }
+        }
+    }
     for cell in terrain.visible_cells(view_left, view_top, view_right, view_bottom) {
         // No shroud gate: the native tile walk draws every in-bounds cell
         // regardless of explored state (`CellOverlay_TileDraw @ 0x00480350`
@@ -239,12 +383,30 @@ pub fn build_visible_instances_with_smooth(
                     mode,
                 )
             } else {
-                PaletteLight::cell_with_tint(lights, (cell.rx, cell.ry), |light| light.common_scalar)
+                PaletteLight::cell_with_tint(lights, (cell.rx, cell.ry), |light| {
+                    light.common_scalar
+                })
             }
         } else {
             (cell.tint, PaletteLight::default())
         };
-        let draw_state = DrawState::default();
+        // Leave projecting cliffs and raised scenery entirely to their own art.
+        let draw_state = ice
+            .filter(|_| p.pixel_size == [TILE_WIDTH, TILE_HEIGHT])
+            .map_or_else(DrawState::default, |(terrain, tiles)| {
+                ice_surface(terrain, tiles, cell, strength, water_uvs)
+            });
+        // Terrain has its own depth plane. Use the unused shape origin for
+        // a second atlas lookup, stable across pans, breaks and refreezing.
+        let snow_uv = if draw_state.remap_row == 0 {
+            [0.0; 2]
+        } else if snow_count == 0 {
+            [-1.0; 2]
+        } else {
+            let seed = u32::from(cell.rx).wrapping_mul(1_597_334_677)
+                ^ u32::from(cell.ry).wrapping_mul(3_812_015_801);
+            snow_uvs[(seed ^ (seed >> 16)) as usize % snow_count]
+        };
         let inst = SpriteInstance {
             position: [
                 cell.screen_x + p.draw_offset[0],
@@ -259,6 +421,7 @@ pub fn build_visible_instances_with_smooth(
             alpha: 1.0,
             draw_state,
             z_adjust,
+            zshape_origin: snow_uv,
             ..Default::default()
         };
         instances.normal.push(inst);
