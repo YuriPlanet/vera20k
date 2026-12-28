@@ -31,6 +31,26 @@ fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -
     hp > 0 && hp < max && (resting || hp * 100 <= threshold)
 }
 
+// A coordinated strike can afford to take another volley. Never press
+// on if even a short turn under the current fire would leave no way out.
+fn supported_hull(hp: i32, full: i32, incoming: i64, escorts: usize, attackers: usize) -> bool {
+    let hp = i64::from(hp);
+    let full = i64::from(full);
+    escorts >= 2 && escorts + 1 >= attackers
+        && hp * 100 > full * 40
+        && hp * 1000 > full * 200 + incoming.saturating_mul(90)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_fleet_takes_a_volley_but_lone_or_overwhelmed_ships_can_escape() {
+    assert!(supported_hull(750, 1200, 3000, 4, 4));
+    assert!(!supported_hull(750, 1200, 3000, 0, 1));
+    assert!(!supported_hull(750, 1200, 3000, 2, 8));
+    assert!(!supported_hull(750, 1200, 6000, 4, 4));
+    assert!(!supported_hull(480, 1200, 400, 4, 1));
+}
+
 // Leave the apron clear. Preserve the assigned cell even when another
 // waiting vehicle advances or a slightly closer position opens up.
 fn waiting_cell(
@@ -469,6 +489,25 @@ pub(super) fn pull_back(
         }
         if !continuing && !needs_service(u.hp, p.hp, incoming, quiet, naval) {
             continue;
+        }
+        if naval && !continuing && !quiet && (committed || engaged) && p.hits_ships {
+            let threats: Vec<_> = view.contacts().filter(|e| e.kind == Kind::Naval
+                && !e.invulnerable && distance_sq(u.cell, e.cell) <= 14 * 14)
+                .filter_map(|e| profiles.get(e.type_id).filter(|enemy| enemy.rate_vs(p) > 0)
+                    .map(|enemy| (e, enemy))).collect();
+            if !threats.is_empty() {
+                let escorts = view.army().filter(|s| s.kind == Kind::Naval && !s.docked
+                    && s.id != u.id && !queue.contains_key(&s.id) && !trips.contains_key(&s.id)
+                    && !state.orders.get(&s.id).is_some_and(|o| matches!(o.kind, ENTER | WITHDRAW))
+                    && distance_sq(u.cell, s.cell) <= 12 * 12
+                    && profiles.get(s.type_id).is_some_and(|gun| gun.hits_ships && s.hp > gun.hp / 3
+                        && threats.iter().any(|(e, target)| gun.rate_vs(target) > 0
+                            && distance_sq(s.cell, e.cell) <= (gun.ground_range.clamp(1, 24) + 3).pow(2))))
+                    .count();
+                if supported_hull(u.hp, p.hp, incoming, escorts, threats.len()) {
+                    continue;
+                }
+            }
         }
         let reach = reach_of(sim, profiles, u);
         let reachable = |cell| reach.is_none_or(|r| reaches(sim, r, cell, 4));
