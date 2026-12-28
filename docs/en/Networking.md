@@ -10,8 +10,9 @@ pacing, checksums, disconnects, results and rematches.
 
 Legacy IPX sockets and the IPX protocol are excluded. Shared behavior in
 IPX-named classes remains relevant. Retail's Network menu constructs the IPX
-interface (`52E3D2`); VERA uses IPv4 UDP for this LAN entry point. That replacement,
-including limited broadcast on port 1234, is an explicit transport adaptation.
+interface (`52E3D2`); VERA uses dual-family UDP for this LAN entry point. That
+replacement, with IPv4 limited broadcast on port 1234 for automatic discovery
+and IPv4 or IPv6 for gameplay and Direct Connect, is an explicit transport adaptation.
 Online play uses the Cloudflare HTTPS lobby and authenticated UDP gameplay relays;
 the lobby gives each match a relay near its players, or spreads it over several
 relays when they are far apart. Relay admission handles client source-address changes;
@@ -30,13 +31,19 @@ or join a game. A host can select Easy, Normal or Hard AI from an open player sl
 Battle or Free For All.
 
 **Direct Connect** is a third button on the LAN lobby's right panel. It opens an
-address box whose text is passed to the OS resolver as typed: an IPv4 address, a
-hostname, or either with an explicit port (default port 1234). The result must
-identify a single host with a nonzero port. Confirming sends a
-unicast join request straight to the resolved IPv4 endpoint, skipping broadcast
+address box whose text is passed to the OS resolver as typed: an IPv4 or IPv6
+address (an IPv6 link-local address needs a scope or zone id such as
+`fe80::1%3`), a hostname, or either with an explicit port (default port 1234;
+IPv6 literals with a port use brackets, such as `[2001:db8::1]:1234`, and an
+unbracketed colon-separated IPv6 string is read as one address with the default
+port). The result must identify a single host with a nonzero port. Confirming sends a
+unicast join request straight to the resolved endpoint, skipping broadcast
 discovery; the normal join timeout, denial and cancellation paths still apply.
-The current LAN transport is IPv4 UDP, so an IPv6 address or an AAAA-only hostname
-is reported as unsupported rather than silently ignored.
+A hostname with both A and AAAA records keeps the IPv4 preference; an
+AAAA-only hostname resolves to IPv6. Automatic LAN discovery still uses IPv4
+broadcast, so use Direct Connect for IPv6. All guests in a room must use
+the same address family because they send game traffic directly to each
+other. For link-local play, use the interface number on your own computer.
 
 In Skirmish or as host of an online room, **Choose Map → Online Maps** shows
 the website's categories on native builds. Skirmish fetches the library only
@@ -293,10 +300,23 @@ reasons (a player left, cancelled, could not reach the relay or could not finish
 latency check) show as their own lines ([lobby protocol](lobby-protocol.md)); any other
 reason keeps the general line. A start that times out connecting also names, in
 `start_rejected`'s optional `phrases`, the players whose games never sent `relay_ready`,
-so every player reads the same names after their line. A failed start leaves the room and
-its chat, so the game keeps its line for the chat the player lands in next. Released games
+so every player reads the same names after their line. Released games
 read only `message` and show their earlier line, and a lobby rolled back to before this
 sends no names, so current games show their own line alone. Nothing else new travels.
+
+A start that fails in a VERA Online room ends in that room: everyone still there stays
+signed in and reads the line in the room's chat. The lobby gives the room a new revision,
+so each game sends its map status and Ready again, as after any settings change, and the
+host can press Start again. The original game leaves the room and signs out here. What
+the start drew for the Random picks (country, colour, start position) goes back to Random,
+and the host's game publishes its options once more to say so. A game whose own deadline
+passes before the lobby's `start_rejected` arrives also finishes the pending match, and
+sends nothing for the room but a leave until the lobby has ended that start.
+
+Two failed starts still leave their room, and keep their line for the chat the player
+lands in next. A Quick Match start returns to the online lobby, still signed in. A game
+whose match the lobby began without it finishes that match for itself, leaves and signs
+out, since its room is closed until the match ends.
 
 In network games, the trigger actions that only play audio (19, 20, 21, 98 and 99)
 keep the map's sound, EVA or theme name, or its numeric sound slot, until the local
@@ -1721,7 +1741,7 @@ command stream above is an intentional adaptation.
   retaining the portable socket bindings. A returning guest waits for the
   admitted host's discovery ID. Same-named games keep their own advertisements.
 - The lobby lists at most 64 advertised games and keeps at most 256 player
-  observations, and at most 4 games and 8 observations from one IPv4 address.
+  observations, and at most 4 games and 8 observations from one IP address.
   While a list (or an address's share) is full, a new sender is ignored until a
   listed one stops sending and expires; listed rows keep refreshing.
 

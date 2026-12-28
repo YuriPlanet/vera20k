@@ -73,3 +73,43 @@ how many units fit. The units belong to your house, whichever side you play.
 Cheat codes default off. The checkbox saves to `[VERA] SkirmishCheats=` in
 `VERA.INI` and applies only to offline skirmishes. Replays play back the cheats
 you used.
+
+## Local JSON-RPC endpoint
+
+On the desktop, open **General → JSON-RPC** in the Cheat Panel and choose
+**Start RPC**. The game listens only on this computer. The panel shows
+the address and port. Use **Copy token** to paste the current token into
+a trusted local tool. Clipboard history may retain it. Choose **Stop RPC**
+to revoke it. Each start creates a new token.
+
+Closing the panel leaves the listener running. Leaving the match or losing
+access to offline cheats stops it. It is unavailable during network play,
+replays and spectating. To start it automatically in eligible offline matches,
+set `CheatRpc=yes` in the `[VERA]` section of `VERA.INI`.
+
+Send a JSON-RPC 2.0 `POST` to `http://127.0.0.1:<port>/rpc` with the
+`Authorization: Bearer <token>` header. Keep the token out of URLs, command
+lines and logs. The game never displays it or saves it to a file.
+
+Local tools can inspect a running match or trigger panel actions, including
+from a streaming integration. Skirmish actions recorded by the panel are
+also recorded through RPC. Trainer actions end the recording.
+Use `rpc.capabilities` to list the methods.
+
+| Method | Purpose |
+| --- | --- |
+| `rpc.capabilities` | List methods and parameter shapes |
+| `match.get_state` | Tick, map size, local player, houses, selected units |
+| `match.get_houses` | Detailed house rows (credits, power, roster) |
+| `match.get_entities` | Filter by `owner`, `category`, `type_id`, `limit` |
+| `match.get_catalog` | Active rules' spawnable unit and building IDs |
+| `cheat.add_credits` / `cheat.set_credits` | `{"amount": integer}` |
+| `cheat.spawn` | `{"type_id": "GAPOWR", "count": 4, "x": 30, "y": 28}`. Omit `x`/`y` for At Base |
+| `cheat.set_flag` | `{"toggle": "infinite_money", "on": true}` |
+| `cheat.trainer_action` | `{"action": "heal_all"}` (also `veteran_all`, `promote_selected`, `superweapons_ready`, `reveal_map_once`) |
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"match.get_state","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"cheat.spawn","params":{"type_id":"GAPOWR","count":4,"x":30,"y":28}}
+{"jsonrpc":"2.0","id":2,"result":{"placed":4,"requested":4,"type_id":"GAPOWR"}}
+```

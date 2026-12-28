@@ -132,7 +132,7 @@ fn a_one_human_match_orders_through_the_relay_only_when_the_lobby_marked_it() {
     let relay_wire = |alone| {
         let mut wire = transport();
         wire.enable_relay(
-            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9),
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
             &ticket,
             *derive_packet_key(&key, &ticket).expose_for_https(),
             [29; 32],

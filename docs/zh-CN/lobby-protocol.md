@@ -118,7 +118,7 @@ HostOptions 是 `{launch,map_metadata,vacancies,observer_row,cooperative_difficu
 
 `start_rejected` 的 `message` 是英文。0.3.6 起的游戏会匹配大厅发送的四条消息：`A player left before the game started.`、`A player cancelled the game start.`、`A player could not connect to the gameplay relay.` 和 `A player could not complete the peer latency check.`，并按玩家语言显示各自的内容；对于中继消息，若服务已接受该游戏的 `relay_ready`，则显示为另一名玩家的游戏无法到达服务器，否则显示为其自己的游戏无法到达服务器。其他任何消息（包括改写过的）都会显示“对局无法开始”的通用行，旧游戏中的每条消息都如此。因此，大厅在接纳 0.3.6 起的游戏时，会保持这四条消息不变；`tests/fixtures/lobby/start_rejected.json` 列出了它们。
 
-连接超时的开局还会指出是谁拖住了它：此时每个游戏的 `start_rejected` 都携带 `phrases`，其中一条 `StartNotConnected` 包含 `{names:{and:[name]},count}`，即其游戏从未发送 `relay_ready` 的玩家；因此每个游戏都会在自己的行后点名相同的玩家。已经放弃该次开局启动的游戏，会把这些名字加入它为下一次聊天保留的行。在延迟检查中超时的游戏不点名任何人：游戏只有为每个对等点计时后才会发送 `latency_ready`，因此一条损坏的链路会让所有报告都停下。已发布的游戏只读取 `message`。
+连接超时的开局还会指出是谁拖住了它：此时每个游戏的 `start_rejected` 都携带 `phrases`，其中一条 `StartNotConnected` 包含 `{names:{and:[name]},count}`，即其游戏从未发送 `relay_ready` 的玩家；因此每个游戏都会在自己的行后点名相同的玩家。已经放弃该次开局启动的游戏，会把这些名字作为单独一行显示在房间聊天里；若它已离开房间，则加入它为下一次聊天保留的行。在延迟检查中超时的游戏不点名任何人：游戏只有为每个对等点计时后才会发送 `latency_ready`，因此一条损坏的链路会让所有报告都停下。已发布的游戏只读取 `message`。
 
 RelayGrant 是 `{address,ticket,packet_key,payload_key,source_index,ordering_certificate,federation?}`。`address` 是对局中该用户中继的 `IPv4:port`。服务在开局时选定它，此后每次为该对局授权都会点名同一地址；`ticket` 是签名的中继协议票据，以无填充 base64url 编码；`packet_key` 是同样编码的 32 字节。凭据对每个用户和每场新对局都唯一。`payload_key` 是同样编码的随机 32 字节对局密钥，在引导、定时确认和续期期间保持不变。当前客户端会接受它但不使用：对局批次和 DATA 在每跳 MAC 下以明文传输，中继可以读取（`services/relay/bandwidth-compaction/spec.md` §3）。该字段保留在授权中，因此大厅无需改动；删除它是后续工作。`source_index` 是不可变的规范用户索引，取值 0–29。
 

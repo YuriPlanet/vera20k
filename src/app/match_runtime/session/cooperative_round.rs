@@ -874,7 +874,7 @@ mod tests {
             .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None, Default::default())
             .unwrap();
         assert!(session.cooperative_round_continue_enabled());
-        let endpoint = std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 1237);
+        let endpoint = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1237));
         session.admit_local_network_watcher(endpoint).unwrap();
         assert!(!session.cooperative_round_continue_enabled());
         assert!(session.continue_cooperative_round().is_err());

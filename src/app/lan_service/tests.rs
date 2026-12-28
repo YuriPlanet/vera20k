@@ -5,8 +5,8 @@ use crate::sim::{house_state::HouseState, world::Simulation};
 pub(super) fn service() -> LanService {
     let mut service = LanService::open_on(
         UdpBindConfig {
-            primary: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-            alternate: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+            primary: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            alternate: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         },
         &[],
         "test-build".into(),
@@ -38,7 +38,7 @@ fn launch() -> crate::skirmish_launch::SkirmishLaunchSession {
     launch
 }
 
-pub(super) fn session(host: bool, remote: SocketAddrV4) -> MatchSession {
+pub(super) fn session(host: bool, remote: SocketAddr) -> MatchSession {
     let mut session = MatchSession::default();
     session.enter_network(NetworkReturnContext::LanLobby);
     let mut launch = launch();
@@ -86,10 +86,95 @@ fn chat_reaches_others_in_the_fixed_colour_and_skips_its_own_copy() {
 }
 
 #[test]
+fn an_ipv6_guest_queries_missing_players_without_broadcast_discovery() {
+    let local = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0));
+    if std::net::UdpSocket::bind(local).is_err() {
+        eprintln!("skipping guest query test because IPv6 loopback is unavailable");
+        return;
+    }
+    let open = || {
+        LanService::open_on(
+            UdpBindConfig {
+                primary: local,
+                alternate: local,
+            },
+            &[],
+            "test-build".into(),
+        )
+        .unwrap()
+    };
+    let mut guest = open();
+    let mut other = open();
+    let host = open();
+    let address =
+        |service: &LanService| service.transport.as_ref().unwrap().primary_addr().unwrap();
+    let mut session = session(false, address(&host));
+    let scope = SessionScope {
+        epoch: [1; 16],
+        revision: 1,
+    };
+    guest.accept_join_confirmed(scope, address(&host), "Host".into());
+    let proof = PeerAdmission {
+        join_nonce: [2; 16],
+        admission_nonce: [3; 16],
+    };
+    guest.replace_peer_admissions([
+        (address(&host), "Host".into(), proof),
+        (address(&guest), "Guest".into(), proof),
+        (address(&other), "Other".into(), proof),
+    ]);
+    announce(
+        Some(&mut guest),
+        None,
+        &session,
+        || unreachable!(),
+        true,
+        true,
+        1,
+    );
+    let transport = guest.transport.as_mut().unwrap();
+    let now = transport.global().retry_delta() + 1;
+    let sent = transport.service(now);
+    // One host keepalive and one query to the missing guest.
+    assert_eq!(sent.sent_datagrams, 2, "{sent:?}");
+    crate::net::udp::test_support::settle_loopback();
+    other.transport.as_mut().unwrap().service(now);
+    let packet = other
+        .pop_global_received()
+        .expect("guest received the query");
+    assert_eq!(packet.source, address(&guest));
+    let query = LanMessage::decode(&packet.payload).unwrap();
+    assert_eq!(query.kind(), LanMessageKind::GameQuery);
+    assert_eq!(query.name(), "Host");
+
+    let mut player = session.network_setup().unwrap().humans[0].clone();
+    player.name = "Other".into();
+    player.raw_slot_index = Some(2);
+    session.add_network_participant(player).unwrap();
+    session
+        .bind_network_endpoint("Other", address(&other))
+        .unwrap();
+    announce(
+        Some(&mut guest),
+        None,
+        &session,
+        || unreachable!(),
+        true,
+        true,
+        40,
+    );
+    let sent = guest.transport.as_mut().unwrap().service(now + 40);
+    assert_eq!(
+        sent.sent_datagrams, 0,
+        "already seated players need no query"
+    );
+}
+
+#[test]
 fn identical_host_snapshots_do_not_renew_the_lease_and_host_loss_retires_setup() {
     let mut guest = service();
-    let host_address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30123);
-    let remote_address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30124);
+    let host_address = SocketAddr::from((Ipv4Addr::LOCALHOST, 30123));
+    let remote_address = SocketAddr::from((Ipv4Addr::LOCALHOST, 30124));
     let mut session = session(false, host_address);
     let mut other = session.network_setup().unwrap().humans[0].clone();
     other.name = "Other".into();
@@ -164,8 +249,8 @@ fn go_recipient_admission_is_atomic_when_global_capacity_is_insufficient() {
     });
     global_capacity(&mut host, 1);
     let destinations = [
-        direct(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30123)),
-        direct(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30125)),
+        direct(SocketAddr::from((Ipv4Addr::LOCALHOST, 30123))),
+        direct(SocketAddr::from((Ipv4Addr::LOCALHOST, 30125))),
     ];
     assert!(!host.queue_go(&LanMessage::go(10), &destinations).unwrap());
     assert_eq!(host.queued_setup_count(), 0);
@@ -189,7 +274,7 @@ fn lan_start_timing_survives_setup_back_and_resets_on_fresh_visit() {
     service.apply_start_timing(false, true);
     let timing = service.transport.as_ref().unwrap().retry_timing();
     assert_eq!((timing.retry_delta, timing.timeout), (20, 160));
-    let destination = direct(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30123));
+    let destination = direct(SocketAddr::from((Ipv4Addr::LOCALHOST, 30123)));
     assert!(service.send(b"pending after GO", destination, true));
     // A fresh BB visit explicitly restores lobby settings for both
     // channels; returning through Setup Back does not reset them.
@@ -226,7 +311,7 @@ fn lan_start_timing_reads_primary_global_history_not_the_private_maximum() {
     let mut service = service();
     let transport = service.transport.as_mut().unwrap();
     let local = transport.primary_addr().unwrap();
-    let remote = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30123);
+    let remote = SocketAddr::from((Ipv4Addr::LOCALHOST, 30123));
     let mut connections = transport.connections_mut();
     connections.add_peer(7, remote).unwrap();
     assert!(connections.send_to(7, b"prior private traffic", Delivery::Reliable));
@@ -274,14 +359,14 @@ fn lan_start_timing_reads_primary_global_history_not_the_private_maximum() {
 fn setup_back_ends_admission_but_only_a_fresh_visit_resets_transport_history() {
     let mut service = LanService::open_on(
         UdpBindConfig {
-            primary: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-            alternate: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+            primary: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            alternate: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         },
         &[],
         "test-build".into(),
     )
     .unwrap();
-    let host = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 32100);
+    let host = SocketAddr::from((Ipv4Addr::LOCALHOST, 32100));
     let address = service.transport.as_ref().unwrap().primary_addr().unwrap();
     service.admitted_host = Some(("old host".into(), host));
     service.pending_host = Some(host);
@@ -346,7 +431,7 @@ fn gameplay_binding_uses_source_order_and_constructed_house_ids() {
     // Gameplay requires a frozen start and admitted endpoints. Rejection
     // does not take or mutate any sockets.
     assert!(gameplay_connections(&session, &sim, LOBBY_RETRY_TIMING).is_err());
-    let host = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30123);
+    let host = SocketAddr::from((Ipv4Addr::LOCALHOST, 30123));
     session.bind_network_endpoint(&host_name, host).unwrap();
     session.prepare_network_timing(2, || 0).unwrap();
     session.freeze_network_start(19, None).unwrap();
