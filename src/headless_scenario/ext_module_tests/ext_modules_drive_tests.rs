@@ -10,7 +10,6 @@ use super::tests::{
 };
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
-use crate::map::entities::EntityCategory;
 use crate::sim::world::selected_weapon_fire_error;
 use vera20k_wasm_ext::Status;
 
@@ -372,7 +371,7 @@ fn a_war_factory_reads_its_door() {
         let plant = sim
             .entities()
             .iter_sorted()
-            .find(|(_, e)| e.category() == EntityCategory::Structure && e.owner() == americans)
+            .find(|(_, e)| e.category().is_structure() && e.owner() == americans)
             .map(|(id, _)| id)
             .expect("the American power plant");
         let (x, y) = sim

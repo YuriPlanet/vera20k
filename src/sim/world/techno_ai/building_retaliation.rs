@@ -49,7 +49,6 @@
 
 use super::building_missions::building_weapon0_aims;
 use super::target_scan::{can_fire_at, select_weapon};
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_weapon::is_ally_by_object;
@@ -346,7 +345,7 @@ pub(crate) fn building_hit_retaliation(
         return;
     }
     let human = owner_is_human(session, houses, building.owner());
-    if source_category == EntityCategory::Aircraft || (human && !rules.general.player_return_fire) {
+    if source_category.is_aircraft() || (human && !rules.general.player_return_fire) {
         let frame = session.binary_frame();
         let rotating = entities
             .body_facing(id)

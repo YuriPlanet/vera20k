@@ -104,7 +104,7 @@ pub fn stock_vehicle_thief_action(
     rules: &RuleSet,
 ) -> Option<StockVehicleThiefAction> {
     let actor = entities.get(actor_id)?;
-    if actor.category() != EntityCategory::Infantry || !control.can_order(actor.owner()) {
+    if !actor.category().is_infantry() || !control.can_order(actor.owner()) {
         return None;
     }
     let actor_type = entity_object_type(interner, actor, rules)?;
@@ -142,7 +142,7 @@ pub fn stock_vehicle_thief_action(
     if target.owner() == actor.owner() {
         return None;
     }
-    if target.category() == EntityCategory::Unit
+    if target.category().is_unit()
         && session
             .truce_harvester_types(rules, interner)
             .contains(&target.type_ref())
@@ -199,7 +199,7 @@ pub(crate) fn ares_enter_nearest_vehicle(
     let Some(actor) = entities.get(actor_id) else {
         return false;
     };
-    if actor.category() != EntityCategory::Infantry
+    if !actor.category().is_infantry()
         || !entity_object_type(interner, actor, rules)
             .is_some_and(|ty| ty.vehicle_thief || ty.driver_rules().can_drive())
     {
@@ -306,7 +306,7 @@ impl Simulation {
             .substrate
             .entities
             .get(actor_id)
-            .filter(|actor| actor.category() == EntityCategory::Infantry)
+            .filter(|actor| actor.category().is_infantry())
         else {
             return Ok(VehicleCaptureOutcome::default());
         };
@@ -449,7 +449,7 @@ impl Simulation {
             .substrate
             .entities
             .get(target_id)
-            .is_some_and(|target| target.category() == EntityCategory::Structure)
+            .is_some_and(|target| target.category().is_structure())
         {
             self.scatter_building_infantry(target_id, rules, registry, context.effects())
                 .map_err(|e| format!("captured building evacuation: {e}"))?
@@ -643,7 +643,7 @@ pub(crate) fn ares_vehicle_capture_mode(
     let (actor, actor_status) = entities.get_with_status(actor_id)?;
     let (target, target_hot) = entities.get_with_hot(target_id)?;
     let target_status = target_hot.status();
-    if actor.category() != EntityCategory::Infantry
+    if !actor.category().is_infantry()
         || !actor_status.is_object_alive()
         || !target_status.is_object_alive()
     {
@@ -690,7 +690,7 @@ pub(crate) fn ares_vehicle_capture_mode(
         ),
     };
     //100451A8 skips vt+80 for a Unit, including a NonVehicle Unit.
-    if target.category() != EntityCategory::Unit
+    if !target.category().is_unit()
         && !crate::sim::combat::vehicle_like(
             target.category(),
             target_type.non_vehicle,
@@ -708,7 +708,7 @@ pub(crate) fn ares_vehicle_capture_mode(
     {
         return None;
     }
-    if target.category() == EntityCategory::Unit
+    if target.category().is_unit()
         && session
             .truce_harvester_types(rules, interner)
             .contains(&target.type_ref())

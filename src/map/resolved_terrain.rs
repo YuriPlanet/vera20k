@@ -1916,7 +1916,7 @@ impl ResolvedTerrainGrid {
     /// Immutable cells in the grid's established storage order.
     /// Synced in chunks into the presentation copy (see `terrain_cells`).
     #[inline]
-    pub fn cells(&self) -> &crate::util::synced::ChunkedVec<ResolvedTerrainCell> {
+    pub fn cells(&self) -> &crate::util::synced::SharedChunks<ResolvedTerrainCell> {
         self.cells.all()
     }
 
@@ -1951,7 +1951,7 @@ impl ResolvedTerrainGrid {
     #[cfg(any(test, feature = "test-support"))]
     pub fn cells_mut_for_test(
         &mut self,
-    ) -> &mut crate::util::synced::ChunkedVec<ResolvedTerrainCell> {
+    ) -> &mut crate::util::synced::SharedChunks<ResolvedTerrainCell> {
         self.level_span = LevelSpan::FULL;
         self.cells.all_mut()
     }
@@ -2096,6 +2096,18 @@ impl ResolvedTerrainGrid {
         self.native_allocated
             .as_ref()
             .is_none_or(|mask| mask.get(index).copied().unwrap_or(false))
+    }
+
+    /// A destroyed span can leave just its ramps. Check these at load
+    /// so repairing one never triggers the first bridge color upload.
+    pub fn has_high_bridge_tiles(&self) -> bool {
+        self.has_bridge_height_flags()
+            || self.tile_attributes().any(|(_, cell)| {
+                self.high_bridge_tile_offset(cell).is_some()
+                    || self.high_bridge_rim_tiles.is_some_and(|tiles| {
+                        tiles.is_ramp(cell.final_tile_index, cell.final_sub_tile)
+                    })
+            })
     }
 
     /// Return the cell's zero-based slot in the first sixteen tiles of either

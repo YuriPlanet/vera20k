@@ -151,6 +151,7 @@ fn battle_of_bots_and_computers(
             raw_slot_index: row as u8 + 1,
             file: (*file).to_owned(),
             sha256: crate::util::sha256::sha256_hex(bytes),
+            policy: Default::default(),
         });
     }
     crate::bot_files::set_bots_dir(Some(dir.clone()));
@@ -198,6 +199,7 @@ fn check_local_checkpoint() {
             raw_slot_index: 1,
             file: "alpha.wasm".to_owned(),
             sha256: sha256::sha256_hex(&code),
+            policy: Default::default(),
         }])
         .unwrap();
     let mut scene = headless::load_session(&retail, MAP, SEED, launch.clone()).unwrap();
@@ -358,6 +360,7 @@ fn controllers_launch(
             raw_slot_index,
             file: (*file).to_owned(),
             sha256: crate::util::sha256::sha256_hex(code),
+            policy: Default::default(),
         }
     });
     launch.set_bot_seats(seats.collect()).unwrap();
@@ -804,7 +807,9 @@ fn two_bots_each_play_their_own_seat() {
     assert!(
         reason.contains("beta.wasm")
             && reason.contains("seat 3")
-            && reason.contains("the native AI takes over its house"),
+            && reason.contains("the native AI takes over its house")
+            && reason.contains("wasm `unreachable` instruction executed")
+            && !reason.contains("wasm backtrace:"),
         "{reason}"
     );
     let claims = scene.sim().ext_modules().claims();
@@ -1171,7 +1176,7 @@ fn structures(scene: &HeadlessScenario, index: usize) -> usize {
         .iter_sorted()
         .filter(|&(id, entity)| {
             entity.owner() == owner
-                && entity.category() == crate::map::entities::EntityCategory::Structure
+                && entity.category().is_structure()
                 && sim.entities().is_object_alive(id)
         })
         .count()

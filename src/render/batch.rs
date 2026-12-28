@@ -725,6 +725,10 @@ fn source_index_texture_on_device(
         .create_view(&Default::default())
 }
 
+#[path = "map_texture.rs"]
+mod map_texture;
+pub use map_texture::MapTexture;
+
 /// A GPU texture prepared for batch rendering.
 ///
 /// Created via `BatchRenderer::create_texture()`. A clone shares the texture.
@@ -763,6 +767,27 @@ struct PooledBuffer {
     camera: [f32; 2],
     /// Advances when what the stream draws changes.
     generation: u64,
+}
+
+/// Keep a single transfer per stream. Skip equal blocks at either end,
+/// at their existing GPU offsets. A growing stream must include its new
+/// tail, even when it happens to match the previous tail at another offset.
+fn upload_span(previous: &[u8], next: &[u8]) -> std::ops::Range<usize> {
+    // Compare whole blocks so a moving stream usually fails both probes
+    // immediately. The block size preserves wgpu's copy alignment.
+    const BLOCK: usize = 128;
+    let shared = previous.len().min(next.len());
+    let mut start = 0;
+    while start + BLOCK <= shared && previous[start..start + BLOCK] == next[start..start + BLOCK] {
+        start += BLOCK;
+    }
+    let mut end = next.len();
+    if end <= previous.len() {
+        while end >= start + BLOCK && previous[end - BLOCK..end] == next[end - BLOCK..end] {
+            end -= BLOCK;
+        }
+    }
+    start..end
 }
 
 /// Whether `new`, drawn with `camera`, shows what the instance bytes `old`
@@ -1146,23 +1171,35 @@ impl InstanceBufferPool {
         if unchanged {
             return;
         }
-        entry.contents.clear();
-        entry.contents.extend_from_slice(byte_data);
-
-        // Grow if the current buffer is too small.
+        // A new buffer has no retained prefix or suffix.
         if byte_data.len() > entry.capacity {
             let new_cap: usize = (entry.capacity * 2).max(byte_data.len());
             entry.buffer = Self::alloc_buffer(device, &label, new_cap);
             entry.capacity = new_cap;
+            entry.contents.clear();
+        }
+
+        let span = upload_span(&entry.contents, byte_data);
+        let offset = span.start as u64;
+        let bytes = &byte_data[span.clone()];
+        if span.end == byte_data.len() {
+            entry.contents.truncate(span.start);
+            entry.contents.extend_from_slice(bytes);
+        } else {
+            entry.contents.truncate(byte_data.len());
+            entry.contents[span].copy_from_slice(bytes);
+        }
+        if bytes.is_empty() {
+            return;
         }
 
         match path {
-            UploadPath::Queue(queue) => queue.write_buffer(&entry.buffer, 0, byte_data),
+            UploadPath::Queue(queue) => queue.write_buffer(&entry.buffer, offset, bytes),
             UploadPath::Recorded(encoder) => {
                 let belt = self.belt.get_or_insert_with(|| {
                     wgpu::util::StagingBelt::new(device.clone(), UPLOAD_CHUNK_BYTES)
                 });
-                let size = wgpu::BufferSize::new(byte_data.len() as u64).expect("instances");
+                let size = wgpu::BufferSize::new(bytes.len() as u64).expect("instances");
                 // `StagingBelt::write_buffer` without its panic: a chunk made
                 // on a lost device can't be mapped, and the frame it belongs
                 // to never shows (`GpuContext::device_lost`).
@@ -1172,11 +1209,11 @@ impl InstanceBufferPool {
                     slice.buffer(),
                     slice.offset(),
                     &entry.buffer,
-                    0,
+                    offset,
                     size.get(),
                 );
                 if let Ok(mut view) = slice.get_mapped_range_mut() {
-                    view.copy_from_slice(byte_data);
+                    view.copy_from_slice(bytes);
                 }
             }
         }
@@ -2739,6 +2776,32 @@ impl BatchRenderer {
         let source_indices = source_indices
             .as_ref()
             .unwrap_or(&self.default_source_indices);
+        Self::upload_mip_texture(
+            device,
+            queue,
+            &self.texture_bind_group_layout,
+            base_rgba,
+            mip_chain_rgba,
+            [width, height],
+            mip_level_count,
+            source_indices,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the upload takes the three exact planes and the batch layout"
+    )]
+    fn upload_mip_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        base_rgba: &[u8],
+        mip_chain_rgba: &[u8],
+        [width, height]: [u32; 2],
+        mip_level_count: u32,
+        source_indices: &wgpu::TextureView,
+    ) -> BatchTexture {
         let base_texture = page_texture_on_device(
             device,
             queue,
@@ -2801,7 +2864,7 @@ impl BatchRenderer {
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Batch Mip Texture BG"),
-            layout: &self.texture_bind_group_layout,
+            layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -2984,7 +3047,9 @@ impl BatchRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::R8Uint,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = indices.create_view(&Default::default());
@@ -4803,6 +4868,36 @@ mod tests {
         assert_eq!(bands(16_384, 257, 16_384 * 257 - 1), None);
         assert_eq!(bands(0, 1, 0), None);
         assert_eq!(bands(4, 0, 0), None);
+    }
+
+    #[test]
+    fn instance_upload_span_preserves_offsets_through_size_changes() {
+        let mut original = vec![0u8; 2048];
+        for (i, byte) in original.iter_mut().enumerate() {
+            *byte = (i % 241) as u8;
+        }
+        let mut next = original.clone();
+        next[731] ^= 1;
+        let span = upload_span(&original, &next);
+        assert!(span.start > 0 && span.contains(&731) && span.end < next.len());
+        assert_eq!(upload_span(&original, &original[..512]), 512..512);
+        assert_eq!(upload_span(&original[..512], &original), 512..2048);
+        for size in [4, 124, 128, 132, 384, 900, 2048] {
+            for before in [0, 128, 384, 1024, 2048] {
+                let previous = &original[..before];
+                for index in [0, size / 2, size - 1] {
+                    let mut next = original[..size].to_vec();
+                    next[index] ^= 1;
+                    let mut gpu = previous.to_vec();
+                    gpu.resize(size, 0);
+                    let span = upload_span(previous, &next);
+                    assert_eq!(span.start % 4, 0);
+                    assert_eq!(span.end % 4, 0);
+                    gpu[span.clone()].copy_from_slice(&next[span]);
+                    assert_eq!(gpu, next);
+                }
+            }
+        }
     }
 
     #[test]

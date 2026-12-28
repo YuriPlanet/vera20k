@@ -667,7 +667,7 @@ impl Simulation {
             return;
         };
         let desired = u16::from(facing) << 8;
-        if entity.category() == crate::map::entities::EntityCategory::Structure {
+        if entity.category().is_structure() {
             body.set(desired, frame);
             return;
         }

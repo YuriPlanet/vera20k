@@ -149,7 +149,19 @@ pub(super) fn dispatch<'a>(
                 .get(&u.id)
                 .is_some_and(|last| last.kind == MOVE && last.target == cell_key(cell));
             let d = distance_sq(u.cell, cell);
-            let nearby = d <= 4 * 4;
+            // A ship outside its weapon range can be sailing under an
+            // Attack order. Never interrupt a shot, rescue or repair trip.
+            let sailing = water && u.kind == Kind::Naval && d <= 10 * 10
+                && (continuing || matches!(u.mission, Some(MissionType::Attack | MissionType::AttackMove | MissionType::Move))
+                    && state.orders.get(&u.id).is_some_and(|o| matches!(o.kind,ATTACK | ATTACK_MOVE | MOVE)))
+                && !view.contacts().any(|e| {
+                    profiles.get(e.type_id).is_some_and(|enemy| {
+                        let range = if enemy.flies {p.air_range} else {p.ground_range};
+                        distance_sq(u.cell,e.cell) <= (range.clamp(0,64)+2).pow(2)
+                            && p.rate_vs(enemy) > 0 && !e.invulnerable
+                    })
+                });
+            let nearby = d <= 4 * 4 || sailing;
             let post = state.guard.contains(&u.id)
                 || state.pickets.iter().any(|&(id, _)| id == u.id);
             let miner = u.kind == Kind::Harvester;
@@ -173,7 +185,7 @@ pub(super) fn dispatch<'a>(
                         | MissionType::None
                         | MissionType::Stop
                 )
-            ) && !(miner && u.mission == Some(MissionType::Harvest))
+            ) && !sailing && !(miner && u.mission == Some(MissionType::Harvest))
                 && !((continuing || (!post && !miner && nearby && routine)) && u.mission == Some(MissionType::Move))
             {
                 continue;
@@ -226,7 +238,8 @@ pub(super) fn dispatch<'a>(
         if view.contacts().any(|e| {
             profiles.get(e.type_id).is_some_and(|p| {
                 let radius = p.ground_range.clamp(0, 100) + 4;
-                p.hits_ground && (if profiles.get(u.type_id).is_some_and(|q| q.teleport_move) {
+                profiles.get(u.type_id).is_some_and(|own| p.rate_vs(own) > 0)
+                    && (if profiles.get(u.type_id).is_some_and(|q| q.teleport_move) {
                     distance_sq(e.cell, cell).min(distance_sq(e.cell, u.cell))
                 } else { distance_to_way_sq(e.cell, u.cell, cell) }) <= radius * radius
             })

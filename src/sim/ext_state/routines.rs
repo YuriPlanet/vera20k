@@ -17,7 +17,6 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -1511,8 +1510,8 @@ impl Simulation {
                     ammo_max,
                     mission,
                     attack_target,
-                    is_aircraft: entity.category() == EntityCategory::Aircraft,
-                    is_structure: entity.category() == EntityCategory::Structure,
+                    is_aircraft: entity.category().is_aircraft(),
+                    is_structure: entity.category().is_structure(),
                     close_enough_leptons,
                     bounds,
                     target_status,

@@ -45,7 +45,9 @@ Options includes the categories under More settings.
 
 Both map pickers filter by player count. Hover over a row or focus it with
 the keyboard to preview a map, then select it. A room password is optional.
-Turning off Require password clears the entry before creating the room.
+It follows the game's own limit of 8 characters without spaces, commas or
+semicolons, so players can also join from the game. Turning off Require
+password clears the entry before creating the room.
 
 * **Campaign** remembers the mission selection, speed, difficulty and cheats.
 * **Skirmish** keeps its own speed, rules, map, roster and cheats. Easy, Medium
@@ -58,6 +60,8 @@ Turning off Require password clears the entry before creating the room.
   The Ready count includes players and spectators. The roster shows who
   needs a map, is downloading one or is still syncing. Clients that do
   not report transfers may show Needs map or Syncing until verification.
+  The host can start once everyone is ready. If the host's map does not
+  reach the lobby, the room shows a Retry button.
   The lobby supplies the base Rules, Art, AI and game mode INIs. If the
   lobby still finds a gameplay difference, hover over **Game data differs**
   in the roster. Version conflicts appear in room chat with details.

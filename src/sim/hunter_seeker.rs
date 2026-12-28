@@ -119,7 +119,7 @@ pub(crate) fn acquire_hunter_seeker_target(
             || !ty.legal_target
             || ty.hunter_seeker_ignored()
             || (session.harvester_immune()
-                && candidate.category() == EntityCategory::Unit
+                && candidate.category().is_unit()
                 && ty.harvester)
             // VERA: No Harvester Auto-Attack spares its harvesters here
             // too (`docs/en/no-harvester-auto-attack.md`).
@@ -301,7 +301,7 @@ impl crate::sim::world::Simulation {
                 .get_with_core(id)
                 .is_some_and(|(entity, core)| {
                     core.is_alive()
-                        && entity.category() == crate::map::entities::EntityCategory::Unit
+                        && entity.category().is_unit()
                         && entity
                             .locomotor
                             .as_ref()

@@ -126,7 +126,7 @@ fn navigating_to_factory(runtime: &crate::sim::runtime::SimRuntime, entity: &Obj
     entity.has_destination
         && entity
             .first_contact()
-            .filter(|contact| contact.category == EntityCategory::Structure)
+            .filter(|contact| contact.category.is_structure())
             .and_then(|contact| {
                 runtime
                     .resources
@@ -144,7 +144,7 @@ pub(super) fn shp_unit_bridge_fudge(
     entity: &ObjectRecord,
     draw_coord: Option<[i32; 3]>,
 ) -> bool {
-    if entity.category() != EntityCategory::Unit {
+    if !entity.category().is_unit() {
         return false;
     }
     let Some(runtime) = world.runtime else {
@@ -194,7 +194,7 @@ pub(super) fn shp_z_adjust(
     entity: &ObjectRecord,
     draw_coord: Option<[i32; 3]>,
 ) -> f32 {
-    let caller_z_adjust: i32 = if entity.category() == EntityCategory::Infantry {
+    let caller_z_adjust: i32 = if entity.category().is_infantry() {
         -10
     } else {
         0
@@ -326,7 +326,7 @@ fn resolve_depth(
     };
     let view = runtime.view();
     let object = draw_type(runtime, entity, unloading_body);
-    let too_big = entity.category() == EntityCategory::Unit
+    let too_big = entity.category().is_unit()
         && object.is_some_and(|o| o.too_big_to_fit_under_bridge);
     let factory = too_big && navigating_to_factory(runtime, entity);
     let Some(terrain) = view.resolved_terrain() else {
@@ -336,10 +336,10 @@ fn resolve_depth(
     let xy = [x, y];
     // ObjectClass cell getter 0x41BEA0 truncates signed coordinates toward zero.
     let coord = [(xy[0] / 256) as i16, (xy[1] / 256) as i16];
-    let special = if entity.category() == EntityCategory::Unit {
+    let special = if entity.category().is_unit() {
         let contact = entity.first_contact().filter(|_| entity.tethered);
         if contact.is_some_and(|other| {
-            other.category == EntityCategory::Structure && other.mission.effective().raw() == 16
+            other.category.is_structure() && other.mission.effective().raw() == 16
         }) {
             Some(-3)
         } else if object.is_some_and(|o| o.harvester) {
@@ -393,7 +393,7 @@ fn resolve_depth(
     // Ordinary units can send one terrain address for the body and its
     // shadows. The page rejects bridges, tunnels, map edges and aliases.
     if let Some(pages) = pages
-        && entity.category() == EntityCategory::Unit
+        && entity.category().is_unit()
         && !factory
         && !context.on_bridge
         && context.locomotor_z == 0

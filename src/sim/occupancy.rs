@@ -936,7 +936,7 @@ pub enum CellListInsertion {
 
 impl CellListInsertion {
     pub fn from_category(category: EntityCategory) -> Self {
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             Self::AppendBuilding
         } else {
             Self::PrependNonBuilding
@@ -1209,8 +1209,8 @@ impl OccupancyGrid {
                     .get_in_hot_slot(occupant.entity_id)
                     .expect("validated reference");
                 occupant.slot = Some(slot);
-                occupant.is_building = entity.category() == EntityCategory::Structure;
-                occupant.sub_cell = if entity.category() == EntityCategory::Infantry {
+                occupant.is_building = entity.category().is_structure();
+                occupant.sub_cell = if entity.category().is_infantry() {
                     entity.sub_cell()
                 } else {
                     None
@@ -1289,7 +1289,7 @@ impl OccupancyGrid {
                 continue;
             };
             let sid = entity.stable_id();
-            let sub = if entity.category() == EntityCategory::Infantry {
+            let sub = if entity.category().is_infantry() {
                 entity.sub_cell()
             } else {
                 None

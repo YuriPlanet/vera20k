@@ -40,7 +40,7 @@ pub(super) fn observe(
     );
     let mut observations = Vec::new();
     let model_coverage = sim.entities().values_with_status()
-        .filter(|(entity, _)| entity.category() == crate::map::entities::EntityCategory::Aircraft)
+        .filter(|(entity, _)| entity.category().is_aircraft())
         .map(|(entity, status)| {
             let name = sim.interner().resolve(entity.type_ref());
             let frames = match_state.match_presentation.atlases().unit_atlas()
@@ -56,7 +56,7 @@ pub(super) fn observe(
         let Some(entity) = sim.entities().get(object.parent.id) else {
             continue;
         };
-        if entity.category() != crate::map::entities::EntityCategory::Aircraft {
+        if !entity.category().is_aircraft() {
             continue;
         }
         let mut pool = InstanceBufferPool::new();

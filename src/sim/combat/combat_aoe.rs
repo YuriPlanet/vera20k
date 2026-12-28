@@ -15,7 +15,6 @@
 
 use super::{EntityDamageEvent, TerrainDamageEvent, cell_spread};
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -1344,7 +1343,7 @@ fn push_airborne_aoe_damage(
     // category test belongs to THIS site, not to `is_high_flying` — the native
     // predicate itself is universal over `ObjectClass`, so a Jumpjet
     // `UnitClass` like the stock Kirov is high-flying but is not halved here.
-    let distance_leptons = if entity.category() == EntityCategory::Aircraft
+    let distance_leptons = if entity.category().is_aircraft()
         && crate::sim::movement::air_movement::is_high_flying(
             entity,
             status,
@@ -1408,7 +1407,7 @@ fn push_entity_aoe_damage(
     // the Harvester Truce) is set, a Unit whose type is in Rules'
     // `HarvesterUnit=` list gets no record, so no weapon or splash damage. The
     // airborne phase has no such skip.
-    if entity.category() == EntityCategory::Unit && truce_harvesters.contains(&entity.type_ref()) {
+    if entity.category().is_unit() && truce_harvesters.contains(&entity.type_ref()) {
         return;
     }
 
@@ -1420,7 +1419,7 @@ fn push_entity_aoe_damage(
     // coordinate. The center record alone gets a two-Level vertical allowance
     // before storing the remaining exact 3D distance. Ordinary objects use
     // their virtual +A4 coordinate, including exact subcell XY and absolute Z.
-    let target_xyz = if entity.category() == EntityCategory::Structure {
+    let target_xyz = if entity.category().is_structure() {
         let x = i32::from(scan_rx)
             .wrapping_mul(256)
             .wrapping_add(CELL_CENTER_LEPTON.to_num::<i32>());
@@ -1439,7 +1438,7 @@ fn push_entity_aoe_damage(
             crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
         [location.x, location.y, location.z]
     };
-    let distance_leptons = if entity.category() == EntityCategory::Structure && center_cell {
+    let distance_leptons = if entity.category().is_structure() && center_cell {
         let height_above_cell = impact.z_leptons.wrapping_sub(target_xyz[2]);
         if height_above_cell <= BUILDING_CENTER_HEIGHT_ALLOWANCE_LEPTONS {
             0

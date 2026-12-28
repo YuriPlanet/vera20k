@@ -201,6 +201,13 @@ impl ComputerInputs {
     }
 }
 
+fn admits_commander(houses: &Houses, modules: &ExtModules, owner: InternedId, domain: i64) -> bool {
+    houses
+        .get(&owner)
+        .is_some_and(|h| h.recorded_commander().is_some() && h.plays_commander())
+        && !module_claims(houses, modules, owner, domain)
+}
+
 impl Simulation {
     /// Capture every controller's actions while an older recording plays.
     pub fn begin_action_capture(&mut self) -> Result<()> {
@@ -424,22 +431,15 @@ impl Simulation {
         }
     }
 
-    fn admits_commander(&self, owner: InternedId, domain: i64) -> bool {
-        self.houses
-            .get(&owner)
-            .is_some_and(|h| h.recorded_commander().is_some() && h.plays_commander())
-            && !module_claims(&self.houses, &self.ext_modules, owner, domain)
-    }
-
     fn admits_order(&self, c: &CommandEnvelope) -> bool {
         use crate::sim::combat::TargetKind::{Cell, Entity};
         use crate::sim::mission::MissionType;
         use Command::*;
         let valid = |target: &Option<crate::sim::combat::TargetKind>| !matches!(target, Some(Cell(x,y)) if *x >= 512 || *y >= 512);
         let domain = match &c.payload {
-            CancelProductionByType { .. } | SellBuilding { .. } => {
-                DOMAIN_FORCES | DOMAIN_PRODUCTION
-            }
+            CancelProductionByType { .. }
+            | SellBuilding { .. }
+            | TogglePrimaryFactory { .. } => DOMAIN_FORCES | DOMAIN_PRODUCTION,
             Move {
                 target_rx,
                 target_ry,
@@ -494,7 +494,7 @@ impl Simulation {
             _ => return false,
         };
         c.execute_tick == self.session.tick()
-            && self.admits_commander(c.owner, domain)
+            && admits_commander(&self.houses, &self.ext_modules, c.owner, domain)
             && c.payload
                 .interned_ids()
                 .all(|id| (id.index() as usize) < self.interner.len())
@@ -508,6 +508,9 @@ impl Simulation {
         let mut spawned = false;
         let mut thinkers = Vec::new();
         while let Some(input) = self.computer_inputs.pending.pop_front() {
+            let admits = |owner, domain| {
+                admits_commander(&self.houses, &self.ext_modules, owner, domain)
+            };
             match input {
                 Input::Production { .. } | Input::Refused { .. } | Input::Site { .. } => {
                     self.computer_inputs.pending.push_front(input);
@@ -524,14 +527,14 @@ impl Simulation {
                 {
                     spawned |= self.apply_house_order_groups(groups, rules, effects);
                 }
-                Input::Naval { owner } if self.admits_commander(owner, DOMAIN_PRODUCTION) => {
+                Input::Naval { owner } if admits(owner, DOMAIN_PRODUCTION) => {
                     self.allow_naval_production(owner);
                 }
                 Input::Retry {
                     owner,
                     tries,
                     types,
-                } if self.admits_commander(owner, DOMAIN_PRODUCTION)
+                } if admits(owner, DOMAIN_PRODUCTION)
                     && (1..=1024).contains(&tries)
                     && types.len() <= MAX_NODES
                     && types.iter().all(|&ty| rules.building_type_at(ty).is_some()) =>
@@ -539,13 +542,13 @@ impl Simulation {
                     self.forgive_failed_base_sites(owner, tries, |ty| types.contains(&ty));
                 }
                 Input::Reopen { owner, building }
-                    if self.admits_commander(owner, DOMAIN_PRODUCTION)
+                    if admits(owner, DOMAIN_PRODUCTION)
                         && rules.building_type_at(building).is_some() =>
                 {
                     self.reopen_lost_base_node(owner, building)
                 }
                 Input::Prioritize { owner, building }
-                    if self.admits_commander(owner, DOMAIN_PRODUCTION)
+                    if admits(owner, DOMAIN_PRODUCTION)
                         && self.houses[&owner].base_plan().nodes().len() < MAX_NODES
                         && rules.building_type_at(building).is_some() =>
                 {
@@ -553,8 +556,8 @@ impl Simulation {
                 }
                 Input::Think { owner }
                     if !thinkers.contains(&owner)
-                        && (self.admits_commander(owner, DOMAIN_PRODUCTION)
-                            || self.admits_commander(owner, DOMAIN_FORCES)) =>
+                        && (admits(owner, DOMAIN_PRODUCTION)
+                            || admits(owner, DOMAIN_FORCES)) =>
                 {
                     thinkers.push(owner);
                     self.draw_commander_dice_seed();
@@ -982,7 +985,14 @@ impl Simulation {
                 selection,
             }) if owner == id
                 && product == p
-                && site.is_none_or(safe_cell)
+                && (site.is_none_or(safe_cell)
+                    || (site == Some(HOLD_SITE)
+                        && selection.empty()
+                        && admits_commander(&self.houses, &self.ext_modules, owner, DOMAIN_PRODUCTION)
+                        && self.substrate.entities.get(product)
+                            .filter(|entity| entity.owner() == owner)
+                            .and_then(|entity| self.object_type(entity.type_ref(), rules))
+                            .is_some_and(crate::sim::commander_bridge::stationary_refinery)))
                 && selection.choices.is_none() =>
             {
                 if let Err(error) =
@@ -1002,6 +1012,10 @@ impl Simulation {
     }
 }
 
+/// A commander deferred placement. This is consumed before any map lookup
+/// and is never a valid cell for a base plan or an ordinary unit order.
+pub(crate) const HOLD_SITE: (i16, i16) = (i16::MIN, i16::MIN);
+
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
@@ -1015,6 +1029,29 @@ mod tests {
             .register(HouseState::new(owner, 0, Some(owner), false, 1000, 10));
         let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
         (sim, rules, owner)
+    }
+
+    #[test]
+    fn deferred_placement_replays_without_admitting_negative_map_cells() {
+        let (mut live, rules, owner) = scene();
+        let mut ordinary = live.clone();
+        let house = live.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        let mut viewer = live.clone();
+        live.begin_action_capture().unwrap();
+        viewer.play_computer_inputs().unwrap();
+        assert!(!safe_cell(HOLD_SITE));
+        live.computer_site(&rules, owner, 77, |_| Some(HOLD_SITE));
+        let tape = live.take_frame_actions().computers;
+        viewer.queue_computer_inputs(&tape).unwrap();
+        // A recorded commander cannot defer an unknown product.
+        assert!(viewer.computer_site(&rules, owner, 77, |_| panic!()).is_none());
+        assert!(viewer.check_computer_inputs().is_err());
+        ordinary.play_computer_inputs().unwrap();
+        ordinary.queue_computer_inputs(&tape).unwrap();
+        assert!(ordinary.computer_site(&rules, owner, 77, |_| panic!()).is_none());
+        assert!(ordinary.check_computer_inputs().is_err());
     }
 
     #[test]
@@ -1237,6 +1274,47 @@ mod tests {
     }
 
     #[test]
+    fn recorded_primary_change_selects_the_same_factory_once() {
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[BuildingTypes]\n0=WORKS\n[WORKS]\nStrength=800\nFactory=UnitType\n",
+        ))
+        .unwrap();
+        let mut live = rival_arena(&rules, 27);
+        let owner = live.interner.get("Russians").unwrap();
+        let house = live.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        let ids = [10, 18].map(|x| {
+            live.spawn_object("WORKS", "Russians", x, 16, 0, &rules)
+                .unwrap()
+        });
+        let mut viewer = live.clone();
+        live.begin_action_capture().unwrap();
+        viewer.play_computer_inputs().unwrap();
+        live.apply_house_order_groups(
+            vec![vec![CommandEnvelope::new(
+                owner,
+                live.session.tick(),
+                Command::TogglePrimaryFactory { entity_id: ids[1] },
+            )]],
+            &rules,
+            &mut FrameEffects::empty(),
+        );
+        let tape = live.take_frame_actions().computers;
+        assert_eq!(tape.len(), 1);
+        viewer.queue_computer_inputs(&tape).unwrap();
+        viewer.run_vera_commanders(&rules, &mut FrameEffects::empty());
+        viewer.check_computer_inputs().unwrap();
+        for game in [&live, &viewer] {
+            assert_eq!(
+                ids.map(|id| game.production().is_primary_factory(id)),
+                [false, true]
+            );
+        }
+    }
+
+    #[test]
     fn replayed_orders_respect_each_module_claim() {
         for domain in [DOMAIN_FORCES, DOMAIN_PRODUCTION, DOMAIN_SUPER_WEAPONS] {
             let (mut sim, rules, owner) = scene();
@@ -1266,6 +1344,10 @@ mod tests {
             );
             assert_eq!(
                 allows(Command::SellBuilding { entity_id: 1 }),
+                domain == DOMAIN_SUPER_WEAPONS,
+            );
+            assert_eq!(
+                allows(Command::TogglePrimaryFactory { entity_id: 1 }),
                 domain == DOMAIN_SUPER_WEAPONS,
             );
             assert_eq!(

@@ -42,10 +42,11 @@
 
 use std::collections::BTreeMap;
 
-use super::army::{Reach, reach_of};
-use super::model::{Kind, Part, Profiles, distance_sq, isqrt};
+use super::army::{Reach, reach_at, reach_of};
+use super::model::{Kind, Part, Profile, Profiles, distance_sq, isqrt};
 use super::view::{Memory, Own, View};
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::combat::TargetKind;
@@ -879,38 +880,230 @@ struct Harvester<'a> {
     speed: i32,
 }
 
+// The current footprint can be impassable until the building packs up.
+// Use its edges only for connectivity. Measure fire from the actual building.
+fn refinery_exits(
+    sim: &Simulation,
+    building: &Own,
+    foundation: (u16, u16),
+    vehicle: &Profile,
+) -> Vec<Reach> {
+    let (x, y) = building.cell;
+    let (width, height) = foundation;
+    let mut exits = Vec::new();
+    let Some(map) = sim.zone_grid().and_then(|grid| grid.map_for(vehicle.zone)) else {
+        return exits;
+    };
+    let x_end = x.saturating_add(width).min(map.width());
+    let y_end = y.saturating_add(height).min(map.height());
+    let mut add = |cell| {
+        if let Some(reach) = reach_at(sim, vehicle.zone, cell)
+            && !exits.contains(&reach)
+        {
+            exits.push(reach);
+        }
+    };
+    for rx in x..x_end {
+        if y > 0 {
+            add((rx, y - 1));
+        }
+        add((rx, y_end));
+    }
+    for ry in y..y_end {
+        if x > 0 {
+            add((x - 1, ry));
+        }
+        add((x_end, ry));
+    }
+    exits
+}
+
 // Check live fire on every mining think, including a half-loaded truck
 // on home ore. Keep unloading, return and docking under the native miner.
-fn shelter(sim:&Simulation,view:&View,profiles:&Profiles,miner:&Own)->Option<(u16,u16)>{
-    let hull=profiles.get(miner.type_id)?;
-    let from=miner.cell;
-    let threats:Vec<_>=view.contacts().filter_map(|e|{
-        let p=profiles.get(e.type_id)?;
-        let radius=p.ground_range.clamp(1,64)+4;
-        (p.ground_range>0 && p.rate_vs(hull)>0 && distance_sq(from,e.cell)<=(radius+12).pow(2))
-            .then_some((e.cell,radius,p.cost))
-    }).collect();
-    if !threats.iter().any(|&(c,r,cost)|distance_sq(from,c)<=r*r
-        && (cost>=500 || distance_sq(from,c)<=(r-3).pow(2))) {return None;}
-    let reach=reach_of(sim,profiles,miner)?;
-    let exposure=|cell|threats.iter().map(|&(c,r,_)|i64::from((r*r-distance_sq(cell,c)).max(0))).sum::<i64>();
-    let here=exposure(from);
-    let mut best=None;
+fn shelter(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    miner: &Own,
+    packed: Option<&Profile>,
+) -> Option<(u16, u16)> {
+    // A Move may also be a long trip to ore. Only preserve a destination
+    // within the area covered by this local threat scan.
+    const LOCAL_RANGE: i32 = 12;
+    let hull = profiles.get(miner.type_id)?;
+    let from = miner.cell;
+    let threats: Vec<_> = view
+        .contacts()
+        .filter_map(|e| {
+            let p = profiles.get(e.type_id)?;
+            let radius = p.ground_range.clamp(1, 64) + 4;
+            let threatens = p.rate_vs(hull) > 0;
+            let avoid = threatens || packed.is_some_and(|vehicle| p.rate_vs(vehicle) > 0);
+            (p.ground_range > 0 && avoid && distance_sq(from, e.cell) <= (radius + LOCAL_RANGE).pow(2))
+                .then_some((e.cell, radius, p.cost, threatens))
+        })
+        .collect();
+    if !threats.iter().any(|&(c, r, cost, threatens)| {
+        threatens
+            && distance_sq(from, c) <= r * r
+            && (cost >= 500 || distance_sq(from, c) <= (r - 3).pow(2))
+    }) {
+        return None;
+    }
+    let mobile_reach;
+    let exits;
+    let reachable: &[Reach] = if let Some(vehicle) = packed {
+        exits = refinery_exits(sim, miner, hull.foundation, vehicle);
+        if exits.is_empty() {
+            return None;
+        }
+        &exits
+    } else {
+        mobile_reach = reach_of(sim, profiles, miner)?;
+        std::slice::from_ref(&mobile_reach)
+    };
+    let can_reach = |to| {
+        reachable
+            .iter()
+            .any(|&r| super::army::reach_cell(sim, r, to, 0).is_some())
+    };
+    let exposure = |cell| {
+        threats
+            .iter()
+            .map(|&(c, r, ..)| i64::from((r * r - distance_sq(cell, c)).max(0)))
+            .sum::<i64>()
+    };
+    let here = exposure(from);
+    // Retain a mobile refinery's current escape while its route still
+    // leads out of fire. Replan if enemies cut off the destination.
+    if hull.deploys_into_refinery
+        && miner.mission == Some(MissionType::Move)
+        && let Some(NavTargetRef::Cell { rx, ry }) =
+            sim.entities().get(miner.id)?.navigation.nav_com()
+        && (2..=LOCAL_RANGE.pow(2)).contains(&distance_sq(from, (rx, ry)))
+        && exposure((rx, ry)) == 0
+        && can_reach((rx, ry))
+        && threats.iter().all(|&(c, r, ..)| {
+            super::army::distance_to_way_sq(c, from, (rx, ry)) >= distance_sq(c, from).min(r * r)
+        })
+    {
+        return None;
+    }
+    let mut best = None;
     for dy in -10i32..=10 {
         for dx in -10i32..=10 {
-            if !(25..=100).contains(&(dx*dx+dy*dy)){continue;}
-            let to=(from.0.saturating_add_signed(dx as i16),from.1.saturating_add_signed(dy as i16));
-            if !threats.iter().all(|&(c,r,_)|{
-                let before=distance_sq(from,c);
-                super::army::distance_to_way_sq(c,from,to)>=before.min(r*r)
-            }) || super::army::reach_cell(sim,reach,to,0).is_none(){continue;}
-            let danger=exposure(to);
-            if danger>=here && (here>0 || threats.iter().any(|&(c,r,_)| distance_sq(to,c)<=r*r)){continue;}
-            let key=(danger,distance_sq(to,view.base_center),distance_sq(from,to),to);
-            if best.is_none_or(|prior|key<prior){best=Some(key);}
+            if !(25..=100).contains(&(dx * dx + dy * dy)) {
+                continue;
+            }
+            let to = (
+                from.0.saturating_add_signed(dx as i16),
+                from.1.saturating_add_signed(dy as i16),
+            );
+            if !threats.iter().all(|&(c, r, ..)| {
+                let before = distance_sq(from, c);
+                super::army::distance_to_way_sq(c, from, to) >= before.min(r * r)
+            }) || !can_reach(to)
+            {
+                continue;
+            }
+            let danger = exposure(to);
+            if danger >= here
+                && (here > 0
+                    || threats
+                        .iter()
+                        .any(|&(c, r, ..)| distance_sq(to, c) <= r * r))
+            {
+                continue;
+            }
+            let key = (
+                danger,
+                distance_sq(to, view.base_center),
+                distance_sq(from, to),
+                to,
+            );
+            if best.is_none_or(|prior| key < prior) {
+                best = Some(key);
+            }
         }
     }
-    best.map(|(_,_,_,to)|to)
+    best.map(|(_, _, _, to)| to)
+}
+
+/// Mobile refineries have no ordinary harvest trip. Give the building
+/// its destination before packing so the vehicle can use it immediately.
+fn refinery_escape(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    unit: &Own,
+) -> Option<Vec<CommandEnvelope>> {
+    if unit.in_team || unit.docked || unit.deploy_transitioning || unit.invulnerable {
+        return None;
+    }
+    let profile = profiles.get(unit.type_id)?;
+    if !profile.mobile_refinery && !profile.deploys_into_refinery {
+        return None;
+    }
+    let ty = sim.interner().object_type(unit.type_id, rules)?;
+    let packed = if profile.mobile_refinery {
+        // Packing requires a rally order. A module that owns production
+        // also owns that order, including during recorded playback.
+        if super::module_claims(
+            sim.houses(),
+            sim.ext_modules(),
+            view.owner,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+        ) || ty.construction_yard
+            || !rules.has_buildup(&ty.id)
+            || matches!(
+                unit.mission,
+                Some(MissionType::Construction | MissionType::Selling)
+            )
+        {
+            return None;
+        }
+        // Only pack a refinery whose vehicle can deploy back into it.
+        let name = ty.undeploys_into.as_deref()?;
+        let vehicle = rules.object_in_category(ObjectCategory::Vehicle, name)?;
+        if vehicle.speed <= 0
+            || vehicle.enslaves.is_none()
+            || !vehicle
+                .deploys_into
+                .as_deref()?
+                .eq_ignore_ascii_case(&ty.id)
+        {
+            return None;
+        }
+        Some(profiles.get(sim.interner().get(name)?)?)
+    } else {
+        if unit.deployed
+            || ty.category != ObjectCategory::Vehicle
+            || ty.enslaves.is_none()
+            || ty.speed <= 0
+        {
+            return None;
+        }
+        None
+    };
+    let (rx, ry) = shelter(sim, view, profiles, unit, packed)?;
+    let order = |command| CommandEnvelope::new(view.owner, sim.session().tick(), command);
+    Some(if packed.is_some() {
+        vec![
+            order(Command::SetRally {
+                producer_ids: vec![unit.id],
+                rx,
+                ry,
+            }),
+            order(Command::UndeployBuilding { entity_id: unit.id }),
+        ]
+    } else {
+        vec![order(Command::Move {
+            entity_id: unit.id,
+            target_rx: rx,
+            target_ry: ry,
+        })]
+    })
 }
 
 fn own_harvesters<'a>(
@@ -1056,6 +1249,9 @@ pub(super) fn route(
     log: &mut Vec<String>,
 ) {
     let frame = view.frame;
+    if adaptive {
+        groups.extend(view.own.iter().filter_map(|u| refinery_escape(sim, rules, view, profiles, u)));
+    }
     let harvesters = own_harvesters(sim, rules, view, profiles);
     let lost = note_losses(sim, view.owner, routes, &harvesters, frame);
     let has_refinery = view.own.iter().any(|object| {
@@ -1099,7 +1295,8 @@ pub(super) fn route(
         }
         let rested = sent.is_none_or(|sent| frame.saturating_sub(sent) >= REORDER_FRAMES);
         if adaptive && actively_working(harvester) && !harvester.own.invulnerable
-            && let Some(to)=shelter(sim,view,profiles,harvester.own) {
+            && let Some(to) = shelter(sim, view, profiles, harvester.own, None)
+        {
             routes.trips.remove(&id);
             groups.push(vec![CommandEnvelope::new(view.owner,sim.session().tick(),
                 Command::Move{entity_id:id,target_rx:to.0,target_ry:to.1})]);

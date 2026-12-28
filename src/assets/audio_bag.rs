@@ -107,7 +107,25 @@ pub struct BagAudio {
 /// One `.bag` file an index reads its samples from: held whole, as the
 /// desktop's memory map or loose snapshot of it is already in memory.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-type BagFile = Vec<u8>;
+enum BagFile {
+    Owned(Vec<u8>),
+    Shared(crate::assets::mix_archive::SharedBytes),
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+impl BagFile {
+    fn len(&self) -> usize {
+        self.bytes().len()
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Owned(data) => data,
+            Self::Shared(data) => data,
+        }
+    }
+}
+
 /// The browser build's: where the bag lies, its samples read one at a time
 /// when decoded (`decode_index_clip`, whose clip cache keeps them decoded),
 /// so the bag (100 MiB and more in the retail archives) is never kept whole
@@ -149,6 +167,8 @@ impl AudioIndex {
     pub fn from_idx_bag(idx_data: &[u8], bag_data: Vec<u8>) -> Option<Self> {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let bag_data = BagFile::from(std::sync::Arc::<[u8]>::from(bag_data));
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let bag_data = BagFile::Owned(bag_data);
         Self::parse(idx_data, bag_data, IndexLayout::Stock)
     }
 
@@ -156,7 +176,23 @@ impl AudioIndex {
     /// See tools/rules_oracle/ares_audio_bags.md and its executed controls.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub fn from_ares_idx_bag(idx_data: &[u8], bag_data: Vec<u8>) -> Option<Self> {
-        Self::parse(idx_data, bag_data, IndexLayout::Ares)
+        Self::parse(idx_data, BagFile::Owned(bag_data), IndexLayout::Ares)
+    }
+
+    /// The match keeps the exact archive range or loose-file snapshot chosen
+    /// at startup. A merged index owns a share of each selected bag.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn from_shared_bag(
+        idx: &[u8],
+        bag: crate::assets::mix_archive::SharedBytes,
+        ares: bool,
+    ) -> Option<Self> {
+        let layout = if ares {
+            IndexLayout::Ares
+        } else {
+            IndexLayout::Stock
+        };
+        Self::parse(idx, BagFile::Shared(bag), layout)
     }
 
     /// The browser build's [`Self::from_idx_bag`]: the bag read where it
@@ -334,7 +370,7 @@ impl AudioIndex {
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
-            Some((entry, &bag[start..end]))
+            Some((entry, &bag.bytes()[start..end]))
         }
         // The same bounds as above; a failed read is a missing sample.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

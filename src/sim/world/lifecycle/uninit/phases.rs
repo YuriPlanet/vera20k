@@ -7,7 +7,6 @@
 //! future edit from silently moving, dropping, or duplicating one subsystem's
 //! cleanup while preserving the exact per-phase call sequence.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::ares_tunnel::AresTunnels;
@@ -108,7 +107,7 @@ impl DestructorRuntimeHandlesPhase<'_> {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| entity.category() != EntityCategory::Structure)
+            .is_some_and(|entity| !entity.category().is_structure())
         {
             self.sounds
                 .emit(SimSoundEvent::ObjectSoundReleased { owner: stable_id });
@@ -319,7 +318,7 @@ impl ObjectRemovalPhase<'_> {
                 self.substrate.anims.invalidate_invoker(stable_id);
                 if entity
                     .as_ref()
-                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                    .is_some_and(|entity| entity.category().is_structure())
                 {
                     // Techno+3D3 (ctor6F2F4F) dies with the Building's storage. Limbo retains it;
                     // physical disposal removes this identity without electing a

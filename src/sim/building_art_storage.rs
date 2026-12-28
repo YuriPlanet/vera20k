@@ -241,7 +241,7 @@ pub(crate) fn update_building_storage_anims(
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    if entity.category() != crate::map::entities::EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {

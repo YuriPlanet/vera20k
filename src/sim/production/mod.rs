@@ -89,7 +89,7 @@ pub(crate) use self::production_placement::entity_provides_build_area_for_owner;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::production_queue::house_for_test;
 pub use self::production_queue::{
-    build_options_for_owner, credits_for_owner, power_balance_for_owner,
+    build_options_for_owner, credits_for_owner, expected_infantry_clone, power_balance_for_owner,
     publish_production_changes, queue_view_for_owner, ready_buildings_for_owner,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -147,6 +147,8 @@ pub(crate) use self::can_build::{initialize_factory_primary, toggle_factory_prim
 pub(crate) use self::factory_ai::{
     detach_all as detach_building_factory, factory_ai, npatch_ai_limit_reached,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use self::factory_ai::{start_one_stock_ai_vehicle_for_test,start_one_stock_ai_mobile_for_test};
 #[cfg(any(test, feature = "test-support"))]
 pub use self::factory_lifecycle::complete_held_building_for_test;
 #[cfg(any(test, feature = "test-support"))]

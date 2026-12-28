@@ -57,11 +57,13 @@ pub fn added_to<'a>(
     map: &'a IniFile,
     below: impl IntoIterator<Item = &'a IniFile>,
 ) -> Option<IniFile> {
-    // The original key, VERA's and Phobos's, in whichever section reads it: on
-    // a map that turns a mod's loadout off, the dropship is only unused.
-    const COUNTS: [&str; 3] = [
+    // The original key, VERA's (Game Options' box writes the default one) and
+    // Phobos's, in whichever section reads it: on a map that turns a mod's
+    // loadout off, the dropship is only unused.
+    const COUNTS: [&str; 4] = [
         "StartingDropships",
         "DropshipCount",
+        "DropshipDefaultCount",
         "DropshipLoadout.StartingDropships",
     ];
     let layers: Vec<&IniFile> = below.into_iter().chain([map]).collect();
@@ -96,10 +98,11 @@ pub fn added_to<'a>(
     let ship = format!("1,{AIRCRAFT}");
     put(TASK_FORCE, &[("Name", "Dropship"), ("0", &ship)]);
 
-    // A random map's rules load before its starts are placed: up to eight.
+    // A random map's rules load before its starts are placed, so all of
+    // [`STARTS`] count; planes bring the units of an offline seat past those.
     let waypoints = map.section("Waypoints");
     let defined = |index: u32| {
-        waypoints.map_or(index < 8, |waypoints| {
+        waypoints.map_or(index < STARTS, |waypoints| {
             waypoints.is_present(&index.to_string())
         })
     };
@@ -209,9 +212,37 @@ mod tests {
         // A random map has no starts yet.
         let general = IniFile::from_str("[General]\nDropshipCount=2\n");
         let random = added_to(&IniFile::empty(), [&general]).expect("the dropship");
-        assert!(random.section(&team_type(Some(7))).is_some());
-        assert!(random.section(&team_type(Some(8))).is_none());
+        for slot in 0..STARTS {
+            assert!(random.section(&team_type(Some(slot))).is_some(), "{slot}");
+        }
         assert!(random.section(&team_type(None)).is_none());
+    }
+
+    /// Game Options' Dropships box reaches the scenario root the loaders pass
+    /// here, so it brings the dropship to a plain map and to a random one.
+    #[test]
+    fn the_dropships_box_brings_it_to_a_plain_map() {
+        let directory = crate::map::source::test_support::TestDirectory::new("dropships-box");
+        directory.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
+        directory.write("artmd.ini", b"[TEST]\nImage=TEST\n");
+        let assets =
+            crate::assets::asset_manager::AssetManager::from_loose_root_for_test(directory.path());
+        let mut owner = crate::rules::retail_sources::RetailRulesSources::select(&assets)
+            .unwrap()
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        let plain = IniFile::from_str("[Basic]\nName=Plain\n[Waypoints]\n0=1000\n");
+        for on in [false, true] {
+            owner.set_dropship_loadout(on);
+            let root = owner.scenario_root();
+            for map in [&plain, &IniFile::empty()] {
+                let added = added_to(map, [&*root]);
+                assert_eq!(
+                    added.is_some_and(|map| map.section(&team_type(Some(0))).is_some()),
+                    on
+                );
+            }
+        }
     }
 
     #[test]

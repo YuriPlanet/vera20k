@@ -145,12 +145,10 @@ in RA2 Mode `TiberiumFarScan=`, or the harvester's Ares `Harvester.LongScan=`)
 of each of its refineries and harvesters, for ore a harvester could drive to
 and enter. This also works when it has no harvesters left. Once it finds
 some, for example after the ore grows back or a new refinery stands by a
-fresh field, it builds harvesters again, and its idle harvesters that have
-ore within their own long scan go back to it. A harvester still looks for ore
-only around itself, so one parked far from that ore stops again and the
-computer stops building harvesters until its next look. It does not destroy
-walls or expand to other islands to reach ore: ore behind a wall or across
-water counts once a way leads to it. Original AI keeps the original game's
+fresh field, it builds harvesters again. Its parked harvesters look for
+local ore first. If that fails, they can travel to a field near a refinery
+where they can unload. They still need a route to the field. They do not
+destroy walls or cross water to reach it. Original AI keeps the original game's
 behavior, unless [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
 is on. With that option every computer ignores the factory miss and looks
 for ore again in the same way.
@@ -538,8 +536,17 @@ In a LAN game, turns between command frames run at the next one.
   holds each kind of base defense to a small count the threat it has seen
   sets. Those that hit aircraft (Patriot missiles, flak and gattling
   cannons): one per 1500 of the enemy aircraft that threaten its buildings,
-  at least one and at most four, and none while two of them reach every
-  building those aircraft threaten. Those that cost 1500 or more and draw
+  normally one to four. Two guns in reach of every threatened building
+  are usually enough. When a naval missile launcher approaches, the AI
+  counts its full salvo even if the ship is damaged. It can request one
+  more gun than the number of incoming missiles, up to six in total.
+  A building exposed to three or more missiles at once needs three guns.
+  Only working guns that can acquire and damage the approaching missiles
+  count as cover. The commander checks for a legal site on the incoming
+  side and the available power. Only its chosen interceptor can use the
+  extra slots. Ordinary defenses keep their usual limits.
+
+  Those that cost 1500 or more and draw
   power (prism towers, tesla coils, psychic towers, grand cannons): one per
   5000 of the raid its home guard is sized by (`Guard=`, the biggest
   lately), for 5400 frames after it saw that raid, one to three. The rest
