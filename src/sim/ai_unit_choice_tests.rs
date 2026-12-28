@@ -818,3 +818,11 @@ fn yard_replacement_reserves_cash_but_still_replaces_a_lost_mining_fleet() {
         .unwrap();
     assert_eq!(pick(&mut sim, 1400, -1), miner);
 }
+
+#[test]
+fn use_the_other_line_only_when_exactly_one_factory_is_working() {
+    assert_eq!(idle_line(Some(710), None), Some((UnitChoiceKind::NavalUnit, 710)));
+    assert_eq!(idle_line(None, Some(400)), Some((UnitChoiceKind::Unit, 400)));
+    assert_eq!(idle_line(Some(300), Some(0)), None);
+    assert_eq!(idle_line(None, None), None);
+}

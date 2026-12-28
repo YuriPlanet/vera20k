@@ -1531,7 +1531,7 @@ pub(crate) fn plan_with_roster(
             UnitChoiceKind::Aircraft => plan.aircraft = list,
         }
     }
-    // One queue for war factory and naval yard (no NPatch): with
+    // One suggestion for war factory and naval yard (no NPatch): with
     // `SaveForBest=`, the list whose best is worth less than that share of
     // the other's keeps only what the house needs, unless bounded-wait
     // relaxation kicked in because the dominant factory's unrelaxed best is
@@ -1544,7 +1544,17 @@ pub(crate) fn plan_with_roster(
         && !plan.naval.is_empty()
         && !plan.unit.is_empty()
         && land_raid(view, profiles);
-    if save_for_best > 0 && !rules.npatch() {
+    // Comparing scores across queues makes sense only when money is
+    // scarce. Keep both lists if we can already fund both first choices.
+    let price = |list: &[i32]| {
+        let ty = rules.type_array_at(crate::rules::object_type::ObjectCategory::Vehicle, *list.first()?)?;
+        Some(cost_of(sim.interner(), sim.houses(), owner, ty, rules))
+    };
+    let funded = tuning.next_gen && !situation.save_for_mcv && !situation.wants_mcv
+        && price(&plan.unit).zip(price(&plan.naval)).is_some_and(|(a, b)| {
+            a.saturating_add(b) <= money.saturating_sub(situation.building_reserve)
+        });
+    if save_for_best > 0 && !rules.npatch() && !funded {
         let (unit_best, naval_best) = (kind_best[0], kind_best[1]);
         if !kept_for_best(unit_best, naval_best, save_for_best)
             && !(situation.save_relaxed && !kind_kept_affordable[0])
