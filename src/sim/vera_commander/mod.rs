@@ -2037,12 +2037,11 @@ fn think_with_cache(
     // `RebuildBarracks=`: a barracks it lost comes back ahead of the rest.
     let lost_barracks = || {
         // Do not let the surviving oil post mask a lost home barracks.
-        let lone_post = plans_strategy && has_yard && factories.barracks == 1
-            && sim.houses().get(&owner)
-                .and_then(|h| crate::sim::commander_bridge::IncomePosts::read(
-                    sim.entities(), sim.interner(), rules, h,
-                ))
-                .is_some_and(|posts| view.own.iter().any(|b| army::oil_post::local(&posts, profiles, b)));
+        let lone_post = plans_strategy && has_yard && tuning.rebuild_barracks
+            && factories.barracks == 1
+            && army::oil_post::cannot_supply_home(
+                sim, rules, &view, profiles, home_infantry_reach,
+            );
         let count = if lone_post { 0 } else { factories.barracks };
         if !rebuilds_barracks(tuning, count, refineries, first_refineries) {
             return None;

@@ -87,13 +87,55 @@ pub(in super::super) fn emergency(view: &View, state: &ArmyState) -> bool {
         })
 }
 
+/// A lone outpost must not suppress a home rebuild. After a lost
+/// derrick, use the surviving producer's actual access to the home base.
+pub(in super::super) fn cannot_supply_home(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    home: Option<Reach>,
+) -> bool {
+    let Some(b) = view.own.iter().find(|b| barracks(profiles, b)) else {
+        return false;
+    };
+    if sim
+        .houses()
+        .get(&view.owner)
+        .and_then(|h| IncomePosts::read(sim.entities(), sim.interner(), rules, h))
+        .is_some_and(|posts| local(&posts, profiles, b))
+    {
+        return true;
+    }
+    if distance_sq(b.cell, view.base_center) <= 12 * 12 {
+        return false;
+    }
+    let Some(reach) = home else {
+        return false;
+    };
+    let Some(map) = sim.zone_grid().and_then(|grid| grid.map_for(reach.zone())) else {
+        return false;
+    };
+    sim.interner()
+        .object_type_in_category(b.type_id, ObjectCategory::Building, rules)
+        .is_some_and(|ty| {
+            ty.foundation.valid()
+                && !crate::sim::commander_bridge::factory_exit_reaches(
+                    ty,
+                    b.cell,
+                    map,
+                    reach.component(),
+                )
+        })
+}
+
 pub(super) fn has_home(view: &View, profiles: &Profiles, posts: &IncomePosts) -> bool {
     view.own
         .iter()
         .any(|b| barracks(profiles, b) && distance_sq(b.cell, posts.home) <= 12 * 12)
 }
 
-pub(in super::super) fn local(posts: &IncomePosts, profiles: &Profiles, b: &Own) -> bool {
+pub(super) fn local(posts: &IncomePosts, profiles: &Profiles, b: &Own) -> bool {
     barracks(profiles, b) && posts.site_near(b.cell).is_some()
 }
 
@@ -151,7 +193,9 @@ fn needs_engineer(
     reach: Reach,
     at: Cell,
 ) -> bool {
-    let nearby = |cell| distance_sq(cell, at) <= 20 * 20 && reaches(sim, reach, cell, 3);
+    // A reachable cell on this bank says nothing about the target on
+    // the opposite bank. The engineer must reach the site itself.
+    let nearby = |cell| distance_sq(cell, at) <= 20 * 20 && post_reach(sim, cell) == Some(reach);
     !view.own.iter().any(|u| {
         u.kind == Kind::Engineer
             && available(view, state, u)
@@ -192,7 +236,7 @@ pub(in super::super) fn train(
     allow: bool,
     orders: &mut Orders<'_>,
 ) {
-    if rules.general.per_factory_queues {
+    if sim.uses_per_factory_commands(rules, view.owner) {
         return;
     }
     let Some(zones) = sim.zone_grid() else {
@@ -477,15 +521,24 @@ mod tests {
             let rules = RuleSet::from_ini(&clear_ground_ini(
             "[Water]\nFloat=100%\n[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
             [AI]\nBuildConst=YARD\nBuildBarracks=HALL\nBuildRefinery=DEPOT\nBuildWeapons=ARMORY\n[BuildingTypes]\n0=HALL\n1=PUMP\n2=GUNPOST\n3=YARD\n4=DEPOT\n5=ARMORY\n[DEPOT]\nStrength=1000\nRefinery=yes\n[ARMORY]\nStrength=600\nFactory=UnitType\n\
-            [HALL]\nStrength=500\nFactory=InfantryType\nTechLevel=1\nCost=500\nOwner=Americans,Russians\n\
+            [HALL]\nStrength=500\nFactory=InfantryType\nGDIBarracks=yes\nTechLevel=1\nCost=500\nOwner=Americans,Russians\n\
             [YARD]\nStrength=1000\nFactory=BuildingType\nConstructionYard=yes\nTechLevel=1\nOwner=Americans,Russians\n\
             [GUNPOST]\nStrength=500\nIsBaseDefense=yes\nAntiInfantryValue=10\nPrimary=Rifle\nTechLevel=1\nCost=450\nOwner=Russians\n\
             [PUMP]\nProduceCashAmount=20\nProduceCashDelay=30\nStrength=1000\nNeedsEngineer=yes\nBaseNormal=yes\n\
-            [InfantryTypes]\n0=SOLDIER\n1=TECH\n[SOLDIER]\nPrimary=Rifle\nStrength=125\nTechLevel=1\nOwner=Americans,Russians\nSpeed=4\nPrerequisite=HALL\nCost=100\n\
+            [InfantryTypes]\n0=SOLDIER\n1=TECH\n[SOLDIER]\nPrimary=Rifle\nSpeedType=Foot\nMovementZone=Infantry\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\nStrength=125\nTechLevel=1\nOwner=Americans,Russians\nSpeed=4\nPrerequisite=HALL\nCost=100\n\
             [TECH]\nStrength=75\nSpeed=4\nPrerequisite=HALL\nEngineer=yes\nTechLevel=1\nOwner=Americans,Russians\nCost=500\n\
             [Rifle]\nDamage=20\nROF=15\nRange=4\nProjectile=Shot\nWarhead=AP\n[Shot]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
             )).unwrap();
             let mut sim = rival_arena_with_size(&rules, 3, 64);
+            // The terrain is 64 cells wide, but the arena's default map
+            // diamond excludes the distant barracks and every exit around it.
+            let bounds = crate::sim::cell_rect::PlayfieldBounds::from_normalized_local_size(
+                28, 0, 0, 28, 36,
+            );
+            sim.set_playfield_bounds_for_test(Some(bounds));
+            sim.set_playfield_size_height_for_test(Some(36));
+            assert!(sim.map_cell_in_bounds((11, 26)));
+            assert!(sim.map_cell_in_bounds((49, 26)));
             sim.intern_rule_type_ids(&rules);
             sim.resolve_type_handles(&rules);
             let owner = sim.interner().get("Russians").unwrap();
@@ -651,45 +704,136 @@ mod tests {
                 .spawn_object(kind, "Russians", x, y, 0, &post.rules)
                 .unwrap();
         }
-        let (profiles, _) = post.survey();
-        let tuning = BrainTuning {
-            next_gen: true,
-            rebuild_barracks: true,
-            ..Default::default()
+        let wanted = |post: &Post| {
+            let (profiles, _) = post.survey();
+            let tuning = BrainTuning {
+                next_gen: true,
+                rebuild_barracks: true,
+                ..Default::default()
+            };
+            let mut brain = crate::sim::commander_state::CommanderState::default();
+            super::super::super::think(
+                &post.sim,
+                &post.rules,
+                &profiles,
+                &tuning,
+                post.owner,
+                &mut brain,
+                Dice::new(7),
+                true,
+            );
+            brain.wanted_building
         };
-        let mut brain = crate::sim::commander_state::CommanderState::default();
-        super::super::super::think(
-            &post.sim,
-            &post.rules,
-            &profiles,
-            &tuning,
-            post.owner,
-            &mut brain,
-            Dice::new(7),
-            true,
-        );
-        assert_eq!(
-            brain.wanted_building,
-            post.rules.building_type_index("HALL")
-        );
+        let hall = Some(post.rules.building_type_index("HALL").unwrap());
+        assert_eq!(wanted(&post), hall);
+        post.sim.despawn_entity_for_test(post.derrick);
+        assert_eq!(wanted(&post), hall);
+        flood(&mut post.sim, &post.rules, 64, std::iter::empty());
+        assert_ne!(wanted(&post), hall);
+        flood(&mut post.sim, &post.rules, 64, (0..64).map(|y| (30, y)));
         post.sim
             .spawn_object("HALL", "Russians", 10, 24, 0, &post.rules)
             .unwrap();
-        let (profiles, _) = post.survey();
-        super::super::super::think(
-            &post.sim,
-            &post.rules,
-            &profiles,
-            &tuning,
-            post.owner,
-            &mut brain,
-            Dice::new(7),
-            true,
+        assert_ne!(wanted(&post), hall);
+    }
+
+    #[test]
+    fn an_oil_target_across_a_thin_channel_does_not_justify_an_engineer() {
+        let mut post = Post::new();
+        flood(&mut post.sim, &post.rules, 64, (0..64).map(|y| (50, y)));
+        let (profiles, mut view) = post.survey();
+        view.tech = vec![(post.goal, (51, 25))];
+        let mut plan = Plan::default();
+        let groups = post.plan(&view, &profiles, &ArmyState::default(), &mut plan, true);
+        assert_eq!(
+            plan.infantry.first(),
+            Some(&0),
+            "train a guard on the near shore"
         );
-        assert_ne!(
-            brain.wanted_building,
-            post.rules.building_type_index("HALL")
-        );
+        post.apply(groups, post.remote);
+    }
+
+    #[test]
+    fn the_paid_guard_leaves_the_remote_barracks_with_either_player_queue_setting() {
+        use crate::sim::world::TickLane;
+        for independent in [false, true] {
+            let mut post = Post::new();
+            post.rules.general.per_factory_queues = independent;
+            post.sim.despawn_entity_for_test(post.goal);
+            post.sim
+                .spawn_object("YARD", "Americans", 54, 45, 0, &post.rules)
+                .unwrap();
+            post.sim.attach_drivers(crate::sim::drivers::SimDrivers {
+                commander: Some(crate::sim::vera_commander::driver()),
+                ext: None,
+                teams: None,
+            });
+            post.sim.install_session_admission(
+                crate::sim::scenario_session::ScenarioGameMode::Skirmish,
+                post.sim.session().multiplayer_mode_class(),
+                post.sim
+                    .session()
+                    .rule_policy()
+                    .with_vera_commander_player_rules(true),
+            );
+            assert!(!post.sim.uses_per_factory_commands(&post.rules, post.owner));
+            let (profiles, view) = post.survey();
+            let mut plan = Plan::default();
+            let groups = post.plan(&view, &profiles, &ArmyState::default(), &mut plan, true);
+            post.apply(groups, post.remote);
+            let index = plan.infantry[0];
+            let product = post
+                .rules
+                .type_array_at(ObjectCategory::Infantry, index)
+                .unwrap();
+            assert_eq!(product.id, "SOLDIER");
+            let cost = post.sim.cost_of(post.owner, product, &post.rules);
+            let spent = |sim: &Simulation| sim.houses()[&post.owner].economy().spent_credits();
+            let before = spent(&post.sim);
+            // Hand the retained choice to the factory that the commander
+            // selected. With player rules it starts a house order, so the
+            // building itself must not own a separate product.
+            let separate = crate::sim::production::start_one_stock_ai_mobile_for_test(
+                &mut post.sim,
+                &post.rules,
+                post.remote,
+                ProductionCategory::Infantry,
+                index,
+                &mut FrameEffects::default(),
+            );
+            assert_eq!(separate, None);
+            let pending = post
+                .sim
+                .production()
+                .factories()
+                .view(post.owner, ProductionCategory::Infantry)
+                .and_then(|f| f.object)
+                .expect("the selected factory started a house order");
+            assert!(pending.commander_order);
+            assert_eq!(post.sim.interner().resolve(pending.type_id), "SOLDIER");
+            let unit = pending.entity_id.unwrap();
+            let mut exit = None;
+            for _ in 0..900 {
+                post.sim
+                    .advance_app_frame(
+                        &[],
+                        &post.rules,
+                        67,
+                        TickLane::Ordinary,
+                        &mut FrameEffects::default(),
+                    )
+                    .unwrap();
+                if let Some((e, h)) = post.sim.entities().get_with_hot(unit)
+                    && h.status().is_live_on_map(h.is_alive())
+                {
+                    exit = Some((e.position.rx(), e.position.ry()));
+                    break;
+                }
+            }
+            let cell = exit.expect("the paid guard left the barracks");
+            assert!(distance_sq(cell, (48, 24)) <= 25, "{cell:?}");
+            assert!(cost > 0 && spent(&post.sim) - before >= cost);
+        }
     }
 
     #[test]

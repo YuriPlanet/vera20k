@@ -1773,7 +1773,7 @@ pub(crate) fn think_keeping(
     }
     // Keep the post's local rally separate from the army's common rally.
     let post_rally = posts.as_ref().filter(|posts| {
-        !rules.general.per_factory_queues && oil_post::has_home(view, profiles, posts)
+        !sim.uses_per_factory_commands(rules, view.owner) && oil_post::has_home(view, profiles, posts)
     });
     let producers: Vec<u64> = view
         .own
