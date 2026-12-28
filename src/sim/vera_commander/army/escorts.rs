@@ -134,6 +134,13 @@ pub(super) fn advance(
             (
                 e.is_none(),
                 !p.hits_air(),
+                // Passing a ship a little closer must not swap the screen
+                // every turn. A chance to shoot still takes priority.
+                gun.kind == Kind::Naval
+                    && !state.orders.get(&u.id).is_some_and(|order| {
+                        order.kind == MOVE
+                            && distance_sq(decode_cell_key(order.target), gun.cell) <= 8 * 8
+                    }),
                 distance_sq(u.cell, gun.cell),
                 u.id,
             )
@@ -143,14 +150,12 @@ pub(super) fn advance(
         } else {
             reserve.min(ready.len()).min((1 + threats.len()).max(2))
         };
-        if pinned {
-            line -= count;
-            reserve = quota(line);
-        } else {
-            reserve -= count;
-        }
         let mut moving_to = BTreeMap::new();
-        for (u, p, threat) in ready.into_iter().take(count) {
+        let mut assigned = 0;
+        for (u, p, threat) in ready {
+            if assigned == count {
+                break;
+            }
             // Earlier escorts and the advancing force share this damage budget.
             let shot = threat.and_then(|(enemy, damage)| {
                 if orders.needs_fire(enemy) {
@@ -159,22 +164,52 @@ pub(super) fn advance(
                     next_target(u, p, orders)
                 }
             });
-            if let Some((enemy, damage)) = shot {
+            let destination = if let Some((enemy, damage)) = shot {
                 orders.assign_damage(enemy, damage);
                 orders.attack(state, &[u], enemy);
-            } else if let Some(cell) = station(sim, profiles, u, gun, moving.then_some(goal)) {
+                None
+            } else {
+                let action = if u.kind == Kind::Naval && moving {
+                    let previous = state
+                        .orders
+                        .get(&u.id)
+                        .filter(|o| o.kind == MOVE)
+                        .map(|o| decode_cell_key(o.target));
+                    naval_station(sim, u.cell, gun.cell, goal, previous)
+                } else {
+                    station(sim, profiles, u, gun, moving.then_some(goal))
+                        .map_or(Station::Hold, Station::Move)
+                };
+                match action {
+                    // Leave the place open for the next eligible escort.
+                    Station::JoinFleet => continue,
+                    Station::Move(cell) => Some(cell),
+                    Station::Hold => {
+                        if state
+                            .orders
+                            .get(&u.id)
+                            .is_some_and(|o| matches!(o.kind, ATTACK | MOVE | ATTACK_MOVE))
+                            || matches!(u.mission, Some(MissionType::Move | MissionType::Attack))
+                        {
+                            orders.push([Command::Stop { entity_id: u.id }]);
+                            state.orders.remove(&u.id);
+                        }
+                        None
+                    }
+                }
+            };
+            if let Some(cell) = destination {
                 moving_to.entry(cell).or_insert_with(Vec::new).push(u);
-                continue;
-            } else if state
-                .orders
-                .get(&u.id)
-                .is_some_and(|o| matches!(o.kind, ATTACK | MOVE | ATTACK_MOVE))
-                || matches!(u.mission, Some(MissionType::Move | MissionType::Attack))
-            {
-                orders.push([Command::Stop { entity_id: u.id }]);
-                state.orders.remove(&u.id);
+            } else {
+                orders.hold(u.id);
             }
-            orders.hold(u.id);
+            assigned += 1;
+        }
+        if pinned {
+            line -= assigned;
+            reserve = quota(line);
+        } else {
+            reserve -= assigned;
         }
         // A shared move lets the ordinary formation planner spread escorts
         // instead of having them compete for one destination.
@@ -237,6 +272,94 @@ fn station(
         reach_cell(sim, reach, near, if goal.is_some() { 2 } else { 1 })?
     };
     (goal.is_none() || distance_sq(escort.cell, slot) > 4).then_some(slot)
+}
+
+enum Station {
+    Move((u16, u16)),
+    Hold,
+    JoinFleet,
+}
+
+/// A faster escort directly in front can block the launcher whenever it
+/// stops. Prefer an open position on the escort's own side of the course.
+fn naval_station(
+    sim: &Simulation,
+    escort: (u16, u16),
+    gun: (u16, u16),
+    goal: (u16, u16),
+    previous: Option<(u16, u16)>,
+) -> Station {
+    let Some(reach) = reach_at(sim, MovementZone::Water, escort) else {
+        return Station::JoinFleet;
+    };
+    let Some(map) = sim.zone_grid().and_then(|grid| grid.map_for(reach.zone())) else {
+        return Station::JoinFleet;
+    };
+    let water = |(x, y)| map.zone_at(x, y, MovementLayer::Ground) == reach.component();
+    let dx = i32::from(goal.0) - i32::from(gun.0);
+    let dy = i32::from(goal.1) - i32::from(gun.1);
+    let span = dx.abs().max(dy.abs());
+    // With two cells ahead and three across, a diagonal course puts
+    // the station one cell along one axis and five along the other.
+    const MAX_STATION_SQ: i32 = 1 + 5 * 5;
+    let previous = previous.filter(|&at| water(at) && distance_sq(at, gun) <= MAX_STATION_SQ);
+    let (x, y) = (i32::from(gun.0), i32::from(gun.1));
+    let cross = |(a, b): (u16, u16)| dx * (i32::from(b) - y) - dy * (i32::from(a) - x);
+    let along = |(a, b): (u16, u16)| dx * (i32::from(a) - x) + dy * (i32::from(b) - y);
+    if span <= 2 {
+        // Don't stop a ship in the last few cells of the approach.
+        if along(escort) > 0
+            && cross(escort).abs() < span
+            && distance_sq(escort, gun) <= distance_sq(goal, gun)
+        {
+            return Station::JoinFleet;
+        }
+        if let Some(cell) = previous {
+            return Station::Move(cell);
+        }
+        if distance_sq(escort, gun) <= 25 {
+            return Station::Hold;
+        }
+        return (2..=4)
+            .map(|r| toward(gun, escort, r))
+            .find(|&at| water(at))
+            .map_or(Station::JoinFleet, Station::Move);
+    }
+    let side = if cross(escort) < 0 { -1 } else { 1 };
+    let point = |(ahead, across): (i32, i32)| {
+        let a = u16::try_from(x + (ahead * dx - side * across * dy) / span).ok()?;
+        let b = u16::try_from(y + (ahead * dy + side * across * dx) / span).ok()?;
+        water((a, b)).then_some((a, b))
+    };
+    let flank = [(2, 3), (1, 2), (0, 3), (0, 2)].into_iter().find_map(point);
+    let slot = if let Some(cell) = flank {
+        cell
+    } else {
+        // In single file, never turn a ship back through the launcher.
+        if along(escort) > 0 {
+            return Station::JoinFleet;
+        }
+        let Some(cell) = [(-2, 0), (-3, 0)].into_iter().find_map(point) else {
+            return Station::JoinFleet;
+        };
+        cell
+    };
+    // An existing move that still covers the station needs no new order.
+    if let Some(cell) = previous.filter(|&at| {
+        distance_sq(at, slot) <= 9
+            && if flank.is_some() {
+                side * cross(at) >= 2 * span
+            } else {
+                along(at) < 0 && cross(at).abs() <= span
+            }
+    }) {
+        return Station::Move(cell);
+    }
+    if distance_sq(escort, slot) <= 1 {
+        Station::Hold
+    } else {
+        Station::Move(slot)
+    }
 }
 
 #[cfg(all(test, tests_sim_commander))]
