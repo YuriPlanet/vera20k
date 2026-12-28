@@ -664,18 +664,7 @@ fn repair_ordinary_bridge(
 ) {
     let owner = scene.sim().session().current_house().unwrap();
     let owner_name = scene.sim().resolve(owner).to_owned();
-    assert!(crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(scene.sim(), hut_coord));
     let runtime = &mut scene.runtime;
-    let hut = runtime
-        .simulation
-        .entities()
-        .values()
-        .find_map(|e| {
-            (runtime.simulation.resolve(e.type_ref()) == "CABHUT"
-                && (e.position.rx(), e.position.ry()) == hut_coord)
-                .then_some(e.stable_id())
-        })
-        .unwrap();
     // The bank can carry ordinary ore. Foot's class-entry query needs the
     // live type table even for Infantry; a registry-less spawn rejects it.
     let engineer = runtime
@@ -690,6 +679,32 @@ fn repair_ordinary_bridge(
             runtime.resources.rules.overlay_registry(),
         )
         .expect("ordinary Engineer bank placement");
+    repair_with_engineer(scene, hut_coord, engineer, producer);
+}
+
+fn repair_with_engineer(
+    scene: &mut HeadlessScenario,
+    hut_coord: (u16, u16),
+    engineer: u64,
+    producer: &mut impl FnMut(
+        &Simulation,
+        &crate::rules::ruleset::RuleSet,
+        u64,
+        u64,
+    ) -> Vec<CommandEnvelope>,
+) {
+    assert!(crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(scene.sim(), hut_coord));
+    let runtime = &mut scene.runtime;
+    let hut = runtime
+        .simulation
+        .entities()
+        .values()
+        .find_map(|e| {
+            (runtime.simulation.resolve(e.type_ref()) == "CABHUT"
+                && (e.position.rx(), e.position.ry()) == hut_coord)
+                .then_some(e.stable_id())
+        })
+        .unwrap();
     let orders = producer(&runtime.simulation, &runtime.resources.rules, engineer, hut);
     assert!(
         !orders.is_empty(),
@@ -746,26 +761,29 @@ fn crossing_map_repairs_then_parks_a_tank_on_each_deck() {
     for point in [(35, 20), (35, 44)] {
         assert!(!bridge_hut_can_repair(scene.sim(), point));
     }
-    repair_ordinary_bridge(&mut scene, (20, 29), (19, 29), &mut ordinary_repair_orders);
-    assert!(!bridge_hut_can_repair(scene.sim(), (44, 29)));
+    // Exercise the units a player actually receives, including scenario
+    // ownership and placement on the retail bridge ramps.
     let owner = scene.sim().session().current_house().unwrap();
-    let name = scene.sim().resolve(owner).to_owned();
+    let unit = |kind: &str, cell| {
+        scene
+            .sim()
+            .entities()
+            .values()
+            .find_map(|e| {
+                (e.owner() == owner
+                    && scene.sim().resolve(e.type_ref()) == kind
+                    && (e.position.rx(), e.position.ry()) == cell)
+                    .then_some(e.stable_id())
+            })
+            .unwrap_or_else(|| panic!("missing player {kind} at {cell:?}"))
+    };
+    let engineer = unit("ENGINEER", (19, 29));
+    let upper = unit("MTNK", (32, 20));
+    let lower = unit("MTNK", (20, 32));
+    repair_with_engineer(&mut scene, (20, 29), engineer, &mut ordinary_repair_orders);
+    assert!(!bridge_hut_can_repair(scene.sim(), (44, 29)));
     let mut parked = Vec::new();
-    for (x, y, level) in [(32, 20, 8), (20, 32, 4)] {
-        let runtime = &mut scene.runtime;
-        let rules = &runtime.resources.rules;
-        let id = runtime
-            .simulation
-            .spawn_object_with_overlay_registry(
-                "MTNK",
-                &name,
-                x,
-                y,
-                0,
-                rules,
-                rules.overlay_registry(),
-            )
-            .unwrap();
+    for (id, level) in [(upper, 12), (lower, 4)] {
         let order = Command::MoveToDeck {
             entity_id: id,
             target_rx: 32,
@@ -815,7 +833,7 @@ fn crossing_map_repairs_then_parks_a_tank_on_each_deck() {
                 break;
             }
         }
-        assert!(level == 8 || resumed);
+        assert!(id == upper || resumed);
         parked.push((id, level));
         for &(tank, z) in &parked {
             let actor = scene.sim().entities().get(tank).unwrap();

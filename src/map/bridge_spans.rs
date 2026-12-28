@@ -630,7 +630,7 @@ Size=0,0,32,32
         let spans = grid.bridge_spans().unwrap();
         assert_eq!(spans.spans().count(), 2);
         assert_eq!(spans.column((32, 32)).len(), 2);
-        assert_eq!(spans.decks((32, 32)).next().unwrap().level, 8);
+        assert_eq!(spans.decks((32, 32)).next().unwrap().level, 12);
         assert!(spans.broken(SpanId(12)));
         assert!(!spans.broken(SpanId(27)));
         let left = spans.at_level((31, 32), 4).unwrap();
@@ -638,7 +638,10 @@ Size=0,0,32,32
         assert_eq!(spans.banks(left).collect::<Vec<_>>(), [(20, 32)]);
         assert_eq!(spans.banks(right).collect::<Vec<_>>(), [(44, 32)]);
         assert!(!spans.connected(left.section, right.section.ordinal));
-        assert_eq!(spans.banks(spans.at_level((32, 32), 8).unwrap()).count(), 2);
+        assert_eq!(
+            spans.banks(spans.at_level((32, 32), 12).unwrap()).count(),
+            2
+        );
         for (id, span) in spans.spans() {
             for far in [false, true] {
                 let (x, y) = span.approach(far);
