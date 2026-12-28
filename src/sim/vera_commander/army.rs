@@ -1575,11 +1575,15 @@ pub(crate) fn think_keeping(
         })
         .map(|(&id, object)| (id, object.cell, object.type_id))
         .collect();
-    let enemy_home = enemy_buildings
-        .iter()
-        .min_by_key(|(_, cell, _)| distance_sq(*cell, view.base_center))
-        .map(|&(_, cell, _)| cell)
-        .or_else(|| view.rival_start());
+    let enemy_home = facing_front(
+        enemy_buildings.iter().map(|&(_, cell, _)| cell),
+        view.base_center,
+        |cell| {
+            tuning.next_gen
+                && distance_sq(rally_toward(view, tuning, state.lean, cell), state.rally) <= 36
+        },
+    )
+    .or_else(|| view.rival_start());
     if tuning.next_gen {
         fliers.retain(|unit| !orders.held(unit.id));
     }
@@ -1813,18 +1817,7 @@ pub(crate) fn think_keeping(
         )),
         _ => enemy_home,
     };
-    let gather_distance = aim.map_or(tuning.rally_distance, |aim| {
-        self::rally_distance(view, tuning, aim)
-    });
-    let rally_goal = aim.map_or(view.base_center, |home| {
-        let shift = lean_pick(state.lean, 3, (2 * RALLY_SPREAD + 1) as u64) as i32 - RALLY_SPREAD;
-        sideways(
-            toward(view.base_center, home, gather_distance),
-            view.base_center,
-            home,
-            shift,
-        )
-    });
+    let rally_goal = aim.map_or(view.base_center, |aim| rally_toward(view, tuning, state.lean, aim));
     let rally = home_reach
         .and_then(|reach| reach_cell(sim, reach, rally_goal, 6))
         .unwrap_or(rally_goal);
@@ -3016,6 +3009,45 @@ const HOME_RALLY_WAY_PERCENT: i64 = 33;
 /// point and the home guard halfway across the map.
 fn near_base(view: &View, cell: (u16, u16)) -> bool {
     distance_sq(view.base_center, cell) <= 16 * 16
+}
+
+/// The enemy building the army faces: the nearest to `base`, unless the
+/// front it gathers towards now (`current`) is nearly as near. Two rivals
+/// about as far away would otherwise turn the whole army around with each
+/// building either of them adds.
+fn facing_front(
+    buildings: impl Iterator<Item = (u16, u16)>,
+    base: (u16, u16),
+    current: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    let mut nearest: Option<(i32, (u16, u16))> = None;
+    let mut faced: Option<(i32, (u16, u16))> = None;
+    for cell in buildings {
+        let distance = distance_sq(cell, base);
+        if nearest.is_none_or(|(d, _)| distance < d) {
+            nearest = Some((distance, cell));
+        }
+        if faced.is_none_or(|(d, _)| distance < d) && current(cell) {
+            faced = Some((distance, cell));
+        }
+    }
+    let (near, cell) = nearest?;
+    // Another front has to be a fifth nearer to turn the army around.
+    faced
+        .filter(|&(d, _)| i64::from(d) * 16 <= i64::from(near) * 25)
+        .map(|(_, cell)| cell)
+        .or(Some(cell))
+}
+
+/// Where the army gathers to face `aim`, before it is fitted to the ground.
+fn rally_toward(view: &View, tuning: &BrainTuning, lean: u32, aim: (u16, u16)) -> (u16, u16) {
+    let shift = lean_pick(lean, 3, (2 * RALLY_SPREAD + 1) as u64) as i32 - RALLY_SPREAD;
+    sideways(
+        toward(view.base_center, aim, rally_distance(view, tuning, aim)),
+        view.base_center,
+        aim,
+        shift,
+    )
 }
 
 /// How far from the base center towards `home` the army rallies: at least

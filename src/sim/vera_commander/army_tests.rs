@@ -6065,3 +6065,26 @@ fn engineers_walk_to_a_useful_airport_before_riding_to_oil() {
         &ArmyState::default()
     ));
 }
+
+/// Two rivals nearly as far away, as each adds buildings: the distances of
+/// a recorded match, in which the army turned around at every step.
+#[test]
+fn the_army_keeps_its_front_until_another_is_clearly_nearer() {
+    let base = (57, 101);
+    let (north, south) = ((97, 57), (105, 140));
+    let faces_south = |cell: (u16, u16)| cell.1 > base.1;
+    assert_eq!(facing_front([south].into_iter(), base, |_| false), Some(south));
+    assert_eq!(facing_front([north, south].into_iter(), base, faces_south), Some(south));
+    // Its own front may still advance, and a tie break does not turn it.
+    let power = (101, 139);
+    let all = [north, (92, 55), south, power];
+    assert_eq!(facing_front(all.into_iter(), base, faces_south), Some(power));
+    // Without a front yet, or with one clearly nearer, it takes the nearest.
+    assert_eq!(facing_front(all.into_iter(), base, |_| false), Some((92, 55)));
+    let outpost = (75, 75);
+    let all = [north, south, power, outpost];
+    assert_eq!(facing_front(all.into_iter(), base, faces_south), Some(outpost));
+    // The front it faced is gone.
+    assert_eq!(facing_front([north].into_iter(), base, faces_south), Some(north));
+    assert_eq!(facing_front(std::iter::empty(), base, faces_south), None);
+}
