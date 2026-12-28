@@ -1,7 +1,6 @@
 //! Gather idle reinforcements in each connected sea before a sortie. Leave emergencies and nearby contacts to the interceptors.
 use super::*;
 
-const WAIT_FOR_FLEET: u8 = 32;
 const MAX_WAIT: u32 = 2700;
 
 pub(super) fn assemble(

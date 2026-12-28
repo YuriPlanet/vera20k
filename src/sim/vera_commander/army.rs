@@ -121,6 +121,10 @@ pub(crate) use crate::sim::commander_state::{
 // progress, as they do for kill credit (`commander_bridge`).
 use crate::sim::commander_state::{Approach, PROGRESS_CELLS, TeamPosture, TeamReport, TeamRole};
 
+// Shared by the fleet planner and recovery. This is a formation order,
+// even while a ship at its station is in AreaGuard.
+const WAIT_FOR_FLEET: u8 = 32;
+
 const MOVE: u8 = 1;
 const ATTACK_MOVE: u8 = 2;
 const ATTACK: u8 = 3;
