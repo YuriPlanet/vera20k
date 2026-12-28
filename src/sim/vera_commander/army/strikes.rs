@@ -1128,6 +1128,43 @@ pub(super) fn clear_shot(
     false
 }
 
+// A launcher can legally reach the entire map. A player on guard still
+// acquires locally. Bound explicit orders by that same ordinary scan and
+// by the ship's own detection, even when another unit spots the contact.
+pub(super) fn patrol_radius(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    rules: &RuleSet,
+    profiles: &Profiles,
+    ship: &Own,
+) -> Option<i32> {
+    use crate::sim::combat::{combat_weapon, threat_range_leptons};
+    let ty = interner.object_type(ship.type_id, rules)?;
+    let wing = interner.get(ty.spawns.as_deref()?)?;
+    if !profiles.get(wing)?.only_submerged || interner.object_type(wing, rules)?.missile_spawn
+        || !ty.weapon_list.iter().flatten().any(|id| rules.weapon(id).is_some_and(|w| w.spawner && !w.never_use))
+    {
+        return None;
+    }
+    let entity = entities.get(ship.id)?;
+    let slot = |i| combat_weapon::weapon_range(entity, ty, i, entities, rules, interner);
+    let weapon = slot(0).max(slot(1));
+    let guard = threat_range_leptons(ty, 0, weapon, Some(MissionType::Guard));
+    let scan = if guard > 0 { guard } else { weapon };
+    let sensors = i32::from(ty.sensors_sight);
+    let range = if scan > 0 { scan / 256 } else { profiles.get(ship.type_id)?.sight };
+    Some(if sensors > 0 { range.min(sensors) } else { range }.clamp(0, 64))
+}
+
+pub(super) fn approach_cell(from: (u16, u16), target: (u16, u16), radius: i32) -> (u16, u16) {
+    let at = toward(target, from, radius);
+    if distance_sq(at, target) <= radius * radius {
+        at
+    } else {
+        toward(target, from, (radius - 1).max(0))
+    }
+}
+
 // Anti-submarine aircraft have their own launch and rearm cycle. Their
 // parent's ordinary gun gives neither the launch range nor readiness.
 fn patrol_aircraft(
@@ -1167,8 +1204,16 @@ fn patrol_aircraft(
         Some(((!attacked,assigned!=Some(e.id),dist,e.id),e,gun,payload))
     }).min_by_key(|(key,_,_,_)| *key);
     let Some((_,enemy,launcher,payload))=contact else {return false};
+    let Some(mut r) = patrol_radius(sim.entities(), sim.interner(), rules, profiles, ship) else { return false };
+    if launcher.range_leptons > 0 {
+        r = r.min(launcher.range_leptons / 256);
+    }
+    let dist = distance_sq(ship.cell, enemy.cell);
     let wet=|at|counterbattery::same_sea(sim,ship.cell,at);
     if !ready {
+        if assigned != Some(enemy.id) && dist > (r + 2) * (r + 2) {
+            return false;
+        }
         let guns=firing_arcs(view,profiles,hull,false);
         if let Some(at)=escape(ship.cell,&guns,wet) {
             orders.move_to_exact(state,ship,at);
@@ -1181,10 +1226,8 @@ fn patrol_aircraft(
         return true;
     }
     let Some(terrain)=sim.resolved_terrain() else {return false};
-    // The engine understands unlimited launch range. Never chase an
-    // underwater contact into its torpedoes just to bring the deck gun near.
     let target=TargetKind::Entity(enemy.id);
-    if combat::can_fire_at_target(sim.entities(),sim.terrain_objects(),sim.overlay_grid(),
+    if dist <= r * r && combat::can_fire_at_target(sim.entities(),sim.terrain_objects(),sim.overlay_grid(),
         sim.session().binary_frame(),rules,sim.interner(),ship.id,&target,terrain,Some(sim.house_alliances()),
         &line_of_fire::LineOfFireInputs{
             overlay_grid:sim.overlay_grid(),overlay_registry:None,alliances:Some(sim.house_alliances()),
@@ -1194,12 +1237,12 @@ fn patrol_aircraft(
         orders.assign_damage(enemy,payload.saturating_mul(armed as i64));
         return true;
     }
-    // Finite-range variants approach only a safe launch point.
-    let r=(launcher.range_leptons/256).clamp(0,64);
-    if r>0 && distance_sq(ship.cell,enemy.cell)>r*r {
-        let at=toward(enemy.cell,ship.cell,(r-1).max(1));
-        let guns=firing_arcs(view,profiles,hull,false);
-        if wet(at) && clear_water(at,&guns) && safe_course(ship.cell,at,&guns,wet) {
+    if r > 0 && dist > r * r {
+        let at = approach_cell(ship.cell, enemy.cell, r);
+        let guns = firing_arcs(view, profiles, hull, false);
+        // The last safe cell may lie exactly on the one-cell safety margin.
+        if wet(at) && guns.iter().all(|&(gun, reach)| distance_sq(at, gun) >= reach * reach)
+            && safe_course(ship.cell, at, &guns, wet) {
             orders.move_to_exact(state,ship,at);
             return true;
         }
@@ -1919,6 +1962,30 @@ fn anti_submarine_wing_launches_withdraws_and_reengages_after_reload() {
     v.seen=vec![Seen{id:sub,type_id:key("SUB"),kind:Kind::Naval,owner:key("Russians"),
         hp:600,cell:(50,46),cargo:vec![],invulnerable:false,on_bridge:false}];
     let mut state=ArmyState::default();
+    assert_eq!(patrol_radius(sim.entities(), sim.interner(), rules, &profiles, &ship), Some(8));
+    // Both patrol and fleet focus fire must close first. Global engine
+    // launch legality alone must never turn these into direct attacks.
+    for (x, expected) in [(58, MOVE), (55, MOVE), (54, ATTACK)] {
+        v.seen[0].cell.0 = x;
+        sim.entities_mut_for_test().get_mut(sub).unwrap().position.set_rx_for_test(x);
+        for patrol in [false, true] {
+            v.frame += 300;
+            let mut orders = Orders::new(v.owner, 0, v.frame)
+                .with_structure_avoidance(StructureAvoidance::new(&sim, rules, &v, &profiles));
+            if patrol {
+                assert!(reposition(&sim, rules, &v, &profiles, &mut state, &mut orders, &ship));
+            } else {
+                orders.issue_attack(&mut state, &[&ship], sub);
+            }
+            assert_eq!(state.orders[&id].kind, expected, "x={x} patrol={patrol}");
+            if expected == MOVE {
+                assert_eq!(decode_cell_key(state.orders[&id].target), (x - 8, 46));
+                assert_eq!(orders.remaining_hp(&v.seen[0]), 600);
+            }
+        }
+    }
+    v.seen[0].cell.0 = 50;
+    sim.entities_mut_for_test().get_mut(sub).unwrap().position.set_rx_for_test(50);
     for (stage,ready) in [(SpawnSlotState::ReadyDocked,true),(SpawnSlotState::InFlight,false),
         (SpawnSlotState::Reloading,false),(SpawnSlotState::ReadyDocked,true)] {
         v.frame+=300;

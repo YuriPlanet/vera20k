@@ -342,7 +342,15 @@ impl<'a> Orders<'a> {
     }
 
     fn issue_attack_kind(&mut self, state: &mut ArmyState, units: &[&Own], kind: u8, target: u64) {
-        self.issue(state, units, kind, target, None, |attacker_id| {
+        let mut direct = Vec::new();
+        for &unit in units {
+            if let Some(at) = self.avoid.as_ref().and_then(|a| a.patrol_approach(unit, target)) {
+                self.move_to_exact(state, unit, at);
+            } else {
+                direct.push(unit);
+            }
+        }
+        self.issue(state, &direct, kind, target, None, |attacker_id| {
             Command::Attack {
                 attacker_id,
                 target_id: target,

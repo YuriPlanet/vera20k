@@ -61,6 +61,19 @@ pub(crate) struct StructureAvoidance<'a> {
 }
 
 impl<'a> StructureAvoidance<'a> {
+    pub(super) fn patrol_approach(&self, unit: &Own, target: u64) -> Option<(u16, u16)> {
+        if unit.kind != super::Kind::Naval {
+            return None;
+        }
+        let enemy = self.view.contact(target)?;
+        if !self.profiles.get(enemy.type_id)?.underwater {
+            return None;
+        }
+        let r = super::strikes::patrol_radius(self.entities, self.interner, self.rules, self.profiles, unit)?;
+        (distance_sq(unit.cell, enemy.cell) > r * r)
+            .then(|| super::strikes::approach_cell(unit.cell, enemy.cell, r))
+    }
+
     pub(crate) fn new(
         sim: &'a Simulation,
         rules: &'a RuleSet,
