@@ -243,8 +243,41 @@ pub(super) fn navigate<'a>(
     )
 }
 
-// Nearby uncommitted ships can clear a mobile AA screen. Do not divert
-// shore bombardment, a ship already fighting, or another sea's fleet.
+// Do not abandon a local naval fight or a nearly finished building.
+// A distant pursuit or a healthy shore target can wait when the ship
+// can immediately engage the attacker of a passing bomber.
+fn divert(
+    under_fire: bool,
+    reach: i32,
+    distance: i32,
+    old_distance: i32,
+    building: bool,
+    hp: i32,
+    full: i32,
+) -> bool {
+    under_fire
+        && distance <= (reach + 1).pow(2)
+        && (old_distance > (reach + 3).pow(2) || (building && hp > full / 2))
+}
+
+#[test]
+fn only_immediate_cover_interrupts_a_current_attack() {
+    assert!(divert(true, 7, 25, 20, true, 1457, 1500));
+    assert!(divert(true, 7, 64, 60 * 60, false, 290, 800));
+    assert!(!divert(true, 7, 25, 20, true, 80, 1500));
+    assert!(!divert(true, 7, 25, 20, false, 600, 600));
+    assert!(!divert(false, 7, 25, 20, true, 1457, 1500));
+    assert!(!divert(true, 7, 144, 20, true, 1457, 1500));
+}
+
+fn shooting_at(sim: &Simulation, ship: u64, victim: u64) -> bool {
+    sim.entities()
+        .attack_target_of(ship)
+        .and_then(|t| t.object_id())
+        == Some(victim)
+}
+
+// Cover the current leg before assigning uncommitted ships to the fleet.
 pub(super) fn screen(
     sim: &Simulation,
     view: &View,
@@ -278,7 +311,13 @@ pub(super) fn screen(
                                 <= (p.air_range.clamp(1, 64) + 3).pow(2)
                     })
             })
-            .min_by_key(|e| (distance_sq(e.cell, u.cell), e.id))
+            .min_by_key(|e| {
+                (
+                    !shooting_at(sim, e.id, id),
+                    distance_sq(e.cell, u.cell),
+                    e.id,
+                )
+            })
         else {
             continue;
         };
@@ -304,11 +343,21 @@ pub(super) fn screen(
                 {
                     return false;
                 }
-                if sim
+                if let Some(other) = sim
                     .entities()
                     .attack_target_of(s.id)
                     .and_then(|t| t.object_id())
-                    .is_some_and(|other| other != enemy.id && view.contact(other).is_some())
+                    .filter(|&other| other != enemy.id)
+                    .and_then(|other| view.contact(other))
+                    && !divert(
+                        shooting_at(sim, enemy.id, id),
+                        reach,
+                        distance_sq(s.cell, enemy.cell),
+                        distance_sq(s.cell, other.cell),
+                        other.kind.building(),
+                        other.hp,
+                        profiles.get(other.type_id).map_or(i32::MAX, |p| p.hp),
+                    )
                 {
                     return false;
                 }
