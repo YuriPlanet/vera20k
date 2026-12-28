@@ -86,6 +86,8 @@ pub(crate) struct Profile {
     /// Damage per 1000 frames against a ground (or naval) object of each
     /// armor.
     pub vs_ground: [i32; ARMORS],
+    /// Longest ground weapon that actually damages each armor class.
+    pub damaging_range: [i32; ARMORS],
     /// The same without its mind control, which takes no building and no
     /// unit immune to it (`ImmuneToPsionics=`).
     pub vs_plain: [i32; ARMORS],
@@ -575,6 +577,7 @@ impl Profile {
             splash: 0,
             air_splash: 0,
             vs_ground: [0; ARMORS],
+            damaging_range: [0; ARMORS],
             vs_plain: [0; ARMORS],
             immune_psionics: object.immune_to_psionics
                 || object.category == ObjectCategory::Building,
@@ -890,6 +893,9 @@ impl Profile {
                     i32::try_from(value * splash / 100 * latched / 100).unwrap_or(i32::MAX);
                 let air = i32::try_from(value).unwrap_or(i32::MAX);
                 if ag {
+                    if ground > 0 {
+                        profile.damaging_range[armor] = profile.damaging_range[armor].max(range);
+                    }
                     profile.vs_ground[armor] = profile.vs_ground[armor].max(ground);
                     if !warhead.mind_control {
                         profile.vs_plain[armor] = profile.vs_plain[armor].max(ground);

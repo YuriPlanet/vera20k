@@ -511,13 +511,14 @@ fn siege_weight(defenses: i64, share: i64) -> i128 {
 }
 
 // The generic and static-defense signals describe the same job.
-fn siege_opportunity(weighted: i128, original: i128) -> i128 {
-    weighted.max(original.saturating_mul(2))
+fn siege_opportunity(weighted: i128, applied: i128) -> i128 {
+    // Preserve independent modifiers such as veteran training.
+    if applied >= 200 { weighted } else { weighted.saturating_mul(200) / applied }
 }
 
 fn ambush_target(gun: &Profile, target: &Profile) -> bool {
     target.kind == Kind::Vehicle && target.hits_ground()
-        && gun.ground_range > target.ground_range && gun.rate_vs(target) > 0
+        && gun.damaging_range[target.armor] > target.ground_range && gun.rate_vs(target) > 0
 }
 
 fn ambush_choice(score: i128, line: i128) -> i128 {
@@ -1220,10 +1221,11 @@ pub(crate) fn plan_with_roster(
             scratch_with.clone_from(army);
             scratch_with.add(type_id, profile, profile.hp);
             let mut score = worth(&scratch_with, situation, base, profile.speed, cost, profiles);
-            let score_before_siege = score;
+            let mut siege_applied = 100;
             if situation.siege_pressure && situation.enemy_static.value >= 3000 {
                 if is_siege_breaker(profile) && siege_share < 35 {
-                    score = score * siege_weight(situation.enemy_static.value, siege_share) / 100;
+                    siege_applied = siege_weight(situation.enemy_static.value, siege_share);
+                    score = score * siege_applied / 100;
                 } else if profile.rate_vs_buildings() == 0
                     && !profile.hits_air()
                     && siege_share < 30
@@ -1344,7 +1346,8 @@ pub(crate) fn plan_with_roster(
                 && siege_share < 30
                 && is_siege_breaker(profile)
             {
-                entry.0 = siege_opportunity(entry.0, score_before_siege);
+                let applied = if entry.3.is_some() { 100 } else { siege_applied };
+                entry.0 = siege_opportunity(entry.0, applied);
             } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
                 entry.0 = entry.0.saturating_mul(2);
             }
