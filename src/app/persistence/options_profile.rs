@@ -896,9 +896,10 @@ impl RetailOptionsProfile {
     }
 
     /// Whether distance and the camera's height shape the battle's sound
-    /// (`[VERA] DistanceSound=`); off, it is the original's.
-    pub fn distance_sound(&self) -> bool {
-        self.distance_sound
+    /// (`[VERA] DistanceSound=`); off, it is the original's. Captures keep the
+    /// original's, which retail comparisons check.
+    pub fn plays_distance_sound(&self, capture: Option<&CapturePresentation>) -> bool {
+        capture.is_none() && self.distance_sound
     }
 
     /// `OptionsClass::Set_Score_Volume` at `0x005FA4A0` stores an upper-only
@@ -3146,8 +3147,11 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert_eq!(load.retained_profile.sidebar, SidebarSize::Large);
         assert!(!load.retained_profile.yr_original_style);
         assert!(!load.retained_profile.mix_edition_playlists);
-        // Distance shapes the sound until the player turns it off.
-        assert!(load.retained_profile.distance_sound);
+        // Distance shapes the sound until the player turns it off, and never
+        // in a capture.
+        let capture = CapturePresentation::default();
+        assert!(load.retained_profile.plays_distance_sound(None));
+        assert!(!load.retained_profile.plays_distance_sound(Some(&capture)));
         assert!(!load.retained_profile.skip_intro);
         assert!(load.retained_profile.shift_queue);
         assert!(load.retained_profile.solo_skirmish);
@@ -3201,7 +3205,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         );
         assert!(reread.retained_profile.yr_original_style);
         assert!(reread.retained_profile.mix_edition_playlists);
-        assert!(!reread.retained_profile.distance_sound);
+        assert!(!reread.retained_profile.plays_distance_sound(None));
         assert!(reread.retained_profile.skip_intro);
         assert!(reread.retained_profile.show_string_keys);
         assert!(reread.retained_profile.shift_queue);

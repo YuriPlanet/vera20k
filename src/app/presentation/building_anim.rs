@@ -48,7 +48,7 @@ pub fn sound_listener(
         origin_x: match_state.input.camera_x() + origin.0,
         origin_y: match_state.input.camera_y() + origin.1,
         zoom: match_state.input.zoom_level(),
-        distance_sound: settings.distance_sound(),
+        distance_sound: settings.plays_distance_sound(platform.capture.choices()),
     }
 }
 
