@@ -1462,32 +1462,97 @@ fn another_ship_passing_closer_does_not_swap_the_escort() {
 fn a_destroyer_follows_astern_in_a_one_cell_channel() {
     let mut f = Field::new();
     crate::sim::arena_fixture::flood(&mut f.sim, &f.rules, 64, (1..62).map(|x| (x, 24)));
-    let ship = |id, name: &str, x| Own {
-        type_id: f.key(name),
-        kind: Kind::Naval,
-        cell: (x, 24),
-        ..f.tank(id)
+    let run = |state: &mut ArmyState, x, y, frame| {
+        let ship = |id, name: &str, x| Own {
+            type_id: f.key(name),
+            kind: Kind::Naval,
+            cell: (x, 24),
+            ..f.tank(id)
+        };
+        let view = huts_view(
+            frame,
+            vec![ship(1, "LAUNCHER", x), ship(2, "SCREEN", y)],
+            vec![],
+        );
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let group: Vec<_> = view.army().collect();
+        escorts::advance(
+            &f.sim,
+            &view,
+            &f.profiles,
+            state,
+            &mut orders,
+            &group,
+            &BTreeMap::new(),
+            (36, 24),
+        );
+        let held = orders.held(2);
+        let issued = orders.groups().len();
+        orders.attack_move(state, &group, (36, 24));
+        (held, issued)
     };
-    let view = huts_view(
-        1000,
-        vec![ship(1, "LAUNCHER", 24), ship(2, "SCREEN", 18)],
-        vec![],
+    let mut state = ArmyState::default();
+    assert_eq!(run(&mut state, 24, 18, 1000), (true, 1));
+    assert_eq!(decode_cell_key(state.orders[&2].target), (22, 24));
+    assert_eq!(run(&mut state, 25, 22, 1015), (true, 0));
+    assert_eq!(run(&mut state, 26, 22, 1030), (true, 0));
+    assert_eq!(state.orders[&2].kind, MOVE);
+    let mut ahead = ArmyState::default();
+    assert_eq!(run(&mut ahead, 24, 26, 1000), (false, 0));
+    assert_eq!(ahead.orders[&2].kind, ATTACK_MOVE);
+    assert_eq!(decode_cell_key(ahead.orders[&2].target), (36, 24));
+}
+
+#[test]
+fn a_diagonal_escort_keeps_its_position_while_the_ship_waits() {
+    let mut f = Field::new();
+    crate::sim::arena_fixture::flood(
+        &mut f.sim,
+        &f.rules,
+        64,
+        (1..62).flat_map(|y| (1..62).map(move |x| (x, y))),
     );
     let mut state = ArmyState::default();
-    let mut orders = Orders::new(view.owner, 1, view.frame);
-    let group: Vec<_> = view.army().collect();
-    escorts::advance(
-        &f.sim,
-        &view,
-        &f.profiles,
-        &mut state,
-        &mut orders,
-        &group,
-        &BTreeMap::new(),
-        (36, 24),
-    );
-    assert!(orders.held(2));
-    assert_eq!(decode_cell_key(state.orders[&2].target), (22, 24));
+    let mut run = |cell, gun, goal, frame| {
+        let ship = |id, name: &str, cell| Own {
+            type_id: f.key(name),
+            kind: Kind::Naval,
+            cell,
+            ..f.tank(id)
+        };
+        let view = huts_view(
+            frame,
+            vec![ship(1, "LAUNCHER", gun), ship(2, "SCREEN", cell)],
+            vec![],
+        );
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let group: Vec<_> = view.army().collect();
+        escorts::advance(
+            &f.sim,
+            &view,
+            &f.profiles,
+            &mut state,
+            &mut orders,
+            &group,
+            &BTreeMap::new(),
+            goal,
+        );
+        assert!(orders.held(2));
+        assert_eq!(state.orders[&2].kind, MOVE);
+        (
+            orders.groups().len(),
+            decode_cell_key(state.orders[&2].target),
+        )
+    };
+    let (count, slot) = run((20, 25), (24, 24), (36, 36), 1000);
+    assert_eq!(count, 1);
+    assert_eq!(distance_sq(slot, (24, 24)), 26);
+    assert_eq!(run(slot, (24, 24), (36, 36), 1015), (0, slot));
+    // The bombardment ship can stop to fire short of its final approach.
+    // Keep the screen close when an old position is now too far astern.
+    let (count, next) = run(slot, (26, 24), (27, 24), 1030);
+    assert_eq!(count, 1);
+    assert!(distance_sq(next, (26, 24)) <= 25);
 }
 
 #[test]
