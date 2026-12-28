@@ -45,6 +45,29 @@ fn priority(sim: &Simulation, rules: &RuleSet, owner: InternedId, id: u64) -> Op
     }
 }
 
+// A dry cell within a few tiles of the target can be on the wrong bank.
+// Use the same access as the infantry guarding a captured site.
+pub(in super::super) fn site_reach(
+    sim: &Simulation,
+    zone: MovementZone,
+    site: Cell,
+) -> Option<Reach> {
+    let map = sim.zone_grid()?.map_for(zone)?;
+    let component = crate::sim::commander_bridge::income_post_access(map, site)?;
+    Some(Reach::new(zone, component))
+}
+
+pub(super) fn can_walk_to_site(
+    sim: &Simulation,
+    profiles: &Profiles,
+    engineer: &Own,
+    cell: Cell,
+) -> bool {
+    sim.zone_grid().is_none()
+        || reach_of(sim, profiles, engineer)
+            .is_some_and(|foot| site_reach(sim, foot.zone(), cell) == Some(foot))
+}
+
 // A walking engineer on the target bank gets first refusal. Being close
 // on the opposite side of a narrow channel is not sufficient.
 fn local_engineer(sim: &Simulation, view: &View, state: &ArmyState, id: u64, cell: Cell) -> bool {
@@ -57,7 +80,7 @@ fn local_engineer(sim: &Simulation, view: &View, state: &ArmyState, id: u64, cel
             && state.hut_trips.get(&u.id).is_none_or(|t| t.hut == id)
             && distance_sq(u.cell, cell) < 100
             && reach_at(sim, MovementZone::Infantry, u.cell)
-                .is_some_and(|r| reaches(sim, r, cell, 3))
+                .is_some_and(|r| site_reach(sim, r.zone(), cell) == Some(r))
     })
 }
 
@@ -74,7 +97,7 @@ pub(crate) fn needs_crossing(
         priority(sim, rules, view.owner, id).is_some()
             && safe(view, c)
             && !hut_given_up(state, id, view.frame)
-            && !reaches(sim, home, c, 3)
+            && site_reach(sim, home.zone(), c).is_some_and(|target| target != home)
             && !local_engineer(sim, view, state, id, c)
     })
 }
@@ -210,7 +233,8 @@ fn landing(
     car: &Own,
     goal: Cell,
 ) -> Option<Cell> {
-    landing_near(sim, view, profiles, car, goal, None, None)
+    let side = site_reach(sim, MovementZone::Infantry, goal)?;
+    landing_near(sim, view, profiles, car, (goal, side), None, None)
 }
 
 fn landing_near(
@@ -218,7 +242,7 @@ fn landing_near(
     view: &View,
     profiles: &Profiles,
     car: &Own,
-    goal: Cell,
+    (goal, side): (Cell, Reach),
     preferred: Option<Cell>,
     blocked: Option<Cell>,
 ) -> Option<Cell> {
@@ -243,7 +267,7 @@ fn landing_near(
         blocked.is_none_or(|old| distance_sq(c, old) > 4)
             && (flying || road.is_some_and(|r| reaches(sim, r, c, 0)))
             && reach_at(sim, MovementZone::Normal, c).is_some()
-            && reach_at(sim, MovementZone::Infantry, c).is_some_and(|r| reaches(sim, r, goal, 2))
+            && reach_at(sim, MovementZone::Infantry, c) == Some(side)
             && !view
                 .own
                 .iter()
@@ -277,19 +301,21 @@ pub(super) fn return_passenger(
         .filter(|o| o.kind == MOVE)
         .map(|o| decode_cell_key(o.target))
         .filter(|&cell| distance_sq(cell, home) <= 72);
-    let next = landing_near(
-        sim,
-        view,
-        profiles,
-        car,
-        home,
-        previous,
-        waiting.map(|_| car.cell),
-    );
+    let side = infantry_reach_near(sim, home);
+    let next = side.and_then(|side| {
+        landing_near(
+            sim,
+            view,
+            profiles,
+            car,
+            (home, side),
+            previous,
+            waiting.map(|_| car.cell),
+        )
+    });
     let point = next.unwrap_or(home);
     let ashore = reach_at(sim, MovementZone::Normal, car.cell).is_some()
-        && reach_at(sim, MovementZone::Infantry, car.cell)
-            .is_some_and(|r| reaches(sim, r, point, 3));
+        && side.is_some_and(|r| reach_at(sim, MovementZone::Infantry, car.cell) == Some(r));
     let near = overdue
         && distance_sq(car.cell, home) <= 64
         && (car.mission != Some(MissionType::Move) || previous.is_none());
@@ -355,7 +381,7 @@ pub(super) fn preferred_power(
                 .is_none_or(|ride| ride.returning || ride.target != id)
                 && !hut_given_up(state, id, view.frame)
                 && !state.hut_trips.values().any(|trip| trip.hut == id)
-                && reaches(sim, foot, cell, 3)
+                && site_reach(sim, foot.zone(), cell) == Some(foot)
                 && super::super::safe_for_engineer(view, true, cell)
         })
         .min_by_key(|&&(id, cell)| {
@@ -397,7 +423,7 @@ fn plan(
             if preferred.is_some_and(|best| best != id) {
                 continue;
             }
-            let walk = reaches(sim, foot, c, 3);
+            let walk = site_reach(sim, foot.zone(), c) == Some(foot);
             let dist = distance_sq(eng.cell, c);
             let rank = priority(sim, rules, view.owner, id);
             if (walk && dist < 35 * 35)
@@ -532,10 +558,11 @@ pub(super) fn manage_tech_ride(
                 state.hut_fails.push((ride.target, view.frame));
             }
         }
-        if let (Some(point), Some(destination)) = (dest, goal) {
+        if let Some(point) = dest {
+            // Arrival tolerance must not permit an unload across the channel.
             let ashore = reach_at(sim, MovementZone::Normal, car.cell).is_some()
                 && reach_at(sim, MovementZone::Infantry, car.cell)
-                    .is_some_and(|r| reaches(sim, r, destination, 3));
+                    .is_some_and(|r| reaches(sim, r, point, 0));
             if ashore && distance_sq(car.cell, point) <= 4 {
                 if car.mission != Some(MissionType::Unload) {
                     orders.unload(car.id);
@@ -551,7 +578,7 @@ pub(super) fn manage_tech_ride(
         .filter(|e| !e.in_team && !orders.held(e.id))
     {
         if ride.loaded {
-            if let Some(cell) = goal.filter(|&at| unit_reaches(sim, profiles, eng, at, 3)) {
+            if let Some(cell) = goal.filter(|&at| can_walk_to_site(sim, profiles, eng, at)) {
                 orders.capture(state, eng, ride.target);
                 state.hut_trips.insert(
                     eng.id,
@@ -604,6 +631,9 @@ pub(super) fn manage_tech_ride(
     orders.hold(car.id);
     state.tech_ride = Some(ride);
 }
+
+#[cfg(all(test, tests_sim_commander))]
+mod channel_tests;
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
