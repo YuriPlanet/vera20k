@@ -277,6 +277,9 @@ impl PlatformWindow {
     pub fn set_visible(&self, visible: bool) {
         if let Some(window) = self.winit() {
             window.set_visible(visible);
+            if visible {
+                window.focus_window();
+            }
         }
     }
 

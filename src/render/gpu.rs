@@ -165,6 +165,17 @@ impl GpuFrame {
     }
 }
 
+/// A second window's swapchain sharing this context's device and pipelines.
+/// It backs the startup recovery dialog, the one modal window drawn outside
+/// the game's main window.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub struct ModalSurface {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    /// Keeps the winit window alive as long as its swapchain exists.
+    _window: Arc<Window>,
+}
+
 /// Derived render target for an explicitly hidden diagnostic window.
 struct CaptureTarget {
     texture: wgpu::Texture,
@@ -258,6 +269,9 @@ pub struct GpuContext {
     window: Option<Arc<Window>>,
     /// The logical GPU device — used to create buffers, textures, pipelines.
     device: wgpu::Device,
+    /// The selected adapter, kept so a second window (the startup recovery
+    /// dialog) can configure a swapchain on the same device.
+    adapter: wgpu::Adapter,
     /// The command queue — used to submit render commands to the GPU.
     queue: super::frame_handoff::HandoffQueue,
     /// Current surface configuration (format, size, present mode).
@@ -395,6 +409,7 @@ impl GpuContext {
             instance,
             window: None,
             device,
+            adapter,
             queue,
             config,
             surface_format: format,
@@ -615,7 +630,8 @@ impl GpuContext {
             feature = "wasm",
             target_arch = "wasm32",
             target_os = "unknown"
-        )) || gl_fallback || needs_srgb_frame;
+        )) || gl_fallback
+            || needs_srgb_frame;
         let required_surface_usages = if present_offscreen {
             wgpu::TextureUsages::RENDER_ATTACHMENT
         } else {
@@ -755,6 +771,7 @@ impl GpuContext {
             instance,
             window: Some(window),
             device,
+            adapter,
             queue,
             config,
             surface_format,
@@ -807,6 +824,81 @@ impl GpuContext {
     pub fn encode_color_vision(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture) {
         self.color_vision
             .encode(&self.device, &self.queue, encoder, target);
+    }
+
+    /// Create a swapchain for a second window (the startup recovery dialog)
+    /// that draws through this context's device and surface format. Returns
+    /// `None` when this context cannot present a second window directly
+    /// (capture, browser offscreen presenter, or a surface format the pipeline
+    /// does not target); the caller then keeps the in-window status card.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn create_modal_surface(
+        &self,
+        window: Arc<Window>,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<ModalSurface>> {
+        if self.capture_target.is_some() || self.web_present.is_some() {
+            return Ok(None);
+        }
+        let surface = self
+            .instance
+            .create_surface(window.clone())
+            .context("create startup dialog surface")?;
+        let caps = surface.get_capabilities(&self.adapter);
+        if caps.formats.is_empty() || !caps.formats.contains(&self.surface_format) {
+            return Ok(None);
+        }
+        let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+            wgpu::CompositeAlphaMode::Opaque
+        } else {
+            caps.alpha_modes[0]
+        };
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else {
+            caps.present_modes[0]
+        };
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: self.surface_format,
+            width: width.max(1),
+            height: height.max(1),
+            present_mode,
+            alpha_mode,
+            view_formats: Vec::new(),
+            desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        surface.configure(&self.device, &config);
+        Ok(Some(ModalSurface {
+            surface,
+            config,
+            _window: window,
+        }))
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn resize_modal_surface(&self, modal: &mut ModalSurface, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        self.handoff.waiter().wait();
+        modal.config.width = width;
+        modal.config.height = height;
+        modal.surface.configure(&self.device, &modal.config);
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn acquire_modal_frame(&self, modal: &ModalSurface) -> Result<Option<GpuFrame>> {
+        self.handoff.waiter().wait();
+        acquire_with_recovery(|recovery| {
+            if recovery.is_some() {
+                modal.surface.configure(&self.device, &modal.config);
+            }
+            Ok(modal.surface.get_current_texture())
+        })
+        .map(|frame| frame.map(GpuFrame::from_surface))
     }
 
     /// Finish and submit `encoder`, then present `frame`, on the hand-off
@@ -2019,9 +2111,18 @@ mod tests {
         use wgpu::TextureFormat::*;
         for linear in [Rgba8Unorm, Bgra8Unorm] {
             let native = linear.add_srgb_suffix();
-            assert_eq!(super::window_format(&[linear, native], true).unwrap(), (native, false));
-            assert_eq!(super::window_format(&[Rgba16Float, linear], true).unwrap(), (linear, true));
-            assert_eq!(super::window_format(&[linear], false).unwrap(), (linear, false));
+            assert_eq!(
+                super::window_format(&[linear, native], true).unwrap(),
+                (native, false)
+            );
+            assert_eq!(
+                super::window_format(&[Rgba16Float, linear], true).unwrap(),
+                (linear, true)
+            );
+            assert_eq!(
+                super::window_format(&[linear], false).unwrap(),
+                (linear, false)
+            );
         }
         assert!(super::window_format(&[Rgba16Float], true).is_err());
         assert!(super::window_format(&[], true).is_err());
