@@ -13,7 +13,7 @@ use crate::net::udp::{LanUdpTransport, UdpBindConfig};
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
 use anyhow::{Result, ensure};
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr};
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -44,7 +44,7 @@ pub fn followed_user<'a>(
 
 /// Bind and configure the authenticated UDP relay socket for an admitted start.
 pub fn build_relay_transport(
-    address: SocketAddrV4,
+    address: SocketAddr,
     gateway: Option<String>,
     grant: DecodedRelayGrant,
     user_count: usize,
@@ -60,7 +60,7 @@ pub fn build_relay_transport(
             timeout: 600,
         },
     );
-    let any = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0);
+    let any = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
     let mut transport = LanUdpTransport::bind(
         UdpBindConfig {
             primary: any,

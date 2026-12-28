@@ -50,10 +50,16 @@ impl LanSocket {
         SocketAddrV4::new(Ipv4Addr::from(local_address(self.id)), self.port).into()
     }
 
-    pub fn send_to(&self, bytes: &[u8], endpoint: SocketAddrV4) -> io::Result<usize> {
+    pub fn send_to(&self, bytes: &[u8], endpoint: SocketAddr) -> io::Result<usize> {
         if bytes.is_empty() || bytes.len() > vera20k_relay_protocol::MAX_DATAGRAM {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        let SocketAddr::V4(endpoint) = endpoint else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "browser LAN peers use virtual IPv4 addresses",
+            ));
+        };
         match send(self.id, endpoint.ip().to_bits(), endpoint.port(), bytes) {
             0 => Ok(bytes.len()),
             1 => Err(io::ErrorKind::WouldBlock.into()),

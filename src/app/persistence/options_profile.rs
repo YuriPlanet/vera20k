@@ -309,6 +309,9 @@ pub struct RetailOptionsProfile {
     /// ([`crate::rules::personal_rules::PersonalRules::set_terrain_deformation`]).
     /// Off by default.
     terrain_deformation: bool,
+    /// `[VERA] CheatRpc=`: start the local JSON-RPC endpoint automatically when
+    /// an offline cheat match begins.
+    cheat_rpc: bool,
     /// `[VERA] SkirmishCheats=` enables the command line in offline skirmish.
     skirmish_cheats: bool,
     /// `[VERA] SuperweaponLimit=`: the skirmish Game Options' Superweapon Limit.
@@ -686,6 +689,7 @@ impl Default for RetailOptionsProfile {
             unit_rebalance: false,
             dropship_loadout: false,
             retail_pathfinding: false,
+            cheat_rpc: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
             production_queue_limit: 0,
@@ -757,7 +761,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 93 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 94 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1085,6 +1089,7 @@ impl RetailOptionsProfile {
             self.terrain_deformation =
                 vera.read_bool("TerrainDeformation", self.terrain_deformation);
             self.skirmish_cheats = vera.read_bool("SkirmishCheats", self.skirmish_cheats);
+            self.cheat_rpc = vera.read_bool("CheatRpc", self.cheat_rpc);
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
             );
@@ -1578,6 +1583,7 @@ impl RetailOptionsProfile {
                     "SkirmishCheats",
                     format_bool(self.skirmish_cheats).to_string(),
                 ),
+                ("CheatRpc", format_bool(self.cheat_rpc).to_string()),
                 ("AutoRepair", format_bool(self.auto_repair).to_string()),
                 ("RA2Mode", format_bool(self.ra2_mode).to_string()),
                 (
@@ -1983,6 +1989,9 @@ impl RetailOptionsProfile {
     }
     pub fn skirmish_cheats(&self) -> bool {
         self.launch_cheats.unwrap_or(self.skirmish_cheats)
+    }
+    pub fn cheat_rpc_default(&self) -> bool {
+        self.skirmish_cheats() && self.cheat_rpc
     }
     pub fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
@@ -3224,6 +3233,23 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             written.contains("SkipIntro=yes") && !written.contains("SkipStartupLogo"),
             "{written}"
         );
+    }
+
+    #[test]
+    fn cheat_rpc_requires_opt_in_and_preserves_other_profile_settings() {
+        let startup = RetailStartupOptions::default();
+        for input in ["", "SkirmishCheats=yes", "CheatRpc=yes"] {
+            let settings = format!("[VERA]\n{input}\n");
+            assert!(!load_snapshot(&startup, settings.as_bytes()).retained_profile.cheat_rpc_default());
+        }
+        let settings = b"[VERA]\nSkirmishCheats=yes\nCheatRpc=yes\nMultiModMode=yes\nDistanceSound=no\n";
+        let profile = load_snapshot(&startup, settings).retained_profile;
+        assert!(profile.cheat_rpc_default());
+        let saved = profile.transform_settings(b"");
+        let loaded = load_snapshot(&startup, &saved).retained_profile;
+        assert!(loaded.cheat_rpc_default());
+        assert!(loaded.multi_mod_mode());
+        assert!(!loaded.plays_distance_sound(None));
     }
 
     #[test]

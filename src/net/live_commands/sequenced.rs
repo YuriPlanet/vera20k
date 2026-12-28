@@ -914,7 +914,7 @@ impl SequencedSession {
             houses[usize::from(source)] = Some(local_house);
         }
         for (house, endpoint) in transport.connections().peers() {
-            let source = vera20k_relay_protocol::endpoint_peer(endpoint)
+            let source = crate::net::udp::relay_peer_source(endpoint)
                 .ok_or(StartupError::InvalidAdmission)?;
             houses[usize::from(source)] =
                 Some(i8::try_from(house).map_err(|_| StartupError::InvalidAdmission)?);

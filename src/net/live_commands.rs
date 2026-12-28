@@ -15,7 +15,7 @@
 //! exchange and the current post-Logic visit while the client services its UI.
 
 use std::io;
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 use std::num::NonZeroU32;
 
 pub mod automation;
@@ -144,7 +144,7 @@ pub enum LiveCommandError {
     #[error("remote House {house_id} has no direct endpoint: {endpoint}")]
     UnboundPeer {
         house_id: i32,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
     },
     #[error("MaxAhead must be nonnegative, got {0}")]
     InvalidMaxAhead(i32),
@@ -276,7 +276,7 @@ impl LiveCommandSession {
                 .ok_or(LiveCommandError::InvalidRemoteHouse(id))?;
             if endpoint.port() == 0
                 || endpoint.ip().is_unspecified()
-                || endpoint.ip().is_broadcast()
+                || crate::net::udp::is_broadcast_address(endpoint)
                 || endpoint.ip().is_multicast()
             {
                 return Err(LiveCommandError::UnboundPeer {
@@ -363,11 +363,11 @@ impl LiveCommandSession {
     /// fails. Orders already queued are ordinary commands and stay.
     pub fn retire_automation_authority(&mut self) { self.automation_lease.revoke(); }
 
-    pub fn primary_addr(&self) -> io::Result<SocketAddrV4> {
+    pub fn primary_addr(&self) -> io::Result<SocketAddr> {
         self.transport.primary_addr()
     }
 
-    pub fn alternate_addr(&self) -> io::Result<SocketAddrV4> {
+    pub fn alternate_addr(&self) -> io::Result<SocketAddr> {
         self.transport.alternate_addr()
     }
 
@@ -657,7 +657,7 @@ impl LiveCommandSession {
 
     pub fn renew_relay(
         &mut self,
-        address: SocketAddrV4,
+        address: SocketAddr,
         ticket: &[u8],
         key: [u8; 32],
         payload_key: [u8; 32],
@@ -738,7 +738,7 @@ impl LiveCommandSession {
     pub fn send_terminal_global(
         &mut self,
         payload: &[u8],
-        recipients: &[SocketAddrV4],
+        recipients: &[SocketAddr],
     ) -> io::Result<()> {
         self.transport.send_terminal_global(payload, recipients)
     }

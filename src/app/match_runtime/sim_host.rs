@@ -1115,8 +1115,8 @@ mod tests {
     fn copilot_host_needs_the_rooms_agreement_on_a_lan() {
         use crate::net::{live_commands::{StartupAgreement,LiveCommandSession,LiveCommandMode},
             reliable::{LanConnectionConfig,LanConnections,RetryTiming},udp::{LanUdpTransport,UdpBindConfig}};
-        use std::{net::{Ipv4Addr,SocketAddrV4},num::NonZeroU32};
-        let bind=SocketAddrV4::new(Ipv4Addr::LOCALHOST,0);
+        use std::{net::{Ipv4Addr,SocketAddr},num::NonZeroU32};
+        let bind=SocketAddr::from((Ipv4Addr::LOCALHOST,0));
         let transport=LanUdpTransport::bind(UdpBindConfig {primary:bind,alternate:bind},
             LanConnections::new(LanConnectionConfig::default(),RetryTiming::LAN_GUEST_COMPLETED_GLOBAL)).unwrap();
         let rate=NonZeroU32::new(5).unwrap();

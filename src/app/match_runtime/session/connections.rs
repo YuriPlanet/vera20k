@@ -3,7 +3,7 @@
 //! (lobby return, WOL room return, LAN rejoin, cooperative rematch seat).
 
 use crate::skirmish_launch::SkirmishHumanSlot;
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use super::{
     ConnectionWatcher, LanRoomRejoin, MatchSession, NetworkPhase, NetworkReturnContext,
@@ -178,7 +178,7 @@ impl MatchSession {
     /// launch still identifies the House it initially follows.
     pub fn admit_local_network_watcher(
         &mut self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
     ) -> anyhow::Result<()> {
         let Some(watching) = self.network_watching_sources_mut() else {
             anyhow::bail!("watch admission requires an active setup or match");
@@ -210,7 +210,7 @@ impl MatchSession {
         .any(|source| source.local)
     }
 
-    pub fn disconnect_network_watcher(&mut self, endpoint: SocketAddrV4) -> bool {
+    pub fn disconnect_network_watcher(&mut self, endpoint: SocketAddr) -> bool {
         let Some(watching) = self.network_watching_sources_mut() else {
             return false;
         };
