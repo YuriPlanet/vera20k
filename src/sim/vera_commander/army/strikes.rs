@@ -1128,33 +1128,7 @@ pub(super) fn clear_shot(
     false
 }
 
-// A launcher can legally reach the entire map. A player on guard still
-// acquires locally. Bound explicit orders by that same ordinary scan and
-// by the ship's own detection, even when another unit spots the contact.
-pub(super) fn patrol_radius(
-    entities: &crate::sim::entity_store::EntityStore,
-    interner: &crate::sim::intern::StringInterner,
-    rules: &RuleSet,
-    profiles: &Profiles,
-    ship: &Own,
-) -> Option<i32> {
-    use crate::sim::combat::{combat_weapon, threat_range_leptons};
-    let ty = interner.object_type(ship.type_id, rules)?;
-    let wing = interner.get(ty.spawns.as_deref()?)?;
-    if !profiles.get(wing)?.only_submerged || interner.object_type(wing, rules)?.missile_spawn
-        || !ty.weapon_list.iter().flatten().any(|id| rules.weapon(id).is_some_and(|w| w.spawner && !w.never_use))
-    {
-        return None;
-    }
-    let entity = entities.get(ship.id)?;
-    let slot = |i| combat_weapon::weapon_range(entity, ty, i, entities, rules, interner);
-    let weapon = slot(0).max(slot(1));
-    let guard = threat_range_leptons(ty, 0, weapon, Some(MissionType::Guard));
-    let scan = if guard > 0 { guard } else { weapon };
-    let sensors = i32::from(ty.sensors_sight);
-    let range = if scan > 0 { scan / 256 } else { profiles.get(ship.type_id)?.sight };
-    Some(if sensors > 0 { range.min(sensors) } else { range }.clamp(0, 64))
-}
+use crate::sim::commander_bridge::anti_sub_patrol_radius;
 
 pub(super) fn approach_cell(from: (u16, u16), target: (u16, u16), radius: i32) -> (u16, u16) {
     let at = toward(target, from, radius);
@@ -1204,7 +1178,7 @@ fn patrol_aircraft(
         Some(((!attacked,assigned!=Some(e.id),dist,e.id),e,gun,payload))
     }).min_by_key(|(key,_,_,_)| *key);
     let Some((_,enemy,launcher,payload))=contact else {return false};
-    let Some(mut r) = patrol_radius(sim.entities(), sim.interner(), rules, profiles, ship) else { return false };
+    let Some(mut r) = anti_sub_patrol_radius(sim.entities(), sim.interner(), rules, ship.id) else { return false };
     if launcher.range_leptons > 0 {
         r = r.min(launcher.range_leptons / 256);
     }
@@ -1962,7 +1936,7 @@ fn anti_submarine_wing_launches_withdraws_and_reengages_after_reload() {
     v.seen=vec![Seen{id:sub,type_id:key("SUB"),kind:Kind::Naval,owner:key("Russians"),
         hp:600,cell:(50,46),cargo:vec![],invulnerable:false,on_bridge:false}];
     let mut state=ArmyState::default();
-    assert_eq!(patrol_radius(sim.entities(), sim.interner(), rules, &profiles, &ship), Some(8));
+    assert_eq!(anti_sub_patrol_radius(sim.entities(), sim.interner(), rules, ship.id), Some(8));
     // Both patrol and fleet focus fire must close first. Global engine
     // launch legality alone must never turn these into direct attacks.
     for (x, expected) in [(58, MOVE), (55, MOVE), (54, ATTACK)] {

@@ -1801,3 +1801,41 @@ fn a_conversion_without_phobos_keeps_the_old_pool() {
     convert(&mut sim, &rules, unit, "V3X");
     assert_eq!(pool(&sim, unit), before);
 }
+
+#[test]
+fn a_vera_patrol_does_not_relaunch_against_a_distant_old_contact() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    crate::sim::arena_fixture::flood(&mut sim, rules, 96,
+        (32..70).flat_map(|x| (32..70).map(move |y| (x,y))));
+    let ship = sim.spawn_object("DEST", "Americans", 40, 46, 0, rules).unwrap();
+    let sub = sim.spawn_object("SUB", "Russians", 58, 46, 0, rules).unwrap();
+    let owner = sim.interner().get("Americans").unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.set_country_for_test(Some(owner));
+    house.set_is_human_for_test(false);
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+    let out = |sim: &Simulation| crate::sim::commander_bridge::out_of_patrol_range(sim, rules, ship, sub);
+    assert!(out(&sim));
+    sim.substrate.update_spawn_manager(ship, |m| {
+        m.set_current_target_for_test(Some(TargetKind::Entity(sub)));
+        m.set_update_timer_for_test(CdTimer::default());
+        m.set_spawn_timer_for_test(CdTimer::default());
+        m.set_mode_for_test(SpawnManagerMode::Launching);
+    });
+    spawn_manager_ai(&mut sim, rules, ship, &mut FrameEffects::default());
+    let m = sim.substrate.spawn_manager(ship).unwrap();
+    assert_eq!(m.current_target(),None);
+    assert_eq!(m.slots()[0].state(), SpawnSlotState::ReadyDocked);
+    sim.houses_mut_for_test().get_mut(&owner).unwrap().set_is_human_for_test(true);
+    assert!(!out(&sim));
+    sim.houses_mut_for_test().get_mut(&owner).unwrap().set_is_human_for_test(false);
+    sim.entities_mut_for_test().get_mut(sub).unwrap().position.set_rx_for_test(48);
+    assert!(!out(&sim));
+}

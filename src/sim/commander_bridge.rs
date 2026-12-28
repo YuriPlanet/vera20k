@@ -33,6 +33,50 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{FrameEffects, Simulation, TypeTechLevels};
 
+/// Local engagement radius shared by explicit orders and automatic
+/// relaunches. The engine's unlimited launcher remains legal for players.
+pub fn anti_sub_patrol_radius(
+    entities: &EntityStore, interner: &StringInterner, rules: &RuleSet, ship: u64,
+) -> Option<i32> {
+    use crate::sim::combat::{combat_weapon, threat_range_leptons};
+    use crate::sim::mission::MissionType;
+    let entity = entities.get(ship)?;
+    let ty = interner.object_type(entity.type_ref(), rules)?;
+    let wing = interner.object_type(interner.get(ty.spawns.as_deref()?)?, rules)?;
+    // NavalTargeting=2 is the submerged-only target policy.
+    if !ty.naval || wing.naval_targeting != 2 || wing.missile_spawn
+        || !ty.weapon_list.iter().flatten().any(|id| rules.weapon(id).is_some_and(|w| w.spawner && !w.never_use))
+    {
+        return None;
+    }
+    let slot = |i| combat_weapon::weapon_range(entity, ty, i, entities, rules, interner);
+    let weapon = slot(0).max(slot(1));
+    let guard = threat_range_leptons(ty, 0, weapon, Some(MissionType::Guard));
+    let scan = if guard > 0 { guard } else { weapon };
+    let sensors = i32::from(ty.sensors_sight);
+    let range = if scan > 0 { scan / 256 } else {
+        i32::from(crate::sim::vision::sight_radius(ty.sight, rules.ares()))
+    };
+    Some(if sensors > 0 { range.min(sensors) } else { range }.clamp(0, 64))
+}
+
+/// A move or stop can leave a live target in the spawn manager after
+/// the ship has broken contact. Decline a new sortie from that stale lock.
+pub(crate) fn out_of_patrol_range(sim: &Simulation, rules: &RuleSet, ship: u64, target: u64) -> bool {
+    let entities = sim.entities();
+    let (Some(parent), Some(enemy)) = (entities.get(ship), entities.get(target)) else {
+        return false;
+    };
+    let Some(radius) = anti_sub_patrol_radius(entities, sim.interner(), rules, ship) else {
+        return false;
+    };
+    sim.houses().get(&parent.owner()).is_some_and(|h| h.plays_commander()
+        && h.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen))
+        && sim.interner().object_type(enemy.type_ref(), rules).is_some_and(|ty| ty.underwater)
+        && distance_sq((parent.position.rx(), parent.position.ry()),
+            (enemy.position.rx(), enemy.position.ry())) > radius * radius
+}
+
 /// Faster Adaptive production is limited to the opening battle frames.
 pub const OPENING_FRAMES: u32 = 3600;
 
