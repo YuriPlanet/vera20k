@@ -1497,7 +1497,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         rm.startSuppressedAutoReady = false;
         void publishHostOptions(false);
       }
-      showToast(String(err), 'warning');
+      // The launcher has caught up with the room by now. A Quick Match starts again by itself.
+      const roomChanged = String(err).includes('(stale_revision)') && !rm.isQuickMatch;
+      showToast(roomChanged ? playText('startAgain') : String(err), 'warning');
       applyLiveTickDomPatches({ roomLiveDirty: true });
     }
   }

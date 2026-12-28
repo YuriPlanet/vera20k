@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Runtime};
 use uuid::Uuid;
 
 use super::{
@@ -660,11 +660,15 @@ impl LobbyManager {
         self.end_session(app, true).await
     }
 
-    pub async fn sign_out(&self, app: &AppHandle) {
+    pub async fn sign_out(&self, app: &AppHandle<impl Runtime>) {
         let _ = self.end_session(app, false).await;
     }
 
-    async fn end_session(&self, app: &AppHandle, explicit: bool) -> Result<(), String> {
+    async fn end_session(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        explicit: bool,
+    ) -> Result<(), String> {
         let prev = {
             let mut guard = self.session.lock().await;
             if explicit {

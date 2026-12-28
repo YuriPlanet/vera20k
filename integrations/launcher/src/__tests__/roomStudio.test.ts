@@ -330,6 +330,35 @@ describe('Host room settings', () => {
       expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
     });
 
+    it('catches up with a room that changed unheard, and starts on the next click', async () => {
+      const rm = app.state.online.room;
+      rm.revision = 7;
+      rm.readyMap.Tanya = true;
+      // The native half reads the missed news before it passes a refusal on.
+      mocks.sendLobbyCommand.mockImplementationOnce(async () => {
+        event('options', {
+          revision: 8,
+          options: {
+            launch: {
+              selected_map_file: 'duel.map',
+              mode: { id: app.state.activeRoom.modeId },
+              humans: [{ name: 'Halvor', slot: { color_index: 0 } }, { name: 'Tanya', slot: { color_index: 1 } }],
+            },
+            map_metadata: { source_sha256: probe.sourceSha256, effective_digest: probe.effectiveDigest },
+          },
+        });
+        throw 'The room changed. Accept the settings again. (stale_revision)';
+      });
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenNthCalledWith(1, 'start', expect.objectContaining({ revision: 7 }));
+      expect(toasts()).toBe('The room just changed. Click Start again once everyone is ready.');
+      await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
+      event('map_status', { from: 'Tanya', status: 1, revision: 8 });
+      event('ready', { from: 'Tanya', ready: true, revision: 8 });
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('start', expect.objectContaining({ revision: 8 }));
+    });
+
     it('lets a host start alone against the computer, but waits for a spectator', async () => {
       const rm = app.state.online.room;
       const r = app.state.activeRoom;

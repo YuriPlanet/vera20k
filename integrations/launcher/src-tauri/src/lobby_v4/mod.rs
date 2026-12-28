@@ -6,6 +6,8 @@ mod spawn_ini;
 #[cfg(test)]
 mod tests;
 mod ws;
+#[cfg(all(test, not(windows)))]
+mod ws_tests;
 
 pub use auth::get_remembered_account;
 #[cfg(test)]
@@ -31,7 +33,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Runtime};
 use tokio::sync::{watch, Mutex};
 use uuid::Uuid;
 
@@ -432,7 +434,12 @@ pub fn encode_vera_changes_header(raw: &str) -> Option<String> {
     Some(encoded)
 }
 
-fn emit_lobby_status_alert(app: &AppHandle, status: reqwest::StatusCode, body: &str, message: &str) {
+fn emit_lobby_status_alert(
+    app: &AppHandle<impl Runtime>,
+    status: reqwest::StatusCode,
+    body: &str,
+    message: &str,
+) {
     let code = extract_error_code(body);
     if status == reqwest::StatusCode::UPGRADE_REQUIRED
         || code.as_deref() == Some("upgrade_required")
@@ -598,7 +605,7 @@ impl LobbyManager {
 
     pub async fn send_command(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         operation: &str,
         payload: Value,
     ) -> Result<LobbyEventsPayload, String> {
@@ -610,7 +617,7 @@ impl LobbyManager {
     /// One command, whose failure says whether sending it again could work.
     async fn try_command(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         operation: &str,
         payload: Value,
     ) -> Result<LobbyEventsPayload, CommandError> {
@@ -645,6 +652,12 @@ impl LobbyManager {
             let txt = body.unwrap_or_default();
             let message = extract_api_error(st, &txt);
             emit_lobby_status_alert(app, st, &txt, &message);
+            // The room changed without this launcher hearing of it, and a
+            // refusal brings no news. Until it reads them, the lobby refuses
+            // its every report and start.
+            if extract_error_code(&txt).as_deref() == Some("stale_revision") {
+                let _ = self.poll_events_once(app).await;
+            }
             return Err(CommandError {
                 message,
                 temporary: temporary_status(st),
@@ -782,7 +795,7 @@ impl LobbyManager {
 
     pub async fn resume_match(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         match_id: &str,
     ) -> Result<MatchResumeResponse, String> {
         let trimmed = match_id.trim();
