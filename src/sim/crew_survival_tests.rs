@@ -511,6 +511,104 @@ fn a_building_owing_no_survivor_draws_and_marks_nothing() {
     }
 }
 
+/// [`rules`] on ground a building can stand on.
+fn buildable_rules() -> RuleSet {
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(RULES),
+        &IniFile::from_str(ART),
+    )
+    .expect("buildable crew survival rules")
+}
+
+/// A YuriHuman Bio Reactor at (10, 10) with `count` Initiates inside.
+fn manned_reactor(sim: &mut Simulation, rules: &RuleSet, count: usize) -> u64 {
+    let reactor = spawn(sim, rules, "YAPOWR", "YuriHuman", 10, 10);
+    for _ in 0..count {
+        let id = sim
+            .construct_object_limbo_at_height(
+                "INIT",
+                "YuriHuman",
+                1,
+                1,
+                0,
+                0,
+                rules,
+                &mut FrameEffects::default(),
+            )
+            .expect("absorbed infantry");
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .set_passenger_role_for_test(PassengerRole::inside_for_test(reactor, false));
+        sim.substrate
+            .entities
+            .get_mut(reactor)
+            .unwrap()
+            .passenger_role_mut_for_test()
+            .cargo_mut()
+            .expect("reactor cargo")
+            .board_forced_chain(&[(id, 1.0)]);
+    }
+    reactor
+}
+
+/// The cells Phase B visits, by absorbed passengers. The fifth steps the
+/// cursor over the 2x2 list's terminator, so the walk reads the rest of that
+/// table row, 25 zero pairs, and then the 2x3 row to its terminator
+/// (`0x00442E38`, `0x00443021`).
+#[test]
+fn a_full_bio_reactors_survivor_cells_run_into_the_next_foundation_row() {
+    let rules = buildable_rules();
+    for passengers in 0..=5 {
+        let mut sim = sim_on_arena(5, &rules);
+        let reactor = manned_reactor(&mut sim, &rules, passengers);
+        let mut visited = Vec::new();
+        sim.spawn_building_survivors(
+            &rules,
+            None,
+            reactor,
+            |_, cell| visited.push(cell),
+            &mut FrameEffects::default(),
+        );
+        let expected = if passengers == 5 {
+            let mut cells = vec![(10, 10); 25];
+            cells.extend([(10, 10), (11, 10), (10, 11), (11, 11), (10, 12), (11, 12)]);
+            cells
+        } else {
+            [(10, 10), (11, 10), (10, 11), (11, 11)][passengers..].to_vec()
+        };
+        assert_eq!(visited, expected, "{passengers} passengers");
+    }
+}
+
+/// What the player sees when a Bio Reactor is destroyed: four Initiates
+/// inside take all four cells and no crewman follows them; behind five, the
+/// one crewman the building owes comes out as a sixth.
+#[test]
+fn a_destroyed_full_bio_reactor_also_releases_its_crewman() {
+    let rules = buildable_rules();
+    for (passengers, crew) in [(4, 0), (5, 1)] {
+        for seed in 1..=8 {
+            let mut sim = sim_on_arena(seed, &rules);
+            let reactor = manned_reactor(&mut sim, &rules, passengers);
+            let before = sim.substrate.entities.keys_sorted();
+            kill(&mut sim, &rules, reactor, ORDINARY);
+            let inside: Vec<_> = before.iter().copied().filter(|&id| id != reactor).collect();
+            assert_eq!(inside.len(), passengers);
+            let crewmen = new_ids(&sim, &before);
+            assert_eq!(crewmen.len(), crew, "{passengers} inside, seed {seed}");
+            for id in inside.into_iter().chain(crewmen) {
+                assert!(
+                    sim.entities().is_object_alive(id) && !sim.entities().in_limbo(id),
+                    "{passengers} inside, seed {seed}: {id} is on the map"
+                );
+                assert_eq!(type_name(&sim, id), "INIT");
+            }
+        }
+    }
+}
+
 fn kill(sim: &mut Simulation, rules: &RuleSet, id: u64, flags: ReceiverCallFlags) {
     kill_with(sim, rules, None, id, "KILLWH", flags);
 }
