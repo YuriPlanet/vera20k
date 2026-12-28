@@ -177,6 +177,17 @@ pub fn filter_stock_sidebar(capture: Option<&CapturePresentation>, touch_hud: bo
     !touch_hud && capture.is_none_or(|capture| capture.smooth_sidebar)
 }
 
+/// The optional HD radar needs an integer terrain grid. Keep its 3x grid
+/// at 150% even though the stock bars now draw directly at 1.5x. Native
+/// reference captures still use their unfiltered fractional surface.
+pub fn hd_radar_scale(frame: SidebarFrame, capture: Option<&CapturePresentation>) -> Option<u32> {
+    let scale = frame.draw_scale();
+    if scale == 1.5 && filter_stock_sidebar(capture, touch_hud_active()) {
+        return Some(3);
+    }
+    (scale > 1.0 && scale.fract() == 0.0).then_some(scale as u32)
+}
+
 fn frame_at_zoom(
     frame: SidebarFrame,
     zoom: u32,
@@ -1184,6 +1195,29 @@ mod tests {
         assert!(filter_stock_sidebar(Some(&capture), false));
         assert!(!filter_stock_sidebar(Some(&capture), true));
         assert!(!capture.hd_radar);
+    }
+
+    #[test]
+    fn hd_radar_keeps_its_grid_with_direct_large_bars() {
+        let settings = crate::app::persistence::options_profile::RetailOptionsProfile::default();
+        let mut capture = CapturePresentation {
+            hd_radar: true,
+            smooth_sidebar: true,
+            ..Default::default()
+        };
+        for (size, zoom) in [(150, 100), (100, 150)] {
+            let frame = SidebarFrame::new(1920, 1080, size);
+            let bars = frame_at_zoom(frame, zoom, &settings, Some(&capture), false, 8192);
+            assert_eq!(bars.draw_scale(), 1.5);
+            assert_eq!(hd_radar_scale(bars, Some(&capture)), Some(3));
+            assert_eq!(hd_radar_scale(bars, None), Some(3));
+        }
+        capture.smooth_sidebar = false;
+        let reference = SidebarFrame::new(1920, 1080, 150).in_window(100, true);
+        assert_eq!(hd_radar_scale(reference, Some(&capture)), None);
+        assert_eq!(hd_radar_scale(SidebarFrame::native(1920, 1080), None), None);
+        let xl = SidebarFrame::new(1920, 1080, 200).in_window(100, false);
+        assert_eq!(hd_radar_scale(xl, None), Some(2));
     }
 
     #[test]

@@ -309,7 +309,8 @@ Sidebar size and game zoom together determine the displayed size. At 100%
 the game adds a little local contrast. At 150% it draws the original
 art directly, without filtering. At 200% and above the frame, buttons and
 build icons blend 60% of the original pixel colour with 40% of the xBR
-result. The original lettering stays intact. HD Radar has its own setting.
+result. The original lettering stays intact. HD Radar has its own setting
+and keeps its 3x terrain grid at 150% without filtering the bars.
 
 Other fractional sizes use the next whole scale, up to 4x or the GPU's
 texture limit. The game caches the filtered art until its scale or the active
