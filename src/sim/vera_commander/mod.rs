@@ -2371,7 +2371,7 @@ fn think_with_cache(
     );
     if controls_forces && tuning.next_gen && factories.naval_yards > 1 {
         let mut launch = army::Orders::new(owner, sim.session().tick(), frame);
-        army::shipyard::select(
+        army::shipyard::select_primary_yard(
             sim,
             &view,
             profiles,

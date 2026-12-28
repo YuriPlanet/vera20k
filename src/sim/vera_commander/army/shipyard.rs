@@ -3,7 +3,7 @@ use super::*;
 use crate::rules::object_type::FactoryType;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
 
-pub(in super::super) fn select(
+pub(in super::super) fn select_primary_yard(
     sim: &Simulation,
     view: &View,
     profiles: &Profiles,
@@ -126,7 +126,7 @@ fn switch_only_to_the_sea_with_a_reachable_ship() {
     });
     let run = |s: &Simulation, current| {
         let mut orders = Orders::new(owner, 1, 0);
-        select(s, &view, &profiles, current, Some(0), &mut orders);
+        select_primary_yard(s, &view, &profiles, current, Some(0), &mut orders);
         orders
             .into_groups()
             .into_iter()

@@ -860,7 +860,9 @@ pub fn player_can_build(
 
 /// Whether a legal yard reaches a useful sea without a friendly yard.
 pub fn additional_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType) -> Option<bool> {
-    crate::sim::ai_base_building::shore_choice(sim, rules, owner, ty).map(|(_, useful)| useful)
+    let test = sim.open_site_test(rules, owner, ty)?;
+    let memory = test.houses.get(&owner)?.vera_commander().map(|c| &c.memory);
+    crate::sim::ai_base_building::shore_yard_site(&test, false, memory).map(|(_, useful)| useful)
 }
 
 /// Where a Construction Yard of `owner` would place a Naval Yard now
@@ -1610,5 +1612,6 @@ pub fn safe_shore_power(rules: &RuleSet, ty: &ObjectType) -> bool {
 pub fn planned_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType,
     capacity: bool, memory: &crate::sim::commander_state::Memory) -> Option<bool> {
     // A running commander job owns the observations until it commits.
-    crate::sim::ai_base_building::yard_site(sim, rules, owner, ty, capacity, Some(memory)).map(|(_, useful)| useful)
+    let test = sim.open_site_test(rules, owner, ty)?;
+    crate::sim::ai_base_building::shore_yard_site(&test, capacity, Some(memory)).map(|(_, useful)| useful)
 }

@@ -2693,7 +2693,23 @@ fn exit_building_placement(
             && (ty.naval || ty.power > 0 && ty.base_normal && crate::sim::commander_bridge::safe_shore_power(rules,ty))
             && sim.houses[&owner].ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
         {
-            shore_choice(sim, rules, owner, ty).map(|choice| choice.0)
+            sim.map.resolved_terrain.as_ref().and_then(|terrain|{
+                let test = OpenSiteTest {
+                    bounds: sim.playfield_bounds(),
+                    placement_depth: sim.object_placement_scope_depth(),
+                    substrate: &sim.substrate,
+                    interner: &sim.interner,
+                    terrain_objects: &sim.terrain_objects,
+                    session: &sim.session,
+                    debug_tools: &sim.debug_tools,
+                    alliances: &sim.house_alliances,
+                    houses: &sim.houses,
+                    map: &sim.map,
+                    terrain, rules, owner, ty,
+                };
+                let memory = test.houses.get(&owner)?.vera_commander().map(|c| &c.memory);
+                shore_yard_site(&test, false, memory).map(|choice| choice.0)
+            })
         } else {
             vera_site
         };
@@ -3136,28 +3152,23 @@ fn open_site(
 
 /// Compare all permitted construction areas, including captured derricks.
 /// Prefer safe sites that open a new sea before expanding an existing one.
-pub(crate) fn shore_choice(
-    sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType,
-) -> Option<((i16, i16), bool)> {
-    yard_site(sim, rules, owner, ty, false, sim.houses.get(&owner)?.vera_commander().map(|c| &c.memory))
-}
-
-pub(crate) fn yard_site(
-    sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType, capacity: bool,
+pub(crate) fn shore_yard_site(
+    test: &OpenSiteTest<'_>, capacity: bool,
     memory: Option<&crate::sim::commander_state::Memory>,
 ) -> Option<((i16, i16), bool)> {
     use crate::rules::locomotor_type::MovementZone;
     use std::collections::{BTreeSet, BTreeMap};
-    let house = sim.houses.get(&owner)?;
-    let map = sim.map.zone_grid.as_ref()?.map_for(MovementZone::Water)?;
+    let (owner,ty,rules)=(test.owner,test.ty,test.rules);
+    let house = test.houses.get(&owner)?;
+    let map = test.map.zone_grid.as_ref()?.map_for(MovementZone::Water)?;
     let zone = |x: i32, y: i32| {
         let z = map.zone_at(u16::try_from(x).ok()?, u16::try_from(y).ok()?, MovementLayer::Ground);
         (z != 0).then_some(z)
     };
     let mut covered = BTreeSet::new();
-    for (e, status) in sim.entities().values_of_category_with_status(EntityCategory::Structure) {
+    for (e, status) in test.substrate.entities.values_of_category_with_status(EntityCategory::Structure) {
         if e.owner() != owner || status.in_limbo() || status.is_dying() { continue; }
-        if let Some(b) = sim.interner.object_type(e.type_ref(), rules)
+        if let Some(b) = test.interner.object_type(e.type_ref(), rules)
             && b.naval && b.factory_type() == Some(FactoryType::UnitType)
         {
             let (w,h) = crate::sim::ai_base_site::foundation_size(b);
@@ -3171,20 +3182,13 @@ pub(crate) fn yard_site(
     if !ty.naval && (!covered.is_empty() || !house.base_plan().nodes().iter().any(|n|
         n.retry_count > 0 && rules.building_type_at(n.type_or_control).is_some_and(|b| b.naval)))
     { return None; }
-    let test = OpenSiteTest {
-        bounds: sim.playfield_bounds(), placement_depth: sim.object_placement_scope_depth(),
-        substrate: &sim.substrate, interner: &sim.interner, terrain_objects: &sim.terrain_objects,
-        session: &sim.session, debug_tools: &sim.debug_tools, alliances: &sim.house_alliances,
-        houses: &sim.houses, map: &sim.map, terrain: sim.map.resolved_terrain.as_ref()?,
-        rules, owner, ty,
-    };
     let size = crate::sim::ai_base_site::foundation_size(ty);
-    let boxes = crate::sim::ai_tech_sites::build_area_provider_boxes(&test, size);
+    let boxes = crate::sim::ai_tech_sites::build_area_provider_boxes(test, size);
     let mut targets = BTreeSet::new();
     let mut guns = Vec::new();
     if let Some(memory) = memory {
         for obj in memory.objects.values().filter(|o| !o.lost) {
-            let Some(b) = sim.interner.object_type(obj.type_id, rules) else { continue };
+            let Some(b) = test.interner.object_type(obj.type_id, rules) else { continue };
             let (x,y) = (i32::from(obj.cell.0), i32::from(obj.cell.1));
             if b.naval || obj.building && !b.wall && !b.insignificant {
                 let r = if b.naval { 2 } else { 14 };
@@ -3201,9 +3205,9 @@ pub(crate) fn yard_site(
         }
     }
     let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
-        &sim.substrate.occupancy, sim.entities(), sim.interner(), &sim.session,
-        &sim.debug_tools, &sim.house_alliances, &sim.houses, rules, owner, None);
-    let walls = crate::sim::ai_tech_sites::ring_walls(&test);
+        &test.substrate.occupancy, &test.substrate.entities, test.interner, test.session,
+        test.debug_tools, test.alliances, test.houses, rules, owner, None);
+    let walls = crate::sim::ai_tech_sites::ring_walls(test);
     let mut checked = BTreeSet::new();
     let mut choices = BTreeMap::new();
     let origin = house.base_origin();
