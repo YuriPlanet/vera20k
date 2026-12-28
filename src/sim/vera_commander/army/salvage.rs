@@ -192,10 +192,11 @@ pub(crate) fn plan(
             && (wounded(u.hp, p.hp) || u.mission == Some(MissionType::Eaten))
             && can_recover(sim, rules, u.id)
         {
-            // Withdraw only a previous recycling order to a friendly plant.
-            if state.orders.get(&u.id).is_some_and(|last| {
+            // Self-healing only cancels disposal motivated by damage. A
+            // conversion batch deliberately sends healthy units here too.
+            if !orders.held(u.id) && state.orders.get(&u.id).is_some_and(|last| {
                 plants.iter().any(|(plant, _)| plant.id == last.target)
-                    && ((last.kind == super::ENTER && u.mission == Some(MissionType::Eaten))
+                    && ((last.kind == SCRAP_WOUNDED && u.mission == Some(MissionType::Eaten))
                         || (last.kind == APPROACH_GRINDER && u.mission == Some(MissionType::Move)))
             }) {
                 orders.push([crate::sim::command::Command::Stop { entity_id: u.id }]);
@@ -288,6 +289,12 @@ pub(crate) fn plan(
             .min_by_key(|(b, _)| (distance_sq(b.cell, u.cell), b.id))
         {
             route_salvage(sim, view, state, orders, u, building, reach);
+            if controller.is_none()
+                && let Some(last) = state.orders.get_mut(&u.id)
+                && last.target == building.id && last.kind == super::ENTER
+            {
+                last.kind = SCRAP_WOUNDED;
+            }
             reserve.insert(u.id);
         }
     }
@@ -447,6 +454,7 @@ fn neutrals(
 // pathfinding replaces the building destination. Sending the same click
 // from there leaves the vehicle parked across the entrance.
 const APPROACH_GRINDER: u8 = 40;
+const SCRAP_WOUNDED: u8 = 41;
 
 fn lost_entrance(age: u32, distance: i32, navigating: bool, mission: Option<MissionType>) -> bool {
     !navigating && age >= 90 && distance <= 36
@@ -461,7 +469,7 @@ fn route_salvage(sim: &Simulation, view: &View, state: &mut ArmyState, orders: &
             && (age < 30 || u.mission == Some(MissionType::Move)) {
             return;
         }
-        if last.kind == super::ENTER && last.target == plant.id
+        if matches!(last.kind, super::ENTER | SCRAP_WOUNDED) && last.target == plant.id
             && lost_entrance(age, distance_sq(u.cell,plant.cell),
                 sim.entities().get(u.id).is_some_and(|e| e.navigation.nav_com().is_some()), u.mission)
         {
@@ -482,6 +490,12 @@ fn route_salvage(sim: &Simulation, view: &View, state: &mut ArmyState, orders: &
             }
             state.orders.remove(&u.id);
         }
+    }
+    if let Some(o) = state.orders.get_mut(&u.id)
+        && o.kind == SCRAP_WOUNDED && o.target == plant.id
+    {
+        // The order issuer compares the actual click when suppressing duplicates.
+        o.kind = super::ENTER;
     }
     orders.recycle(state,u,plant.id);
 }

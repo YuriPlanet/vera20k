@@ -1129,3 +1129,40 @@ fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
     assert!(sold(a.tanks[0]), "{commands:?}");
 }
 }
+
+#[test]
+fn self_healing_rescinds_only_damage_based_disposal() {
+    use crate::sim::commander_state::{ArmyState, LastOrder};
+    use crate::sim::vera_commander::army::{Orders, salvage};
+    let mut rules = rules();
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let tank = a.tanks[0];
+    a.sim.entities_mut_for_test().health_mut(tank).unwrap().set_for_test(80);
+    let profiles = Profiles::new(a.sim.interner(), &rules);
+    let mut v = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(a.owner, 0, 0);
+    salvage::plan(&a.sim, &rules, &mut v, &profiles, &mut state, &mut orders);
+    assert_eq!(state.orders[&tank].target, a.grinder);
+
+    // A promotion changes the tank's prospects. The healthy infantryman
+    // has always healed and is entering for income, not because of injury.
+    rules.object_mut_for_test("YTNK").unwrap().self_healing = true;
+    rules.object_mut_for_test("E1").unwrap().self_healing = true;
+    let mut v = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+    for unit in &mut v.own {
+        if [tank, a.infantry].contains(&unit.id) {
+            unit.in_team = true;
+            unit.mission = Some(MissionType::Eaten);
+        }
+    }
+    state.orders.insert(a.infantry, LastOrder { kind: crate::sim::vera_commander::army::ENTER, target: a.grinder, frame: 0 });
+    let mut orders = Orders::new(a.owner, 30, 30);
+    salvage::plan(&a.sim, &rules, &mut v, &profiles, &mut state, &mut orders);
+    let stopped: Vec<_> = orders.groups().iter().flatten().filter_map(|c| match c.payload {
+        Command::Stop { entity_id } => Some(entity_id),
+        _ => None,
+    }).collect();
+    assert_eq!(stopped, vec![tank]);
+    assert_eq!(state.orders[&a.infantry].target, a.grinder);
+}
