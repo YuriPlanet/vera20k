@@ -550,6 +550,18 @@ pub(crate) fn target_get_target_coords(
     }
 }
 
+/// The ordered world point is independent of which deck is highest now.
+pub fn deck_destination(target: crate::sim::components::NavTargetRef) -> Option<DriveCoord> {
+    let crate::sim::components::NavTargetRef::Deck { rx, ry, level } = target else {
+        return None;
+    };
+    Some(DriveCoord::cell(
+        rx,
+        ry,
+        i32::from(level) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
+    ))
+}
+
 /// Foot4D8560/Techno705CA0, virtual+42C. An attacking object uses TarCom;
 /// another Foot prefers auxiliary NavCom, then NavCom. Without a retained
 /// target the raw Object+9C Location is returned, not its foundation center.
@@ -567,11 +579,17 @@ pub(crate) fn current_destination_coords(
     let target = if attacking {
         entities.attack_target_of(entity.stable_id())
     } else if !entity.category().is_structure() {
-        entity
-            .navigation
-            .nav_com_aux()
-            .or(entity.navigation.nav_com())
-            .map(TargetKind::from)
+        let nav = entity.navigation.nav_com();
+        let auxiliary = entity.navigation.nav_com_aux();
+        // Planning keeps a plain auxiliary cell even for a deck move.
+        // Use the ordered height when both refer to the same cell.
+        if let Some(dest) = nav
+            && auxiliary.is_none_or(|aux| TargetKind::from(aux) == TargetKind::from(dest))
+            && let Some(point) = deck_destination(dest)
+        {
+            return Some(point);
+        }
+        auxiliary.or(nav).map(TargetKind::from)
     } else {
         None
     };
