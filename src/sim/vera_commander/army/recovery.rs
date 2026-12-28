@@ -17,6 +17,12 @@ fn a_timeout_does_not_send_a_ship_back_under_fire() {
     assert!(!keep_withdrawing(301, false, true, false));
 }
 
+// Losing a target can leave an attacking ship in Move or AreaGuard for
+// one think. Reserve routine top-ups for a lull or a return to port.
+fn on_sortie(home: bool, recent_attack: bool, nearby_fight: bool, moving: bool) -> bool {
+    nearby_fight || (!home && (recent_attack || moving))
+}
+
 fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -> bool {
     let max = i64::from(max);
     let hp = i64::from(hp);
@@ -260,12 +266,24 @@ pub(super) fn pull_back(
             .is_some_and(|o| o.kind == super::shore::APPROACH)
             || mechanics.iter().any(|(m, _)| state.orders.get(&m.id)
                 .is_some_and(|o| o.kind == ATTACK && o.target == u.id)));
-        let committed = !naval && (out_with_attack(state,u.id)
+        let committed = if naval {
+            let home = distance_sq(u.cell,view.base_center) <= 18*18
+                || bays.iter().any(|(b,sea,_)| *sea && distance_sq(u.cell,b.cell)<=12*12);
+            let recent = state.orders.get(&u.id).is_some_and(|o|
+                matches!(o.kind, ATTACK | ATTACK_MOVE | INTERCEPT)
+                    && view.frame.saturating_sub(o.frame) <= 300);
+            let near = view.contacts().any(|e| e.kind == Kind::Naval && !e.invulnerable
+                && distance_sq(u.cell,e.cell) <= 14*14
+                && profiles.get(e.type_id).is_some_and(|enemy|
+                    enemy.rate_vs(p)>0 || p.rate_vs(enemy)>0));
+            !at_shore && on_sortie(home, recent, near,
+                matches!(u.mission, Some(MissionType::Move | MissionType::AttackMove)))
+        } else { out_with_attack(state,u.id)
             || state.raiders.contains_key(&u.id)
             || state.orders.get(&u.id).is_some_and(|o| matches!(o.kind, INTERCEPT | ATTACK)
                 && view.frame.saturating_sub(o.frame)<210)
             || view.contacts().any(|e| distance_sq(u.cell,e.cell)<=14*14
-                && profiles.get(e.type_id).is_some_and(|g| g.rate_vs(p)>0)));
+                && profiles.get(e.type_id).is_some_and(|g| g.rate_vs(p)>0)) };
         let quiet = incoming == 0
             && !engaged && !committed
             && (at_shore || !out_with_attack(state, u.id) || distance_sq(u.cell, view.base_center) <= 18 * 18);
@@ -445,6 +463,12 @@ pub(super) fn pull_back(
                     orders.push([Command::Stop { entity_id: u.id }]);
                     state.orders.remove(&u.id);
                 }
+                // The first repair click does not guarantee the mechanic
+                // will reach the patient. Retain the place until healed.
+                if let Some(place) = waiting {
+                    state.repair_queue.insert(u.id, place);
+                    meeting_cells.insert(place.2);
+                }
                 orders.issue_attack(state, &[m], u.id);
             }
             orders.hold(m.id);
@@ -553,6 +577,13 @@ fn withdraw_earlier_under_fire_and_top_up_in_quiet() {
     assert!(needs_service(399, 400, 0, true, false));
     assert!(!needs_service(400, 400, 0, true, false));
     assert!(needs_service(280, 400, 1000, false, true));
+    for busy in [on_sortie(false,true,false,false), on_sortie(true,false,true,false),
+        on_sortie(false,false,false,true)] {
+        assert!(!needs_service(559,600,0,!busy,true));
+        assert!(needs_service(300,600,0,!busy,true));
+    }
+    assert!(needs_service(559,600,0,!on_sortie(true,true,false,false),true));
+    assert!(needs_service(559,600,0,!on_sortie(false,false,false,false),true));
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -652,6 +683,14 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert!((25..=64).contains(&distance_sq(place.2, (20,22))));
 
     // A later patient cannot take the first patient's cell or jump the queue.
+    let mut assisted = state.clone();
+    let mut nearby = obj(101,"FIX",Kind::Vehicle,22);
+    nearby.hp = 200;
+    view.own.push(nearby);
+    pull_back(&sim,&rules,&view,&profiles,&mut assisted,&mut Orders::new(view.owner,150,150));
+    assert_eq!(assisted.orders[&101].target,82);
+    assert_eq!(assisted.repair_queue[&82],place);
+    view.own.pop();
     let mut line = state.clone();
     let mut second = obj(83, "TANK", Kind::Vehicle, 21);
     second.hp = 10;

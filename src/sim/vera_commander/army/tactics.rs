@@ -32,7 +32,7 @@ const HUNT_FAILS_MOST: usize = 8;
 const SIEGE_IDLE_UNDEPLOY_FRAMES: u32 = 90;
 /// Radius around a Spy/target checked for enemy disguise detectors (dogs/sensors).
 const DETECTOR_AVOID_CELLS: i32 = 9;
-const SPY_WAIT: u8 = 32;
+const SPY_WAIT: u8 = 38;
 const DETECTOR_TARGET_CELLS: i32 = 6;
 /// Radius checked for anti-air cover around a Floating Disc drain target.
 const DRAIN_COVER_RADIUS: u16 = 10;
