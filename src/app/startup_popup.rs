@@ -28,6 +28,7 @@ use crate::app::frontend::status_screen::{
     self, Action, CardUi, TitleControl, render_startup_dialog, startup_dialog_max_scroll,
     sync_startup_dialog_buttons,
 };
+use crate::app::state::PlatformWindow;
 use crate::app::{App, AppState};
 use crate::render::batch::BatchTexture;
 use crate::render::gpu::ModalSurface;
@@ -76,6 +77,21 @@ impl StartupPopup {
         self.fallback
     }
 
+    fn dialog_scale(&self) -> f32 {
+        self.window
+            .as_ref()
+            .map(|window| (window.inner_size().height as f32 / 556.0).clamp(0.72, 2.5))
+            .unwrap_or(1.0)
+    }
+
+    fn scroll_by(&mut self, delta: f32) {
+        let next = (self.scroll + delta).clamp(0.0, self.max_scroll);
+        if next != self.scroll {
+            self.scroll = next;
+            self.needs_redraw = true;
+        }
+    }
+
     pub(crate) fn close(&mut self) {
         self.window = None;
         self.surface = None;
@@ -111,14 +127,14 @@ pub(crate) fn drive(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool 
         return false;
     }
     if !state.startup_popup.active() && !open(state, event_loop) {
-        mark_fallback(state);
+        mark_fallback(&mut state.startup_popup, &state.platform.window);
         return false;
     }
     if state.startup_popup.needs_redraw
         && let Err(error) = render(state)
     {
         log::warn!("Startup recovery dialog could not draw: {error:#}");
-        mark_fallback(state);
+        mark_fallback(&mut state.startup_popup, &state.platform.window);
         return false;
     }
     // The game window is hidden and nothing animates here; wait for input or
@@ -199,11 +215,11 @@ fn open(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
     true
 }
 
-fn mark_fallback(state: &mut AppState) {
-    state.startup_popup.close();
-    state.startup_popup.fallback = true;
-    state.platform.window.set_visible(true);
-    state.platform.window.request_redraw();
+fn mark_fallback(popup: &mut StartupPopup, main_window: &PlatformWindow) {
+    popup.close();
+    popup.fallback = true;
+    main_window.set_visible(true);
+    main_window.request_redraw();
 }
 
 fn render(state: &mut AppState) -> anyhow::Result<()> {
@@ -318,24 +334,6 @@ fn render(state: &mut AppState) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn dialog_scale(state: &AppState) -> f32 {
-    state
-        .startup_popup
-        .window
-        .as_ref()
-        .map(|window| (window.inner_size().height as f32 / 556.0).clamp(0.72, 2.5))
-        .unwrap_or(1.0)
-}
-
-fn scroll_by(state: &mut AppState, delta: f32) {
-    let max = state.startup_popup.max_scroll;
-    let next = (state.startup_popup.scroll + delta).clamp(0.0, max);
-    if next != state.startup_popup.scroll {
-        state.startup_popup.scroll = next;
-        state.startup_popup.needs_redraw = true;
-    }
-}
-
 fn commit_actions(actions: Vec<Action>, state: &mut AppState, event_loop: &ActiveEventLoop) {
     if actions.is_empty() {
         return;
@@ -390,7 +388,7 @@ pub(crate) fn change_game_folder(state: &mut AppState) -> bool {
         }
     };
     let Some(folder) = picked else {
-        refocus_dialog(state);
+        refocus_dialog(&mut state.startup_popup, &state.platform.window);
         return false;
     };
     let settings_dir = state
@@ -428,19 +426,19 @@ pub(crate) fn change_game_folder(state: &mut AppState) -> bool {
                 "VERA:GameFolderChangeFailed",
                 &[("error", &detail)],
             ));
-            refocus_dialog(state);
+            refocus_dialog(&mut state.startup_popup, &state.platform.window);
             false
         }
     }
 }
 
-fn refocus_dialog(state: &mut AppState) {
-    state.startup_popup.needs_redraw = true;
-    if let Some(window) = state.startup_popup.window.as_ref() {
+fn refocus_dialog(popup: &mut StartupPopup, main_window: &PlatformWindow) {
+    popup.needs_redraw = true;
+    if let Some(window) = popup.window.as_ref() {
         window.focus_window();
         window.request_redraw();
     }
-    state.platform.window.request_redraw();
+    main_window.request_redraw();
 }
 
 fn control_at(size: (u32, u32), cursor: (f32, f32)) -> Option<TitleControl> {
@@ -557,7 +555,7 @@ pub(crate) fn handle_window_event(
             state.startup_popup.needs_redraw = true;
             if let Err(error) = render(state) {
                 log::warn!("Startup recovery dialog could not redraw: {error:#}");
-                mark_fallback(state);
+                mark_fallback(&mut state.startup_popup, &state.platform.window);
             }
         }
         WindowEvent::Resized(_) => {
@@ -585,12 +583,12 @@ pub(crate) fn handle_window_event(
             }
         }
         WindowEvent::MouseWheel { delta, .. } => {
-            let step = dialog_scale(state) * 54.0;
+            let step = state.startup_popup.dialog_scale() * 54.0;
             let lines = match delta {
                 MouseScrollDelta::LineDelta(_, y) => y,
                 MouseScrollDelta::PixelDelta(position) => position.y as f32 / step,
             };
-            scroll_by(state, -lines * step);
+            state.startup_popup.scroll_by(-lines * step);
             if state.startup_popup.needs_redraw {
                 window.request_redraw();
             }
@@ -706,7 +704,7 @@ pub(crate) fn handle_window_event(
                 PhysicalKey::Code(code) => code,
                 _ => return true,
             };
-            let scale = dialog_scale(state);
+            let scale = state.startup_popup.dialog_scale();
             let page = ((state
                 .startup_popup
                 .window
@@ -715,10 +713,10 @@ pub(crate) fn handle_window_event(
                 * 0.72)
                 .max(72.0);
             match code {
-                KeyCode::ArrowUp => scroll_by(state, -scale * 36.0),
-                KeyCode::ArrowDown => scroll_by(state, scale * 36.0),
-                KeyCode::PageUp => scroll_by(state, -page),
-                KeyCode::PageDown => scroll_by(state, page),
+                KeyCode::ArrowUp => state.startup_popup.scroll_by(-scale * 36.0),
+                KeyCode::ArrowDown => state.startup_popup.scroll_by(scale * 36.0),
+                KeyCode::PageUp => state.startup_popup.scroll_by(-page),
+                KeyCode::PageDown => state.startup_popup.scroll_by(page),
                 KeyCode::Home => {
                     if state.startup_popup.scroll != 0.0 {
                         state.startup_popup.scroll = 0.0;
