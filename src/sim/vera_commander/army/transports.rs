@@ -68,12 +68,14 @@ impl Crossing<'_> {
         })
     }
 
-    fn clear_leg(&self, from: (u16, u16), to: (u16, u16)) -> bool {
+    fn clear_leg(&self, ship: &Own, to: (u16, u16)) -> bool {
+        let from = ship.cell;
+        let Some(hull) = self.profiles.get(ship.type_id) else { return false };
         !self.exposed(to)
             && !self.bases.iter().any(|&at| distance_to_way_sq(at, from, to) <= 25)
             && !self.grouped.iter().any(|&(at, r)| distance_to_way_sq(at, from, to) <= r)
             && !self.dangers.threats.iter().any(|e| {
-                self.profiles.get(e.type_id).is_some_and(|p| {
+                e.rate_vs(self.profiles, hull) > 0 && self.profiles.get(e.type_id).is_some_and(|p| {
                     let reach = if e.cargo.is_empty() { p.ground_range } else { p.ground_range.max(7) };
                     reach > 0 && distance_to_way_sq(e.cell, from, to) <= (reach.min(64) + 3).pow(2)
                 })
@@ -567,8 +569,8 @@ fn sail(
                 if old != next && distance_sq(transport.cell, old) > 16
                     && reach_of(s.sim, s.profiles, transport)
                         .is_some_and(|r| reaches(s.sim, r, old, 0))
-                    && s.clear_leg(transport.cell, old)
-                    && (!s.clear_leg(transport.cell, next)
+                    && s.clear_leg(transport, old)
+                    && (!s.clear_leg(transport, next)
                         || !change_course(transport.cell, old, next, goal))
                 {
                     return old;
@@ -578,7 +580,7 @@ fn sail(
         };
         let home = || {
             let Some(s) = safety else { return rally };
-            if trip.leg == Leg::Returning && finishing && s.clear_leg(transport.cell, rally) {
+            if trip.leg == Leg::Returning && finishing && s.clear_leg(transport, rally) {
                 return rally;
             }
             let next = s.turn(transport, rally, true).unwrap_or(rally);

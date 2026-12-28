@@ -126,6 +126,10 @@ impl Schedule {
     }
 
     pub(super) fn admit(&mut self, id: u64, proposed: Duty, command: &Command) -> bool {
+        self.assign(id, proposed, Some(command))
+    }
+
+    fn assign(&mut self, id: u64, proposed: Duty, command: Option<&Command>) -> bool {
         let next = self.classify(proposed);
         let old = self.active.get(&id).copied();
         let wave = self.launch.is_some() && self.wave.contains(&id);
@@ -156,13 +160,10 @@ impl Schedule {
         accepted
     }
 
-    pub(super) fn renew(&mut self, id: u64, duty: Duty) {
-        let duty = self.classify(duty);
-        if let Some(t) = self.active.get_mut(&id)
-            && t.duty == duty
-        {
-            t.confirmed = self.frame;
-        }
+    // A new duty can take ownership of the same engine order. Use the
+    // same priority rules even when there is no new click to publish.
+    pub(super) fn renew(&mut self, id: u64, duty: Duty) -> bool {
+        self.assign(id, duty, None)
     }
 
     pub(super) fn finish(self, state: &mut ArmyState, log: &mut Vec<String>) {
@@ -238,6 +239,17 @@ pub(super) fn raw(c: &Command) -> Duty {
 mod tests {
     use super::super::tests::{engineer_at, huts_view};
     use super::*;
+
+    #[test]
+    fn a_new_intercept_can_take_over_the_same_patrol_waypoint() {
+        let mut schedule = Schedule::default();
+        assert!(schedule.renew(9, FleetPatrol));
+        schedule.context(Some(AirIntercept));
+        assert!(schedule.renew(9, Objective));
+        schedule.context(None);
+        assert!(!schedule.renew(9, AirGuard));
+        assert_eq!(schedule.active[&9].duty, AirIntercept);
+    }
 
     #[test]
     fn routine_fleet_moves_cannot_cancel_intercepts_or_safety() {

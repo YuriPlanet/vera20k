@@ -410,9 +410,13 @@ impl<'a> Orders<'a> {
         if self.current_leg(state, unit, kind, next).is_none() {
             return false;
         }
+        if let Some(s) = &mut self.schedule
+            && !s.renew(unit.id, lifecycle::duty(state, unit.id, kind))
+        {
+            return true;
+        }
         if let Some(last) = state.orders.get_mut(&unit.id) {
             last.frame = self.frame;
-            if let Some(s) = &mut self.schedule { s.renew(unit.id, lifecycle::duty(state,unit.id,kind)); }
         }
         true
     }

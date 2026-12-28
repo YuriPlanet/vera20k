@@ -961,6 +961,11 @@ fn fleet_score(value: i64, current: bool) -> i64 {
 
 /// An undefended building a single destroyer can hit from connected water.
 pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,ship:&Profile,origin:Option<(u16,u16)>)->Option<(u64,(u16,u16))> {
+    raid_target(sim, view, profiles, ship, origin, None)
+}
+
+fn raid_target(sim: &Simulation, view: &View, profiles: &Profiles, ship: &Profile,
+    origin: Option<(u16,u16)>, current: Option<u64>) -> Option<(u64, (u16,u16))> {
     if ship.kind != Kind::Naval || ship.underwater || !ship.hits_land
         || ship.rate_vs_buildings() <= 0 || !(4..14).contains(&ship.ground_range) {return None;}
     let from=origin.or_else(||view.own.iter().filter(|u|profiles.get(u.type_id).is_some_and(|p|p.naval_factory))
@@ -974,7 +979,8 @@ pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,ship:&P
         let at=firing_water(from,target.cell,ship.ground_range,|(x,y)|map.zone_at(x,y,MovementLayer::Ground)==sea.component())?;
         if view.contacts().any(|e|profiles.get(e.type_id).is_some_and(|p|
             (p.rate_vs(ship)>0 || !e.cargo.is_empty()) && distance_to_way_sq(e.cell,from,at)<=(p.ground_range.clamp(7,64)+2).pow(2))) {return None;}
-        Some((building_worth(profiles,target.type_id)*100/(30+i64::from(isqrt(distance_sq(from,at)))),target.id,at))
+        let value = building_worth(profiles,target.type_id)*100/(30+i64::from(isqrt(distance_sq(from,at))));
+        Some((fleet_score(value, current == Some(target.id)),target.id,at))
     }).max_by_key(|(score,id,_)|(*score,std::cmp::Reverse(*id))).map(|(_,id,at)|(id,at))
 }
 
@@ -1096,7 +1102,7 @@ pub(super) fn lead_navy(
         && naval.len() == 1
         && let Some(ship) = profiles.get(naval[0].type_id)
         && !orders.held(naval[0].id)
-        && let Some((id,at))=coastal_raid(sim,view,profiles,ship,Some(naval[0].cell))
+        && let Some((id,at))=raid_target(sim,view,profiles,ship,Some(naval[0].cell),state.naval_target)
         && let Some(target)=view.contact(id)
     {
         state.naval_target=Some(id);
@@ -1233,7 +1239,10 @@ pub(super) fn lead_navy(
             continue;
         }
         let worth = building_worth(profiles, type_id);
-        let distance = i64::from(isqrt(distance_sq(cell, from)));
+        // A screen joining or leaving the formation changes the first
+        // ship in the roster, even when the fleet has barely moved.
+        let origin = if tuning.next_gen { fleet_center } else { from };
+        let distance = i64::from(isqrt(distance_sq(cell, origin)));
         let score = fleet_score(worth * 100 / (40 + distance),
             tuning.next_gen && state.naval_target == Some(id));
         if best.is_none_or(|(s, b, _)| score > s || score == s && id < b) {
