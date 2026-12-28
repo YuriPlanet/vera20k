@@ -263,6 +263,14 @@ pub(super) fn pull_back(
         {
             continue;
         }
+        // Land vehicles can be on AreaGuard during paid repair ticks.
+        // A long approach can also consume the entire retry interval.
+        // Clear stale links off the pad, never a patient on it.
+        if u.hp < p.hp && crate::sim::docking::building_dock::on_repair_pad(
+            sim.entities(), sim.interner(), sim.resolved_terrain(), rules, id, u.id,
+        ) {
+            continue;
+        }
         // An unsuccessful Enter must not renew this link forever. Clear
         // the approach and let the shared line make a fresh assignment.
         let failed = state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER && o.target == id);
@@ -1011,6 +1019,36 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         review(&sim, &rules, &check, &profiles, &mut line);
         assert!(!line.repair_queue.contains_key(&id));
         assert!(!line.orders.contains_key(&id));
+    }
+    // A linked patient already at the pad may show AreaGuard even after
+    // the first payment. Cross the admission threshold without dislodging it.
+    for (index, provider, name) in [(2, depot, "TANK"), (3, yard, "SHIP")] {
+        let at = crate::sim::movement::building_dock_cell(
+            sim.entities(), provider, None, sim.resolved_terrain(), &rules, sim.interner(),
+        ).unwrap();
+        let id = sim.spawn_object(name, "Russians", at.0, 30, 0, &rules).unwrap();
+        let pos = &mut sim.entities_mut_for_test().get_mut(id).unwrap().position;
+        pos.set_rx_for_test(at.0);
+        pos.set_ry_for_test(at.1);
+        for (a, b) in [(id, provider), (provider, id)] {
+            sim.entities_mut_for_test().get_mut(a).unwrap().seldom.radio_contacts.insert(b).unwrap();
+        }
+        let mut q = ArmyState::default();
+        q.orders.insert(id, LastOrder { kind: ENTER, target: provider, frame: 10 });
+        for (frame, hp) in [(300, 227), (600, 249), (990, 299)] {
+            let here = huts_view(frame, vec![view.own[index - 2].clone(), Own {
+                id, cell: at, hp, mission: Some(MissionType::AreaGuard), docked: true,
+                ..view.own[index].clone()
+            }], vec![]);
+            let mut out = Orders::new(here.owner, u64::from(frame), frame);
+            let held = pull_back(&sim, &rules, &here, &profiles, &mut q, &mut out);
+            assert!(held.contains(&id));
+            assert!(out.into_groups().is_empty());
+            assert!(q.repair_queue.is_empty());
+        }
+        for (a, b) in [(id, provider), (provider, id)] {
+            assert!(sim.entities_mut_for_test().get_mut(a).unwrap().seldom.radio_contacts.remove(b).is_some());
+        }
     }
     // A full vehicle on guard kept the depot reserved while aircraft waited.
     // A wounded guard should resume entry. Never disrupt an active repair.

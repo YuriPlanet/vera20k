@@ -1529,7 +1529,9 @@ fn within_repair_radius(distance: i32, hover_or_ship: bool) -> bool {
     distance < if hover_or_ship { 200 } else { 100 }
 }
 
-fn on_repair_pad(
+/// Whether a contact is close enough to the assigned pad for service.
+/// The commander uses this same check before clearing an idle radio link.
+pub fn on_repair_pad(
     entities: &EntityStore,
     interner: &StringInterner,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
