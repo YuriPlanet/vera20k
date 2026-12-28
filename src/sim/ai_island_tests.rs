@@ -540,10 +540,15 @@ fn a_derrick_can_open_a_different_sea_from_the_first_yard() {
     sim.spawn_object("CAOILD", "Russians", 44, 32, 0, &rules).unwrap();
     remember(&mut sim, owner, enemy, 900, "DEST", (55, 48), 0);
     let ty = rules.object("GAYARD").unwrap();
-    let (at, useful) = shore_choice(&sim, &rules, owner, ty).expect("open water at the derrick");
+    let choose = |sim: &Simulation| {
+        let test = sim.open_site_test(&rules, owner, ty)?;
+        let memory = sim.houses.get(&owner)?.vera_commander().map(|c| &c.memory);
+        shore_yard_site(&test, false, memory)
+    };
+    let (at, useful) = choose(&sim).expect("open water at the derrick");
     assert!(useful && at.0 >= 45, "should prefer the unserved sea at the derrick, got {at:?}");
     sim.spawn_object("GAYARD", "Russians", at.0 as u16, at.1 as u16, 0, &rules).unwrap();
-    assert!(!shore_choice(&sim, &rules, owner, ty).is_some_and(|(_, useful)| useful));
+    assert!(!choose(&sim).is_some_and(|(_, useful)| useful));
 
     let memory = std::mem::take(&mut sim.vera_commander_mut(owner).unwrap().memory);
     let plan = |capacity| crate::sim::commander_bridge::planned_sea(
