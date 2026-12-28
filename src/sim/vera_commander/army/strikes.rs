@@ -1110,7 +1110,23 @@ fn change_bearing_only_after_a_sustained_failed_engagement() {
     assert!(!stalled_shot(&mut last,43,300,630,60));
 }
 
-// True when this ship needs a different position before it can fire.
+// A blocked shot is handled here even when there is no firing cell.
+// Returning false in that case would immediately reissue the same attack.
+fn open_torpedo(from: (u16,u16), to: (u16,u16), range: i32,
+    open: impl Fn((u16,u16))->bool) -> bool {
+    distance_sq(from,to) <= range.clamp(1,24).pow(2) && lane(from,to,open)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn an_alternative_torpedo_must_be_clear_and_in_range() {
+    let water = |cell| cell != (20,21);
+    assert!(!open_torpedo((20,20),(20,24),5,water));
+    assert!(!open_torpedo((20,20),(26,20),5,water));
+    assert!(open_torpedo((20,20),(25,20),5,water));
+}
+
+// True if the caller should suppress its original attack.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn clear_shot(
     sim: &Simulation,
@@ -1145,7 +1161,8 @@ pub(super) fn clear_shot(
         let last = state.torpedo_watch.entry(ship.id).or_insert((enemy.id,enemy.hp,view.frame));
         stalled_shot(last,enemy.id,enemy.hp,view.frame,weapon.rof)
     });
-    if !stalled && lane(ship.cell, enemy.cell, open) {
+    let blocked = !lane(ship.cell, enemy.cell, open);
+    if !stalled && !blocked {
         return false;
     }
     let guns = firing_arcs(view, profiles, hull, true);
@@ -1163,7 +1180,26 @@ pub(super) fn clear_shot(
         orders.move_to_exact(state, ship, dest);
         return true;
     }
-    false
+    // Do not pursue a second target. Switch only to a ship that the
+    // selected weapon can hit now, leaving its budget for other shooters.
+    if let Some(other) = view.contacts().filter(|e| {
+        e.id != enemy.id && matches!(e.kind,Kind::Naval | Kind::Transport)
+            && orders.needs_fire(e) && distance_sq(ship.cell,e.cell)<=24*24
+            && naval_weapon(sim,rules,ship,e).is_some_and(|(r,level)|
+                level && open_torpedo(ship.cell,e.cell,r,open))
+    }).min_by_key(|e|(orders.remaining_hp(e), distance_sq(ship.cell,e.cell),e.id)) {
+        if let Some(p)=profiles.get(other.type_id) {
+            orders.assign_damage(other,objective::damage_in_reach(
+                sim,ship,hull,other,p,distance_sq(ship.cell,other.cell)));
+        }
+        orders.attack(state,&[ship],other);
+        return true;
+    }
+    if blocked && firing {
+        orders.push([Command::Stop{entity_id:ship.id}]);
+        state.orders.remove(&ship.id);
+    }
+    blocked
 }
 
 use crate::sim::commander_bridge::anti_sub_patrol_radius;
