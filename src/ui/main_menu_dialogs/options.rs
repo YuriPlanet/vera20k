@@ -1305,8 +1305,6 @@ pub enum LauncherCheckboxId {
     VeraIcon,
     /// A sidebar drawn at a whole multiple draws its radar at that multiple.
     HdRadar,
-    /// A sidebar drawn at a whole multiple draws from smoothed xBR copies.
-    SmoothSidebar,
     /// The online client's enlarged art draws lightly smoothed.
     SmoothOnlineMenus,
     /// The main menu, Single Player, Movies & Credits, Skirmish and Options
@@ -1581,7 +1579,6 @@ pub const ROWS: &[Row] = {
         row!(Interface, List(Sidebar), "Sidebar"),
         row!(Interface, List(SidebarColumns), "SidebarColumns"),
         row!(Interface, Checkbox(HdRadar), "HdRadar"),
-        row!(Interface, Checkbox(SmoothSidebar), "SmoothSidebar"),
         row!(Interface, List(HealthBars), "HealthBars"),
         row!(
             Interface,
@@ -2927,10 +2924,7 @@ mod tests {
             state.shell_checkbox_checked(C::SidebarSixTabs),
             "the tick stays"
         );
-        assert!(
-            state.checkbox_enabled(C::SmoothSidebar),
-            "other boxes stay live"
-        );
+        assert!(state.checkbox_enabled(C::HdRadar), "other boxes stay live");
         // Left Support Powers bar follows the master switch, and its sub-controls
         // require both the master switch and the left bar box.
         assert!(!state.checkbox_enabled(C::LeftSupportPowerBar));

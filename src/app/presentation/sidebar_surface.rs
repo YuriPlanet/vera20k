@@ -1,26 +1,15 @@
 //! The sidebar's own surfaces: gamemd's `g_SidebarSurface`, and the command
 //! bar along the frame's bottom.
 //!
-//! Both draw in their own native pixels (`ui::sidebar::frame`): the sidebar
-//! into a surface 168 pixels wide, the bar into one 32 pixels tall.
-//! `SidebarClass::BlitToScreen` (`6A70E0`) puts the finished sidebar in the
-//! frame's right-hand column; here that copy, and the bar's into the bottom
-//! strip, also scale by the player's Sidebar size. Normal and Extra Large
-//! copy 1:1 or in whole blocks; Large draws at its frame's 1.5 pixels and
-//! copies 1:1, so a cameo its columns shrank is rasterized at the size it
-//! shows rather than in a smaller cell scaled up afterwards.
+//! Both use their native coordinates for layout and hit testing. The
+//! original column is 168 pixels wide and the bottom strip 32 pixels tall.
+//! Stock art follows the combined sidebar size and interface zoom. At 150%
+//! the final copy averages a 3x surface down to the display size.
 //!
 //! Drawing into the surfaces also keeps the sidebar's depth there: the frame's
 //! column keeps the cleared depth, so the tooltips and the software cursor
 //! drawn after the copy always show over the radar, as gamemd draws the mouse
 //! last.
-//!
-//! A zoomed match draws the surfaces at the window's pixels instead
-//! (`SidebarFrame::in_window`): each sidebar pixel a block of whole window
-//! pixels. Their cameras stay in sidebar pixels, so every draw lands where
-//! it did and covers its pixels' blocks. The match composition is at the
-//! window's pixels too (`docs/en/zoom-one-pass.md`), so the copy puts them
-//! there at full size, and the UI drawn after it goes over them.
 //!
 //! The column's text always draws at the window's pixels: in the surface
 //! where its pixels are the window's, over the copy where they are not
@@ -188,13 +177,15 @@ pub fn sidebar_frame_in(
     let touch_hud = false;
     let frame = sidebar_frame_for(platform, settings, spec, width, height).in_window(
         zoom,
-        touch_hud || settings.draws_hd_radar(capture) || settings.draws_smooth_sidebar(capture),
+        touch_hud || settings.draws_hd_radar(capture) || platform.capture.draws_smooth_sidebar(),
     );
     // VERA's HD sidebar draws Normal at 2 and Large at 3 and halves them: its
     // pictures need a whole scale of 2 or more (`render::sidebar_smoothing`).
     // Touch HUD also keeps a whole draw scale on unzoomed non-integer screens.
     if touch_hud || hd_art_on(settings).0 {
         frame.with_whole_draw_scale()
+    } else if platform.capture.draws_smooth_sidebar() {
+        frame.with_balanced_draw_scale(renderer.gpu.device().limits().max_texture_dimension_2d)
     } else {
         frame
     }
@@ -1170,14 +1161,11 @@ mod tests {
         );
     }
 
-    /// The column's text draws in the surface where the surface pixels are the
-    /// shown pixels (Large's 1:1 copy, the whole steps), and over the copy
-    /// where it would be resampled.
+    /// Draw live text over the copy when the surface would resample it.
     #[test]
     fn column_text_goes_where_its_pixels_are_shown() {
         let camera = [64.0, 32.0];
-        // Large unzoomed at 1080p copies 1:1, so the surface holds the text
-        // at its 1.5x pixels.
+        // A reference capture at 150% can copy its surface 1:1.
         let large = SidebarFrame::new(1920, 1080, 150).in_window(100, true);
         let ColumnText::Surface(Some(raster)) = place_column_text(large, camera, None) else {
             panic!("Large's 1:1 copy keeps its text in the surface");
@@ -1186,6 +1174,16 @@ mod tests {
         let corner = [camera[0] + large.layout_left(), camera[1]];
         assert_eq!(raster.point(corner), [0.0, 0.0]);
         assert_eq!(raster.point([corner[0] + 10.0, 36.0]), [15.0, 6.0]);
+        // At the same size in play, only the artwork is supersampled.
+        let balanced = large.with_balanced_draw_scale(8192);
+        let ColumnText::Frame(raster) = place_column_text(balanced, camera, None) else {
+            panic!("text must stay out of the half-size copy");
+        };
+        assert_eq!(raster.scale, 1.5);
+        assert_eq!(
+            raster.point(corner),
+            [camera[0] + large.frame_left(), camera[1]]
+        );
         // Normal zoomed 150%: over the window copy, where the zoom puts it.
         let window = TextRaster {
             scale: 1.5,
@@ -1246,6 +1244,41 @@ mod tests {
                 assert_eq!(pixel(&pixels, 400, x, 268 + y), texel(x % 168, y));
             }
         }
+    }
+
+    /// The two ways to reach 150% average the same 2x2 pixels, all the way
+    /// to the seam where the bar meets the column.
+    #[test]
+    #[ignore = "requires a wgpu adapter; executes both production sidebar copies"]
+    fn balanced_sidebar_and_zoom_share_the_same_half_size_copy() {
+        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+        let gpu = gpu();
+        let make = |width, height, size, zoom| {
+            SidebarFrame::new(width, height, size)
+                .in_window(zoom, true)
+                .with_balanced_draw_scale(gpu.device.limits().max_texture_dimension_2d)
+        };
+        let large = make(1200, 900, 150, 100);
+        let normal = make(800, 600, 100, 150);
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+        let mut surface = SidebarSurface::new(&gpu.device, &gpu.queue, FORMAT, &batch, large);
+        let mut render = |frame: SidebarFrame| {
+            surface.set_frame(&gpu.device, &gpu.queue, frame);
+            let sample = |x: u32, y: u32| ((x % 2) * 40 + (y % 2) * 80) as u8;
+            fill(&gpu, &surface, SidebarPart::Column, |x, y| {
+                [sample(x, y), 0, 0, 255]
+            });
+            fill(&gpu, &surface, SidebarPart::Bar, |x, y| {
+                [0, sample(x, y), 0, 255]
+            });
+            composite(&gpu, &surface, FORMAT, frame.frame_size(), |_| {})
+        };
+        let pixels = render(large);
+        assert_eq!(pixel(&pixels, 1200, 947, 851), [9, 9, 9, 255]);
+        assert_eq!(pixel(&pixels, 1200, 947, 852), [0, 60, 0, 255]);
+        assert_eq!(pixel(&pixels, 1200, 948, 852), [60, 0, 0, 255]);
+        assert_eq!(pixel(&pixels, 1200, 1199, 899), [60, 0, 0, 255]);
+        assert!(render(normal) == pixels);
     }
 
     /// Zoomed to 300%, the surfaces draw 3x3 window pixels per sidebar
