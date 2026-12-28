@@ -213,7 +213,7 @@ impl crate::sim::world::Simulation {
                     e.position.ry(),
                     e.emp_remaining(),
                     e.infantry.is_some(),
-                    e.category() == crate::map::entities::EntityCategory::Unit,
+                    e.category().is_unit(),
                     crate::sim::movement::foot_coordinate::current_coordinate(e),
                 )
             })
@@ -721,7 +721,7 @@ fn parachute_anim_name<'r>(
         return Some(override_.unwrap_or("PARACH"));
     }
     let canopy =
-        if !rules.npatch() || entity.category() == crate::map::entities::EntityCategory::Infantry {
+        if !rules.npatch() || entity.category().is_infantry() {
             rules.general.parachute_shp.as_deref()
         } else {
             rules

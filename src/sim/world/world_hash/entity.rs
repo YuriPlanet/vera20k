@@ -97,6 +97,8 @@ pub(super) fn hash_entity(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    rocking: Option<&crate::sim::rocking::RockingState>,
+    berserk: vera20k_sim_world::sim::combat::BerserkState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -120,7 +122,7 @@ pub(super) fn hash_entity(
     b"techno-ammo-reload-v1".hash(hasher);
     entity.ammo().is_some().hash(hasher);
     if let Some(ammo) = entity.ammo() {
-        if entity.category() == crate::map::entities::EntityCategory::Aircraft {
+        if entity.category().is_aircraft() {
             b"aircraft-ammo-v170".hash(hasher);
             ammo.hash(hasher);
         } else {
@@ -403,7 +405,7 @@ pub(super) fn hash_entity(
     if !entity.building_art.stuff_enabled() {
         b"building-stuff-disabled-v1".hash(hasher);
     }
-    if entity.category() == crate::map::entities::EntityCategory::Structure
+    if entity.category().is_structure()
         && !entity.building_online()
     {
         b"building-online-latch-off-v1".hash(hasher);
@@ -422,7 +424,7 @@ pub(super) fn hash_entity(
     }
     // Native Building ComputeCRC4542E0 includes the retained +53C value,
     // not merely the -1 loss gate. Keep the constructor-zero stream stable.
-    if entity.category() == crate::map::entities::EntityCategory::Structure
+    if entity.category().is_structure()
         && entity.building_loss_index() != 0
     {
         b"building-loss-index-v1".hash(hasher);
@@ -495,7 +497,7 @@ pub(super) fn hash_entity(
     entity.hash_phobos_attach_effects(hasher);
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
-    if entity.category() != crate::map::entities::EntityCategory::Infantry
+    if !entity.category().is_infantry()
         && let Some(animation) = hot.animation()
     {
         b"entity-animation-v1".hash(hasher);
@@ -594,16 +596,16 @@ pub(super) fn hash_entity(
         entity.seldom.crate_multipliers.levels().hash(hasher);
         entity.seldom.crate_multipliers.extra_levels().hash(hasher);
     }
-    entity.berserk().hash(hasher);
+    berserk.hash(hasher);
     entity
         .seldom
         .ai_sell_repair
         .was_attacked_by_enemy()
         .hash(hasher);
-    if entity.category() == crate::map::entities::EntityCategory::Structure {
+    if entity.category().is_structure() {
         entity.seldom.ai_sell_repair.ai_sellable().hash(hasher);
     }
-    if entity.category() == crate::map::entities::EntityCategory::Structure {
+    if entity.category().is_structure() {
         entity.building.repairing.is_on().hash(hasher);
         entity.seldom.ai_sell_repair.ai_repairable().hash(hasher);
     }
@@ -1020,7 +1022,7 @@ pub(super) fn hash_entity(
     // preserving unrelated replay controls. A nonzero signed +69C still
     // contributes even when pointer expiry has emptied the vector.
     let occupants = role.occupants();
-    if entity.category() == crate::map::entities::EntityCategory::Structure
+    if entity.category().is_structure()
         && (!occupants.is_empty() || occupants.fire_index() != 0)
     {
         b"building-occupants-694-69c".hash(hasher);
@@ -1128,7 +1130,7 @@ pub(super) fn hash_entity(
     // rate can select a different damping branch on the next visit, so the
     // presentation's fixed getters cannot stand in for retained state.
     // Drive/Ship slope state is hashed with its locomotor payload below.
-    if let Some(r) = entity.rocking() {
+    if let Some(r) = rocking {
         1u8.hash(hasher);
         r.native_bits().hash(hasher);
     } else {

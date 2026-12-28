@@ -116,7 +116,11 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
     }
     // Damage fires live in the store column, not on the record: a tank's
     // turn writes none of it.
-    assert!(!sim.substrate.entities.damage_fires_is_stored(tank.stable_id()));
+    assert!(
+        !sim.substrate
+            .entities
+            .damage_fires_is_stored(tank.stable_id())
+    );
     let (plant, loaded_plant) = reloaded(plant);
     assert!(plant.building.is_stored());
     assert_eq!(*loaded_plant.building, *plant.building);

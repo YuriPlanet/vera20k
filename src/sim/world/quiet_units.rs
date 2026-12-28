@@ -26,7 +26,6 @@
 //! start of every quiet turn.
 
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::{EntityStore, RestState as Rest};
@@ -157,7 +156,7 @@ pub(super) fn rests(
     rules: &RuleSet,
     bombed: bool,
 ) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         // The body counter again: the unit does not walk, so the move sound
         // sees no change, and it holds no move sound to count down.
         && !crate::sim::movement::motion_query::is_moving_now(
@@ -177,8 +176,8 @@ pub(super) fn rests(
             .is_none_or(|curtain| !curtain.updates(frame as i32))
         // The promotion sample, rocking, recoil and the door clock.
         && !entity.veterancy.rank_changed()
-        && !crate::sim::rocking::updates(entity)
-        && !entity.voxel_recoil_moves()
+        && !entities.rocking_updates_at(slot)
+        && !entities.voxel_recoil_moves_at(slot)
         && entity.door_rests()
         // The Behind indicator off a hiding cell.
         && entity.behind_anim().is_none()

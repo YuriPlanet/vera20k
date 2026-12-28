@@ -5,7 +5,6 @@
 
 use crate::sim::world::FrameEffects;
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
@@ -126,7 +125,7 @@ pub fn publish_production_changes(
             .entity_id
             .filter(|&stable_id| sim.substrate.entities.contains(stable_id))
             && let Some(entity) = sim.substrate.entities.get(stable_id)
-            && entity.category() == EntityCategory::Structure
+            && entity.category().is_structure()
             && let Some(object_type) = entity_object_type(&sim.interner, entity, rules)
         {
             sim.lifecycle_outputs.emit(
@@ -397,7 +396,7 @@ fn match_clone_dock_room(entities:&EntityStore,terrain:Option<&ResolvedTerrainGr
         if index!=slot && (ox,oy)==(dx,dy) {return false;}
     }
     if !contacts.iter_live().all(|id|entities.get_with_status(id)
-        .is_some_and(|(e,status)|e.category()==crate::map::entities::EntityCategory::Aircraft
+        .is_some_and(|(e,status)|e.category().is_aircraft()
             && e.owner()==building.owner() && status.is_object_alive() && !status.in_limbo()
             && e.has_live_contact_with(building.stable_id()))) {return false;}
     let center=crate::sim::movement::ground_pose::object_get_coords(building,
@@ -405,7 +404,7 @@ fn match_clone_dock_room(entities:&EntityStore,terrain:Option<&ResolvedTerrainGr
     let target=(center.x.wrapping_add(dx),center.y.wrapping_add(dy));
     // XY, not merely cell identity: native aircraft pads have subcell offsets.
     !entities.values().any(|e| {
-        if e.category()!=crate::map::entities::EntityCategory::Aircraft {return false;}
+        if !e.category().is_aircraft() {return false;}
         entities.get_with_status(e.stable_id()).is_some_and(|(_,status)| {
             if status.in_limbo() || !status.is_object_alive() {return false;}
             let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),terrain);
@@ -440,7 +439,7 @@ fn match_clone_trace_airfield(sim:&Simulation,rules:&RuleSet,id:u64,stage:&str) 
         hot.health().current(),hot.status().in_limbo(),hot.status().is_offline(),hot.status().is_warped_out(),
         center.x,center.y,center.z,contacts.first_free());
     for e in sim.substrate.entities.values() {
-        if e.category()!=EntityCategory::Aircraft {continue;}
+        if !e.category().is_aircraft() {continue;}
         if let Some((_,status))=sim.substrate.entities.get_with_status(e.stable_id()) {
             let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),sim.map.resolved_terrain.as_ref());
             eprintln!("R26-B2b2-C1 gate aircraft: id={} free={} alive={} limbo={} xyz=({},{},{}) owner_match={} reciprocal={}",

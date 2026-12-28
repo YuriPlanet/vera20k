@@ -398,12 +398,15 @@ pub fn render_raster(vxl: &VxlFile, raster: &StencilRaster) -> Option<VxlSprite>
 }
 
 fn rasterize(vxl: &VxlFile, raster: &StencilRaster, high_resolution: bool) -> Option<VxlSprite> {
+    if !super::crop_fits(raster.rect) {
+        return None;
+    }
     let [ox, oy, x, y, w, h] = raster.rect;
     let mut hd = high_resolution.then(|| vec![0u8; (4 * w * h) as usize]);
-    let mut visibility = vec![0u8; 65536];
+    let mut pixels = vec![0; (w * h) as usize];
     for column in stencil_columns(vxl.limbs.get(raster.limb)?)? {
         let [wx, wy] = stencil_position(raster, column);
-        let address = usize::from(address([wx, wy]));
+        let address = address([wx, wy]);
         // Keep one fractional bit on each axis. Each two-by-one shadow
         // mark occupies four by two samples in the doubled crop.
         if let Some(mask) = &mut hd {
@@ -416,14 +419,13 @@ fn rasterize(vxl: &VxlFile, raster: &StencilRaster, high_resolution: bool) -> Op
                 mask[(at + left) as usize..(at + right) as usize].fill(1);
             }
         }
-        // The second byte is adjacent, not independently wrapped X.
-        *visibility.get_mut(address)? = 1;
-        *visibility.get_mut(address + 1)? = 1;
-    }
-    let mut pixels = Vec::with_capacity((w * h) as usize);
-    for row in y..y + h {
-        let p = (row * 256 + x) as usize;
-        pixels.extend_from_slice(&visibility[p..p + w as usize]);
+        // The adjacent byte can cross into the next row. Overflow of the
+        // source surface still rejects the stencil even outside the crop.
+        for at in [address, address.checked_add(1)?] {
+            if let Some(i) = super::native::crop_index(raster.rect, at) {
+                pixels[i] = 1;
+            }
+        }
     }
     Some(VxlSprite {
         palette_indices: pixels,

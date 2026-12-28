@@ -176,7 +176,7 @@ pub(crate) fn on_owner_change(
         return;
     };
     let is_chapel = entities.get(stable_id).is_some_and(|entity| {
-        entity.category() == EntityCategory::Structure && entity.type_ref() == type_id
+        entity.category().is_structure() && entity.type_ref() == type_id
     });
     if !is_chapel {
         return;

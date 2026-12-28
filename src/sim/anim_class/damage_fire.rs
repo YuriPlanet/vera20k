@@ -74,7 +74,7 @@ pub(crate) fn update_building_damage_fire(
     else {
         return;
     };
-    if category != crate::map::entities::EntityCategory::Structure {
+    if !category.is_structure() {
         return;
     }
     let Some(object_type) = interner.object_type(type_ref, rules) else {

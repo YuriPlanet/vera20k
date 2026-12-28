@@ -574,7 +574,7 @@ pub(super) fn build_bridge_passability_search(
                 continue;
             }
         }
-        let minimum_directions = if peer.category == EntityCategory::Infantry {
+        let minimum_directions = if peer.category.is_infantry() {
             3
         } else {
             2

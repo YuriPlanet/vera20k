@@ -50,6 +50,8 @@ mod claims;
 mod cooperation;
 mod formation;
 mod fronts;
+pub(super) mod oil_post;
+mod primary;
 #[cfg(all(test, tests_sim_commander))]
 use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
@@ -75,6 +77,8 @@ pub(crate) mod reach;
 pub(crate) mod spy_watch;
 pub(crate) mod rewards;
 mod staging;
+pub(crate) mod insertion;
+pub(crate) mod captured_sites;
 mod superweapons;
 pub(crate) use superweapons::sphere_eta;
 pub(super) mod tactics;
@@ -102,7 +106,7 @@ use crate::sim::command::Command;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneId, ZoneMap};
+use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneGrid, ZoneId, ZoneMap};
 use crate::sim::world::Simulation;
 
 pub(crate) use crate::sim::commander_state::{
@@ -407,11 +411,15 @@ pub(crate) fn reach_at(sim: &Simulation, zone: MovementZone, cell: (u16, u16)) -
 
 /// `unit`'s reach; a unit on a bridge reaches what the bridge's ends do.
 pub(crate) fn reach_of(sim: &Simulation, profiles: &Profiles, unit: &Own) -> Option<Reach> {
+    reach_in_grid(sim.zone_grid()?, profiles, unit)
+}
+
+fn reach_in_grid(grid: &ZoneGrid, profiles: &Profiles, unit: &Own) -> Option<Reach> {
     let zone = profiles.get(unit.type_id)?.zone;
     if zone == MovementZone::Fly {
         return None;
     }
-    let map = sim.zone_grid()?.map_for(zone)?;
+    let map = grid.map_for(zone)?;
     let layers = if unit.on_bridge {
         [MovementLayer::Bridge, MovementLayer::Ground]
     } else {
@@ -496,8 +504,10 @@ pub(crate) fn ground_connected(sim: &Simulation, from: (u16, u16), to: (u16, u16
 
 /// A cell of `zone` near `around`, for a unit of that zone to start from.
 pub(super) fn zone_cell(sim: &Simulation, zone: MovementZone, around: (u16, u16)) -> Option<(u16, u16)> {
-    let grid = sim.zone_grid()?;
-    let map = grid.map_for(zone)?;
+    zone_cell_near(sim.zone_grid()?.map_for(zone)?, around)
+}
+
+fn zone_cell_near(map: &ZoneMap, around: (u16, u16)) -> Option<(u16, u16)> {
     for r in 0..=8i32 {
         for dy in -r..=r {
             for dx in -r..=r {
@@ -1427,11 +1437,17 @@ pub(crate) fn think_keeping(
     state
         .unreachable
         .retain(|id| memory.objects.contains_key(id));
-    let resting = if tuning.next_gen {
+    let mut resting = if tuning.next_gen {
         recovery::pull_back(sim, rules, view, profiles, state, orders)
     } else {
         BTreeSet::new()
     };
+    let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
+        crate::sim::commander_bridge::IncomePosts::read(sim.entities(), sim.interner(), rules, house)
+    });
+    if let Some(posts) = &posts {
+        oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
+    }
     if tuning.next_gen {
         charge_defenses(sim, view, profiles, state, orders);
     }
@@ -1484,6 +1500,7 @@ pub(crate) fn think_keeping(
     for unit in view.army() {
         // A charging crew cannot also board a transport this turn.
         if resting.contains(&unit.id)
+            || insertion::reserved(state, unit.id)
             || (orders.held(unit.id) && profiles.get(unit.type_id).is_some_and(|p| p.charges_buildings))
         {
             continue;
@@ -1755,9 +1772,14 @@ pub(crate) fn think_keeping(
     if distance_sq(rally, state.rally) > 16 || orders.blocks_ground_cell(state.rally, true) {
         state.rally = rally;
     }
+    // Keep the post's local rally separate from the army's common rally.
+    let post_rally = posts.as_ref().filter(|posts| {
+        !sim.uses_per_factory_commands(rules, view.owner) && oil_post::has_home(view, profiles, posts)
+    });
     let producers: Vec<u64> = view
         .own
         .iter()
+        .filter(|b| post_rally.is_none_or(|p| !oil_post::local(p, profiles, b)))
         .filter(|object| {
             profiles.get(object.type_id).is_some_and(|p| {
                 matches!(
@@ -1780,6 +1802,20 @@ pub(crate) fn think_keeping(
         || frame % 900 < tuning.think_frames.max(1) as u32)
     {
         state.factories_rally = state.rally;
+        if tuning.next_gen && producers.len() >= 2 && let Some(zones) = sim.zone_grid() {
+            primary::LandFactories {
+                entities: sim.entities(),
+                interner: sim.interner(),
+                production: sim.production(),
+                zones,
+                rules,
+            }
+            .select(view, profiles, state.rally, &producers, orders, |category, id| {
+                crate::sim::production::factories_able_to_take(
+                    sim, rules, sim.interner().resolve(view.owner), category.build_type(id),
+                )
+            });
+        }
         orders.rally(producers, state.rally);
     }
 
@@ -2284,6 +2320,10 @@ pub(crate) fn think_keeping(
         .into_iter()
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
+    insertion::manage_raids(
+        sim, rules, view, profiles, dangers, state, orders, &free, tuning, !raided && !threatened,
+    );
+    let free: Vec<_> = free.into_iter().filter(|u| !orders.held(u.id)).collect();
     // A turtle (`Turtle=`) keeps every unit home.
     transports.retain(|unit| !orders.held(unit.id));
     let boarding = if tuning.turtle {
@@ -2370,7 +2410,7 @@ pub(crate) fn think_keeping(
         .filter(|unit| !air_guard.contains(&unit.id))
         .filter(|unit| !boarding.contains(&unit.id))
         .filter(|unit| !dropping.contains(&unit.id))
-        .filter(|unit| !crewing.contains(&unit.id))
+        .filter(|unit| !crewing.contains(&unit.id) && !insertion::reserved(state, unit.id))
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
     // Repairers keep with the vehicles and mend them.
@@ -3674,13 +3714,13 @@ fn advance_with_team(
             missions(&group)
         ));
     }
-    // Long-range ground siege units focus visible defenses/power plants at
-    // standoff range while the main screen advances in front.
-    let firing = tactics::focus_siege_standoff(sim, view, profiles, tuning, state, orders, &group);
-    if tuning.next_gen && !firing.is_empty() {
-        escorts::cover(sim, view, profiles, state, orders, &group, &firing);
-    }
+    // The artillery can clear a defended position before the escorts move on.
+    let firing = tactics::focus_siege_standoff(sim, rules, view, profiles, tuning, state, orders, &group);
     let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
+    if tuning.next_gen && tuning.multi_tactics {
+        let goal = if close { target_cell } else { state.step };
+        escorts::advance(sim, view, profiles, state, orders, &group, &firing, goal);
+    }
     if tuning.next_gen {
         let contested = !local.is_empty();
         let on_site = close

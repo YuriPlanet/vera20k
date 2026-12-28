@@ -8,7 +8,7 @@ use crate::util::retail_trig::TrigTable;
 
 ///53CEDA..53CF33: screen translation cancels; neither camera nor viewport
 ///admission enters the force. Sampling is at ftol(Sqrt_Approx(dx²+dy²))+8.
-pub(crate) fn projected_radius(origin: [i32; 3], position: [i32; 3]) -> i32 {
+pub fn projected_radius(origin: [i32; 3], position: [i32; 3]) -> i32 {
     let project = |[x, y, z]: [i32; 3]| {
         let (x, y) = crate::util::lepton::project_absolute_lepton_xy(x, y);
         [
@@ -27,7 +27,7 @@ pub(crate) fn projected_radius(origin: [i32; 3], position: [i32; 3]) -> i32 {
 
 /// The accepted53CFC0 branch. Its caller has already checked the signed
 /// ripple byte and loaded main VXL. No Weight, NoDampen, RNG or timer enters.
-pub(crate) fn apply(
+pub fn apply(
     state: &mut Option<Box<RockingState>>,
     origin: [i32; 3],
     position: [i32; 3],
@@ -147,6 +147,6 @@ pub(crate) fn apply(
     true
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_world))]
 #[path = "ion_blast_tests.rs"]
 mod tests;

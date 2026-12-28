@@ -5930,7 +5930,7 @@ fn engineers_walk_to_a_useful_airport_before_riding_to_oil() {
         "[Countries]\n0=Americans\n1=Russians\n[Water]\nFloat=100%\n\
          [SuperWeaponTypes]\n0=Supply\n1=Hidden\n\
          [Supply]\nType=ParaDrop\n[Hidden]\nType=ParaDrop\nSW.AllowAI=no\n\
-         [BuildingTypes]\n0=STRIP\n1=OIL\n2=LOCKED\n\
+         [BuildingTypes]\n0=STRIP\n1=OIL\n2=LOCKED\n3=FACTORY\n[FACTORY]\nStrength=500\nCost=2000\nCapturable=yes\nFactory=UnitType\n\
          [STRIP]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon=Supply\n\
          [OIL]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nProduceCashAmount=10\nProduceCashDelay=30\n\
          [LOCKED]\nStrength=400\nCapturable=yes\nNeedsEngineer=yes\nSuperWeapon=Hidden\n\
@@ -5951,10 +5951,13 @@ fn engineers_walk_to_a_useful_airport_before_riding_to_oil() {
         .spawn_object("OIL", "Americans", 52, 30, 0, &rules)
         .unwrap();
     let airport = sim
-        .spawn_object("STRIP", "Americans", 32, 30, 0, &rules)
+        .spawn_object("STRIP", "Americans", 44, 30, 0, &rules)
         .unwrap();
     let locked = sim
         .spawn_object("LOCKED", "Americans", 48, 34, 0, &rules)
+        .unwrap();
+    let factory = sim
+        .spawn_object("FACTORY", "Americans", 36, 42, 0, &rules)
         .unwrap();
     let profiles = Profiles::new(sim.interner(), &rules);
     let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
@@ -5971,12 +5974,19 @@ fn engineers_walk_to_a_useful_airport_before_riding_to_oil() {
         owner: enemy,
         type_id: sim.interner().get("STRIP").unwrap(),
         kind: Kind::Building,
-        cell: (32, 30),
+        cell: (44, 30),
         hp: 400,
         on_bridge: false,
         cargo: vec![],
         invulnerable: false,
     }];
+    // The same carrier could also take the engineer on an offensive raid.
+    view.seen.push(Seen {
+        id: factory,
+        cell: (36, 42),
+        type_id: sim.interner().get("FACTORY").unwrap(),
+        ..view.seen[0].clone()
+    });
     let decide = |v: &View, state: &mut ArmyState| {
         let mut orders = Orders::new(owner, u64::from(v.frame), v.frame);
         think(
@@ -5988,6 +5998,7 @@ fn engineers_walk_to_a_useful_airport_before_riding_to_oil() {
             &BrainTuning {
                 next_gen: true,
                 smart_macro: true,
+                multi_tactics: true,
                 ..Default::default()
             },
             state,
@@ -6006,13 +6017,14 @@ fn engineers_walk_to_a_useful_airport_before_riding_to_oil() {
     let mut underway = ArmyState::default();
     decide(&view, &mut underway);
     assert_eq!(underway.tech_ride.map(|r| r.target), Some(oil));
-    view.tech.push((airport, (32, 30)));
+    view.tech.push((airport, (44, 30)));
     view.frame += 30;
     decide(&view, &mut underway);
     assert_eq!(underway.tech_ride.map(|r| r.target), Some(oil));
     let mut fresh = ArmyState::default();
     let orders = decide(&view, &mut fresh);
     assert!(fresh.tech_ride.is_none());
+    assert!(fresh.insertions.is_empty());
     assert_eq!(
         fresh.hut_trips.get(&engineer).map(|t| t.hut),
         Some(airport),
@@ -6036,7 +6048,7 @@ fn engineers_walk_to_a_useful_airport_before_riding_to_oil() {
         &view,
         &ArmyState::default()
     ));
-    view.tech = vec![(airport, (32, 30))];
+    view.tech = vec![(airport, (44, 30))];
     assert!(tech_rides::needs_crossing(
         &sim,
         &rules,

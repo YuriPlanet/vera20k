@@ -1780,6 +1780,7 @@ pub fn prepare_commit_start(
     // VERA's LAN room comes back after the match; the original one does not.
     use crate::app::match_runtime::session::NetworkRoomReturn;
     let dialog = super::dialog(wol.as_ref(), shell_layout, session, session_mode);
+    let dropships = session.hosts_network_dropships();
     let room_return = if !dialog.modern || super::external(protocol.as_ref()) {
         NetworkRoomReturn::Lobby
     } else if dialog.wol() {
@@ -1787,12 +1788,13 @@ pub fn prepare_commit_start(
             NetworkRoomReturn::Lobby
         } else {
             NetworkRoomReturn::Wol {
+                dropships,
                 cooperative: None,
                 campaign: None,
             }
         }
     } else if dialog.host {
-        NetworkRoomReturn::LanHost
+        NetworkRoomReturn::LanHost { dropships }
     } else {
         crate::app::lan_service::admitted_host_room(lan_service)
             .map(|(host, game_id)| NetworkRoomReturn::LanGuest {

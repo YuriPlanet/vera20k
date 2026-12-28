@@ -126,7 +126,7 @@ export const mocks = {
   deleteLobbyAccount: vi.fn(async () => ({ ok: true }) as unknown),
   renameLobbyAccount: vi.fn(async () => ({ name: 'NewCommander' }) as unknown),
   sendLobbyChat: vi.fn(async () => null as unknown),
-  sendLobbyCommand: vi.fn(async () => ({ events: [] })),
+  sendLobbyCommand: vi.fn(async (_operation: string, _payload?: unknown) => ({ events: [] })),
   translateLobbyText: vi.fn(async () => null as unknown),
   refreshLobbySnapshot: vi.fn(async () => null as unknown),
   fetchLobbyLeaderboard: vi.fn(async () => null as unknown),
@@ -144,7 +144,7 @@ export const mocks = {
   probeRoomMap: vi.fn(async () => null as unknown),
   uploadRoomMap: vi.fn(async () => null as unknown),
   downloadRoomMap: vi.fn(async (_bin: string | null, _sha: string, _name: string, _onTransfer: () => void) => null as unknown),
-  launchOnlineMatch: vi.fn(async () => null as unknown),
+  launchOnlineMatch: vi.fn(async () => ({ pid: 7778, runDir: '/tmp/run' }) as unknown),
   resumeOnlineMatch: vi.fn(async () => ({
     pid: 8888,
     runDir: '/tmp/resume',

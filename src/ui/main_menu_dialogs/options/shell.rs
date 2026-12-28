@@ -979,9 +979,18 @@ impl LauncherOptionsLayout {
                     });
                     mix_row += LIST_PITCH;
                 }
-                let mix = Setting::Checkbox(LauncherCheckboxId::MixEditionPlaylists);
-                if mix.available() {
-                    controls.push((Control::Setting(mix), px(dlu_rect(230, mix_row, 120, 10))));
+                for (row, id) in [
+                    LauncherCheckboxId::MixEditionPlaylists,
+                    LauncherCheckboxId::DistanceSound,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let check = Setting::Checkbox(id);
+                    if check.available() {
+                        let y = mix_row + BOX_PITCH * row as i32;
+                        controls.push((Control::Setting(check), px(dlu_rect(230, y, 120, 10))));
+                    }
                 }
             }
             return layout;
@@ -4339,17 +4348,20 @@ mod tests {
     }
 
     #[test]
-    fn offline_in_game_general_exposes_mix_edition_playlists() {
+    fn offline_in_game_general_exposes_the_sound_boxes() {
         for size in [(640, 480), (1920, 1080)] {
             let layout = in_game(size, Category::General, false);
-            assert!(
-                layout
-                    .settings()
-                    .any(|(setting, _)| {
-                        setting == Setting::Checkbox(LauncherCheckboxId::MixEditionPlaylists)
-                    }),
-                "MixEditionPlaylists must be reachable in offline in-game pause options at {size:?}"
-            );
+            for id in [
+                LauncherCheckboxId::MixEditionPlaylists,
+                LauncherCheckboxId::DistanceSound,
+            ] {
+                assert!(
+                    layout
+                        .settings()
+                        .any(|(setting, _)| setting == Setting::Checkbox(id)),
+                    "{id:?} must be reachable in offline in-game pause options at {size:?}"
+                );
+            }
         }
     }
 

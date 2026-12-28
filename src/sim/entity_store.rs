@@ -36,6 +36,7 @@
 pub use vera20k_sim_storage::sim::slots::EntitySlot;
 use vera20k_sim_storage::sim::slots::Slots;
 
+mod berserk;
 mod blocker_changes;
 mod classes;
 mod components;
@@ -50,8 +51,10 @@ mod layout;
 mod mut_views;
 mod records;
 mod rest;
+mod rocking;
 mod turn;
 mod views;
+mod voxel_recoil;
 mod walks;
 
 pub use walks::DescendingIds;
@@ -69,8 +72,11 @@ pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::anim_class::damage_fire_state::DamageFires;
+use crate::sim::combat::BerserkState;
+use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::sparse::Sparse;
 
@@ -153,6 +159,20 @@ struct Columns {
     /// `slots.ids()`. An absent row reads as the default; `insert` stores
     /// `Sparse::EMPTY` and a load transfers the wire's value by move.
     damage_fires: Vec<Sparse<DamageFires>>,
+    /// Voxel turret/barrel recoil, slot-aligned with `slots.ids()`.
+    /// `Some` only for types enabling `TurretRecoil` at construction; the
+    /// payload is boxed so ordinary actors carry only the 8-byte pointer.
+    voxel_recoil: Vec<Option<Box<VoxelRecoil>>>,
+    /// Body rocking, slot-aligned with `slots.ids()`. `None` until a
+    /// producer's first write materialises a `Box`; `Some(default)` is a
+    /// real saved/hash state, distinct from `None`. `insert` installs
+    /// `None` and a load transfers the wire's value by move.
+    rocking: Vec<Option<Box<RockingState>>>,
+    /// Berserk status and countdown, slot-aligned with `slots.ids()`. A
+    /// dense value column: `CALM` is a real value, and an inactive state
+    /// with a nonzero timer is distinct from `CALM`. `insert` installs
+    /// `CALM` and a load transfers the wire's value by move.
+    berserk: Vec<BerserkState>,
 }
 
 /// Only the entity store decides which mutations affect each reader.
@@ -277,7 +297,7 @@ impl EntityStore {
     #[inline]
     fn note_blocker_source(&mut self, id: u64, slot: usize) {
         self.touched.record_access();
-        if !self.touched.buildings_only || self.cols.classes.live(slot) == EntityCategory::Structure
+        if !self.touched.buildings_only || self.cols.classes.live(slot).is_structure()
         {
             self.touched
                 .blockers

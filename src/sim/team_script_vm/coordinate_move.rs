@@ -155,7 +155,7 @@ impl SimTeamCoordinateMove for Simulation {
                     stray = stray.wrapping_mul(2);
                 }
                 found = true;
-                let aircraft = entity.category() == EntityCategory::Aircraft;
+                let aircraft = entity.category().is_aircraft();
                 let distance = if focus_is_cacheable {
                     let endpoint = *cached_focus.get_or_insert_with(|| {
                         self.resolve_target_distance_endpoint(terrain, focus.target_kind())

@@ -935,7 +935,7 @@ fn area_record_dispatches(
         .get_with_core(event.target_id)
         .is_some_and(|(target, core)| {
             core.status().is_live_on_map(core.is_alive())
-                && !(target.category() == EntityCategory::Structure
+                && !(target.category().is_structure()
                     && interner
                         .object_type(target.type_ref(), rules)
                         .is_some_and(|object| object.invisible_in_game))

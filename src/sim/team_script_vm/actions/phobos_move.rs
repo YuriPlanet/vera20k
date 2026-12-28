@@ -239,7 +239,7 @@ impl SimTeamPhobosMove for Simulation {
                     let status = core.status();
                     core.is_alive()
                         && !status.in_limbo()
-                        && entity.category() == crate::map::entities::EntityCategory::Aircraft
+                        && entity.category().is_aircraft()
                         && !in_air(entity, status.on_bridge(), self.resolved_terrain())
                         && self
                             .interner()
@@ -396,8 +396,7 @@ impl SimTeamPhobosMove for Simulation {
                         continue;
                     }
                     let underwater_land_target = object.underwater && object.land_targeting == 1;
-                    let aircraft_ready = entity.category()
-                        == crate::map::entities::EntityCategory::Aircraft
+                    let aircraft_ready = entity.category().is_aircraft()
                         && entity.ammo().is_some_and(|ammo| ammo.current() > 0)
                         && !in_air(entity, status.on_bridge(), self.resolved_terrain());
                     if underwater_land_target && !target_water {
@@ -605,7 +604,7 @@ impl SimTeamPhobosMove for Simulation {
         let passenger = self.entities().get(passenger_id)?;
         let passenger_object = self.interner().object_type(passenger.type_ref(), rules)?;
         let (speed_type, movement_zone) =
-            if passenger.category() == crate::map::entities::EntityCategory::Aircraft {
+            if passenger.category().is_aircraft() {
                 (
                     crate::rules::locomotor_type::SpeedType::Track,
                     crate::rules::locomotor_type::MovementZone::Normal,
@@ -769,7 +768,7 @@ impl SimTeamPhobosMove for Simulation {
                 )
                 .unwrap_or(i32::MAX),
             );
-            let aircraft = entity.category() == crate::map::entities::EntityCategory::Aircraft;
+            let aircraft = entity.category().is_aircraft();
             let ammo = entity.ammo().map_or(0, |ammo| ammo.current());
             let outside = distance > close;
             match mode {

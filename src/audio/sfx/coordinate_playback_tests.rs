@@ -453,7 +453,7 @@ fn coordinate_limit_two_and_current_listener_redrive_match_original_service_orde
         for milliseconds in [3568, 3602, 3636] {
             let label = format!("native_camera_redrive_{milliseconds}");
             let sound = cue("sound_index");
-            player.refresh_coordinate_sound_gains(|name, _source| {
+            player.refresh_coordinate_sound_gains(|name, _source, _seen_blast| {
                 assert!(name.eq_ignore_ascii_case(sound));
                 gain(&label, sound, registry)
             });
@@ -469,7 +469,7 @@ fn coordinate_limit_two_and_current_listener_redrive_match_original_service_orde
             assert_requests(player, &control(&label)["state"], &owners);
         }
         let sound = cue("sound_index");
-        player.refresh_coordinate_sound_gains(|_name, _source| {
+        player.refresh_coordinate_sound_gains(|_name, _source, _seen_blast| {
             gain(
                 "stopped_one_shot_stays_reaped_after_view_returns",
                 sound,

@@ -40,6 +40,7 @@
 //! Does NOT depend on render/ui/audio/net.
 
 use crate::map::cell_index::NativeCellIdentity;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::projectile_type::ProjectileType;
@@ -116,7 +117,7 @@ fn reach_leptons(
     // Rules+F54 cells before open-topped, MinimumRange and the arcing split.
     // Both SHL and ADD operate on signed dword bits, including overflow.
     // Steam executable controls: tools/spatial_oracle/walk_cell_range_bunker.json.
-    if attacker.category() != EntityCategory::Structure
+    if !attacker.category().is_structure()
         && attacker.bunker.link().installed_in().is_some()
     {
         range_lep = i64::from(
@@ -421,7 +422,7 @@ fn foundation_reach_leptons(
     rules: &RuleSet,
     interner: &StringInterner,
 ) -> i64 {
-    if target.category() != EntityCategory::Structure {
+    if !target.category().is_structure() {
         return 0;
     }
     interner
@@ -483,7 +484,7 @@ fn direct_reaches(src: (i64, i64, i64), target: (i64, i64, i64), range: i64, pla
 
 /// The `planar` argument of [`direct_reaches`] for `attacker`.
 fn direct_reach_is_planar(attacker: &GameEntity, ares: bool) -> bool {
-    ares && attacker.category() == EntityCategory::Aircraft
+    ares && attacker.category().is_aircraft()
 }
 
 /// `0x006F727E..0x006F729F`: an occupied building
@@ -501,7 +502,7 @@ fn occupied_range_leptons(
 ) -> Option<i64> {
     // Only a building overrides vt+0x400; every other class answers false
     // (`0x0041BFB0`) without a type lookup.
-    if attacker.category() != EntityCategory::Structure {
+    if !attacker.category().is_structure() {
         return None;
     }
     let obj = interner.object_type(attacker.type_ref(), rules)?;

@@ -597,7 +597,7 @@ impl View {
                             .slot(0)
                             .and_then(|contact| entities.get(contact))
                             .is_some_and(|contact| {
-                                contact.category() == EntityCategory::Structure
+                                contact.category().is_structure()
                             })),
                 deployed: entity.infantry_deploy_doing()
                     || entity
@@ -703,7 +703,7 @@ impl View {
             .filter(|&cell| !rules.ra2() || cell != (0, 0))
             .or_else(|| {
                 own.iter()
-                    .find(|object| object.category == EntityCategory::Structure)
+                    .find(|object| object.category.is_structure())
                     .map(|object| object.cell)
             })
             .or_else(|| own.first().map(|object| object.cell))?;

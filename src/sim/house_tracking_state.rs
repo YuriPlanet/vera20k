@@ -197,7 +197,7 @@ impl TrackingFacts {
     /// (`+0x5EC`).
     pub fn of(category: EntityCategory, ty: &ObjectType, rules: &RuleSet) -> Self {
         let ares = rules.ares_form();
-        let unit_like_building = category == EntityCategory::Structure
+        let unit_like_building = category.is_structure()
             && (ty.is_1x1_with_undeploy()
                 || ty
                     .undeploys_into
@@ -214,28 +214,28 @@ impl TrackingFacts {
             dont_score: ty.dont_score,
             insignificant: ty.insignificant,
             unit_like_building,
-            naval_combatant: category == EntityCategory::Unit && ty.naval && ty.passengers == 0,
+            naval_combatant: category.is_unit() && ty.naval && ty.passengers == 0,
             resource_gatherer: ty.resource_gatherer,
             resource_destination: ty.resource_destination,
-            war_factory: category == EntityCategory::Structure && ty.weapons_factory && !ty.naval,
+            war_factory: category.is_structure() && ty.weapons_factory && !ty.naval,
             force_value: ForceValueFacts::of(category, ty, ares),
-            factory: (category == EntityCategory::Structure)
+            factory: (category.is_structure())
                 .then(|| {
                     FactoryType::for_production_rtti(ty.factory_rtti())
                         .map(|factory| FactorySlot::of(factory, ty.naval))
                 })
                 .flatten(),
-            exclude_from_multiple_factory_bonus: category == EntityCategory::Structure
+            exclude_from_multiple_factory_bonus: category.is_structure()
                 && rules.phobos()
                 && ty.exclude_from_multiple_factory_bonus(),
-            storage_capacity: if category == EntityCategory::Structure {
+            storage_capacity: if category.is_structure() {
                 ty.storage
             } else {
                 0
             },
             keep_alive: ares
                 && ty.keep_alive().unwrap_or(
-                    category == EntityCategory::Structure && !ty.insignificant && !ty.dont_score,
+                    category.is_structure() && !ty.insignificant && !ty.dont_score,
                 ),
         }
     }
@@ -425,7 +425,7 @@ pub fn retained_plant_multiplier(
     ty: &ObjectType,
     rules: &RuleSet,
 ) -> Option<crate::util::native_x87::NativeF64Bits> {
-    if !rules.ares_form() || category == EntityCategory::Structure {
+    if !rules.ares_form() || category.is_structure() {
         return None;
     }
     let multiplier = ty.ares_production().factory_plant_multiplier();

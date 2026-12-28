@@ -7,18 +7,21 @@
 //! floating-point arithmetic. Native controls: unit_rocker_impulse.json and
 //! unit_rocking_update.json. Drive/Ship slope state remains locomotor-owned.
 
-pub mod impulse;
-pub(crate) mod ion_blast;
-pub mod rocking_system;
 pub mod self_destruct;
+
+// The pure impulse/ion owners are compiled in the world crate
+// (`ecs_world::sim::rocking`); re-export them so there is one
+// `RockerImpulse` type for the store arms and their callers.
+pub use vera20k_sim_world::sim::rocking::impulse::{RockerImpulse, apply_rocker_impulse};
+pub(crate) use vera20k_sim_world::sim::rocking::ion_blast;
 
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "rocking_tests.rs"]
 mod rocking_tests;
-
-pub use impulse::{RockerImpulse, apply_rocker_impulse};
-pub(crate) use rocking_system::{update, updates};
+// The store column (`entity_store::rocking`) is the only host of a
+// rocking visit; the pure advance stays available to dry-run callers.
+pub(crate) use vera20k_sim_world::sim::rocking::rocking_state::{
+    RockingUpdateInputs, advance_state,
+};
 
 pub use vera20k_sim_world::sim::rocking::rocking_state::RockingState;
-pub(super) use vera20k_sim_world::sim::rocking::rocking_state::{absolute, double};
-pub(super) use vera20k_sim_world::sim::rocking::rocking_state::{load, store};

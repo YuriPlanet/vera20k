@@ -369,6 +369,7 @@ fn is_menu(page: ScreenPage) -> bool {
         | ScreenPage::MovieList
         | ScreenPage::Replays
         | ScreenPage::Mods
+        | ScreenPage::GetMods
         | ScreenPage::PlayProfiles
         | ScreenPage::Campaign
         | ScreenPage::LoadSavedGame

@@ -540,7 +540,7 @@ fn receive_damage_scatter_gates_match_original_execution() {
                 ),
             );
         }
-        if category == EntityCategory::Infantry && admitted.is_ok() {
+        if category.is_infantry() && admitted.is_ok() {
             let before = serde_json::to_value(sim.substrate.entities.get(1).unwrap()).unwrap();
             let rng = sim.scenario_rng.state();
             receive_damage_scatter(

@@ -203,7 +203,7 @@ pub fn object_distance_to(
     let foundation = match *target {
         TargetKind::Entity(id) => entities
             .get(id)
-            .filter(|building| building.category() == EntityCategory::Structure)
+            .filter(|building| building.category().is_structure())
             .map(|building| {
                 let (width, height) = building.seldom.type_facts.foundation().dimensions();
                 (i32::from(width), i32::from(height))

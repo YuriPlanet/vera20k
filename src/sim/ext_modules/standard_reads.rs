@@ -343,7 +343,7 @@ impl<'a> StandardSeatView<'a> {
         }
         if own
             && status.is_active()
-            && entity.category() == EntityCategory::Structure
+            && entity.category().is_structure()
             && let Some(answer) = self.factory_read(Some(entity.stable_id()), name)
         {
             return Ok(answer);
