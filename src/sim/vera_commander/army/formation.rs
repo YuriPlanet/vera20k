@@ -4,6 +4,23 @@ use super::*;
 use crate::sim::commander_state::{TeamPosture, TeamRole};
 use crate::sim::vera_commander::team::{TeamBrief, team_scaled_odds};
 
+// Arrival ends an evasion order, but not necessarily the danger. A routine
+// rally must not send the unit straight back through a nearby bomb run.
+fn crosses_fire(from: (u16, u16), to: (u16, u16), threat: (u16, u16), range: i32) -> bool {
+    let now = distance_sq(from, threat);
+    let radius = range.clamp(1, 8) + 3;
+    now <= (radius + 6).pow(2)
+        && distance_to_way_sq(threat, from, to) < now.min(radius * radius)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn rally_can_continue_away_from_a_bomber_but_not_back_under_it() {
+    assert!(crosses_fire((20, 20), (20, 50), (20, 27), 2));
+    assert!(!crosses_fire((20, 20), (20, 10), (20, 24), 2));
+    assert!(!crosses_fire((20, 20), (20, 50), (35, 27), 2));
+}
+
 pub(super) fn has_siege_pair(group: &[&Own], profiles: &Profiles, tuning: &BrainTuning) -> bool {
     group
         .iter()
@@ -185,11 +202,20 @@ pub(super) fn gather_with_team(
             ratio(&force_of(&home, profiles), &there, profiles) >= i64::from(tuning.attack_percent)
         })
         .unwrap_or(state.rally);
+    let air_fire: Vec<_> = view.contacts().filter_map(|e| {
+        let p = profiles.get(e.type_id)?;
+        (tuning.next_gen && post == state.rally && e.kind == Kind::Air && p.flies
+            && p.ground_range > 0).then_some((e.cell, p))
+    }).collect();
     let away: Vec<&Own> = home
         .iter()
         .copied()
         .filter(|unit| distance_sq(unit.cell, post) > tuning.rally_radius * tuning.rally_radius)
         .filter(|unit| !tuning.next_gen || !keep_heading(state, unit, post, frame))
+        .filter(|unit| air_fire.is_empty() || !profiles.get(unit.type_id).is_some_and(|own| {
+            air_fire.iter().any(|&(at, gun)| crosses_fire(unit.cell, post, at, gun.ground_range)
+                && gun.rate_vs(own) > 0 && own.rate_vs(gun) <= 0)
+        }))
         // Keep guards available for launch, but never bounce them back
         // to routine staging between two alarms on the same approach.
         .filter(|unit| !tuning.next_gen || post != state.rally

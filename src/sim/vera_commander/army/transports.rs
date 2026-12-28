@@ -51,6 +51,24 @@ fn use_water_waypoint(
     distance_sq(cell, end) > 9 && !(returning && near_home)
 }
 
+fn ramp_near(rally: (u16, u16), usable: impl Fn((u16, u16)) -> bool) -> Option<(u16, u16)> {
+    for radius in 0..=8i32 {
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx.abs().max(dy.abs()) != radius || dx * dx + dy * dy > 64 {
+                    continue;
+                }
+                let (Ok(x), Ok(y)) = (u16::try_from(i32::from(rally.0) + dx),
+                    u16::try_from(i32::from(rally.1) + dy)) else { continue };
+                if usable((x, y)) {
+                    return Some((x, y));
+                }
+            }
+        }
+    }
+    None
+}
+
 impl Crossing<'_> {
     fn exposed(&self, at: (u16, u16)) -> bool {
         if self.grouped.iter().any(|&(cell, radius_sq)| distance_sq(at, cell) <= radius_sq) {
@@ -80,6 +98,17 @@ impl Crossing<'_> {
                     reach > 0 && distance_to_way_sq(e.cell, from, to) <= (reach.min(64) + 3).pow(2)
                 })
             })
+    }
+
+    // The rally is an area. If its center is covered, look for a safe
+    // ramp in the same home land component before routing out to sea.
+    fn home_ramp(&self, ship: &Own, rally: (u16, u16), orders: &Orders<'_>) -> Option<(u16, u16)> {
+        let land = reach_at(self.sim, MovementZone::Normal, rally)?;
+        let reach = reach_of(self.sim, self.profiles, ship)?;
+        ramp_near(rally, |at| {
+            reaches(self.sim, land, at, 0) && reaches(self.sim, reach, at, 0)
+                && !orders.blocks_ground_cell(at, false) && self.clear_leg(ship, at)
+        })
     }
 
     fn turn(&self, ship: &Own, goal: (u16, u16), returning: bool) -> Option<(u16, u16)> {
@@ -578,10 +607,13 @@ fn sail(
             }
             next
         };
+        let ramp = safety.filter(|_| trip.leg == Leg::Returning && finishing
+            && distance_sq(transport.cell, rally) > 64)
+            .and_then(|s| s.home_ramp(transport, rally, orders));
         let home = || {
             let Some(s) = safety else { return rally };
-            if trip.leg == Leg::Returning && finishing && s.clear_leg(transport, rally) {
-                return rally;
+            if let Some(at) = ramp {
+                return at;
             }
             let next = s.turn(transport, rally, true).unwrap_or(rally);
             if trip.leg == Leg::Returning { steer(s, next, rally) } else { next }
@@ -2575,6 +2607,16 @@ mod departure_tests {
         assert!(reserved.is_empty());
         assert_eq!(state.landing, None);
         assert_eq!(state.landing_target, None);
+    }
+
+    #[test]
+    fn a_blocked_rally_uses_a_stable_ramp_inside_the_unloading_radius() {
+        let home = (134, 83);
+        assert_eq!(ramp_near(home, |_| true), Some(home));
+        let ramp = ramp_near(home, |at| at == (130, 79) || at == (134, 90));
+        assert_eq!(ramp, Some((130, 79)));
+        assert_eq!(ramp_near(home, |at| at == (142, 84)), None);
+        assert_eq!(ramp_near((0, 0), |at| at == (0, 8)), Some((0, 8)));
     }
 
     #[test]

@@ -346,6 +346,18 @@ pub(super) fn post_air_guard_ships(
     }
     for &(ship, water) in &kept {
         if distance_sq(ship.cell, water) > AIR_GUARD_STAND * AIR_GUARD_STAND {
+            // Keep this ship assigned, but do not send it back through
+            // the same firing arc that just forced it away from its post.
+            if tuning.next_gen && profiles.get(ship.type_id).is_some_and(|hull|
+                view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|gun| {
+                    !gun.flies && gun.hits_ships && gun.ground_range > 0
+                        && gun.rate_vs(hull) > 0
+                        && super::distance_to_way_sq(e.cell, ship.cell, water)
+                            < (gun.ground_range.min(64) + 2).pow(2)
+                })))
+            {
+                continue;
+            }
             orders.during(super::Duty::AirGuard, |orders| orders.march(state, &[ship], water, tuning.next_gen));
         }
     }
