@@ -311,6 +311,9 @@ impl std::hash::Hash for Strategy {
 /// A flight leg can issue Move without losing the building to attack.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BombRun {
+    /// Keep replanning the approach after the one emergency diversion.
+    #[serde(default)]
+    pub diverted: bool,
     pub building: u64,
     pub turns: Vec<(u16, u16)>,
     pub checked: u32,

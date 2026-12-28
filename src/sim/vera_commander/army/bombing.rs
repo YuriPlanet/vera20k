@@ -114,10 +114,17 @@ pub(super) fn choose<'a>(
             p.hits_air().then_some((a.cell, p, p.value(a.hp)))
         })
         .collect();
+    let committed = current.and_then(|id| view.contact(id));
     let mut choices = Vec::new();
     for e in &view.seen {
         let d = distance_sq(u.cell, e.cell);
-        if !legal(profiles, u, e)
+        if committed.is_some_and(|goal| {
+            // A diversion stays on the same front and never sends the
+            // bomber back across the map in search of a bigger prize.
+            let a = distance_sq(u.cell, goal.cell);
+            goal.owner != e.owner
+                || (e.id != goal.id && (d > a || distance_sq(e.cell, goal.cell) > a + d))
+        }) || !legal(profiles, u, e)
             || near.is_some_and(|r| d > r * r)
             || (Some(e.id) != current
                 && state
@@ -196,8 +203,10 @@ pub(super) fn navigate<'a>(
     if prior.is_none() || (review && !arrival) {
         let fire = danger.map(|d| d.fire_at(profiles, p)).unwrap_or_default();
         let mut path = flight(sim, danger, &fire, u, p, goal.cell);
+        let mut diverted = prior.is_some_and(|r| r.diverted);
         if review
-            && path.as_ref().is_none_or(|w| w.lost > 250)
+            && !diverted
+            && path.as_ref().is_none_or(|w| w.lost > 600)
             && let Some(better) = choose(
                 sim,
                 view,
@@ -210,9 +219,12 @@ pub(super) fn navigate<'a>(
                 None,
             )
             && better.id != goal.id
+            && let Some(safer) = flight(sim, danger, &fire, u, p, better.cell)
+            && path.as_ref().is_none_or(|w| safer.lost + 250 < w.lost)
         {
+            diverted = true;
             goal = better;
-            path = flight(sim, danger, &fire, u, p, goal.cell);
+            path = Some(safer);
         }
         // A missing route is not permission to fly straight across the map.
         let turns = path.map(|w| w.turns).unwrap_or_else(|| vec![u.cell]);
@@ -221,6 +233,7 @@ pub(super) fn navigate<'a>(
             BombRun {
                 building: goal.id,
                 turns,
+                diverted,
                 checked: view.frame,
                 target_hp: goal.hp,
             },
@@ -540,6 +553,10 @@ mod tests {
         let mut en_route = s.clone();
         view.frame += 180;
         let (e, _) = navigate(&sim, &view, &ps, Some(&grid), &mut en_route, &u, &goal);
+        assert_eq!(e.id, alternate.id);
+        assert!(en_route.bomb_runs[&u.id].diverted);
+        view.frame += 180;
+        let (e, _) = navigate(&sim, &view, &ps, Some(&grid), &mut en_route, &u, &alternate);
         assert_eq!(e.id, alternate.id);
         u.cell = goal.cell;
         view.frame += 200;
