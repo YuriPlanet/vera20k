@@ -54,6 +54,14 @@ fn use_water_waypoint(
     distance_sq(cell, end) > 9 && !(returning && near_home)
 }
 
+// The last water on the way ashore.
+fn shore_exit(
+    path: &[(u16, u16)],
+    water: impl Fn((u16, u16)) -> Option<(u16, u16)>,
+) -> Option<(u16, u16)> {
+    path.iter().rev().find_map(|&at| water(at))
+}
+
 fn ramp_near(rally: (u16, u16), usable: impl Fn((u16, u16)) -> bool) -> Option<(u16, u16)> {
     for radius in 0..=8i32 {
         for dy in -radius..=radius {
@@ -146,6 +154,75 @@ impl Crossing<'_> {
             })
     }
 
+    fn shunned(&self, from: (u16, u16), to: (u16, u16)) -> Vec<((u16, u16), i32)> {
+        self.bases.iter().copied()
+            .filter(|&at| distance_sq(at, from) > 64 && distance_sq(at, to) > 64)
+            .map(|at| (at, 5)).collect()
+    }
+
+    /// The way the hull itself takes to `to`, over water and land.
+    fn drive(&self, ship: &Own, to: (u16, u16)) -> Option<route::Way> {
+        let reach = reach_of(self.sim, self.profiles, ship)?;
+        let fire = self.dangers.fire_at(self.profiles, self.profiles.get(ship.type_id)?);
+        let start = reach_cell(self.sim, reach, ship.cell, 8)?;
+        route::find(self.sim, &self.dangers, &fire, i64::from(ship.hp), Some(reach), start, to,
+            &self.shunned(ship.cell, to))
+    }
+
+    /// The ramp this trip already heads for: the end of its course, once
+    /// that lies ashore at home rather than at a water waypoint.
+    fn chosen_ramp(&self, state: &ArmyState, ship: &Own, rally: (u16, u16), since: u32, frame: u32)
+        -> Option<(u16, u16)> {
+        let land = reach_at(self.sim, MovementZone::Normal, rally)?;
+        // Rounding a headland takes the boat farther from its next turn
+        // for a while. A boat that is stuck stays about where it was.
+        let rounding = |c: &crate::sim::commander_state::Course| {
+            ship.mission == Some(MissionType::Move) && c.turns.last().is_some_and(|&next|
+                isqrt(distance_sq(ship.cell, next)) >= isqrt(c.remaining) + 3)
+        };
+        state.courses.get(&ship.id)
+            .filter(|c| c.duty == Duty::ReturnToPort && c.goal == rally && c.started >= since
+                && (frame.saturating_sub(c.progress) < 180 || rounding(c)))
+            .and_then(|c| c.turns.first().copied())
+            .filter(|&at| distance_sq(at, rally) <= 64 && reaches(self.sim, land, at, 0))
+    }
+
+    /// The shore leg to a home ramp, along the way the hull really takes.
+    /// The straight line to a ramp crosses other ground on every bend, so
+    /// it cannot tell whether the ramp already chosen is still good.
+    fn shore_leg(
+        &self,
+        ship: &Own,
+        rally: (u16, u16),
+        orders: &Orders<'_>,
+        previous: Option<(u16, u16)>,
+        delayed: bool,
+    ) -> Option<((u16, u16), Vec<(u16, u16)>)> {
+        let leg = |at| {
+            let way = self.drive(ship, at)?;
+            let mut turns: Vec<_> = way.turns.iter().copied()
+                .filter(|&turn| distance_sq(turn, at) > 16).collect();
+            turns.push(at);
+            // The danger grid leaves out the other members of a formation.
+            let covered = way.path.iter().skip(1)
+                .any(|&cell| self.grouped.iter().any(|&(e, r)| distance_sq(cell, e) <= r));
+            Some(((covered, way.lost), turns))
+        };
+        let kept = previous
+            .filter(|&at| !self.exposed(at) && !orders.blocks_ground_cell(at, false))
+            .and_then(|at| leg(at).map(|(risk, turns)| (risk, at, turns)));
+        if let Some(((false, 0), at, turns)) = kept {
+            return Some((at, turns));
+        }
+        let fresh = self.home_ramp(ship, rally, orders, previous, delayed)?;
+        // Another ramp has to be safer to reach, not merely another one.
+        match (kept, leg(fresh)) {
+            (Some((old, at, turns)), Some((new, _))) if old <= new => Some((at, turns)),
+            (_, Some((_, turns))) => Some((fresh, turns)),
+            (_, None) => Some((fresh, vec![fresh])),
+        }
+    }
+
     fn turn(&self, ship: &Own, goal: (u16, u16), returning: bool) -> Option<Vec<(u16, u16)>> {
         let reach = reach_of(self.sim, self.profiles, ship)?;
         let profile = self.profiles.get(ship.type_id)?;
@@ -154,15 +231,21 @@ impl Crossing<'_> {
         // Aim at successive water cells until close enough to drive ashore.
         let water = zone_cell(self.sim, MovementZone::Water, ship.cell)
             .and_then(|start| reach_at(self.sim, MovementZone::Water, start))
-            .and_then(|sea| reach_cell(self.sim, sea, goal, if returning { 8 } else { 2 })
-                .map(|end| (sea, end)));
+            .and_then(|sea| {
+                // The nearest water to port can lie below a cliff. Leave the
+                // water where the drive home does, or the shore leg starts
+                // by going all the way back around.
+                let exit = || self.drive(ship, goal)
+                    .and_then(|way| shore_exit(&way.path, |at| reach_cell(self.sim, sea, at, 2)));
+                returning.then(exit).flatten()
+                    .or_else(|| reach_cell(self.sim, sea, goal, if returning { 8 } else { 2 }))
+                    .map(|end| (sea, end))
+            });
         let (reach, end) = match water {
             Some((sea, end)) if use_water_waypoint(ship.cell, goal, end, returning) => (sea, end),
             _ => (reach, goal),
         };
-        let shun: Vec<_> = self.bases.iter().copied()
-            .filter(|&at| distance_sq(at, ship.cell) > 64 && distance_sq(at, end) > 64)
-            .map(|at| (at, 5)).collect();
+        let shun = self.shunned(ship.cell, end);
         let start = reach_cell(self.sim, reach, ship.cell, 8)?;
         let way = route::find(
             self.sim,
@@ -750,22 +833,22 @@ fn sail(
         };
         // A short pathfinding detour may cross the approach boundary
         // while the hull has no Move mission. Keep the active shore leg.
-        let finishing = finishing_return(state, transport, rally)
+        // A chosen ramp stays the destination however far the drive to it
+        // bends away from home. Turning back at a fixed distance would
+        // repeat the same bend.
+        let chosen = safety.filter(|_| trip.leg == Leg::Returning)
+            .and_then(|s| s.chosen_ramp(state, transport, rally, trip.frame, frame));
+        let finishing = chosen.is_some() || finishing_return(state, transport, rally)
             || (distance_sq(transport.cell, rally) <= 20 * 20
                 && state.courses.get(&transport.id).is_some_and(|c|
                     c.duty == Duty::ReturnToPort && c.goal == rally && c.started >= trip.frame
                     && frame.saturating_sub(c.progress) < 180
                     && c.turns.last().is_some_and(|&at| distance_sq(at, rally) <= 64)));
-        let ramp = safety.filter(|_| trip.leg == Leg::Returning && finishing
+        let shore = safety.filter(|_| trip.leg == Leg::Returning && finishing
             && distance_sq(transport.cell, rally) > 64)
-            .and_then(|s| {
-                let previous = state.courses.get(&transport.id)
-                    .filter(|c| c.duty == Duty::ReturnToPort && c.goal == rally
-                        && c.started >= trip.frame && frame.saturating_sub(c.progress) < 180)
-                    .and_then(|c| c.turns.last().copied())
-                    .filter(|&at| distance_sq(at, rally) <= 64);
-                s.home_ramp(transport, rally, orders, previous, frame.saturating_sub(trip.frame) >= 600)
-            });
+            .and_then(|s| s.shore_leg(transport, rally, orders, chosen,
+                frame.saturating_sub(trip.frame) >= 600));
+        let ramp = shore.as_ref().map(|(at, _)| *at);
         if safety.is_some() && trip.leg == Leg::Landing && transport.passengers > 0
             && transport.mission == Some(MissionType::Unload)
             && frame.saturating_sub(trip.frame) <= 3600
@@ -781,7 +864,7 @@ fn sail(
             let reach = reach_of(s.sim, s.profiles, transport);
             lifecycle::follow(state, transport, duty, goal, frame, trip.frame, turns,
                 |at| reach.is_some_and(|r| reaches(s.sim, r, at, 0))
-                    && (duty != Duty::ReturnToPort || ramp.is_none() || ramp == Some(at))
+                    && (duty != Duty::ReturnToPort || ramp.is_none() || ramp == Some(at) || ramp == chosen)
                     && s.clear_leg(transport, at))
         };
         let outbound = safety.zip(landing).filter(|_|matches!(trip.leg,Leg::Crossing|Leg::Landing)
@@ -798,7 +881,7 @@ fn sail(
                 }
             });
         let returning = if trip.leg == Leg::Returning {
-            safety.and_then(|s| ramp.map(|at| vec![at]).or_else(|| s.turn(transport,rally,true))
+            safety.and_then(|s| shore.map(|(_, turns)| turns).or_else(|| s.turn(transport,rally,true))
                 .map(|turns| steer(s,rally,Duty::ReturnToPort,turns)))
         } else { None };
         let home = || returning.unwrap_or_else(|| {
@@ -3137,5 +3220,97 @@ mod departure_tests {
         assert!(state.trips.is_empty());
         assert_eq!(state.landing, None);
         assert_eq!(state.landing_target, None);
+    }
+
+    #[test]
+    fn a_returning_boat_keeps_its_ramp_while_it_rounds_a_headland() {
+        use super::super::tests::{engineer_at, huts_view};
+        use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=HULL\n\
+             [HULL]\nStrength=300\nSpeed=7\nNaval=yes\nPassengers=5\nMovementZone=Amphibious\nSpeedType=Hover\n",
+        )).unwrap();
+        let mut sim = rival_arena_with_size(&rules, 5, 80);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        flood(&mut sim, &rules, 80, (30..80).flat_map(|y| (0..80).map(move |x| (x, y))));
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let hull = sim.interner().get("HULL").unwrap();
+        let rally = (40, 24);
+        let boat = |cell| Own {
+            type_id: hull,
+            kind: Kind::Transport,
+            hp: 300,
+            passengers: 2,
+            mission: Some(MissionType::Move),
+            ..engineer_at(42, cell)
+        };
+        let crossing = |view: &View, grouped| Crossing {
+            sim: &sim,
+            profiles: &profiles,
+            home: rally,
+            flank: false,
+            bases: vec![],
+            dangers: Dangers::new(view, &Memory::default(), &profiles, &[]),
+            grouped,
+        };
+        let mut view = huts_view(100, vec![boat((40, 46))], vec![]);
+        view.map_size = (80, 80);
+        let mut state = ArmyState {
+            rally,
+            trips: vec![Trip { transport: 42, passengers: vec![], leg: Leg::Returning, frame: 90 }],
+            ..Default::default()
+        };
+        // The shore leg was chosen near home. The drive to it then bends
+        // away past every distance limit, and the boat briefly gets no
+        // closer in a straight line.
+        let ramp = (44, 24);
+        state.courses.insert(42, crate::sim::commander_state::Course {
+            goal: rally,
+            turns: vec![ramp],
+            duty: Duty::ReturnToPort,
+            started: 95,
+            progress: 95,
+            remaining: 340,
+        });
+        for (frame, cell) in [(130, (40, 45)), (190, (36, 48)), (280, (33, 52)), (310, (38, 47))] {
+            view.frame = frame;
+            view.own = vec![boat(cell)];
+            assert!(distance_sq(cell, rally) > 20 * 20);
+            let safety = crossing(&view, vec![]);
+            // Without the course it would head for a water waypoint again.
+            let water = safety.turn(&view.own[0], rally, true).unwrap();
+            assert!(water.last().is_some_and(|at| at.1 >= 30), "{water:?}");
+            let mut orders = Orders::new(view.owner, 0, frame);
+            sail(&view, &mut state, &mut orders, None, frame, Some(&safety));
+            assert_eq!(state.courses[&42].turns.first(), Some(&ramp), "{frame}");
+        }
+        // One that makes no headway at all gives its ramp up in time.
+        let boat_at = |remaining| {
+            let mut state = state.clone();
+            state.courses.get_mut(&42).unwrap().remaining = remaining;
+            crossing(&view, vec![]).chosen_ramp(&state, &view.own[0], rally, 90, 500)
+        };
+        assert_eq!(boat_at(distance_sq((38, 47), ramp)), None);
+        assert_eq!(boat_at(100), Some(ramp));
+        // Fire on the ramp itself is a reason to choose another one.
+        view.frame = 340;
+        let safety = crossing(&view, vec![(ramp, 9)]);
+        let mut orders = Orders::new(view.owner, 0, 340);
+        sail(&view, &mut state, &mut orders, None, 340, Some(&safety));
+        assert_ne!(state.courses[&42].turns.first(), Some(&ramp));
+        // A water waypoint is not a ramp, so it never pins the shore leg.
+        state.courses.get_mut(&42).unwrap().turns = vec![(40, 31)];
+        let ship = view.own[0].clone();
+        assert_eq!(safety.chosen_ramp(&state, &ship, rally, 90, 340), None);
+    }
+
+    #[test]
+    fn the_water_exit_follows_the_drive_ashore_not_the_nearest_water() {
+        let path = [(10, 30), (14, 26), (18, 22), (22, 18), (26, 14)];
+        let sea = |at: (u16, u16)| (at.0 <= 18).then_some(at);
+        assert_eq!(shore_exit(&path, sea), Some((18, 22)));
+        assert_eq!(shore_exit(&path, |_| None), None);
     }
 }
