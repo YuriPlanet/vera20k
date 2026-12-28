@@ -10,6 +10,11 @@ lang: de
 
 Das Standard-Desktopspiel unterstützt Spielerspeicherungen ab Version 0.3.8. Ein passender Speichervorgang erfolgt über den normalen Loader. Eine Speicherung in einem unterstützten älteren Layout wird beim Laden im Arbeitsspeicher in das Layout dieses Builds umgewandelt. „Laden“ funktioniert daher direkt und die ursprüngliche Datei bleibt unverändert; die nächste normale Speicherung schreibt das aktuelle Layout. „Konvertieren“ bleibt in beiden Lademenüs verfügbar, um einen separaten aktualisierten Slot zu schreiben. Der Speicherdialog wird geöffnet. Der leere Steckplatz ist ausgewählt und die ursprüngliche Beschreibung kann bearbeitet werden. Erstellen Sie damit einen neuen Slot oder wählen Sie einen kompatiblen Speicher aus und bestätigen Sie das Überschreiben. Ältere Speicherungen bleiben als Referenz sichtbar. Bei der Konvertierung wird das Original gesichert und das Ergebnis in der Ladeliste ausgewählt. Nachdem ein Überschreiben während der Konvertierung bestätigt wurde, kann der vorherige Inhalt des Zielslots von `saves/backups/replaced/` wiederhergestellt werden.
 
+Die Speicherliste hängt bei bekannten Layouts die Versionsbezeichnung an die
+Beschreibung an (zum Beispiel `(v0.5.3)`); das Layout dieses Builds zeigt die
+Version dieses Builds. Die Bezeichnung dient nur zur Anzeige und wird nicht in
+die Beschreibung geschrieben.
+
 Das Laden erfordert die vom Speichern verwendeten Ressourcen. Normale Einzelspieler-Ladevorgänge verwenden die im Speicherstand enthaltenen verarbeiteten Regeln; der aufgezeichnete Regelauszug dient als Herkunftsnachweis, sodass ein Build mit einem anderen aktuellen Auszug die Speicherung weiterhin lädt und eine Warnung protokolliert. Das Offline-Cheat-Profil verlangt weiterhin einen exakten Auszug. Konvertierte Speicherungen tragen `CONVERTED_RULES_HASH`; beim nächsten normalen Speichern wird der aktuelle Auszug aufgezeichnet. Ein Spielstand aus einem modifizierten Spiel sollte mit der gleichen installierten Mod geladen oder konvertiert werden.
 
 ## Ändern des Speicherformats

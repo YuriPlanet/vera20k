@@ -264,17 +264,34 @@ mod tests {
             "Convert stays available for an explicit copy"
         );
         assert_eq!(row.description.display_text(), "Old campaign");
+        assert_eq!(row.list_description(), "Old campaign (v0.5.3)");
         assert!(browser.convert_enabled());
         let delete = open(SavedSeedMode::Delete);
         let row = delete.selected_entry().expect("the old save is listed");
         assert!(!row.loadable);
         assert_eq!(row.description.display_text(), "Old campaign");
+        assert_eq!(row.list_description(), "Old campaign (v0.5.3)");
         assert!(
             open(SavedSeedMode::Save)
                 .entries
                 .iter()
                 .all(|row| row.file_name.is_none()),
             "Save offers only the new slot"
+        );
+        let current = crate::app::persistence::SaveEntry {
+            path: PathBuf::from("current.bin"),
+            header: GameSnapshot::read_header(&bytes).unwrap(),
+        };
+        let current_row = crate::app::shell_saved_games::saved_game_row(
+            current,
+            5,
+            SavedSeedMode::Save,
+            "(other version)",
+        );
+        assert_eq!(current_row.description.display_text(), "Old campaign");
+        assert_eq!(
+            current_row.list_description(),
+            format!("Old campaign (v{})", crate::util::version::GAME_VERSION)
         );
     }
 
@@ -319,6 +336,7 @@ mod tests {
                 row.description.display_text(),
                 "Old campaign (other version)"
             );
+            assert_eq!(row.list_description(), "Old campaign (other version)");
         }
         assert!(
             open(SavedSeedMode::Save)

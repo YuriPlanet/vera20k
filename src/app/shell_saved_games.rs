@@ -343,6 +343,10 @@ pub fn saved_game_row(
     let can_upgrade = SaveRepository::can_load_older(&entry.header);
     let loadable = compatible || (mode == SavedSeedMode::Load && can_upgrade);
     let migratable = mode == SavedSeedMode::Load && SaveRepository::can_migrate(&entry.header);
+    let version_label = crate::sim::snapshot::migration::save_version_label(
+        entry.header.layout,
+        crate::util::version::GAME_VERSION,
+    );
     let description = if compatible || can_upgrade {
         entry.header.description
     } else {
@@ -354,6 +358,7 @@ pub fn saved_game_row(
         migratable,
         file_name: Some(entry.path),
         description: description.into(),
+        version_label,
         last_write_time,
     }
 }
@@ -529,7 +534,7 @@ fn apply_outcome(
             }) else {
                 return;
             };
-            let mut description = entry.description.display_text();
+            let mut description = entry.list_description();
             if description.is_empty()
                 && let Some(name) = file_name.file_name()
             {

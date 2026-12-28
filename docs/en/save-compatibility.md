@@ -13,6 +13,10 @@ load list. After confirming an overwrite during conversion, the previous
 contents of the destination slot can be recovered from
 `saves/backups/replaced/`.
 
+The saved-game list appends the release label of a known layout after the
+description (for example `(v0.5.3)`); this build's own layout shows this
+build's version. The label is display-only and is not saved in the description.
+
 Loading requires the resources used by the save. Ordinary single-player loads
 use the save's retained processed rules; the recorded rules digest is
 provenance, so a build that computes a different digest still loads the save
