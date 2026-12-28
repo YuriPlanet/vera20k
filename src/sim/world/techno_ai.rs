@@ -1333,7 +1333,7 @@ impl Simulation {
         // Infantry traversing a map tunnel tube skip the temporal prologue and
         // ordinary mission body; vehicles still run temporal/death-frame checks
         // before deferring to the tunnel movement step later in the turn.
-        if entity.category().is_infantry() && !quiet && entity.active_tube().is_some()
+        if entity.category().is_infantry() && !quiet && self.substrate.entities.active_tube(id).is_some()
         {
             return outcome;
         }
@@ -1519,13 +1519,7 @@ fn unit_ai_header(
     if sim.unit_death_count(id, rules, ctx.overlay_registry, &mut ctx.effects) {
         return false;
     }
-    if !quiet
-        && sim
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.active_tube().is_some())
-    {
+    if !quiet && sim.substrate.entities.active_tube(id).is_some() {
         return false;
     }
     // Unit7363C9..7363DE precedes Hunt/Ready/Foot AI, after the existing

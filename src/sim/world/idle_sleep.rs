@@ -138,6 +138,9 @@ pub(super) struct SleepCheck {
     expected_rocking: Option<crate::sim::rocking::RockingState>,
     /// An inactive effect can still have a nonzero timer.
     expected_berserk: vera20k_sim_world::sim::combat::BerserkState,
+    /// The object's low-bridge tube column value the turn must leave.
+    expected_low_bridge_tube_state:
+        Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -466,6 +469,10 @@ impl Simulation {
             expected_voxel_recoil,
             expected_rocking,
             expected_berserk: self.substrate.entities.berserk(id),
+            expected_low_bridge_tube_state: self
+                .substrate
+                .entities
+                .low_bridge_tube_state(id),
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -522,6 +529,7 @@ pub(super) fn finish_sleep_check(
         check.expected_voxel_recoil.as_deref(),
         check.expected_rocking.as_ref(),
         check.expected_berserk,
+        check.expected_low_bridge_tube_state.as_ref(),
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
@@ -531,6 +539,7 @@ pub(super) fn finish_sleep_check(
         store.voxel_recoil_slot_at(slot).as_deref(),
         store.rocking_at(slot),
         store.berserk_at(slot),
+        store.low_bridge_tube_slot_at(slot).as_deref(),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -1011,7 +1020,7 @@ fn infantry_rests(
         && !status.is_dying()
         && !entity.needs_warp_ai(status)
         // The tube tests return before the AI counter.
-        && entity.active_tube().is_none()
+        && entities.active_tube_at(slot).is_none()
         && entity.drain.is_idle()
         && !entity.veterancy.rank_changed()
         && !entities.rocking_updates_at(slot)

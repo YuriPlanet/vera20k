@@ -361,6 +361,7 @@ pub(super) fn adjust_staged_megamission_destinations(
             let Some(entity_id) = formation_entity_id(command) else {
                 continue;
             };
+            let in_tube = entities.active_tube(entity_id).is_some();
             let Some((entity, status)) = entities.get_with_status(entity_id) else {
                 continue;
             };
@@ -401,7 +402,7 @@ pub(super) fn adjust_staged_megamission_destinations(
             if !matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            ) || entity.active_tube().is_some()
+            ) || in_tube
             {
                 continue;
             }

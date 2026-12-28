@@ -133,11 +133,13 @@ impl ParallelMoveView<'_> {
         request: WaitingRequest,
         installing: bool,
     ) -> Option<WaitingRequest> {
+        let active_tube = self.entry.entities.active_tube(entity.stable_id());
         deferred_path_request(
             self.path_batch,
             self.entry.terrain,
             self.entry.overlays,
             entity,
+            active_tube,
             Some(slot),
             request,
             installing,
@@ -720,6 +722,7 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
         }
     };
     let id = candidate.id;
+    let active_tube = view.entry.entities.active_tube(id);
     let Some((slot, entity)) = view.entry.entities.get_at_slot(candidate.slot, id) else {
         return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     };
@@ -732,7 +735,7 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
                 || (matches!(
                     entity.category(),
                     EntityCategory::Unit | EntityCategory::Infantry
-                ) && entity.active_tube().is_some())))
+                ) && active_tube.is_some())))
     {
         return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     }
@@ -1400,6 +1403,7 @@ fn compute_track(
     family: TrackFamily,
     motion: &TrackMotion,
 ) -> MovePlan {
+    let active_tube = view.entry.entities.active_tube(id);
     let frame = view.entry.session.binary_frame();
     let slope = sampled_slope_change(entity, status.on_bridge(), view.entry.terrain);
 
@@ -1467,6 +1471,7 @@ fn compute_track(
                     super::navcom::retained_cell_coord(rx, ry, Some(&cells))
                 }
                 NavTargetRef::Object { id: target_id } => {
+                    let target_active_tube = view.entry.entities.active_tube(target_id);
                     let Some(target_entity) = view.entry.entities.get(target_id) else {
                         return MovePlan::Deferred;
                     };
@@ -1477,6 +1482,7 @@ fn compute_track(
                     }
                     let Ok(coord) = super::navcom::object_navigation_coordinate(
                         target_entity,
+                        target_active_tube,
                         Some(id),
                         view.entry.terrain,
                         Some((view.entry.rules, view.entry.interner)),
@@ -1518,6 +1524,7 @@ fn compute_track(
             view.zone_grid,
             view.entry.terrain,
             id,
+            active_tube,
             entity,
             status,
             entity_mission,
@@ -2756,12 +2763,14 @@ fn register_deferred(
     asked: WaitingRequest,
     request: WaitingRequest,
 ) {
+    let active_tube = entities.active_tube(id);
     debug_assert!(
         entities.get(id).is_some_and(|foot| deferred_path_request(
             path_batch.as_ref(),
             resolved_terrain,
             overlay_grid,
             foot,
+            active_tube,
             Some(slot),
             asked,
             false,

@@ -40,6 +40,7 @@ impl Arrival {
     }
 
     fn eligible(&self, entities: &EntityStore, actor: &GameEntity, now: u32) -> bool {
+        let in_tube = entities.active_tube(actor.stable_id()).is_some();
         let Some((_, core, mission)) = entities.get_with_core_and_mission(actor.stable_id()) else {
             return false;
         };
@@ -49,7 +50,7 @@ impl Arrival {
             && core.status().is_live_on_map(core.is_alive())
             && !core.status().is_dying()
             && actor.unit_follower().is_none()
-            && actor.active_tube().is_none()
+            && !in_tube
             && actor
                 .locomotor
                 .as_ref()
