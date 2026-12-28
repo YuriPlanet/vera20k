@@ -725,6 +725,10 @@ fn source_index_texture_on_device(
         .create_view(&Default::default())
 }
 
+#[path = "map_texture.rs"]
+mod map_texture;
+pub use map_texture::MapTexture;
+
 /// A GPU texture prepared for batch rendering.
 ///
 /// Created via `BatchRenderer::create_texture()`. A clone shares the texture.
@@ -2739,6 +2743,32 @@ impl BatchRenderer {
         let source_indices = source_indices
             .as_ref()
             .unwrap_or(&self.default_source_indices);
+        Self::upload_mip_texture(
+            device,
+            queue,
+            &self.texture_bind_group_layout,
+            base_rgba,
+            mip_chain_rgba,
+            [width, height],
+            mip_level_count,
+            source_indices,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the upload takes the three exact planes and the batch layout"
+    )]
+    fn upload_mip_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        base_rgba: &[u8],
+        mip_chain_rgba: &[u8],
+        [width, height]: [u32; 2],
+        mip_level_count: u32,
+        source_indices: &wgpu::TextureView,
+    ) -> BatchTexture {
         let base_texture = page_texture_on_device(
             device,
             queue,
@@ -2801,7 +2831,7 @@ impl BatchRenderer {
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Batch Mip Texture BG"),
-            layout: &self.texture_bind_group_layout,
+            layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,

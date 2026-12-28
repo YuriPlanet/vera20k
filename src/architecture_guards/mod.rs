@@ -3685,6 +3685,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             COMMANDER_MEMORY,
         ),
         ("sim/house_state.rs", "vera_commander_mut", COMMANDER_MEMORY),
+        ("map/resolved_terrain/terrain_cells.rs", "all_mut", TERRAIN),
         ("map/resolved_terrain/terrain_cells.rs", "get_mut", TERRAIN),
         ("map/resolved_terrain/terrain_cells.rs", "iter_mut", TERRAIN),
         (
@@ -3792,6 +3793,11 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         ("util/synced.rs", "deref_mut", SHARED),
         ("util/synced.rs", "get_mut", SHARED),
+        (
+            "util/synced.rs",
+            "writable",
+            "only the block owner holds the vector. A terrain block detaches before a write",
+        ),
         ("util/synced.rs", "iter_mut", SHARED),
         ("util/synced.rs", "index_mut", SHARED),
         (
