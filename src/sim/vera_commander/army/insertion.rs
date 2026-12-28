@@ -398,6 +398,7 @@ pub(super) fn manage_raids(
             .and_then(|e| e.passenger_role().cargo())
             .is_some_and(|c| c.passengers().contains(&r.passenger));
         if !aboard && !r.boarded && p.get(u.type_id).is_some_and(fire_team::carrier) {
+            fire_team::cancel_pickup(s, o, rider, u.id);
             continue;
         }
         if r.boarded && !aboard {

@@ -1259,6 +1259,19 @@ fn a_held_carrier_accepts_every_assigned_rider_in_the_same_think() {
 }
 
 #[test]
+fn a_larger_rider_consumes_two_places_before_it_boards() {
+    let units = crew_rules().replace("Passengers=5\nSizeLimit=1", "Passengers=3\nSizeLimit=2")
+        .replace("[GGI]\n", "[GGI]\nSize=2\n");
+    let own = [("BFRT", 14, 14), ("GGI", 13, 14), ("GGI", 14, 15)];
+    let (rules, sim, owner, state, ids) = home_arena_vs(&units, &own, &FAR_TANKS);
+    let tuning = crate::rules::vera_ai::BrainTuning {
+        fill_carriers: true, crew_plan: true, next_gen: true, ..Default::default()
+    };
+    let (_, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
+    assert_eq!(next.army.boarding.values().filter(|&&(to,_)| to == ids[0]).count(),1);
+}
+
+#[test]
 fn a_home_alarm_cannot_redraft_an_assigned_open_top_crew() {
     let units = crew_rules().replace("BFRT", "MobilePost");
     let own = [("MobilePost", 14, 14), ("GGI", 13, 14), ("GGI", 14, 15)];

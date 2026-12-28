@@ -123,6 +123,7 @@ pub(crate) struct Profile {
     /// (`SizeLimit=`) and what it takes in a transport (`Size=`).
     pub passengers: i32,
     pub size_limit: i32,
+    pub count_heads: bool,
     pub size: i32,
     /// Ares `NoManualEnter=yes`: units cannot be ordered to board this carrier.
     pub no_manual_enter: bool,
@@ -601,6 +602,7 @@ impl Profile {
             airport_bound: object.airport_bound && object.ammo > 0,
             passengers: object.passengers.max(0),
             size_limit: object.size_limit.round() as i32,
+            count_heads: rules.ares_form() && !object.ares_passengers_by_size,
             size: (object.size.round() as i32).max(1),
             no_manual_enter: rules.ares() && object.techno_combat().movement().no_manual_enter(),
             open_topped: object.open_topped && object.passengers > 0,

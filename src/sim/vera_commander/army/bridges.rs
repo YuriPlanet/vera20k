@@ -1159,7 +1159,10 @@ pub(super) fn deny_enemy_tech(
         if !outpost && engineer {
             continue;
         }
-        let mut candidates: Vec<_> = view.army().filter(|u| start || continuing(u)).collect();
+        let mut candidates: Vec<_> = view.army().filter(|u| start || continuing(u))
+            .filter(|u| !state.boarding.contains_key(&u.id)
+                && !state.boarding.values().any(|&(to, _)| to == u.id))
+            .collect();
         candidates.sort_by_key(|u| (!continuing(u), u.kind != Kind::Naval, u.id));
         for u in candidates {
             if u.docked || orders.held(u.id) || !matches!(u.kind, Kind::Naval | Kind::Vehicle | Kind::Infantry) {

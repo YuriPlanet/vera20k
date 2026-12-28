@@ -508,6 +508,13 @@ impl<'a> Orders<'a> {
         self.move_with_kind(state, units, MOVE, cell);
     }
 
+    /// The cell is the stop's identity. Area guard can persist while
+    /// stationary, so send another stop only if the vehicle moved.
+    pub(super) fn park(&mut self, state: &mut ArmyState, unit: &Own) {
+        self.issue(state, &[unit], MOVE, cell_key(unit.cell), Some(unit.cell),
+            |entity_id| Command::Stop { entity_id });
+    }
+
     /// Deployment requires the chosen cell, even if an obstruction stopped
     /// the vehicle within the usual three-cell arrival tolerance.
     pub(super) fn move_to_exact(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {

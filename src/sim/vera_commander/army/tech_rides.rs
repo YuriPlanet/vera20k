@@ -589,6 +589,7 @@ pub(super) fn manage_tech_ride(
         .and_then(|e| e.passenger_role().cargo())
         .is_some_and(|cargo| cargo.passengers().contains(&ride.engineer));
     if !loaded && !ride.loaded && profiles.get(car.type_id).is_some_and(fire_team::carrier) {
+        fire_team::cancel_pickup(state, orders, view.unit(ride.engineer), car.id);
         return;
     }
     // Begin the sailing budget at pickup even when boarding took several turns.

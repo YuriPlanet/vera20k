@@ -1,5 +1,7 @@
 //! Reserve a mobile firing platform for combat infantry before routine drafts.
 use super::*;
+pub(in super::super) mod muster;
+pub(super) mod position;
 
 /// A single engineer should use a shuttle or a gunner vehicle instead.
 pub(super) fn carrier(p: &Profile) -> bool {
@@ -31,7 +33,15 @@ pub(in super::super) fn role(profiles: &Profiles, car: InternedId, rider: Intern
     }
 }
 
-const CORE: u8 = 1 | 2;
+pub(super) const CORE: u8 = 1 | 2;
+
+pub(super) fn size(car: &Profile, profiles: &Profiles, rider: InternedId) -> i32 {
+    if car.gunner || car.count_heads {
+        1
+    } else {
+        profiles.get(rider).map_or(1, |r| r.size.max(1))
+    }
+}
 
 pub(super) fn missing(car: &Own, profiles: &Profiles, view: &View, state: &ArmyState) -> u8 {
     let assigned = state.boarding.iter().filter_map(|(&unit, &(to, _))| {
@@ -47,7 +57,7 @@ pub(super) fn missing(car: &Own, profiles: &Profiles, view: &View, state: &ArmyS
         .fold(CORE, |need, id| need & !role(profiles, car.type_id, id))
 }
 
-// Save a final seat for a missing weapon only if it can be trained now.
+// Save seats for missing weapons only if it can be trained now.
 // The ordinary crew wait bounds the delay if cash or production changes.
 pub(super) fn save_seat(
     sim: &Simulation,
@@ -57,31 +67,70 @@ pub(super) fn save_seat(
     car: &Own,
     state: &mut ArmyState,
     need: u8,
+    after: i32,
 ) -> bool {
     if need == 0
-        || !near_base(view, car.cell)
+        || !at_home(view, profiles, car.cell)
         || !can_board(state, car)
         || state
             .crew_wait
             .get(&car.id)
-            .is_some_and(|&since| view.frame.saturating_sub(since) >= BOARD_FRAMES)
+            .is_some_and(|&since| view.frame.saturating_sub(since) >= BOARD_FRAMES / 2)
     {
         return false;
     }
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, view.owner);
     let funds = crate::sim::credit_income::available_money(sim.houses(), view.owner);
-    let possible =
+    let Some(p) = profiles.get(car.type_id) else {
+        return false;
+    };
+    let mut minimum = [i32::MAX; 2];
+    for (id, cost) in
         super::super::crew_plan::crew_types_with_roster(sim, rules, view.owner, profiles, &roster)
-            .into_iter()
-            .any(|(id, cost)| {
-                cost <= funds
-                    && (role(profiles, car.type_id, id) & need != 0)
-                    && tech_rides::fits_type(sim, rules, car, id)
-            });
+    {
+        let required = need & role(profiles, car.type_id, id);
+        if required != 0 && cost <= funds && tech_rides::fits_type(sim, rules, car, id) {
+            let space = size(p, profiles, id);
+            let slot = &mut minimum[required.trailing_zeros() as usize];
+            *slot = (*slot).min(space);
+        }
+    }
+    let possible = minimum
+        .iter()
+        .copied()
+        .filter(|&s| s != i32::MAX)
+        .fold(0i32, i32::saturating_add)
+        > after;
     if possible {
         state.crew_wait.entry(car.id).or_insert(view.frame);
     }
     possible
+}
+
+// Saved trips can still have a live engine order even after the planner
+// drops them. Cancel only the old trip, never a new destination.
+pub(super) fn cancel_pickup(
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    rider: Option<&Own>,
+    car: u64,
+) {
+    if let Some(u) = rider
+        && !u.in_team
+        && !u.docked
+        && !orders.held(u.id)
+        && matches!(u.mission, Some(MissionType::Enter | MissionType::Move))
+        && state
+            .orders
+            .get(&u.id)
+            .is_some_and(|o| o.kind == ENTER && o.target == car)
+    {
+        orders.during(Duty::Transport, |o| {
+            o.push([Command::Stop { entity_id: u.id }])
+        });
+        state.orders.remove(&u.id);
+        orders.hold(u.id);
+    }
 }
 
 /// Keep a home crew together until it boards. Suppressing later orders alone
@@ -105,6 +154,34 @@ pub(super) fn assemble(
     let mut reserved = BTreeSet::new();
     let mut enemy = None;
     for &carrier in walkers {
+        if tuning.next_gen
+            && tuning.crew_plan
+            && !orders.held(carrier.id)
+            && muster::exiting(sim, view, profiles, carrier)
+            && let Some(team) = muster::roster(
+                sim,
+                rules,
+                profiles,
+                view,
+                state,
+                tuning,
+                carrier.type_id,
+                None,
+            )
+        {
+            reserved.insert(carrier.id);
+            for id in team.soldiers {
+                if !orders.firing(id)
+                    && !orders.held(id)
+                    && view.unit(id).is_some_and(|u| {
+                        !view.contacts().any(|e| distance_sq(e.cell, u.cell) <= 100)
+                    })
+                {
+                    reserved.insert(id);
+                }
+            }
+            continue;
+        }
         let Some(p) = profiles.get(carrier.type_id) else {
             continue;
         };
@@ -137,19 +214,36 @@ pub(super) fn assemble(
         if !eligible(carrier) {
             continue;
         }
-        let heads = rules.ares_form()
-            && sim
-                .interner()
-                .object_type(carrier.type_id, rules)
-                .is_some_and(|ty| !ty.ares_passengers_by_size);
-        let size_of = |ty| {
-            if heads {
-                1
-            } else {
-                profiles.get(ty).map_or(1, |r| r.size.max(1))
-            }
-        };
-        let mut room = p.passengers - carrier.cargo.iter().copied().map(size_of).sum::<i32>();
+        // Don't let a routine home guard assignment take an empty hull
+        // before its first boarding opportunity. A real attack takes priority.
+        if tuning.next_gen
+            && tuning.crew_plan
+            && carrier.passengers == 0
+            && at_home(view, profiles, carrier.cell)
+            && !orders.firing(carrier.id)
+            && !view
+                .contacts()
+                .any(|e| distance_sq(e.cell, carrier.cell) <= 100)
+            && view.own.iter().any(|b| {
+                b.kind.building()
+                    && profiles.get(b.type_id).is_some_and(|q| {
+                        q.factory == Some(crate::rules::object_type::FactoryType::InfantryType)
+                    })
+            })
+            && view.frame.saturating_sub(
+                state
+                    .crew_wait
+                    .get(&carrier.id)
+                    .copied()
+                    .unwrap_or(view.frame),
+            ) < CREW_WAIT_FRAMES
+        {
+            reserved.insert(carrier.id);
+        }
+        let size_of = |ty| size(p, profiles, ty);
+        // Count even riders briefly absent from this pass, e.g. when
+        // a door is busy. Otherwise a sixth rider can claim the fifth seat.
+        let mut room = seats_left(p, carrier, state, view, profiles);
         // Existing riders have first claim. A new seat is offered only near
         // home, before routine defenders and transports choose their units.
         let mut candidates: Vec<_> = walkers
@@ -172,14 +266,15 @@ pub(super) fn assemble(
                 let reach = if old { 2 * BOARD_CELLS } else { BOARD_CELLS };
                 if d > reach * reach
                     || !eligible(u)
-                    || !sim.can_enter_transport(rules, u.id, carrier.id)
+                    || !(sim.can_enter_transport(rules, u.id, carrier.id)
+                        || old && tech_rides::fits_type(sim, rules, carrier, u.type_id))
                 {
                     return None;
                 }
                 if !old
                     && (!tuning.next_gen
                         || !tuning.crew_plan
-                        || !near_base(view, carrier.cell)
+                        || !at_home(view, profiles, carrier.cell)
                         || orders.firing(u.id)
                         || orders.firing(carrier.id)
                         || state.scout == Some(u.id)
@@ -190,10 +285,7 @@ pub(super) fn assemble(
                 Some((!old, d, u))
             })
             .collect();
-        let mut filled = carrier
-            .cargo
-            .iter()
-            .fold(0, |bits, &id| bits | role(profiles, carrier.type_id, id));
+        let mut filled = CORE & !missing(carrier, profiles, view, state);
         let mut squad = Force::default();
         squad.add_loaded(profiles, carrier.type_id, carrier.hp, &carrier.cargo);
         while !candidates.is_empty() {
@@ -209,33 +301,43 @@ pub(super) fn assemble(
                 break;
             };
             let (new, _, u) = candidates.swap_remove(index);
+            if !new {
+                reserved.extend([u.id, carrier.id]);
+                continue;
+            }
             let size = size_of(u.type_id);
             if size > room {
                 continue;
             }
-            if new {
-                if room == 1
-                    && role(profiles, carrier.type_id, u.type_id) & !filled == 0
-                    && save_seat(sim, rules, profiles, view, carrier, state, CORE & !filled)
-                {
-                    break;
-                }
-                let opposition = enemy.get_or_insert_with(|| {
-                    super::super::production::planning_enemy(view, memory, profiles, tuning, sim)
-                        .whole
-                });
-                if !super::super::crew_plan::would_board(
-                    &squad,
-                    opposition,
+            if room - size < (CORE & !filled).count_ones() as i32
+                && role(profiles, carrier.type_id, u.type_id) & !filled == 0
+                && save_seat(
+                    sim,
+                    rules,
                     profiles,
-                    carrier.type_id,
-                    u.type_id,
-                ) || !unit_reaches(sim, profiles, u, carrier.cell, 2)
-                {
-                    continue;
-                }
-                state.boarding.insert(u.id, (carrier.id, view.frame));
+                    view,
+                    carrier,
+                    state,
+                    CORE & !filled,
+                    room - size,
+                )
+            {
+                break;
             }
+            let opposition = enemy.get_or_insert_with(|| {
+                super::super::production::planning_enemy(view, memory, profiles, tuning, sim).whole
+            });
+            if !super::super::crew_plan::would_board(
+                &squad,
+                opposition,
+                profiles,
+                carrier.type_id,
+                u.type_id,
+            ) || !unit_reaches(sim, profiles, u, carrier.cell, 2)
+            {
+                continue;
+            }
+            state.boarding.insert(u.id, (carrier.id, view.frame));
             filled |= role(profiles, carrier.type_id, u.type_id);
             reserved.extend([u.id, carrier.id]);
             room -= size;
@@ -245,6 +347,24 @@ pub(super) fn assemble(
         }
     }
     reserved
+}
+
+// A factory on a distant expansion needs its own crew just as much as the
+// first one. Check actual factories, not the map center or a faction name.
+pub(super) fn at_home(view: &View, profiles: &Profiles, at: (u16, u16)) -> bool {
+    use crate::rules::object_type::FactoryType;
+    near_base(view, at)
+        || view.own.iter().any(|b| {
+            b.kind.building()
+                && distance_sq(b.cell, at) <= 12 * 12
+                && profiles.get(b.type_id).is_some_and(|p| {
+                    !p.naval_factory
+                        && matches!(
+                            p.factory,
+                            Some(FactoryType::UnitType | FactoryType::InfantryType)
+                        )
+                })
+        })
 }
 
 /// Only follow a live beam fired by our own passenger. A frozen vehicle
@@ -272,7 +392,14 @@ pub(super) fn overrun(
         || state.boarding.values().any(|&(to, _)| to == car.id)
         || matches!(
             orders.duty_of(state, car.id),
-            Some(Duty::Withdraw | Duty::Evade | Duty::Service | Duty::Transport)
+            Some(
+                Duty::Withdraw
+                    | Duty::Evade
+                    | Duty::Service
+                    | Duty::Transport
+                    | Duty::PowerAssembly
+                    | Duty::Crew
+            )
         )
     {
         return false;
@@ -315,6 +442,7 @@ pub(super) fn overrun(
                     |owner| !view.enemies.contains(&owner),
                 )
                 || !unit_reaches(sim, profiles, car, tank.cell, 0)
+                || !position::worth_crushing(sim, view, profiles, car, tank)
             {
                 return None;
             }
@@ -332,9 +460,31 @@ pub(super) fn overrun(
     true
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_commander))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_parked_vehicle_does_not_need_another_stop_until_it_moves() {
+        let mut car = super::super::tests::engineer_at(7, (7, 8));
+        car.mission = Some(MissionType::AreaGuard);
+        car.kind = Kind::Vehicle;
+        let mut state = ArmyState::default();
+        for (frame, x, n) in [(1, 7, 1), (31, 7, 0), (61, 8, 1)] {
+            car.cell.0 = x;
+            let mut orders = Orders::new(InternedId::default(), 1, frame);
+            orders.park(&mut state, &car);
+            assert_eq!(
+                orders
+                    .groups()
+                    .iter()
+                    .flatten()
+                    .filter(|e| matches!(e.payload, Command::Stop { entity_id: 7 }))
+                    .count(),
+                n
+            );
+        }
+    }
 
     #[test]
     fn squad_roles_follow_the_weapon_used_aboard() {

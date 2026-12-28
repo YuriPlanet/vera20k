@@ -1569,7 +1569,10 @@ pub(crate) fn think_keeping(
         }
     }
     if tuning.next_gen {
-        walkers.retain(|u| !fire_team::overrun(sim, rules, view, profiles, state, orders, u));
+        walkers.retain(|u| {
+            !fire_team::overrun(sim, rules, view, profiles, state, orders, u)
+                && !fire_team::position::fight(sim, view, profiles, state, orders, u)
+        });
     }
     // Hold both ends of an accepted boarding trip out of routine drafts.
     // Recovery, evasion and scripted teams already had first choice.
@@ -1583,6 +1586,20 @@ pub(crate) fn think_keeping(
             } else {
                 true
             }
+        });
+    }
+    // Prefer a delivered vehicle over a future one. Real danger releases
+    // the home reserve, as does suspending or cancelling the factory job.
+    if let Some(plan) = fire_team::muster::pending(sim,rules,profiles,view,state,tuning) {
+        walkers.retain(|u| {
+            if plan.soldiers.contains(&u.id) && !orders.held(u.id) && !orders.firing(u.id)
+                && !view.contacts().any(|e| distance_sq(e.cell,u.cell) <= 100)
+                && orders.reserve(u.id, Duty::Crew)
+            {
+                orders.hold(u.id);
+                return false;
+            }
+            true
         });
     }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
@@ -2562,6 +2579,12 @@ pub(crate) fn think_keeping(
             log,
         )
     };
+    // Add assembling units only to the boarding estimate. They were not
+    // available to earlier planners, and board() replaces their walking value.
+    let mut boarding_force = army_force;
+    if !assembling.is_empty() {
+        boarding_force.merge(&force_of(&assembling, profiles));
+    }
     // Infantry boards the carriers it fires from.
     let free: Vec<&Own> = free
         .into_iter()
@@ -2578,7 +2601,7 @@ pub(crate) fn think_keeping(
         state,
         orders,
         &free,
-        &army_force,
+        &boarding_force,
         barracks,
         log,
     );
@@ -4890,22 +4913,19 @@ fn board_reach(state: &ArmyState, carrier: &Own, unit: &Own) -> i32 {
 /// The seats left in `carrier` for passengers that fire from it: its
 /// gunner's while it has none, else what an `OpenTopped=` one holds less
 /// its passengers and the infantry on its way in.
-fn seats_left(profile: &Profile, carrier: &Own, state: &ArmyState) -> i32 {
+fn seats_left(profile: &Profile, carrier: &Own, state: &ArmyState, view: &View, profiles: &Profiles) -> i32 {
     if profile.no_manual_enter {
         return 0;
     }
-    let coming = state
-        .boarding
-        .values()
-        .filter(|&&(to, _)| to == carrier.id)
-        .count() as i32;
     if profile.gunner {
-        i32::from(carrier.passengers == 0 && coming == 0)
-    } else if profile.open_topped {
-        (profile.passengers - carrier.passengers as i32 - coming).max(0)
-    } else {
-        0
+        return i32::from(carrier.passengers == 0 && !state.boarding.values().any(|t|t.0 == carrier.id));
     }
+    if !profile.open_topped {return 0}
+    let available = profile.passengers.saturating_sub(carrier.passengers as i32);
+    let extra = carrier.cargo.iter().map(|&ty| fire_team::size(profile,profiles,ty)-1);
+    let inbound = state.boarding.iter().filter(|(_,t)| t.0 == carrier.id)
+        .map(|(&id,_)| view.unit(id).map_or(1,|u| fire_team::size(profile,profiles,u.type_id)));
+    extra.chain(inbound).fold(available,i32::saturating_sub).max(0)
 }
 
 /// The house's `Gunner=` carriers, and how many of them have a gunner
@@ -4995,7 +5015,7 @@ pub(super) fn free_seats(
         let Some(profile) = profiles.get(unit.type_id) else {
             continue;
         };
-        let left = seats_left(profile, unit, state);
+        let left = seats_left(profile, unit, state, view, profiles);
         if profile.gunner && left > 0 {
             if tuning.crew_plan {
                 if !super::crew_plan::may_crew(carriers, crewed) {
@@ -5014,7 +5034,7 @@ pub(super) fn free_seats(
             gunners.push(unit.type_id);
         } else if profile.open_topped {
             if tuning.next_gen && tuning.crew_plan && left > 0 && fire_team::carrier(profile)
-                && near_base(view, unit.cell)
+                && fire_team::at_home(view, profiles, unit.cell)
             {
                 missing.push((unit.type_id, fire_team::missing(unit, profiles, view, state)));
             }
@@ -5099,7 +5119,7 @@ fn repair_seats<'a>(
         .filter(|unit| {
             profiles
                 .get(unit.type_id)
-                .is_some_and(|p| seats_left(p, unit, state) > 0)
+                .is_some_and(|p| seats_left(p, unit, state, view, profiles) > 0)
         })
         .collect();
     empty.sort_by_key(|unit| (distance_sq(unit.cell, view.base_center), unit.id));
@@ -5194,7 +5214,9 @@ fn fill_carriers(
                         && profiles.get(carrier.type_id).is_some_and(|p| {
                             !p.no_manual_enter && (p.gunner || (p.open_topped
                                 && unit.kind == Kind::Infantry
-                                && sim.can_enter_transport(rules, unit.id, carrier.id)))
+                                && (sim.can_enter_transport(rules, unit.id, carrier.id)
+                                    || (tuning.next_gen && fire_team::carrier(p)
+                                        && tech_rides::fits_type(sim, rules, carrier, unit.type_id)))))
                         })
                 })
         })
@@ -5256,7 +5278,7 @@ fn fill_carriers(
         .copied()
         .filter(|unit| !unit.docked && !kept.contains(&unit.id))
         .filter_map(|unit| Some((unit, profiles.get(unit.type_id)?)))
-        .filter(|&(unit, profile)| seats_left(profile, unit, state) > 0)
+        .filter(|&(unit, profile)| seats_left(profile, unit, state, view, profiles) > 0)
         .collect();
     if !carriers.is_empty() {
         let enemy = super::production::planning_enemy(view, memory, profiles, tuning, sim).whole;
@@ -5290,17 +5312,14 @@ fn fill_carriers(
         }
         let mut current = edge(&army, &enemy, profiles);
         for &(carrier, profile) in &carriers {
-            let mut left = seats_left(profile, carrier, state);
+            let mut left = seats_left(profile, carrier, state, view, profiles);
             while left > 0 && !enemy.is_empty() {
                 if profile.gunner && !crew_room(crewed) {
                     break;
                 }
-                if left == 1 && tuning.next_gen && tuning.crew_plan && barracks && fire_team::carrier(profile) {
-                    let need = fire_team::missing(carrier, profiles, view, state);
-                    if fire_team::save_seat(sim, rules, profiles, view, carrier, state, need) {
-                        break;
-                    }
-                }
+                let need = if tuning.next_gen && tuning.crew_plan && barracks && fire_team::carrier(profile) {
+                    fire_team::missing(carrier, profiles, view, state)
+                } else {0};
                 let mut near: Vec<(usize, &Own)> = crew
                     .iter()
                     .copied()
@@ -5314,6 +5333,13 @@ fn fill_carriers(
                 let mut tried: Vec<InternedId> = Vec::new();
                 let mut best: Option<(i128, usize, Force)> = None;
                 for (index, unit) in near {
+                    let size = fire_team::size(profile, profiles, unit.type_id);
+                    if size > left || (left - size < need.count_ones() as i32
+                        && fire_team::role(profiles,carrier.type_id,unit.type_id) & need == 0
+                        && fire_team::save_seat(sim,rules,profiles,view,carrier,state,need,left-size))
+                    {
+                        continue;
+                    }
                     if profile.open_topped && !profile.gunner
                         && !sim.can_enter_transport(rules, unit.id, carrier.id)
                     {
@@ -5377,7 +5403,7 @@ fn fill_carriers(
                     current / 1000,
                     super::mix(sim, &enemy, 4)
                 ));
-                left -= 1;
+                left -= fire_team::size(profile, profiles, unit.type_id);
             }
         }
     }
@@ -5398,11 +5424,20 @@ fn fill_carriers(
         // A single stop serves every assigned rider. Holding the vehicle
         // after the first passenger used to silence the rest of the group.
         if profiles.get(carrier.type_id).is_some_and(|p| p.open_topped && !p.gunner) {
-            orders.during(Duty::Crew, |o| o.enter(state, &riders, to));
+            // Move-to-self can leave AreaGuard running. Stop a moving
+            // carrier before boarding so its riders do not chase it.
+            if !carrier.docked && matches!(carrier.mission, Some(MissionType::Move
+                | MissionType::AttackMove | MissionType::AreaGuard))
+            {
+                orders.during(Duty::Crew, |o| o.park(state, carrier));
+            }
+            let ready: Vec<_> = riders.iter().copied()
+                .filter(|u| sim.can_enter_transport(rules, u.id, to)).collect();
+            orders.during(Duty::Crew, |o| o.enter(state, &ready, to));
         } else {
             orders.enter(state, &riders, to);
+            orders.during(Duty::Crew, |o| o.move_to(state, &[carrier], carrier.cell));
         }
-        orders.during(Duty::Crew, |o| o.move_to(state, &[carrier], carrier.cell));
         orders.hold(to);
         for rider in &riders {
             if state.orders.get(&rider.id).is_some_and(|o| o.kind == ENTER && o.target == to) {
@@ -5428,7 +5463,7 @@ fn fill_carriers(
             let Some(profile) = profiles.get(carrier.type_id) else {
                 continue;
             };
-            if seats_left(profile, carrier, state) <= 0 {
+            if seats_left(profile, carrier, state, view, profiles) <= 0 {
                 continue;
             }
             // Past ten, a `Gunner=` carrier waits only for a seat that leaves
@@ -5631,7 +5666,7 @@ fn deploy_infantry(
                 .is_some_and(|&since| view.frame.saturating_sub(since) < CREW_WAIT_FRAMES)
                 && profiles
                     .get(unit.type_id)
-                    .is_some_and(|profile| seats_left(profile, unit, state) > 0)
+                    .is_some_and(|profile| seats_left(profile, unit, state, view, profiles) > 0)
         })
         .collect();
     if !waiting.is_empty() {

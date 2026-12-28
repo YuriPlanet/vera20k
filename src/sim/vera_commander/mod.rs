@@ -1381,7 +1381,14 @@ fn think_with_cache(
         0
     };
     let planned = production::planning_enemy(&view, &state.memory, profiles, tuning, sim);
-    let seats = army::free_seats(&view, profiles, tuning, &state.army);
+    let mut seats = army::free_seats(&view, profiles, tuning, &state.army);
+    // Ask the barracks for missing riders while the vehicle is being built.
+    if let Some(plan) = army::fire_team::muster::pending(sim,rules,profiles,&view,&state.army,tuning)
+        && plan.room > 0
+    {
+        seats.riders.push(plan.car);
+        seats.missing.push((plan.car,plan.need));
+    }
     // Repairers it wants more of: an engineer for an empty carrier kept for
     // one, else such a carrier first.
     let repair =
