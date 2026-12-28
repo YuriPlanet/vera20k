@@ -107,7 +107,7 @@ pub fn burst_slots_for_shot(
     alternate_single_burst: bool,
 ) -> i32 {
     if (npatch_fixes || alternate_single_burst)
-        && category == crate::map::entities::EntityCategory::Unit
+        && category.is_unit()
         && burst == 1
     {
         2

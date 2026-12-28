@@ -12,6 +12,8 @@ import {
   type UpdateCheckResult,
 } from '../backend/tauriBridge';
 import { openUpdateModal } from '../features/updateModal';
+import { playText } from '../features/playText';
+import { selectGameProgram } from '../state/gameProgram';
 import { persistConfig } from '../state/persistence';
 import { L, state } from '../state/store';
 import { showToast } from '../ui/dom';
@@ -21,11 +23,10 @@ import { closeModal, createModalSession, refreshActiveModal } from '../views/mod
 export interface UpdatesControllerDeps {
   renderChrome: () => void;
   refreshEngineProbe: (silent?: boolean) => Promise<void>;
-  resetLastVersionProbedBin: () => void;
 }
 
 export function createUpdatesController(deps: UpdatesControllerDeps) {
-  const { renderChrome, refreshEngineProbe, resetLastVersionProbedBin } = deps;
+  const { renderChrome, refreshEngineProbe } = deps;
 
   function getInstalledEngineVersionString(): string | null {
     return state.engine.liveProbeJson?.version || state.engine.versionStr || null;
@@ -180,8 +181,10 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
       const outcome = await installEngineInstaller(path, state.engine.veraBin, state.engine.ra2Dir);
       if (outcome.mode === 'installed') {
         if (outcome.installedBin) {
-          state.engine.veraBin = outcome.installedBin;
-          resetLastVersionProbedBin();
+          if (!await selectGameProgram(outcome.installedBin)) {
+            showToast(playText('chooseGameExe'), 'warning');
+            return;
+          }
           void persistConfig();
         }
         await refreshEngineProbe(true);

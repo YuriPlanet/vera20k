@@ -32,6 +32,11 @@ pub(crate) struct Ctx {
     pub client: Option<NonNull<dyn ClientHost>>,
     /// The first invalid argument or budget fault a host call raised.
     pub fault: Option<Fault>,
+    /// The desktop runtime's diagnostic for the call that just trapped: the
+    /// raw Wasmtime error chain and its captured Wasm backtrace. Consumed by
+    /// `module::run` instead of the fixed trap text; runtimes that have no
+    /// such diagnostic leave it unset.
+    pub trap_detail: Option<String>,
     /// The module's custom sections; `lookup(ModuleAction)` reads them.
     pub sections: Arc<Sections>,
     /// The export running, for imports unavailable in `vera_init`.
@@ -67,6 +72,7 @@ impl Ctx {
             host: None,
             client: None,
             fault: None,
+            trap_detail: None,
             sections,
             export: None,
             budget: 0,
@@ -198,12 +204,12 @@ pub(crate) type R<T> = Result<T, Stop>;
 
 /// Charges one host call and hands back the host. A host call that runs past
 /// the budget stops the module as a budget fault.
-fn enter<'a>(g: &'a mut dyn Guest, extra: u64) -> R<&'a mut dyn SimHost> {
+pub(crate) fn enter<'a>(g: &'a mut dyn Guest, extra: u64) -> R<&'a mut dyn SimHost> {
     charge(g, HOST_CALL_COST.saturating_add(extra))?;
     host(g)
 }
 
-fn host<'a>(g: &'a mut dyn Guest) -> R<&'a mut dyn SimHost> {
+pub(crate) fn host<'a>(g: &'a mut dyn Guest) -> R<&'a mut dyn SimHost> {
     match g.ctx().host {
         // SAFETY: see `Ctx::host`.
         Some(mut host) => Ok(unsafe { host.as_mut() }),
@@ -410,7 +416,7 @@ fn read_action_texts(g: &mut dyn Guest, def: &mut TriggerDef) -> R<()> {
 
 /// Write imports are unavailable in `on_decide` (appendix 1.1, "decide"):
 /// calling one is an invalid call, which stops the module.
-fn deny_in_decide(g: &mut dyn Guest, import: &str) -> R<()> {
+pub(crate) fn deny_in_decide(g: &mut dyn Guest, import: &str) -> R<()> {
     match g.ctx().export {
         Some(Export::Decide) => Err(fail(
             g,
@@ -1030,6 +1036,19 @@ mod import_table_crosscheck_tests {
         }
         crate::host::for_each_import!(record_sim);
         assert_world_matches("sim", vera20k_wasm_ext_abi::IMPORTS, &sim_host);
+
+        let mut copilot_host = Vec::new();
+        macro_rules! record_copilot {
+            ($mod:ident, $name:literal, $f:ident ( $($arg:ident : $ty:ty),* ) -> $ret:ty) => {
+                copilot_host.push(($name, vec![$(stringify!($ty)),*], stringify!($ret)));
+            };
+        }
+        crate::copilot_host::for_each_copilot_import!(record_copilot);
+        assert_world_matches(
+            "copilot",
+            vera20k_wasm_ext_abi::COPILOT_IMPORTS,
+            &copilot_host,
+        );
 
         let mut client_host = Vec::new();
         macro_rules! record_client {

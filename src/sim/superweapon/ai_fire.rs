@@ -1024,8 +1024,8 @@ fn potential_targets(
     let infantry = mask.intersects(T::INFANTRY);
     let units = mask.intersects(T::UNIT);
     entity_store.values_filtered(move |category| match (buildings, infantry, units) {
-        (true, false, false) => category == EntityCategory::Structure,
-        (false, true, false) => category == EntityCategory::Infantry,
+        (true, false, false) => category.is_structure(),
+        (false, true, false) => category.is_infantry(),
         (false, _, true) => category.is_foot(),
         _ => true,
     })
@@ -1392,12 +1392,12 @@ fn ares_spread_target(
     let entities = entity_store;
     let infantry = |member: &CellObjectMember| {
         counted(entity_store, member, |entity, _| {
-            entity.category() == EntityCategory::Infantry
+            entity.category().is_infantry()
         })
     };
     let foot = |member: &CellObjectMember| {
         counted(entity_store, member, |entity, _| {
-            entity.category() != EntityCategory::Structure
+            !entity.category().is_structure()
         })
     };
     let mask = policy.automatic().target;
@@ -1594,7 +1594,7 @@ fn rally_value(
     let values = &rules.general.ai_ion_cannon_values;
     let value = |list: &[i32]| house.difficulty_value(list);
     // Every Techno of these classes has a type.
-    let Some(ty) = ty.filter(|_| category != EntityCategory::Aircraft) else {
+    let Some(ty) = ty.filter(|_| !category.is_aircraft()) else {
         return 1;
     };
     match category {
@@ -1651,11 +1651,11 @@ fn ion_cannon_value(
 ) -> i32 {
     let values = &rules.general.ai_ion_cannon_values;
     let value = |list: &[i32]| house.difficulty_value(list);
-    let Some(ty) = ty.filter(|_| category != EntityCategory::Aircraft) else {
+    let Some(ty) = ty.filter(|_| !category.is_aircraft()) else {
         return 1;
     };
     if strength > rules.general.ion_cannon_damage {
-        return if category == EntityCategory::Structure {
+        return if category.is_structure() {
             3
         } else {
             1
@@ -1890,7 +1890,7 @@ fn genetic_mutator_target(
     let is_infantry = |member: &CellObjectMember| match member {
         CellObjectMember::Entity(id) => entities
             .get(*id)
-            .is_some_and(|object| object.category() == EntityCategory::Infantry),
+            .is_some_and(|object| object.category().is_infantry()),
         CellObjectMember::Terrain(_) => false,
     };
     let centres = entities.values_of_category(EntityCategory::Infantry).rev();
@@ -1958,12 +1958,12 @@ fn psychic_dominator_target(
     let is_foot = |member: &CellObjectMember| match member {
         CellObjectMember::Entity(id) => entities
             .get(*id)
-            .is_some_and(|object| object.category() != EntityCategory::Structure),
+            .is_some_and(|object| !object.category().is_structure()),
         CellObjectMember::Terrain(_) => false,
     };
     let feet: Vec<&GameEntity> = entities
         .values()
-        .filter(|object| object.category() != EntityCategory::Structure)
+        .filter(|object| !object.category().is_structure())
         .collect();
     densest_spread_cell(
         playfield_bounds,

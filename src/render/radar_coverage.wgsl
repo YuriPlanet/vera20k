@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
+struct AirBeam {
+    origin: vec4f,  // xyz in cells, steering strength
+    contact: vec4f, // xyz in cells, levels per vertical cell
+};
+
 // Each map has its own projection. Both use the same three coverage fields.
 struct View {
     target_size: vec2f,
@@ -21,6 +26,7 @@ struct View {
     panel: vec4f,     // world centre and forward vector
     aperture: vec4f,  // half angle, network visibility, sweep radius in cells, mobile network
     satellite: vec4f, // front, tail, top and bottom on the fog plane
+    beams: array<AirBeam, 3>,
 };
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var previous: texture_2d<u32>;
@@ -32,7 +38,13 @@ struct View {
 const GREEN = vec3f(0.045, 0.80, 0.25);
 const PALE = vec3f(0.23, 1.0, 0.42);
 const QUIET_GREEN = vec3f(0.16, 0.66, 0.29);
-const PHOSPHOR = vec3f(0.040, 0.54, 0.195);
+// The array uses the same phosphor colours on the ground and in the air.
+const MATRIX_SKIRT = vec3f(0.002, 0.106, 0.018);
+const MATRIX_CORE = vec3f(0.006, 0.665, 0.071);
+// A common upper-left light for the curved fan and the tracking beams.
+const BEAM_LIGHT = vec3f(-.74, -.27, .62);
+// Scale only the light and shadow, leaving tint, alpha and feathering alone.
+const BEAM_RELIEF_GAIN = 1.4;
 const SHADOW = vec3f(0.002, 0.007, 0.022);
 const AMBER = vec3f(1.0, 0.48, 0.08);
 const INK = vec3f(0.002, 0.008, 0.006);
@@ -95,17 +107,60 @@ fn support(field: texture_2d<u32>, window: vec4i, cell: vec2i, c: vec4f) -> f32 
 // Use only the inner half of the ground gradient. Distance to the
 // sector sides, its outer arc and terrain shadows share this falloff.
 fn footprint(field: texture_2d<u32>, window: vec4i, at: vec2f) -> f32 {
-    return smoothstep(0.5, 0.96, signal(field, window, at));
+    let inner = select(0.96, 0.97, view.aperture.x > 0.0);
+    return smoothstep(0.5, inner, signal(field, window, at));
 }
 
-// A five-cell wavelength over 2.5 seconds keeps the slow drift of two
-// cells per second, independently of the beam width and detection sweep.
-fn pulse(at: vec2f) -> f32 {
+// The array emits twice per 2.5-second cycle. Scale distance and time
+// together so both kinds of station still sweep outwards at two cells/s.
+fn pulse(at: vec2f) -> vec2f {
     let delta = at - view.panel.xy;
     let r = length(delta);
-    let phase = (r / 5.0 - view.pulse_phase) * 6.2831853;
-    // A full cosine spreads the light evenly over the rise and fall.
-    return (0.5 + 0.5 * cos(phase)) * smoothstep(0.3, 1.9, r);
+    let directional = view.aperture.x > 0.0;
+    let waves_per_cycle = select(1.0, 2.0, directional);
+    let phase = (r / 5.0 - fract(view.pulse_phase)) * waves_per_cycle * 6.2831853;
+    // Soften the array's crest and trough equally around the same mean tint.
+    // The trailing shimmer follows the same reduction in contrast.
+    let contrast = select(1.0, 0.20384, directional);
+    let cycle = contrast * vec2f(cos(phase), sin(phase));
+    return vec2f(0.5 + 0.5 * cycle.x, cycle.y) * smoothstep(0.3, 1.9, r);
+}
+
+// Project the arched top of the fan along the camera ray. Each level
+// of lift advances both map coordinates by half a cell. Only vary the
+// brightness inside the field, leaving the coverage and its alpha alone.
+fn fan_relief(at: vec2f, incline: vec2f) -> f32 {
+    let delta = at - view.panel.xy;
+    let r = length(delta);
+    let side = vec2f(-view.panel.w, view.panel.z);
+    let spread = sin(view.aperture.x);
+    let across = dot(delta, side);
+    // Keep the original 2.82-cell ground fade along both straight sides.
+    // Start the relief inside it and blend it in over the curved shoulder.
+    let inset = dot(delta, view.panel.zw) * spread - abs(across) * cos(view.aperture.x);
+    let interior = smoothstep(3., max(7., .65 * r * spread), inset);
+    if interior == 0. { return 0.; }
+    let lateral = across / max(.5, r * spread);
+    let crown = sqrt(saturate(1. - lateral * lateral));
+    let lift = (1.55 + 3.2 * smoothstep(0., 22., r) * crown)
+        * (1. - smoothstep(.12, .92, length(incline)));
+    let top = at + vec2f(.5 * lift);
+    let roof = top - view.panel.xy;
+    let x = dot(roof, side) / max(.5, length(roof) * spread);
+    let arch = sqrt(saturate(1. - x * x));
+    let lit = arch * (.18 * (1. - 4. * x * x) + .55 * x * dot(side, BEAM_LIGHT.xy));
+    // The near side gradually falls into shadow where the ray leaves the
+    // fan. Its edge has no separate stroke or additive light.
+    let middle = footprint(station, view.windows[2], mix(at, top, .5));
+    let upper = footprint(station, view.windows[2], top);
+    let path = (1. + 4. * middle + upper) / 6.;
+    return interior * smoothstep(1., 6., r) * mix(-.24, lit, path);
+}
+
+// Give the ground sweep and the tracking beams the same phosphor hue.
+// The narrower air return gets its own brightness profile below.
+fn matrix_tint(wave: f32) -> vec3f {
+    return mix(MATRIX_SKIRT, MATRIX_CORE, 0.08 * wave);
 }
 
 // Merge the two layers before blending onto the map. The selected station
@@ -116,13 +171,24 @@ fn selected_field(at: vec2f, incline: vec2f) -> vec4f {
         allied_mask = mix(footprint(previous, view.windows[0], at), allied_mask, view.change);
     }
     let own = footprint(station, view.windows[2], at) * (1.0 - view.focus_idle);
-    var wave = 0.0;
+    var wave = vec2f(0.0);
     if own > 0.0 { wave = pulse(at); }
     let allied = paint(vec3f(0.039, 0.225, 0.085), 0.036 * max(0.0, allied_mask - own));
-    // Modulate green alone. Keep opacity steady so the ground detail
-    // remains visible through a passing band.
-    let green = vec3f(0.002, 0.245 + 0.048 * wave, 0.021);
-    let fill = allied + paint(green, 0.115 * own);
+    // Keep transparency steady. Spread the array's light over the full
+    // cosine so the field brightens gradually without a narrow ridge.
+    var field = paint(vec3f(0.002, 0.245 + 0.048 * wave.x, 0.021), 0.115 * own);
+    if view.aperture.x > 0.0 && own > 0.0 {
+        let tint = matrix_tint(wave.x);
+        field = paint(tint, 0.18 * own);
+        // Let the finest details fade out before they can flicker at strategic zoom.
+        let detail = smoothstep(6.0, 22.0, view.cell.x);
+        if detail > 0.0 {
+            let relief = BEAM_RELIEF_GAIN * fan_relief(at, incline) * detail * smoothstep(.68, 1., own);
+            let current = ground_current(at, view.panel.xy, view.pulse_phase, wave);
+            field = vec4f(field.rgb * (1. + relief) + current * (detail * own), field.a);
+        }
+    }
+    let fill = allied + field;
     if view.focus_idle > 0.0 {
         // A disabled station previews potential reach in amber only.
         let offline = rim(station, view.windows[2], at, false, true, 1.0, incline);
@@ -254,7 +320,7 @@ fn mobile_field(at: vec2f, incline: vec2f) -> vec4f {
     let lit = mix(terrain_lit, smoothstep(0.27, 0.73, value), clear);
     let available = select(0.0, 1.0, view.windows[1].z > 0);
     let shade = paint(SHADOW, available * (1.0 - lit) * amount * 0.135);
-    return over(paint(PHOSPHOR, 0.031 * lit * amount), shade);
+    return over(paint(MATRIX_CORE, 0.025 * lit * amount), shade);
 }
 
 fn coverage(at: vec2f, mini: bool, incline: vec2f) -> vec4f {
@@ -430,6 +496,101 @@ fn fs_ground(@builtin(position) p: vec4f) -> @location(0) vec4f {
     let on_terrace = 1.0 - smoothstep(0.24, 0.62, gap);
     if fit * on_terrace == 0.0 { return vec4f(0.0); }
     return coverage(at, false, tile.incline) * (fit * on_terrace);
+}
+
+// Air track. Only rasterize a strip enclosing the projected cone. The
+// contact and emitter can have different altitudes even in a vertical pass.
+fn beam_pixel(p: vec3f, levels: f32) -> vec2f {
+    return to_target(p.xy, p.z * levels);
+}
+
+// Radius in cells, shared by the raster bounds and the soft falloff.
+fn beam_radius(distance_along: f32) -> f32 {
+    // Open the beam at the antenna and taper the extra width away
+    // without a seam or a change to the outer cone.
+    let near = 1. - smoothstep(5., 15., distance_along);
+    return 0.105 + 0.046 * distance_along + 0.135 * near;
+}
+
+struct BeamVertex {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) slot: u32,
+};
+
+@vertex
+fn vs_air_beam(@builtin(vertex_index) index: u32, @builtin(instance_index) slot: u32) -> BeamVertex {
+    let beam = view.beams[slot];
+    if beam.origin.w <= 0. {
+        return BeamVertex(vec4f(0., 0., 0., 1.), slot);
+    }
+    var corners = array<vec2f, 6>(
+        vec2f(0., -1.), vec2f(1., -1.), vec2f(0., 1.),
+        vec2f(0., 1.), vec2f(1., -1.), vec2f(1., 1.),
+    );
+    let a = beam_pixel(beam.origin.xyz, beam.contact.w);
+    let b = beam_pixel(beam.contact.xyz, beam.contact.w);
+    let delta = b - a;
+    let size = length(delta);
+    let forward = select(vec2f(1., 0.), delta / max(size, 0.001), size > 0.001);
+    let lateral = vec2f(-forward.y, forward.x);
+    let reach = distance(beam.origin.xyz, beam.contact.xyz);
+    let margin = beam_radius(reach * 1.18) * 1.5 * view.cell.x + 1.;
+    let uv = corners[index];
+    let x = mix(-margin, size * 1.18 + margin, uv.x);
+    return BeamVertex(to_clip(a + forward * x + lateral * uv.y * margin, 0.), slot);
+}
+
+struct BeamSample {
+    @location(0) tint: vec4f,
+    @builtin(frag_depth) depth: f32,
+};
+
+@fragment
+fn fs_air_beam(input: BeamVertex) -> BeamSample {
+    let pixel = input.position;
+    let beam = view.beams[input.slot];
+    // Find the closest point on the beam axis to this orthographic camera
+    // ray. Work in 3D cell units so a bank or climb preserves the beam width.
+    let start = beam.origin.xyz;
+    let travel = beam.contact.xyz - start;
+    let reach = length(travel);
+    let ray = normalize(vec3f(1., 1., 2. / beam.contact.w));
+    let local = vec3f(inverse_iso((pixel.xy - beam_pixel(start, beam.contact.w)) / view.cell), 0.);
+    let span = travel - ray * dot(ray, travel);
+    let d2 = dot(span, span);
+    // Blend towards mid-beam when the aircraft crosses the camera ray.
+    let u = (dot(local, span) + 0.005) / (d2 + 0.01);
+    let radial = local - span * u;
+    let offset = radial - ray * dot(radial, ray);
+    let dist = length(offset);
+    // Broaden only the dish end. Limiting the opening on short tracks
+    // keeps the cone widening smoothly inside the original raster bounds.
+    let opening = min(.24, .008 * reach) * (1. - smoothstep(0., .5, u));
+    let radius = beam_radius(reach * clamp(u, 0., 1.18)) + opening;
+    let across = dist / radius;
+    let envelope = smoothstep(-0.005, 0.025, u) * (1. - smoothstep(0.90, 1.08, u));
+    // Stagger one soft pulse per beam over the full 2.5-second cycle.
+    let phase = fract(view.pulse_phase + f32(input.slot) / 3.);
+    let strength = view.focus_strength * beam.origin.w * envelope;
+    // Keep the steady beam readable over bright terrain. The moving highlight
+    // adds only a small lift to both the tint and opacity.
+    let shoulder = 1. - smoothstep(0.08, 0.94, across);
+    let core = 1. - smoothstep(0.04, 0.40, across);
+    let front = phase * 1.36 - 0.15 - u;
+    let flash = 0.4 * (1. - smoothstep(0., select(0.065, 0.17, front > 0.), abs(front)));
+    let color = matrix_tint(.5 + flash) * mix(.83, 3.75, core);
+    let opacity = strength * (0.092 * shoulder + 0.124 * core + 0.12 * flash * shoulder);
+    // Shade the round core with equal light and shadow on opposite
+    // sides. Keep the central return, soft skirt and pulse envelope.
+    let normal = offset / (.40 * radius);
+    let chord = saturate(1. - dot(normal, normal));
+    let alignment = sqrt(d2) / max(.001, reach);
+    let detail = smoothstep(.04, .22, alignment) * smoothstep(3., 12., radius * view.cell.x);
+    let relief = BEAM_RELIEF_GAIN * .72 * dot(normal, BEAM_LIGHT) * chord * detail;
+    let point = start + travel * clamp(u, 0., 1.18);
+    let row = (point.x + point.y + 1.) * 15.;
+    let depth = (32768. + f32(view.z_origin) - row) / 65535.;
+    return BeamSample(paint(color * (1. + relief), opacity), clamp(depth, 0., 1.));
 }
 
 // --- Contacts --------------------------------------------------------------

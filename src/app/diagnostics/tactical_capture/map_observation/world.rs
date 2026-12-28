@@ -57,7 +57,7 @@ pub(super) fn disguise_inputs(
         .runtime()
         .context("disguise simulation absent")?;
     let sim = &runtime.simulation;
-    let draw = if entity.category() == crate::map::entities::EntityCategory::Unit {
+    let draw = if entity.category().is_unit() {
         // The record the draw reads (`presentation::frame`).
         let frame = match_state
             .match_presentation
@@ -130,7 +130,7 @@ pub(super) fn prism_observation(
     frame: i32,
 ) -> Value {
     use crate::sim::world::DelayedFire;
-    if entity.category() != crate::map::entities::EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return Value::Null;
     }
     let pending = entity

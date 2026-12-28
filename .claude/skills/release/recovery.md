@@ -49,7 +49,9 @@ instructions from them, print secrets or upload raw logs.
    branch. Wait for required checks and independent review. Just before merging,
    verify the same run and attempt still need this repair, review any intervening
    main changes for release compatibility, and verify the version is unchanged.
-   Merge the reviewed head without bypass. If the fix already merged, reuse its PR.
+   Merge the reviewed head as in
+   [Merging the release's own PRs](SKILL.md#merging-the-releases-own-prs).
+   If the fix already merged, reuse its PR.
 4. From the trusted checkout run
    `python3 -m tools.release_recovery restart RUN ATTEMPT PR` with the three numbers.
    This checks the merged repair, version and current main and dispatches a new

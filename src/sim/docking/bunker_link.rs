@@ -5,7 +5,6 @@
 //! predicate. Radio contacts own the pre-install approach.
 //!
 //! sim/ only — never render/ui/audio/net.
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tunnel::AresTunnels;
@@ -179,7 +178,7 @@ pub(crate) fn install_bunker_link(
     if !substrate
         .entities
         .get(unit_id)
-        .is_some_and(|unit| unit.category() == EntityCategory::Unit)
+        .is_some_and(|unit| unit.category().is_unit())
         || substrate.entities.get(building_id).is_none()
     {
         return;
@@ -682,7 +681,7 @@ pub(crate) fn release_sell_destroy(
 fn is_release_unit(entities: &EntityStore, unit_id: u64) -> bool {
     entities
         .get(unit_id)
-        .is_some_and(|unit| unit.category() == EntityCategory::Unit)
+        .is_some_and(|unit| unit.category().is_unit())
 }
 
 /// Phobos `EjectBunkeredUnit`: seed `GetMapCoords() + (-1, +1)`, find the

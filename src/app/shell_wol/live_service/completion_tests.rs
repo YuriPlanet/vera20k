@@ -105,13 +105,54 @@ fn start_waiting_until(deadline: Instant, relay_acknowledged: bool) -> PendingSt
     }
 }
 
+#[test]
+fn relay_connection_and_peer_timing_have_separate_deadlines() {
+    use crate::net::reliable::{LanConnections, RetryTiming};
+    use crate::net::udp::UdpBindConfig;
+
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    for spawned in [false, true] {
+        let (mut service, _input, _output) = control_service(None);
+        if spawned {
+            service.configure_spawned(false, Duration::from_secs(60), "Player".into(), false, "m");
+        }
+        let local = SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0);
+        let transport = LanUdpTransport::bind(
+            UdpBindConfig {
+                primary: local,
+                alternate: local,
+            },
+            LanConnections::new(Default::default(), RetryTiming::LAN_GUEST_COMPLETED_GLOBAL),
+        )
+        .unwrap();
+        service.begin_pending_start("m".into(), "Host".into(), transport, None, start);
+        assert_eq!(service.expired_admission(at(30)), None);
+        assert_eq!(service.expired_admission(at(59)), None);
+        assert_eq!(
+            service.expired_admission(at(60)),
+            Some("VERA:StartRelayNotReached")
+        );
+
+        service.acknowledge_pending_relay();
+        assert!(service.start_confirmed_needs_probes("m").unwrap());
+        service.mark_pending_probes_started(at(59));
+        assert!(!service.start_confirmed_needs_probes("m").unwrap());
+        assert_eq!(service.expired_admission(at(88)), None);
+        assert_eq!(
+            service.expired_admission(at(89)),
+            Some("VERA:StartLatencyCheckFailed")
+        );
+    }
+}
+
 /// A start that runs out says whose game it waited on: one whose own
 /// relay answered used to read that it could not connect.
 #[test]
 fn an_expired_start_says_whose_game_could_not_reach_the_relay() {
     let (mut service, input, _output) = control_service(None);
     let now = Instant::now();
-    let expired = now + RELAY_TIMEOUT;
+    let expired = now + service.relay_timeout();
     service.pending = Some(start_waiting_until(expired, false));
     assert_eq!(service.expired_admission(now), None);
     assert_eq!(
@@ -396,6 +437,34 @@ fn a_launchers_game_with_back_to_room_keeps_back_to_room_across_retry() {
 }
 
 #[test]
+fn a_reopened_room_ends_the_match_without_the_reply_to_its_finish() {
+    let now = Instant::now();
+    let next = "11111111-1111-1111-1111-111111111111";
+    let (mut service, _input, _output) = control_service(Some("last"));
+    service.room_came_back();
+    assert_eq!(service.match_id(), Some("last"), "no finish was sent");
+    service.begin_finish(now);
+    let id = service.finishing.as_ref().expect("a finish").request_id;
+    service.room_came_back();
+    assert_eq!(service.match_id(), None);
+    // The room's next start is taken up, here to refuse it, not dropped.
+    let start = json!({"match_id": next});
+    assert!(service.receive_lobby_start(start, |_, _| Ok(())).is_err());
+    assert_eq!(service.match_id(), Some(next));
+    // The late answer to the old finish leaves the next match alone.
+    service.finish_completed(id);
+    assert!(!service.finish_failed(id, http::CommandFailure::AlreadyFinished, now));
+    assert_eq!(service.match_id(), Some(next));
+
+    // A launcher's game still waits for its answer.
+    let (mut service, _input, _output) = control_service(Some("last"));
+    service.spawned = true;
+    service.begin_finish(now);
+    service.room_came_back();
+    assert_eq!(service.match_id(), Some("last"));
+}
+
+#[test]
 fn retirement_finishes_the_match_and_logs_out_only_the_games_own_session() {
     let now = Instant::now();
     for spawned in [true, false] {
@@ -523,6 +592,7 @@ fn kicked_spawned_watcher_stops_polling_and_retires_cleanly() {
         true,
         "m-watch",
     );
+    assert_eq!(service.relay_timeout(), Duration::from_secs(240));
     assert_eq!(service.spawned_watch(), Some("m-watch"));
     assert!(service.was_spawned_watch());
 

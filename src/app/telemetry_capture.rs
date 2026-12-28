@@ -569,7 +569,7 @@ fn capture_debug(
     }
     if let Some(rules) = rules {
         for entity in sim.entities().values() {
-            if entity.category() != EntityCategory::Structure {
+            if !entity.category().is_structure() {
                 continue;
             }
             let foundation = sim

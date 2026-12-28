@@ -1124,7 +1124,7 @@ impl Simulation {
 fn clear_source_building_shield(entities: &mut crate::sim::entity_store::EntityStore, id: u64) {
     let is_building = entities
         .get(id)
-        .is_some_and(|entity| entity.category() == crate::map::entities::EntityCategory::Structure);
+        .is_some_and(|entity| entity.category().is_structure());
     if !is_building {
         return;
     }

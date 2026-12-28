@@ -28,7 +28,6 @@
 //!
 //! Ledger: Scenario RNG only, the draws named above. Timers, detaches: none.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimStore;
@@ -249,7 +248,7 @@ pub(crate) fn ares_make_stuff_up_logic(
         let Some(entity) = entities.get(id) else {
             continue;
         };
-        if entity.category() != EntityCategory::Infantry {
+        if !entity.category().is_infantry() {
             continue;
         }
         if !entity.is_falling_down() {

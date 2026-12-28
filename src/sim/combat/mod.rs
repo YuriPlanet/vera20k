@@ -62,6 +62,8 @@ pub mod module_projectile;
 pub(crate) use vera20k_sim_world::sim::combat::inviso_scatter;
 pub mod laser;
 pub use vera20k_sim_combat_core::sim::combat::line_of_fire;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod multi_weapon_tests;
 mod object_health;
 pub(crate) mod parallel_bullets;
 pub mod parallel_fire;
@@ -189,8 +191,6 @@ pub use receiver_call::{
 };
 pub(crate) use receiver_call::current_armor_multiplier;
 pub use receiver_call::{DamageWriteback, TerrainDamageEvent};
-#[cfg(test)]
-pub(crate) use receiver_health::BerserkState;
 pub use record_kill::{KillCallback, KillRecord, KillSource};
 pub use techno_death::FatalLifecycleStage;
 pub(crate) use techno_death::{
@@ -224,6 +224,8 @@ use receiver_call::{
 use shrapnel::emit_projectile_shrapnel;
 use techno_death::ConcreteDeathSmudgePlan;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use vera20k_sim_world::sim::combat::BerserkState;
 #[cfg(any(test, feature = "test-support"))]
 pub use attack_target::{
     install_cell_attack_target_for_test, install_entity_attack_target_for_test,

@@ -177,6 +177,184 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     expect(app.state.engine).toMatchObject({ veraBin: '/new/vera20k', ra2Dir: '/new/ra2', ra2Valid: true });
   });
 
+  it('keeps a saved Windows launcher path out of the game even when the original files are ready', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const veraBin = 'C:\\Games\\vera20k-desktop-launcher.exe';
+    const ra2Dir = 'C:\\Games\\YR';
+    mocks.loadConfig.mockResolvedValueOnce({ veraBin, ra2Dir, uiLang: 'zh-CN', playerName: 'Player' });
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin, ra2Dir, ra2Valid: true, platform: 'windows', isAppBundle: false, veraDataDir: 'C:\\Games',
+    });
+    await app.boot();
+    app.setTopSection('home');
+    expect(app.state.engine.veraBin).toBeNull();
+    expect(app.state.engine.ra2Valid).toBe(true);
+    expect(document.querySelector('.home-ready')).toBeNull();
+    expect(document.querySelector('#preflight-setup-banner')?.textContent).toContain('安装目录里的 vera20k.exe');
+    expect(mocks.queryVeraVersion).not.toHaveBeenCalled();
+    expect(mocks.runVeraProbe).not.toHaveBeenCalled();
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+    expect(document.querySelector('#acc-program-hint')?.textContent).toContain('vera20k.exe');
+  });
+
+  it('lets the player correct a wrong program from the setup banner without replacing the retail folder', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const ra2Dir = 'D:\\Red Alert 2';
+    Object.assign(app.state.engine, { ra2Dir, ra2Valid: true, liveProbeJson: sampleProbe(), versionStr: 'old' });
+    app.setTopSection('home');
+    const choose = async (path: string) => {
+      mocks.pickVeraBinaryDialog.mockResolvedValueOnce(path);
+      document.querySelector<HTMLButtonElement>('#pf-pick-bin-btn')!.click();
+      await flushAsync();
+    };
+    await choose('D:\\Red Alert 2\\gamemd.exe');
+    expect(mocks.queryVeraVersion).not.toHaveBeenCalled();
+    expect(mocks.runVeraProbe).not.toHaveBeenCalled();
+    expect(app.state.engine).toMatchObject({ veraBin: null, liveProbeJson: null, versionStr: null, ra2Dir });
+    expect(document.getElementById('preflight-setup-banner')?.textContent).toContain('vera20k.exe');
+    expect(document.getElementById('pf-download-vera-btn')).not.toBeNull();
+
+    const veraBin = 'C:\\Program Files\\VERA20K\\VERA20K.EXE';
+    mocks.detectInstall.mockResolvedValueOnce({ veraBin, ra2Dir, ra2Valid: true, platform: 'windows' });
+    await choose(veraBin);
+    expect(mocks.queryVeraVersion).toHaveBeenCalledWith(veraBin);
+    expect(mocks.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ veraBin, ra2Dir }));
+    expect(document.querySelector('.home-ready')).not.toBeNull();
+    expect(document.getElementById('preflight-setup-banner')).toBeNull();
+  });
+
+  it('rejects a non-game named vera20k.exe and keeps the picker visible until the player fixes it', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const wrong = 'C:\\Downloads\\vera20k.exe';
+    const valid = 'D:\\VERA20K\\vera20k.exe';
+    Object.assign(app.state.engine, { ra2Dir: 'D:\\Original', ra2Valid: true });
+    app.openAccountModal('install');
+    mocks.pickVeraBinaryDialog.mockResolvedValueOnce(wrong);
+    mocks.queryVeraVersion.mockRejectedValueOnce(new Error('Invalid version response'));
+    document.getElementById('acc-pick-bin')!.click();
+    await flushAsync();
+    expect(mocks.queryVeraVersion).toHaveBeenCalledWith(wrong);
+    expect(mocks.runVeraProbe).not.toHaveBeenCalled();
+    expect(mocks.saveConfig).not.toHaveBeenCalled();
+    const input = () => document.querySelector<HTMLInputElement>('#acc-vera-bin')!;
+    expect(input().value).toBe(wrong);
+    expect(input().getAttribute('aria-invalid')).toBe('true');
+    expect(input().closest('details')).toBeNull();
+    expect(document.getElementById('acc-program-hint')?.hidden).toBe(false);
+    expect(document.getElementById('modal-root')?.textContent).not.toContain('Ready to play');
+    input().value = valid;
+    input().dispatchEvent(new Event('input'));
+    document.getElementById('acc-launch-direct')!.click();
+    await flushAsync();
+    expect(mocks.launchVeraDirect).toHaveBeenCalledWith(valid, 'D:\\Original', null);
+    expect(app.state.engine.rejectedVeraBin).toBeNull();
+  });
+
+  it.each(['acc-save-close', 'acc-reprobe', 'acc-launch-direct'])('blocks a typed installer before %s', async id => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    Object.assign(app.state.engine, { veraBin: 'C:\\Games\\vera20k.exe', ra2Dir: 'D:\\YR', ra2Valid: true });
+    app.openAccountModal('install');
+    const input = document.querySelector<HTMLInputElement>('#acc-vera-bin')!;
+    input.value = 'C:\\Downloads\\VERA20K-Setup.exe';
+    input.dispatchEvent(new Event('input'));
+    expect(document.getElementById('acc-program-hint')?.hidden).toBe(false);
+    document.getElementById(id)!.click();
+    await flushAsync();
+    expect(app.state.engine.veraBin).toBeNull();
+    expect(mocks.queryVeraVersion).not.toHaveBeenCalled();
+    expect(mocks.launchVeraDirect).not.toHaveBeenCalled();
+    expect(mocks.saveConfig).not.toHaveBeenCalled();
+    expect(document.querySelector('#acc-program-hint')?.textContent).toContain('vera20k.exe');
+    expect(document.getElementById('modal-root')?.classList.contains('hidden')).toBe(false);
+  });
+
+  it('ignores a slow Windows version result after another executable is chosen', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    let finish!: (report: unknown) => void;
+    mocks.queryVeraVersion.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    app.setTopSection('home');
+    mocks.pickVeraBinaryDialog.mockResolvedValueOnce('D:\\Old\\vera20k.exe');
+    document.getElementById('pf-pick-bin-btn')!.click();
+    await flushAsync();
+    expect(app.state.engine.veraBin).toBeNull();
+    mocks.pickVeraBinaryDialog.mockResolvedValueOnce('D:\\YR\\RA2.exe');
+    document.getElementById('pf-pick-bin-btn')!.click();
+    await flushAsync();
+    finish({ version: '0.5.3:abc123' });
+    await flushAsync();
+    expect(app.state.engine.veraBin).toBeNull();
+    expect(app.state.engine.rejectedVeraBin).toBe('D:\\YR\\RA2.exe');
+    expect(mocks.runVeraProbe).not.toHaveBeenCalled();
+  });
+
+  it('shows setup for an unverified Windows program and recovers with Auto-Detect', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const veraBin = 'C:\\VERA20K\\vera20k.exe';
+    const ra2Dir = 'D:\\Original';
+    Object.assign(app.state.engine, { veraBin, ra2Dir, ra2Valid: true, versionStr: null });
+    app.setTopSection('home');
+    expect(document.querySelector('.home-ready')).toBeNull();
+    expect(document.querySelector('#preflight-setup-banner')?.textContent).toContain('vera20k.exe');
+
+    mocks.detectInstall.mockResolvedValue({ veraBin, ra2Dir, ra2Valid: true, platform: 'windows' });
+    mocks.queryVeraVersion.mockRejectedValueOnce(new Error('Not a game'));
+    document.getElementById('pf-autodetect-btn')!.click();
+    await flushAsync();
+    expect(app.state.engine.veraBin).toBeNull();
+    expect(mocks.runVeraProbe).not.toHaveBeenCalled();
+    app.openAccountModal('install');
+    document.getElementById('acc-autodetect')!.click();
+    await flushAsync();
+    expect(mocks.detectInstall).toHaveBeenLastCalledWith(null, ra2Dir);
+    expect(app.state.engine.veraBin).toBe(veraBin);
+    expect(document.getElementById('acc-install-status')?.textContent).toContain('Ready to play');
+    expect(document.getElementById('acc-program-hint')?.hidden).toBe(true);
+  });
+
+  it('keeps a saved custom program when the player chooses the original folder during startup', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const veraBin = 'E:\\Custom\\vera20k.exe';
+    const ra2Dir = 'D:\\Original';
+    mocks.loadConfig.mockResolvedValueOnce({ veraBin, ra2Dir: null, uiLang: 'en', playerName: 'Player' });
+    mocks.detectInstall
+      .mockResolvedValueOnce({ veraBin, ra2Dir: null, ra2Valid: false, platform: 'windows' })
+      .mockResolvedValueOnce({ veraBin: null, ra2Dir, ra2Valid: true, platform: 'windows' });
+    let finish!: (report: unknown) => void;
+    mocks.queryVeraVersion.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const booting = app.boot();
+    await flushAsync();
+    expect(mocks.queryVeraVersion).toHaveBeenCalledWith(veraBin);
+    app.setTopSection('home');
+    mocks.pickRa2FolderDialog.mockResolvedValueOnce(ra2Dir);
+    document.getElementById('pf-pick-ra2-btn')!.click();
+    await flushAsync();
+    expect(app.state.engine.veraBin).toBeNull();
+    expect(mocks.runVeraProbe).not.toHaveBeenCalled();
+    finish({ version: '0.5.3:abc123' });
+    await booting;
+    expect(app.state.engine).toMatchObject({ veraBin, ra2Dir, ra2Valid: true });
+    expect(mocks.saveConfig).toHaveBeenLastCalledWith(expect.objectContaining({ veraBin, ra2Dir }));
+    expect(document.querySelector('.home-ready')).not.toBeNull();
+  });
+
+  it('does not reopen Settings when a program check finishes after the player closed it', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const veraBin = 'D:\\Games\\vera20k.exe';
+    let finish!: (report: unknown) => void;
+    mocks.pickVeraBinaryDialog.mockResolvedValueOnce(veraBin);
+    mocks.queryVeraVersion.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    app.openAccountModal('install');
+    document.getElementById('acc-pick-bin')!.click();
+    await flushAsync();
+    expect(mocks.queryVeraVersion).toHaveBeenCalledWith(veraBin);
+    document.getElementById('acc-close')!.click();
+    finish({ version: '0.5.3:abc123' });
+    await flushAsync();
+    expect(document.getElementById('modal-root')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('acc-vera-bin')).toBeNull();
+  });
+
   it('rechecks the typed game folder and keeps valid paths when detecting remaining files', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     Object.assign(app.state.engine, { veraBin: '/custom/vera20k', ra2Dir: null, ra2Valid: false });

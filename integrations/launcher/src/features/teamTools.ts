@@ -882,17 +882,23 @@ export function computeStartsByTeam(
   return assigned;
 }
 
-/** Keep the first human on each numbered start, every AI and both Cooperative partners. */
-export function roomStartOwners<T extends { isAi: boolean; start: number }>(
+/** Preserve native row order when compacting gaps. New players follow in source order. */
+export function byRoomRow(a: { rawSlotIndex?: number }, b: { rawSlotIndex?: number }): number {
+  return (a.rawSlotIndex ?? Number.MAX_SAFE_INTEGER) - (b.rawSlotIndex ?? Number.MAX_SAFE_INTEGER);
+}
+
+/** The lowest human row leads a numbered start. AIs and Cooperative partners stay independent. */
+export function roomStartOwners<T extends { isAi: boolean; start: number; rawSlotIndex?: number }>(
   seats: readonly T[], mode: StockRoomMode
 ): T[] {
-  const claimed = new Set<number>();
-  return seats.filter((seat) => {
-    if (!mode.shared_start_positions || mode.class === 'Cooperative' || seat.isAi || seat.start <= 0) return true;
-    if (claimed.has(seat.start)) return false;
-    claimed.add(seat.start);
-    return true;
-  });
+  if (!mode.shared_start_positions || mode.class === 'Cooperative') return [...seats];
+  const leaders = new Map<number, T>();
+  for (const seat of seats) {
+    if (seat.isAi || seat.start <= 0) continue;
+    const leader = leaders.get(seat.start);
+    if (!leader || byRoomRow(seat, leader) < 0) leaders.set(seat.start, seat);
+  }
+  return seats.filter((seat) => seat.isAi || seat.start <= 0 || leaders.get(seat.start) === seat);
 }
 
 /** Counts minimum map start waypoints needed (`occupied_teams + unteamed`), matching VERA20k `teams.rs:284-314`. */

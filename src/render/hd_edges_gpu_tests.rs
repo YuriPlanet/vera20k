@@ -2,7 +2,7 @@
 //! "Outlines and shadows"). VERA-only: no original pixels to match.
 
 use super::batch::{BatchRenderer, BatchTexture, SpriteInstance};
-use super::draw_state::FX_EDGE;
+use super::draw_state::{FX_EDGE, FX_SHADOW};
 use super::hd_outline::{HdFrame, compose};
 use super::tactical_draw_plan::RenderZPolicy;
 use super::terrain_draw::{DestinationEditCommand, TerrainDrawRenderer, TerrainPiece};
@@ -323,4 +323,105 @@ fn a_body_that_stores_its_depth_gets_its_soft_edge_from_a_second_draw() {
             }
         }
     }
+}
+
+/// Above 100% zoom a vehicle's smooth shadow follows its double-resolution
+/// stencil, which here ends half a pixel past the 1x one. A page without one,
+/// or too short to hold this one, draws the 1x stencil.
+#[test]
+#[ignore = "requires a GPU; the voxel blitter's smooth shadows"]
+fn a_smooth_voxel_shadow_follows_the_finer_stencil() {
+    let scene = Scene::new();
+    let mut zoomed = scene.batch.camera_uniform();
+    zoomed.zoom = 2.0;
+    scene.batch.write_camera(&scene.gpu.queue, zoomed);
+    let (gpu, batch) = (&scene.gpu, &scene.batch);
+    let stencil = |side: u32, rows: u32, end: u32| -> Vec<u8> {
+        (0..side * rows)
+            .map(|at| u8::from(at % side < end))
+            .collect()
+    };
+    let page = |hd_rows: Option<u32>| {
+        let mut page = batch.create_unit_atlas_texture_on_device(
+            &gpu.device,
+            &gpu.queue,
+            16,
+            16,
+            &stencil(16, 16, 8),
+        );
+        if let Some(rows) = hd_rows {
+            let pixels = stencil(32, rows, 17);
+            let hd = texture(gpu, [32, rows], wgpu::TextureFormat::R8Uint, &pixels);
+            batch.bind_unit_atlas_hd(&gpu.device, &mut page, &hd);
+        }
+        page
+    };
+    let colours = texture(gpu, [256, 1], wgpu::TextureFormat::Rgba8Unorm, &[0; 1024]);
+    let ramps = texture(gpu, [16, 1], wgpu::TextureFormat::Rgba8Unorm, &[0; 64]);
+    let palette = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("HD edge test voxel palette"),
+        layout: batch.voxel_palette_bind_group_layout(),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&colours),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&ramps),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(
+                    &gpu.device.create_sampler(&Default::default()),
+                ),
+            },
+        ],
+    });
+    let mut shadow = sprite([0.0; 2], [16.0; 2], -4.0);
+    shadow.draw_state.fx_flags = FX_SHADOW;
+    let [native, fine, short] = [None, Some(32), Some(16)].map(page).map(|page| {
+        let pixels = scene.draw(&[shadow], |encoder, views, buffer| {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("HD edge test shadow"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &views[0],
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &views[1],
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            batch.draw_voxel_sprites_range(
+                &mut pass,
+                &page,
+                &palette,
+                buffer,
+                0,
+                1,
+                RenderZPolicy::ReadOnly,
+            );
+        });
+        // Clear of the rect's own top and bottom edges.
+        let row = 14 * SIZE[0] as usize;
+        [8, 16, 20].map(|x| pixels[(row + x) * 4])
+    });
+    let [dark, edge, clear] = native;
+    assert!(dark < edge && edge < clear, "{native:?}");
+    assert_eq!(clear, 255);
+    assert_eq!(fine, [dark, dark, clear], "the finer stencil ends at 17");
+    assert_eq!(short, native);
 }

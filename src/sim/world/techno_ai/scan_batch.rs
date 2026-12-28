@@ -300,7 +300,7 @@ impl ScannerKey {
             barrel_facing: entity.barrel_facing,
             mission: entity_mission.current(),
             retarget_after_stop: entity.seldom.foot_retarget_after_stop,
-            berserk: entity.berserk().is_active(),
+            berserk: entities.berserk_is_active_at(slot),
             facts,
             ranges: [0, 1].map(|index| weapon_range(entity, obj, index, entities, rules, interner)),
             team: teams.team_for_member(entity.stable_id()),

@@ -67,8 +67,8 @@ On, applied to the next frame. In a match, **Page Up** (Keyboard Options,
 VERA category: HD art) flips the same setting at once and saves it; the zoom
 stays where it is. The mouse wheel's view distances go to 150% and 200%; a
 match starts at 100%, as without HD art, and the HD art shows there too.
-Voxels keep making their HD pictures once HD art has been on in a run, so
-turning it on again shows them at once.
+Zooming above 100% also sharpens voxel vehicles and their shadows without
+an HD art pack.
 
 ## Settings
 
@@ -160,8 +160,9 @@ pixel the frame covers.
   them; that edge stores no depth either, and shows only where no whole shadow
   lies (`terrain_depth.wgsl` `fs_depth_shadow_edge`). So do the shadows of trees
   and other object pictures.
-- The shadows of voxel units are 1x stencils, smoothed as they are drawn
-  (`sprite_voxel_shader.wgsl` `shadow_cover`). Under a unit drawn as a
+- The shadows of voxel units are stencils, smoothed as they are drawn
+  (`sprite_voxel_shader.wgsl` `shadow_cover`): the 1x one, or above 100% zoom
+  the double-resolution one ([HD voxels](#hd-voxels)). Under a unit drawn as a
   [voxel picture](#voxel-pictures), the whole stencil lies below the picture
   instead of round a mask of the voxel body, whose outline is not the picture's.
 - Voxel pictures have soft edges as well.
@@ -170,21 +171,23 @@ With HD art off, or zoomed out, none of this draws.
 
 ## HD voxels
 
-Every voxel picture the unit atlas rasterizes (vehicle bodies, turrets and
-barrels, aircraft, building voxel turrets) also gets an index picture at
-twice the resolution (`vxl_raster::VxlHd`): the same native stores, in the
-same order, each covering two by two pixels at the half pixel its 8.8
-cursor reached. A model has more voxels than its native picture has pixels
-(a Grizzly hull is 59 voxels long on about 45 pixels), so the zoomed picture
-shows detail the native one rounds away. The HD pages are bound beside the
-1x ones (`BatchRenderer::bind_unit_atlas_hd`), and the voxel draw reads the
-HD index while the camera zooms in, the 1x one where the HD one has none;
-palette, house ramp and light are the voxel draw's own. Posed pictures
-(crashing, rocking or tilted bodies, pitched rockets, voxel debris:
-`render::unit_pose_cache`) are rasterized on the CPU while the camera zooms
-in (its `HdSwitches::poses`), so they get their HD picture too; at 100% or
-below they stay on the GPU raster. Voxel shadows stay 1x stencils, drawn
-smooth ([Outlines and shadows](#outlines-and-shadows)).
+Above 100% zoom, voxel vehicles use a double-resolution image for both
+colour and the outer edge. The renderer keeps the half-pixel positions
+of the original model. Vehicle shadows use the same spacing. The hull,
+turret and barrel mask the shadow at each sample so the shadow can reach
+the tracks without darkening them. Native lighting, team colours and
+depth still apply. At 100% and below the game uses the original image.
+With HD art on, the shadows' edges are also drawn smooth
+([Outlines and shadows](#outlines-and-shadows)).
+
+The unit atlas keeps the HD indices until the first close view. Both
+stable and animated images use GPU textures that grow by rows. Each HD
+sample takes one byte. Native-only images use separate bindings so that a
+zero on an HD page always means a transparent pixel. After upload the
+CPU keeps four coverage bits per native pixel, packed two pixels per
+byte, to mask shadows again. Stable poses drawn before zooming in get
+the same detail as later ones. A page too wide for the device uses its
+native image.
 
 ## Voxel pictures
 

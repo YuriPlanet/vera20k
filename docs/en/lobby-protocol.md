@@ -188,7 +188,7 @@ that carry it. Other modes omit the field.
 Multiplayer Campaign rooms add `campaign`, the authored room record
 ([Multiplayer Campaign rooms](Networking.md#multiplayer-campaign-rooms)), only on a lobby
 that offers `campaign_rooms`; that lobby keeps it through room revisions, the start and
-`watch_started`. Without the feature a game refuses campaign rooms online, and a 400
+`watch_started`. Without the feature a game refuses campaign rooms online, and a generic 400
 `invalid_options` for a campaign room's options turns them off until the next sign-in.
 The campaign record binds the playing names to their roles, stage, difficulty and
 file digests. Several players may hold one role. Each player needs the campaign
@@ -219,34 +219,48 @@ for a seat, first first, each once and at most 30; the game leaves it out while 
 waits, and the host's game seats the first when a seat frees. A lobby from before it
 refuses it in the same way; the host's game then stops queueing in that room, says so
 and sends its options again, before it turns Teams Off if the lobby still refuses. `launch.options.host_rules`, the rules a VERA room plays, is
-`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, unit_rebalance?:true, retail_pathfinding?:true, wasm_budget?:1..4294967295, automation_allowed?:true, personal_rules?:<base64>}`: the host's
+`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, unit_rebalance?:true, dropship_loadout?:true, retail_pathfinding?:true, wasm_budget?:1..4294967295, automation_allowed?:true, personal_rules?:<base64>}`: the host's
 Terrain Deformation, Superweapon Limit, Building Production Queue,
-[Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance, Retail pathfinding,
+[Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance,
+[Dropships](dropship-loadout.md), Retail pathfinding,
 `[VERA] WasmBudget=` (positive `u32`, omitted when `0`) and Allow Automation. `personal_rules`, the host's `VERARULES.INI`
 in standard base64 of at most 8,192 bytes (10,924 characters), came from games before the
 file was retired; current games never send it and refuse a room that has it. The game leaves each part out while it is off or zero, and
 the object while all are; every player's match plays them in place of the player's own. A
 lobby from before the Superweapon Limit refuses options that carry `superweapon_limit`; the host's
 game then turns it off, says so and sends its options again, keeping the other rules. A
-lobby from before the Building Production Queue refuses options that carry
-`building_production_queue`; since such a lobby may list matches, the host's game turns
-the queue off on any refusal of options that carry it, says so and sends its options
-again. On refusal the host retries without `automation_allowed` first, then without `unit_rebalance`, then without `fix_original_bugs`, then without
-`retail_pathfinding`, then without No Harvester Auto-Attack, and finally without the queue.
+lobby that explicitly rejects the game mode or a Quick Match rule gives the host
+a reason to show and leaves the settings intact.
+
+For a generic 400 `invalid_options` response, the host checks that the publication
+is current before retrying. It retries without `dropship_loadout` first, on any lobby,
+as that is the newest switch. Lobbies advertising `auto_ready_option` already support
+the following six switches, so the host keeps them. On older lobbies the host
+then retries without `automation_allowed`, then without `unit_rebalance`,
+`fix_original_bugs`, `retail_pathfinding`, No Harvester Auto-Attack and finally
+the Building Production Queue. Each retry tells the host which switch changed.
 Omitting `retail_pathfinding` selects VERA20K. Games with `retail_pathfinding`,
-`unit_rebalance`, or `automation_allowed` are unranked and ineligible
+`unit_rebalance`, `dropship_loadout`, or `automation_allowed` are unranked and ineligible
 for survival scores; turning them back off before starting restores
 normal eligibility. `fix_original_bugs` and `wasm_budget` keep normal eligibility.
 `launch.options.no_harvester_auto_attack`, VERA's
 [No Harvester Auto-Attack](no-harvester-auto-attack.md), is `true` or left out while it
-is off, and every player's match plays it. A lobby from before it refuses options that
-carry it; such a lobby may list matches too, so the host's game turns it off on any
-refusal of options that carry it, says so and sends its options again. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
+is off, and every player's match plays it. A Quick Match room refuses it, as it refuses `host_rules`, `upgrade_crate_limit`, and
 `extra_upgrade_crates`, with 400 `invalid_options`: Quick Match plays the original game.
-`launch.options.seat_credits`, the players' own starting credits a room's host sets with `/hc`, is a list of
-`{row, player?, credits}`: rows distinct and below 120 (`raw_slot_index`), `player` the seated person's
-name of 1 to 64 bytes (left out for an AI), credits `0..=1000000`; the list is left out while empty. A lobby from before it refuses options that carry it; the host's game then drops it first, says
-so and sends its options again.
+
+In custom rooms, the host can use `/hc` to override starting credits for individual
+seats. Quick Match and campaigns exclude these overrides. Games that use them are
+unranked and ineligible for Survival scores.
+
+`launch.options.seat_credits` is a list of `{row, player?, credits}` entries. Each
+`row` is a distinct `raw_slot_index` below 120. For a human seat, `player` is the
+seated player's name (1 to 64 bytes). AI seats omit `player`. The range for
+`credits` is `0..=1000000`. The host omits the list when it is empty.
+
+Older lobbies can support Auto-ready without supporting per-seat credits. If such
+a lobby returns a generic `invalid_options` refusal, the host's game drops
+`seat_credits` first, tells the host and resends the remaining settings.
+
 `launch.options.upgrade_crate_limit` (integer `2..=1024`, left out at `0`) and
 `launch.options.extra_upgrade_crates` (`true`, left out while off) carry VERA's crate switches
 in custom rooms. A
@@ -449,9 +463,12 @@ with both `watch: true` and `ordered_alone: true`, the certificate carries VO2C 
 bit 1. The relay orders that one source so others can watch ([Watching](#watching)).
 The optional `ordered_alone` flag defaults to false. Enable it after upgrading the
 relay. Host and watcher renewals keep the decision made at match start.
-Only then does game loading start. Each barrier has a 30-second timeout. Within it,
-clients resend `relay_ready` and `latency_ready` under the same request ID after a
-429, a 5xx or no answer, and a UDP I/O error alone does not end admission.
+Only then does game loading start. The lobby allows 60 seconds from `game_started`
+for every player to report `relay_ready`, including time spent launching the game.
+Once all players have connected, `start_confirmed` starts a separate 30-second
+window for peer timing. Within each window, clients resend `relay_ready` or
+`latency_ready` under the same request ID after a 429, a 5xx or no answer.
+A UDP I/O error alone does not end admission.
 Initial tickets last 120 seconds; timing confirmation supplies a fresh 300-second
 ticket which the client must authenticate before loading. During play, clients
 renew once half of that lifetime has passed, so a lobby outage of up to 150 seconds
@@ -668,19 +685,36 @@ A malformed extension leaves the rest of the report usable on supporting lobbies
 - `frame_intervals`, `frame_gaps_100`, `frame_gaps_250` and `frame_gap_max_ms`
   track foreground presents at 100 and 250 ms. A picture that needed no redraw
   breaks the interval. Zero intervals means there was no timing sample.
-  A loss of focus, game pause, campaign hold or reconnect breaks both gap series.
+  A loss of focus, game pause, open in-game menu, campaign hold, reconnect or
+  the hold for the announcer at the end of a match breaks both gap series.
 - `peak_units` is the highest sampled sum of observer unit counts less buildings
   across playing houses. Samples use committed ticks at most once per second
   and can miss shorter peaks. The value is null before the first sample.
+- `speed` is `{slowed_fps_min,slowed_fps_mean,behind_ms,behind_tick_ms,`
+  `behind_draw_ms,behind_screen_ms,behind_network_ms,refresh_hz,vsync}`. Games
+  before it omit it, and a lobby that does not know it drops the whole
+  `experience` object.
+  - `slowed_fps_min` and `slowed_fps_mean` are the relay's lowest and average
+    frame rate over `slowed_seconds`, null when it never slowed the match.
+  - `behind_ms` is how long this game was behind: at least 4 frames, or an eighth
+    of a second's, waited here for two seconds or more, as the relay judges a
+    player. It counts from when the game last kept up, so the stall that left
+    the frames waiting is included.
+  - The next four say what that time went to: running ticks and serving the
+    match, drawing, waiting for a free picture (with VSync, the screen's next
+    refresh) and waiting for overdue frames from the relay. A tick can run beside
+    a draw, so they can add up to more than `behind_ms`.
+  - `refresh_hz` is the refresh rate of the last screen the window was on, null
+    when the system named none from 20 to 1000 Hz, and `vsync` the player's
+    VSync setting.
 
 A start cancelled before play and a locally timed solo game have no network
 sample. A launched game with a live lobby visit can attach the same report to
 its finish. The service may keep reports for its operator without the player's
 name or address. If the service cannot read one it drops that report and the
 match still finishes. A service that refuses the field gets the same finish
-again without it. `tests/fixtures/lobby/network_quality.json` is a
-base report kept current by the game's tests. The optional interval measurements
-have a separate serialization test.
+again without it. `tests/fixtures/lobby/network_quality.json` is a report as a
+game sends it, every field filled, kept current by the game's tests.
 
 `POST /v1/translate` accepts exactly `{text,target}` with the bearer and returns
 `{text}`: `text` translated into `target`, a language tag such as `en` or `zh-Hans`.
@@ -1291,13 +1325,48 @@ sign-in. A ticket that could not be exchanged, or a sign-in the lobby refused, o
 normal sign-in form with `VERA:LauncherSignInFailed` and drops the launcher's sign-in
 for the rest of the run; unticking Remember password drops it too.
 
+## The mod library
+
+The service may keep a mod library: mods its operator adds, each kept once as a ZIP under its
+SHA-256. Both reads are public, need no session and also answer HEAD, or 503
+`service_unavailable` when the library's storage fails. A service without a library does not
+have these paths.
+
+`GET /v1/mods/catalog` returns `{mods:[…]}`, one entry for each mod:
+
+| Field | Meaning |
+|---|---|
+| `id` | Names the mod from one version to the next |
+| `name`, `version` | `Name=` and `Version=` of its `mod.ini` |
+| `author`, `about`, `terms`, `needs` | The same file's other lines, where it has them. `needs` is the oldest VERA20k that plays the mod |
+| `extensions` | The extensions its `mod.ini` turns on, where it does |
+| `file_name` | The ZIP's name. Without `.zip` it names the mod's folder in the player's `Mods` |
+| `sha256`, `byte_length` | The ZIP's checksum, in lower-case hex, and its length |
+| `installed_length` | The length of the files in it |
+| `previous` | The SHA-256 of the version before, where there was one |
+| `updated_at` | When it was published, in Unix seconds |
+
+The answer carries an `ETag` and is 304 for a matching `If-None-Match`, weak or not. A game
+leaves out an entry it cannot use, so later kinds can be added.
+
+`GET /v1/mods/files/<sha256>` downloads the ZIP. `Range: bytes=<from>-` returns the rest of it
+from that byte on (206 with `Content-Range`, or 416 at its end or later); any other range
+returns the whole file. What a SHA-256 names never changes.
+
+The game reads the catalog each time the player opens
+[Get Mods](modding.md#downloading-mods-in-game-get-mods) and keeps the last one beside its
+settings. A download that breaks off continues from the byte it reached. After four tries in a
+row that bring nothing it stops, and pressing Download again continues it. The game installs a
+mod only when its length and SHA-256 match the catalog, through the same checks as a ZIP the
+player imports.
+
 ## Survival leaderboard
 
 The survival leaderboard is separate from seasons and OS. It uses existing
 `finish` reports from public online rooms where the host left **Ranked game**
 enabled. These games do not set `timing_confirmed.ranked`. Players sign in
 to accounts and play Battle or Team Game with the official Yuri's Revenge rules,
-without personal rules, Retail pathfinding, Unit Rebalance, or Allow Automation. The lobby matches the map's `source_sha256` to a reviewed
+without personal rules, Retail pathfinding, Unit Rebalance, Dropships, or Allow Automation. The lobby matches the map's `source_sha256` to a reviewed
 library file. The defenders play on one team without shared starts, against a
 single AI in the map's designated starting position. Some maps require additional
 settings, such as Team D for the AI and zero starting units on Rubeno Tower.

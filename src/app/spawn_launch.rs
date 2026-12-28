@@ -265,8 +265,9 @@ impl MatchSeedClock for SpawnSeedClock {
 /// delay is inside the cost the relay's pace reports carry; the unreported
 /// one is spent on each tick too but outside it, as a world copy for the
 /// picture is (2026-11-21, match 1e9fac21: 8 ms ticks, 55 frames a second).
-/// Both may be set; their tick delays add up. Read only for such launches;
-/// ordinary play never consults them.
+/// Both may be set; their tick delays add up. `spawn_screen` gives the
+/// hidden window a screen. Read only for such launches; ordinary play never
+/// consults them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct SpawnSlowPc {
     /// Each frame pass, drawn or not (the plan).
@@ -416,8 +417,8 @@ impl SpawnSlowPc {
 }
 
 /// Without a room, each network player supplies the same subset of their own
-/// rules to the probe and the launch. The building queue and automation need
-/// a room host.
+/// rules to the probe and the launch. The building queue, Dropships and
+/// automation need a room host.
 pub(super) fn unhosted_network_rules(
     own: &crate::rules::personal_rules::PersonalRules,
 ) -> crate::skirmish_launch::HostRules {

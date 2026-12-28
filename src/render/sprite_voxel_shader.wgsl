@@ -37,9 +37,7 @@ struct Camera {
 @group(0) @binding(0) var<uniform> camera: Camera;
 
 @group(1) @binding(0) var atlas: texture_2d<u32>;
-// VERA-only, experimental (docs/en/zoom-one-pass.md): the page's pictures at
-// twice the resolution (`vxl_raster::VxlHd`, `UnitAtlas::upload`), 0 where a
-// picture has none; a 1x1 placeholder on a page without any.
+// Double-resolution indices, or a 1x1 placeholder on a native-only page.
 @group(1) @binding(1) var atlas_hd: texture_2d<u32>;
 
 @group(2) @binding(0) var palette: texture_2d<f32>;
@@ -310,35 +308,23 @@ fn voxel_source_rgb(index: u32, remap_row: u32, source_palette: u32) -> vec3f {
     return textureLoad(palette, vec2i(i32(index), i32(source_palette)), 0).rgb;
 }
 
-// The palette index at `uv`. VERA-only, experimental (docs/en/zoom-one-pass.md):
-// while the camera zooms in (only the one-pass battlefield draws with a zoom
-// above 1) a page with an HD page reads the HD index there instead, so a
-// model with more voxels than its 1x picture has pixels shows them. The 1x
-// picture keeps the silhouette: a 1x hole stays a hole, and an HD hole shows
-// the 1x index. Palette, house ramp, light and Z are the 1x pixel's. Before
-// `apply_fx`: the packed voxel raster shares this prefix (`terrain_packed_voxel.wgsl`).
-fn voxel_byte_at(uv: vec2f) -> u32 {
-    let atlas_size: vec2f = vec2f(textureDimensions(atlas));
-    let byte = textureLoad(atlas, vec2i(uv * atlas_size), 0).r;
-    let hd_size = textureDimensions(atlas_hd);
-    if byte == 0u || camera.zoom <= 1.0 || hd_size.x <= 1u {
-        return byte;
-    }
-    let hd_coord = vec2i(clamp(uv * vec2f(hd_size), vec2f(0.0), vec2f(hd_size) - 1.0));
-    let hd = textureLoad(atlas_hd, hd_coord, 0).r;
-    return select(byte, hd, hd != 0u);
+// The page binding distinguishes native-only sprites from HD sprites.
+// Every sample on an HD page is authoritative, including transparent zero.
+// UVs cover the full logical page even when only the top rows are allocated.
+fn voxel_has_hd() -> bool {
+    return textureDimensions(atlas_hd).x > 1u;
 }
 
-// True when `atlas_hd` actually supplies an HD voxel index at `uv` (checking
-// per pixel rather than per page so pre-existing 1x poses sharing a page with
-// newer HD poses still receive sharp bilinear at fractional zoom-in).
-fn voxel_has_hd(uv: vec2f) -> bool {
-    let hd_size = textureDimensions(atlas_hd);
-    if hd_size.x <= 1u {
-        return false;
+fn voxel_byte_at(uv: vec2f) -> u32 {
+    let native_size = vec2f(textureDimensions(atlas));
+    if camera.zoom > 1.0 && voxel_has_hd() {
+        let full = native_size * 2.0;
+        let coord = vec2i(clamp(uv * full, vec2f(0.0), full - 1.0));
+        if coord.y < i32(textureDimensions(atlas_hd).y) {
+            return textureLoad(atlas_hd, coord, 0).r;
+        }
     }
-    let hd_coord = vec2i(clamp(uv * vec2f(hd_size), vec2f(0.0), vec2f(hd_size) - 1.0));
-    return textureLoad(atlas_hd, hd_coord, 0).r != 0u;
+    return textureLoad(atlas, vec2i(uv * native_size), 0).r;
 }
 
 // Slack below 100% zoom so wheel notches in and back out that land a rounding
@@ -466,7 +452,7 @@ fn voxel_mip_lit(
         return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
     }
     if is_fractional_zoom_in(camera.zoom)
-        && !voxel_has_hd(uv)
+        && !voxel_has_hd()
         && max(span_xy.x, span_xy.y) < 1.0 - 1e-3
     {
         return voxel_sharp_bilinear_lit(
@@ -661,8 +647,8 @@ fn smooth_shadow(in: VertexOutput) -> bool {
     return (in.fx_flags & 64u) != 0u && camera.pad1 > 0.1 && camera.pad1 < 0.5;
 }
 
-// How far a smooth shadow's B-spline is stretched, in texels: enough to close
-// the one-texel teeth a slanted voxel edge leaves in its stencil.
+// How far a smooth shadow's B-spline is stretched, in the stencil's texels:
+// enough to close the one-texel teeth a slanted voxel edge leaves in it.
 const SHADOW_SPREAD: f32 = 1.25;
 
 // The cubic B-spline of that width, `d` texels from its middle.
@@ -673,11 +659,17 @@ fn shadow_weight(d: f32) -> f32 {
     return select(far * far * far / 6.0, near, x < 1.0) / SHADOW_SPREAD;
 }
 
-// How much of its target pixel a smooth shadow covers: the 1x stencil spread
-// by the B-spline and cut a little under half, so that a line one pixel wide
-// holds together. A straight edge crosses there at 2/3 over the width a texel.
+// How much of its target pixel a smooth shadow covers: its stencil, the one
+// `voxel_byte_at` reads, spread by the B-spline and cut a little under half, so
+// that a line one texel wide holds together. A straight edge crosses there at
+// 2/3 over the width a texel.
 fn shadow_cover(in: VertexOutput) -> f32 {
-    let dims = vec2f(textureDimensions(atlas));
+    let native_size = vec2f(textureDimensions(atlas));
+    let bottom = round((in.source_rect.y + in.source_rect.w) * native_size.y);
+    let hd = camera.zoom > 1.0 && voxel_has_hd()
+        && 2.0 * bottom <= f32(textureDimensions(atlas_hd).y);
+    let density = select(1.0, 2.0, hd);
+    let dims = native_size * density;
     let low = vec2i(round(in.source_rect.xy * dims));
     let high = low + max(vec2i(round(in.source_rect.zw * dims)), vec2i(1)) - 1;
     let at = in.atlas_uv * dims - 0.5;
@@ -687,12 +679,18 @@ fn shadow_cover(in: VertexOutput) -> f32 {
         let wy = shadow_weight(at.y - f32(y));
         for (var x = first.x; x < first.x + 5; x++) {
             let texel = vec2i(x, y);
-            if all(texel >= low) && all(texel <= high) && textureLoad(atlas, texel, 0).r != 0u {
-                spread += wy * shadow_weight(at.x - f32(x));
+            if any(texel < low) || any(texel > high) { continue; }
+            var stencil = 0u;
+            if hd {
+                stencil = textureLoad(atlas_hd, texel, 0).r;
+            } else {
+                stencil = textureLoad(atlas, texel, 0).r;
             }
+            if stencil != 0u { spread += wy * shadow_weight(at.x - f32(x)); }
         }
     }
-    return clamp((spread - 0.42) * 1.5 * SHADOW_SPREAD * camera.zoom + 0.5, 0.0, 1.0);
+    let sharpness = 1.5 * SHADOW_SPREAD * camera.zoom / density;
+    return clamp((spread - 0.42) * sharpness + 0.5, 0.0, 1.0);
 }
 
 // The palette index `in` draws, 0 for none; any for a shadow, which draws none.

@@ -188,7 +188,7 @@ impl LiveService {
             finish_decided: None,
             finish_opponents_left: false,
             network_quality: None,
-            relay_timeout: RELAY_TIMEOUT,
+            relay_timeout: super::RELAY_ADMISSION_TIMEOUT,
             outdated_notice: None,
             left_for_match: false,
             ladder_lookup: None,
@@ -373,10 +373,11 @@ impl LiveService {
     /// Record that online latency probes have started for the pending match
     /// and advance its admission deadline.
     pub fn mark_pending_probes_started(&mut self, now: Instant) {
-        let timeout = self.relay_timeout;
         if let Some(pending) = self.pending.as_mut() {
             pending.probes_started = true;
-            pending.deadline = now + timeout;
+            // Once all players connect, the lobby allows three ten-second
+            // probe attempts, independent of the initial admission window.
+            pending.deadline = now + RELAY_TIMEOUT;
         }
     }
 
@@ -888,6 +889,18 @@ impl LiveService {
             self.finishing = None;
             self.hold_match(None);
             self.left_for_match = false;
+        }
+    }
+
+    /// The room came back, which the lobby allows only once it has every
+    /// player's `finish`. So this game's is done, though its reply is still
+    /// being read or was lost, and the room's map check and next start need
+    /// not wait for it.
+    pub fn room_came_back(&mut self) {
+        if !self.spawned
+            && let Some(id) = self.finishing.as_ref().map(|finish| finish.request_id)
+        {
+            self.finish_completed(id);
         }
     }
 

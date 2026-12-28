@@ -16,6 +16,7 @@ use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::main_menu_shell::{MainMenuShellLayout, compute_layout, compute_wide_layout};
+use crate::ui::mods_shell::ModsLayout;
 use crate::ui::movies_credits_shell;
 use crate::ui::shell::geom::{ScaledRects, ShellScale, fit_window};
 use crate::ui::shell::menu_page::{self, MenuPageLayout, MenuPageSpec};
@@ -517,10 +518,32 @@ pub fn replays_layout(
 /// VERA's Mods page, behind the Mods button of Options, for painting and for
 /// the pointer alike. `wide` is [`ShellLayout::wide`]; the page goes
 /// wide with Options.
-pub fn mods_layout(gpu: &GpuContext, wide: bool) -> crate::ui::mods_shell::ModsLayout {
+pub fn mods_layout(gpu: &GpuContext, wide: bool) -> ModsLayout {
     use crate::ui::mods_shell::{compute_layout, compute_wide_layout};
-    let wide = wide && options_go_wide(shell_screen_size(gpu));
-    pick_wide(gpu, wide, compute_wide_layout, compute_layout)
+    mods_page_layout(gpu, wide, compute_wide_layout, compute_layout)
+}
+
+/// VERA's Get Mods page, which stands where the Mods page stood.
+pub fn get_mods_layout(gpu: &GpuContext, wide: bool) -> ModsLayout {
+    use crate::ui::get_mods_shell::{compute_layout, compute_wide_layout};
+    mods_page_layout(gpu, wide, compute_wide_layout, compute_layout)
+}
+
+fn mods_page_layout(
+    gpu: &GpuContext,
+    wide: bool,
+    wide_layout: fn(u32, u32) -> Option<ModsLayout>,
+    retail: fn(u32, u32) -> ModsLayout,
+) -> ModsLayout {
+    let (w, h) = shell_screen_size(gpu);
+    if wide
+        && options_go_wide((w, h))
+        && let Some(layout) = wide_layout(w, h)
+    {
+        return layout;
+    }
+    let fits = crate::ui::mods_shell::retail_column_fits(w as i32, h as i32);
+    pick_at(fills_window(gpu) || !fits, (w, h), retail)
 }
 
 /// VERA's Play Profiles page, opened from Options → Profiles.

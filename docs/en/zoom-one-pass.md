@@ -265,8 +265,8 @@ gone (pipelines, piece types, colour-match gates, inferred light); the world
 blitters sample the HD art themselves. The pack, its loading, `HdArt=` and
 `hd_switch` stay. Light, Z, palette rows and house ramps are the 1x pixel's
 in every case; the colour (or voxel index) is HD, and so are the outlines of
-SHP frames and of pack pictures that bring their own (docs/en/hd-art.md
-"Outlines and shadows").
+SHP frames, of pack pictures that bring their own and of voxel units, and
+their shadows (docs/en/hd-art.md "Outlines and shadows", "HD voxels").
 
 - **One hook.** `hd_art::bind_hd_twins(device, queue, batch, sprites, tiles,
   overlays, camera_zoom, hd_art_on)`, once a frame before the world's
@@ -311,12 +311,11 @@ SHP frames and of pack pictures that bring their own (docs/en/hd-art.md
   atlas binds the twin as an RGBA HD binding (`create_picture_hd_binding`
   with its own index plane and the page as the 1x page). A twin past the
   device's texture limit is left out (logged); the page stays 1x.
-- **Voxels**: the unit atlas and the pose cache bind their HD index pages
-  (`VxlHd`) at group 1 binding 1 beside the 1x page once they exist
-  (`BatchRenderer::bind_unit_atlas_hd`); `sprite_voxel_shader.wgsl`
-  `voxel_byte_at` (also the packed voxel raster) reads the HD index while
-  `camera.zoom > 1`, the 1x one where the HD index is 0 or the 1x one is.
-  Not tied to the HD switch, and no hook.
+- **Voxels** use group 1 binding 1 for double-resolution indices.
+  Above 100% zoom the ordinary and packed paths use the same coverage.
+  A zero index in an HD image is transparent. A native-only draw binds
+  a one-pixel placeholder, so the shader reads its native image at every
+  zoom. See [HD voxels](hd-art.md#hd-voxels).
 - **Packed SHP sources** sample the twin texel under their UV
   (`source_color_at`); an SHP HD page's texels are averaged there too
   (`shp_hd_color`, or four of them in a windowed replay).
@@ -427,7 +426,7 @@ Left:
   `picture_hd_pages`, so `bind_one_pass_hd` leaves its binding alone.
   `PictureHdPage::from_views` and `SpriteAtlas::set_picture_hd_page` have no
   caller left (owned by the picture pages' change).
-- **Posed voxels** (`unit_pose_cache`, its `HdSwitches::poses`) keep their
+- **Posed voxels** (`unit_pose_cache`) keep their
   2x CPU raster. The same approach would fit them: the GPU voxel raster
   (`voxel_gpu`) already draws posed images every frame onto frame pages;
   drawing them at `ceil(zoom)` into an index page bound at group 1

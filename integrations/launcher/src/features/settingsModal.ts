@@ -21,6 +21,7 @@ import {
 import { mountGameOptions } from './gameOptions';
 import { playText } from './playText';
 import { gameFilesReady } from './preflight';
+import { gameProgramStatus, hasGameFilename, selectGameProgram, windowsProgram } from '../state/gameProgram';
 import { acceptMatchDefaults } from '../state/matchDefaults';
 import { gameText } from './gameOptionsText';
 
@@ -35,6 +36,7 @@ export interface SettingsModalContext {
   };
   engine: {
     veraBin: string | null;
+    rejectedVeraBin: string | null;
     ra2Dir: string | null;
     ra2Valid: boolean;
     isAppBundle: boolean;
@@ -229,7 +231,9 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
 
   const render = () => {
     const L = <T>(en: T, zh: T, de: T, th?: T, vi?: T): T => pickLang(ctx.lang, en, zh, de, th, vi);
-    const ready = Boolean(ctx.engine.veraBin && gameFilesReady(ctx.engine));
+    const program = gameProgramStatus(ctx.engine);
+    const ready = program === 'ready' && gameFilesReady(ctx.engine);
+    const rejected = program === 'invalid';
     const text = (key: Parameters<typeof playText>[0]) => playText(key, ctx.lang);
     const es = ctx.engine.engineSettings;
     const dataDir = ctx.engine.veraDataDir;
@@ -279,9 +283,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           </div>
         </div>
         <div class="flex gap-2">
-          <input id="acc-vera-bin" aria-label="${esc(text('gameApp'))}" value="${esc(ctx.engine.veraBin || '')}" placeholder="VERA20k" class="sc-input flex-1 h-8 px-2.5 rounded-[2px] font-mono text-xs" />
+          <input id="acc-vera-bin" aria-label="${esc(text('gameApp'))}" value="${esc(ctx.engine.rejectedVeraBin || ctx.engine.veraBin || '')}" aria-invalid="${rejected}" aria-errormessage="acc-program-hint" placeholder="${navigator.platform.startsWith('Win') ? 'vera20k.exe' : 'VERA20k'}" class="sc-input flex-1 h-8 px-2.5 rounded-[2px] font-mono text-xs" />
           <button id="acc-pick-bin" class="btn-steel h-8 px-3 rounded-[2px] cursor-pointer shrink-0">${esc(L('Browse…', '浏览…', 'Durchsuchen…', 'เลือกไฟล์…', 'Chọn…'))}</button>
         </div>
+        <p id="acc-program-hint" role="alert" class="text-[#ffcf82]" ${rejected ? '' : 'hidden'}>${esc(text('chooseGameExe'))}</p>
       </div>
 
       <div class="space-y-1.5">
@@ -296,10 +301,11 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       </div>
     `;
     const status = ready ? '✓ ' + text('ready') + (ctx.engine.versionStr ? ' · ' + ctx.shortVersionLabel() : '')
+      : rejected ? text('checkFailed')
       : !ctx.engine.veraBin ? text('gameApp') + ' · ' + text('missing') : text('chooseFolder');
     const installTabHtml = `
       <div class="recessed-panel rounded-[2px] px-3 py-2 flex items-center justify-between gap-2">
-        <span class="${ready ? 'text-[#5ef0a2]' : 'text-[#96bce6]'}">${esc(status)}</span>
+        <span id="acc-install-status" class="${ready ? 'text-[#5ef0a2]' : 'text-[#96bce6]'}">${esc(status)}</span>
         <div class="flex items-center gap-1.5 shrink-0">
           <button id="acc-reprobe" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(text('checkFiles'))}</button>
           <button id="acc-autodetect" class="btn-steel h-7 px-2.5 rounded-[2px] cursor-pointer">${esc(L('Auto-Detect', '自动检测', 'Auto-Erkennung', 'ตรวจหาอัตโนมัติ', 'Tự động dò'))}</button>
@@ -887,17 +893,24 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       };
     }
 
-    const syncInstallInputs = () => {
-      const binEl = root.querySelector('#acc-vera-bin') as HTMLInputElement | null;
+    const binEl = root.querySelector<HTMLInputElement>('#acc-vera-bin');
+    const installStatus = root.querySelector<HTMLElement>('#acc-install-status');
+    binEl?.addEventListener('input', () => {
+      const path = binEl.value.trim();
+      const wrongName = Boolean(path && !hasGameFilename(path));
+      binEl.setAttribute('aria-invalid', String(wrongName));
+      root.querySelector<HTMLElement>('#acc-program-hint')!.hidden = !wrongName;
+      if (installStatus) {
+        installStatus.textContent = wrongName ? text('checkFailed') : text('gameApp');
+        installStatus.className = 'text-[#96bce6]';
+      }
+    });
+
+    const syncInstallInputs = (action: 'edit' | 'check' | 'replace' = 'edit') => {
       const ra2El = root.querySelector('#acc-ra2-dir') as HTMLInputElement | null;
       const mapsEl = root.querySelector('#acc-custom-maps') as HTMLInputElement | null;
       const hideEl = root.querySelector('#acc-hide-on-launch') as HTMLInputElement | null;
       const urlEl = root.querySelector('#acc-lobby-url') as HTMLInputElement | null;
-      if (binEl && binEl.value.trim() !== (ctx.engine.veraBin ?? '')) {
-        ctx.engine.veraBin = binEl.value.trim() || null;
-        ctx.engine.versionStr = null;
-        ctx.engine.isAppBundle = false;
-      }
       if (ra2El && ra2El.value.trim() !== (ctx.engine.ra2Dir ?? '')) {
         ctx.engine.ra2Dir = ra2El.value.trim() || null;
         ctx.engine.ra2Valid = false;
@@ -909,6 +922,21 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         ctx.onLobbyUrlChange(urlEl.value.trim().replace(/\/+$/, '') || 'https://lobby.vera20k.org');
       }
       ctx.clearHdPreviewFailed();
+      if (!binEl || action === 'replace') return;
+      const path = binEl.value.trim() || null;
+      const unchanged = path === (ctx.engine.rejectedVeraBin ?? ctx.engine.veraBin);
+      if (unchanged && !(action === 'check' && path && windowsProgram(path))) return;
+      if (installStatus) installStatus.textContent = text('check');
+      const current = () => !closed && binEl.isConnected && (binEl.value.trim() || null) === path;
+      return selectGameProgram(path, current).then(accepted => {
+        if (accepted === undefined || !current()) return false;
+        if (!accepted) {
+          ctx.renderAll();
+          render();
+          root.querySelector<HTMLInputElement>('#acc-vera-bin')?.focus();
+        }
+        return accepted;
+      });
     };
 
     const syncLauncherDiscordInputs = async (): Promise<void> => {
@@ -923,11 +951,12 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     };
 
     root.querySelectorAll<HTMLButtonElement>('[data-settings-tab]').forEach((btn) => {
-      btn.onclick = () => {
+      btn.onclick = async () => {
         if (activeTab === btn.dataset.settingsTab) return;
         if (game && !game.canLeave()) return;
         if (activeTab === 'install') {
-          syncInstallInputs();
+          const validation = syncInstallInputs();
+          if (validation && !await validation) return;
           if (!ctx.engine.ra2Valid) void ctx.onValidateInstall();
         } else if (activeTab === 'launcher') void syncLauncherDiscordInputs();
         activeTab = btn.dataset.settingsTab as SettingsTab;
@@ -947,23 +976,26 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       void ctx.persistConfig();
     });
     root.querySelector('#acc-pick-bin')?.addEventListener('click', async () => {
-      syncInstallInputs();
+      syncInstallInputs('replace');
       await ctx.onPickBin();
-      render();
+      if (!closed && binEl?.isConnected) render();
     });
     root.querySelector('#acc-pick-ra2')?.addEventListener('click', async () => {
-      syncInstallInputs();
+      const validation = syncInstallInputs();
+      if (validation && !await validation) return;
       await ctx.onPickRa2();
-      render();
+      if (!closed && binEl?.isConnected) render();
     });
     root.querySelector('#acc-pick-maps')?.addEventListener('click', async () => {
-      syncInstallInputs();
+      const validation = syncInstallInputs();
+      if (validation && !await validation) return;
       await ctx.onPickCustomMaps();
-      render();
+      if (!closed && binEl?.isConnected) render();
     });
     root.querySelector('#acc-reprobe')?.addEventListener('click', async e => {
       const button = e.currentTarget as HTMLButtonElement;
-      syncInstallInputs();
+      const validation = syncInstallInputs('check');
+      if (validation && !await validation) return;
       button.disabled = true;
       await ctx.persistConfig();
       await Promise.all([ctx.onValidateInstall(), ctx.refreshEngineProbe(false)]);
@@ -971,9 +1003,10 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       if (!closed && button.isConnected) render();
     });
     root.querySelector('#acc-autodetect')?.addEventListener('click', async () => {
-      syncInstallInputs();
+      const validation = syncInstallInputs();
+      if (validation && !await validation) return;
       await ctx.onAutoDetect();
-      if (!closed && activeTab === 'install') render();
+      if (!closed && binEl?.isConnected) render();
     });
     root.querySelectorAll<HTMLButtonElement>('[data-open-dir]').forEach((btn) => {
       btn.onclick = () => {
@@ -1322,31 +1355,28 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     });
 
     // Footer actions
-    root.querySelector('#acc-launch-direct')?.addEventListener('click', async () => {
-      closed = true;
-      if (activeTab === 'install') syncInstallInputs();
-      else {
+    const finish = async (launch: boolean) => {
+      if (activeTab === 'install') {
+        const validation = syncInstallInputs('check');
+        if (validation && !await validation) return;
+      } else {
         if (activeTab === 'launcher') await syncLauncherDiscordInputs();
         ctx.clearHdPreviewFailed();
       }
-      await ctx.persistConfig();
-      ctx.closeModal();
-      void ctx.triggerRealDirectLaunch();
-    });
-    root.querySelector('#acc-save-close')?.addEventListener('click', async () => {
       closed = true;
-      if (activeTab === 'install') syncInstallInputs();
-      else {
-        if (activeTab === 'launcher') await syncLauncherDiscordInputs();
-        ctx.clearHdPreviewFailed();
-      }
       await ctx.persistConfig();
       ctx.closeModal();
+      if (launch) {
+        void ctx.triggerRealDirectLaunch();
+        return;
+      }
       ctx.renderAll();
       void ctx.refreshEngineProbe(true);
       void ctx.refreshLocalCatalogs();
       ctx.onAfterSave?.();
-    });
+    };
+    root.querySelector('#acc-launch-direct')?.addEventListener('click', () => void finish(true));
+    root.querySelector('#acc-save-close')?.addEventListener('click', () => void finish(false));
   };
 
   render();

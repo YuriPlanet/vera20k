@@ -446,7 +446,7 @@ pub(crate) fn object_target_coords(
     object_type: Option<&crate::rules::object_type::ObjectType>,
 ) -> DriveCoord {
     let mut coord = object_get_coords(entity, on_bridge, terrain);
-    if entity.category() == crate::map::entities::EntityCategory::Structure
+    if entity.category().is_structure()
         && let Some(kind) = object_type
     {
         let [x, y, z] = kind.target_coord_offset();
@@ -546,7 +546,7 @@ pub(crate) fn current_destination_coords(
         .is_some_and(|m| m.effective().known() == Some(MissionType::Attack));
     let target = if attacking {
         entities.attack_target_of(entity.stable_id())
-    } else if entity.category() != crate::map::entities::EntityCategory::Structure {
+    } else if !entity.category().is_structure() {
         entity
             .navigation
             .nav_com_aux()
@@ -581,7 +581,7 @@ pub(crate) fn resolve_target_distance_endpoint(
     let foundation = match target {
         crate::sim::combat::TargetKind::Entity(target) => entities
             .get(target)
-            .filter(|entity| entity.category() == crate::map::entities::EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .map(|building| {
                 let (width, height) = building.seldom.type_facts.foundation().dimensions();
                 (i32::from(width), i32::from(height))

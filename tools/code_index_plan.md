@@ -26,8 +26,9 @@ Rust symbol or dependency counts.
 
 ## Pull requests
 
-The Code index summary runs separately with read-only repository access. It
-uses the PR merge commit and writes its findings to the Actions run summary.
-The contributor can change the scanner, so reviewers should verify findings
-against the diff and the repository's required checks. The summary job has
-no permission to publish comments or modify pull requests.
+The read-only `PR blast radius` workflow uses the PR merge commit and writes
+its findings to the Actions run summary and a short-lived artifact. A separate
+default-branch `workflow_run` job downloads that artifact and updates one
+sticky PR comment without checking out PR code or exposing write permission to
+the PR workflow. The contributor can change the scanner, so reviewers should
+verify findings against the diff and the repository's required checks.
