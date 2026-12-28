@@ -502,13 +502,37 @@ fn ambush_vehicle(p: &Profile, ty: &ObjectType) -> bool {
         && p.hits_land && p.hits_ground()
 }
 
-fn balance_armor(carriers: i32, armor: i32, ambush: i32, support: bool, hidden: bool, line: bool) -> i128 {
+fn siege_weight(defenses: i64, share: i64) -> i128 {
+    match (defenses, share) {
+        (5000.., ..30) => 220,
+        (5000.., _) => 150,
+        _ => 135,
+    }
+}
+
+// The generic and static-defense signals describe the same job.
+fn siege_opportunity(weighted: i128, original: i128) -> i128 {
+    weighted.max(original.saturating_mul(2))
+}
+
+fn ambush_target(gun: &Profile, target: &Profile) -> bool {
+    target.kind == Kind::Vehicle && target.hits_ground()
+        && gun.ground_range > target.ground_range && gun.rate_vs(target) > 0
+}
+
+fn ambush_choice(score: i128, line: i128) -> i128 {
+    if score <= 0 || line <= 0 {
+        return score;
+    }
+    // Only reach the bottom of the existing near-tie band.
+    score.max(line.saturating_mul(NEAR_UNIT_PERCENT).saturating_add(99) / 100)
+}
+
+fn balance_armor(carriers: i32, armor: i32, support: bool, line: bool) -> i128 {
     // When air cover is adequate, taper the score above one support
     // vehicle per four fighting vehicles. This never removes a choice.
     if support && carriers >= 2 && carriers * 4 > armor {
         (100 * armor.max(1) / (4 * carriers)).clamp(10, 90) as i128
-    } else if hidden && ambush * 2 < armor.max(1) {
-        200
     } else if line && carriers * 4 > armor {
         150
     } else {
@@ -1196,16 +1220,10 @@ pub(crate) fn plan_with_roster(
             scratch_with.clone_from(army);
             scratch_with.add(type_id, profile, profile.hp);
             let mut score = worth(&scratch_with, situation, base, profile.speed, cost, profiles);
+            let score_before_siege = score;
             if situation.siege_pressure && situation.enemy_static.value >= 3000 {
                 if is_siege_breaker(profile) && siege_share < 35 {
-                    let boost = if situation.enemy_static.value >= 5000 && siege_share < 30 {
-                        220
-                    } else if situation.enemy_static.value >= 5000 {
-                        150
-                    } else {
-                        135
-                    };
-                    score = score * boost / 100;
+                    score = score * siege_weight(situation.enemy_static.value, siege_share) / 100;
                 } else if profile.rate_vs_buildings() == 0
                     && !profile.hits_air()
                     && siege_share < 30
@@ -1326,7 +1344,7 @@ pub(crate) fn plan_with_roster(
                 && siege_share < 30
                 && is_siege_breaker(profile)
             {
-                entry.0 = entry.0.saturating_mul(2);
+                entry.0 = siege_opportunity(entry.0, score_before_siege);
             } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
                 entry.0 = entry.0.saturating_mul(2);
             }
@@ -1359,31 +1377,34 @@ pub(crate) fn plan_with_roster(
             if tuning.next_gen && situation.land_reach && !needs_cover
                 && kind == UnitChoiceKind::Unit && entry.0 > 0
             {
-                let factor = balance_armor(carriers, armor, ambush, gun_carrier(profile),
-                    ambush_vehicle(profile, object), line_vehicle(profile));
+                let factor = balance_armor(carriers, armor, gun_carrier(profile), line_vehicle(profile));
                 entry.0 = entry.0.saturating_mul(factor) / 100;
             }
             scored.push(entry);
         }
-        // The marginal damage estimate omits the protection of stationary
-        // disguise. Compare the first few ambushers with the best regular
-        // armor against a vehicle-heavy front. Keep urgent counters first.
+        // An ambusher that outranges enemy armor can join the close choices
+        // for a tank order. Never use crew or bombardment value as its floor.
         if tuning.next_gen && kind == UnitChoiceKind::Unit && situation.land_reach
             && !needs_cover && !situation.incoming_siege && !situation.wants_mcv
             && !situation.save_for_mcv && situation.enemy_vehicles >= 3 && armor >= 2
             && ambush * 3 < armor && situation.approach != Approach::LastStand
         {
-            let best = scored.iter().filter(|e| profiles.get(e.2).is_some_and(line_vehicle))
-                .map(|e|e.0).max().unwrap_or(0);
-            if best > 0 {
+            let line = scored.iter().filter_map(|e| {
+                let p = profiles.get(e.2)?;
+                let ty = rules.type_array_at(category, e.1)?;
+                (line_vehicle(p) && !p.open_topped && !p.gunner
+                    && !ambush_vehicle(p, ty) && !is_siege_breaker(p)).then_some(e.0)
+            }).max().unwrap_or(0);
+            if line > 0 {
                 for entry in &mut scored {
-                    let Some(ty) = rules.type_array_at(category,entry.1) else {continue};
-                    if profiles.get(entry.2).is_some_and(|g| ambush_vehicle(g,ty)
-                        && situation.enemy_units.parts().any(|(part,_,_)| profiles.part(part)
-                            .is_some_and(|t| t.kind == Kind::Vehicle && g.rate_vs(t)>0)))
-                        && cost_of(sim.interner(),sim.houses(),owner,ty,rules) <= money.saturating_sub(situation.building_reserve)
+                    let Some(ty) = rules.type_array_at(category, entry.1) else { continue };
+                    if profiles.get(entry.2).is_some_and(|g| ambush_vehicle(g, ty)
+                        && situation.enemy_units.parts().any(|(part, _, _)| profiles.part(part)
+                            .is_some_and(|t| ambush_target(g, t))))
+                        && cost_of(sim.interner(), sim.houses(), owner, ty, rules)
+                            <= money.saturating_sub(situation.building_reserve)
                     {
-                        entry.0 = entry.0.max(best.saturating_mul(115)/100);
+                        entry.0 = ambush_choice(entry.0, line);
                     }
                 }
             }

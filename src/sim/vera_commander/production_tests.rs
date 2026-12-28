@@ -1326,11 +1326,10 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
 
 #[test]
 fn spare_carriers_lose_priority_until_ground_armor_catches_up() {
-    assert_eq!(balance_armor(1, 0, 0, true, false, false), 100);
-    assert!(balance_armor(8, 4, 0, true, false, false) < 100);
-    assert!(balance_armor(8, 4, 0, false, false, true) > 100);
-    assert!(balance_armor(8, 4, 0, false, true, false) > 100);
-    assert_eq!(balance_armor(2, 6, 3, false, true, false), 100);
+    assert_eq!(balance_armor(1, 0, true, false), 100);
+    assert!(balance_armor(8, 4, true, false) < 100);
+    assert!(balance_armor(8, 4, false, true) > 100);
+    assert_eq!(balance_armor(8, 4, false, false), 100);
 }
 
 #[test]
@@ -1361,4 +1360,40 @@ fn nearby_wings_count_together_but_distant_rivals_do_not() {
     assert_eq!(air_pressure(8000,8000,0),8000);
     assert_eq!(air_pressure(8000,2000,0),3200);
     assert_eq!(air_pressure(8000,2000,6000),6000);
+}
+
+#[test]
+fn two_siege_signals_keep_the_stronger_weight_once() {
+    for (defenses, expected) in [(3500, 200), (5000, 220)] {
+        let weighted = siege_weight(defenses, 10);
+        assert_eq!(siege_opportunity(weighted, 100), expected);
+    }
+    assert_eq!(siege_opportunity(270, 100), 270);
+    assert_eq!(siege_weight(5000, 32), 150);
+}
+
+#[test]
+fn an_ambush_is_a_close_option_only_against_a_vulnerable_shorter_gun() {
+    let (rules, sim, _) = arena_with(
+        5000,
+        "[VehicleTypes]\n6=HiddenGun\n[HiddenGun]\nStrength=200\nSpeed=5\n\
+         Primary=BigGun\nDisguiseWhenStill=yes\n",
+    );
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let p = profiles.get(id("HiddenGun")).unwrap();
+    let mut ty = rules.object("HiddenGun").unwrap().clone();
+    assert!(ambush_vehicle(p, &ty));
+    ty.disguise_when_still = false;
+    assert!(!ambush_vehicle(p, &ty));
+    let short = profiles.get(id("CHEAP")).unwrap();
+    assert!(ambush_target(p, short));
+    assert!(!ambush_target(p, profiles.get(id("GOOD")).unwrap()));
+    let mut ineffective = p.clone();
+    ineffective.vs_ground[short.armor] = 0;
+    ineffective.vs_plain[short.armor] = 0;
+    assert!(!ambush_target(&ineffective, short));
+    assert_eq!(ambush_choice(0, 101), 0);
+    assert_eq!(ambush_choice(1, 101), 91);
+    assert_eq!(ambush_choice(122, 101), 122);
 }
