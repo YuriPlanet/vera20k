@@ -843,6 +843,18 @@ impl Simulation {
             resolved_terrain.as_ref(),
             path_grid.as_deref(),
         );
+        if let Some(key) =
+            crate::sim::occupancy::RawCellKey::elevated(resolved_terrain.as_ref(), at, coord.z, put)
+        {
+            substrate.raw_cell_occupation.write_occupant(
+                key,
+                MovementLayer::Bridge,
+                VEHICLE_OCCUPATION_BIT,
+                None,
+                put,
+            );
+            return;
+        }
         let on_deck = layer == MovementLayer::Bridge;
         if put {
             if ares && let Some(entity) = substrate.entities.get_mut(id) {
@@ -1090,10 +1102,9 @@ impl Simulation {
             {
                 // The terminal point skips the bridge predicate but still
                 // enters a new cell.
-                let deck =
-                    self.map.resolved_terrain.as_ref().and_then(|terrain| {
-                        terrain.corrected_high_bridge_deck_level(selected_cell)
-                    });
+                let deck = self.map.resolved_terrain.as_ref().and_then(|terrain| {
+                    terrain.deck_at_level(selected_cell, i16::from(entity.position.z()))
+                });
                 entity.position.store_cell_level_on_deck(
                     entered.ground_level,
                     status.on_bridge(),

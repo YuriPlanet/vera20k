@@ -71,6 +71,9 @@ pub trait PreludeCells {
         let (level, slope) = self.level_slope(cell);
         (level, slope, self.flags(cell))
     }
+    fn spans(&self) -> Option<&crate::map::bridge_spans::BridgeSpans> {
+        None
+    }
     fn corrected_deck(&self, _cell: Cell) -> Option<i32> {
         None
     }
@@ -108,6 +111,9 @@ impl PreludeCells for NativeCellQuery<'_> {
         }
     }
 
+    fn spans(&self) -> Option<&crate::map::bridge_spans::BridgeSpans> {
+        self.terrain().bridge_spans()
+    }
     fn corrected_deck(&self, cell: Cell) -> Option<i32> {
         self.terrain()
             .corrected_high_bridge_deck_at(cell)
@@ -150,6 +156,36 @@ pub fn adjust_height_and_list(
         return true;
     }
     let (mut source_level, mut source_slope, source_flags) = cells.level_slope_flags(source);
+    if let Some(spans) = cells.spans() {
+        use crate::map::bridge_spans::Step;
+        let point = |cell| {
+            let (x, y) = cells.coord(cell);
+            (x as u16, y as u16)
+        };
+        let z = if *height == -1 {
+            cells.corrected_deck(source).unwrap_or(source_level)
+        } else {
+            *height
+        };
+        if let Some(step) = spans.step(
+            point(source),
+            point(target),
+            z as i16,
+            [source_level as i16, target_level as i16],
+        ) {
+            *list_bridge = matches!(step, Step::Deck(_));
+            *height = z;
+            return match step {
+                Step::Blocked => false,
+                Step::Deck(_) => true,
+                Step::Ground => {
+                    z == target_level
+                        || (z == target_level + 1 && target_slope != 0)
+                        || (z == target_level - 1 && source_slope != 0)
+                }
+            };
+        }
+    }
     let source_bridge = source_flags & 0x100 != 0;
     let source_deck = if source_bridge {
         cells.corrected_deck(source)

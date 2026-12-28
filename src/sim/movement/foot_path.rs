@@ -131,6 +131,7 @@ struct FootSearchEntry<'a> {
     /// The cell asked from: an expansion asks about up to eight neighbours
     /// from one cell.
     previous: LastRealCell,
+    start_level: i16,
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
     corridor_vehicle: Option<(u64, InternedId)>,
@@ -233,6 +234,9 @@ impl FootSearchEntry<'_> {
 }
 
 impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
+    fn start_level(&self) -> Option<i16> {
+        Some(self.start_level)
+    }
     fn corridor_window(&self) -> Option<u16> {
         self.corridor_window
     }
@@ -1558,6 +1562,7 @@ pub(super) fn foot_core_search(
             .and_then(|terrain| terrain.regular_cell_index((own_cell.0 as i16, own_cell.1 as i16))),
         observations: std::cell::Cell::new(SearchObservations::default()),
         previous: LastRealCell::default(),
+        start_level: i16::from(actor.position.z()),
         train_pose: is_train.then(|| TrainSearchPose {
             facing_octant: dir_from_facing16(body_facing_current),
             level: ground_pose::position_world_coord(&actor.position).z

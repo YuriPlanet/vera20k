@@ -83,7 +83,8 @@ impl GroundGate<'_> {
                 crate::sim::occupancy::RawCellKey::Real(x, y) => {
                     ground_gate_is_open(occupancy, entities, rules, interner, (x, y))
                 }
-                crate::sim::occupancy::RawCellKey::Dummy => false,
+                crate::sim::occupancy::RawCellKey::Dummy
+                | crate::sim::occupancy::RawCellKey::Deck(..) => false,
             },
             #[cfg(test)]
             Self::Recorded(open) => open,

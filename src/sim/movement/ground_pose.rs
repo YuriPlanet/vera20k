@@ -235,6 +235,26 @@ pub(crate) fn navigation_should_be_on_bridge(
     let head_ground = ground_height_in_cell(cells, head_cell, navigation)?;
     let current_cell = cells.lookup_world(current.x, current.y);
     let current_ground = ground_height_in_cell(cells, current_cell, current)?;
+    if let Some(spans) = cells.terrain().bridge_spans() {
+        let point = |cell| {
+            let (x, y) = cells.coord(cell);
+            (x as u16, y as u16)
+        };
+        let ground = |cell| i16::from(cells.ground_fields(cell).0 as i8);
+        let z = if on_bridge {
+            (current.z / GROUND_LEVEL_HEIGHT_LEPTONS) as i16
+        } else {
+            ground(current_cell)
+        };
+        if let Some(step) = spans.step(
+            point(current_cell),
+            point(head_cell),
+            z,
+            [ground(current_cell), ground(head_cell)],
+        ) {
+            return Ok(matches!(step, crate::map::bridge_spans::Step::Deck(_)));
+        }
+    }
     if !on_bridge && current_ground.wrapping_sub(head_ground) > 3 * GROUND_LEVEL_HEIGHT_LEPTONS {
         return Ok(cells.flags(cells.lookup_world(navigation.x, navigation.y)) & 0x100 != 0);
     }

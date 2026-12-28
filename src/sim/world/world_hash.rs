@@ -290,6 +290,15 @@ impl Simulation {
                 "bridges",
                 job(|h| {
                     hash_bridge_state(&self.map.bridge_state, h);
+                    if let Some(spans) = self
+                        .map
+                        .resolved_terrain
+                        .as_ref()
+                        .and_then(|t| t.bridge_spans())
+                    {
+                        b"elevated-spans-v1".hash(h);
+                        spans.state().hash(h);
+                    }
                     self.map.pending_bridge_collapses.hash_state(h);
                     // The resolved terrain is derived and stays out; the
                     // real cells' saved bridge flags are folded once, from

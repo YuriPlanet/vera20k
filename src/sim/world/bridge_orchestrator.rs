@@ -353,6 +353,11 @@ pub fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
     hut_center: (u16, u16),
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
+    if let Some(changed) =
+        super::elevated_bridges::hut(sim, rules, hut_center, false, frame_effects)
+    {
+        return changed;
+    }
     let scan: Vec<(u16, u16)> = hut_destroy_5x5_scan(hut_center).collect();
     let family = choose_hut_bridge_family(
         sim.map.resolved_terrain.as_ref(),

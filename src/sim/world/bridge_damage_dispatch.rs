@@ -156,6 +156,16 @@ impl BridgeDamageDrivers<'_> {
     /// owner: never take/copy the vector into a private activation's drain.
     pub fn apply_damage_to_cell(&mut self, input: (i16, i16)) -> bool {
         self.sim.map.pending_bridge_collapses.clear();
+        if let Some(broken) = crate::sim::world::elevated_bridges::hit(
+            self.sim,
+            self.rules,
+            (input.0 as u16, input.1 as u16),
+            None,
+            &mut self.frame_effects,
+        ) {
+            self.collapsed |= broken;
+            return broken;
+        }
         let cell = self
             .sim
             .map
@@ -319,6 +329,15 @@ pub(in crate::sim::world) fn dispatch_event(
 ) -> bool {
     if sim.map.resolved_terrain.is_none() || sim.map.bridge_state.is_none() {
         return false;
+    }
+    if let Some(broken) = crate::sim::world::elevated_bridges::hit(
+        sim,
+        rules,
+        (event.rx, event.ry),
+        Some((event, strength)),
+        frame_effects,
+    ) {
+        return broken;
     }
     let cell = sim
         .map

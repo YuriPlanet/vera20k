@@ -745,7 +745,25 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
     if view.entry.rules.ares() && entity.ares_drop_pod().is_some() {
         return Decision::Ordered(MovePlan::Deferred);
     }
-    if view.module_motion_active {
+    // Batched reservation writes only carry a binary deck flag.
+    if view.module_motion_active
+        || view
+            .entry
+            .terrain
+            .and_then(|t| t.bridge_spans())
+            .is_some_and(|spans| {
+                (-2..=2).any(|dx| {
+                    (-2..=2).any(|dy| {
+                        !spans
+                            .column((
+                                entity.position.rx().wrapping_add_signed(dx),
+                                entity.position.ry().wrapping_add_signed(dy),
+                            ))
+                            .is_empty()
+                    })
+                })
+            })
+    {
         return Decision::Ordered(MovePlan::Deferred);
     }
     let kind = loco.active_kind();

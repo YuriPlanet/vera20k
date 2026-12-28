@@ -33,6 +33,7 @@ mod replay_hooks;
 pub mod bounce_terrain;
 pub mod bridge_orchestrator;
 mod building_after_destruction;
+mod elevated_bridges;
 
 #[cfg(all(test, tests_sim_world_a_b))]
 mod building_after_destruction_tests;

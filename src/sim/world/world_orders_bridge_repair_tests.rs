@@ -56,6 +56,105 @@ fn build_sim() -> (Simulation, RuleSet) {
     (sim, rules)
 }
 
+#[test]
+fn elevated_bridge_hut_repairs_only_its_bound_span_and_consumes_engineer() {
+    use super::bridge_orchestrator::{
+        bridge_hut_can_repair, dispatch_bridge_collapse_from_hut, ready_engineer,
+        ready_repair_fixture, repair_frame,
+    };
+    use crate::map::bridge_spans::{BridgeSpans, SpanId};
+    let (mut sim, rules, registry, hut) = ready_repair_fixture(None);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,18,16,23,16,4\n2=Wood,Y,20,12,20,21,8\n[VERABridgeHuts]\n0=16,15,1,Start\n1=16,14,2,Start\n[VERABridgeSections]\n1.2=Missing\n2.4=Missing",
+    );
+    let spans = BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+        .unwrap()
+        .unwrap();
+    let t = sim.map.resolved_terrain.as_mut().unwrap();
+    t.install_bridge_spans(spans);
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        t,
+        true,
+        300,
+        (16, 16),
+    ));
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(bridge_hut_can_repair(&sim, (16, 15)));
+    let engineer = ready_engineer(&mut sim, &rules, &registry, hut);
+    assert!(repair_frame(&mut sim, &rules, &registry).bridge_state_changed);
+    assert!(sim.substrate.entities.get(engineer).is_none());
+    assert!(!bridge_hut_can_repair(&sim, (16, 15)));
+    assert!(bridge_hut_can_repair(&sim, (16, 14)));
+    let t = sim.map.resolved_terrain.as_ref().unwrap();
+    assert_eq!(t.deck_at_level((20, 16), 4), Some(4));
+    assert_eq!(t.deck_at_level((20, 16), 8), None);
+    assert!(dispatch_bridge_collapse_from_hut(
+        &mut sim,
+        &rules,
+        (16, 15)
+    ));
+    let spans = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .bridge_spans()
+        .unwrap();
+    assert!(spans.broken(SpanId(1)));
+    assert!(spans.broken(SpanId(2)));
+    assert_eq!(spans.changes().len(), 5);
+}
+
+#[test]
+fn elevated_bridge_impact_and_raw_reservations_are_separate_by_level() {
+    use crate::map::bridge_spans::BridgeSpans;
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::movement::locomotor::MovementLayer::Bridge;
+    use crate::sim::occupancy::RawCellKey;
+    let (mut sim, rules, _, _) = super::bridge_orchestrator::ready_repair_fixture(None);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,18,16,23,16,4\n2=Wood,Y,20,12,20,21,8",
+    );
+    let mut pristine = sim.map.resolved_terrain.clone().unwrap();
+    pristine.install_bridge_spans(
+        BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+            .unwrap()
+            .unwrap(),
+    );
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        &pristine,
+        true,
+        300,
+        (16, 16),
+    ));
+    sim.map.resolved_terrain = Some(pristine.clone());
+    let raw = &mut sim.substrate.raw_cell_occupation;
+    let key = |level| RawCellKey::Deck(20, 16, level);
+    raw.write_occupant(key(4), Bridge, 0x20, None, true);
+    raw.write_occupant(key(8), Bridge, 0x20, None, true);
+    raw.write_occupant(key(4), Bridge, 0x20, None, false);
+    assert_eq!(raw.bits_at(key(4), Bridge), 0);
+    assert_eq!(raw.bits_at(key(8), Bridge), 0x20);
+    let mut event = BridgeDamageEvent {
+        rx: 20,
+        ry: 16,
+        damage: 301,
+        warhead_ref: sim.interner.intern("SA"),
+        is_ion_cannon: true,
+        impact_z_leptons: 0,
+    };
+    use super::bridge_orchestrator::apply_bridge_damage_events;
+    assert!(!apply_bridge_damage_events(&mut sim, &rules, &[event]));
+    event.impact_z_leptons = 416;
+    assert!(apply_bridge_damage_events(&mut sim, &rules, &[event]));
+    let saved = crate::util::save_codec::serialize(sim.map.bridge_state.as_ref().unwrap()).unwrap();
+    let restored: BridgeRuntimeState = crate::util::save_codec::deserialize(&saved).unwrap();
+    assert!(restored.restore_spans(&mut pristine));
+    assert_eq!(pristine.deck_at_level((20, 16), 4), None);
+    assert_eq!(pristine.deck_at_level((20, 16), 8), Some(8));
+    assert!(restored.endpoint_records().last().unwrap().active);
+}
+
 fn build_ordinary_c4_sim(
     overlay: crate::rules::overlay_types::OverlayId,
 ) -> (

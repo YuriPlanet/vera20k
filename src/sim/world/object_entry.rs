@@ -562,6 +562,9 @@ impl PreludeCells for PreludeReads<'_> {
         .unwrap_or_else(|| self.query.level_slope_flags(cell))
     }
 
+    fn spans(&self) -> Option<&crate::map::bridge_spans::BridgeSpans> {
+        self.query.terrain().bridge_spans()
+    }
     fn corrected_deck(&self, cell: Cell) -> Option<i32> {
         self.query.corrected_deck(cell)
     }
@@ -1715,6 +1718,7 @@ fn full_foot_entry_inner<'a>(
     } = mover;
     let target = live.entry_cell(cell);
     let (mut bits, mut owner) = target.ground_raw(live);
+    let mut span_height = None;
     let initial_level = target.level(live);
     let mut vehicle_occupied = bits & 0x20 != 0;
     if !infantry && let Some(required) = obj.movement_restricted_to {
@@ -1827,6 +1831,7 @@ fn full_foot_entry_inner<'a>(
                 None
             };
             if infantry
+                && terrain.bridge_spans().is_none()
                 && corrected_deck.is_none()
                 && height.wrapping_sub(i32::from(target.level(live))) > 4
             {
@@ -1854,7 +1859,16 @@ fn full_foot_entry_inner<'a>(
             }
             //51C0FB..136 /73F303..348: raw occupation selection is independent
             //of the object list plane modified by4D9C60. Keep both authorities.
-            if height != -1
+            if list_bridge
+                && let Some(spans) = terrain.bridge_spans()
+                && let (x, y) = target.coord(live)
+                && let Some(deck) = spans.at_level((x as u16, y as u16), height as i16)
+            {
+                span_height = Some(deck.level);
+                let key = crate::sim::occupancy::RawCellKey::Deck(x as u16, y as u16, deck.level);
+                (bits, owner) = live.raw_occupation.occupant_at(key, MovementLayer::Bridge);
+                vehicle_occupied = bits & 0x20 != 0;
+            } else if height != -1
                 && has_bridge_flag
                 && height == corrected_deck.unwrap_or_else(|| i32::from(target.level(live)) + 4)
             {
@@ -1892,7 +1906,9 @@ fn full_foot_entry_inner<'a>(
     let mut stationary_infantry = 0u32;
     let mut crush_latch = false;
     let live_overlay = target.overlay(live);
-    if let Some(overlay) = live_overlay.overlay_id {
+    if span_height.is_none()
+        && let Some(overlay) = live_overlay.overlay_id
+    {
         let flags = live
             .rules
             .overlay_registry()
@@ -2011,6 +2027,14 @@ fn full_foot_entry_inner<'a>(
             }
             continue;
         };
+        if let Some(level) = span_height
+            && live
+                .entities
+                .get(blocker_id)
+                .is_some_and(|b| i16::from(b.position.z()) != level)
+        {
+            continue;
+        }
         if blocker_id == id {
             if !infantry {
                 bits &= !0x20;

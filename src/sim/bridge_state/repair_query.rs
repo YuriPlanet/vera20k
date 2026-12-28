@@ -53,6 +53,11 @@ pub fn can_repair(
     center: (i16, i16),
 ) -> bool {
     let terrain = query.terrain();
+    if let Some(spans) = terrain.bridge_spans()
+        && let Some(hut) = spans.hut((center.0 as u16, center.1 as u16))
+    {
+        return spans.broken(hut.span);
+    }
     let mut selected = None;
     for dy in -2i16..=2 {
         for dx in -2i16..=2 {

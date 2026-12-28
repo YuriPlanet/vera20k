@@ -4005,20 +4005,27 @@ impl Simulation {
             cell,
             hut_location,
         );
-        let mut changed = crate::sim::world::bridge_orchestrator::repair_from_engineer(
-            self,
-            rules,
-            engineer_id,
-            context.effects(),
-        )
-        .map_err(|cause| {
-            super::FrameAdvanceError::new(
-                self.session.tick(),
-                self.session.binary_frame(),
+        let hut_cell = (building.position.rx(), building.position.ry());
+        let mut changed = if let Some(changed) =
+            super::elevated_bridges::hut(self, rules, hut_cell, true, context.effects())
+        {
+            changed
+        } else {
+            crate::sim::world::bridge_orchestrator::repair_from_engineer(
+                self,
+                rules,
                 engineer_id,
-                cause,
+                context.effects(),
             )
-        })?;
+            .map_err(|cause| {
+                super::FrameAdvanceError::new(
+                    self.session.tick(),
+                    self.session.binary_frame(),
+                    engineer_id,
+                    cause,
+                )
+            })?
+        };
         //519D17..519D36 descends Infantry's registry with +28(hut,false).
         //Clearing NavCom does not stop a retained Walk head/destination.
         self.expire_infantry_bridge_hut_targets(building_id, rules, context.effects());
