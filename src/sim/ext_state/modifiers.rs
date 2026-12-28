@@ -28,8 +28,8 @@
 //!   (`fly_process`), Jumpjet's speed cap and target speeds (`JumpjetSpeed=`,
 //!   `jumpjet_flight`), Rocket's type speed. As on the ground the factor is
 //!   the movement speed; Phobos' own speed effects keep not reaching them.
-//!   Lead and range estimates that read Fly's speed (FireAt's lead, Hunter
-//!   Seeker, aircraft release) keep the type speed.
+//!   Range estimates that read Fly's speed (Hunter Seeker, aircraft release)
+//!   keep the type speed. FireAt's lead asks the target's GetCurrentSpeed.
 //! - `ROFMultiplier`: the Phobos `TechnoClass_RearmDelay_ROF` factor
 //!   (`0x006FD0B5`) GetROF multiplies `ROF=` by (`rof::RofQuery::ae_rof`).
 //!   Phobos' `ROFMultiplier.ApplyOnCurrentTimer` is not applied: a modifier
