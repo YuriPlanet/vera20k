@@ -154,7 +154,8 @@ pub(super) fn route(
                     && !view.own.iter().any(|u| distance_sq(u.cell, c) <= 4)
                     && !view.contacts().any(|e| distance_sq(e.cell, c) <= 100)
             }) else {
-                return !wait_for_bay(jet.hp, ty.strength, bay.is_some());
+                // A permanently blocked takeoff must not ground the jet forever.
+                return true;
             };
             point
         } else {
@@ -288,6 +289,15 @@ mod tests {
             assert_eq!(state.orders.get(&jet).map(|o| o.target), (!busy).then_some(bay));
             view.frame += 30;
         }
+        // With the facility gone the jet must be released, even if
+        // it was badly damaged when it joined the queue.
+        view.own.remove(1);
+        state.orders.clear();
+        let mut strike = vec![&view.own[1]];
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        route(&sim, &rules, &view, &mut state, &mut orders, &mut strike);
+        assert_eq!(strike.len(), 1);
+        assert!(orders.into_groups().is_empty());
     }
 
     #[test]
