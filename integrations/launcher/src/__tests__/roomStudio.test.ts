@@ -431,6 +431,11 @@ describe('Host room settings', () => {
       expect(rm.revision).toBe(9);
       expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ revision: 8 }));
       event('created', { channel: { name: 'Next room', kind: 41, max_users: 4 }, members: rm.members });
+      mocks.sendLobbyCommand.mockClear();
+      await app.publishHostOptions(false);
+      await flushAsync();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('options', expect.anything());
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('map_status', expect.anything());
       event('options', settings(1));
       expect(rm.revision).toBe(1);
       await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
