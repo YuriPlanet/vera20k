@@ -7,6 +7,8 @@ use crate::sim::commander_bridge::{NuclearImpact, nuclear_impacts};
 use crate::sim::production::can_sell_building;
 
 const EVACUATE: u8 = 36;
+/// Room for the largest foundations, measured from their own cell.
+const MOST_FOUNDATION: i32 = 12;
 type Cell = (u16, u16);
 
 fn outside(cell: Cell, blasts: &[NuclearImpact<'_>]) -> bool {
@@ -76,6 +78,15 @@ pub(crate) fn prepare(
         if !building && !infantry && u.category != EntityCategory::Unit {
             continue;
         }
+        // A worker attached to its miner cannot receive player orders.
+        if infantry
+            && sim
+                .entities()
+                .get(u.id)
+                .is_some_and(|e| e.seldom.slave.owner().is_some())
+        {
+            continue;
+        }
         let trip = state.orders.get(&u.id).filter(|o| {
             o.kind == EVACUATE
                 && view.frame.saturating_sub(o.frame) <= 90
@@ -99,7 +110,10 @@ pub(crate) fn prepare(
         // the tank has already crossed the damage threshold on its way out.
         let danger = trip.is_some()
             || blasts.iter().any(|b| {
-                if !building && distance_sq(u.cell, b.cell) > (b.radius + 1).pow(2) {
+                // A building's cell is a corner of it: leave room for the
+                // largest foundation before walking the blast cell by cell.
+                let margin = if building { MOST_FOUNDATION } else { 1 };
+                if distance_sq(u.cell, b.cell) > (b.radius + margin).pow(2) {
                     return false;
                 }
                 if building {
