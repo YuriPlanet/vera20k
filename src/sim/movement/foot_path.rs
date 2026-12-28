@@ -266,6 +266,30 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         self.corridor_heading(pos, MovementLayer::Bridge, false, Some(level))
     }
 
+    fn parked_on_deck(&self, pos: (u16, u16), level: i16) -> bool {
+        let Some((driver, owner)) = self.corridor_vehicle else {
+            return false;
+        };
+        let Some(cell) = self.occupancy.get(pos.0, pos.1) else {
+            return false;
+        };
+        let (alliances, interner) = self.friends;
+        cell.iter_layer(MovementLayer::Bridge).any(|m| {
+            if m.entity_id == driver || m.is_building {
+                return false;
+            }
+            let Some((slot, e)) = self.entities.get_with_slot_hint(m.slot, m.entity_id) else {
+                return false;
+            };
+            let kind = self.entities.category_at(slot);
+            let other = self.entities.owner_at(slot);
+            i16::from(e.position.z()) == level
+                && (kind.is_unit() || kind.is_infantry())
+                && e.navigation.nav_com().is_none()
+                && (other == owner || alliances.is_allied(interner, owner, other))
+        })
+    }
+
     fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
         self.corridor_heading(pos, layer, true, None)
     }

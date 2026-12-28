@@ -256,16 +256,47 @@ impl Span {
         if self.advance > 0 { 1 } else { 2 }
     }
 
-    fn penalty(&self, from: Point, to: Point, on: bool, next: bool) -> f32 {
-        let (_, a) = self.project(from);
-        let (_, b) = self.project(to);
+    fn clear_lane(&self, row: u16, lane: u16, parked: &impl Fn(Point) -> bool) -> bool {
+        let beyond = row.saturating_add_signed(self.advance as i16);
+        !parked(self.project((row, lane))) && !parked(self.project((beyond, lane)))
+    }
+
+    fn penalty(
+        &self,
+        from: Point,
+        to: Point,
+        on: bool,
+        next: bool,
+        parked: impl Fn(Point) -> bool,
+    ) -> f32 {
+        let (prev, a) = self.project(from);
+        let (row, b) = self.project(to);
         let mut extra = if a == b {
             0.0
+        } else if on
+            && next
+            && self.authored.is_some()
+            && i32::from(row) - i32::from(prev) == self.advance
+            && parked(self.project((row, a)))
+            && self.clear_lane(row, b, &parked)
+        {
+            // Explicit decks compete directly with the valley route. Price
+            // a diagonal pass like a ramp merge so a clear lane wins.
+            RAMP_TURN
         } else if on && next {
             CHANGE_LANE
         } else {
             RAMP_TURN
         };
+        // A parked friend can refuse to move. Only encourage passing when
+        // the same lane is open alongside the blocker and one row beyond.
+        if next
+            && parked(to)
+            && (self.center.saturating_sub(1)..=self.center.saturating_add(1))
+                .any(|lane| lane != b && self.clear_lane(row, lane, &parked))
+        {
+            extra += 2.0 * CHANGE_LANE;
+        }
         if self.opposing && next {
             let side = (i32::from(b) - i32::from(self.center))
                 * self.advance
@@ -325,7 +356,7 @@ impl<'a, E: SearchFootEntry + ?Sized> Guide<'a, E> {
         let Some(span) = self.span else {
             return 0.0;
         };
-        let turn = span.penalty(from, to, on, next);
+        let turn = span.penalty(from, to, on, next, |p| self.entry.parked_on_deck(p, level));
         // Just past a ramp, a retry around a moving neighbour can
         // otherwise send the driver back across the entire bridge.
         // Price re-entry away from a nearby goal like a marked,

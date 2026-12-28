@@ -554,6 +554,24 @@ Size=0,0,32,32
         let ini = IniFile::from_str(raw);
         BridgeSpans::parse(&ini, &parse_header(&ini).unwrap()).map(Option::unwrap)
     }
+
+    #[test]
+    fn empty_bridge_sections_leave_ordinary_navigation_enabled() {
+        let read = |sections: &str| {
+            let ini = IniFile::from_str(&format!("[Map]\nSize=0,0,32,32\n{sections}"));
+            BridgeSpans::parse(&ini, &parse_header(&ini).unwrap())
+        };
+        for sections in [
+            "[VERABridgeSpans]\n; last span deleted",
+            "[VERABridgeHuts]\n[VERABridgeSections]",
+            "[VERABridgeSpans]\n[VERABridgeHuts]\n[VERABridgeSections]",
+        ] {
+            assert!(read(sections).unwrap().is_none(), "{sections}");
+        }
+        assert!(read("[VERABridgeHuts]\n0=20,29,12,Start").is_err());
+        assert!(read("[VERABridgeSpans]\n[VERABridgeSections]\n12.1=Missing").is_err());
+    }
+
     #[test]
     fn crossing_keeps_all_rows_independent_through_repair_and_save() {
         let mut grid = test_grid(64, 64, test_flat_cell);

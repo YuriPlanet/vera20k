@@ -560,6 +560,44 @@ fn elevated_bridge_collapse_catches_incoming_tank_on_the_reserved_deck() {
 }
 
 #[test]
+fn elevated_bridge_falling_tank_releases_its_next_deck_cell() {
+    use super::bridge_orchestrator::{apply_bridge_damage_events, repair_frame};
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::movement::locomotor::MovementLayer;
+    use crate::sim::occupancy::RawCellKey;
+    let (mut sim, rules, registry) = crossing_fixture();
+    let (upper, lower) = start_lower_crossing(&mut sim, &rules, &registry);
+    let reserved = |sim: &Simulation, x, z| {
+        sim.substrate
+            .raw_cell_occupation
+            .bits_at(RawCellKey::Deck(x, 18, z), MovementLayer::Bridge)
+    };
+    for _ in 0..500 {
+        repair_frame(&mut sim, &rules, &registry);
+        let p = sim.substrate.entities.get(lower).unwrap().position;
+        if (p.rx(), p.ry()) != (16, 18) || reserved(&sim, 17, 4) == 0 {
+            continue;
+        }
+        let hit = BridgeDamageEvent {
+            rx: 16,
+            ry: 18,
+            damage: 301,
+            warhead_ref: sim.interner.intern("SA"),
+            is_ion_cannon: true,
+            impact_z_leptons: 416,
+        };
+        assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+        assert!(sim.substrate.entities.get(lower).unwrap().is_falling_down());
+        assert!(sim.substrate.entities.on_bridge(upper));
+        assert_ne!(reserved(&sim, 16, 8), 0);
+        assert_eq!(reserved(&sim, 16, 4), 0);
+        assert_eq!(reserved(&sim, 17, 4), 0);
+        return;
+    }
+    panic!("lower tank never reserved the row beyond the crossing");
+}
+
+#[test]
 fn elevated_bridge_driving_and_collapse_preserve_the_other_level() {
     use super::bridge_orchestrator::{apply_bridge_damage_events, repair_frame};
     use crate::sim::bridge_state::BridgeDamageEvent;

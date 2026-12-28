@@ -488,6 +488,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // empty dropship loadouts with the map's three absent dropship keys,
         // and that type's MultiWeapon default flag, absent SelectCount, and
         // three empty vectors (IsSecondary, base/elite Burst.FLH).
+        // The terrain has no explicit spans and the occupation grid has
+        // no elevated cells. This fixture has no live bridge runtime.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -504,8 +506,17 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 1
                 + NONE_OPTION.len()
                 + 3 * EMPTY_MAP.len()
+                + NONE_OPTION.len()
+                + EMPTY_MAP.len()
         );
-        GameSnapshot::load_with_resources(&bytes).unwrap();
+        let restored = GameSnapshot::load_with_resources(&bytes).unwrap();
+        assert!(restored.sim.bridge_state().is_none());
+        assert!(
+            restored
+                .sim
+                .resolved_terrain()
+                .is_none_or(|t| t.bridge_spans().is_none())
+        );
     });
 }
 

@@ -729,6 +729,10 @@ fn tank_repathing_around_a_deck_blocker_stays_on_the_bridge_layer() {
             "deck frame without on_bridge during the blocked crossing: {row:?}"
         );
     }
+    assert_eq!(
+        last.cell, span.approach_b,
+        "replanning must carry the tank past the parked friend to the far bank"
+    );
     println!(
         "T2-03: {rebuilds_while_on_deck} on-deck repath(s), 0 Ground-layered frames on stamped \
          cells, last cell {:?} (target {:?})",

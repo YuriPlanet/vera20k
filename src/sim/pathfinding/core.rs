@@ -915,6 +915,11 @@ pub trait SearchFootEntry {
         self.corridor_peer(pos, MovementLayer::Bridge)
     }
 
+    /// A friendly unit with no movement order on this particular deck.
+    fn parked_on_deck(&self, pos: (u16, u16), level: i16) -> bool {
+        self.deck_peer(pos, level) == Some(pos)
+    }
+
     /// Where any friendly driver on this layer is heading, including an
     /// allied player's and one ordered to an object rather than a cell.
     fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
@@ -1034,6 +1039,10 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn deck_peer(&self, pos: (u16, u16), level: i16) -> Option<(u16, u16)> {
         (**self).deck_peer(pos, level)
+    }
+    #[inline]
+    fn parked_on_deck(&self, pos: (u16, u16), level: i16) -> bool {
+        (**self).parked_on_deck(pos, level)
     }
     #[inline]
     fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
