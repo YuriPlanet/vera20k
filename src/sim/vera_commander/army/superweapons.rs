@@ -14,6 +14,7 @@ mod relocation;
 use relocation::{removal, sea_transfer};
 use super::tactics::friendly_infantry_in_3x3;
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::rules::superweapon_type::SuperWeaponKind;
 
 pub(in crate::sim::vera_commander) mod allied;
@@ -635,7 +636,7 @@ fn find_friendly_chrono_cluster(
     let mut best: Option<(usize, i64, usize, (u16, u16), Vec<u64>)> = None;
     // A ring with its middle slot still empty has no central anchor.
     let centers: BTreeSet<_> = vehicles.iter().flat_map(|u| grid::square(u.cell))
-        .filter(|&c| preferred || vehicles.iter().any(|u| u.cell == c)).collect();
+        .filter(|&c| prefer_strikers || vehicles.iter().any(|u| u.cell == c)).collect();
     for center in centers {
         // CRITICAL: Chronosphere kills infantry and organic units in the 3x3 box!
         if friendly_infantry_in_3x3(view, profiles, center) {
