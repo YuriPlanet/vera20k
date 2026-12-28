@@ -662,8 +662,7 @@ impl LobbyManager {
         if let Ok(r) = res {
             let st = r.status();
             let body = r.text().await;
-            // An answer can hang past a sign-out, and says nothing about the next sign-in.
-            if self.session.lock().await.as_ref().is_none_or(|sess| sess.token != token) {
+            if !self.signed_in_with(&token).await {
                 return Err("signed_out".to_string());
             }
             if st == reqwest::StatusCode::UNAUTHORIZED {

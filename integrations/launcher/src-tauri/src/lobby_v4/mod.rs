@@ -648,17 +648,17 @@ impl LobbyManager {
 
         let st = res.status();
         let body = res.text().await;
+        if !self.signed_in_with(&token).await {
+            return Err(CommandError::lasting("Not signed in to VERA 20000 Online."));
+        }
         if !st.is_success() {
             let txt = body.unwrap_or_default();
             let message = extract_api_error(st, &txt);
             emit_lobby_status_alert(app, st, &txt, &message);
-            // The room changed or lost a player without this launcher hearing
-            // of it, and a refusal brings no news. Until it reads them, the
-            // lobby refuses its every report, start and setting.
-            if matches!(
-                extract_error_code(&txt).as_deref(),
-                Some("stale_revision" | "player_not_in_room")
-            ) {
+            // The room is not as this launcher believes, and a refusal brings
+            // no news. Until it has read what it missed, the lobby refuses its
+            // every report, start and setting.
+            if st == reqwest::StatusCode::CONFLICT {
                 let _ = self.poll_events_once(app).await;
             }
             return Err(CommandError {
@@ -688,7 +688,7 @@ impl LobbyManager {
 
         {
             let mut guard = self.session.lock().await;
-            if let Some(sess) = guard.as_mut().filter(|sess| sess.token == token) {
+            if let Some(sess) = guard.as_mut() {
                 if new_cursor > sess.cursor {
                     sess.cursor = new_cursor;
                 }
@@ -795,6 +795,13 @@ impl LobbyManager {
         })
     }
 
+    /// Whether the session that sent a request is still the one signed in. An
+    /// answer can hang past a sign-out, and says nothing about the next sign-in.
+    async fn signed_in_with(&self, token: &str) -> bool {
+        let session = self.session.lock().await;
+        session.as_ref().is_some_and(|sess| sess.token == token)
+    }
+
     /// The last lobby event this launcher read on its session: a launched game reads on after it
     /// (`[Relay] Cursor`).
     async fn session_cursor(&self) -> Option<u64> {
@@ -842,6 +849,9 @@ impl LobbyManager {
             })?;
         let status = res.status();
         let body = res.text().await.unwrap_or_default();
+        if !self.signed_in_with(&token).await {
+            return Err(CommandError::lasting("Not signed in to VERA 20000 Online."));
+        }
         if !status.is_success() {
             return Err(CommandError {
                 message: extract_api_error(status, &body),
@@ -856,7 +866,7 @@ impl LobbyManager {
         let new_cursor = resume.cursor;
         {
             let mut guard = self.session.lock().await;
-            if let Some(sess) = guard.as_mut().filter(|sess| sess.token == token) {
+            if let Some(sess) = guard.as_mut() {
                 if new_cursor > sess.cursor {
                     sess.cursor = new_cursor;
                 }

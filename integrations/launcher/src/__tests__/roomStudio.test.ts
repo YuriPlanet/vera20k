@@ -388,7 +388,7 @@ describe('Host room settings', () => {
       expect(starts().map(([, start]) => (start as { revision: number }).revision)).toEqual([7, 8]);
     });
 
-    it('reports on the settings of a reopened room, which the lobby does not send again', async () => {
+    it.each([false, true])('reports on the settings of a reopened room, which the lobby does not send again (Start clicked at once: %s)', async (early) => {
       const rm = app.state.online.room;
       const members = rm.members;
       sequence += 2;
@@ -399,12 +399,27 @@ describe('Host room settings', () => {
           { sequence, kind: 'options', payload: settings(9) },
         ],
       });
+      if (early) await app.startOnlineRoomMatch();
       await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
-      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('options', expect.anything());
+      const sent = mocks.sendLobbyCommand.mock.calls.map(([operation]) => operation).filter((name) => name !== 'ladder');
+      expect(sent).toEqual([...(early ? ['options', 'options'] : ['options']), 'map_status', 'ready']);
       expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('ready', expect.objectContaining({ ready: true, revision: 9 }));
       tanyaIsReady(9);
       await app.startOnlineRoomMatch();
       expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('start', expect.objectContaining({ revision: 9 }));
+    });
+
+    it('keeps the newest settings when older ones arrive after them, until the next room', async () => {
+      const rm = app.state.online.room;
+      event('options', settings(9));
+      event('options', settings(8));
+      await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
+      expect(rm.revision).toBe(9);
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ revision: 8 }));
+      event('created', { channel: { name: 'Next room', kind: 41, max_users: 4 }, members: rm.members });
+      event('options', settings(1));
+      expect(rm.revision).toBe(1);
+      await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
     });
 
     it('sends settings that never reached the lobby before a start', async () => {
@@ -2808,6 +2823,7 @@ describe('Online Room Studio & protocol parity', () => {
     app.state.engine.ra2Dir = '/Games/RA2YR';
     rm.inRoom = true;
     rm.isHost = false;
+    rm.revision = 0;
     const sha = 'b'.repeat(64);
     const mapProbe = {
       version: '0.4.7:abc',

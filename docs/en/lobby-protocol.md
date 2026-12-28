@@ -77,8 +77,8 @@ caller's ([sign-in headers](#sign-in-headers)). A game in the lobby asks for the
 `kind=0` every 53.
 Clients poll at most once per second. Responses contain at most 256 events and
 256 KiB of UTF-8 JSON. A command's own events can wait for the next response when others were
-unread, and a refusal brings none: a client refused with 409 `stale_revision` or
-`player_not_in_room` polls at once for what it missed.
+unread, and a refusal brings none: a client refused with a 409 such as `stale_revision`
+polls at once for what it missed.
 `GET /v1/events/stream?after=<cursor>` with a WebSocket upgrade and the bearer (400
 without an upgrade) pushes the same replies as text frames, from `after` on,
 as soon as a request, ack or expiry adds events. Frames continue from the stream's last

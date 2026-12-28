@@ -38,7 +38,7 @@ Befehle und ihre Nutzlasten:
 | `watch` / `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
-| `ping` | `{}` (akzeptiert und ignoriert; nur ältere Spiele senden es) |
+| `ping` | `{}` (ändert nichts; der Launcher holt damit seine ungelesenen Ereignisse) |
 | `locales` | `{names:[name]}` |
 | `set_locale` | `{locale}` |
 | `buddies` | `{}` |

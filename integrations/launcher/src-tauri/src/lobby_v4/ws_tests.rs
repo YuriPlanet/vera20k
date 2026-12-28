@@ -107,6 +107,7 @@ fn a_refusal_for_missed_news_brings_that_news() {
     for (operation, code) in [
         ("map_status", "stale_revision"),
         ("start", "stale_revision"),
+        ("start", "not_ready"),
         ("options", "player_not_in_room"),
     ] {
         let lobby = lobby(
@@ -228,11 +229,13 @@ fn an_answer_that_outlasts_its_sign_in_leaves_the_next_one_alone() {
     for status in [200, 401, 409] {
         let launcher = LobbyManager::default();
         let signs_in_again = launcher.clone();
+        let mut answer = options(9, 8);
+        (answer["match_id"], answer["relay"]) = (json!("m1"), json!({}));
         let lobby = lobby(
             move |_| {
                 let mut session = block_on(signs_in_again.session.lock());
                 session.as_mut().unwrap().token = "next".to_string();
-                Some((status, options(9, 8)))
+                Some((status, answer.clone()))
             },
             Value::Null,
         );
@@ -243,8 +246,14 @@ fn an_answer_that_outlasts_its_sign_in_leaves_the_next_one_alone() {
         assert!(news.try_recv().is_err(), "{status}");
         assert_eq!(block_on(launcher.session_cursor()), Some(4), "{status}");
 
+        *block_on(launcher.session.lock()) = Some(session(lobby.clone(), 4));
+        assert!(block_on(launcher.send_command(app.handle(), "chat", json!({}))).is_err());
+        assert!(news.try_recv().is_err(), "{status}");
+        assert_eq!(block_on(launcher.session_cursor()), Some(4), "{status}");
+
         *block_on(launcher.session.lock()) = Some(session(lobby, 4));
-        let _ = block_on(launcher.send_command(app.handle(), "chat", json!({})));
+        assert!(block_on(launcher.resume_match(app.handle(), "m1")).is_err());
+        assert!(news.try_recv().is_err(), "{status}");
         assert_eq!(block_on(launcher.session_cursor()), Some(4), "{status}");
     }
 }

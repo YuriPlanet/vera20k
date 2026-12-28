@@ -771,9 +771,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       // report on the ones this publication found there, such as a reopened room's.
       const me = state.online.nickname || state.user.name;
       const checked = rm.localSync ? rm.localSync === 'syncing' || rm.localSync === 'downloading' : rm.mapStatusMap[me] === 1;
-      if (rm.hostOptions === payload && accepted && accepted === announcedOptions && !checked) {
-        rm.hostOptions = accepted;
-        void syncGuestMapAndReady(rm.revision, accepted, true);
+      if (rm.hostOptions === payload && announcedOptions && !checked) {
+        rm.hostOptions = announcedOptions;
+        void syncGuestMapAndReady(rm.revision, announcedOptions, true);
       }
       if (upload && pendingHostUpload === upload) await uploadPendingMap();
     } catch (err) {
@@ -2146,7 +2146,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             rm.roomEdition = 'yr';
             if (ev.kind === 'created' || ev.kind === 'joined') {
               rm.officialRuleset = null;
+              rm.revision = 0;
               rm.hostOptions = null;
+              announcedOptions = null;
               rm.roomProbe = null;
               rm.autoReady = true;
               if (ev.kind === 'joined' || (!rm.isQuickMatch && rm.seedFromHostOptions)) {
@@ -2565,10 +2567,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         );
         structuralDirty = true;
       } else if (ev.kind === 'options') {
+        const rm = state.online.room;
         const rev = Number(p.revision ?? 0);
+        if (rev < rm.revision) continue; // Overtaken on the way by newer settings.
         const optsObj = (p.options || {}) as Record<string, unknown>;
         announcedOptions = optsObj;
-        const rm = state.online.room;
         rm.officialRuleset =
           p.official_ruleset && typeof p.official_ruleset === 'object'
             ? (p.official_ruleset as Record<string, unknown>)
