@@ -164,19 +164,13 @@ fn ice_surface(
             }
         }
     }
-    // A compact break fits in a 2x2 block. A turn can span three rows
-    // or columns with just four wet cells, including diagonal neighbours.
-    // Keep both masks on a channel so the shader can distinguish the
-    // cliff or snow bank from the ice on the opposite side.
+    // On a broken tile the rim follows every dry neighbour. Leaving a
+    // cliff out of the mask lets the water reach the straight edge of
+    // its diamond. Keep the actual snow and cliff art on the dry side.
     if water_uv != 0 {
-        let spans_x = water & 0b001_001_001 != 0 && water & 0b100_100_100 != 0;
-        let spans_y = water & 0b000_000_111 != 0 && water & 0b111_000_000 != 0;
-        if !spans_x && !spans_y {
-            sheet = !water & 0x1ff;
-            water_uv = 0;
-        }
+        sheet = !water & 0x1ff;
     }
-    if sheet == 0 && water_uv == 0 {
+    if sheet == 0 {
         return DrawState::default();
     }
     // Distance to snow at shared vertices, in half-cell steps. Across an
@@ -213,6 +207,14 @@ fn ice_surface(
     } else {
         0
     };
+    // A compact break fits in a 2x2 block. On longer runs or wide
+    // openings the same loose chips repeat on every exposed edge.
+    // Supply the open-water tile from the matching ice family there.
+    let through = water & 0b000_101_000 == 0b000_101_000
+        || water & 0b010_000_010 == 0b010_000_010;
+    if !through && water.count_ones() <= 4 {
+        water_uv = 0;
+    }
     DrawState {
         remap_row: sheet | (water << 9) | (cracked << 18) | (weak << 27),
         fx_flags: water_uv,

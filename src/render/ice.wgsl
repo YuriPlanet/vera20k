@@ -217,11 +217,10 @@ fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f,
         vec2f(0.0), vec2f(1.0));
     let x = ice_weights(uv.x);
     let y = ice_weights(uv.y);
-    let sheet_weight = ice_tile_weight(mask, x, y);
+    let cover = ice_tile_weight(mask, x, y);
     let channel = ice_uvs.z >= 0.0;
-    if (sheet_weight < 0.002 && !channel) { return base; }
+    if (cover < 0.002 && !channel) { return base; }
     let water = ice_tile_weight(mask >> 9u, x, y);
-    let cover = select(sheet_weight, 1.0 - water, channel);
     // Confine dark undercuts to open tiles so a stray shadow on a
     // neighbouring solid tile cannot show through beyond the lip.
     let opening = (mask & (16u << 9u)) != 0u;
@@ -236,7 +235,6 @@ fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f,
     let fleck = ice_noise(p / vec2f(4.0, 3.0)) - 0.5;
     var edge = 1.0;
     var below = base;
-    var bank_ice = 0.0;
     if (channel && cover < 0.5) {
         // Keep the facets of a larger piece together. Smaller grain can
         // chip the bank without cutting every loose floe into specks.
@@ -252,27 +250,13 @@ fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f,
             let lip = smoothstep(0.302, 0.398, cover + roughness * 0.52);
             edge = max(lip, loose) * smoothstep(0.25, 0.329, cover);
         }
-    }
-    // Where the channel meets land, carry snow a few pixels past the
-    // projecting corners. Use the continuous dry-land weight, even
-    // where the tile artwork has dark water right up to its boundary.
-    if (channel) {
-        let dry = cover - sheet_weight;
-        let shore = dry - 0.42 * sheet_weight;
-        if (shore > 0.0) {
-            let contact = smoothstep(0.0, 0.115, shore);
-            let line = shore + mid * 0.078 + chips * 0.124 + fleck * 0.074;
-            let snow_lip = smoothstep(0.132, 0.224, line);
-            edge = mix(edge, max(snow_lip, edge * 0.22), contact);
-            bank_ice = contact * smoothstep(0.02, 0.31, snow_lip);
-        }
         if (edge < 1.0) {
             below = ice_terrain(ice_uvs.zw, local, base);
             if (edge == 0.0) { return below; }
         }
     }
     // Let the shadow of each floe disappear with its bright face.
-    if (opening && value <= 0.32 && bank_ice == 0.0) { return mix(below, base, edge); }
+    if (opening && value <= 0.32) { return mix(below, base, edge); }
     let surface = select(cover, cover + water, lake);
     let near_water = smoothstep(0.002, 0.10, water);
     let bank = mix(mix(snow.x, snow.y, uv.x), mix(snow.z, snow.w, uv.x), uv.y);
@@ -372,32 +356,6 @@ fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f,
         let dust = smoothstep(0.51, 0.76, depth);
         let slope = clamp((layer.z - layer.y) * 3.8, -1.0, 1.0);
         let crest = crust + vec3f(0.062, 0.055, 0.037) * slope;
-        // Snow scatters the light. Clear stretches catch a broad, cool
-        // reflection fixed to the ice, fading out at cracks and open water.
-        let bare = exposed * (1.0 - dust) * (1.0 - shelter) * (1.0 - near_water)
-            * (1.0 - damage);
-        if (bare > 0.0 && (mask & 16u) != 0u) {
-            let plane = vec2f(p.x - p.y * 0.56, p.y + p.x * 0.21);
-            let sky = ice_noise(plane / vec2f(128.0, 24.0));
-            let sheen = smoothstep(0.53, 0.86, sky + mid * 0.14 + wisp * 0.16);
-            let light = vec3f(-1.0, 5.5, 12.0) + vec3f(21.0, 20.0, 16.0) * sheen;
-            sheet += light * (bare / 255.0);
-
-            // Long facets catch the sky, with thinner, broken highlights
-            // at the same angle. Sample in world space so they never blink.
-            let facet = vec2f(p.x - 0.3 * p.y, p.y + 0.155 * p.x);
-            let reflect_dir = facet + vec2f(6.0 * mid, 4.0 * mid + 1.5 * chips + 8.0 * cloud);
-            let window = ice_noise(reflect_dir / vec2f(166.0, 32.0));
-            let band = ice_noise(reflect_dir / vec2f(88.0, 6.8));
-            let ridge = ice_noise((facet + vec2f(78.0,0.6 * chips + 3.0 * cloud)) / vec2f(37.0, 1.55));
-            let facet_light = smoothstep(0.43, 0.85, window + (band - 0.5) * 0.37);
-            let stripe = smoothstep(0.53, 0.88, band + (window - 0.46) * 0.50 + fleck * 0.06);
-            let glint = smoothstep(0.62, 0.91, ridge + 0.18 * (band - 0.45))
-                * smoothstep(0.33, 0.76, window + 0.17 * mid) * grain_scale;
-            let shine = facet_light * 0.32 + stripe * 0.30 + glint * 0.57;
-            let gleam = mix(vec3f(0.871, 0.948, 0.989), vec3f(1.0), max(glint, stripe * 0.85));
-            sheet = mix(sheet, gleam, min(0.92, shine * bare));
-        }
         let shadow = smoothstep(0.63, 0.84, layer.y) * (1.0 - dust);
         sheet -= vec3f(0.078, 0.065, 0.043) * shadow * exposed;
         let drift_cover = mix(0.41 + deposit * 0.43, 1.0, shelter);
@@ -407,12 +365,12 @@ fn frozen_lake(base: vec3f, mask: u32, snow: vec4f, origin: vec2f, local: vec2f,
     // Keep the chips tight to the waterline. A tank's trail of
     // cracked ice can extend farther, independently of the opening.
     let lip = smoothstep(0.38, 0.57, water);
-    let relief = mix(max(damage, lip), 0.18, bank_ice);
+    let relief = max(damage, lip);
     if (relief > 0.0) {
         sheet = mix(sheet, ice_relief(sheet, base), relief);
     }
 
-    let ice = select(1.0, max(bank_ice, smoothstep(0.32, 0.54, value)), opening);
+    let ice = select(1.0, smoothstep(0.32, 0.54, value), opening);
     let opacity = smoothstep(0.002, 0.235, surface + (chips + fleck) * min(0.115, surface * 0.8));
     let rim = mix(base, clamp(sheet, vec3f(0.0), vec3f(1.0)), opacity * ice);
     return mix(below, rim, edge);
