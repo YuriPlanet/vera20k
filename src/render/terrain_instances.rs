@@ -651,6 +651,63 @@ mod tests {
     }
 
     #[test]
+    fn thin_ice_and_cracks_remain_distinguishable_on_both_sides_of_a_join() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        use crate::rules::ice_rules::IceRules;
+        let tiles = IceTiles {
+            ice: [4096, 4160, 4224],
+            water: 100,
+            shore: 200,
+        };
+        let live = test_grid(9, 9, |x, y| {
+            let mut c = test_flat_cell(x, y);
+            c.final_tile_index = match (x, y) {
+                (4, 4) => tiles.thin_ice_tile(),
+                (5, 4) => tiles.ice[0] + 16,
+                _ => tiles.ice[0],
+            };
+            c
+        });
+        let ice = IceRules {
+            variable_strength: true,
+            thin_ice_frames: 625,
+            ..IceRules::default()
+        };
+        for (x, thin, crack) in [(4, 16, 32), (5, 8, 16)] {
+            let c = cell(x, 4, 0);
+            let packed = ice_surface(&live, tiles, &c, ice.strength_pattern(1), [0; 3]).remap_row;
+            assert_eq!(packed & 511, 511 ^ thin);
+            assert_eq!((packed >> 18) & 511, thin | crack);
+            let ordinary = ice_surface(&live, tiles, &c, None, [0; 3]).remap_row;
+            assert_eq!(ordinary & 511, 511);
+            assert_eq!((ordinary >> 18) & 511, crack);
+        }
+    }
+
+    #[test]
+    fn diagonal_ice_tips_get_a_water_underlay_only_with_an_opposite_bank() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        let tiles = IceTiles {
+            ice: [4096, 4160, 4224],
+            water: 100,
+            shore: 200,
+        };
+        for coast in [false, true] {
+            let live = test_grid(9, 9, |x, y| {
+                let mut c = test_flat_cell(x, y);
+                c.final_tile_index = match (x, y) {
+                    (2, 2) if coast => tiles.water,
+                    (2, 4) | (3, 3) | (4, 2) | (3, 4) | (4, 3) => tiles.ice[0] + 18,
+                    _ => tiles.ice[0],
+                };
+                c
+            });
+            let draw = ice_surface(&live, tiles, &cell(4, 4, 0), None, [13, 14, 15]);
+            assert_eq!(draw.fx_flags, if coast { 0 } else { 13 });
+        }
+    }
+
+    #[test]
     fn missing_sprites_and_live_replacements_keep_smudge_cuts_aligned() {
         use crate::map::resolved_terrain::{test_flat_cell, test_grid};
         let grid = grid(vec![cell(3, 1, 2), cell(1, 3, 1), cell(2, 2, 3)]);

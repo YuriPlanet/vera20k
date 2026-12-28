@@ -1124,7 +1124,7 @@ impl Simulation {
         if crossing && self.foot_mark_put(id, rules, registry) {
             observe(self, id, TrackWorldEvent::MarkPut);
         }
-        if crossing && rules.general.ice.variable_strength && paid != Some(TrackFamily::Drive) {
+        if crossing && rules.general.ice.ship_channels && paid != Some(TrackFamily::Drive) {
             self.cut_ship_channel(id, old, rules, registry, effects);
         }
         if let Some(target) = pre_entry_cell {

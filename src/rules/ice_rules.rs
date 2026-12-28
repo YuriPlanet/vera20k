@@ -29,6 +29,8 @@ pub struct IceRules {
     pub breaking_weight: SimFixed,
     /// Opt-in, seeded patches of weak ice and a per-entry collapse roll.
     pub variable_strength: bool,
+    /// The ruleset has a dedicated movement column for icebreaking ships.
+    pub ship_channels: bool,
     /// `[AudioVisual] IceCrackSounds=`, the Voc list at Rules+0x648
     /// (ReadAudioVisual 0x66b550..0x66b596; Firestorm 2.0 Rules+0x378), bound
     /// with the other Rules sounds once the sound registry is loaded.
@@ -48,6 +50,7 @@ impl Default for IceRules {
             cracking_weight: weight(CRACKING_WEIGHT),
             breaking_weight: weight(BREAKING_WEIGHT),
             variable_strength: false,
+            ship_channels: false,
             crack_sounds: Vec::new(),
         }
     }
@@ -59,7 +62,7 @@ fn weight(value: f64) -> SimFixed {
 }
 
 impl IceRules {
-    /// ReadAudioVisual's two scalars, read whether or not `[General]` exists.
+    /// The timing keys apply whether or not the map supplies `[General]`.
     pub(crate) fn read_audio_visual(&mut self, audio_visual: &IniSection) {
         self.growth_rate = audio_visual.read_double("IceGrowthRate", self.growth_rate);
         self.solidify_frame_time =
@@ -93,11 +96,17 @@ impl IceRules {
     /// separate speed column so the actual cell checks still reject land
     /// and light boats can only follow channels that are already open.
     pub(crate) fn prepare_ship_routes(
-        &self,
+        &mut self,
         objects: &mut [ObjectType],
         terrain: &mut TerrainRules,
     ) {
-        if !self.variable_strength {
+        // Some mods give FloatBeach its own units. Keep their costs and
+        // routes intact instead of silently turning them into icebreakers.
+        if !self.variable_strength
+            || objects
+                .iter()
+                .any(|ty| ty.speed_type == SpeedType::FloatBeach)
+        {
             return;
         }
         let mut has_breaker = false;
@@ -115,6 +124,7 @@ impl IceRules {
         }
         if has_breaker {
             terrain.prepare_icebreaker_speeds();
+            self.ship_channels = true;
         }
     }
 }

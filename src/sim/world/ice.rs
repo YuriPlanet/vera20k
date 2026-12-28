@@ -164,6 +164,7 @@ impl ExplosionIce {
 /// its publication.
 struct IceRun {
     tiles: IceTiles,
+    individual_recovery: bool,
     thin_tile: Option<i32>,
     /// MapClass+0xDC, the coordinates Recalc_Ice recalculates. Update_Ice,
     /// Smooth and Edge move each one they touch to its end. Every caller
@@ -182,6 +183,7 @@ impl IceRun {
         let ice = &rules.general.ice;
         Self {
             tiles,
+            individual_recovery: ice.variable_strength,
             thin_tile: (ice.variable_strength && ice.thin_ice_frames > 0)
                 .then(|| tiles.thin_ice_tile()),
             dirty: Vec::new(),
@@ -302,6 +304,13 @@ fn smooth_ice(
             tiles.smooth_open(ice_tile(resolved_terrain.as_ref(), offset(coord, step)))
         })
         .fold(0, |mask, (_, bit)| mask | bit);
+    // A lone solid cell has four open sides. Base + 1 + 15 aliases
+    // cracked ice, which would leave it permanently weak with no timer.
+    let mask = if run.individual_recovery && mask == 15 {
+        0
+    } else {
+        mask
+    };
     if tiles.smooth_settled(tile, mask) {
         return;
     }
@@ -373,7 +382,8 @@ fn update_ice(
     let tiles = run.tiles;
     let mut tile = ice_tile(resolved_terrain.as_ref(), coord);
     run.touch(coord);
-    if tiles.is_base(tile)
+    if !run.individual_recovery
+        && tiles.is_base(tile)
         && [0, 2, 4, 6].into_iter().any(|dir| {
             tiles.is_shore(ice_tile(
                 resolved_terrain.as_ref(),
@@ -590,7 +600,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        if !rules.general.ice.variable_strength {
+        if !rules.general.ice.ship_channels {
             return;
         }
         let Some(tiles) = ice_tiles(self.map.resolved_terrain.as_ref()) else {

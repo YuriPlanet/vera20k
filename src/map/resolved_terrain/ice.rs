@@ -257,6 +257,21 @@ impl ResolvedTerrainGrid {
         self.ice_catalog.as_ref().map(|catalog| catalog.tiles)
     }
 
+    /// A ship can cut the destination or one connecting cell when
+    /// moving diagonally. Even an arrival in water can need the latter.
+    /// The ordered movement pass chooses the free side of a corner.
+    pub fn ship_step_touches_ice(&self, from: (u16, u16), to: (u16, u16)) -> bool {
+        let Some(tiles) = self.ice_tiles() else {
+            return false;
+        };
+        let frozen =
+            |x: u16, y: u16| tiles.is_smoothed_family(self.ice_tile_at((x as i16, y as i16)));
+        frozen(to.0, to.1)
+            || (from.0.abs_diff(to.0) == 1
+                && from.1.abs_diff(to.1) == 1
+                && (frozen(from.0, to.1) || frozen(to.0, from.1)))
+    }
+
     /// Tiles the ice chain may write at runtime, for the atlas pre-load;
     /// empty when the map runs no ice.
     pub fn ice_atlas_tiles(&self) -> Vec<u16> {

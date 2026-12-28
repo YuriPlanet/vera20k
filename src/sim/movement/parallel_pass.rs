@@ -1948,12 +1948,11 @@ impl TrackStep {
             // Cutting ice changes terrain, occupancy and the navigation grid.
             // Let the ordered track visit own just these ship crossings.
             if self.family == TrackFamily::Ship
-                && view.entry.rules.general.ice.variable_strength
-                && view.entry.terrain.is_some_and(|terrain| {
-                    terrain.ice_tiles().is_some_and(|tiles| {
-                        tiles.is_smoothed_family(terrain.ice_tile_at((new_cell.0 as i16, new_cell.1 as i16)))
-                    })
-                })
+                && view.entry.rules.general.ice.ship_channels
+                && view
+                    .entry
+                    .terrain
+                    .is_some_and(|terrain| terrain.ship_step_touches_ice(old_cell, new_cell))
             {
                 return None;
             }
