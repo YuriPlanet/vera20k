@@ -109,7 +109,6 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::movement::state::LowBridgeTubeMovementState> {
         self.store.low_bridge_tube_state_at(self.slot)
     }
-    }
 }
 
 impl EntityStore {
