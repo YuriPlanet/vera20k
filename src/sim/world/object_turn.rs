@@ -1658,6 +1658,7 @@ impl Simulation {
         self.substrate
             .occupancy
             .sync_entity_slots(&self.substrate.entities);
+        self.substrate.occupancy.clear_expired_links();
         // Bind types and refresh the map before any worker takes a
         // read-only view. No new names or cell changes land during planning.
         self.interner.cover_types(rules);
