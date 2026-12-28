@@ -54,6 +54,17 @@ fn apply(
         .iter()
         .flat_map(|row| span.lanes(row.ordinal).map(|(_, point)| point))
         .collect();
+    // Cell targets aim at the highest standing deck. A hit or a hut charge
+    // can remove several lanes, some still covered by an upper span.
+    let mut aimed_cells = Vec::new();
+    if !matches!(change, Change::Restore) {
+        aimed_cells.extend(points.iter().copied().filter(|&p| {
+            spans
+                .decks(p)
+                .next_back()
+                .is_some_and(|d| d.section.span == id)
+        }));
+    }
     let collapsed = match change {
         Change::Hit(s, force) => terrain.damage_span_section(s, force),
         Change::Cut(_) => {
@@ -122,6 +133,9 @@ fn apply(
             sim, rules, point, span.level, effects,
         );
     }
+    for (x, y) in aimed_cells {
+        sim.stop_all_targeting_target(TargetKind::Cell(x, y), rules, effects);
+    }
     true
 }
 
@@ -178,17 +192,11 @@ pub(super) fn hit(
             return Some(false);
         }
     }
-    let collapsed = apply(
+    Some(apply(
         sim,
         rules,
         deck.section.span,
         Change::Hit(deck.section, force),
         effects,
-    );
-    if collapsed {
-        // A force-fire target is a cell with no elevation. Leaving it active
-        // would let the next shot land on the surviving deck or the ground.
-        sim.stop_all_targeting_target(TargetKind::Cell(point.0, point.1), rules, effects);
-    }
-    Some(collapsed)
+    ))
 }

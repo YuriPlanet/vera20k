@@ -37,7 +37,7 @@ pub fn crossing_fixture() -> (
     house.set_player_control_for_test(true);
     sim.houses.register(house);
     let ini = IniFile::from_str(
-        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,13,18,19,18,4\n2=Wood,Y,16,14,16,21,8",
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,13,18,19,18,4\n2=Wood,Y,16,14,16,21,8\n[VERABridgeHuts]\n0=12,15,1,Start",
     );
     let t = sim.map.resolved_terrain.as_mut().unwrap();
     for (x, y, z) in [(12, 18, 4), (20, 18, 4), (16, 13, 8), (16, 22, 8)] {

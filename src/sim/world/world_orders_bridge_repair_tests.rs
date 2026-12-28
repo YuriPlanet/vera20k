@@ -371,21 +371,31 @@ fn elevated_bridge_stale_order_does_not_redirect_to_other_deck() {
     );
 }
 
+fn tank_aiming_at(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    (x, y): (u16, u16),
+    (rx, ry): (u16, u16),
+) -> u64 {
+    let tank = sim
+        .spawn_object("MTNK", "Americans", x, y, 0, rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(tank)
+        .unwrap()
+        .set_for_test(Some(crate::sim::combat::TargetKind::Cell(rx, ry)));
+    tank
+}
+
 #[test]
 fn elevated_bridge_force_fire_detaches_only_when_the_targeted_deck_breaks() {
     use super::bridge_orchestrator::apply_bridge_damage_events;
     use crate::sim::bridge_state::BridgeDamageEvent;
     use crate::sim::combat::TargetKind;
     let (mut sim, rules, _) = crossing_fixture();
-    let tank = sim
-        .spawn_object("MTNK", "Americans", 16, 13, 0, &rules)
-        .unwrap();
-    let target = TargetKind::Cell(16, 18);
-    sim.substrate
-        .entities
-        .attack_target_mut_for_test(tank)
-        .unwrap()
-        .set_for_test(Some(target));
+    let tank = tank_aiming_at(&mut sim, &rules, (16, 13), (16, 18));
+    let nearby = tank_aiming_at(&mut sim, &rules, (12, 18), (15, 18));
     let mut hit = BridgeDamageEvent {
         rx: 16,
         ry: 18,
@@ -399,21 +409,60 @@ fn elevated_bridge_force_fire_detaches_only_when_the_targeted_deck_breaks() {
         assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
         assert_eq!(
             sim.substrate.entities.attack_target(tank).unwrap().target(),
-            Some(target)
+            Some(TargetKind::Cell(16, 18))
         );
     }
     assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
-    assert!(
-        sim.substrate
-            .entities
-            .attack_target(tank)
-            .unwrap()
-            .target()
-            .is_none()
-    );
+    assert_eq!(sim.substrate.entities.attack_target_of(tank), None);
+    assert_eq!(sim.substrate.entities.attack_target_of(nearby), None);
     let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     assert_eq!(terrain.deck_at_level((16, 18), 8), None);
     assert_eq!(terrain.deck_at_level((16, 18), 4), Some(4));
+}
+
+#[test]
+fn elevated_bridge_lower_collapse_keeps_force_fire_on_the_standing_upper_deck() {
+    use super::bridge_orchestrator::{
+        apply_bridge_damage_events, dispatch_bridge_collapse_from_hut,
+    };
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::combat::TargetKind;
+    for sabotage in [false, true] {
+        let (mut sim, rules, _) = crossing_fixture();
+        let upper = tank_aiming_at(&mut sim, &rules, (16, 13), (16, 18));
+        let lower = tank_aiming_at(&mut sim, &rules, (12, 18), (13, 18));
+        if sabotage {
+            assert!(dispatch_bridge_collapse_from_hut(
+                &mut sim,
+                &rules,
+                (12, 15)
+            ));
+        } else {
+            let hit = BridgeDamageEvent {
+                rx: 16,
+                ry: 18,
+                damage: 301,
+                warhead_ref: sim.interner.intern("SA"),
+                is_ion_cannon: true,
+                impact_z_leptons: 416,
+            };
+            assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+        }
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        assert_eq!(terrain.deck_at_level((16, 18), 4), None);
+        assert_eq!(
+            crate::sim::projectile::cell_target_coord(Some(terrain), 16, 18).z,
+            832
+        );
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(upper),
+            Some(TargetKind::Cell(16, 18))
+        );
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(lower),
+            (!sabotage).then_some(TargetKind::Cell(13, 18))
+        );
+    }
 }
 
 fn start_lower_crossing(
