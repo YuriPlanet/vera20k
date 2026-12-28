@@ -268,7 +268,13 @@ pub(super) fn pull_back(
             id
         } else {
             let (id, next) = waiting_pads[&u.cell];
-            if next == u.id || u.in_team || actor.seldom.radio_contacts.iter_live().next().is_some()
+            if next == u.id {
+                continue;
+            }
+            // Until the blocker actually moves, Enter can route the
+            // next patient to a temporary cell and leave it stranded.
+            used.insert(id);
+            if u.in_team || actor.seldom.radio_contacts.iter_live().next().is_some()
                 || !matches!(orders.duty_of(state, u.id), None | Some(Duty::Service | Duty::Guard | Duty::Rally))
             {
                 continue;
@@ -504,8 +510,12 @@ pub(super) fn pull_back(
         });
 
         let naval = u.kind == Kind::Naval || p.naval;
-        let waiting = queue.get(&u.id).copied().filter(|&(id, _, _)|
-            bays.iter().any(|(b, sea, _)| b.id == id && *sea == naval && fire(b.cell,p) == 0
+        // An enemy crossing the edge of the bay's safety margin can
+        // interrupt admission without endangering the actual waiting spot.
+        // Keep seniority there. Never create a new line at an exposed bay.
+        let waiting = queue.get(&u.id).copied().filter(|&(id, _, at)|
+            bays.iter().any(|(b, sea, _)| b.id == id && *sea == naval
+                && (fire(b.cell,p) == 0 || (fire(at,p) == 0 && fire(u.cell,p) == 0))
                 && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim,r,b.cell,4)))
             || mechanics.iter().any(|(m, kit)| m.id == id && kit.repair[p.armor] > 0
                 && (!naval || !p.underwater) && distance_sq(m.cell, u.cell) <= 64 * 64));
@@ -657,7 +667,13 @@ pub(super) fn pull_back(
                 Some(m)
             }))
             .min_by_key(|b| line_key(loads.get(&b.id).copied().unwrap_or(0),
-                waiting.map(|q| q.0), b.id, distance_sq(u.cell, b.cell)));
+                waiting.map(|q| q.0), b.id, distance_sq(u.cell, b.cell)))
+            // Prefer any safe provider. Only an existing patient may
+            // wait outside a threatened bay. Enter still checks its fire.
+            .or_else(|| {
+                let (id, _, _) = waiting?;
+                bays.iter().find(|(b, _, _)| b.id == id).map(|&(b, _, _)| b)
+            });
         let bay = bays
             .iter()
             .filter(|(b, sea, e)| {
@@ -1102,6 +1118,9 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
             let mut out = Orders::new(here.owner, 1200, 1200);
             pull_back(&sim, &rules, &here, &profiles, &mut q, &mut out);
             assert_eq!(q.orders.get(&id).map(|o| o.kind), busy.then_some(MOVE));
+            if busy {
+                assert_eq!(q.repair_queue[&view.own[index].id].1, 900);
+            }
         }
     }
     // A full vehicle on guard kept the depot reserved while aircraft waited.
@@ -1277,7 +1296,25 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert!(uses_depot(&view));
     view.seen[0].cargo.push(sim.interner().get("RIFLE").unwrap());
     assert!(!uses_depot(&view));
+    // The armed post covers the depot but cannot reach the patient on
+    // the far side. Do not make the waiting tank rally between scans.
+    let mut paused = ArmyState::default();
+    let here = (27, 22);
+    view.own[2].cell = here;
+    paused.repair_queue.insert(80, (depot, 30, here));
+    for frame in [150, 300, 450] {
+        view.frame = frame;
+        let mut orders = Orders::new(view.owner, frame.into(), frame);
+        let held = pull_back(&sim, &rules, &view, &profiles, &mut paused, &mut orders);
+        assert!(held.contains(&80));
+        assert_eq!(paused.repair_queue[&80], (depot, 30, here));
+        assert!(!paused.orders.contains_key(&80));
+    }
     view.seen.clear();
+    view.frame = 480;
+    pull_back(&sim, &rules, &view, &profiles, &mut paused, &mut Orders::new(view.owner, 480, 480));
+    assert_eq!(paused.orders[&80].kind, ENTER);
+    assert!(!paused.repair_queue.contains_key(&80));
     view.own[3].mission = Some(MissionType::Attack);
     view.own[2].kind = Kind::Air;
     let mut state = ArmyState::default();
