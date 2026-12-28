@@ -723,13 +723,31 @@ pub fn resources_for(
     String,
 > {
     let resources = match active {
-        Some(active) => crate::assets::asset_manager::mod_resources_for_media(
-            &active.dir,
-            &active.definition,
-            base,
-            media_mode,
-        )
-        .map_err(|error| format!("{}: {error}", active.title))?,
+        Some(active) => {
+            let mut resources = crate::assets::asset_manager::mod_resources_for_media(
+                &active.dir,
+                &active.definition,
+                base,
+                media_mode,
+            )
+            .map_err(|error| format!("{}: {error}", active.title))?;
+            // Multi-Mod stacks that layer mods onto a ClientInstall base (such
+            // as Mental Omega) emit synthesized [Files]/[Archives]/[Extensions]
+            // in the staged mod.ini, which makes mod_resources_for_media skip
+            // ClientInstall auto-discovery. Preserve the staged ClientInstall
+            // catalog so client maps, modes, and campaigns stay available.
+            if resources.client_install.is_none()
+                && active
+                    .folder
+                    .starts_with(crate::util::multi_mod_manifest::COMPOSITE_KEY_PREFIX)
+                && let Some(client) =
+                    crate::assets::client_install::ClientInstall::read(&active.dir)
+                        .map_err(|error| format!("{}: {error}", active.title))?
+            {
+                resources.client_install = Some(std::sync::Arc::new(client));
+            }
+            resources
+        }
         None => ResourceConfig::from_ini(base.clone()),
     };
     let setting = resources

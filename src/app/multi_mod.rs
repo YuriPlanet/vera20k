@@ -267,13 +267,7 @@ pub fn compose_in(
         root
     };
 
-    stage_stack(
-        &sources,
-        &stage_root,
-        is_ra2_stack,
-        &expansion_prefix,
-        client_count == 1,
-    )?;
+    stage_stack(&sources, &stage_root, is_ra2_stack, &expansion_prefix)?;
 
     let merged_title = compose_title(&sources);
     let merged_definition = ModDefinition::read(&stage_root)?;
@@ -307,10 +301,11 @@ fn compose_title(sources: &[SourceMod]) -> String {
 }
 
 fn resolve_expansion_prefix(sources: &[SourceMod], is_ra2_stack: bool) -> String {
+    let stock_yr = ArchiveNames::default().expansion_prefix;
     let default = if is_ra2_stack { "expand" } else { "expandmd" };
     for source in sources.iter().rev() {
         let prefix = source.resources.archives.expansion_prefix.trim();
-        if !prefix.is_empty() {
+        if !prefix.is_empty() && !prefix.eq_ignore_ascii_case(&stock_yr) {
             return prefix.to_ascii_lowercase();
         }
     }
@@ -490,6 +485,39 @@ fn ares_include_names(bytes: &[u8]) -> Vec<String> {
                 out.push(target.to_owned());
             }
         }
+    }
+    out
+}
+
+/// Remove entries inside `[$Include]` or `[#include]` sections whose value
+/// matches `target_name` (case-insensitively), so an addon layered on top of a
+/// custom base root (e.g. `rulesmo.ini`) does not re-include stock `rulesmd.ini`
+/// over the base mod.
+fn strip_include_target(bytes: &[u8], target_name: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut in_include = false;
+    for chunk in bytes.split_inclusive(|&b| b == b'\n') {
+        let trimmed = chunk
+            .split(|&b| b == b';')
+            .next()
+            .unwrap_or_default()
+            .trim_ascii();
+        if let Some(rest) = trimmed.strip_prefix(b"[").and_then(|s| s.strip_suffix(b"]")) {
+            let section = rest.trim_ascii();
+            in_include = section.eq_ignore_ascii_case(b"$Include")
+                || section.eq_ignore_ascii_case(b"#include");
+            out.extend_from_slice(chunk);
+            continue;
+        }
+        if in_include
+            && let Some(pos) = trimmed.iter().position(|&b| b == b'=')
+            && trimmed[pos + 1..]
+                .trim_ascii()
+                .eq_ignore_ascii_case(target_name.as_bytes())
+        {
+            continue;
+        }
+        out.extend_from_slice(chunk);
     }
     out
 }
@@ -768,10 +796,10 @@ fn stage_stack(
     stage_root: &Path,
     is_ra2_stack: bool,
     expansion_prefix: &str,
-    has_single_client_install: bool,
 ) -> Result<(), String> {
     let all_pure_additions = sources.iter().all(|m| m.pure_additions);
     let any_pure_additions = sources.iter().any(|m| m.pure_additions);
+    let client_mod = sources.iter().find(|m| m.has_client_install);
 
     // Track per-mod top-level files claimed by specialized handlers.
     let mut handled_root_files: Vec<HashSet<String>> = vec![HashSet::new(); sources.len()];
@@ -786,18 +814,31 @@ fn stage_stack(
 
     // 1. Core INI root slots (staged writes deferred until after Step 3 so
     // earlier mods' loose files cannot overwrite core roots or normalized includes).
-    let mut merged_files = IniRootConfig::default();
-    let mut emit_files_section = sources.iter().any(|m| m.definition.declares_loading());
+    let mut merged_files = client_mod
+        .map(|m| m.resources.ini.clone())
+        .unwrap_or_default();
+    let client_has_custom_files = client_mod.is_some_and(|m| {
+        let ini = &m.resources.ini;
+        ini.profile == IniProfile::Custom
+            || ini.theater_suffix.is_some()
+            || CORE_SLOTS.iter().any(|slot| (slot.get)(ini).is_some())
+    });
+    let mut emit_files_section =
+        client_has_custom_files || sources.iter().any(|m| m.definition.declares_loading());
     if is_ra2_stack {
         merged_files.profile = IniProfile::Custom;
-        merged_files.rules = Some("rules.ini".to_owned());
-        merged_files.art = Some("art.ini".to_owned());
-        merged_files.ai = Some("ai.ini".to_owned());
+        merged_files.rules.get_or_insert_with(|| "rules.ini".to_owned());
+        merged_files.art.get_or_insert_with(|| "art.ini".to_owned());
+        merged_files.ai.get_or_insert_with(|| "ai.ini".to_owned());
     } else if emit_files_section {
         merged_files.profile = IniProfile::Custom;
-        merged_files.rules = Some("rulesmd.ini".to_owned());
-        merged_files.art = Some("artmd.ini".to_owned());
-        merged_files.ai = Some("aimd.ini".to_owned());
+        merged_files
+            .rules
+            .get_or_insert_with(|| "rulesmd.ini".to_owned());
+        merged_files
+            .art
+            .get_or_insert_with(|| "artmd.ini".to_owned());
+        merged_files.ai.get_or_insert_with(|| "aimd.ini".to_owned());
     }
 
     for slot in CORE_SLOTS {
@@ -806,6 +847,11 @@ fn stage_stack(
         } else {
             slot.stock_yr
         };
+        let base_name = client_mod
+            .and_then(|m| (slot.get)(&m.resources.ini))
+            .unwrap_or(stock_name);
+        let has_custom_base = !base_name.eq_ignore_ascii_case(stock_name);
+
         let mut contributors: Vec<(usize, String, PathBuf)> = Vec::new();
         for (mod_idx, source) in sources.iter().enumerate() {
             if let Some((name, path)) = find_root_ini_for_slot(source, slot, is_ra2_stack) {
@@ -815,7 +861,9 @@ fn stage_stack(
         }
         match contributors.as_slice() {
             [] => {}
-            [(_, only_name, only_path)] => {
+            [(mod_idx, only_name, only_path)]
+                if !has_custom_base || sources[*mod_idx].has_client_install =>
+            {
                 deferred_step1.push(DeferredRootWrite::LinkOrCopy {
                     source: only_path.clone(),
                     target_name: only_name.clone(),
@@ -841,8 +889,9 @@ fn stage_stack(
                 let use_ares_dialect = any_ares && !any_phobos;
                 let normalize_ares = any_ares && any_phobos;
                 let mut include_names = Vec::with_capacity(many.len());
-                for ((mod_idx, orig_name, _), bytes) in many.iter().zip(raw_contents) {
+                for ((mod_idx, orig_name, _), mut bytes) in many.iter().zip(raw_contents) {
                     let needs_rename = orig_name.eq_ignore_ascii_case(stock_name)
+                        || orig_name.eq_ignore_ascii_case(base_name)
                         || many
                             .iter()
                             .filter(|(_, other, _)| other.eq_ignore_ascii_case(orig_name))
@@ -853,6 +902,12 @@ fn stage_stack(
                     } else {
                         orig_name.clone()
                     };
+                    // When layering addons on top of a custom base root (e.g.
+                    // Mental Omega's rulesmo.ini), strip stock self-includes
+                    // (e.g. 1=rulesmd.ini) so the addon layers only its delta.
+                    if has_custom_base && !sources[*mod_idx].has_client_install {
+                        bytes = strip_include_target(&bytes, stock_name);
+                    }
                     let final_bytes = if normalize_ares {
                         normalize_nested_ares_includes(
                             &sources[*mod_idx].dir,
@@ -877,7 +932,7 @@ fn stage_stack(
                     "[$Include]\n"
                 };
                 let mut wrapper = String::from(header);
-                wrapper.push_str(&format!("1={stock_name}\n"));
+                wrapper.push_str(&format!("1={base_name}\n"));
                 for (i, name) in include_names.iter().enumerate() {
                     wrapper.push_str(&format!("{}={name}\n", i + 2));
                 }
@@ -961,7 +1016,13 @@ fn stage_stack(
                 handled_root_files[mod_idx].insert(lower);
                 continue;
             }
-            if let Some(slot) = parse_expansion_slot(name, expansion_prefix) {
+            let stock_exp_prefix = if is_ra2_stack { "expand" } else { "expandmd" };
+            let exp_slot = parse_expansion_slot(name, expansion_prefix).or_else(|| {
+                (!expansion_prefix.eq_ignore_ascii_case(stock_exp_prefix))
+                    .then(|| parse_expansion_slot(name, stock_exp_prefix))
+                    .flatten()
+            });
+            if let Some(slot) = exp_slot {
                 expansion_items.push((mod_idx, slot, entry));
                 handled_root_files[mod_idx].insert(lower);
                 continue;
@@ -1181,30 +1242,47 @@ fn stage_stack(
     let requires_kratos = sources.iter().any(|m| m.resources.requires_kratos);
     let requires_phobos = sources.iter().any(|m| m.resources.requires_phobos);
 
-    let mut archives = ArchiveNames::default();
+    let stock_archives = ArchiveNames::default();
+    let mut archives = if is_ra2_stack {
+        ArchiveNames::ra2()
+    } else {
+        ArchiveNames::default()
+    };
     for source in sources {
         let a = &source.resources.archives;
-        if !a.expansion_prefix.is_empty() {
+        if !a.expansion_prefix.is_empty()
+            && !a
+                .expansion_prefix
+                .eq_ignore_ascii_case(&stock_archives.expansion_prefix)
+        {
             archives.expansion_prefix = a.expansion_prefix.clone();
         }
-        if !a.map_prefix.is_empty() {
+        if !a.map_prefix.is_empty()
+            && !a
+                .map_prefix
+                .eq_ignore_ascii_case(&stock_archives.map_prefix)
+        {
             archives.map_prefix = a.map_prefix.clone();
         }
-        if !a.multiplayer.is_empty() {
+        if !a.multiplayer.is_empty()
+            && !a
+                .multiplayer
+                .eq_ignore_ascii_case(&stock_archives.multiplayer)
+        {
             archives.multiplayer = a.multiplayer.clone();
         }
-        if !a.theme.is_empty() {
+        if !a.theme.is_empty() && !a.theme.eq_ignore_ascii_case(&stock_archives.theme) {
             archives.theme = a.theme.clone();
         }
-        if !a.movie_prefix.is_empty() {
+        if !a.movie_prefix.is_empty()
+            && !a
+                .movie_prefix
+                .eq_ignore_ascii_case(&stock_archives.movie_prefix)
+        {
             archives.movie_prefix = a.movie_prefix.clone();
         }
     }
-    let has_archive_overrides = !archives.expansion_prefix.is_empty()
-        || !archives.map_prefix.is_empty()
-        || !archives.multiplayer.is_empty()
-        || !archives.theme.is_empty()
-        || !archives.movie_prefix.is_empty();
+    let has_archive_overrides = archives != stock_archives;
     let has_extension_overrides = requires_ares || requires_kratos || requires_phobos;
 
     let mut ini = String::new();
@@ -1220,27 +1298,7 @@ fn stage_stack(
         }
     }
 
-    // Preserve `declares_loading() == false` for a single ClientInstall mod so
-    // `AssetManager` still discovers `Resources/ClientDefinitions.ini`. If any
-    // mod in the stack also requires synthesized `[Files]` or `[Archives]`,
-    // or a non-ClientInstall mod requires `[Extensions]`, refuse explicitly
-    // rather than silently dropping them.
-    let non_client_ext = sources.iter().any(|m| {
-        !m.has_client_install
-            && (m.resources.requires_ares
-                || m.resources.requires_kratos
-                || m.resources.requires_phobos)
-    });
-    if has_single_client_install && (emit_files_section || has_archive_overrides || non_client_ext)
-    {
-        return Err(
-            "Cannot combine an external client catalog mod (Resources/ClientDefinitions.ini) \
-             with a mod requiring custom [Files], [Archives], or [Extensions] overrides in Multi-Mod Mode."
-                .to_owned(),
-        );
-    }
-    let write_loading = !has_single_client_install
-        && (emit_files_section || has_archive_overrides || has_extension_overrides);
+    let write_loading = emit_files_section || has_archive_overrides || has_extension_overrides;
     if write_loading {
         if emit_files_section {
             ini.push_str("\n[Files]\n");
@@ -1248,6 +1306,9 @@ fn stage_stack(
                 if let Some(value) = (slot.get)(&merged_files) {
                     ini.push_str(&format!("{}={value}\n", slot.ini_key));
                 }
+            }
+            if let Some(suffix) = merged_files.theater_suffix.as_deref() {
+                ini.push_str(&format!("TheaterSuffix={suffix}\n"));
             }
         }
         if has_archive_overrides {
@@ -1492,7 +1553,7 @@ mod tests {
     }
 
     #[test]
-    fn client_install_combined_with_files_override_is_refused() {
+    fn client_install_can_layer_addons_and_preserves_catalog_while_refusing_two_clients() {
         let root = tempfile::tempdir().unwrap();
         write(
             root.path(),
@@ -1503,13 +1564,95 @@ mod tests {
         write(
             root.path(),
             "CustomRules/mod.ini",
-            b"[Mod]\nName=Custom\n[Files]\nRules=custom-rules.ini\n",
+            b"[Mod]\nName=Custom\n[Files]\nRules=custom-rules.ini\n[Extensions]\nAres=yes\nPhobos=yes\n",
         );
-        write(root.path(), "CustomRules/custom-rules.ini", b"[General]\n");
+        write(
+            root.path(),
+            "CustomRules/custom-rules.ini",
+            b"[$Include]\n1=rulesmd.ini\n2=delta.ini\n",
+        );
+        write(root.path(), "CustomRules/delta.ini", b"[General]\n");
 
-        let err = compose_in(
+        let active = compose_in(
             root.path(),
             &["ClientMod".into(), "CustomRules".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let (resources, ares, _, phobos) = crate::app::mods::resources_for(
+            Some(&active),
+            &IniRootConfig::default(),
+            MediaArchiveMode::STOCK_DIGITAL,
+            crate::util::ares_launch::AresSetting::Auto,
+            crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
+        )
+        .unwrap();
+        assert!(resources.client_install.is_some());
+        assert_eq!(ares, crate::util::ares_launch::AresSetting::On);
+        assert_eq!(phobos, crate::util::phobos_launch::PhobosSetting::On);
+        assert_eq!(resources.ini.rules.as_deref(), Some("custom-rules.ini"));
+
+        // Verify strip_include_target removes stock self-includes when layering
+        // onto a custom ClientInstall base root (such as Mental Omega's rulesmo.ini).
+        let stripped = strip_include_target(
+            b"[$Include]\r\n1=rulesmd.ini ; base\r\n2=dogs-of-war-rules.ini\r\n",
+            "rulesmd.ini",
+        );
+        let stripped_str = std::str::from_utf8(&stripped).unwrap();
+        assert!(!stripped_str.contains("rulesmd.ini"), "{stripped_str}");
+        assert!(stripped_str.contains("2=dogs-of-war-rules.ini"), "{stripped_str}");
+
+        // Custom archive prefixes (like Mental Omega's expandmo/mapsmo/multimo.mix)
+        // must NOT be overwritten back to stock defaults by later addons.
+        let arch = tempfile::tempdir().unwrap();
+        write(
+            arch.path(),
+            "BaseCustom/mod.ini",
+            b"[Mod]\nName=MO\n[Archives]\nExpansionPrefix=expandmo\nMapPrefix=mapsmo\nMultiplayer=multimo.mix\nMoviePrefix=movmo\n",
+        );
+        write(arch.path(), "BaseCustom/expandmo99.mix", b"mo99");
+        write(
+            arch.path(),
+            "Addon/mod.ini",
+            b"[Mod]\nName=Addon\n[Files]\nRules=addon.ini\n",
+        );
+        write(arch.path(), "Addon/addon.ini", b"[General]\n");
+        write(arch.path(), "Addon/expandmd02.mix", b"addon02");
+        let combined = compose_in(
+            arch.path(),
+            &["BaseCustom".into(), "Addon".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let (arch_res, _, _, _) = crate::app::mods::resources_for(
+            Some(&combined),
+            &IniRootConfig::default(),
+            MediaArchiveMode::STOCK_DIGITAL,
+            crate::util::ares_launch::AresSetting::Auto,
+            crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
+        )
+        .unwrap();
+        assert_eq!(arch_res.archives.expansion_prefix, "expandmo");
+        assert_eq!(arch_res.archives.map_prefix, "mapsmo");
+        assert_eq!(arch_res.archives.multiplayer, "multimo.mix");
+        assert_eq!(arch_res.archives.movie_prefix, "movmo");
+        // Addon's expandmd02.mix re-slotted under expandmo with strictly higher
+        // slot than BaseCustom's expandmo99.mix (02 > 01).
+        assert_eq!(std::fs::read(combined.dir.join("expandmo02.mix")).unwrap(), b"addon02");
+        assert_eq!(std::fs::read(combined.dir.join("expandmo01.mix")).unwrap(), b"mo99");
+
+        // Two ClientInstall mods are still refused.
+        write(
+            root.path(),
+            "ClientMod2/Resources/ClientDefinitions.ini",
+            b"[Settings]\n",
+        );
+        write(root.path(), "ClientMod2/INI/MPMaps.ini", b"[MultiMaps]\n");
+        let err = compose_in(
+            root.path(),
+            &["ClientMod".into(), "ClientMod2".into()],
             MediaArchiveMode::STOCK_DIGITAL,
         )
         .unwrap_err();
@@ -1578,7 +1721,7 @@ mod tests {
         assert!(sub.contains("[$Include]"));
         assert!(!sub.contains("[#include]"));
 
-        // 4. ClientInstall + non-ClientInstall [Extensions] mod is refused.
+        // 4. ClientInstall + non-ClientInstall [Extensions] mod succeeds and preserves ClientInstall.
         let ext = tempfile::tempdir().unwrap();
         write(
             ext.path(),
@@ -1591,12 +1734,23 @@ mod tests {
             "AresExt/mod.ini",
             b"[Mod]\nName=AresExt\n[Extensions]\nAres=yes\n",
         );
-        assert!(compose_in(
+        let combined = compose_in(
             ext.path(),
             &["ClientMod".into(), "AresExt".into()],
             MediaArchiveMode::STOCK_DIGITAL,
         )
-        .is_err());
+        .unwrap();
+        let (res, ares, _, _) = crate::app::mods::resources_for(
+            Some(&combined),
+            &IniRootConfig::default(),
+            MediaArchiveMode::STOCK_DIGITAL,
+            crate::util::ares_launch::AresSetting::Auto,
+            crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
+        )
+        .unwrap();
+        assert!(res.client_install.is_some());
+        assert_eq!(ares, crate::util::ares_launch::AresSetting::On);
     }
 
     #[test]
