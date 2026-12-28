@@ -47,8 +47,8 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
     let gattling =
         crate::util::sparse::Sparse::from_value(*entities.gattling(source));
     json!({
-        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, &damage_fires, voxel_recoil, entities.rocking(source), entities.berserk(source))).unwrap()),
-        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, &damage_fires, voxel_recoil, entities.rocking(source), &gattling)).unwrap()),
+        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, &damage_fires, voxel_recoil, entities.rocking(source), entities.berserk(source), &gattling)).unwrap()),
+        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, &damage_fires, voxel_recoil, entities.rocking(source), entities.berserk(source), &gattling)).unwrap()),
         "actor_in_logic":sim.in_logic_vector(actor.stable_id()),
         "bullets":bullets,
         "anims":sim.test_parts().substrate.anims.iter().map(|(_, anim)|
