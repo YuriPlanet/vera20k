@@ -1290,7 +1290,9 @@ fn think_with_cache(
         !army::hut_given_up(&state.army, id, view.frame)
             && state.army.tech_ride.is_none_or(|r| r.returning || r.target != id)
             && safe_for_engineer(&view, tuning.next_gen, cell)
-            && home_infantry_reach.is_none_or(|reach| army::reaches(sim, reach, cell, 3))
+            && home_infantry_reach.is_none_or(|home| {
+                army::tech_rides::site_reach(sim, home.zone(), cell) == Some(home)
+            })
     };
     let wants_tech_engineer = if tuning.smart_macro {
         let nearby_tech = view
