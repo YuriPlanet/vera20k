@@ -398,19 +398,20 @@ fn provides_paradrop(rules: &RuleSet, building: &ObjectType) -> bool {
 }
 
 /// Intercept along the approach to an exposed building, keeping it in range.
-fn missile_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
+fn missile_cover(
+    test: &OpenSiteTest,
+    memory: &crate::sim::commander_state::Memory,
+) -> Option<(i16, i16)> {
     use crate::sim::ai_tower_caps::{
         Incoming, base_defense, distance_sq, interceptor_reach, naval_launch,
     };
     let ty = test.ty;
 
     if !base_defense(test.rules, ty)
-        || crate::sim::ai_tower_caps::air_reach(test.rules, ty) <= 1
-        || !tuning(test.houses, test.rules, test.owner)?.next_gen
+        || crate::sim::ai_tower_caps::air_reach(test.rules, ty) <= 2
     {
         return None;
     }
-    let memory = &test.houses.get(&test.owner)?.vera_commander()?.memory;
     let ships: Vec<_> = memory
         .objects
         .values()
@@ -482,7 +483,7 @@ fn missile_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
             .uncovered(test.rules, at, &guns)
             .filter_map(|(cover, armor, dist, front)| {
                 let radius = (interceptor_reach(test.rules, ty, armor) - 1).min(6);
-                (radius >= 1).then_some((cover, dist, front, radius))
+                (radius >= 2).then_some((cover, dist, front, radius))
             })
             .min()
         else {
@@ -529,6 +530,41 @@ fn missile_cover(test: &OpenSiteTest) -> Option<(i16, i16)> {
 }
 
 impl crate::sim::world::Simulation {
+    pub(crate) fn open_site_test<'a>(
+        &'a self,
+        rules: &'a RuleSet,
+        owner: InternedId,
+        ty: &'a ObjectType,
+    ) -> Option<OpenSiteTest<'a>> {
+        Some(OpenSiteTest {
+            bounds: self.playfield_bounds(),
+            placement_depth: self.object_placement_scope_depth(),
+            substrate: &self.substrate,
+            interner: &self.interner,
+            terrain_objects: &self.terrain_objects,
+            session: &self.session,
+            debug_tools: &self.debug_tools,
+            alliances: &self.house_alliances,
+            houses: &self.houses,
+            map: &self.map,
+            terrain: self.map.resolved_terrain.as_ref()?,
+            rules,
+            owner,
+            ty,
+        })
+    }
+
+    /// The current survey belongs to the commander job until its orders commit.
+    pub fn missile_tower_site(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        ty: &ObjectType,
+        memory: &crate::sim::commander_state::Memory,
+    ) -> Option<(i16, i16)> {
+        missile_cover(&self.open_site_test(rules, owner, ty)?, memory)
+    }
+
     /// Use the placement search before buying the gun, while the current
     /// survey still belongs to the commander job.
     pub fn yard_tower_site(
@@ -538,25 +574,7 @@ impl crate::sim::world::Simulation {
         ty: &ObjectType,
         raid: &crate::sim::ai_tower_caps::YardRaid,
     ) -> Option<(i16, i16)> {
-        yard_tower_site(
-            &OpenSiteTest {
-                bounds: self.playfield_bounds(),
-                placement_depth: self.object_placement_scope_depth(),
-                substrate: &self.substrate,
-                interner: &self.interner,
-                terrain_objects: &self.terrain_objects,
-                session: &self.session,
-                debug_tools: &self.debug_tools,
-                alliances: &self.house_alliances,
-                houses: &self.houses,
-                map: &self.map,
-                terrain: self.map.resolved_terrain.as_ref()?,
-                rules,
-                owner,
-                ty,
-            },
-            raid,
-        )
+        yard_tower_site(&self.open_site_test(rules, owner, ty)?, raid)
     }
 }
 
@@ -1081,7 +1099,13 @@ pub(crate) fn tech_site(
     };
     let test = &test;
     if !is_tech_building(ty) {
-        return missile_cover(test).or_else(|| forward_defense(test));
+        if tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
+            && let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander())
+            && let Some(site) = missile_cover(test, &brain.memory)
+        {
+            return Some(site);
+        }
+        return forward_defense(test);
     }
     let tuning = tuning(test.houses, test.rules, test.owner)?;
     if !tuning.tech_siting {

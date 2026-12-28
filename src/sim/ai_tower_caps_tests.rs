@@ -753,7 +753,10 @@ fn missiles_only_increase_cover_where_they_can_reach() {
     let together = b.towers(0);
     assert_eq!(together.anti_air_cap(), 6);
     assert!(together.anti_air_room());
-    assert!(b.allows("FLAK", 0));
+    let mut power = crate::sim::power_system::PowerState::default();
+    power.set_total_output_for_test(50);
+    assert!(together.allows_request(&b.rules, b.ty("FLAK"), Some(&power), 0));
+    assert!(!b.allows("FLAK", 0), "ordinary slots keep their original cap");
     let guard = b
         .sim
         .spawn_object("FLAK", "Russians", 9, 2, 0, &b.rules)
@@ -862,6 +865,85 @@ fn missile_armor_matters_for_existing_cover_and_new_guns() {
             t.air.can_intercept(&b.rules, b.ty("FLAK")),
             covered,
             "{verses}"
+        );
+    }
+}
+
+#[test]
+fn an_extra_interceptor_needs_a_live_request_power_and_compatible_ammo() {
+    use crate::sim::base_plan::BasePlanNode;
+    use crate::sim::power_system::PowerState;
+    let ini=RULES.replace("[Countries]", "[AI]\nAlliedBaseDefenses=FLAK\nSovietBaseDefenses=FLAK\nThirdBaseDefenses=FLAK\n[Countries]")
+        .replace("[FLAK]","[FLAK]\nOwner=Americans,Russians\nAntiAirValue=20");
+    for compatible in [true, false] {
+        let mut b = base_with_rules(&if compatible {
+            ini.clone()
+        } else {
+            ini.replace("Verses=100%,", "Verses=0%,")
+        });
+        b.spawn("FLAK", (25, 25));
+        b.remember(1, "DRED", (15, 6), 1);
+        let cap = b.towers(0);
+        assert_eq!(cap.anti_air_cap(), 3);
+        assert!(cap.anti_air_room());
+        // A dual-purpose defense can still use ordinary ground capacity.
+        assert!(b.allows("GATL", 0));
+        assert!(!b.allows("FLAK", 0));
+        let flak = b.rules.building_type_index("FLAK").unwrap();
+        let pill = b.rules.building_type_index("PILL").unwrap();
+        let house = b.sim.houses.get_mut(&b.owner).unwrap();
+        house.base_plan_mut().set_nodes_for_test(
+            [flak, pill]
+                .map(|type_or_control| BasePlanNode {
+                    type_or_control,
+                    packed_cell: 0,
+                    filled: false,
+                    retry_count: 0,
+                })
+                .to_vec(),
+        );
+        // A generic node has no missile plan and must not take the extra slot.
+        assert!(crate::sim::ai_base_defense::capped_defenses_wait(
+            &b.sim.substrate.entities,
+            &b.sim.interner,
+            &b.sim.type_tech_levels,
+            &b.sim.houses,
+            &b.rules,
+            b.owner,
+            0
+        ));
+        let next = |b: &mut Base, power: Option<i32>, requested: bool, blackout: bool| {
+            if let Some(output) = power {
+                let mut grid = PowerState::default();
+                grid.set_total_output_for_test(output);
+                if blackout {
+                    grid.start_blackout(0, 90);
+                }
+                *b.sim.power_states.house_mut(b.owner) = grid;
+            } else {
+                b.sim.power_states.map_mut_for_test().remove(&b.owner);
+            }
+            b.sim.vera_commander_mut(b.owner).unwrap().wanted_building = requested.then_some(flak);
+            crate::sim::ai_base_building::find_node_with(
+                &b.sim.substrate,
+                &b.sim.interner,
+                &b.sim.session,
+                &mut b.sim.houses,
+                None,
+                &b.rules,
+                b.owner,
+                -1,
+                None,
+                Some((&b.sim.type_tech_levels, &b.sim.power_states)),
+            )
+        };
+        assert_eq!(next(&mut b, None, true, false), Some(1));
+        assert_eq!(next(&mut b, Some(49), true, false), Some(1));
+        assert_eq!(next(&mut b, Some(50), true, true), Some(1));
+        assert_eq!(next(&mut b, Some(50), false, false), Some(1));
+        assert_eq!(
+            next(&mut b, Some(50), true, false),
+            Some(if compatible { 0 } else { 1 })
         );
     }
 }

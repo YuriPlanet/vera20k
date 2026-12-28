@@ -2030,7 +2030,9 @@ fn think_with_cache(
         {
             return None;
         }
-        anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, Some(&towers))
+        anti_air_defense_with_roster(
+            sim, rules, &view, profiles, &roster, Some((&towers, &state.memory)),
+        )
     };
     // `RebuildBarracks=`: a barracks it lost comes back ahead of the rest.
     let lost_barracks = || {
@@ -2752,7 +2754,10 @@ fn anti_air_defense_with_roster(
     view: &view::View,
     profiles: &model::Profiles,
     roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
-    towers: Option<&crate::sim::ai_tower_caps::Towers>,
+    survey: Option<(
+        &crate::sim::ai_tower_caps::Towers,
+        &crate::sim::commander_state::Memory,
+    )>,
 ) -> Option<i32> {
     let house = sim.houses().get(&view.owner)?;
     let nodes = house.base_plan().nodes();
@@ -2769,12 +2774,19 @@ fn anti_air_defense_with_roster(
         })
         // The cheapest defense may draw more power than the next one,
         // or already be at the cap for powered towers.
+        .filter(|building| roster.can_build(sim, rules, building))
         .filter(|building| {
-            towers.is_none_or(|caps| {
-                caps.allows(rules, building) && caps.air.can_intercept(rules, building)
+            survey.is_none_or(|(caps, memory)| {
+                caps.allows_request(
+                    rules,
+                    building,
+                    sim.power_states().get(&view.owner),
+                    sim.session().binary_frame(),
+                ) && (caps.air.uncovered_missiles.is_empty()
+                    || (caps.air.can_intercept(rules, building)
+                        && sim.missile_tower_site(rules, view.owner, building, memory).is_some()))
             })
         })
-        .filter(|building| roster.can_build(sim, rules, building))
         .min_by_key(|building| (building.cost, building.base_plan_type_index))
         .map(|building| building.base_plan_type_index)
 }

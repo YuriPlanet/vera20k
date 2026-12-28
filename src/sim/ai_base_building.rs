@@ -1421,7 +1421,7 @@ pub(crate) fn choose_building(
         owner,
         -1,
         registry,
-        Some(type_tech_levels),
+        Some((type_tech_levels, power_states)),
     ) else {
         ai_observation::record_transition(owner, "building", "no_open_plan_node", None, 0, 0, 0);
         return;
@@ -1441,7 +1441,7 @@ pub(crate) fn choose_building(
             owner,
             -1,
             registry,
-            Some(type_tech_levels),
+            Some((type_tech_levels, power_states)),
         ) else {
             ai_observation::record_transition(
                 owner,
@@ -4204,7 +4204,7 @@ pub(crate) fn find_node_with(
     owner: InternedId,
     wanted: i32,
     registry: Option<&OverlayTypeRegistry>,
-    type_tech_levels: Option<&TypeTechLevels>,
+    planning: Option<(&TypeTechLevels, &PowerStates)>,
 ) -> Option<usize> {
     let policy = session.rule_policy().ai_base();
     let tech_walls = crate::sim::ai_tech_sites::tech_walls_enabled(&*houses, rules, owner);
@@ -4259,7 +4259,7 @@ pub(crate) fn find_node_with(
             if node.type_or_control == -1 && !node.filled {
                 let house = houses.get(&owner)?;
                 if *capped.get_or_insert_with(|| {
-                    type_tech_levels.is_some_and(|type_tech_levels| {
+                    planning.is_some_and(|(type_tech_levels, _)| {
                         crate::sim::ai_base_defense::capped_defenses_wait(
                             &substrate.entities,
                             interner,
@@ -4293,8 +4293,8 @@ pub(crate) fn find_node_with(
                     .get(&owner)
                     .is_some_and(|house| house.commander_caps_towers(rules))
                 && crate::sim::ai_tower_caps::tower(rules, ty).is_some()
-                && !towers
-                    .get_or_insert_with(|| {
+                && !{
+                    let caps = towers.get_or_insert_with(|| {
                         crate::sim::ai_tower_caps::Towers::of_house(
                             &substrate.entities,
                             interner,
@@ -4303,8 +4303,16 @@ pub(crate) fn find_node_with(
                             owner,
                             session.binary_frame(),
                         )
-                    })
-                    .allows(rules, ty)
+                    });
+                    if let Some((_, grid)) = planning
+                        && houses.get(&owner)?.vera_commander().and_then(|s| s.wanted_building)
+                            == Some(node.type_or_control)
+                    {
+                        caps.allows_request(rules, ty, grid.get(&owner), session.binary_frame())
+                    } else {
+                        caps.allows(rules, ty)
+                    }
+                }
                 && !node_satisfied(substrate, overlays, rules, owner, &node, registry)
             {
                 index += 1;

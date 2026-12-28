@@ -665,7 +665,7 @@ impl AirThreat {
             || self
                 .uncovered_missiles
                 .iter()
-                .any(|&armor| interceptor_reach(rules, tower, armor) > 1)
+                .any(|&armor| interceptor_reach(rules, tower, armor) > 2)
     }
 }
 
@@ -956,13 +956,16 @@ pub fn siege_threatens(
 impl Towers {
     /// A damaged or disabled plant may provide less than its listed power.
     pub fn limit_to_grid(&mut self, power: &crate::sim::power_system::PowerState, frame: u32) {
+        self.spare_power = self.spare_power.min(Self::live_power(power, frame));
+    }
+
+    fn live_power(power: &crate::sim::power_system::PowerState, frame: u32) -> i64 {
         let (out, drain) = power.effective_totals();
-        let available = if power.has_drained_power_source() || power.blackout_remaining(frame) > 0 {
+        if power.has_drained_power_source() || power.blackout_remaining(frame) > 0 {
             0
         } else {
             i64::from(out) - i64::from(drain)
-        };
-        self.spare_power = self.spare_power.min(available);
+        }
     }
 
     /// House `owner`'s, as its commander's `memory` and recent `raid`
@@ -1087,9 +1090,13 @@ impl Towers {
         result
     }
 
+    fn ordinary_air_cap(&self) -> usize {
+        per(self.air.value, AIR_WORTH, 1, AIR_MOST)
+    }
+
     /// The most defenses that hit aircraft the threat calls for.
     pub fn anti_air_cap(&self) -> usize {
-        per(self.air.value, AIR_WORTH, 1, AIR_MOST).max(self.air.salvo.min(5) + 1)
+        self.ordinary_air_cap().max(self.air.salvo.min(5) + 1)
     }
 
     /// The most power-hungry defenses the raid calls for.
@@ -1115,7 +1122,26 @@ impl Towers {
             && !((self.air.value > 0 || self.air.salvo > 0) && self.air.covered)
     }
 
-    /// Whether `TowerCaps=` lets the base plan build `ty` now.
+    /// Only the commander's chosen interceptor can spend the extra
+    /// allowance. Check the grid again when the plan reaches that order.
+    pub fn allows_request(
+        &self,
+        rules: &RuleSet,
+        ty: &ObjectType,
+        power: Option<&crate::sim::power_system::PowerState>,
+        frame: u32,
+    ) -> bool {
+        self.allows(rules, ty)
+            || (matches!(tower(rules, ty), Some(Tower::AntiAir { .. }))
+                && self.anti_air_room()
+                && !self.air.uncovered_missiles.is_empty()
+                && self.air.can_intercept(rules, ty)
+                && self.power_for(ty)
+                && (ty.power >= 0
+                    || power.is_some_and(|grid| Self::live_power(grid, frame) >= -i64::from(ty.power))))
+    }
+
+    /// Ordinary defense nodes can use the usual air or ground budget.
     pub fn allows(&self, rules: &RuleSet, ty: &ObjectType) -> bool {
         let room = match tower(rules, ty) {
             None => return true,
@@ -1126,7 +1152,8 @@ impl Towers {
             Some(Tower::Powered) => self.powered < self.powered_cap()
                 && ground_reach(rules, ty).is_none_or(|range| range >= self.incoming_range),
             Some(Tower::AntiAir { ground }) => {
-                self.anti_air_room() || (ground && self.other < self.other_cap())
+                (self.anti_air < self.ordinary_air_cap() && self.anti_air_room())
+                    || (ground && self.other < self.other_cap())
             }
             Some(Tower::Other) => self.other < self.other_cap(),
         };
