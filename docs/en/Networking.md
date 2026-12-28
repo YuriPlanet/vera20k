@@ -41,7 +41,9 @@ unicast join request straight to the resolved endpoint, skipping broadcast
 discovery; the normal join timeout, denial and cancellation paths still apply.
 A hostname with both A and AAAA records keeps the IPv4 preference; an
 AAAA-only hostname resolves to IPv6. Automatic LAN discovery still uses IPv4
-broadcast, so an IPv6-only host is reached through Direct Connect.
+broadcast, so use Direct Connect for IPv6. All guests in a room must use
+the same address family because they send game traffic directly to each
+other. For link-local play, use the interface number on your own computer.
 
 In Skirmish or as host of an online room, **Choose Map → Online Maps** shows
 the website's categories on native builds. Skirmish fetches the library only

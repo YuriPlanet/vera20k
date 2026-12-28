@@ -187,7 +187,10 @@ fn wildcard_pair_exchanges_reliable_messages_over_ipv6_loopback() {
     let right_v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, right.primary_addr().unwrap().port()));
     left.connections_mut().add_peer(1, right_v6).unwrap();
     right.connections_mut().add_peer(0, left_v6).unwrap();
-    assert!(left.connections_mut().send_to(1, b"wildcard ipv6", Delivery::Reliable));
+    assert!(
+        left.connections_mut()
+            .send_to(1, b"wildcard ipv6", Delivery::Reliable)
+    );
 
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut received = None;

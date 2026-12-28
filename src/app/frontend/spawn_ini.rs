@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 
+use crate::app::lan_service::lobby::direct_target;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::skirmish_colors::{FIRST_EXTRA_PRIORITY, MAX_EXTRA_COLORS, OBSERVER_PRIORITY};
 use crate::sim::game_options::is_selectable_game_speed;
@@ -1464,7 +1465,9 @@ fn transport(
     if let Some(relay) = ini.section("Relay") {
         let address = text(relay, "Address")?
             .parse::<SocketAddr>()
-            .map_err(|_| anyhow!("[Relay] Address must be ip:port"))?;
+            .ok()
+            .and_then(direct_target)
+            .ok_or_else(|| anyhow!("[Relay] Address must name one host and port"))?;
         let match_id = text(relay, "MatchId")?;
         let player_id = text(relay, "PlayerId")?;
         let ticket = text(relay, "Ticket")?;
@@ -1605,35 +1608,17 @@ fn transport(
 /// IPv6 literal with a decimal scope id such as `fe80::1%3`. IPv4-mapped IPv6
 /// is normalized to IPv4 so both ends share the real address family.
 fn parse_direct_peer_endpoint(text: &str, port: u16) -> Result<SocketAddr, ()> {
-    let address = if let Ok(ip) = text.parse::<IpAddr>() {
-        let ip = match ip {
-            IpAddr::V6(ip) => ip
-                .to_ipv4_mapped()
-                .map(IpAddr::V4)
-                .unwrap_or(IpAddr::V6(ip)),
-            ip => ip,
-        };
-        SocketAddr::new(ip, port)
-    } else if let Some((host, scope)) = text.rsplit_once('%') {
+    let address = if let Some((host, scope)) = text.rsplit_once('%') {
         let ip = host.parse::<Ipv6Addr>().map_err(|_| ())?;
         let scope_id = scope.parse::<u32>().map_err(|_| ())?;
+        if !ip.is_unicast_link_local() {
+            return Err(());
+        }
         SocketAddr::V6(SocketAddrV6::new(ip, port, 0, scope_id))
     } else {
-        return Err(());
+        SocketAddr::new(text.parse::<IpAddr>().map_err(|_| ())?, port)
     };
-    let usable = match address {
-        SocketAddr::V4(address) => {
-            !address.ip().is_unspecified()
-                && !address.ip().is_broadcast()
-                && !address.ip().is_multicast()
-        }
-        SocketAddr::V6(address) => {
-            !address.ip().is_unspecified()
-                && !address.ip().is_multicast()
-                && !(address.ip().is_unicast_link_local() && address.scope_id() == 0)
-        }
-    };
-    if usable { Ok(address) } else { Err(()) }
+    direct_target(address).ok_or(())
 }
 
 fn port(section: &IniSection) -> Result<u16> {

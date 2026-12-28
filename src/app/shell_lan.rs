@@ -3,7 +3,7 @@
 //! and replies here; only MatchSession owns admitted participants/setup.
 
 use std::collections::VecDeque;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::net::{Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use crate::app::PlatformState;
@@ -14,6 +14,7 @@ use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::shell_layout::{self, ShellLayout};
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::lan_service::LanService;
+use crate::app::lan_service::lobby::direct_target;
 use crate::net::live_commands::LiveCommandSession;
 use crate::app::match_runtime::session::{
     LanRoomRejoin, MatchSession, NetworkReturnContext, SessionMode,
@@ -285,30 +286,6 @@ pub fn direct_connect_box_layout(
 }
 
 const DIRECT_CONNECT_INVALID: &str = "VERA:DirectConnectInvalid";
-
-/// Normalize an IPv4-mapped IPv6 endpoint to its IPv4 address and reject
-/// destinations no host can bind. A link-local IPv6 address without a scope
-/// id has no interface to route over.
-fn direct_target(address: SocketAddr) -> Option<SocketAddr> {
-    let address = match address {
-        SocketAddr::V6(endpoint) => match endpoint.ip().to_ipv4_mapped() {
-            Some(ip) => SocketAddr::from((ip, endpoint.port())),
-            None => address,
-        },
-        SocketAddr::V4(_) => address,
-    };
-    let ip = address.ip();
-    let usable = address.port() != 0
-        && !ip.is_unspecified()
-        && !ip.is_multicast()
-        && !matches!(ip, IpAddr::V4(ip) if ip.is_broadcast())
-        && !matches!(
-            address,
-            SocketAddr::V6(endpoint)
-                if endpoint.ip().is_unicast_link_local() && endpoint.scope_id() == 0
-        );
-    usable.then_some(address)
-}
 
 /// Keep the IPv4 preference for a hostname with both record families, while
 /// an AAAA-only answer still resolves to its IPv6 address.
@@ -2697,6 +2674,8 @@ mod direct_connect_tests {
             "ff02::1",
             "fe80::1",
             "[fe80::1]:1234",
+            "[::1%2]:1234",
+            "[::ffff:255.255.255.255%3]:1234",
         ] {
             assert_eq!(resolve_direct_target(input), Err("VERA:DirectConnectInvalid"));
         }
@@ -2718,15 +2697,24 @@ mod direct_connect_tests {
         );
         assert_eq!(
             resolve_direct_target("[2001:db8::1]"),
-            Ok(SocketAddr::from(("2001:db8::1".parse::<Ipv6Addr>().unwrap(), 1234)))
+            Ok(SocketAddr::from((
+                "2001:db8::1".parse::<Ipv6Addr>().unwrap(),
+                1234
+            )))
         );
         assert_eq!(
             resolve_direct_target("2001:db8::1"),
-            Ok(SocketAddr::from(("2001:db8::1".parse::<Ipv6Addr>().unwrap(), 1234)))
+            Ok(SocketAddr::from((
+                "2001:db8::1".parse::<Ipv6Addr>().unwrap(),
+                1234
+            )))
         );
         assert_eq!(
             resolve_direct_target("[2001:db8::1]:5000"),
-            Ok(SocketAddr::from(("2001:db8::1".parse::<Ipv6Addr>().unwrap(), 5000)))
+            Ok(SocketAddr::from((
+                "2001:db8::1".parse::<Ipv6Addr>().unwrap(),
+                5000
+            )))
         );
     }
 
@@ -2772,7 +2760,13 @@ mod direct_connect_tests {
             resolve_direct_target("this-is-not-a-resolvable-host.invalid"),
             Err("VERA:DirectConnectInvalid")
         );
-        for input in ["[::1", "[]:1234", "[::1]:abc", "[::1]:", "example.invalid:1234"] {
+        for input in [
+            "[::1",
+            "[]:1234",
+            "[::1]:abc",
+            "[::1]:",
+            "example.invalid:1234",
+        ] {
             assert_eq!(
                 resolve_direct_target(input),
                 Err("VERA:DirectConnectInvalid"),

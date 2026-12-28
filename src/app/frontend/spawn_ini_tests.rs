@@ -336,7 +336,16 @@ fn spawn_ini_accepts_ipv6_direct_peer_and_relay_addresses() {
         ]
     );
 
-    for invalid in ["::", "ff02::1", "fe80::1", "::ffff:255.255.255.255"] {
+    for invalid in [
+        "::",
+        "ff02::1",
+        "fe80::1",
+        "fe80::1%0",
+        "::ffff:255.255.255.255",
+        "::ffff:255.255.255.255%3",
+        "::ffff:224.0.0.1%3",
+        "2001:db8::2%3",
+    ] {
         let text = network_spawn(2, 0, "").replace("Ip=10.0.0.2", &format!("Ip={invalid}"));
         assert!(
             SpawnRequest::parse(&text).is_err(),
@@ -350,10 +359,11 @@ fn spawn_ini_accepts_ipv6_direct_peer_and_relay_addresses() {
     let SpawnTransport::Relay(spawn) = network.transport else {
         panic!("relay transport")
     };
-    assert_eq!(
-        spawn.address,
-        "[2001:db8::5]:5000".parse().unwrap()
-    );
+    assert_eq!(spawn.address, "[2001:db8::5]:5000".parse().unwrap());
+    for invalid in ["[fe80::1]:5000", "[::1]:0", "[::ffff:224.0.0.1]:5000"] {
+        let text = relay.replace("[2001:db8::5]:5000", invalid);
+        assert!(SpawnRequest::parse(&text).is_err(), "{invalid}");
+    }
 }
 
 #[test]

@@ -461,6 +461,28 @@ mod direct_connect_tests {
         ));
         assert_eq!(room.network_endpoint_source(guest_addr), Some(index));
 
+        // A second guest must be able to reply from the family under
+        // which the first guest will know it.
+        let other = if guest_addr.is_ipv4() {
+            SocketAddr::from((Ipv6Addr::LOCALHOST, 1234))
+        } else {
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 1234))
+        };
+        assert_eq!(
+            join_denial(
+                true,
+                host.as_ref(),
+                &room,
+                &assets,
+                other,
+                "Other",
+                &request,
+                &proof,
+                start + 3,
+            ),
+            Some(6)
+        );
+
         let accepted = deliver(host.as_mut().unwrap(), &mut guest, start + 3);
         let LanPayload::JoinConfirmed(fields) = accepted.payload() else {
             panic!("expected acceptance")
@@ -486,9 +508,7 @@ mod direct_connect_tests {
             eprintln!("skipping IPv6 LAN join test: IPv6 is unavailable");
             return;
         }
-        direct_connect_round_trip(client_ipv6(), client_ipv6(), |port| {
-            format!("[::1]:{port}")
-        });
+        direct_connect_round_trip(client_ipv6(), client_ipv6(), |port| format!("[::1]:{port}"));
     }
 
     #[test]
