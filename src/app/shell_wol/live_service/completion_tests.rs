@@ -100,6 +100,7 @@ fn start_waiting_until(deadline: Instant, relay_acknowledged: bool) -> PendingSt
         relay_reported: false,
         probes_started: false,
         latencies_reported: false,
+        began: false,
         resume_pings: None,
         report: None,
     }
@@ -117,7 +118,7 @@ fn relay_connection_and_peer_timing_have_separate_deadlines() {
         if spawned {
             service.configure_spawned(false, Duration::from_secs(60), "Player".into(), false, "m");
         }
-        let local = SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0);
+        let local = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
         let transport = LanUdpTransport::bind(
             UdpBindConfig {
                 primary: local,
@@ -464,6 +465,65 @@ fn a_reopened_room_ends_the_match_without_the_reply_to_its_finish() {
     assert_eq!(service.match_id(), Some("last"));
 }
 
+/// A start this game gives up ends for everyone by its `finish`. The lobby's
+/// echo settles that `finish` without its reply, but only for the same start.
+#[test]
+fn a_start_this_game_gave_up_is_over_with_the_lobbys_echo() {
+    let now = Instant::now();
+    let (mut service, input, _output) = control_service(None);
+    service.pending = Some(start_waiting_until(now, false));
+    assert_eq!(
+        service.pending_abort_match_id(false),
+        None,
+        "a Quick Match leaves instead"
+    );
+    let id = service.pending_abort_match_id(true).expect("the start");
+    service.take_pending();
+    service.give_up_start(id, now);
+    assert!(matches!(input.try_recv(), Ok(http::Request::HoldMatch(Some(id))) if id == "m"));
+    let Ok(http::Request::Command {
+        id,
+        operation: "finish",
+        payload,
+    }) = input.try_recv()
+    else {
+        panic!("a finish");
+    };
+    assert_eq!(payload, json!({"match_id": "m"}));
+    assert_eq!(service.given_up_start(), Some("m"));
+    assert!(service.giving_up_start());
+
+    assert!(service.given_up_start_ended());
+    assert!(!service.giving_up_start());
+    assert_eq!(service.match_id(), None);
+    assert!(!service.admission_blocked());
+    assert!(!service.given_up_start_ended(), "it ends once");
+    // The answers still on their way change nothing and need no line.
+    service.hold_match(Some("next".into()));
+    service.finish_completed(id);
+    assert!(!service.finish_failed(id, http::CommandFailure::AlreadyFinished, now));
+    assert_eq!(service.match_id(), Some("next"));
+
+    // The lobby's answer to the `finish` is as good as its echo.
+    let (mut service, _input, _output) = control_service(None);
+    service.give_up_start("m".into(), now);
+    let id = service.finishing().expect("a finish").request_id;
+    assert!(!service.finish_failed(id, http::CommandFailure::Retryable, now));
+    assert!(service.giving_up_start(), "a lost one goes again");
+    service.finish_completed(id);
+    assert!(!service.giving_up_start());
+
+    // A launcher's game reports its failed start itself.
+    let (mut service, _input, _output) = control_service(None);
+    service.spawned = true;
+    service.back_to_room = true;
+    service.pending = Some(start_waiting_until(now, false));
+    let id = service.pending_abort_match_id(false).expect("the start");
+    service.give_up_start(id, now);
+    assert!(service.finishing.is_some());
+    assert!(!service.given_up_start_ended());
+}
+
 #[test]
 fn retirement_finishes_the_match_and_logs_out_only_the_games_own_session() {
     let now = Instant::now();
@@ -518,6 +578,7 @@ fn spawned_exit_cleanup_handles_rematch_pending_abort_resume_and_quick_match() {
         relay_reported: false,
         probes_started: false,
         latencies_reported: false,
+        began: false,
         resume_pings,
         report: None,
     };

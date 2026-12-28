@@ -200,7 +200,9 @@ pub fn decode_progress(
                 (crate::net::lan_messages::wire_name_matches(&human.name, progress.name_bytes())
                     && session
                         .network_endpoint(source)
-                        .is_some_and(|endpoint| endpoint.ip() == incoming.source.ip()))
+                        .is_some_and(|endpoint| {
+                            crate::net::udp::same_host_address(endpoint, incoming.source)
+                        }))
                 .then_some(source)
             })
     });
@@ -234,7 +236,14 @@ fn progress_packets(
     } else {
         message.as_bytes().to_vec()
     };
-    Ok(if percent < 100 {
+    // An IPv6 peer cannot receive the IPv4 loading broadcast. Keep the
+    // interim reports lossy and use the same recipients as the final report.
+    let ipv6 = connected.iter().any(|&source| {
+        session
+            .network_endpoint(source)
+            .is_some_and(|endpoint| endpoint.is_ipv6())
+    });
+    Ok(if percent < 100 && !ipv6 {
         vec![(bytes, GlobalDestination::BROADCAST)]
     } else {
         connected
@@ -282,7 +291,7 @@ impl LanService {
     pub fn loading_departure_source(
         &self,
         session: &MatchSession,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         message: &LanMessage,
     ) -> anyhow::Result<Option<usize>> {
         if message.kind() != LanMessageKind::Departure {
@@ -351,7 +360,7 @@ mod tests {
     #[test]
     fn deferred_loading_drain_keeps_its_deadline_and_reliable_queue() {
         let mut service = super::super::tests::service();
-        let peer = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 12345);
+        let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, 12345));
         for value in 0..6 {
             assert!(service.send(&[value], direct(peer), true));
         }
@@ -373,6 +382,24 @@ mod tests {
             service.loading_drain.is_none(),
             "a cancelled setup cannot retain its wait"
         );
+    }
+
+    #[test]
+    fn ipv6_loading_progress_reaches_the_guest_before_the_final_report() {
+        let guest: SocketAddr = "[::1]:4321".parse().unwrap();
+        let mut session = super::super::tests::session(true, guest);
+        session.set_network_start_seed(19).unwrap();
+        session.prepare_network_timing(2, || 0).unwrap();
+        session.freeze_network_start(19, None).unwrap();
+        let scope = SessionScope {
+            epoch: [1; 16],
+            revision: 1,
+        };
+        for percent in [35, 100] {
+            let packets = progress_packets(&session, Some(scope), percent).unwrap();
+            assert_eq!(packets.len(), 1);
+            assert_eq!(packets[0].1, direct(guest));
+        }
     }
 
     #[test]
@@ -455,13 +482,11 @@ mod tests {
             MAX_DATAGRAM, RelayServer, SecretKey, derive_packet_key,
         };
         use crate::net::udp::{RelayTicket, relay_peer_endpoint};
-        use std::net::{SocketAddr, UdpSocket};
+        use std::net::UdpSocket;
 
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         socket.set_nonblocking(true).unwrap();
-        let SocketAddr::V4(relay_address) = socket.local_addr().unwrap() else {
-            unreachable!()
-        };
+        let relay_address = socket.local_addr().unwrap();
         let (mut host, _, _, mut guest, original_guest, _) = super::super::loading_test_pair();
         let mut session = MatchSession::default();
         session.enter_network(NetworkReturnContext::Wol);
@@ -624,7 +649,8 @@ mod tests {
                 .unwrap(),
             None
         );
-        let foreign = SocketAddrV4::new(*host_address.ip(), host_address.port().wrapping_add(1));
+        let mut foreign = host_address;
+        foreign.set_port(host_address.port().wrapping_add(1));
         assert_eq!(
             guest
                 .loading_departure_source(&guest_session, foreign, &departure)

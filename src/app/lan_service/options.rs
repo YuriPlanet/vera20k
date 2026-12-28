@@ -5,7 +5,7 @@
 //! map and readiness; `lan_service_driver::options` applies them through the
 //! setup dialog.
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow, ensure};
 
@@ -191,7 +191,7 @@ pub struct HumanChoices {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ExtendedAdmission {
     pub name: String,
-    pub endpoint: SocketAddrV4,
+    pub endpoint: SocketAddr,
     pub identity: PeerAdmission,
 }
 
@@ -313,8 +313,8 @@ pub fn admit_host_room(
     modes: &[crate::skirmish_modes::SkirmishGameMode],
     scope: SessionScope,
     options: &ExtendedOptions,
-    host: &(String, SocketAddrV4),
-) -> Result<(Option<HostOptions>, Vec<SocketAddrV4>)> {
+    host: &(String, SocketAddr),
+) -> Result<(Option<HostOptions>, Vec<SocketAddr>)> {
     // The join admits only this build (reason 8, and the guest's own check
     // of the host's proof), so options naming another are not this room's.
     ensure!(
@@ -340,12 +340,25 @@ pub fn admit_host_room(
         options.admissions.len() <= NETWORK_PLAYER_SLOT_COUNT,
         "too many LAN admission proofs"
     );
-    let mut endpoints = std::collections::BTreeSet::new();
+    let mut endpoints = std::collections::BTreeMap::new();
     let mut names = std::collections::BTreeSet::new();
     for admission in &options.admissions {
+        let mut endpoint = admission.endpoint;
+        // Scope numbers are local to each machine. Reach a link-local peer
+        // through the interface on which this guest heard the host.
+        if let SocketAddr::V6(peer) = &mut endpoint
+            && peer.ip().is_unicast_link_local()
+        {
+            let SocketAddr::V6(host_addr) = host.1 else {
+                anyhow::bail!("link-local peer without an IPv6 host");
+            };
+            peer.set_scope_id(host_addr.scope_id());
+        }
         ensure!(
-            admission.endpoint != host.1
-                && endpoints.insert(admission.endpoint)
+            super::lobby::direct_target(endpoint) == Some(endpoint)
+                && super::lobby::same_lan_route(host.1, endpoint)
+                && endpoint != host.1
+                && endpoints.insert(endpoint, admission).is_none()
                 && names.insert(admission.name.to_ascii_lowercase())
                 && !admission.name.eq_ignore_ascii_case(&host.0)
                 && admission.identity.join_nonce != [0; 16]
@@ -364,10 +377,9 @@ pub fn admit_host_room(
             }
             let endpoint = session.network_endpoint(source)?;
             let retained = (endpoint == host.1 && host.0.eq_ignore_ascii_case(&human.name))
-                || options.admissions.iter().any(|admission| {
-                    admission.endpoint == endpoint
-                        && admission.name.eq_ignore_ascii_case(&human.name)
-                });
+                || endpoints
+                    .get(&endpoint)
+                    .is_some_and(|admission| admission.name.eq_ignore_ascii_case(&human.name));
             (!retained).then_some(endpoint)
         })
         .collect::<Vec<_>>();
@@ -414,16 +426,9 @@ pub fn admit_host_room(
     });
     service.setup_agreement = Some(options.agreement.clone());
     service.replace_peer_admissions(
-        options
-            .admissions
-            .iter()
-            .map(|admission| {
-                (
-                    admission.endpoint,
-                    admission.name.clone(),
-                    admission.identity,
-                )
-            })
+        endpoints
+            .into_iter()
+            .map(|(endpoint, admission)| (endpoint, admission.name.clone(), admission.identity))
             .chain(std::iter::once((
                 host.1,
                 host.0.clone(),
@@ -438,8 +443,8 @@ pub fn admit_host_room(
 
 pub fn validate_host_endpoint(
     session: &MatchSession,
-    host: &(String, SocketAddrV4),
-    source: SocketAddrV4,
+    host: &(String, SocketAddr),
+    source: SocketAddr,
     name: &str,
 ) -> Result<()> {
     ensure!(
@@ -790,6 +795,43 @@ mod tests {
     }
 
     #[test]
+    fn link_local_admissions_use_the_guests_interface_and_reject_collisions() {
+        let host = ("Host".to_owned(), "[fe80::1%8]:1234".parse().unwrap());
+        let mut guest = fixture(false);
+        guest.bind_network_endpoint(&host.0, host.1).unwrap();
+        let mut service = super::super::tests::service();
+        let scope = service.setup_scope().unwrap();
+        let mut envelope = projected_envelope(&fixture(true));
+        let TaggedOptionsBody::Stock { room, .. } = &mut envelope.body else {
+            panic!("stock fixture")
+        };
+        room.map_metadata.source_sha256 = "1".repeat(64);
+        room.map_metadata.effective_digest = "2".repeat(64);
+        let identity = PeerAdmission {
+            join_nonce: [3; 16],
+            admission_nonce: [4; 16],
+        };
+        envelope.admissions.push(ExtendedAdmission {
+            name: "Guest".into(),
+            endpoint: "[fe80::2%3]:1234".parse().unwrap(),
+            identity,
+        });
+        let modes = crate::skirmish_modes::stock_skirmish_modes();
+        let apply = |service: &mut LanService, options: &ExtendedOptions| {
+            admit_host_room(service, &guest, &modes, scope, options, &host)
+        };
+        let wire = serde_json::to_vec(&envelope).unwrap();
+        apply(&mut service, &ExtendedOptions::decode(&wire).unwrap()).unwrap();
+        let mut proof = service.control_proof().unwrap();
+        proof.join_nonce = identity.join_nonce;
+        proof.admission_nonce = identity.admission_nonce;
+        assert!(service.peer_admission_matches("[fe80::2%8]:1234".parse().unwrap(), &proof));
+        assert!(!service.peer_admission_matches("[fe80::2%3]:1234".parse().unwrap(), &proof));
+        envelope.admissions[0].endpoint = "[fe80::1%3]:1234".parse().unwrap();
+        assert!(apply(&mut service, &envelope).is_err());
+    }
+
+    #[test]
     fn invalid_options_are_refused_and_stale_options_cannot_reapply() {
         let host = fixture(true);
         let envelope = projected_envelope(&host);
@@ -997,7 +1039,7 @@ mod tests {
     #[test]
     fn roster_rebinds_rows_without_creating_nodes_and_late_type3_fills_waiting() {
         let mut guest = fixture(false);
-        let host_address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234);
+        let host_address = SocketAddr::from((Ipv4Addr::LOCALHOST, 1234));
         guest.bind_network_endpoint("Host", host_address).unwrap();
         guest.set_network_player_ready(0, true).unwrap();
         let names = [

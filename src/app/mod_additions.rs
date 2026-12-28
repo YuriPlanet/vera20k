@@ -312,6 +312,31 @@ impl MapAdditions {
         Ok(Some(additions))
     }
 
+    /// Read explicit addition INI files listed in `relative_files` in exact
+    /// order (used by Multi-Mod Mode when combining pure map-addition mods
+    /// with a full mod).
+    pub fn read_explicit(dir: &Path, relative_files: &[String]) -> Result<Option<Self>, String> {
+        if relative_files.is_empty() {
+            return Ok(None);
+        }
+        let mut additions = Self {
+            names: Vec::with_capacity(relative_files.len()),
+            files: Vec::with_capacity(relative_files.len()),
+        };
+        for rel in relative_files {
+            let path = dir.join(rel);
+            let file = read_file(&path).map_err(|error| {
+                format!(
+                    "The mod's {rel} could not be read: {error}. Fix the file, or pick \
+                     another mod under Options, Mods."
+                )
+            })?;
+            additions.names.push(rel.clone());
+            additions.files.push(file);
+        }
+        Ok(Some(additions))
+    }
+
     pub fn names(&self) -> &[String] {
         &self.names
     }
@@ -329,6 +354,33 @@ impl MapAdditions {
         }
         crate::util::sha256::sha256_hex(&bytes)
     }
+}
+
+/// Whether `dir` is a pure map-addition mod folder (contains at least one
+/// addition INI and no game-readable files outside notes/metadata).
+pub fn is_pure_addition_mod(dir: &Path, roots: &[String]) -> bool {
+    let Ok(listing) = crate::util::case_insensitive_path::native_listing(dir) else {
+        return false;
+    };
+    let mut saw_addition = false;
+    for path in listing {
+        let Some(name) = path.file_name().map(|name| name.to_string_lossy()) else {
+            continue;
+        };
+        if !file_system::metadata(&path).is_ok_and(|entry| entry.is_file())
+            || crate::app::mods::left_by_a_system(&name)
+            || crate::app::mod_files::uncompared(&name)
+            || is_note(&name)
+        {
+            continue;
+        }
+        if is_addition(&name, roots) {
+            saw_addition = true;
+        } else {
+            return false;
+        }
+    }
+    saw_addition
 }
 
 fn is_note(name: &str) -> bool {

@@ -519,21 +519,32 @@ pub fn replays_layout(
 /// the pointer alike. `wide` is [`ShellLayout::wide`]; the page goes
 /// wide with Options.
 pub fn mods_layout(gpu: &GpuContext, wide: bool) -> ModsLayout {
-    use crate::ui::mods_shell::{compute_layout, compute_wide_layout};
-    mods_page_layout(gpu, wide, compute_wide_layout, compute_layout)
+    mods_layout_for(gpu, wide, false)
+}
+
+pub fn mods_layout_for(gpu: &GpuContext, wide: bool, multi_mod: bool) -> ModsLayout {
+    use crate::ui::mods_shell::{compute_layout_for, compute_wide_layout_for};
+    mods_page_layout(
+        gpu,
+        wide,
+        multi_mod,
+        |w, h| compute_wide_layout_for(w, h, multi_mod),
+        |w, h| compute_layout_for(w, h, multi_mod),
+    )
 }
 
 /// VERA's Get Mods page, which stands where the Mods page stood.
 pub fn get_mods_layout(gpu: &GpuContext, wide: bool) -> ModsLayout {
     use crate::ui::get_mods_shell::{compute_layout, compute_wide_layout};
-    mods_page_layout(gpu, wide, compute_wide_layout, compute_layout)
+    mods_page_layout(gpu, wide, false, compute_wide_layout, compute_layout)
 }
 
 fn mods_page_layout(
     gpu: &GpuContext,
     wide: bool,
-    wide_layout: fn(u32, u32) -> Option<ModsLayout>,
-    retail: fn(u32, u32) -> ModsLayout,
+    multi_mod: bool,
+    wide_layout: impl FnOnce(u32, u32) -> Option<ModsLayout>,
+    retail: impl FnOnce(u32, u32) -> ModsLayout,
 ) -> ModsLayout {
     let (w, h) = shell_screen_size(gpu);
     if wide
@@ -542,7 +553,7 @@ fn mods_page_layout(
     {
         return layout;
     }
-    let fits = crate::ui::mods_shell::retail_column_fits(w as i32, h as i32);
+    let fits = crate::ui::mods_shell::retail_column_fits_for(w as i32, h as i32, multi_mod);
     pick_at(fills_window(gpu) || !fits, (w, h), retail)
 }
 

@@ -3,7 +3,7 @@
 //! With `wasm-lan`, a LAN-port bind instead selects the WebRTC peer socket.
 
 use std::io;
-use std::net::{SocketAddr, SocketAddrV4};
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use crate::util::time::Instant;
@@ -34,14 +34,14 @@ mod web_rtc;
 pub(super) struct UdpSocket {
     id: Option<u32>,
     channel: &'static str,
-    local: SocketAddrV4,
-    relay: Option<SocketAddrV4>,
+    local: SocketAddr,
+    relay: Option<SocketAddr>,
     #[cfg(feature = "wasm-lan")]
     lan: Option<web_rtc::LanSocket>,
 }
 
 impl UdpSocket {
-    pub fn bind(local: SocketAddrV4, channel: &'static str) -> io::Result<Self> {
+    pub fn bind(local: SocketAddr, channel: &'static str) -> io::Result<Self> {
         // Online binds an ephemeral port; the LAN menu binds its fixed ports.
         #[cfg(feature = "wasm-lan")]
         if local.ip().is_unspecified() && local.port() != 0 {
@@ -71,7 +71,7 @@ impl UdpSocket {
         })
     }
 
-    pub fn set_relay(&mut self, endpoint: SocketAddrV4, gateway: &str) -> io::Result<()> {
+    pub fn set_relay(&mut self, endpoint: SocketAddr, gateway: &str) -> io::Result<()> {
         #[cfg(feature = "wasm-lan")]
         if self.lan.is_some() {
             return Err(io::Error::new(
@@ -132,10 +132,10 @@ impl UdpSocket {
         if let Some(lan) = &self.lan {
             return Ok(lan.local_addr());
         }
-        Ok(self.local.into())
+        Ok(self.local)
     }
 
-    pub fn send_to(&self, bytes: &[u8], endpoint: SocketAddrV4) -> io::Result<usize> {
+    pub fn send_to(&self, bytes: &[u8], endpoint: SocketAddr) -> io::Result<usize> {
         #[cfg(feature = "wasm-lan")]
         if let Some(lan) = &self.lan {
             return lan.send_to(bytes, endpoint);
@@ -196,7 +196,7 @@ impl UdpSocket {
         }
         packet.copy_to(&mut buffer[..length]);
         let endpoint = self.relay.ok_or(io::ErrorKind::NotConnected)?;
-        Ok((length, endpoint.into()))
+        Ok((length, endpoint))
     }
 }
 

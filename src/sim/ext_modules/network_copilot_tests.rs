@@ -13,7 +13,7 @@ use vera20k_net::net::{
     lan_messages::SessionScope,
 };
 use std::cell::{Cell,RefCell};
-use std::net::{Ipv4Addr,SocketAddrV4};
+use std::net::{Ipv4Addr,SocketAddr};
 use std::num::{NonZeroU8,NonZeroU32};
 use std::time::{Duration,Instant};
 
@@ -42,7 +42,7 @@ fn scene(local:usize)->Arena {
 }
 
 fn socket()->LanUdpTransport {
-    let bind=SocketAddrV4::new(Ipv4Addr::LOCALHOST,0);
+    let bind=SocketAddr::from((Ipv4Addr::LOCALHOST,0));
     LanUdpTransport::bind(UdpBindConfig {primary:bind,alternate:bind},
         LanConnections::new(LanConnectionConfig::default(),RetryTiming {
             retry_delta:0,max_retries:u32::MAX,timeout:u32::MAX,

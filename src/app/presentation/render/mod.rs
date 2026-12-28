@@ -1657,7 +1657,7 @@ fn upload_to_gpu(
         .return_message_hud(message_hud);
     if *state.frontend.screen == GameScreen::InGame
         && let Some(time) = state.match_state.match_diagnostics.replay_time()
-        && let Some(bar) = crate::app::match_diagnostics::ReplayBar::new(
+        && let Some(bar) = state.match_state.match_diagnostics.replay_bar(
             crate::app::input::camera::tactical_viewport_px(
                 state.platform, state.renderer, state.frontend.screen,
                 state.match_state.match_presentation.sidebar_layout_spec(), state.settings,

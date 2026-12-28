@@ -795,6 +795,45 @@ fn draw_general_tab(
     for &(toggle, rect) in &layout.general_toggles {
         draw_toggle_card(view, font, rect, toggle, state, pal);
     }
+
+    if !crate::app::cheat_rpc::SUPPORTED {
+        return;
+    }
+    view.group_box(
+        font,
+        layout.rpc_group,
+        layout.rpc_group_header,
+        "JSON-RPC",
+        pal,
+    );
+    let running = state.snapshot.rpc_endpoint.is_some();
+    draw_button(
+        view,
+        font,
+        layout.rpc_toggle_btn,
+        &tr(if running { "VERA:CheatRpcStop" } else { "VERA:CheatRpcStart" }),
+        HitTarget::Button(PanelButton::ToggleRpc),
+        state,
+        pal,
+        if running {
+            ButtonTone::Primary
+        } else {
+            ButtonTone::Normal
+        },
+    );
+    if let Some(endpoint) = state.snapshot.rpc_endpoint {
+        draw_button(
+            view,
+            font,
+            layout.rpc_copy_btn,
+            &tr("VERA:CheatRpcCopy"),
+            HitTarget::Button(PanelButton::CopyRpcToken),
+            state,
+            pal,
+            ButtonTone::Normal,
+        );
+        view.text_at(font, layout.rpc_endpoint_text, &endpoint.to_string(), RA2_GOLD, false);
+    }
 }
 
 fn draw_combat_tab(

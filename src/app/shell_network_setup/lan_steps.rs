@@ -1,7 +1,7 @@
 //! The LAN service's setup steps: each reads the service and the few owners
 //! it needs and returns what the client does next as data.
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow, ensure};
 
@@ -264,7 +264,7 @@ pub enum AgreedRequest {
     },
     /// A guest's ready-to-go to the host, once its map is prepared for the
     /// handoff.
-    GuestHandoff { endpoint: SocketAddrV4 },
+    GuestHandoff { endpoint: SocketAddr },
     /// A readiness line to every other participant, with the agreed proof.
     Line(LanMessage),
 }
@@ -498,7 +498,7 @@ pub fn send_agreed_request(
 }
 
 /// The host's endpoint, once the guest is admitted.
-fn admitted_host(lan_service: Option<&LanService>) -> Option<SocketAddrV4> {
+fn admitted_host(lan_service: Option<&LanService>) -> Option<SocketAddr> {
     lan_service
         .and_then(LanService::admitted_host)
         .map(|(_, endpoint)| endpoint)
