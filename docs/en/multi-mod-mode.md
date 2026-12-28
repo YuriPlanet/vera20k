@@ -320,6 +320,8 @@ in `Mods/` in one ordered list:
   `ClientInstall` counts as one), else the last mod's. Lists in other archives
   (`ecache*`, `elocal*`) are not searched. A copy inside a MIX archive gives
   way to another mod's loose one.
+- A core INI that a mod has only inside an archive is not layered: another
+  mod's loose one hides it.
 - A folder with nothing but INIs of its own names is a pack of map additions,
   also where one of them has the name of a file an earlier mod includes. It
   changes Skirmish and online maps, not that file.

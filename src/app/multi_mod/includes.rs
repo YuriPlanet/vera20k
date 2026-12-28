@@ -130,8 +130,11 @@ impl IncludePlan {
                 };
                 let bytes = read(path)?;
                 let is_encrypted = content_crypt::is_encrypted(&bytes);
-                let text = content_crypt::decode(bytes, None)
-                    .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+                // One the game never reads must not stop the stack.
+                let text = content_crypt::decode(bytes, None).unwrap_or_else(|error| {
+                    log::warn!("{} was not searched for includes: {error}", path.display());
+                    Vec::new()
+                });
                 let listed = listed_names(&text);
                 if is_encrypted {
                     fixed.extend(listed.iter().cloned());
