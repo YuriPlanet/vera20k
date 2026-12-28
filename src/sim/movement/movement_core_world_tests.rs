@@ -40,7 +40,7 @@ fn coord(value: &serde_json::Value) -> DriveCoord {
 }
 
 fn drive_is_moving(entity: &GameEntity) -> bool {
-    crate::sim::movement::motion_query::is_moving(entity) == Some(true)
+    crate::sim::movement::motion_query::is_moving(entity, false) == Some(true)
 }
 
 /// GSI-06.12 GAP 3: a Drive's Is_Moving (ILocomotion+0x10, `0x004AFB80`)

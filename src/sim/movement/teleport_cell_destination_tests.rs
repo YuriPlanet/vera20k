@@ -782,7 +782,7 @@ fn stop_does_not_touch_a_stashed_native_cleg_request() {
     let retained = loco.teleport_runtime().unwrap().clone();
     assert!(loco.begin_piggyback(LocomotorKind::Walk, sim.session.binary_frame()));
     assert_eq!(
-        super::super::motion_query::is_moving(sim.substrate.entities.get(id).unwrap()),
+        super::super::motion_query::is_moving(sim.substrate.entities.get(id).unwrap(), false),
         Some(false)
     );
     let raw = save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap();
@@ -818,7 +818,7 @@ fn stop_does_not_touch_a_stashed_native_cleg_request() {
             .unwrap(),
         &retained
     );
-    assert_eq!(super::super::motion_query::is_moving(entity), Some(true));
+    assert_eq!(super::super::motion_query::is_moving(entity, false), Some(true));
     execute(&mut sim, id, &boundaries[1]["input"], &rules, None);
     assert_runtime(
         &sim,
@@ -1018,7 +1018,7 @@ fn two_ordinary_cleg_moves_publish_class_destinations_before_process() {
             (selected.x / 256, selected.y / 256),
             (i32::from(target_rx), 10)
         );
-        assert_eq!(super::super::motion_query::is_moving(entity), Some(true));
+        assert_eq!(super::super::motion_query::is_moving(entity, false), Some(true));
         assert_eq!(
             super::super::ground_pose::position_world_coord(&entity.position),
             physical
@@ -1121,7 +1121,7 @@ fn teleport_admission_input_error_restores_physical_occupation() {
         .teleport_runtime()
         .unwrap();
     assert_eq!(runtime.resolved_destination(), None);
-    assert_eq!(super::super::motion_query::is_moving(actor), Some(false));
+    assert_eq!(super::super::motion_query::is_moving(actor, false), Some(false));
     assert_eq!(actor.navigation.nav_com(), None);
     assert_eq!(
         save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap(),

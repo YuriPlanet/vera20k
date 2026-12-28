@@ -557,6 +557,7 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
         owner: InternedId,
         selected: &[(u16, u16)],
     ) -> Observation {
+        let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
         let (source, source_status) = sim
             .entities()
             .get_with_status(id)
@@ -636,7 +637,7 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
             head: loco.track_head(TrackFamily::Drive),
             destination: loco.track_destination(TrackFamily::Drive),
             progress: loco.track_progress(TrackFamily::Drive),
-            moving: crate::sim::movement::motion_query::is_moving(source),
+            moving: crate::sim::movement::motion_query::is_moving(source, blocks_landing),
             cells,
         }
     }

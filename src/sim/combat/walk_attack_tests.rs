@@ -200,8 +200,9 @@ fn walk_destination_search_observes_route_opened_before_process() {
         sim.map.resolved_terrain.as_ref(),
         crate::sim::movement::DestinationTiming::new(0, 60),
     ));
+    let blocks_landing = sim.substrate.entities.flight_attitude(actor).blocks_landing();
     let e = sim.substrate.entities.get(actor).unwrap();
-    assert!(crate::sim::movement::motion_query::is_moving(&e) == Some(true));
+    assert!(crate::sim::movement::motion_query::is_moving(&e, blocks_landing) == Some(true));
     assert!(e.navigation.nav_com().is_some());
     assert!(e.locomotor.as_ref().unwrap().walk_destination().is_some());
 }
@@ -387,24 +388,29 @@ fn walk_attack_range_entry_finishes_paid_head_then_accepts_new_move() {
         &rules
     ));
     walk_frame(&mut sim, &rules);
+    let blocks_landing = sim.substrate.entities.flight_attitude(actor).blocks_landing();
     let e = sim.substrate.entities.get(actor).unwrap();
     assert_eq!(e.locomotor.as_ref().unwrap().step_head(), Some(head));
     assert!(
-        crate::sim::movement::motion_query::is_moving(&e) == Some(true),
+        crate::sim::movement::motion_query::is_moving(&e, blocks_landing) == Some(true),
         "range entry must not strand the paid head"
     );
     assert!(e.navigation.nav_com().is_some());
     for _ in 0..80 {
         walk_frame(&mut sim, &rules);
-        if crate::sim::movement::motion_query::is_moving(sim.substrate.entities.get(actor).unwrap())
-            != Some(true)
+        let blocks_landing = sim.substrate.entities.flight_attitude(actor).blocks_landing();
+        if crate::sim::movement::motion_query::is_moving(
+            sim.substrate.entities.get(actor).unwrap(),
+            blocks_landing,
+        ) != Some(true)
         {
             break;
         }
     }
+    let blocks_landing = sim.substrate.entities.flight_attitude(actor).blocks_landing();
     let e = sim.substrate.entities.get(actor).unwrap();
     assert!(
-        crate::sim::movement::motion_query::is_moving(&e) != Some(true),
+        crate::sim::movement::motion_query::is_moving(&e, blocks_landing) != Some(true),
         "completed-head PerCell range stop ends the approach"
     );
     assert_eq!(e.locomotor.as_ref().unwrap().step_head(), None);
@@ -487,6 +493,7 @@ fn ordered_walk_attack_nulls_destination_but_preserves_paid_head_and_queues() {
                 }
             },
         );
+        let blocks_landing = sim.substrate.entities.flight_attitude(actor).blocks_landing();
         let e = sim.substrate.entities.get(actor).unwrap();
         assert_eq!(e.locomotor.as_ref().unwrap().step_head(), Some(head));
         assert_eq!(e.locomotor.as_ref().unwrap().walk_destination(), None);
@@ -495,7 +502,7 @@ fn ordered_walk_attack_nulls_destination_but_preserves_paid_head_and_queues() {
             e.locomotor.as_ref().unwrap().walk_animation_moving(),
             Some(true)
         );
-        assert!(crate::sim::movement::motion_query::is_moving(&e) == Some(true));
+        assert!(crate::sim::movement::motion_query::is_moving(&e, blocks_landing) == Some(true));
         assert!(e.navigation.nav_com().is_none());
         let mut expected = queue;
         expected.clear_live_head();

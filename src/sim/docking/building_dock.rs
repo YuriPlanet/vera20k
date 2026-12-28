@@ -2241,11 +2241,12 @@ pub(crate) fn mission_repair(
         )
         .is_some_and(|d| d < 200)
         {
+            let blocks_landing = sim.substrate.entities.flight_attitude(unit).blocks_landing();
             let contact = sim.substrate.entities.get(unit)?;
             let powered = contact.locomotor.as_ref().is_some_and(|l| l.is_powered());
             if powered {
                 // `0x0044C243`: ILoco+0x5C, Hover's override included.
-                if crate::sim::movement::motion_query::is_moving(contact) == Some(false) {
+                if crate::sim::movement::motion_query::is_moving(contact, blocks_landing) == Some(false) {
                     locomotor_power_off(
                         sim.playfield_bounds(),
                         sim.playfield_size_height(),

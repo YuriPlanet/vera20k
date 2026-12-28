@@ -1215,11 +1215,14 @@ impl Simulation {
                             self.session.binary_frame(),
                         );
                     }
+                    let blocks_landing =
+                            self.substrate.entities.flight_attitude(id).blocks_landing();
                     if let Some((actor, hot)) = self.substrate.entities.get_with_hot(id) {
                         let arm = default_arm_request(
                             actor,
                             hot.attack_target().target().is_some(),
                             action,
+                            blocks_landing,
                         );
                         let (DefaultArm::Designation(requested) | DefaultArm::Request(requested)) =
                             arm;
@@ -1566,6 +1569,7 @@ impl crate::sim::world::ActorView<'_> {
         actor: &GameEntity,
         in_playfield: bool,
         mission: crate::sim::mission::MissionCom,
+        blocks_landing: bool,
     ) -> Result<bool, String> {
         let world = &self.world;
         let Some(nav) = actor.navigation.nav_com() else {
@@ -1590,7 +1594,7 @@ impl crate::sim::world::ActorView<'_> {
         {
             return Ok(false);
         }
-        if super::motion_query::is_moving(actor) != Some(false)
+        if super::motion_query::is_moving(actor, blocks_landing) != Some(false)
             || actor.is_tethered()
             || !in_playfield
             || foot_can_reach_navigation_cell(
@@ -1735,6 +1739,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
+        let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
         let stopped_move = self
             .substrate
             .entities
@@ -1743,7 +1748,7 @@ impl Simulation {
                 actor.category().is_infantry()
                     && hot.mission().effective().known()
                         == Some(crate::sim::mission::MissionType::Move)
-                    && super::motion_query::is_moving(actor) == Some(false)
+                    && super::motion_query::is_moving(actor, blocks_landing) == Some(false)
             });
         if stopped_move {
             let destination = self
@@ -1766,10 +1771,17 @@ impl Simulation {
                 self.infantry_enter_idle_mode(id, rules, registry, effects);
             }
         }
+        let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
         if let Some((actor, hot)) = self.substrate.entities.get_with_hot(id) {
             match self
                 .actor_view(rules, &self.effective_shared_cell_dummy(), None, false)
-                .drops_destination(id, actor, hot.status().in_playfield(), hot.mission())
+                .drops_destination(
+                    id,
+                    actor,
+                    hot.status().in_playfield(),
+                    hot.mission(),
+                    blocks_landing,
+                )
             {
                 Ok(true) => self.substrate.call_follow_ups.null_destination(id),
                 Ok(false) => {}
@@ -2023,8 +2035,8 @@ pub(crate) enum DefaultArm {
 /// ordinary Teleport requests; Rocket keeps its false fallback until its
 /// destination producer supplies the common query. The designation repeat
 /// uses Is_Moving alone, without the walk arm's speed threshold.
-pub(crate) fn default_arm_request(actor: &GameEntity, has_target: bool, action: i32) -> DefaultArm {
-    let is_moving = super::motion_query::is_moving(actor) == Some(true);
+pub(crate) fn default_arm_request(actor: &GameEntity, has_target: bool, action: i32, blocks_landing: bool) -> DefaultArm {
+    let is_moving = super::motion_query::is_moving(actor, blocks_landing) == Some(true);
     if matches!(action, 40 | 41) && actor.airstrike_link().is_some() && has_target && !is_moving {
         return DefaultArm::Designation(if is_prone(actor) { 41 } else { 40 });
     }

@@ -44,11 +44,12 @@ fn test_attack_move_command_chrono_miner_uses_ground_path() {
     );
 
     let _ = sim.advance_tick(&[cmd], Some(&rules), Some(&grid), None, 33);
+    let blocks_landing = sim.substrate.entities.flight_attitude(entity).blocks_landing();
     assert_eq!(
         sim.substrate
             .entities
             .get(entity)
-            .and_then(crate::sim::movement::motion_query::is_moving),
+            .and_then(|e| crate::sim::movement::motion_query::is_moving(e, blocks_landing)),
         Some(true),
         "Chrono Miner should path on attack-move instead of teleporting"
     );

@@ -390,7 +390,14 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         Some(NavTargetRef::object(target_id))
     );
     assert!(
-        crate::sim::movement::motion_query::is_moving(&engineer) == Some(true),
+        crate::sim::movement::motion_query::is_moving(
+            &engineer,
+            sim.test_parts()
+                .substrate
+                .entities
+                .flight_attitude(engineer.stable_id())
+                .blocks_landing(),
+        ) == Some(true),
         "accepted Capture request"
     );
     assert_eq!(

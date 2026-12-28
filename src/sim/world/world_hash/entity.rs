@@ -99,6 +99,7 @@ pub(super) fn hash_entity(
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
     berserk: vera20k_sim_world::sim::combat::BerserkState,
+    flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -676,9 +677,9 @@ pub(super) fn hash_entity(
         0x6b5_u32.hash(hasher);
         true.hash(hasher);
     }
-    if *entity.flight_attitude() != Default::default() {
+    if flight_attitude != Default::default() {
         0x2e8_u32.hash(hasher);
-        entity.flight_attitude().hash(hasher);
+        flight_attitude.hash(hasher);
     }
     if let Some(attitude) = entity.kratos_aircraft_attitude() {
         if attitude.is_active() {

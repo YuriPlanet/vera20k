@@ -70,10 +70,11 @@ pub(crate) fn ares_foot_is_cloakable(
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
     ares: bool,
+    blocks_landing: bool,
 ) -> Option<bool> {
     Some(
         has_stealth_ability(entity, object, ares)
-            && !(object.cloak_stop && crate::sim::movement::motion_query::is_moving(entity)?),
+            && !(object.cloak_stop && crate::sim::movement::motion_query::is_moving(entity, blocks_landing)?),
     )
 }
 
@@ -93,6 +94,7 @@ fn stock_cloak_tick_facts(
     rules: &RuleSet,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<crate::sim::cloak_disguise::CloakTickFacts> {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let (slot, entity) = entities.get_in_hot_slot(id)?;
     // Foot vtables (Unit7F5C70, Infantry7EB058, Aircraft7E22A4) all
     // dispatch +410 to CloakingTick6FB740; the Building's +410 (454DB0) asks
@@ -124,7 +126,7 @@ fn stock_cloak_tick_facts(
         if is_building {
             intrinsic_cloak
         } else {
-            ares_foot_is_cloakable(entity, object, rules.ares())?
+            ares_foot_is_cloakable(entity, object, rules.ares(), blocks_landing)?
         }
     } else {
         intrinsic_cloak

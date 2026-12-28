@@ -283,6 +283,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                 if !building {
                     blocker.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
                 }
+                let mut air_attitude =
+                    crate::sim::movement::fly_height::FlightAttitude::LEVEL;
                 if let Some(state) = node.get("motion") {
                     use crate::sim::components::DriveCoord;
                     use crate::sim::movement::locomotion::piggyback::LocomotorRuntimePayload;
@@ -348,7 +350,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                             } else if node["infantry"] == true {
                                 blocker.set_category_for_test(EntityCategory::Infantry);
                             }
-                            apply_air_state(&mut blocker, state);
+                            air_attitude = apply_air_state(&mut blocker, state);
                         }
                         _ => unreachable!(),
                     }
@@ -394,6 +396,11 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     blocker.install_cloak(Some(Box::new(cloak)));
                 }
                 sim.entities_mut_for_test().insert(blocker);
+                if air_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL {
+                    assert!(sim
+                        .entities_mut_for_test()
+                        .set_flight_attitude_for_test(id, air_attitude));
+                }
                 if let Some(mission) = gate_mission {
                     *sim.entities_mut_for_test()
                         .mission_mut_for_test(id)
@@ -555,7 +562,10 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
 /// This fixture does not claim that every independent combination is produced
 /// by a stock scenario. Production setters are tested in their own corpora.
 /// (A copy of `movement::motion_query`'s test fixture.)
-fn apply_air_state(entity: &mut GameEntity, input: &serde_json::Value) {
+fn apply_air_state(
+    entity: &mut GameEntity,
+    input: &serde_json::Value,
+) -> crate::sim::movement::fly_height::FlightAttitude {
     let kind = match input["family"].as_str().unwrap() {
         "fly" => crate::rules::locomotor_type::LocomotorKind::Fly,
         "jumpjet" => crate::rules::locomotor_type::LocomotorKind::Jumpjet,
@@ -574,11 +584,16 @@ fn apply_air_state(entity: &mut GameEntity, input: &serde_json::Value) {
             .unwrap()
             .set_destination_for_test(destination, moving);
         // Distance60/slowdown100 projects exactly the supplied angle.
-        entity.approach_flight_attitude_for_test(
+        // A bare `GameEntity` no longer carries the column: return the
+        // projected value for the caller to store after inserting it.
+        let mut attitude = crate::sim::movement::fly_height::FlightAttitude::LEVEL;
+        attitude.approach(
             60,
             100,
             crate::util::fixed_math::SimFixed::from_num(input["pitch"].as_f64().unwrap()),
         );
+        entity.locomotor = Some(loco);
+        attitude
     } else {
         let state = loco.jumpjet_runtime_mut().unwrap();
         *state = state
@@ -586,6 +601,7 @@ fn apply_air_state(entity: &mut GameEntity, input: &serde_json::Value) {
             .with_destination_for_test(destination)
             .with_moving_for_test(moving)
             .with_phase_for_test(input["phase"].as_i64().unwrap() as i32);
+        entity.locomotor = Some(loco);
+        crate::sim::movement::fly_height::FlightAttitude::LEVEL
     }
-    entity.locomotor = Some(loco);
 }

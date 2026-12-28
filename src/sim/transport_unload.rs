@@ -1447,6 +1447,7 @@ pub(crate) fn unit_mission_unload(
     effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let now = sim.session.binary_frame();
+    let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
     let Some((entity, hot)) = sim.substrate.entities.get_with_hot(id) else {
         return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
     };
@@ -1454,7 +1455,7 @@ pub(crate) fn unit_mission_unload(
         STATE_PICK_EXIT => {
             // `ILocomotion::Is_Moving` (`0x0073D729`) → `return 10`. Neither
             // an order nor Is_Moving_Now is that query.
-            if crate::sim::movement::motion_query::is_moving(entity) == Some(true) {
+            if crate::sim::movement::motion_query::is_moving(entity, blocks_landing) == Some(true) {
                 return WAIT_MOVING_FRAMES;
             }
             // No NavCom and the current cell's LandType is Water (`+0xEC == 2`,
@@ -1648,9 +1649,10 @@ fn aircraft_landed(
     entity: &GameEntity,
     on_bridge: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    flight_is_level: bool,
 ) -> bool {
     crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) == 0
-        && entity.flight_attitude().is_level()
+        && flight_is_level
 }
 
 /// The Aircraft Unload slot `0x004151E0`, for a `Passengers > 0` aircraft;
@@ -1726,6 +1728,11 @@ pub(crate) fn mission_unload(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> i32 {
+    // Capture the column facts before the `get_with_hot` borrow: a
+    // second store read inside the borrow would be a double borrow.
+    let attitude = sim.substrate.entities.flight_attitude(id);
+    let flight_is_level = attitude.is_level();
+    let blocks_landing = attitude.blocks_landing();
     let (entity, hot) = sim
         .substrate
         .entities
@@ -1736,12 +1743,16 @@ pub(crate) fn mission_unload(
         AIR_STATE_CHECK_LANDED => {
             // Without a NavCom: landed → 3 (`0x00415250`), otherwise → 2
             // (`0x0041530C`). The NavCom arms are a residual above.
-            let next =
-                if aircraft_landed(entity, status.on_bridge(), sim.map.resolved_terrain.as_ref()) {
-                    AIR_STATE_EJECT
-                } else {
-                    AIR_STATE_WAIT_STOP
-                };
+            let next = if aircraft_landed(
+                entity,
+                status.on_bridge(),
+                sim.map.resolved_terrain.as_ref(),
+                flight_is_level,
+            ) {
+                AIR_STATE_EJECT
+            } else {
+                AIR_STATE_WAIT_STOP
+            };
             if let Some(mission) = sim.substrate.entities.mission_mut(id) {
                 mission.set_handler_state(next);
             }
@@ -1758,11 +1769,12 @@ pub(crate) fn mission_unload(
             // (see the doc above). A Carryall, which rests at its loaded
             // landing base and sets its cargo on the ground itself
             // (`aircraft::carryall`), takes the native test alone.
-            if crate::sim::movement::motion_query::is_moving(entity) != Some(true)
+            if crate::sim::movement::motion_query::is_moving(entity, blocks_landing) != Some(true)
                 && (aircraft_landed(
                     entity,
                     status.on_bridge(),
                     sim.map.resolved_terrain.as_ref(),
+                    flight_is_level,
                 ) || is_carryall(&sim.substrate.entities, &sim.interner, id, rules))
                 && let Some(mission) = sim.substrate.entities.mission_mut(id)
             {

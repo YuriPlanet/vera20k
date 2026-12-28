@@ -248,6 +248,7 @@ fn facing_update_with_hot(
     interner: &crate::sim::intern::StringInterner,
     binary_frame: u32,
 ) -> UnitFacingUpdate {
+    let blocks_landing = entity_store.flight_attitude(entity.stable_id()).blocks_landing();
     let entities = entity_store;
     let mut out = UnitFacingUpdate {
         entity_id: entity.stable_id(),
@@ -290,7 +291,7 @@ fn facing_update_with_hot(
                             && entity.bunker.link().installed_in().is_none()
                             && !entity.is_fully_deployed()
                             && entity.navigation.nav_com().is_none()
-                            && super::motion_query::is_moving(entity) != Some(true)
+                            && super::motion_query::is_moving(entity, blocks_landing) != Some(true)
                         {
                             out.hull_destination = Some(tgt);
                         }
@@ -305,7 +306,7 @@ fn facing_update_with_hot(
             // (ILocomotion+0x10, `0x00736A5F`) false. A pending order is
             // neither; a locomotor the query does not answer reads as still.
             && entity.navigation.nav_com().is_none()
-            && super::motion_query::is_moving(entity) != Some(true)
+            && super::motion_query::is_moving(entity, blocks_landing) != Some(true)
             && body_facing.current(binary_frame) == tgt
         {
             out.hull_destination = Some(tgt);

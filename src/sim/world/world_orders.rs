@@ -332,6 +332,7 @@ impl Simulation {
         use crate::sim::components::NavTargetRef;
         use crate::sim::movement::ground_pose::object_get_coords;
         use crate::util::native_x87::distance_3d_leptons;
+        let blocks_landing = self.substrate.entities.flight_attitude(actor_id).blocks_landing();
         let Some((actor, actor_status)) = self
             .substrate
             .entities
@@ -483,7 +484,7 @@ impl Simulation {
         //52047D..52069B: compare the locomotor's FINAL destination, not
         // its paid step/head. Near targets retain it within 128 leptons;
         // distant ones retain it in the target's approach cell.
-        let destination = crate::sim::movement::motion_query::destination(actor)
+        let destination = crate::sim::movement::motion_query::destination(actor, blocks_landing)
             .ok_or_else(|| format!("Thief {actor_id} has no active locomotor destination"))?;
         let null = crate::sim::components::DriveCoord { x: 0, y: 0, z: 0 };
         let reissue = if destination == null {
@@ -1975,6 +1976,7 @@ fn passenger_click_action(
     if !entities.is_object_alive(target_id) {
         return None;
     }
+    let target_blocks_landing = entities.flight_attitude(target_id).blocks_landing();
     let (target, target_status) = entities.get_with_status(target_id)?;
     let infantry = match actor.category() {
         EntityCategory::Infantry => true,
@@ -2032,7 +2034,7 @@ fn passenger_click_action(
     }
     if !target.category().is_structure()
         && ((infantry && teams.member_team_loadable(target_id) == Some(false))
-            || crate::sim::movement::motion_query::is_moving(target) == Some(true))
+            || crate::sim::movement::motion_query::is_moving(target, target_blocks_landing) == Some(true))
     {
         return Some(EntryClickAction::NoEnter);
     }

@@ -79,6 +79,7 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
         for _ in 0..30 {
             let walking = crate::sim::movement::motion_query::is_moving(
                 sim.substrate.entities.get(id).unwrap(),
+                false,
             ) == Some(true);
             if walking {
                 break;
@@ -104,7 +105,7 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
             .unwrap()
             .set_cell_entry_blocked_for_test(true),
         Case::Moving => assert_eq!(
-            crate::sim::movement::motion_query::is_moving(man),
+            crate::sim::movement::motion_query::is_moving(man, false),
             Some(true),
             "the Move got him walking"
         ),

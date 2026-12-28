@@ -567,10 +567,11 @@ fn fly_update_flight_motion(
         );
     }
     substrate.fly_guard_to_move(id);
+    let blocks_landing = substrate.entities.flight_attitude(id).blocks_landing();
     let Some(entity) = substrate.entities.get(id) else {
         return false;
     };
-    if crate::sim::movement::motion_query::is_moving(entity) != Some(true) {
+    if crate::sim::movement::motion_query::is_moving(entity, blocks_landing) != Some(true) {
         return false;
     }
     fly_flight_step(
@@ -766,11 +767,9 @@ fn fly_flight_step(
         // The pitch changes only inside the slowdown distance.
         && distance < object.slowdown_distance
     {
-        entity.flight_attitude_mut().approach(
-            distance,
-            object.slowdown_distance,
-            object.pitch_angle,
-        );
+        substrate
+            .entities
+            .approach_flight_attitude(id, distance, object.slowdown_distance, object.pitch_angle);
     }
     if fly_landing_trigger(
         &substrate.entities,

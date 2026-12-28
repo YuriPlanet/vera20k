@@ -365,6 +365,7 @@ pub(crate) fn unit_disguise_step(
     if !entities.category_of(id).is_some_and(|c| c.is_unit()) {
         return Ok(None);
     }
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some(entity) = entities.get(id) else {
         return Ok(None);
     };
@@ -378,7 +379,7 @@ pub(crate) fn unit_disguise_step(
     let worn = entity.disguise_state();
     // Both original calls ask ILoco+10, not the queued Move/NavCom. The
     // predicate has no intervening simulation writer on this route.
-    let moving = crate::sim::movement::motion_query::is_moving(entity)
+    let moving = crate::sim::movement::motion_query::is_moving(entity, blocks_landing)
         .ok_or_else(|| format!("UpdateDisguise7468C0: Unit {id} has no locomotor"))?;
     if moving {
         let wears =

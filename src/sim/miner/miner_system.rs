@@ -411,6 +411,7 @@ pub(crate) fn unit_ai_nudge_off_refinery_pad(
     id: u64,
     rules: &RuleSet,
 ) {
+    let blocks_landing = substrate.entities.flight_attitude(id).blocks_landing();
     let Some((entity, hot)) = substrate.entities.get_with_hot(id) else {
         return;
     };
@@ -423,7 +424,7 @@ pub(crate) fn unit_ai_nudge_off_refinery_pad(
             .get(&entity.owner())
             .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()))
         || (frame as i32).wrapping_sub(hot.mission().mission_start_frame() as i32) <= 300
-        || crate::sim::movement::motion_query::is_moving(entity) != Some(false)
+        || crate::sim::movement::motion_query::is_moving(entity, blocks_landing) != Some(false)
     {
         return;
     }

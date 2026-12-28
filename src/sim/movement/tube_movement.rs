@@ -1115,7 +1115,7 @@ fn tube_exit_scatters(blocker: &GameEntity) -> bool {
         blocker.category(),
         EntityCategory::Unit | EntityCategory::Infantry
     ) && blocker.locomotor.is_some()
-        && super::motion_query::is_moving(blocker) != Some(true)
+        && super::motion_query::is_moving(blocker, false) != Some(true)
 }
 
 /// The blocked exit's speed 0 (Unit `0x00735F6A`, Infantry `0x0051B8FC`):

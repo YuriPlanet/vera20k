@@ -227,9 +227,10 @@ pub(super) fn mission_patrol(
                 let _ = sim.assign_target_represented(id, Some(candidate), rules, &mut ctx.effects);
                 set_state(&mut sim.substrate.entities, id, 1);
             } else {
+                let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
                 let actor = sim.substrate.entities.get(id).unwrap();
                 if actor.navigation.nav_com().is_none()
-                    || crate::sim::movement::motion_query::is_moving(actor) != Some(true)
+                    || crate::sim::movement::motion_query::is_moving(actor, blocks_landing) != Some(true)
                 {
                     let delay = idle(&mut sim.substrate.call_follow_ups, id);
                     sim.apply_call_follow_ups(rules, &mut ctx.effects);

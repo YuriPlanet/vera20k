@@ -760,7 +760,8 @@ fn capture_selected(
     entity: &crate::sim::game_entity::GameEntity,
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
 ) -> SelectedDebug {
-    let moving = motion_query::is_moving(entity) == Some(true);
+    let blocks_landing = sim.entities().flight_attitude(entity.stable_id()).blocks_landing();
+    let moving = motion_query::is_moving(entity, blocks_landing) == Some(true);
     let (path_steps_left, path_blocked, goal, path_preview) = if moving {
         let path = entity
             .navigation
@@ -779,7 +780,7 @@ fn capture_selected(
         (
             path.len() as u32,
             entity.navigation.path_runtime().path_blocked(),
-            crate::sim::movement::movement_goal_cell(entity),
+            crate::sim::movement::movement_goal_cell(entity, blocks_landing),
             preview,
         )
     } else {

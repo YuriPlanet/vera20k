@@ -836,6 +836,7 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
             &due,
             &draws,
         );
+        let blocks_landing = rec.test_parts().substrate.entities.flight_attitude(TANK_ID).blocks_landing();
         let (entity, status) = rec
             .test_parts()
             .substrate
@@ -845,7 +846,7 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
         // Nodes of the route the first Find_Path installed: the start cell
         // plus one Foot+5E0 word per later cell.
         if order_accepted_path.is_none()
-            && crate::sim::movement::motion_query::is_moving(&entity) == Some(true)
+            && crate::sim::movement::motion_query::is_moving(&entity, blocks_landing) == Some(true)
             && !entity.navigation.path_replay().directions().is_empty()
         {
             order_accepted_path = Some(entity.navigation.path_replay().directions().len() + 1);
@@ -971,6 +972,7 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
         "the tank is still flagged on_bridge on the far approach: {last:?}"
     );
 
+    let blocks_landing = rec.test_parts().substrate.entities.flight_attitude(TANK_ID).blocks_landing();
     let arrived = rec.test_parts().substrate.entities.get(TANK_ID).unwrap();
     assert!(
         arrived.navigation.nav_com().is_none(),
@@ -999,7 +1001,7 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
         "arrival must retire the paid track head"
     );
     assert!(
-        crate::sim::movement::motion_query::is_moving(&arrived) != Some(true),
+        crate::sim::movement::motion_query::is_moving(&arrived, blocks_landing) != Some(true),
         "arrival must retire the completed path"
     );
 

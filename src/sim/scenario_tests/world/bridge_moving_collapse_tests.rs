@@ -255,10 +255,11 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
         .unwrap();
     let mut arrived = false;
     for _ in 0..256 {
+        let blocks_landing = scene.sim().entities().flight_attitude(deck).blocks_landing();
         let (e, status) = scene.sim().entities().get_with_status(deck).unwrap();
         if (e.position.rx(), e.position.ry()) == (76, 75)
             && status.on_bridge()
-            && crate::sim::movement::motion_query::is_moving(e) == Some(false)
+            && crate::sim::movement::motion_query::is_moving(e, blocks_landing) == Some(false)
         {
             arrived = true;
             break;

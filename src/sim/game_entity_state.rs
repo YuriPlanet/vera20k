@@ -12,7 +12,6 @@ use crate::sim::entity_store::HotStatus;
 use crate::sim::intern::InternedId;
 use crate::sim::locomotor_lift_state::LocomotorLift;
 use crate::sim::mission::{MissionCom, MissionLeafState, MissionType};
-use crate::sim::movement::fly_height::FlightAttitude;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::object_fall::ObjectFallState;
@@ -473,11 +472,6 @@ pub struct Attachments {
     /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
     #[serde(default)]
     invulnerability: Option<InvulnerabilityState>,
-    /// The approach pitch: zero at construction, written by the Fly approach
-    /// and consumed by landing and Aircraft unload. Independent of body
-    /// rocking and of the active or suspended locomotor.
-    #[serde(default)]
-    flight_attitude: FlightAttitude,
     /// The retained sinking lifetime and the sound edge the previous turn
     /// saw. `world::sinking` owns its changes; it is independent of the
     /// crash latch.

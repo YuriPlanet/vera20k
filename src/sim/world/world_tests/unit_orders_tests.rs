@@ -394,9 +394,10 @@ fn gsi_13_06_stop_preserves_committed_ship_segment_and_speed_state() {
 
     assert!(sim.apply_command("Americans", &Command::Stop { entity_id: 1 }, Some(&rules)));
 
+    let blocks_landing = sim.substrate.entities.flight_attitude(1).blocks_landing();
     let stopped = sim.substrate.entities.get(1).unwrap();
     assert!(
-        crate::sim::movement::motion_query::is_moving(&stopped) == Some(true),
+        crate::sim::movement::motion_query::is_moving(&stopped, blocks_landing) == Some(true),
         "committed Ship segment survives Stop"
     );
     // Stop retires every Foot+5E0 word beyond the committed head; the head
@@ -409,7 +410,7 @@ fn gsi_13_06_stop_preserves_committed_ship_segment_and_speed_state() {
             .is_empty()
     );
     assert_eq!(
-        crate::sim::movement::movement_goal_cell(stopped),
+        crate::sim::movement::movement_goal_cell(stopped, blocks_landing),
         Some(committed_cell)
     );
     let ship = stopped

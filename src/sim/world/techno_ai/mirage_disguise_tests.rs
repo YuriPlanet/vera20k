@@ -494,6 +494,7 @@ fn assert_whole_unit_state(
         &row[boundary],
         name,
     );
+    let blocks_landing = fixture.sim.substrate.entities.flight_attitude(fixture.actor).blocks_landing();
     let (actor, actor_core) = fixture
         .sim
         .substrate
@@ -532,7 +533,7 @@ fn assert_whole_unit_state(
         "{name}: Limbo"
     );
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(actor),
+        crate::sim::movement::motion_query::is_moving(actor, blocks_landing),
         Some(foot["locomotor"]["is_moving_al"] != 0),
         "{name}: Drive IsMoving"
     );

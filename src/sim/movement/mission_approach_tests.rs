@@ -552,7 +552,7 @@ fn a_moving_computers_gi_arms_pending_deploy_after_the_stop() {
                 11, 10, 0,
             )));
         assert_eq!(
-            crate::sim::movement::motion_query::is_moving(actor),
+            crate::sim::movement::motion_query::is_moving(actor, false),
             Some(true)
         );
     }
@@ -571,7 +571,7 @@ fn a_moving_computers_gi_arms_pending_deploy_after_the_stop() {
         "the moving arm arms the pending deploy"
     );
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(actor),
+        crate::sim::movement::motion_query::is_moving(actor, false),
         Some(false),
         "the stop clears the Walk moving byte"
     );

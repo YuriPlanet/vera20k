@@ -1306,8 +1306,9 @@ fn a_released_mover_does_not_resume_its_order() {
     for _ in 0..40 {
         step(&mut sim);
     }
+    let blocks_landing = sim.substrate.entities.flight_attitude(tank).blocks_landing();
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(entity(&sim, tank)),
+        crate::sim::movement::motion_query::is_moving(entity(&sim, tank), blocks_landing),
         Some(true),
         "under way"
     );
@@ -1337,9 +1338,11 @@ fn a_released_mover_does_not_resume_its_order() {
     for _ in 0..150 {
         step(&mut sim);
     }
+    let blocks_landing = sim.substrate.entities.flight_attitude(tank).blocks_landing();
     let tank_entity = entity(&sim, tank);
     assert!(
-        crate::sim::movement::motion_query::is_moving(&tank_entity) != Some(true),
+        crate::sim::movement::motion_query::is_moving(&tank_entity, blocks_landing)
+            != Some(true),
         "no order resumed"
     );
     assert!(

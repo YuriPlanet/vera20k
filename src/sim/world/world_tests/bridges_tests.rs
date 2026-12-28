@@ -269,6 +269,7 @@ fn test_destroyed_bridge_arms_fall_over_water_below() {
     blow_up_bridge_cell_fallout(&mut sim, &rules, 5, 5, None, &mut FrameEffects::default());
 
     // DropAsBomb leaves HP and Location intact until ObjectAI lands it.
+    let blocks_landing = sim.substrate.entities.flight_attitude(1).blocks_landing();
     let (e, hot) = sim
         .substrate
         .entities
@@ -289,7 +290,7 @@ fn test_destroyed_bridge_arms_fall_over_water_below() {
         MovementLayer::Bridge,
         "DropAsBomb preserves locomotor state"
     );
-    assert!(crate::sim::movement::motion_query::is_moving(&e) != Some(true));
+    assert!(crate::sim::movement::motion_query::is_moving(&e, blocks_landing) != Some(true));
 }
 
 /// Structural47DD70 callback: the ground-list receiver takes its copied HP
@@ -348,6 +349,7 @@ fn test_bridge_collapse_kills_ground_unit_under_destroyed_cell() {
     // damage57CCF0 does not enter this structural ground/deck receiver.
     blow_up_bridge_cell_fallout(&mut sim, &rules, 5, 5, None, &mut FrameEffects::default());
 
+    let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
     let (e, hot) = sim
         .substrate
         .entities
@@ -364,7 +366,7 @@ fn test_bridge_collapse_kills_ground_unit_under_destroyed_cell() {
         "direct receiver completed death before returning"
     );
     assert!(sim.substrate.entities.attack_target_of(id).is_none());
-    assert!(crate::sim::movement::motion_query::is_moving(&e) != Some(true));
+    assert!(crate::sim::movement::motion_query::is_moving(&e, blocks_landing) != Some(true));
 }
 
 fn concrete_damage_fixture_coord(row: &serde_json::Value) -> (u16, u16) {

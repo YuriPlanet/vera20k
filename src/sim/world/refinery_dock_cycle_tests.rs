@@ -676,9 +676,11 @@ fn disabling_building_radio_link_sync_owner_continues_with_the_next_contact() {
         .navigation
         .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(30, 20)));
     frame(&mut s);
+    let blocks_landing = s.sim.substrate.entities.flight_attitude(second).blocks_landing();
     assert!(
         crate::sim::movement::motion_query::is_moving(
-            s.sim.substrate.entities.get(second).unwrap()
+            s.sim.substrate.entities.get(second).unwrap(),
+            blocks_landing,
         )
         .unwrap_or(false),
         "the second contact must answer NEGATORY"

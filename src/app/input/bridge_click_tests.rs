@@ -338,6 +338,11 @@ fn follow_clicked_goal(
             )
             .expect("fixture frame must complete");
         assert!(output.tick.frame_committed, "the retail frame must commit");
+        let blocks_landing = scenario
+            .sim()
+            .entities()
+            .flight_attitude(entity_id)
+            .blocks_landing();
         let (entity, entity_status) = scenario
             .sim()
             .entities()
@@ -346,7 +351,8 @@ fn follow_clicked_goal(
         if frame == 0 {
             assert!(output.tick.executed_commands > 0);
             assert!(
-                crate::sim::movement::motion_query::is_moving(&entity) == Some(true),
+                crate::sim::movement::motion_query::is_moving(&entity, blocks_landing)
+                    == Some(true),
                 "clicked goal {goal:?} must set the mover moving after command admission"
             );
             assert_eq!(
@@ -372,7 +378,8 @@ fn follow_clicked_goal(
             );
         }
         if (entity.position.rx(), entity.position.ry()) == goal
-            && crate::sim::movement::motion_query::is_moving(&entity) != Some(true)
+            && crate::sim::movement::motion_query::is_moving(&entity, blocks_landing)
+                != Some(true)
         {
             // Body Cell entry can precede paid-head retirement by several
             // frames. Check the state used by the next actual Move order.

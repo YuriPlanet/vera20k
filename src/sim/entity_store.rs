@@ -43,6 +43,7 @@ mod components;
 mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
+mod flight_attitude;
 mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
@@ -76,6 +77,7 @@ use crate::sim::combat::BerserkState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::fly_height::FlightAttitude;
 use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::sparse::Sparse;
@@ -173,6 +175,12 @@ struct Columns {
     /// with a nonzero timer is distinct from `CALM`. `insert` installs
     /// `CALM` and a load transfers the wire's value by move.
     berserk: Vec<BerserkState>,
+    /// Approach pitch, slot-aligned with `slots.ids()`. `FlightAttitude`
+    /// is a dense value: `LEVEL` (pitch 0) is a real value, not absence.
+    /// `insert` installs `LEVEL` and a load transfers the wire's value
+    /// by move. Reads clone the 4-byte value; `FlightAttitude` is not
+    /// `Copy`.
+    flight_attitude: Vec<FlightAttitude>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

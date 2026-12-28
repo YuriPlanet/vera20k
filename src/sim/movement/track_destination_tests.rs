@@ -1310,7 +1310,15 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
                     .locomotor
                     .as_ref()
                     .and_then(|l| l.walk_destination_cell())
-                    .or_else(|| crate::sim::movement::movement_goal_cell(actor)),
+                    .or_else(|| {
+                        crate::sim::movement::movement_goal_cell(
+                            actor,
+                            sim.substrate
+                                .entities
+                                .flight_attitude(actor.stable_id())
+                                .blocks_landing(),
+                        )
+                    }),
                 Some((
                     goal_cell[0].as_u64().unwrap() as u16,
                     goal_cell[1].as_u64().unwrap() as u16

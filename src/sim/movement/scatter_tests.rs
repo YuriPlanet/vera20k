@@ -514,6 +514,7 @@ fn receive_damage_scatter_gates_match_original_execution() {
             other => panic!("unknown retaliation {other}"),
         };
         let human = owner_is_human(&sim.session, &sim.houses, owner);
+        let blocks_landing = sim.substrate.entities.flight_attitude(1).blocks_landing();
         let (actor_ref, hot) = sim.substrate.entities.get_with_hot(1).unwrap();
         let admitted = receive_damage_scatter_admitted(
             actor_ref,
@@ -523,6 +524,7 @@ fn receive_damage_scatter_gates_match_original_execution() {
             human,
             &rules,
             &sim.interner,
+            blocks_landing,
         );
         let scatter = row["scatter"].as_bool().unwrap();
         match row["stop"].as_str().unwrap() {

@@ -338,12 +338,12 @@ pub(crate) fn build_path_overlay_instances(
     const GOAL_TINT: [f32; 3] = [0.7, 0.7, 0.0];
     const PATH_DEPTH: f32 = 0.0002;
 
-    for entity in sim
-        .entities()
-        .selected_ids()
-        .filter_map(|id| sim.entities().get(id))
-    {
-        if crate::sim::movement::motion_query::is_moving(entity) != Some(true) {
+    for id in sim.entities().selected_ids() {
+        let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
+        let Some(entity) = sim.entities().get(id) else {
+            continue;
+        };
+        if crate::sim::movement::motion_query::is_moving(entity, blocks_landing) != Some(true) {
             continue;
         }
         // The unpaid Foot+5E0 words, walked from the mover's live cell.
@@ -382,7 +382,7 @@ pub(crate) fn build_path_overlay_instances(
             });
         }
         // Also draw the owner's goal if it's not the last path step.
-        if let Some(goal) = crate::sim::movement::movement_goal_cell(entity) {
+        if let Some(goal) = crate::sim::movement::movement_goal_cell(entity, blocks_landing) {
             let last = path.last().copied().unwrap_or((0, 0));
             if goal != last {
                 let z: u8 = match_state
@@ -668,12 +668,12 @@ pub(crate) fn build_foot_path_overlay_instances(
         };
     };
 
-    for entity in sim
-        .entities()
-        .selected_ids()
-        .filter_map(|id| sim.entities().get(id))
-    {
-        if crate::sim::movement::motion_query::is_moving(entity) != Some(true) {
+    for id in sim.entities().selected_ids() {
+        let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
+        let Some(entity) = sim.entities().get(id) else {
+            continue;
+        };
+        if crate::sim::movement::motion_query::is_moving(entity, blocks_landing) != Some(true) {
             continue;
         }
         // The unpaid Foot+5E0 words, walked from the mover's live cell.
@@ -684,7 +684,7 @@ pub(crate) fn build_foot_path_overlay_instances(
             .into_iter()
             .map(|(x, y)| (x as u16, y as u16))
             .collect();
-        if let Some(goal) = crate::sim::movement::movement_goal_cell(entity)
+        if let Some(goal) = crate::sim::movement::movement_goal_cell(entity, blocks_landing)
             .filter(|goal| path.last() != Some(goal))
         {
             path.push(goal);

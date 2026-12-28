@@ -202,6 +202,7 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
 }
 
 fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
+    let blocks_landing = fixture.sim.substrate.entities.flight_attitude(fixture.actor).blocks_landing();
     let (actor, actor_hot) = fixture
         .sim
         .substrate
@@ -357,7 +358,7 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: alive"
     );
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(actor),
+        crate::sim::movement::motion_query::is_moving(actor, blocks_landing),
         Some(expected["walk_moving"] != 0),
         "{name}: actual Walk IsMoving"
     );

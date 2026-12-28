@@ -36,8 +36,8 @@ pub(crate) fn can_accept_destination(status: crate::sim::entity_store::HotStatus
 /// when it is a Cell (for a Jumpjet, the cell its `Move_To` placed it in),
 /// and nothing for an object. This projection is for presentation; it makes
 /// no simulation decision.
-pub fn movement_goal_cell(entity: &GameEntity) -> Option<(u16, u16)> {
-    if super::motion_query::is_moving(entity) != Some(true) {
+pub fn movement_goal_cell(entity: &GameEntity, blocks_landing: bool) -> Option<(u16, u16)> {
+    if super::motion_query::is_moving(entity, blocks_landing) != Some(true) {
         return None;
     }
     if entity.locomotor.as_ref().is_some_and(|loco| {

@@ -490,9 +490,10 @@ fn first_process_request_waits_for_the_movement_timer_and_keeps_power() {
         let grid = sim.map.path_grid.clone();
         sim.process_ground_locomotor_for_test(id, Some(&rules), grid.as_deref(), Some(&registry))
             .unwrap();
+        let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
         let e = sim.substrate.entities.get(id).unwrap();
         let requested =
-            crate::sim::movement::motion_query::is_moving(&e) == Some(true) && route_installed(e);
+            crate::sim::movement::motion_query::is_moving(&e, blocks_landing) == Some(true) && route_installed(e);
         assert_eq!(requested, row["requested_path"] == true, "{row}");
         assert_eq!(
             u64::from(e.locomotor.as_ref().unwrap().is_powered()),
@@ -569,6 +570,7 @@ fn forced_track_end_requests_its_own_cell_in_the_same_process() {
     ));
     for frame in 101..300 {
         visit(&mut sim, &rules, &registry, id, frame);
+        let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
         let e = sim.substrate.entities.get(id).unwrap();
         if committed_track_head(e).is_some() {
             continue;
@@ -591,7 +593,7 @@ fn forced_track_end_requests_its_own_cell_in_the_same_process() {
             (frame as i32, rules.general.path_delay_ticks())
         );
         assert!(
-            crate::sim::movement::motion_query::is_moving(&e) != Some(true),
+            crate::sim::movement::motion_query::is_moving(&e, blocks_landing) != Some(true),
             "nothing schedules it again"
         );
         let cell = (e.position.rx(), e.position.ry());
@@ -907,7 +909,13 @@ fn restore_mid_track_heads_for_the_restored_order_at_the_track_end() {
         crate::sim::movement::track_head::committed_track_head(e),
         Some(head)
     );
-    assert_eq!(crate::sim::movement::movement_goal_cell(e), Some((20, 10)));
+    assert_eq!(
+        crate::sim::movement::movement_goal_cell(
+            e,
+            sim.substrate.entities.flight_attitude(id).blocks_landing()
+        ),
+        Some((20, 10))
+    );
     let ended = visit_until_head_changes(&mut sim, &rules, &registry, id, head, frame);
     let e = sim.substrate.entities.get(id).unwrap();
     let destination = e
@@ -921,7 +929,11 @@ fn restore_mid_track_heads_for_the_restored_order_at_the_track_end() {
     assert_eq!((destination.x / 256, destination.y / 256), (20, 10));
     assert!(!e.navigation.pending_destination_setter());
     assert!(
-        crate::sim::movement::movement_goal_cell(e) == Some((20, 10)) && route_installed(e),
+        crate::sim::movement::movement_goal_cell(
+            e,
+            sim.substrate.entities.flight_attitude(id).blocks_landing(),
+        ) == Some((20, 10))
+            && route_installed(e),
         "frame {ended}: the Process that ended the track requested the restored route"
     );
 }
@@ -972,7 +984,11 @@ fn queued_waypoint_arrival_returns_before_the_continuation() {
         let e = sim.substrate.entities.get(id).unwrap();
         assert!(!e.navigation.pending_destination_setter());
         assert!(
-            crate::sim::movement::movement_goal_cell(e) == Some((14, 10)) && route_installed(e),
+            crate::sim::movement::movement_goal_cell(
+                e,
+                sim.substrate.entities.flight_attitude(id).blocks_landing(),
+            ) == Some((14, 10))
+                && route_installed(e),
             "the next Process requested the waypoint route"
         );
         return;

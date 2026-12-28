@@ -833,11 +833,12 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     }
 
     fn owner_is_moving(&mut self) -> bool {
+        let blocks_landing = self.sim.substrate.entities.flight_attitude(self.owner_id).blocks_landing();
         self.sim
             .substrate
             .entities
             .get(self.owner_id)
-            .is_some_and(|owner| crate::sim::movement::motion_query::is_moving(owner) == Some(true))
+            .is_some_and(|owner| crate::sim::movement::motion_query::is_moving(owner, blocks_landing) == Some(true))
     }
 
     fn owner_is_moving_now(&mut self) -> bool {

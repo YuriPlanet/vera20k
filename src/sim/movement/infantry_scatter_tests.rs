@@ -200,7 +200,7 @@ fn armed_teleport_destination_requires_the_current_cell_inputs() {
         10,
         16,
     )));
-    assert_eq!(super::super::motion_query::is_moving(actor), Some(true));
+    assert_eq!(super::super::motion_query::is_moving(actor, false), Some(true));
     let before = serde_json::to_value(&*actor).unwrap();
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(sim.map.resolved_terrain.is_none());

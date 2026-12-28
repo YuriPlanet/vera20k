@@ -224,7 +224,8 @@ impl EnterHost for WorldEnter<'_> {
     /// A missile's Rocket never Enters: no idle arm picks Enter for an
     /// aircraft out of radio contact, and nothing links a missile.
     fn status(&mut self) -> i32 {
-        air_movement::fly_status(self.entity()).unwrap_or(3)
+        let blocks_landing = self.sim.substrate.entities.flight_attitude(self.id).blocks_landing();
+        air_movement::fly_status(self.entity(), blocks_landing).unwrap_or(3)
     }
 
     /// `Mission_Enter @ 0x00419C80`'s `+0xB4 == -1` test (`0x00419E58`).

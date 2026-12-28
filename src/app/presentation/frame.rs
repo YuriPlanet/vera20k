@@ -669,6 +669,7 @@ impl Place {
         let status = hot.status();
         let attack_target = hot.attack_target().target();
         let sim = at.sim;
+        let blocks_landing = sim.entities().flight_attitude(entity.stable_id()).blocks_landing();
         let locomotor = entity.locomotor.as_ref().map(|loco| loco.active_kind());
         let psychically_detected = at.psychic.as_ref().is_some_and(|(viewer, sites)| {
             sim.techno_intent_psychically_detected(
@@ -720,7 +721,7 @@ impl Place {
             } else {
                 0
             },
-            moving: crate::sim::movement::motion_query::is_moving(entity),
+            moving: crate::sim::movement::motion_query::is_moving(entity, blocks_landing),
             world_z_leptons_off_map: crate::sim::movement::ground_pose::object_world_z_leptons(
                 entity,
                 status.on_bridge(),

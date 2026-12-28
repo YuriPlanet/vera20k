@@ -15,7 +15,6 @@ impl Attachments {
         capture_manager: None,
         parasite: FootParasite::UNLINKED,
         invulnerability: None,
-        flight_attitude: FlightAttitude::LEVEL,
         sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,
         lift: Sparse::EMPTY,
@@ -109,24 +108,6 @@ impl GameEntity {
     /// The curtain slot itself, for a writer that installs a state in it.
     pub fn invulnerability_slot_mut(&mut self) -> &mut Option<InvulnerabilityState> {
         &mut self.attachments_mut().invulnerability
-    }
-
-    /// The approach pitch.
-    #[inline]
-    pub fn flight_attitude(&self) -> &FlightAttitude {
-        &self.attachments().flight_attitude
-    }
-
-    #[inline]
-    pub fn flight_attitude_mut(&mut self) -> &mut FlightAttitude {
-        &mut self.attachments_mut().flight_attitude
-    }
-
-    #[inline]
-    pub fn flight_attitude_if_stored_mut(&mut self) -> Option<&mut FlightAttitude> {
-        self.attachments
-            .as_deref_mut()
-            .map(|fields| &mut fields.flight_attitude)
     }
 
     /// Kratos `AircraftAttitude` pitch in radians for presentation/GetFLH.

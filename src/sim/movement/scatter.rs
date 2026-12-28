@@ -257,6 +257,7 @@ fn receive_damage_scatter_admitted(
     human: bool,
     rules: &RuleSet,
     interner: &StringInterner,
+    blocks_landing: bool,
 ) -> Result<bool, String> {
     if !matches!(
         entity.category(),
@@ -268,7 +269,7 @@ fn receive_damage_scatter_admitted(
     if refused
         && (!mission_permits_scatter(mission, rules)
             || entity.seldom.tether.partner().is_some()
-            || super::motion_query::is_moving(entity)
+            || super::motion_query::is_moving(entity, blocks_landing)
                 .ok_or("damage Scatter requires an active locomotor Is_Moving")?)
     {
         return Ok(false);
@@ -317,6 +318,7 @@ pub(crate) fn receive_damage_scatter(
     retaliation: DamageRetaliation,
     rules: &RuleSet,
 ) -> Result<(), String> {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some((entity, hot)) = entities.get_with_hot(id) else {
         return Ok(());
     };
@@ -336,6 +338,7 @@ pub(crate) fn receive_damage_scatter(
         human,
         rules,
         interner,
+        blocks_landing,
     )? {
         return Ok(());
     }

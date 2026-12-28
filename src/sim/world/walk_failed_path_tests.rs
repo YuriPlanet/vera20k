@@ -107,6 +107,7 @@ fn far_failure_stops_walk_clears_target_and_queues_guard_for_a_human_house() {
     // current at the return (oracle far row); the per-object AI host then
     // promotes the queued Guard at its Ready->Commence, which the frame loop
     // above may already have run.
+    let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
     let (e, e_hot) = sim.substrate.entities.get_with_hot(id).unwrap();
     assert!(
         e_hot.mission().current() == guard || e_hot.mission().queued() == guard,
@@ -119,7 +120,7 @@ fn far_failure_stops_walk_clears_target_and_queues_guard_for_a_human_house() {
     assert!(e.locomotor.as_ref().unwrap().walk_destination().is_none());
     assert_eq!(e.locomotor.as_ref().unwrap().walk_is_moving(), Some(false));
     assert!(e.navigation.nav_com().is_none());
-    assert!(crate::sim::movement::motion_query::is_moving(&e) != Some(true));
+    assert!(crate::sim::movement::motion_query::is_moving(&e, blocks_landing) != Some(true));
     // 0x4D4149 Assign_Target(NULL).
     assert!(
         sim.substrate
@@ -440,6 +441,7 @@ fn infantry_damage_scatter_reaches_the_ordinary_walk_process() {
         sim.advance_tick(&[], Some(&rules), None, Some(&registry), 67);
         if crate::sim::movement::motion_query::is_moving(
             sim.substrate.entities.get(victim).unwrap(),
+            sim.substrate.entities.flight_attitude(victim).blocks_landing(),
         ) != Some(true)
         {
             break;

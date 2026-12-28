@@ -97,6 +97,7 @@ fn supplied_fixture(rules: &RuleSet, fixture: &Value, row: &Value) -> (Simulatio
 }
 
 fn assert_mission_state(sim: &Simulation, id: u64, expected: &Value) {
+    let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
     let entity = sim.substrate.entities.get(id).unwrap();
     let state = sim.substrate.entities.mission(id).unwrap();
     for (key, actual) in [
@@ -134,7 +135,7 @@ fn assert_mission_state(sim: &Simulation, id: u64, expected: &Value) {
         expected["cargo"].as_u64().unwrap()
     );
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(entity),
+        crate::sim::movement::motion_query::is_moving(entity, blocks_landing),
         Some(false)
     );
     assert_eq!(

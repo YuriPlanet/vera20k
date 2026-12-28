@@ -16,12 +16,13 @@ fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
             None,
             None,
             crate::sim::combat::BerserkState::CALM,
+            crate::sim::movement::fly_height::FlightAttitude::LEVEL,
         ))
         .unwrap()
     };
     let bytes = encode(entity);
     let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-    let (loaded, _, _, _, _, _) = restored.into_parts();
+    let (loaded, _, _, _, _, _, _) = restored.into_parts();
     assert_eq!(encode(&loaded), bytes);
     (bytes, loaded)
 }
@@ -95,7 +96,7 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
                 "{label}: berserk calm"
             );
             assert_eq!(
-                *entity.flight_attitude(),
+                entities.flight_attitude(entity.stable_id()),
                 FlightAttitude::LEVEL,
                 "{label}: flight level"
             );

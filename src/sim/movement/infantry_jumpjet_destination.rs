@@ -47,13 +47,14 @@ pub(super) fn prepare_jumpjet_infantry_destination(
     hover_attack: bool,
     rules: &RuleSet,
 ) -> Result<Option<NavTargetRef>, String> {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let actor = entities.get(id).ok_or("missing infantry")?;
     let loco = actor
         .locomotor
         .as_ref()
         .ok_or("missing infantry locomotor")?;
     let kind = loco.active_kind();
-    if motion_query::is_moving(actor) == Some(true) {
+    if motion_query::is_moving(actor, blocks_landing) == Some(true) {
         if kind != LocomotorKind::Walk {
             return Ok(Some(requested));
         }

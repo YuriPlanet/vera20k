@@ -532,10 +532,15 @@ fn stopping_a_strike_after_a_failed_edge_search_kills_the_moving_plane_once() {
         let [moving, waiting] = planes[..] else {
             panic!("expected the two-plane sortie")
         };
+        let moving_blocks_landing = sim.entities().flight_attitude(moving).blocks_landing();
+        let waiting_blocks_landing = sim.entities().flight_attitude(waiting).blocks_landing();
         let mover = sim.entities().get(moving).unwrap();
         assert_eq!((mover.position.rx(), mover.position.ry()), (0, 0));
-        assert_eq!(is_moving(mover), Some(true));
-        assert_eq!(is_moving(sim.entities().get(waiting).unwrap()), Some(false));
+        assert_eq!(is_moving(mover, moving_blocks_landing), Some(true));
+        assert_eq!(
+            is_moving(sim.entities().get(waiting).unwrap(), waiting_blocks_landing),
+            Some(false)
+        );
         let hp = sim.entities().health(waiting).unwrap();
         assert!(sim.airstrike_tint_active(target));
         let stop = Command::Stop { entity_id: boris };

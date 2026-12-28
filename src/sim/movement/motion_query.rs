@@ -29,7 +29,10 @@ pub(crate) fn is_powered(
 /// NavCom. Original retail gamemd.exe: Drive4AFC90, Ship69F3A0,
 /// Walk75ABA0, Hover514CB0, Fly4CCAE0, Jumpjet54AE60, Rocket661FB0,
 /// Teleport7180A0 and Tunnel728A90. No state, map query, RNG or timers are changed.
-pub(crate) fn destination(entity: &GameEntity) -> Option<crate::sim::components::DriveCoord> {
+pub(crate) fn destination(
+    entity: &GameEntity,
+    blocks_landing: bool,
+) -> Option<crate::sim::components::DriveCoord> {
     use crate::sim::components::DriveCoord;
     let null = DriveCoord { x: 0, y: 0, z: 0 };
     let loco = entity.locomotor.as_ref()?;
@@ -38,12 +41,12 @@ pub(crate) fn destination(entity: &GameEntity) -> Option<crate::sim::components:
         LocomotorKind::Ship => loco.track_destination(TrackFamily::Ship).unwrap_or(null),
         LocomotorKind::Hover => loco.hover_runtime()?.destination().unwrap_or(null),
         LocomotorKind::Rocket => loco.rocket_runtime()?.destination(),
-        LocomotorKind::Teleport if !is_moving(entity)? => {
+        LocomotorKind::Teleport if !is_moving(entity, blocks_landing)? => {
             //7180CC returns the linked object's Location when stopped.
             super::foot_coordinate::current_coordinate(entity)
         }
         LocomotorKind::Walk | LocomotorKind::Mech | LocomotorKind::Fly | LocomotorKind::Jumpjet
-            if !is_moving(entity)? =>
+            if !is_moving(entity, blocks_landing)? =>
         {
             null
         }
@@ -66,15 +69,16 @@ pub(crate) fn destination(entity: &GameEntity) -> Option<crate::sim::components:
 /// ordinary move/stop controls (infantry_teleport_destination) establish the
 /// Cell setter/Stop boundaries; full Process/Chronosphere lifetime stays bounded.
 #[inline]
-pub fn is_moving(entity: &GameEntity) -> Option<bool> {
+pub fn is_moving(entity: &GameEntity, blocks_landing: bool) -> Option<bool> {
     let locomotor = entity.locomotor.as_ref()?;
-    is_moving_with_loco(entity, locomotor)
+    is_moving_with_loco(entity, locomotor, blocks_landing)
 }
 
 #[inline]
 fn is_moving_with_loco(
     entity: &GameEntity,
     locomotor: &super::locomotor::LocomotorState,
+    blocks_landing: bool,
 ) -> Option<bool> {
     match locomotor.active_kind() {
         LocomotorKind::Drive => Some(
@@ -86,7 +90,7 @@ fn is_moving_with_loco(
         LocomotorKind::Walk | LocomotorKind::Mech => locomotor.walk_is_moving(),
         LocomotorKind::Fly => locomotor
             .fly_runtime()
-            .map(|state| state.moving() || entity.flight_attitude().blocks_landing()),
+            .map(|state| state.moving() || blocks_landing),
         LocomotorKind::Jumpjet => locomotor.jumpjet_runtime().map(|state| state.moving()),
         LocomotorKind::Hover => locomotor
             .hover_runtime()
@@ -106,12 +110,15 @@ fn is_moving_with_loco(
 /// Fused `(is_moving, occupant_slot_a4_answers_true)` for [`BlockerFacts::of`],
 /// dereferencing `entity.locomotor` once instead of three times.
 #[inline]
-pub(crate) fn blocker_motion_and_slot_a4(entity: &GameEntity) -> (Option<bool>, bool) {
+pub(crate) fn blocker_motion_and_slot_a4(
+    entity: &GameEntity,
+    blocks_landing: bool,
+) -> (Option<bool>, bool) {
     let Some(locomotor) = entity.locomotor.as_ref() else {
         return (None, false);
     };
     let Some(family) = TrackFamily::from_kind(locomotor.active_kind()) else {
-        return (is_moving_with_loco(entity, locomotor), false);
+        return (is_moving_with_loco(entity, locomotor, blocks_landing), false);
     };
     let Some(motion) = locomotor.track_motion(family) else {
         return (Some(false), false);

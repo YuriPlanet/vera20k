@@ -217,6 +217,7 @@ impl Reader<'_> {
         let object = || entity_object_type(self.interner, entity, self.rules);
         let frame = self.session.binary_frame();
         let id = entity.stable_id();
+        let blocks_landing = self.entities.flight_attitude(id).blocks_landing();
         let value = match name {
             "Layer" => match entity_display_layer(
                 self.entities,
@@ -298,7 +299,7 @@ impl Reader<'_> {
                 }
             }
             "Moving" => {
-                i64::from(crate::sim::movement::motion_query::is_moving(entity) == Some(true))
+                i64::from(crate::sim::movement::motion_query::is_moving(entity, blocks_landing) == Some(true))
             }
             "Facing" => i64::from(
                 self.entities

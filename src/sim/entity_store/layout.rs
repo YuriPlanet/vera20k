@@ -11,6 +11,7 @@ use super::{Columns, EntityStore, GameEntity, HotRow};
 use crate::sim::combat::BerserkState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::{GameEntityWire, GameEntityWireRef};
+use crate::sim::movement::fly_height::FlightAttitude;
 use crate::util::sparse::Sparse;
 
 impl Columns {
@@ -25,6 +26,7 @@ impl Columns {
         self.voxel_recoil.reserve(additional);
         self.rocking.reserve(additional);
         self.berserk.reserve(additional);
+        self.flight_attitude.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -38,6 +40,7 @@ impl Columns {
         voxel_recoil: Option<Box<VoxelRecoil>>,
         rocking: Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
         berserk: BerserkState,
+        flight_attitude: FlightAttitude,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -57,6 +60,7 @@ impl Columns {
         edit.write(&mut self.voxel_recoil, voxel_recoil);
         edit.write(&mut self.rocking, rocking);
         edit.write(&mut self.berserk, berserk);
+        edit.write(&mut self.flight_attitude, flight_attitude);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -92,6 +96,7 @@ impl EntityStore {
             voxel_recoil,
             None,
             BerserkState::CALM,
+            FlightAttitude::LEVEL,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -125,6 +130,9 @@ impl EntityStore {
         // Reset berserk before any compaction can shift the hole, so a
         // deferred hole never resurrects a stored berserk state.
         cols.berserk[slot] = BerserkState::CALM;
+        // Reset flight attitude before any compaction can shift the
+        // hole, so a deferred hole never resurrects a stored pitch.
+        cols.flight_attitude[slot] = FlightAttitude::LEVEL;
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -152,6 +160,10 @@ impl EntityStore {
             cols.voxel_recoil[dest] = std::mem::take(&mut cols.voxel_recoil[src]);
             cols.rocking[dest] = std::mem::take(&mut cols.rocking[src]);
             cols.berserk[dest] = std::mem::take(&mut cols.berserk[src]);
+            // `FlightAttitude` is not `Copy`: move the value with
+            // `mem::replace`, leaving `LEVEL` in the source row.
+            cols.flight_attitude[dest] =
+                std::mem::replace(&mut cols.flight_attitude[src], FlightAttitude::LEVEL);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -164,6 +176,7 @@ impl EntityStore {
         cols.voxel_recoil.truncate(kept);
         cols.rocking.truncate(kept);
         cols.berserk.truncate(kept);
+        cols.flight_attitude.truncate(kept);
     }
 }
 
@@ -187,6 +200,7 @@ impl serde::Serialize for EntityStore {
                     self.voxel_recoil_slot_at(slot).as_deref(),
                     self.rocking_at(slot),
                     self.berserk_at(slot),
+                    self.flight_attitude_at(slot),
                 ),
             )?;
         }
@@ -200,8 +214,15 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         let mut store = Self::new();
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
-            let (entity, hot, damage_fires, voxel_recoil, rocking, berserk) =
-                wire.into_parts();
+            let (
+                entity,
+                hot,
+                damage_fires,
+                voxel_recoil,
+                rocking,
+                berserk,
+                flight_attitude,
+            ) = wire.into_parts();
             store.cols.put(
                 id,
                 entity,
@@ -210,6 +231,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 voxel_recoil,
                 rocking,
                 berserk,
+                flight_attitude,
             );
         }
         Ok(store)

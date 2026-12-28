@@ -273,13 +273,14 @@ impl Simulation {
         if !pushing && !self.trigger_runtime.module_decides(EVENT_MOVE_FRAME) {
             return Ok(None);
         }
+        let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(None);
         };
         if !module_mover(entity, status) || step_in_flight(entity) {
             return Ok(None);
         }
-        let moving = crate::sim::movement::motion_query::is_moving(entity) == Some(true);
+        let moving = crate::sim::movement::motion_query::is_moving(entity, blocks_landing) == Some(true);
         let (other, cell) = match entity.navigation.nav_com() {
             Some(NavTargetRef::Object { id: target }) => (target, None),
             Some(NavTargetRef::Cell { rx, ry }) => (0, Some((rx, ry))),

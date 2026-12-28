@@ -1154,6 +1154,7 @@ fn fused_team_plan(
 
         let (_, _, plan_touched) = view.dummy.detached_touches(|| {
             for (idx, member) in team.members.iter().enumerate() {
+                let blocks_landing = view.entities.flight_attitude(member.id).blocks_landing();
                 let Some((actor, core, mission)) =
                     view.entities.get_with_core_and_mission(member.id)
                 else {
@@ -1268,8 +1269,9 @@ fn fused_team_plan(
                                         if fighting
                                             || get_obj(actor.type_ref())
                                                 .is_none_or(|object| object.balloon_hover)
-                                            || (crate::sim::movement::motion_query::is_moving(actor)
-                                                != Some(true)
+                                            || (crate::sim::movement::motion_query::is_moving(
+                                                actor, blocks_landing,
+                                            ) != Some(true)
                                                 && team_member_distance(
                                                     view.entities,
                                                     view.voxel_anims,
@@ -1356,8 +1358,9 @@ fn fused_team_plan(
                                             move_plan_ok = false;
                                         } else {
                                             let still_moving = nav.is_some_and(|nav_ref| {
-                                                crate::sim::movement::motion_query::is_moving(actor)
-                                                    == Some(true)
+                                                crate::sim::movement::motion_query::is_moving(
+                                                    actor, blocks_landing,
+                                                ) == Some(true)
                                                     || team_member_distance(
                                                         view.entities,
                                                         view.voxel_anims,

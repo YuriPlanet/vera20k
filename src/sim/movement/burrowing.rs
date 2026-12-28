@@ -444,6 +444,7 @@ pub(super) fn burrowing_setter_destination(
     let Some(requested) = destination else {
         return Ok((destination, clear_queue));
     };
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let actor = entities.get(id).ok_or("retired burrowing Unit")?;
     let movement = entity_object_type(interner, actor, rules)
         .ok_or("burrowing Unit type disappeared")?
@@ -451,7 +452,7 @@ pub(super) fn burrowing_setter_destination(
     if movement != MovementZone::Subterranean {
         return Ok((destination, clear_queue));
     }
-    let moving = motion_query::is_moving(actor).ok_or("burrowing Unit has no locomotor")?;
+    let moving = motion_query::is_moving(actor, blocks_landing).ok_or("burrowing Unit has no locomotor")?;
     let drive = actor
         .locomotor
         .as_ref()

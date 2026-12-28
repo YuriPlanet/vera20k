@@ -706,6 +706,7 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
         7
     );
     arena.hit(&rules, tank, None, 4, "SonicWarhead");
+    let blocks_landing = arena.sim.substrate.entities.flight_attitude(drone).blocks_landing();
     let (actor, actor_status) = arena.sim.substrate.entities.get_with_status(drone).unwrap();
     assert!(actor_status.is_object_alive() && !actor_status.in_limbo());
     let facing = arena
@@ -728,7 +729,7 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
         hot.body_frame_counter().get(),
         hot.unit_firing_counter().get(),
         hot.unit_death_counter().get(),
-        crate::sim::movement::motion_query::is_moving(actor) == Some(true),
+        crate::sim::movement::motion_query::is_moving(actor, blocks_landing) == Some(true),
         hot.foot_occupation_enabled().get(),
     );
     // Original Unit741340 -> Bullet4666E0 -> Attach62A980 -> Exit62A4A0
@@ -748,6 +749,7 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
     let history = crate::test_fixture::json("tools/spatial_oracle/unit_shp_fire_history.json");
     for row in history["history"]["recovery"].as_array().unwrap() {
         arena.step(&rules);
+        let blocks_landing = arena.sim.entities().flight_attitude(drone).blocks_landing();
         let actor = arena.sim.entities().get(drone).unwrap();
         let hot = arena.sim.entities().hot_of(drone).unwrap();
         let counter = hot.unit_firing_counter().get();
@@ -766,7 +768,7 @@ fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
             hot.body_frame_counter().get(),
             counter,
             -1,
-            crate::sim::movement::motion_query::is_moving(actor) == Some(true),
+            crate::sim::movement::motion_query::is_moving(actor, blocks_landing) == Some(true),
             hot.foot_occupation_enabled().get(),
         )
         .unwrap();

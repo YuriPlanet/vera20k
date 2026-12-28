@@ -151,6 +151,7 @@ impl ActorMotionObservation {
     ) -> Self {
         use crate::rules::locomotor_type::LocomotorKind;
         use crate::sim::movement::track_process::TrackFamily;
+        let blocks_landing = sim.entities().flight_attitude(entity.stable_id()).blocks_landing();
         let (locomotor_kind, drive_track) = match entity.locomotor.as_ref() {
             Some(locomotor) => {
                 let kind = locomotor.active_kind();
@@ -174,7 +175,7 @@ impl ActorMotionObservation {
             locomotor: locomotor_kind.map(|kind| format!("{kind:?}")),
             applied_fraction: f64::from_bits(bits),
             applied_fraction_bits: bits,
-            moving: crate::sim::movement::motion_query::is_moving(entity),
+            moving: crate::sim::movement::motion_query::is_moving(entity, blocks_landing),
             drive_destination: drive_track.and_then(|[destination, _]| destination),
             drive_head: drive_track.and_then(|[_, head]| head),
             mission: (mission.current().raw(), mission.queued().raw()),

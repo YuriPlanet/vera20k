@@ -305,7 +305,9 @@ impl PatrolHost for WorldPatrol<'_> {
     }
 
     fn is_moving(&mut self) -> bool {
-        motion_query::is_moving(self.sim.substrate.entities.get(self.id).unwrap()) == Some(true)
+        let blocks_landing = self.sim.substrate.entities.flight_attitude(self.id).blocks_landing();
+        motion_query::is_moving(self.sim.substrate.entities.get(self.id).unwrap(), blocks_landing)
+            == Some(true)
     }
 
     fn nav_cell_free(&mut self) -> bool {

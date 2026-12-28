@@ -288,9 +288,10 @@ fn await_ordinary_route(
         .clone();
     for _ in 0..MAX_TICKS {
         let sim = scenario.sim();
+        let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
         let actor = sim.entities().get(id).expect("live ordinary Move receiver");
         assert!(
-            crate::sim::movement::motion_query::is_moving(&actor) == Some(true),
+            crate::sim::movement::motion_query::is_moving(&actor, blocks_landing) == Some(true),
             "Move remains scheduled before Find_Path"
         );
         let start = (actor.position.rx(), actor.position.ry());
@@ -323,6 +324,7 @@ fn await_stopped_deck_pose(
 ) {
     for _ in 0..MAX_TICKS {
         let sim = scenario.sim();
+        let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
         let actor = sim.entities().get(id).expect("live stopped deck receiver");
         assert_eq!(
             (actor.position.rx(), actor.position.ry()),
@@ -343,7 +345,8 @@ fn await_stopped_deck_pose(
                 .body_facing(id)
                 .unwrap()
                 .is_rotating(sim.test_parts().session.binary_frame())
-            && crate::sim::movement::motion_query::is_moving(actor) == Some(false)
+            && crate::sim::movement::motion_query::is_moving(actor, blocks_landing)
+                == Some(false)
         {
             return;
         }
@@ -504,6 +507,7 @@ fn hills_stationary_friendly_deck_blocker_matches_original_repath() {
     }
     await_stopped_deck_pose(&mut scenario, mover, (77, 75));
     let sim = scenario.sim();
+    let parked_blocks_landing = sim.entities().flight_attitude(blocker).blocks_landing();
     let parked = sim.entities().get(blocker).unwrap();
     let actor = sim.entities().get(mover).unwrap();
     assert_eq!(
@@ -524,7 +528,7 @@ fn hills_stationary_friendly_deck_blocker_matches_original_repath() {
             .is_rotating(sim.test_parts().session.binary_frame())
     );
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(parked),
+        crate::sim::movement::motion_query::is_moving(parked, parked_blocks_landing),
         Some(false)
     );
     assert!(issue_ordinary_move(&mut scenario, &owner, mover, (81, 75)));
@@ -535,6 +539,8 @@ fn hills_stationary_friendly_deck_blocker_matches_original_repath() {
         ),
         crate::sim::mission::MissionType::Move
     );
+    let parked_blocks_landing =
+        scenario.sim().entities().flight_attitude(blocker).blocks_landing();
     let (parked, parked_hot) = scenario.sim().entities().get_with_hot(blocker).unwrap();
     assert_eq!(
         crate::sim::game_entity::GameEntity::passive_acquire_mission(parked_hot.mission()),
@@ -542,7 +548,7 @@ fn hills_stationary_friendly_deck_blocker_matches_original_repath() {
     );
     assert!(parked.navigation.nav_com().is_none());
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(parked),
+        crate::sim::movement::motion_query::is_moving(parked, parked_blocks_landing),
         Some(false)
     );
     assert_native_route("occupied_deck_repath", &path);
@@ -606,6 +612,7 @@ fn opposing_moves(stagger: bool) -> [usize; 2] {
         let sim = scenario.sim();
         let mut cells = [(0, 0); 2];
         for (i, id) in ids.into_iter().enumerate() {
+            let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
             let actor = sim.entities().get(id).unwrap();
             let cell = (actor.position.rx(), actor.position.ry());
             cells[i] = cell;
@@ -619,13 +626,19 @@ fn opposing_moves(stagger: bool) -> [usize; 2] {
                 assert_eq!(actor.position.z(), facts.ground_level + 4);
             }
             let goal = goals[i];
-            if !reached[i] && crate::sim::movement::motion_query::is_moving(actor) == Some(true) {
+            if !reached[i]
+                && crate::sim::movement::motion_query::is_moving(actor, blocks_landing)
+                    == Some(true)
+            {
                 let queue = actor.navigation.path_replay();
                 if facts.bridge_structural && route_reinstalled(&previous[i], queue) {
                     deck_rebuilds[i] += 1;
                 }
                 previous[i] = queue.clone();
-                assert_eq!(crate::sim::movement::movement_goal_cell(actor), Some(goal));
+                assert_eq!(
+                    crate::sim::movement::movement_goal_cell(actor, blocks_landing),
+                    Some(goal)
+                );
             }
             reached[i] |= cell == goal;
         }
@@ -735,6 +748,8 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             sim.substrate_mut_for_test()
                 .mission_assign_exact(id, MissionId::from_known(MissionType::Move), frame)
                 .unwrap();
+            let blocks_landing =
+                sim.test_parts().substrate.entities.flight_attitude(id).blocks_landing();
             let (actor, actor_status) =
                 sim.test_parts().substrate.entities.get_with_status(id).unwrap();
             assert!(!actor_status.on_bridge());
@@ -742,7 +757,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             assert!(actor.navigation.nav_com().is_none());
             assert!(sim.test_parts().substrate.entities.foot_occupation_enabled(id));
             assert_eq!(
-                crate::sim::movement::motion_query::is_moving(actor),
+                crate::sim::movement::motion_query::is_moving(actor, blocks_landing),
                 Some(false)
             );
         }
@@ -766,6 +781,8 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
                 z: word(offset + 8),
             }
         };
+        let peer_blocks_landing =
+            sim.test_parts().substrate.entities.flight_attitude(peer).blocks_landing();
         let actor = sim.test_parts_mut().substrate.entities.get_mut(peer).unwrap();
         // Drive constructor storage is lazy in VERA. Materialize it through
         // the existing active-instance Stop owner, whose constructor-rest
@@ -798,7 +815,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             drive.track_head(crate::sim::movement::track_process::TrackFamily::Drive)
         );
         assert_eq!(
-            crate::sim::movement::motion_query::is_moving(actor),
+            crate::sim::movement::motion_query::is_moving(actor, peer_blocks_landing),
             Some(true)
         );
         actor

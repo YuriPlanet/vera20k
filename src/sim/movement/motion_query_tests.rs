@@ -7,7 +7,11 @@ use serde_json::Value;
 /// Supplied native states, shared by the leaf and complete cell-entry readers.
 /// This fixture does not claim that every independent combination is produced
 /// by a stock scenario. Production setters are tested in their own corpora.
-pub(crate) fn apply_air_state(entity: &mut GameEntity, input: &Value) {
+///
+/// Returns the `blocks_landing` fact the Fly arm of `is_moving` reads from
+/// the flight-attitude column: the pitch the supplied approach projects,
+/// computed locally because a bare `GameEntity` no longer carries it.
+pub(crate) fn apply_air_state(entity: &mut GameEntity, input: &Value) -> bool {
     let kind = match input["family"].as_str().unwrap() {
         "fly" => LocomotorKind::Fly,
         "jumpjet" => LocomotorKind::Jumpjet,
@@ -28,11 +32,15 @@ pub(crate) fn apply_air_state(entity: &mut GameEntity, input: &Value) {
             state.finish_destination();
         }
         // Distance60/slowdown100 projects exactly the supplied angle.
-        entity.flight_attitude_mut().approach(
+        let mut attitude = crate::sim::movement::fly_height::FlightAttitude::LEVEL;
+        attitude.approach(
             60,
             100,
             SimFixed::from_num(input["pitch"].as_f64().unwrap()),
         );
+        let blocks_landing = attitude.blocks_landing();
+        entity.locomotor = Some(loco);
+        blocks_landing
     } else {
         let state = loco.jumpjet_runtime_mut().unwrap();
         *state = state
@@ -40,8 +48,9 @@ pub(crate) fn apply_air_state(entity: &mut GameEntity, input: &Value) {
             .with_destination_for_test(destination)
             .with_moving_for_test(moving)
             .with_phase_for_test(input["phase"].as_i64().unwrap() as i32);
+        entity.locomotor = Some(loco);
+        false
     }
-    entity.locomotor = Some(loco);
 }
 
 #[test]
@@ -53,7 +62,7 @@ fn air_motion_matches_original_queries_independently_of_orders_and_restore() {
     assert_eq!(rows.len(), 44);
     for row in rows {
         let mut entity = GameEntity::test_default(1, "MOVER", "Americans", 11, 10);
-        apply_air_state(&mut entity, &row["input"]);
+        let blocks_landing = apply_air_state(&mut entity, &row["input"]);
         let expected = row["moving"].as_bool().unwrap();
         for has_order in [false, true] {
             for powered in [false, true] {
@@ -66,13 +75,17 @@ fn air_motion_matches_original_queries_independently_of_orders_and_restore() {
                     .unwrap()
                     .set_powered_for_test(powered);
                 assert_eq!(
-                    is_moving(&entity),
+                    is_moving(&entity, blocks_landing),
                     Some(expected),
                     "{row}; order={has_order}"
                 );
                 let restored: GameEntity =
                     serde_json::from_value(serde_json::to_value(&entity).unwrap()).unwrap();
-                assert_eq!(is_moving(&restored), Some(expected), "restored {row}");
+                assert_eq!(
+                    is_moving(&restored, blocks_landing),
+                    Some(expected),
+                    "restored {row}"
+                );
             }
         }
     }

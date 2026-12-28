@@ -159,11 +159,12 @@ pub(crate) fn update_bunker(
                 // Phobos 0x459101: with a discrete centre cell, once the unit
                 // has stopped, face it South and enter RotateInBunker (state 4)
                 // directly instead of force-tracking it to a sub-cell point.
+                let blocks_landing = sim.substrate.entities.flight_attitude(unit_id).blocks_landing();
                 let moving = sim
                     .substrate
                     .entities
                     .get(unit_id)
-                    .is_some_and(|unit| movement::motion_query::is_moving(unit) == Some(true));
+                    .is_some_and(|unit| movement::motion_query::is_moving(unit, blocks_landing) == Some(true));
                 if !moving {
                     turn_unit(&sim.session, &mut sim.substrate, unit_id, SOUTH_FACING);
                     set_state(&mut sim.substrate, building_id, BunkerState::TurnSouth);
@@ -346,13 +347,14 @@ fn arrived_and_stopped(
     building_id: u64,
     unit_id: u64,
 ) -> bool {
+    let blocks_landing = entities.flight_attitude(unit_id).blocks_landing();
     entities.get(unit_id).is_some_and(|unit| {
         occupancy.first_building_on_layer(
             unit.position.rx(),
             unit.position.ry(),
             movement::locomotor::MovementLayer::Ground,
         ) == Some(building_id)
-            && movement::motion_query::is_moving(unit) != Some(true)
+            && movement::motion_query::is_moving(unit, blocks_landing) != Some(true)
     })
 }
 
@@ -652,6 +654,7 @@ mod tests {
             rt(&sim.substrate.entities, 2).state(),
             BunkerState::TrackStep
         );
+        let blocks_landing = sim.substrate.entities.flight_attitude(1).blocks_landing();
         let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
         assert_eq!(
             object_get_coords(unit, unit_status.on_bridge(), None),
@@ -665,7 +668,7 @@ mod tests {
                 .track_destination(TrackFamily::Drive),
             Some(centre)
         );
-        assert_eq!(movement::motion_query::is_moving(unit), Some(true));
+        assert_eq!(movement::motion_query::is_moving(unit, blocks_landing), Some(true));
         assert_eq!(
             sim.substrate.entities.body_facing(1).unwrap().destination(),
             0x6000
@@ -899,6 +902,7 @@ mod tests {
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
             let state = rt(&sim.substrate.entities, bunker).state();
             if previous != Some(state) {
+                let blocks_landing = sim.substrate.entities.flight_attitude(tank).blocks_landing();
                 let unit = sim.substrate.entities.get(tank).unwrap();
                 let flyer = sim.substrate.entities.get(rocketeer).unwrap();
                 trace.push(format!(
@@ -908,7 +912,7 @@ mod tests {
                     unit.position.rx(),
                     unit.position.ry(),
                     sim.substrate.entities.mission(tank).unwrap().current(),
-                    movement::motion_query::is_moving(unit),
+                    movement::motion_query::is_moving(unit, blocks_landing),
                     unit.navigation.nav_com(),
                     flyer.position.rx(),
                     flyer.position.ry(),
@@ -1036,6 +1040,10 @@ mod tests {
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
             let state = rt(&sim.substrate.entities, bunker).state();
             if previous != Some(state) {
+                let unit_blocks_landing =
+                    sim.substrate.entities.flight_attitude(tank).blocks_landing();
+                let flyer_blocks_landing =
+                    sim.substrate.entities.flight_attitude(flyer_id).blocks_landing();
                 let unit = sim.substrate.entities.get(tank).unwrap();
                 let flyer = sim
                     .substrate
@@ -1047,7 +1055,7 @@ mod tests {
                             flyer.position.rx(),
                             flyer.position.ry(),
                             flyer.position.exact_z_leptons(),
-                            movement::motion_query::is_moving(flyer),
+                            movement::motion_query::is_moving(flyer, flyer_blocks_landing),
                         )
                     })
                     .unwrap_or_else(|| "flyer=retired".to_owned());
@@ -1057,7 +1065,7 @@ mod tests {
                     unit.position.rx(),
                     unit.position.ry(),
                     sim.substrate.entities.mission(tank).unwrap().current(),
-                    movement::motion_query::is_moving(unit),
+                    movement::motion_query::is_moving(unit, unit_blocks_landing),
                     unit.navigation.nav_com(),
                 ));
                 previous = Some(state);

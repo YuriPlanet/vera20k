@@ -543,12 +543,14 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     let (mut sim, rules) = fixture(input);
     let owner = sim.substrate.entities.get(AIRCRAFT).unwrap().owner();
     let enemy = sim.interner.intern("Russians");
-    let entity = sim.substrate.entities.get_mut(AIRCRAFT).unwrap();
     if let Some(pitch) = input["pitch"].as_f64() {
-        *entity.flight_attitude_mut() =
+        assert!(sim.substrate.entities.set_flight_attitude_for_test(
+            AIRCRAFT,
             serde_json::from_value(serde_json::json!({ "pitch": SimFixed::from_num(pitch) }))
-                .unwrap();
+                .unwrap(),
+        ));
     }
+    let entity = sim.substrate.entities.get_mut(AIRCRAFT).unwrap();
     if input["location"].is_array() {
         let [x, y, z] = ints(&input["location"], [0; 3]);
         entity

@@ -73,8 +73,9 @@ fn script42_and_class_turns_match_original_controls() {
                     }
                 }
                 entity.locomotor = Some(loco);
+                // Bare fixture, never inserted or pitched: LEVEL default.
                 assert_eq!(
-                    crate::sim::movement::motion_query::is_moving(&entity),
+                    crate::sim::movement::motion_query::is_moving(&entity, false),
                     input["moving"].as_bool(),
                     "fixture {row}"
                 );

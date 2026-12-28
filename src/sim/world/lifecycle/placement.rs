@@ -1132,6 +1132,7 @@ pub(crate) fn drop_as_bomb(
 ) {
     let rules = context.rules;
     use crate::sim::movement::locomotor::MovementLayer;
+    let blocks_landing = substrate.entities.flight_attitude(stable_id).blocks_landing();
     let Some((entity, status)) = substrate.entities.get_with_status(stable_id) else {
         return;
     };
@@ -1238,7 +1239,7 @@ pub(crate) fn drop_as_bomb(
         )
         && entity.locomotor.is_some()
     {
-        let moving = crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false);
+        let moving = crate::sim::movement::motion_query::is_moving(entity, blocks_landing).unwrap_or(false);
         let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         if moving {
             locomotor_mark_all_occupation_bits(

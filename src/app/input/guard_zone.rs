@@ -1075,6 +1075,7 @@ impl GuardZoneState {
                 break;
             }
             let id = assignment.entity_id();
+            let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
             let Some((entity, object)) = guard_unit_alive(sim, &control, rules, id, owner) else {
                 continue;
             };
@@ -1144,7 +1145,7 @@ impl GuardZoneState {
                                 TargetKind::Cell(_, _) => None,
                             },
                         ),
-                        is_moving: motion_query::is_moving(entity) == Some(true),
+                        is_moving: motion_query::is_moving(entity, blocks_landing) == Some(true),
                         can_attack_move,
                         hold_radius: profile.hold_radius(),
                         far_from_zone,
@@ -1201,7 +1202,7 @@ impl GuardZoneState {
                                 cells.as_ref(),
                             )
                         },
-                        is_moving: motion_query::is_moving(entity) == Some(true),
+                        is_moving: motion_query::is_moving(entity, blocks_landing) == Some(true),
                         finite_ammo,
                         ammo_current,
                         ammo_max,

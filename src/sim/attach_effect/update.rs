@@ -128,6 +128,7 @@ fn phobos_discard_facts(
     rules: &crate::rules::ruleset::RuleSet,
     needs_range: bool,
 ) -> DiscardFacts {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some((entity, hot)) = entities.get_with_hot(id) else {
         return DiscardFacts::default();
     };
@@ -142,7 +143,7 @@ fn phobos_discard_facts(
     let (is_moving, is_really_moving) = if is_foot {
         let body_facing = hot.body_facing();
         (
-            crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false),
+            crate::sim::movement::motion_query::is_moving(entity, blocks_landing).unwrap_or(false),
             crate::sim::movement::motion_query::is_really_moving_now(
                 entity,
                 body_facing,

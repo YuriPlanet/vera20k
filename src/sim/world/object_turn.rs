@@ -2606,6 +2606,9 @@ fn visit_live_object(
     let (check, debug_before) = match stage {
         TurnStage::Full | TurnStage::PreMovement { .. } => {
             #[cfg(feature = "debug-tools")]
+            let blocks_landing =
+                sim.substrate.entities.flight_attitude(stable_id).blocks_landing();
+            #[cfg(feature = "debug-tools")]
             let debug_before =
                 sim.substrate
                     .entities
@@ -2615,6 +2618,7 @@ fn visit_live_object(
                             entity,
                             sim.substrate.entities.mission_at(slot),
                             sim.substrate.miners.get(stable_id).is_some(),
+                            blocks_landing,
                         )
                     });
             #[cfg(not(feature = "debug-tools"))]
@@ -2716,10 +2720,12 @@ fn visit_live_object(
     #[cfg(feature = "debug-tools")]
     {
         let has_miner = sim.substrate.miners.get(stable_id).is_some();
+        let blocks_landing =
+            sim.substrate.entities.flight_attitude(stable_id).blocks_landing();
         if let Some(before) = debug_before
             && let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(stable_id)
         {
-            before.record(entity, *mission, sim.session.binary_frame(), has_miner);
+            before.record(entity, *mission, sim.session.binary_frame(), has_miner, blocks_landing);
         }
     }
     #[cfg(not(feature = "debug-tools"))]
@@ -3481,6 +3487,7 @@ impl Simulation {
                 // no corresponding ordinary Reload dispatch here. The native
                 // post-Foot alive gate precedes firing; no second gate is added.
                 let now = sim.session.binary_frame() as i32;
+                let blocks_landing = sim.substrate.entities.flight_attitude(stable_id).blocks_landing();
                 if let Some(entity) = sim.substrate.entities.get_mut_if(stable_id, |entity| {
                     entity.category().is_unit()
                         && sim
@@ -3490,7 +3497,7 @@ impl Simulation {
                                 entity.reload_unit_ammo_writes(
                                     obj,
                                     now,
-                                    crate::sim::movement::motion_query::is_moving,
+                                    |entity| crate::sim::movement::motion_query::is_moving(entity, blocks_landing),
                                 )
                             })
                 }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
@@ -3500,7 +3507,7 @@ impl Simulation {
                             obj,
                             sim.session.binary_frame() as i32,
                             rules.ares(),
-                            crate::sim::movement::motion_query::is_moving,
+                            |entity| crate::sim::movement::motion_query::is_moving(entity, blocks_landing),
                         )
                         .map_err(|cause| super::FrameAdvanceError {
                             tick: sim.session.tick(),

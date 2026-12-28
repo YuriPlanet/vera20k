@@ -129,6 +129,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet) {
 }
 
 fn assert_native_in_range_result(sim: &Simulation, row: &Value) {
+    let blocks_landing = sim.substrate.entities.flight_attitude(1).blocks_landing();
     let aircraft = sim.substrate.entities.get(1).unwrap();
     let mission = sim.substrate.entities.mission(1).unwrap();
     assert!(row["in_range"].as_bool().unwrap());
@@ -142,7 +143,7 @@ fn assert_native_in_range_result(sim: &Simulation, row: &Value) {
     );
     assert_eq!(aircraft.ammo().unwrap().current(), 2);
     assert!(
-        crate::sim::movement::motion_query::is_moving(&aircraft) != Some(true),
+        crate::sim::movement::motion_query::is_moving(&aircraft, blocks_landing) != Some(true),
         "{row}"
     );
     assert!(sim.projectiles.is_empty());

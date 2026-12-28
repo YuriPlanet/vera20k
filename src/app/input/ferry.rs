@@ -488,6 +488,7 @@ impl FerryState {
         let control = sim.control_projection();
         let mut orders = Vec::new();
         routes.retain_mut(|route| {
+            let blocks_landing = sim.entities().flight_attitude(route.transport).blocks_landing();
             let Some((entity, object)) =
                 ferry_transport(sim, &control, rules, route.transport, owner)
             else {
@@ -533,6 +534,7 @@ impl FerryState {
                     sim.entities()
                         .mission(entity.stable_id())
                         .unwrap_or_default(),
+                    blocks_landing,
                 ),
                 passengers: cargo.map_or(0, PassengerCargo::count),
                 full: cargo.map_or(0, PassengerCargo::total_size) >= object.passengers,
@@ -647,10 +649,14 @@ impl FerryState {
 
 /// On Guard with no destination and a locomotor at rest: a unit that has
 /// come to a stop.
-fn at_rest(entity: &GameEntity, mission: crate::sim::mission::MissionCom) -> bool {
+fn at_rest(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    blocks_landing: bool,
+) -> bool {
     mission.current().known() == Some(MissionType::Guard)
         && entity.navigation.nav_com().is_none()
-        && crate::sim::movement::motion_query::is_moving(entity) != Some(true)
+        && crate::sim::movement::motion_query::is_moving(entity, blocks_landing) != Some(true)
 }
 
 /// A living unit outside any transport whose mission is Enter.
@@ -825,6 +831,7 @@ fn board_orders(
                 let CellObjectMember::Entity(id) = member else {
                     continue;
                 };
+                let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
                 let Some((entity, hot)) = sim.entities().get_with_hot(id) else {
                     continue;
                 };
@@ -834,7 +841,7 @@ fn board_orders(
                     || hot.status().is_dying()
                     || !matches!(category, EntityCategory::Infantry | EntityCategory::Unit)
                     || entity.passenger_role().is_inside_transport()
-                    || !at_rest(entity, hot.mission())
+                    || !at_rest(entity, hot.mission(), blocks_landing)
                     || ferrying.contains(&id)
                     || boarders.iter().any(|boarder| boarder.unit == id)
                     || waiting.iter().any(|&(_, seen, _)| seen == id)

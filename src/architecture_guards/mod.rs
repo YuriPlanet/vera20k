@@ -1020,7 +1020,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 14),
+                ("sim/game_entity/attachments.rs", 13),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
@@ -1204,6 +1204,58 @@ fn berserk_is_owned_only_by_the_entity_store_column() {
                 "fn berserk_mut(",
                 "fn berserk_if_stored_mut(",
                 "fn count_down_berserk(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Flight attitude lives only in the `Columns` column
+/// (`sim/entity_store/flight_attitude.rs`). `Attachments` no longer
+/// carries it, and no other production file defines a flight-attitude
+/// accessor: readers and writers go through the store. The pure
+/// `FlightAttitude` state methods in `movement/fly_height.rs` keep
+/// their own signatures; the store module is their only production
+/// caller.
+#[test]
+fn flight_attitude_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("flight_attitude:") && !production.contains(".flight_attitude"),
+                "{} still references Attachments.flight_attitude",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::flight_attitude` is a delegate to the
+        // column. `fly_height.rs` owns the pure `FlightAttitude`
+        // transitions. `game_entity/fixtures.rs` is test-support only
+        // and its `*_for_test` helper is matched by the `(`-suffixed
+        // accessors below only if it used a bare name; E deletes it.
+        if file.rel.as_str() != "sim/entity_store/flight_attitude.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/movement/fly_height.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn flight_attitude(",
+                "fn flight_attitude_mut(",
+                "fn flight_attitude_if_stored_mut(",
+                "fn approach_flight_attitude(",
+                "fn settle_flight_attitude(",
+                "fn set_flight_attitude_for_test(",
             ] {
                 assert!(
                     !production.contains(accessor),

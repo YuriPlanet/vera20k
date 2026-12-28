@@ -91,6 +91,10 @@ impl Scene {
         self.0.simulation.entities().get(id).expect("live actor")
     }
 
+    fn blocks_landing(&self, id: u64) -> bool {
+        self.0.simulation.entities().flight_attitude(id).blocks_landing()
+    }
+
     fn rearm_timer(&self, id: u64) -> crate::sim::combat::rof::RearmTimer {
         self.0
             .simulation
@@ -618,7 +622,7 @@ fn moving_finite_unit_extends_its_quotient_reload_then_adds_only_one_round_at_a_
         let now = scene.now();
         assert!(!fired(&scene.frame(), tank));
         assert_eq!(scene.count(tank), 4);
-        if crate::sim::movement::motion_query::is_moving(scene.actor(tank)) == Some(true) {
+        if crate::sim::movement::motion_query::is_moving(scene.actor(tank), scene.blocks_landing(tank)) == Some(true) {
             let after = scene.reload(tank);
             assert_eq!(after.start_frame(), now);
             assert_eq!(after.duration(), before.remaining(now) + 1);
@@ -635,12 +639,12 @@ fn moving_finite_unit_extends_its_quotient_reload_then_adds_only_one_round_at_a_
     scene.command("Americans", Command::Stop { entity_id: tank });
     for _ in 0..80 {
         scene.frame();
-        if crate::sim::movement::motion_query::is_moving(scene.actor(tank)) == Some(false) {
+        if crate::sim::movement::motion_query::is_moving(scene.actor(tank), scene.blocks_landing(tank)) == Some(false) {
             break;
         }
     }
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(scene.actor(tank)),
+        crate::sim::movement::motion_query::is_moving(scene.actor(tank), scene.blocks_landing(tank)),
         Some(false)
     );
     let stopped = scene.reload(tank);

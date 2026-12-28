@@ -109,10 +109,11 @@ fn stacking_cell_state(sim: &Simulation, rx: u16, ry: u16) -> String {
 
 /// (e) is this vehicle still trying to move?
 fn stacking_motion_state(sim: &Simulation, id: u64) -> String {
+    let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
     let Some(e) = sim.substrate.entities.get(id) else {
         return "<gone>".to_string();
     };
-    let motion = match crate::sim::movement::motion_query::is_moving(e) {
+    let motion = match crate::sim::movement::motion_query::is_moving(e, blocks_landing) {
         Some(false) | None => format!(
             "id={id} at ({},{}) sub=({},{}) stopped",
             e.position.rx(),
@@ -128,7 +129,7 @@ fn stacking_motion_state(sim: &Simulation, id: u64) -> String {
             e.position.sub_y(),
             e.navigation.path_replay().route_cells(),
             e.navigation.path_replay().remaining_directions().len(),
-            crate::sim::movement::movement_goal_cell(e)
+            crate::sim::movement::movement_goal_cell(e, blocks_landing)
         ),
     };
     format!(
@@ -710,10 +711,11 @@ fn check_head_on_vehicles(corridor: bool) {
     // curves. The original finishing owner now supplies concrete CanEnter
     // results; cell-occupancy presence alone no longer vetoes a shortcut.
     let path_of = |sim: &Simulation, id| {
+        let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
         sim.substrate
             .entities
             .get(id)
-            .filter(|e| crate::sim::movement::motion_query::is_moving(&e) == Some(true))
+            .filter(|e| crate::sim::movement::motion_query::is_moving(&e, blocks_landing) == Some(true))
             .map(|e| e.navigation.path_replay().route_cells())
             .unwrap_or_default()
     };
@@ -790,9 +792,14 @@ fn check_head_on_vehicles(corridor: bool) {
         assert_eq!(stacking_cells(&sim, &ids), [(west, 16, 10), (east, 4, 10)]);
         assert!(
             ids.iter()
-                .all(|&id| crate::sim::movement::motion_query::is_moving(
-                    sim.substrate.entities.get(id).unwrap()
-                ) == Some(false))
+                .all(|&id| {
+                    let blocks_landing =
+                        sim.substrate.entities.flight_attitude(id).blocks_landing();
+                    crate::sim::movement::motion_query::is_moving(
+                        sim.substrate.entities.get(id).unwrap(),
+                        blocks_landing,
+                    ) == Some(false)
+                })
         );
         return;
     }

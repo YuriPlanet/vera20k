@@ -100,6 +100,12 @@ impl<'a> LiveSlot<'a> {
     pub fn berserk(&self) -> crate::sim::combat::BerserkState {
         self.store.berserk_at(self.slot)
     }
+
+    /// The object's approach pitch.
+    #[inline]
+    pub fn flight_attitude(&self) -> crate::sim::movement::fly_height::FlightAttitude {
+        self.store.flight_attitude_at(self.slot)
+    }
 }
 
 impl EntityStore {

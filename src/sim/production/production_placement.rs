@@ -1545,6 +1545,7 @@ fn mobile_entity_provides_build_area(
     rules: &RuleSet,
     own: bool,
     allied: bool,
+    blocks_landing: bool,
 ) -> bool {
     if !rules.kratos() || !existing.base_normal {
         return false;
@@ -1557,7 +1558,7 @@ fn mobile_entity_provides_build_area(
     let allowed = if is_jumpjet {
         rules.allows_jumpjet_as_base_normal()
             || (rules.allows_unit_as_base_normal()
-                && !crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false))
+                && !crate::sim::movement::motion_query::is_moving(entity, blocks_landing).unwrap_or(false))
     } else {
         rules.allows_unit_as_base_normal()
     };
@@ -1576,13 +1577,21 @@ pub(crate) fn entity_provides_build_area_for_relation(
     rules: &RuleSet,
     own: bool,
     allied: bool,
+    blocks_landing: bool,
 ) -> bool {
     // A dying object provides no build-area adjacency during its window.
     if status.is_dying() || status.in_limbo() {
         return false;
     }
     if !entity.category().is_structure() {
-        return mobile_entity_provides_build_area(entity, existing, rules, own, allied);
+        return mobile_entity_provides_build_area(
+            entity,
+            existing,
+            rules,
+            own,
+            allied,
+            blocks_landing,
+        );
     }
     let ares = rules.ares_form();
     if !ares && !entity.unit_delivery_provides_base_space() {
@@ -1627,7 +1636,12 @@ pub(crate) fn entity_provides_build_area_for_owner(
             interner.resolve(entity.owner()),
             interner.resolve(owner),
         );
-    entity_provides_build_area_for_relation(entity, status, existing, session, rules, own, allied)
+    // Bare-entity wrapper: callers scan Structure/Unit/Infantry only and
+    // `mobile_entity_provides_build_area` rejects Aircraft before any
+    // Fly-only fact is read, so `blocks_landing` cannot change the answer.
+    entity_provides_build_area_for_relation(
+        entity, status, existing, session, rules, own, allied, false,
+    )
 }
 
 /// Pre-collected build-area provider cells for one house, reused across
@@ -1745,6 +1759,7 @@ impl BuildAreaProviders {
                 rules,
                 state == 2,
                 state == 3,
+                slot.flight_attitude().blocks_landing(),
             );
             if !provides {
                 continue;
@@ -1869,7 +1884,14 @@ pub fn is_within_build_area(
             continue;
         };
         if !entity_provides_build_area_for_relation(
-            e, status, existing, session, rules, own, allied,
+            e,
+            status,
+            existing,
+            session,
+            rules,
+            own,
+            allied,
+            slot.flight_attitude().blocks_landing(),
         ) {
             continue;
         }

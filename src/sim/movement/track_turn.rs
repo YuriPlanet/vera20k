@@ -345,11 +345,12 @@ fn track_movement_gates(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some((entity, hot)) = entities.get_with_hot(id) else {
         return false;
     };
     let status = hot.status();
-    let moving = super::motion_query::is_moving(entity).unwrap_or(false);
+    let moving = super::motion_query::is_moving(entity, blocks_landing).unwrap_or(false);
     let mission = hot.mission().effective().known();
     // 4B08D1..4B08FD: Guard while not moving, or Unload, take the tail.
     if (mission == Some(MissionType::Guard) && !moving) || mission == Some(MissionType::Unload) {

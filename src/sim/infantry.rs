@@ -308,6 +308,7 @@ pub(crate) fn fear_turn(
     houses: &crate::sim::houses::Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     ares: bool,
+    blocks_landing: bool,
 ) -> Result<FearTurn, &'static str> {
     use crate::rules::terrain_rules::LandType;
     use crate::sim::movement::infantry_action::{DO_DOWN, DO_UP};
@@ -342,7 +343,7 @@ pub(crate) fn fear_turn(
             .is_controlled_by_human(session.rule_policy());
         let under_way = human
             && (actor.navigation.nav_com().is_some()
-                || crate::sim::movement::motion_query::is_moving(actor)
+                || crate::sim::movement::motion_query::is_moving(actor, blocks_landing)
                     .ok_or("Infantry fear requires active IsMoving state")?);
         let wet = ares
             && terrain
@@ -376,6 +377,7 @@ impl crate::sim::world::Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
+        let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
         let Some((actor, status)) = self.substrate.entities.get_with_status(id) else {
             return Ok(false);
         };
@@ -414,6 +416,7 @@ impl crate::sim::world::Simulation {
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             ares,
+            blocks_landing,
         )?;
         let refill = (turn.refill
             && crate::sim::combat::combat_weapon::is_armed(
@@ -450,6 +453,7 @@ impl crate::sim::world::Simulation {
         if !fraidycat {
             return Ok(false);
         }
+        let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
         let Some(actor) = self.substrate.entities.get(id) else {
             return Ok(false);
         };
@@ -470,7 +474,7 @@ impl crate::sim::world::Simulation {
             return Ok(false);
         }
         //520236 queries motion before52023D reads NavCom.
-        if crate::sim::movement::motion_query::is_moving(actor)
+        if crate::sim::movement::motion_query::is_moving(actor, blocks_landing)
             .ok_or("Infantry panic requires active IsMoving state")?
             || actor.navigation.nav_com().is_some()
         {
@@ -541,7 +545,7 @@ fn idle_action_for_roll(roll: u32) -> IdleAction {
 /// admissions stay with those callers: neither NavCom nor animation nor a
 /// target is an idle receiver gate. Unsupported motion payloads are explicit
 /// errors; no adapter or sequence is substituted for their missing query.
-fn idle_action_ready(entity: &GameEntity, frame: u32) -> Result<bool, String> {
+fn idle_action_ready(entity: &GameEntity, frame: u32, blocks_landing: bool) -> Result<bool, String> {
     use crate::sim::movement::infantry_action::{DO_GUARD, DO_READY, DO_TREAD};
     let Some(infantry) = entity.infantry.as_ref() else {
         return Ok(false);
@@ -549,7 +553,7 @@ fn idle_action_ready(entity: &GameEntity, frame: u32) -> Result<bool, String> {
     if !infantry.idle_action_timer().due(frame) {
         return Ok(false);
     }
-    let moving = crate::sim::movement::motion_query::is_moving(entity)
+    let moving = crate::sim::movement::motion_query::is_moving(entity, blocks_landing)
         .ok_or("Infantry idle action requires represented locomotor motion")?;
     let leaf = entity
         .mission_leaf
@@ -598,9 +602,10 @@ fn select_idle_action(
     rng: &mut crate::sim::rng::SimRng,
     frame: u32,
     ares: bool,
+    blocks_landing: bool,
 ) -> Result<IdleTurn, String> {
     use crate::sim::movement::infantry_action::{DO_IDLE1, DO_IDLE2};
-    if !idle_action_ready(entity, frame)? {
+    if !idle_action_ready(entity, frame, blocks_landing)? {
         return Ok(IdleTurn::Refused);
     }
     // 51CDD9..51CE26: the timer controls subsequent Scenario draws, so its
@@ -661,6 +666,7 @@ impl crate::sim::world::Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
+        let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
         let Some(actor) = self.substrate.entities.get(id) else {
             return Ok(false);
         };
@@ -688,6 +694,7 @@ impl crate::sim::world::Simulation {
             &mut self.scenario_rng,
             self.session.binary_frame(),
             rules.ares_form(),
+            blocks_landing,
         )?;
         match turn {
             IdleTurn::Refused => return Ok(false),
@@ -1001,6 +1008,7 @@ mod tests {
         use serde_json::json;
         let expected = &row["after"];
         let name = row["input"]["name"].as_str().unwrap();
+        let blocks_landing = entities.flight_attitude(1).blocks_landing();
         let actor = entities.get(1).unwrap();
         let infantry = actor.infantry.as_ref().unwrap();
         assert_eq!(
@@ -1024,7 +1032,7 @@ mod tests {
             "{name}: retained native stage including refused actions"
         );
         assert_eq!(
-            crate::sim::movement::motion_query::is_moving(actor),
+            crate::sim::movement::motion_query::is_moving(actor, blocks_landing),
             Some(expected["moving"] != 0),
             "{name}: actual motion"
         );

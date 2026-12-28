@@ -937,6 +937,7 @@ pub(crate) fn fly_power_off(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let moving = entities
         .get(id)
         .filter(|entity| {
@@ -945,7 +946,7 @@ pub(crate) fn fly_power_off(
                 .as_ref()
                 .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Fly)
         })
-        .and_then(crate::sim::movement::motion_query::is_moving)
+        .and_then(|entity| crate::sim::movement::motion_query::is_moving(entity, blocks_landing))
         .unwrap_or(false);
     if !moving {
         return false;
@@ -1134,9 +1135,10 @@ pub(crate) fn fly_stop_order(
     rules: &RuleSet,
 ) -> Option<FlyStopOrder> {
     use crate::sim::mission::{MissionId, MissionType};
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let entity = entities.get(id)?;
     if !entity.category().is_aircraft()
-        || !crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false)
+        || !crate::sim::movement::motion_query::is_moving(entity, blocks_landing).unwrap_or(false)
     {
         return None;
     }
