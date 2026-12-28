@@ -1,0 +1,472 @@
+//! Explicit elevated spans. A crossing shares horizontal coordinates only.
+//! The legacy OverlayPack and ground surface remain independent of this index.
+use crate::map::bridge_facts::{BridgeFlagStamp, BridgeStampSlot};
+use crate::map::map_file::MapHeader;
+use crate::rules::ini_parser::IniFile;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub type Point = (u16, u16);
+
+/// Map-authored identity, stable across damage, repair and reordering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct SpanId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Section {
+    pub span: SpanId,
+    pub ordinal: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Condition {
+    Damaged,
+    Missing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Span {
+    /// Inclusive centers of the first and last suspended rows, in increasing order.
+    pub start: Point,
+    pub end: Point,
+    pub level: i16,
+    pub wood: bool,
+}
+
+impl Span {
+    pub fn along_x(self) -> bool {
+        self.start.1 == self.end.1
+    }
+
+    pub fn direction(self) -> u8 {
+        if self.along_x() { 0 } else { 6 }
+    }
+
+    pub fn overlay(self) -> u16 {
+        match (self.wood, self.along_x()) {
+            (false, true) => 24,
+            (false, false) => 25,
+            (true, true) => 237,
+            (true, false) => 238,
+        }
+    }
+
+    pub fn last(self) -> u16 {
+        if self.along_x() {
+            self.end.0 - self.start.0
+        } else {
+            self.end.1 - self.start.1
+        }
+    }
+
+    pub fn anchor(self, ordinal: u16) -> Point {
+        if self.along_x() {
+            (self.start.0 + ordinal, self.start.1)
+        } else {
+            (self.start.0, self.start.1 + ordinal)
+        }
+    }
+
+    pub fn approach(self, far: bool) -> Point {
+        let (x, y) = if far { self.end } else { self.start };
+        let delta = if far { 1 } else { -1 };
+        if self.along_x() {
+            (x.wrapping_add_signed(delta), y)
+        } else {
+            (x, y.wrapping_add_signed(delta))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Hut {
+    pub span: SpanId,
+    pub far: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SpanState {
+    spans: BTreeMap<SpanId, Span>,
+    huts: BTreeMap<Point, Hut>,
+    changes: BTreeMap<Section, Condition>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Deck {
+    pub section: Section,
+    pub slot: BridgeStampSlot,
+    pub level: i16,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeSpans {
+    state: SpanState,
+    // Only the four structural lanes. The native helper's extra visits
+    // must never stamp another deck's cells or change ground OverlayData.
+    cells: std::sync::Arc<BTreeMap<Point, Vec<Deck>>>,
+}
+
+fn number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
+    text.trim()
+        .parse()
+        .map_err(|_| format!("invalid bridge value {text:?}"))
+}
+
+impl BridgeSpans {
+    pub fn parse(ini: &IniFile, header: &MapHeader) -> Result<Option<Self>, String> {
+        let Some(rows) = ini.section("VERABridgeSpans") else {
+            if ini.section("VERABridgeHuts").is_some()
+                || ini.section("VERABridgeSections").is_some()
+            {
+                return Err("missing [VERABridgeSpans]".into());
+            }
+            return Ok(None);
+        };
+        let mut state = SpanState::default();
+        for (key, row) in rows.raw_entries() {
+            let id = SpanId(number(key)?);
+            let fields: Vec<_> = row.split(',').map(str::trim).collect();
+            let [material, axis, x, y, ex, ey, z] = fields.as_slice() else {
+                return Err(format!("invalid [VERABridgeSpans] row {key}"));
+            };
+            let span = Span {
+                start: (number(x)?, number(y)?),
+                end: (number(ex)?, number(ey)?),
+                level: number(z)?,
+                wood: material.eq_ignore_ascii_case("Wood"),
+            };
+            if (!span.wood && !material.eq_ignore_ascii_case("Concrete"))
+                || !axis.eq_ignore_ascii_case(if span.along_x() { "X" } else { "Y" })
+                || state.spans.insert(id, span).is_some()
+            {
+                return Err(format!("bad material, axis or duplicate bridge {key}"));
+            }
+        }
+        for (key, row) in ini.section_or_empty("VERABridgeHuts").raw_entries() {
+            let fields: Vec<_> = row.split(',').map(str::trim).collect();
+            let [x, y, id, end] = fields.as_slice() else {
+                return Err(format!("invalid bridge hut {key}"));
+            };
+            let far = end.eq_ignore_ascii_case("End");
+            let hut = Hut {
+                span: SpanId(number(id)?),
+                far,
+            };
+            if (!far && !end.eq_ignore_ascii_case("Start"))
+                || state.huts.insert((number(x)?, number(y)?), hut).is_some()
+            {
+                return Err(format!("bad endpoint or duplicate bridge hut {key}"));
+            }
+        }
+        for (key, row) in ini.section_or_empty("VERABridgeSections").raw_entries() {
+            let (id, ord) = key
+                .split_once('.')
+                .ok_or_else(|| format!("invalid section {key}"))?;
+            let section = Section {
+                span: SpanId(number(id)?),
+                ordinal: number(ord)?,
+            };
+            let condition = if row.trim().eq_ignore_ascii_case("Missing") {
+                Condition::Missing
+            } else if row.trim().eq_ignore_ascii_case("Damaged") {
+                Condition::Damaged
+            } else {
+                return Err(format!("invalid section condition {row}"));
+            };
+            if state.changes.insert(section, condition).is_some() {
+                return Err(format!("duplicate section {key}"));
+            }
+        }
+        let side = header.cell_grid().side();
+        Self::build(state, |(x, y)| {
+            x < side
+                && y < side
+                && crate::map::playfield::size_diamond_contains(
+                    header.width as i32,
+                    header.height as i32,
+                    (x as i16, y as i16),
+                )
+        })
+        .map(Some)
+    }
+
+    pub(crate) fn build(state: SpanState, valid: impl Fn(Point) -> bool) -> Result<Self, String> {
+        let mut cells = BTreeMap::<Point, Vec<Deck>>::new();
+        let mut total = 0usize;
+        for (&id, &span) in &state.spans {
+            let ((x, y), (ex, ey)) = (span.start, span.end);
+            if !((x == ex && y < ey) || (y == ey && x < ex))
+                || !(4..=127).contains(&span.level)
+                || !valid(span.start)
+                || !valid(span.end)
+                || !valid(span.approach(false))
+                || !valid(span.approach(true))
+            {
+                return Err(format!(
+                    "invalid endpoints or elevation for bridge {}",
+                    id.0
+                ));
+            }
+            total += usize::from(span.last()) + 1;
+            if total > 65536 {
+                return Err("too many elevated bridge sections".into());
+            }
+            for ordinal in 0..=span.last() {
+                let section = Section { span: id, ordinal };
+                let stamp = BridgeFlagStamp::new(span.anchor(ordinal), span.direction(), true);
+                for (slot, coord) in stamp.slots().expect("directions 0 and 6") {
+                    if matches!(slot, BridgeStampSlot::Forward3 | BridgeStampSlot::ExtraDir6) {
+                        continue;
+                    }
+                    let (rx, ry) = coord.expect("structural slot");
+                    let point = (rx as u16, ry as u16);
+                    if !valid(point) {
+                        return Err(format!("off-map bridge lane {point:?}"));
+                    }
+                    let column = cells.entry(point).or_default();
+                    if column
+                        .iter()
+                        .any(|other| other.level.abs_diff(span.level) < 4)
+                    {
+                        return Err(format!("insufficient deck clearance at {point:?}"));
+                    }
+                    column.push(Deck {
+                        section,
+                        slot,
+                        level: span.level,
+                    });
+                }
+            }
+        }
+        for col in cells.values_mut() {
+            col.sort_unstable_by_key(|d| d.level)
+        }
+        for (&point, hut) in &state.huts {
+            let span = state
+                .spans
+                .get(&hut.span)
+                .ok_or_else(|| format!("unknown bridge at hut {point:?}"))?;
+            let bank = span.approach(hut.far);
+            if !valid(point) || point.0.abs_diff(bank.0).max(point.1.abs_diff(bank.1)) > 16 {
+                return Err(format!("bridge hut outside its approach at {point:?}"));
+            }
+        }
+        for section in state.changes.keys() {
+            if !state
+                .spans
+                .get(&section.span)
+                .is_some_and(|s| section.ordinal <= s.last())
+            {
+                return Err(format!("unknown bridge section {section:?}"));
+            }
+        }
+        Ok(Self {
+            state,
+            cells: cells.into(),
+        })
+    }
+
+    pub(super) fn validate_map(
+        &self,
+        overlays: &[crate::map::overlay::OverlayEntry],
+        cells: &[crate::map::map_file::MapCell],
+    ) -> Result<(), String> {
+        for entry in overlays {
+            let Some((_, dir)) =
+                crate::map::bridge_facts::high_bridge_stamp_for_overlay(entry.overlay_id)
+            else {
+                continue;
+            };
+            let stamp = BridgeFlagStamp::new((entry.rx, entry.ry), dir, true);
+            for (_, p) in stamp.slots().into_iter().flatten() {
+                if let Some((x, y)) = p
+                    && !self.column((x as u16, y as u16)).is_empty()
+                {
+                    return Err(format!(
+                        "native high bridge overlaps explicit span near ({x},{y})"
+                    ));
+                }
+            }
+        }
+        for cell in cells {
+            let p = (cell.rx, cell.ry);
+            if self
+                .column(p)
+                .first()
+                .is_some_and(|d| d.level <= i16::from(cell.z as i8))
+            {
+                return Err(format!("bridge intersects terrain at {p:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn changes(&self) -> &BTreeMap<Section, Condition> {
+        &self.state.changes
+    }
+
+    pub fn restore_changes(&mut self, changes: &BTreeMap<Section, Condition>) -> bool {
+        if changes
+            .keys()
+            .any(|s| self.span(s.span).is_none_or(|span| s.ordinal > span.last()))
+        {
+            return false;
+        }
+        self.state.changes.clone_from(changes);
+        true
+    }
+
+    pub fn state(&self) -> &SpanState {
+        &self.state
+    }
+    pub fn spans(&self) -> impl Iterator<Item = (SpanId, Span)> + '_ {
+        self.state.spans.iter().map(|(&id, &s)| (id, s))
+    }
+    pub fn span(&self, id: SpanId) -> Option<Span> {
+        self.state.spans.get(&id).copied()
+    }
+    pub fn hut(&self, p: Point) -> Option<Hut> {
+        self.state.huts.get(&p).copied()
+    }
+    pub fn cells(&self) -> impl Iterator<Item = Point> + '_ {
+        self.cells.keys().copied()
+    }
+    pub fn column(&self, p: Point) -> &[Deck] {
+        self.cells.get(&p).map(Vec::as_slice).unwrap_or_default()
+    }
+    pub fn decks(&self, p: Point) -> impl DoubleEndedIterator<Item = Deck> + '_ {
+        self.column(p)
+            .iter()
+            .copied()
+            .filter(|d| self.standing(d.section))
+    }
+    pub fn deck(&self, p: Point, span: SpanId) -> Option<Deck> {
+        self.decks(p).find(|d| d.section.span == span)
+    }
+    pub fn at_level(&self, p: Point, level: i16) -> Option<Deck> {
+        self.decks(p).find(|d| d.level == level)
+    }
+    pub fn below(&self, p: Point, level: i16) -> Option<Deck> {
+        self.decks(p).rev().find(|d| d.level < level)
+    }
+    pub fn standing(&self, section: Section) -> bool {
+        self.state.changes.get(&section) != Some(&Condition::Missing)
+    }
+    pub fn broken(&self, id: SpanId) -> bool {
+        self.state
+            .changes
+            .range(
+                Section {
+                    span: id,
+                    ordinal: 0,
+                }..=Section {
+                    span: id,
+                    ordinal: u16::MAX,
+                },
+            )
+            .any(|(_, state)| *state == Condition::Missing)
+    }
+    pub fn frame(&self, section: Section) -> Option<u8> {
+        let span = self.span(section.span)?;
+        if section.ordinal > span.last() || !self.standing(section) {
+            return None;
+        }
+        let base = if span.along_x() { 0 } else { 9 };
+        Some(
+            base + if self.state.changes.contains_key(&section) {
+                6
+            } else {
+                0
+            },
+        )
+    }
+    pub fn damage(&mut self, section: Section, collapse: bool) -> bool {
+        if self.frame(section).is_none() {
+            return false;
+        }
+        let broken = collapse || self.state.changes.contains_key(&section);
+        self.state.changes.insert(
+            section,
+            if broken {
+                Condition::Missing
+            } else {
+                Condition::Damaged
+            },
+        );
+        broken
+    }
+    pub fn repair(&mut self, id: SpanId) -> bool {
+        let count = self.state.changes.len();
+        self.state.changes.retain(|s, _| s.span != id);
+        self.state.changes.len() != count
+    }
+}
+
+#[cfg(all(test, tests_map))]
+mod tests {
+    use super::*;
+    use crate::map::{
+        map_file::parse_header,
+        resolved_terrain::{SharedCellDummy, test_flat_cell, test_grid},
+    };
+
+    const CROSS: &str = "[Map]
+Size=0,0,32,32
+[VERABridgeSpans]
+27=Wood,Y,32,21,32,43,8
+12=Concrete,X,21,32,43,32,4
+35=Concrete,X,21,32,43,32,12
+[VERABridgeHuts]
+0=20,29,12,Start
+1=35,44,27,End
+";
+    fn parse(raw: &str) -> Result<BridgeSpans, String> {
+        let ini = IniFile::from_str(raw);
+        BridgeSpans::parse(&ini, &parse_header(&ini).unwrap()).map(Option::unwrap)
+    }
+    #[test]
+    fn crossing_keeps_all_rows_independent_through_repair_and_save() {
+        let mut grid = test_grid(64, 64, test_flat_cell);
+        let spans = parse(CROSS).unwrap();
+        assert_eq!(
+            spans
+                .cells()
+                .filter(|&p| spans.column(p).len() == 3)
+                .count(),
+            16
+        );
+        let p = (32, 32);
+        let mid = spans.at_level(p, 8).unwrap().section;
+        assert_eq!(spans.hut((35, 44)).unwrap().span, mid.span);
+        grid.install_bridge_spans(spans);
+        let original = grid.clone();
+        assert!(!grid.damage_span_section(mid, false));
+        assert_eq!(grid.bridge_spans().unwrap().frame(mid), Some(15));
+        assert!(grid.damage_span_section(mid, false));
+        assert_eq!(grid.deck_at_level(p, 8), None);
+        assert_eq!(original.deck_at_level(p, 8), Some(8));
+        let mut restored = grid
+            .capture_saved_template()
+            .unwrap()
+            .restore_values(SharedCellDummy::fresh())
+            .unwrap();
+        let s = restored.bridge_spans().unwrap();
+        assert_eq!(s.below(p, 12).unwrap().level, 4);
+        assert!(s.broken(mid.span));
+        assert!(!restored.repair_span(SpanId(12)));
+        assert!(restored.repair_span(mid.span));
+        assert_eq!(
+            restored.bridge_spans().unwrap().state(),
+            original.bridge_spans().unwrap().state()
+        );
+    }
+
+    #[test]
+    fn invalid_layouts_are_rejected_before_stamping() {
+        for bad in ["43,32,6", "43,32,128", "19,32,4", "43,33,4", "65535,32,4"] {
+            assert!(parse(&CROSS.replace("43,32,4", bad)).is_err(), "{bad}");
+        }
+        assert!(parse(&CROSS.replace("27,End", "91,End")).is_err());
+        assert!(parse(&format!("{CROSS}[VERABridgeSections]\n12.23=Missing")).is_err());
+    }
+}

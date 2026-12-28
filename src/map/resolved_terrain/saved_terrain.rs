@@ -33,10 +33,13 @@ pub struct SavedTerrainTemplate {
 
 /// A baseline-only fixture cannot certify the live Cell+EC value. This wire
 /// field also changes strict save-layout admission for older baseline saves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum SavedLandRole {
     Baseline,
     LiveEffective,
+    // Appended variants keep both pre-extension wire tags and payloads intact.
+    LayeredBaseline(Box<crate::map::bridge_spans::SpanState>),
+    LayeredLive(Box<crate::map::bridge_spans::SpanState>),
 }
 
 /// Transient user-file restoration input, extracted from the existing saved
@@ -51,6 +54,8 @@ pub struct SavedCellLandValues {
 pub enum SavedTerrainError {
     #[error("saved terrain has no captured live Cell Land values")]
     BaselineOnlyLand,
+    #[error("invalid saved bridge spans: {0}")]
+    BridgeSpans(String),
     #[error("live Cell Land dimensions or allocation differ from the saved terrain")]
     LiveLandShape,
     #[error("saved terrain cell {index} has invalid LandType {land}")]
@@ -129,7 +134,11 @@ impl SavedTerrainTemplate {
                 cell.land_type = live.land_type;
             }
         }
-        self.land_role = SavedLandRole::LiveEffective;
+        self.land_role = live
+            .bridge_spans()
+            .map_or(SavedLandRole::LiveEffective, |s| {
+                SavedLandRole::LayeredLive(Box::new(s.state().clone()))
+            });
         Ok(())
     }
 
@@ -138,7 +147,10 @@ impl SavedTerrainTemplate {
     /// current overlay identity nor the pristine TMP can recover that value.
     pub fn user_load_land_values(&self) -> Result<SavedCellLandValues, SavedTerrainError> {
         self.validate()?;
-        if self.land_role != SavedLandRole::LiveEffective {
+        if !matches!(
+            self.land_role,
+            SavedLandRole::LiveEffective | SavedLandRole::LayeredLive(_)
+        ) {
             return Err(SavedTerrainError::BaselineOnlyLand);
         }
         let mut cells = Vec::with_capacity(self.cells.len());
@@ -281,7 +293,8 @@ impl SavedTerrainTemplate {
     ) -> Result<ResolvedTerrainGrid, SavedTerrainError> {
         self.validate()?;
         let damaged_radar_metadata = vec![None; self.cells.len()];
-        Ok(ResolvedTerrainGrid {
+        let mut grid = ResolvedTerrainGrid {
+            bridge_spans: None,
             width: self.width,
             height: self.height,
             level_span: LevelSpan::of_terrain(&self.cells),
@@ -315,14 +328,26 @@ impl SavedTerrainTemplate {
             deformation_enabled: false,
             bridge_recalc_catalog: None,
             allocation_caches: Default::default(),
-        })
+        };
+        if let SavedLandRole::LayeredBaseline(state) | SavedLandRole::LayeredLive(state) =
+            self.land_role
+        {
+            let spans = crate::map::bridge_spans::BridgeSpans::build(*state, |(x, y)| {
+                grid.cell(x, y).is_some()
+            })
+            .map_err(SavedTerrainError::BridgeSpans)?;
+            grid.install_bridge_spans(spans);
+        }
+        Ok(grid)
     }
 }
 
 impl ResolvedTerrainGrid {
     pub fn capture_saved_template(&self) -> Result<SavedTerrainTemplate, SavedTerrainError> {
         let saved = SavedTerrainTemplate {
-            land_role: SavedLandRole::Baseline,
+            land_role: self.bridge_spans().map_or(SavedLandRole::Baseline, |s| {
+                SavedLandRole::LayeredBaseline(Box::new(s.state().clone()))
+            }),
             width: self.width,
             height: self.height,
             cells: self.cells.all().to_vec(),
