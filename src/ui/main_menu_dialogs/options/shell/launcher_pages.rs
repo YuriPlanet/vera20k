@@ -303,7 +303,6 @@ pub(super) fn controls(
             heading(&mut row, "VERA:ExperimentalHeading", 46);
             let top = 74;
             for (i, id) in [
-                Check::SmoothSidebar,
                 Check::SmoothOnlineMenus,
                 Check::ShowStringKeys,
                 Check::PerformanceStats,

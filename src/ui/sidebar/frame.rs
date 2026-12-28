@@ -6,9 +6,7 @@
 //! sidebar pixels, rounded up. The frame shows the sidebar's column flush with
 //! its top and right edges, and the bar's strip flush with its bottom edge and
 //! the column, each scaled by the Sidebar size; the battlefield takes the
-//! rest. At Normal it is all the frame's own pixels; Large draws the surfaces
-//! at its 1.5 frame pixels and copies them 1:1, so nothing is rasterized
-//! smaller than it shows.
+//! rest. The surface resolution can change independently of that layout.
 //!
 //! Layout space is that frame in sidebar pixels: the column's left edge at
 //! `layout width - column width` (168 in the original; a layout may give
@@ -185,13 +183,10 @@ impl SidebarFrame {
         }
     }
 
-    /// This frame as a window shows it at `zoom_percent`: the surfaces draw
-    /// with as many whole window pixels per sidebar pixel as the zoom and the
-    /// size give, at least one. Large draws at its frame's own pixels instead
-    /// (1.5), so its copy is 1:1: a cell the cameo columns shrank would
-    /// otherwise be drawn smaller than it shows and resampled again by the
-    /// copy. `sharpen` (the HD radar or the smooth sidebar) draws Large at the
-    /// window's whole pixels as well, never below the frame's.
+    /// Base surface scale for this window. For whole sidebar sizes and for
+    /// `sharpen`, use whole window pixels, at least the frame's own scale.
+    /// Otherwise Large draws directly at 1.5x. Stock art then picks its
+    /// cached resolution with [`Self::with_balanced_draw_scale`].
     pub fn in_window(self, zoom_percent: u32, sharpen: bool) -> Self {
         let zoom_percent = zoom_percent.max(100);
         let window_pixels = (self.percent * zoom_percent) as f32 / 10_000.0;
@@ -219,6 +214,28 @@ impl SidebarFrame {
         }
         Self {
             draw_scale: (self.draw_scale * 2.0).ceil(),
+            ..self
+        }
+    }
+
+    /// Stock art is prepared once per whole scale. Use the combined sidebar
+    /// size and interface zoom, independent of the battlefield camera. At
+    /// 150% a 3x copy shrinks by exactly two in both directions. At other
+    /// fractional steps use the next whole size, up to xBR's 4x limit.
+    pub fn with_balanced_draw_scale(self, texture_limit: u32) -> Self {
+        let scale = u64::from(self.percent) * u64::from(self.zoom_percent);
+        let wanted = if scale == 15_000 {
+            3
+        } else {
+            scale.div_ceil(10_000).min(4) as u32
+        };
+        // A wide window can fit the GPU while its supersampled strip would
+        // not. Reduce both surfaces together without moving their controls.
+        let (cw, ch) = self.surface_size();
+        let (bw, bh) = self.bar_surface_size();
+        let fits = texture_limit / cw.max(ch).max(bw).max(bh).max(1);
+        Self {
+            draw_scale: wanted.min(fits).max(1) as f32,
             ..self
         }
     }
@@ -781,8 +798,50 @@ mod tests {
         assert_eq!(normal.surface_size(), (168, 720));
     }
 
-    /// VERA's HD sidebar draws Normal at 2 and Large at 3 and shows them at
-    /// half; whole scales from 2 stay.
+    #[test]
+    fn balanced_art_uses_the_combined_scale_without_moving_the_controls() {
+        for (size, zoom, scale) in [
+            (100, 100, 1),
+            (100, 150, 3),
+            (150, 100, 3),
+            (150, 150, 3),
+            (100, 200, 2),
+            (200, 100, 2),
+            (200, 150, 3),
+            (150, 200, 3),
+            (100, 250, 3),
+            (150, 250, 4),
+            (200, 200, 4),
+            (200, 250, 4),
+        ] {
+            let ordinary = SidebarFrame::new(1920, 1080, size).in_window(zoom, true);
+            let art = ordinary.with_balanced_draw_scale(8192);
+            assert_eq!(art.draw_scale(), scale as f32, "size {size} zoom {zoom}");
+            assert_eq!(art.column(), ordinary.column());
+            assert_eq!(art.strip(), ordinary.strip());
+            assert_eq!(art.tactical_rect(), ordinary.tactical_rect());
+            assert_eq!(
+                art.pixel_to_layout(1724, 542),
+                ordinary.pixel_to_layout(1724, 542)
+            );
+            let expected = size as f32 * zoom as f32 / 10_000.0;
+            assert!((art.window_copy_scale() * art.draw_scale() - expected).abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn balanced_art_limits_both_the_column_and_the_bottom_strip() {
+        let wide = SidebarFrame::new(5120, 2160, 150).in_window(100, true);
+        let art = wide.with_balanced_draw_scale(8192);
+        assert_eq!(art.draw_scale(), 2.0);
+        assert!(art.bar_draw_size().0 <= 8192);
+        let tall = SidebarFrame::new(1080, 2560, 150).in_window(100, true);
+        let art = tall.with_balanced_draw_scale(4096);
+        assert_eq!(art.draw_scale(), 2.0);
+        assert!(art.surface_draw_size().1 <= 4096);
+    }
+
+    /// The HD pack still draws Normal at 2x and Large at 3x.
     #[test]
     fn whole_draw_scale_doubles_a_half_one() {
         let normal = SidebarFrame::new(1280, 720, 100)

@@ -246,11 +246,6 @@ pub struct RetailOptionsProfile {
     /// pixels, the radar draws at that multiple too (`render::radar::hd`).
     /// Off by default; presentation only.
     hd_radar: bool,
-    /// `[VERA] SmoothSidebar=`: when the sidebar draws at a whole multiple of
-    /// its pixels, its cameos and frame pieces draw from lightly smoothed xBR
-    /// copies at that multiple (`render::sidebar_smoothing`). Off by default;
-    /// presentation only.
-    smooth_sidebar: bool,
     /// `[VERA] SmoothOnlineMenus=`: VERA's online client draws its enlarged
     /// art through the smooth shader (`BatchRenderer::draw_chrome`). Off by
     /// default; presentation only.
@@ -670,7 +665,6 @@ impl Default for RetailOptionsProfile {
             vera_icon: cfg!(target_os = "android"),
             graphics_api: GraphicsApi::Auto,
             hd_radar: false,
-            smooth_sidebar: false,
             smooth_online_menus: false,
             wide_main_menu: false,
             campaign_wide_layout: false,
@@ -764,7 +758,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 94 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 93 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1060,7 +1054,6 @@ impl RetailOptionsProfile {
                 self.graphics_api = GraphicsApi::from_ini_value(value);
             }
             self.hd_radar = vera.read_bool("HdRadar", self.hd_radar);
-            self.smooth_sidebar = vera.read_bool("SmoothSidebar", self.smooth_sidebar);
             self.smooth_online_menus =
                 vera.read_bool("SmoothOnlineMenus", self.smooth_online_menus);
             self.wide_main_menu = vera.read_bool("WideMainMenu", self.wide_main_menu);
@@ -1426,10 +1419,6 @@ impl RetailOptionsProfile {
                 ("Phobos", self.phobos.ini_value().to_string()),
                 ("HdRadar", format_bool(self.hd_radar).to_string()),
                 (
-                    "SmoothSidebar",
-                    format_bool(self.smooth_sidebar).to_string(),
-                ),
-                (
                     "SmoothOnlineMenus",
                     format_bool(self.smooth_online_menus).to_string(),
                 ),
@@ -1640,9 +1629,8 @@ impl RetailOptionsProfile {
         let output =
             crate::util::ini_writer::set_ini_byte_values(&output, NETWORK_SECTION, &network);
         let output = apply_formatted_section(&output, VERA_SECTION, &formatted.vera);
-        // Keys earlier builds wrote: a windowed launch now always opens
-        // centred, at gamemd's startup size, and only shell captures select
-        // the offline WOL test service.
+        // Remove settings retired by earlier builds and the former sidebar
+        // switch. Enlarged bars now smooth automatically during play.
         crate::util::ini_writer::remove_ini_keys(
             &output,
             VERA_SECTION,
@@ -1650,6 +1638,7 @@ impl RetailOptionsProfile {
                 "MenuLevel",
                 "RA2Look",
                 "SmoothLighting",
+                "SmoothSidebar",
                 "SoundDefaultsApplied",
                 "SkipStartupLogo",
                 "WindowX",
@@ -2314,12 +2303,6 @@ impl RetailOptionsProfile {
         capture.map_or(self.hd_radar, |capture| capture.hd_radar)
     }
 
-    /// Whether VERA's smooth sidebar draws (`[VERA] SmoothSidebar=`); a
-    /// capture takes its profile's choice.
-    pub fn draws_smooth_sidebar(&self, capture: Option<&CapturePresentation>) -> bool {
-        capture.map_or(self.smooth_sidebar, |capture| capture.smooth_sidebar)
-    }
-
     /// The Sidebar size the match frame uses; a capture takes its own,
     /// Normal unless its profile says.
     pub fn sidebar_size(&self, capture: Option<&CapturePresentation>) -> SidebarSize {
@@ -2378,7 +2361,6 @@ macro_rules! stored_box {
             C::LockCursor => $($borrow)+ $profile.lock_cursor,
             C::VeraIcon => $($borrow)+ $profile.vera_icon,
             C::HdRadar => $($borrow)+ $profile.hd_radar,
-            C::SmoothSidebar => $($borrow)+ $profile.smooth_sidebar,
             C::SmoothOnlineMenus => $($borrow)+ $profile.smooth_online_menus,
             C::WideMainMenu => $($borrow)+ $profile.wide_main_menu,
             C::VSync => $($borrow)+ $profile.vsync,
@@ -3255,25 +3237,26 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(load_snapshot(&startup, &saved).retained_profile.group_credits_digits());
     }
 
-    /// A windowed launch opens centred, so the window keys earlier builds
-    /// wrote are dropped at the next save.
+    /// Window centring and sidebar filtering are automatic. Drop both
+    /// sets of obsolete keys on the next save.
     #[test]
     fn saved_window_keys_retire() {
         let startup = RetailStartupOptions::default();
         let output = RetailOptionsProfile::default().transform_settings(
             b"[VERA]\nWindowX=5\nWindowY=6\nWindowWidth=1280\nWindowHeight=720\n\
-              WindowMaximized=yes\n",
+              WindowMaximized=yes\nSmoothSidebar=no\n",
         );
         let ini = IniFile::from_bytes(&output).unwrap();
         let vera = ini.section(VERA_SECTION).unwrap();
         assert!(!vera.keys().any(|key| key.starts_with("Window")));
+        assert!(
+            !vera
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case("SmoothSidebar"))
+        );
         let unset = load_snapshot(&startup, &output).retained_profile;
-        // The lock starts off, its icon is the red star, the radar is native
-        // and the sidebar and online menus sharp, and map previews are VERA's
-        // own, and the main menu 4:3 and wide Skirmish's map large; all
-        // eight round-trip.
         assert!(!unset.lock_cursor && !unset.vera_icon);
-        assert!(!unset.hd_radar && !unset.smooth_sidebar && unset.hd_map_previews);
+        assert!(!unset.hd_radar && unset.hd_map_previews);
         assert!(!unset.smooth_online_menus && !unset.wide_main_menu);
         assert!(!unset.skirmish_panel_map);
         assert_eq!(unset.graphics_api, GraphicsApi::Auto);
@@ -3282,7 +3265,6 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             vera_icon: true,
             graphics_api: GraphicsApi::DirectX12,
             hd_radar: true,
-            smooth_sidebar: true,
             smooth_online_menus: true,
             wide_main_menu: true,
             skirmish_panel_map: true,
@@ -3292,7 +3274,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         .transform_settings(b"");
         let changed = load_snapshot(&startup, &changed).retained_profile;
         assert!(changed.lock_cursor && changed.vera_icon);
-        assert!(changed.hd_radar && changed.smooth_sidebar && !changed.hd_map_previews);
+        assert!(changed.hd_radar && !changed.hd_map_previews);
         assert!(changed.smooth_online_menus && changed.wide_main_menu);
         assert!(changed.skirmish_panel_map);
         assert_eq!(changed.graphics_api, GraphicsApi::DirectX12);
