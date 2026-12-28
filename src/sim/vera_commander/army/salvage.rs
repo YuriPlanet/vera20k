@@ -18,6 +18,15 @@ fn wounded(hp: i32, max: i32) -> bool {
     hp > 0 && hp.saturating_mul(2) < max
 }
 
+// Check the live rank, not the health pulse on this particular frame.
+// A veteran may acquire this ability while returning to the base.
+fn can_recover(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+    sim.entities().get(id).is_some_and(|e| {
+        sim.interner().object_type(e.type_ref(), rules)
+            .is_some_and(|ty| crate::sim::combat::veterancy::holds_self_heal(e, ty))
+    })
+}
+
 fn quiet(view: &View, profiles: &Profiles, cell: (u16, u16), range: i32) -> bool {
     !view.contacts().any(|e| {
         profiles.get(e.type_id).is_some_and(|p| {
@@ -179,6 +188,22 @@ pub(crate) fn plan(
         let Some(p) = profiles.get(u.type_id) else {
             continue;
         };
+        if controller.is_none() && !reserve.contains(&u.id)
+            && (wounded(u.hp, p.hp) || u.mission == Some(MissionType::Eaten))
+            && can_recover(sim, rules, u.id)
+        {
+            // Withdraw only a previous recycling order to a friendly plant.
+            if state.orders.get(&u.id).is_some_and(|last| {
+                plants.iter().any(|(plant, _)| plant.id == last.target)
+                    && ((last.kind == super::ENTER && u.mission == Some(MissionType::Eaten))
+                        || (last.kind == APPROACH_GRINDER && u.mission == Some(MissionType::Move)))
+            }) {
+                orders.push([crate::sim::command::Command::Stop { entity_id: u.id }]);
+                state.orders.remove(&u.id);
+                reserve.insert(u.id);
+            }
+            continue;
+        }
         let fighting = engaged(u, state);
         let spare = !fighting && controller.is_some() && !useful(u.kind, p)
             && (u.category == EntityCategory::Infantry || plants.iter().any(|(b, grinder)| {
@@ -470,4 +495,25 @@ fn only_a_stranded_vehicle_retries_grinder_entry() {
     assert!(!lost_entrance(30,2,false,eaten));
     assert!(!lost_entrance(120,80,false,eaten));
     assert!(!lost_entrance(120,2,false,Some(MissionType::Attack)));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn recycling_respects_innate_and_rank_granted_healing() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=SCOUT\n1=MEDIC\n2=PLAIN\n\
+         [SCOUT]\nStrength=300\nSpeed=5\nEliteAbilities=SELF_HEAL\n\
+         [MEDIC]\nStrength=300\nSpeed=5\nSelfHealing=yes\n\
+         [PLAIN]\nStrength=300\nSpeed=5\n",
+    )).unwrap();
+    let mut sim = rival_arena(&rules, 5);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    for (x, name, innate, elite) in [(11,"SCOUT",false,true),(13,"MEDIC",true,true),(15,"PLAIN",false,false)] {
+        let id = sim.spawn_object(name,"Americans",x,14,0,&rules).unwrap();
+        assert_eq!(can_recover(&sim,&rules,id), innate, "{name}");
+        sim.entity_mut_for_test(id).unwrap().veterancy.set_elite();
+        assert_eq!(can_recover(&sim,&rules,id), elite, "{name}");
+    }
 }
