@@ -54,6 +54,7 @@ pub mod app {
     pub mod app_bundle;
     pub mod audio_runtime;
     pub mod cheat_panel;
+    pub mod cheat_rpc;
     pub mod config;
 
     pub mod diagnostics {

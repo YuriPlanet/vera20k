@@ -43,7 +43,7 @@ pub fn ai_difficulty_label(difficulty: HouseDifficulty) -> String {
 }
 
 const PANEL_LOGICAL_W: f32 = 444.0;
-const PANEL_LOGICAL_H: f32 = 426.0;
+const PANEL_LOGICAL_H: f32 = if crate::app::cheat_rpc::SUPPORTED { 486.0 } else { 426.0 };
 const BANNER_EXTRA_H: f32 = 30.0;
 const CHIP_LOGICAL_W: f32 = 114.0;
 const CHIP_LOGICAL_H: f32 = 26.0;
@@ -296,6 +296,8 @@ pub enum PanelButton {
     SpawnCountPreset(u16),
     SpawnClickMap,
     SpawnAtBase,
+    ToggleRpc,
+    CopyRpcToken,
     CancelSpawn,
     AiDifficulty(usize, HouseDifficulty),
     ResetAll,
@@ -366,6 +368,8 @@ pub struct CheatPanelSnapshot {
     pub credits: i32,
     pub selected_units: usize,
     pub active_spawn_prompt: Option<String>,
+    /// Only the address can enter the display state.
+    pub rpc_endpoint: Option<std::net::SocketAddr>,
     pub houses: Vec<SpawnHouseEntry>,
     pub superweapons: Vec<SuperweaponStatusEntry>,
     /// Living, non-observer computer houses the AI tab can retune.
@@ -390,6 +394,7 @@ impl Default for CheatPanelSnapshot {
             credits: 0,
             selected_units: 0,
             active_spawn_prompt: None,
+            rpc_endpoint: None,
             houses: Vec::new(),
             superweapons: Vec::new(),
             ai_computers: Vec::new(),
@@ -436,6 +441,8 @@ pub enum CheatPanelAction {
         target_label: Option<String>,
     },
     CancelMapSpawn,
+    ToggleRpc,
+    CopyRpcToken,
     SetAiDifficulty {
         house_key: String,
         display_name: String,
@@ -467,6 +474,11 @@ pub struct PanelLayout {
     pub toggles_group: PanelRect,
     pub toggles_group_header: PanelRect,
     pub general_toggles: [(CheatToggle, PanelRect); 8],
+    pub rpc_group: PanelRect,
+    pub rpc_group_header: PanelRect,
+    pub rpc_toggle_btn: PanelRect,
+    pub rpc_copy_btn: PanelRect,
+    pub rpc_endpoint_text: PanelRect,
     // Combat tab
     pub damage_group: PanelRect,
     pub damage_group_header: PanelRect,
@@ -670,6 +682,10 @@ impl CheatPanelState {
 
     pub fn snapshot(&self) -> &CheatPanelSnapshot {
         &self.data.snapshot
+    }
+
+    pub fn status_message(&self) -> &str {
+        &self.data.status_message
     }
 
     pub fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
@@ -1538,6 +1554,15 @@ impl CheatPanelData {
             )
         });
 
+        let rpc_group = PanelRect::new(inner_x, toggles_group.bottom() + 8.0 * s, inner_w, 52.0 * s);
+        let rpc_group_header = PanelRect::new(g_inner_x, rpc_group.y + 5.0 * s, g_inner_w, 16.0 * s);
+        let rpc_y = rpc_group.y + 25.0 * s;
+        let rpc_toggle_btn = PanelRect::new(g_inner_x, rpc_y, 112.0 * s, 22.0 * s);
+        let rpc_copy_btn = PanelRect::new(rpc_toggle_btn.right() + gap, rpc_y, 132.0 * s, 22.0 * s);
+        let endpoint_x = rpc_copy_btn.right() + gap;
+        let rpc_endpoint_text =
+            PanelRect::new(endpoint_x, rpc_y, g_inner_x + g_inner_w - endpoint_x, 22.0 * s);
+
         // --- Combat Tab ---
         let damage_group = PanelRect::new(inner_x, body_y, inner_w, 98.0 * s);
         let damage_group_header = PanelRect::new(g_inner_x, damage_group.y + 5.0 * s, g_inner_w, 16.0 * s);
@@ -1799,6 +1824,11 @@ impl CheatPanelData {
             toggles_group,
             toggles_group_header,
             general_toggles,
+            rpc_group,
+            rpc_group_header,
+            rpc_toggle_btn,
+            rpc_copy_btn,
+            rpc_endpoint_text,
             damage_group,
             damage_group_header,
             damage_minus_btn,
@@ -1978,6 +2008,14 @@ impl CheatPanelData {
                 for &(toggle, rect) in &layout.general_toggles {
                     if rect.contains(px, py) {
                         return Some(HitTarget::Toggle(toggle));
+                    }
+                }
+                if crate::app::cheat_rpc::SUPPORTED {
+                    if layout.rpc_toggle_btn.contains(px, py) {
+                        return Some(HitTarget::Button(PanelButton::ToggleRpc));
+                    }
+                    if self.snapshot.rpc_endpoint.is_some() && layout.rpc_copy_btn.contains(px, py) {
+                        return Some(HitTarget::Button(PanelButton::CopyRpcToken));
                     }
                 }
             }
@@ -2734,6 +2772,8 @@ impl CheatPanelData {
                     self.damage_input = "1".to_owned();
                     Some(CheatPanelAction::ResetAll)
                 }
+                PanelButton::ToggleRpc => Some(CheatPanelAction::ToggleRpc),
+                PanelButton::CopyRpcToken => Some(CheatPanelAction::CopyRpcToken),
             },
         }
     }
@@ -3091,6 +3131,27 @@ RechargeTime=1
     }
 
     #[test]
+    fn rpc_copy_requires_a_running_listener_and_an_explicit_click() {
+        if !crate::app::cheat_rpc::SUPPORTED {
+            return;
+        }
+        let mut state = open_state();
+        let layout = state.layout();
+        let copy = layout.rpc_copy_btn;
+        let x = copy.x + 4.0;
+        let y = copy.y + 4.0;
+        assert_ne!(state.data.hit_test(x, y), Some(HitTarget::Button(PanelButton::CopyRpcToken)));
+        let mut snapshot = state.snapshot().clone();
+        snapshot.rpc_endpoint = Some((std::net::Ipv4Addr::LOCALHOST, 12345).into());
+        state.sync_snapshot(snapshot);
+        assert_eq!(state.data.hit_test(x, y), Some(HitTarget::Button(PanelButton::CopyRpcToken)));
+        let (_, pressed) = state.pointer_button(x, y, MouseButton::Left, true);
+        assert_eq!(pressed, None);
+        let (_, released) = state.pointer_button(x, y, MouseButton::Left, false);
+        assert_eq!(released, Some(CheatPanelAction::CopyRpcToken));
+    }
+
+    #[test]
     fn spawn_tab_filters_owner_selector_2000_cap_and_spawn_actions() {
         let mut state = open_state();
         assert_eq!(state.data.catalog.len(), 4);
@@ -3360,6 +3421,13 @@ RechargeTime=1
                         l.general_toggles[7].1.bottom() <= l.toggles_group.bottom() + 0.01,
                         "general toggles overflow group"
                     );
+                    if crate::app::cheat_rpc::SUPPORTED {
+                        assert!(l.rpc_group.bottom() <= bottom_limit + 0.01);
+                        assert!(l.rpc_group.y >= l.toggles_group.bottom());
+                        assert!(l.rpc_toggle_btn.right() <= l.rpc_copy_btn.x);
+                        assert!(l.rpc_copy_btn.right() <= l.rpc_endpoint_text.x);
+                        assert!(l.rpc_endpoint_text.right() <= l.rpc_group.right());
+                    }
                     assert!(
                         l.actions_group.bottom() <= bottom_limit + 0.01,
                         "combat actions group overlaps bottom limit"
