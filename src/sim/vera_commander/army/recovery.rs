@@ -17,6 +17,12 @@ fn a_timeout_does_not_send_a_ship_back_under_fire() {
     assert!(!keep_withdrawing(301, false, true, false));
 }
 
+fn same_station(own: Option<&LastOrder>, peer: Option<&LastOrder>) -> bool {
+    own.zip(peer).is_some_and(|(a, b)| {
+        a.kind == WAIT_FOR_FLEET && b.kind == WAIT_FOR_FLEET && a.target == b.target
+    })
+}
+
 fn sortie_order(order: &LastOrder, frame: u32) -> bool {
     matches!(order.kind, ATTACK | ATTACK_MOVE | INTERCEPT | WAIT_FOR_FLEET)
         && frame.saturating_sub(order.frame) <= 300
@@ -468,11 +474,19 @@ pub(super) fn pull_back(
             // A regroup order replaces the ship's attack record. Its
             // neighbors can still be shooting, including at a shore target.
             let moving = matches!(u.mission, Some(MissionType::Move | MissionType::AttackMove));
-            let fighting = |s: &Own| {
+            let active_peer = |s: &Own| {
                 if s.id == u.id || s.kind != Kind::Naval || s.docked
                     || distance_sq(s.cell, u.cell) > 12 * 12
                 {
                     return false;
+                }
+                // An offshore group can take longer to assemble than a
+                // transient loss of contact. Keep the shared assignment
+                // until the group leaves, disperses or returns to port.
+                if same_station(state.orders.get(&u.id), state.orders.get(&s.id))
+                    && counterbattery::same_sea(sim, u.cell, s.cell)
+                {
+                    return true;
                 }
                 let Some(crate::sim::combat::TargetKind::Entity(id)) =
                     sim.entities().attack_target_of(s.id) else { return false };
@@ -489,7 +503,7 @@ pub(super) fn pull_back(
                         && distance_sq(s.cell, target.cell) <= (reach.min(24) + 1).pow(2))
             };
             !at_shore && (on_sortie(home, recent, near, moving)
-                || (!home && p.hits_ships && view.army().any(fighting)))
+                || (!home && p.hits_ships && view.army().any(active_peer)))
         } else { out_with_attack(state,u.id)
             || state.raiders.contains_key(&u.id)
             || state.orders.get(&u.id).is_some_and(|o| matches!(o.kind, INTERCEPT | ATTACK)
@@ -858,6 +872,11 @@ fn home_service_excludes_tactical_and_infiltration_carriers() {
 #[test]
 fn regrouping_is_not_a_lull_immediately_after_losing_a_target() {
     let station = LastOrder { kind: WAIT_FOR_FLEET, target: cell_key((126, 121)), frame: 90 };
+    let peer = LastOrder { frame: 390, ..station };
+    assert!(same_station(Some(&station), Some(&peer)));
+    assert!(!same_station(Some(&station), Some(&LastOrder { kind: ENTER, ..peer })));
+    assert!(!same_station(Some(&station), Some(&LastOrder { target: cell_key((40, 20)), ..peer })));
+    assert!(!same_station(Some(&station), None));
     let rest = |home, frame| !on_sortie(home, sortie_order(&station, frame), false, false);
     assert!(!needs_service(1000, 1200, 0, rest(false, 150), true));
     assert!(needs_service(400, 1200, 0, rest(false, 150), true));
