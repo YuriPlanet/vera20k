@@ -433,6 +433,16 @@ impl ProcessAssets {
         };
         self.map_additions
             .get_or_init(|| {
+                if let Some(manifest) =
+                    crate::util::multi_mod_manifest::MapAdditionsManifest::read_from_mod_dir(dir)?
+                    && !manifest.files.is_empty()
+                {
+                    return crate::app::mod_additions::MapAdditions::read_explicit(
+                        dir,
+                        &manifest.files,
+                    )
+                    .map(|additions| additions.map(std::sync::Arc::new));
+                }
                 let mut names = Vec::from(assets.ini_roots().files().map(str::to_owned));
                 names.extend(crate::map::theater::theater_ini_names(assets));
                 crate::app::mod_additions::MapAdditions::read(dir, &names)

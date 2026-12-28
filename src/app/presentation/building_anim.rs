@@ -48,7 +48,7 @@ pub fn sound_listener(
         origin_x: match_state.input.camera_x() + origin.0,
         origin_y: match_state.input.camera_y() + origin.1,
         zoom: match_state.input.zoom_level(),
-        distance_sound: settings.distance_sound(),
+        distance_sound: settings.plays_distance_sound(platform.capture.choices()),
     }
 }
 
@@ -1275,7 +1275,7 @@ mod tests {
         ];
         within.extend(vec![click.clone(); 4]);
         assert_eq!(heard(5.0), within);
-        assert_eq!(heard(20.0), [sound("wreck", true), click]);
+        assert_eq!(heard(15.0), [sound("wreck", true), click]);
     }
 
     /// Distance Sound carries an explosion or a wreck only where the player
@@ -1313,8 +1313,8 @@ mod tests {
             .set_ground_bits_for_test(player, fogged.0, fogged.1, 0x18);
         assert!(sim.fog().is_cell_revealed(player, fogged.0, fogged.1));
 
-        // Twenty cells past the edge of the view, twice the sounds' range.
-        let at = |cell| Some(SoundSource::new((800.0 + 20.0 * 60.0, 300.0), cell));
+        // Fifteen cells past the edge of the view, beyond the sounds' range.
+        let at = |cell| Some(SoundSource::new((800.0 + 15.0 * 60.0, 300.0), cell));
         let carries = |context: &SoundSpatialContext<'_>, sound, cell| {
             let gain = context.starting_gain_for(Some(rules.sound_names()), sound, at(cell));
             gain.is_some()

@@ -294,6 +294,10 @@ fn module_label(source: ModuleSource, name: Option<&str>) -> String {
             name.unwrap_or("module"),
             u16::from(seat) + 1
         ),
+        ModuleSource::ModLayer(_) => match name {
+            Some(label) => format!("the {label} module"),
+            None => format!("the {source:?} module"),
+        },
         source => format!("the {source:?} module"),
     }
 }
@@ -328,7 +332,7 @@ pub(crate) struct ExtRuntime {
     pub(crate) decide: decide::DecideState,
     /// (frame, notifications sent) per source, for
     /// [`MAX_NOTIFIES_PER_FRAME`].
-    pub(crate) notify_count: [(u32, u32); 2],
+    pub(crate) notify_count: std::collections::BTreeMap<ModuleSource, (u32, u32)>,
     /// What each bot did for its own house ([`BotHelp`]), in slot order.
     pub(crate) bot_help: Vec<(ModuleSource, BotHelp)>,
     /// The bots whose calls run, outermost first, each slot out of
@@ -1724,7 +1728,10 @@ impl SimHost for Host<'_, '_> {
             return Ok(Status::Gone);
         }
         let frame = self.sim.session().binary_frame();
-        let count = &mut ext_runtime_mut(self.sim.ext_modules_mut()).notify_count[source as usize];
+        let count = ext_runtime_mut(self.sim.ext_modules_mut())
+            .notify_count
+            .entry(self.source)
+            .or_insert((frame, 0));
         if count.0 != frame {
             *count = (frame, 0);
         }
@@ -3214,6 +3221,11 @@ pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fa
     let reason = match slot.source {
         ModuleSource::Bot(_) => format!(
             "{} stopped in {}: {fault}; the native AI takes over its house",
+            module_label(slot.source, slot.name.as_deref()),
+            export.name()
+        ),
+        ModuleSource::ModLayer(_) => format!(
+            "{} stopped in {}: {fault}",
             module_label(slot.source, slot.name.as_deref()),
             export.name()
         ),

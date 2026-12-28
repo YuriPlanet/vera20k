@@ -1467,22 +1467,21 @@ pub(super) fn prepare_minimap(
         );
     }
 
-    // VERA's HD radar draws at the sidebar's whole scale while it is on; a
-    // fractional surface has none (a 1.5x radar has no whole pixel grid).
+    use crate::app::presentation::sidebar_surface;
+
+    let capture = platform.capture.choices();
     let hd_scale = settings
-        .draws_hd_radar(platform.capture.choices())
+        .draws_hd_radar(capture)
         .then(|| {
-            crate::app::presentation::sidebar_surface::sidebar_frame(
+            sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,
                 screen,
                 match_state.match_presentation.sidebar_layout_spec(),
             )
-            .draw_scale()
         })
-        .filter(|scale| scale.fract() == 0.0)
-        .map(|scale| scale as u32);
+        .and_then(|frame| sidebar_surface::hd_radar_scale(frame, capture));
     if let Some(minimap) = match_state.match_presentation.radar_mut().minimap_mut() {
         minimap.set_hd_scale(
             renderer.gpu.device(),

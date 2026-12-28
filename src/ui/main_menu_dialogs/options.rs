@@ -1305,8 +1305,6 @@ pub enum LauncherCheckboxId {
     VeraIcon,
     /// A sidebar drawn at a whole multiple draws its radar at that multiple.
     HdRadar,
-    /// A sidebar drawn at a whole multiple draws from smoothed xBR copies.
-    SmoothSidebar,
     /// The online client's enlarged art draws lightly smoothed.
     SmoothOnlineMenus,
     /// The main menu, Single Player, Movies & Credits, Skirmish and Options
@@ -1384,6 +1382,10 @@ pub enum LauncherCheckboxId {
     /// Experimental: draw a translucent preview of the selected building while
     /// placing (`[VERA] PlacementPreview=`), default off.
     PlacementPreview,
+    /// Experimental: combine multiple installed mods in a chosen load order
+    /// from the Mods screen without altering mod folders on disk
+    /// (`[VERA] MultiModMode=`), under `ExperimentalMaster`, default off.
+    MultiModMode,
     /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
@@ -1412,6 +1414,7 @@ impl LauncherCheckboxId {
                 | Self::BuildPerimeter
                 | Self::ChatBox
                 | Self::PlacementPreview
+                | Self::MultiModMode
         )
     }
 
@@ -1581,7 +1584,6 @@ pub const ROWS: &[Row] = {
         row!(Interface, List(Sidebar), "Sidebar"),
         row!(Interface, List(SidebarColumns), "SidebarColumns"),
         row!(Interface, Checkbox(HdRadar), "HdRadar"),
-        row!(Interface, Checkbox(SmoothSidebar), "SmoothSidebar"),
         row!(Interface, List(HealthBars), "HealthBars"),
         row!(
             Interface,
@@ -1691,6 +1693,7 @@ pub const ROWS: &[Row] = {
         ),
         row!(Experimental, Checkbox(BuildPerimeter), "BuildPerimeter"),
         row!(Experimental, Checkbox(PlacementPreview), "PlacementPreview"),
+        row!(Experimental, Checkbox(MultiModMode), "MultiModMode"),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
         row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]
@@ -1943,6 +1946,7 @@ impl Default for LauncherOptionsValues {
             C::HdMapPreviews,
             C::CommanderFeedback,
             C::BuildPerimeter,
+            C::DistanceSound,
             #[cfg(target_os = "android")]
             C::TouchControls,
             #[cfg(target_os = "android")]
@@ -2926,10 +2930,7 @@ mod tests {
             state.shell_checkbox_checked(C::SidebarSixTabs),
             "the tick stays"
         );
-        assert!(
-            state.checkbox_enabled(C::SmoothSidebar),
-            "other boxes stay live"
-        );
+        assert!(state.checkbox_enabled(C::HdRadar), "other boxes stay live");
         // Left Support Powers bar follows the master switch, and its sub-controls
         // require both the master switch and the left bar box.
         assert!(!state.checkbox_enabled(C::LeftSupportPowerBar));

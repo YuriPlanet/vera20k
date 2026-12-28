@@ -1350,6 +1350,21 @@ const HISTORY: &[Writer] = &[
             Fields("ArmyState", &["torpedo_watch"]),
         ],
     },
+    // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
+    Writer {
+        layout: 0xEC49_47C1,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Variant("ModuleSource", "ModLayer"),
+            Fields("HouseClaim", &["by_mod_layer"]),
+        ],
+    },
+    // Ship firing progress and stacked mod layers were saved on separate branches.
+    Writer {
+        layout: 0xAE2F_0189,
+        after: &[0xCD3E_903F, 0xEC49_47C1],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

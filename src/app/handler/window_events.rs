@@ -1038,7 +1038,7 @@ impl App {
         if !match_state.match_diagnostics.is_replay_playback() || *screen != GameScreen::InGame {
             return false;
         }
-        let Some(bar) = crate::app::match_diagnostics::ReplayBar::new(
+        let Some(bar) = match_state.match_diagnostics.replay_bar(
             crate::app::input::camera::tactical_viewport_px(
                 platform,
                 renderer,

@@ -249,8 +249,16 @@ fn version_labels<'a>(
         let left = layout.tooltip_line.x + layout.tooltip_line.w;
         let width = layout.right_panel.top.x - gap - left;
         if width > 0 {
+            let text = if mods.active_multi().len() > 1 {
+                crate::i18n::tr_fill(
+                    "VERA:MainMenuMultiMod",
+                    &[("count", &mods.active_multi().len().to_string())],
+                )
+            } else {
+                crate::i18n::tr_fill("VERA:MainMenuMod", &[("mod", &active.title)])
+            };
             out.push(PaintLabel {
-                text: crate::i18n::tr_fill("VERA:MainMenuMod", &[("mod", &active.title)]).into(),
+                text: text.into(),
                 rect: RectPx::new(left, version_rect.y, width, version_rect.h),
                 align: ShellAlign::H_RIGHT,
                 rgb: SHELL_TEXT_RGB_ENABLED,
@@ -1139,6 +1147,7 @@ fn build_shell_message_box_overlay(
         }
         ShellMessageBoxPurpose::Notice
         | ShellMessageBoxPurpose::ModRestart(_)
+        | ShellMessageBoxPurpose::MultiModRestart(_)
         | ShellMessageBoxPurpose::ModFiles(_) => atlas.ra2_dialog_background,
         _ => None,
     }

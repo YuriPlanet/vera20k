@@ -1,7 +1,7 @@
 //! LAN lobby wire helpers (`Layer::Services`): chat packets,
 //! game-name resolution, and join denial/offer/confirmation message builders.
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::process_assets::ProcessAssets;
@@ -11,12 +11,39 @@ use crate::net::lan_messages::{
 
 use super::{LanService, PeerAdmission, compatibility, direct, local_name_or};
 
+/// The destination must identify one host and match the source of its reply.
+/// Only a link-local IPv6 address needs an interface number.
+pub fn direct_target(mut address: SocketAddr) -> Option<SocketAddr> {
+    if let SocketAddr::V6(v6) = address {
+        if v6.ip().is_unicast_link_local() != (v6.scope_id() != 0) {
+            return None;
+        }
+        if let Some(ip) = v6.ip().to_ipv4_mapped() {
+            address = SocketAddr::from((ip, v6.port()));
+        }
+    }
+    let ip = address.ip();
+    (address.port() != 0
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !matches!(ip, std::net::IpAddr::V4(ip) if ip.is_broadcast()))
+    .then_some(address)
+}
+
+pub(super) fn same_lan_route(a: SocketAddr, b: SocketAddr) -> bool {
+    match (a, b) {
+        (SocketAddr::V4(_), SocketAddr::V4(_)) => true,
+        (SocketAddr::V6(a), SocketAddr::V6(b)) => a.scope_id() == b.scope_id(),
+        _ => false,
+    }
+}
+
 impl LanService {
     /// Direct and discovered games use the same request and reply correlation.
     pub fn queue_join_request(
         &mut self,
         name: &str,
-        peer: SocketAddrV4,
+        peer: SocketAddr,
         request: LanJoinRequest,
     ) -> anyhow::Result<()> {
         let nonce = super::fresh_nonce()?;
@@ -40,7 +67,7 @@ impl LanService {
     /// Only answer a challenge from the host of the current join attempt.
     pub fn answer_join_challenge(
         &mut self,
-        peer: SocketAddrV4,
+        peer: SocketAddr,
         name: &str,
         proof: &LanSessionProof,
     ) -> anyhow::Result<()> {
@@ -143,7 +170,7 @@ pub fn join_denial(
     lan_service: Option<&LanService>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     name: &str,
     request: &LanJoinRequest,
     proof: &LanSessionProof,
@@ -184,6 +211,15 @@ pub fn join_denial(
         && session.network_newcomer_ai_seat().is_none()
     {
         Some(1)
+    } else if !same_peer
+        && super::remote_sources(session)
+            .into_iter()
+            .filter_map(|source| session.network_endpoint(source))
+            .any(|peer| !same_lan_route(peer, endpoint))
+    {
+        // Peers exchange packets directly. A guest sending over a different
+        // family or link would reply from outside its admitted address.
+        Some(6)
     } else if request.compatibility.field_0x4f != crate::ui::wol_lobby::EX_INFO_VERSION as u32
         || (session.campaign_room().is_some()
             && Some(request.compatibility) != compatibility(process_assets))
@@ -202,7 +238,7 @@ pub fn join_denial(
 
 pub fn send_join_denial(
     lan_service: Option<&mut LanService>,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     reason: u32,
     proof: &LanSessionProof,
 ) -> anyhow::Result<()> {
@@ -239,7 +275,7 @@ pub fn offer_join(
     mut lan_service: Option<&mut LanService>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     message: &LanMessage,
     request: LanJoinRequest,
     now: u32,
@@ -315,7 +351,7 @@ pub fn offer_join(
 pub fn confirmed_join_message(
     lan_service: Option<&LanService>,
     session: &MatchSession,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     identity: PeerAdmission,
 ) -> anyhow::Result<LanMessage> {
     let source = session

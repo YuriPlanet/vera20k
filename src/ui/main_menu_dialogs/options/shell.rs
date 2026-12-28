@@ -3689,6 +3689,60 @@ mod tests {
     }
 
     #[test]
+    fn experimental_multi_mod_mode_fits_and_gates_on_master() {
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+            in_game((1920, 1080), Category::Experimental, false),
+        ] {
+            let multi = layout
+                .checkbox_rect(LauncherCheckboxId::MultiModMode)
+                .unwrap();
+            let master = layout
+                .checkbox_rect(LauncherCheckboxId::ExperimentalMaster)
+                .unwrap();
+            let six_tabs = layout
+                .checkbox_rect(LauncherCheckboxId::SidebarSixTabs)
+                .unwrap();
+            let per_factory = layout
+                .checkbox_rect(LauncherCheckboxId::PerFactoryQueues)
+                .unwrap();
+            let chat = layout.checkbox_rect(LauncherCheckboxId::ChatBox).unwrap();
+            let perimeter = layout
+                .checkbox_rect(LauncherCheckboxId::BuildPerimeter)
+                .unwrap();
+            let preview = layout
+                .checkbox_rect(LauncherCheckboxId::PlacementPreview)
+                .unwrap();
+            for other in [master, six_tabs, per_factory, chat, perimeter, preview] {
+                assert!(disjoint(multi, other), "{multi:?} overlaps {other:?}");
+            }
+            assert!(multi.y + multi.h <= layout.status_help.y);
+
+            let mut dialog = state();
+            dialog.select_category(Category::Experimental);
+            assert!(!dialog.shell_checkbox_checked(LauncherCheckboxId::MultiModMode));
+            assert!(!dialog.checkbox_enabled(LauncherCheckboxId::MultiModMode));
+            dialog.set_checkbox(LauncherCheckboxId::ExperimentalMaster, true);
+            assert!(dialog.checkbox_enabled(LauncherCheckboxId::MultiModMode));
+            dialog.shell_mouse_down(multi.x + 5, multi.y + multi.h / 2, &layout);
+            dialog.shell_mouse_up(multi.x + 5, multi.y + multi.h / 2, &layout);
+            assert!(dialog.shell_checkbox_checked(LauncherCheckboxId::MultiModMode));
+            assert!(
+                dialog
+                    .drain_output()
+                    .events
+                    .contains(&LauncherOptionsEvent::Toggled(
+                        LauncherCheckboxId::MultiModMode,
+                        true,
+                    ))
+            );
+            assert!(dialog.shell_popup(&layout).is_none());
+        }
+    }
+
+    #[test]
     fn launcher_main_slide_column_matches_top_button_count() {
         let layout = LauncherOptionsLayout::responsive(800, 600, Category::LauncherMain);
         let top_count = layout

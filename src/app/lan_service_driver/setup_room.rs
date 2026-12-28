@@ -1,6 +1,6 @@
 //! Setup-room UI/AppState driver for [`crate::app::lan_service::setup_room`] (`Layer::Entry`).
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use crate::app::App;
 use crate::app::AppState;
@@ -165,7 +165,7 @@ pub(super) fn observe_participant(
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     message: LanMessage,
     now: u32,
 ) {

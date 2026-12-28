@@ -352,7 +352,9 @@ A key keeps its values and meaning once a release has shipped it, and a change t
 new key: games before 0.3.6 show a value their sentence names and the phrase lacks as
 its `{name}`, while every game shows `text` for a key it lacks.
 Operator notices carry no `phrases`: they come in the session's language when the
-operator translated them.
+operator translated them. The lobby's lines about a player whose network seems to block the
+relays carry none either and come in the session's language, so games released before them
+show them too ([Relay probes](#relay-probes)).
 
 `start_rejected`'s `message` is English. Games from 0.3.6 on match
 the four messages the lobby sends: `A player left before the game started.`,
@@ -369,7 +371,8 @@ A start that times out connecting also says who held it up: every game's
 `start_rejected` then carries `phrases`, one `StartNotConnected` holding
 `{names:{and:[name]},count}`, the players whose games never sent `relay_ready`, so every
 game names the same players after its own line. A game that already gave up on the start
-adds the names to the line it keeps for its next chat. One that times out in the latency
+shows the names as a line of their own in the room's chat, or adds them to the line it
+keeps for its next chat if it left the room. One that times out in the latency
 check names no one: a game sends `latency_ready` only once it timed every peer, so one
 broken link stops every report. Released games read only `message`.
 
@@ -1149,6 +1152,19 @@ failure streak. Matches already in progress keep their routes. A request from
 another country than the last report, or 200 km or more from it, clears the session's
 reports; unless that request was the report, the lobby then sends the session
 `relay_probes_cleared`, and the game probes again without showing it.
+
+A player's network seems to block the game when no relay answered any of their reports of
+the last 30 minutes, at least two relays each missed a full check, and one of those answered
+the latest check of some network, or of another player in the room, in that time. The lobby
+then says so in a `chat` from the notice sender (`VERA20k`): in a game room that player reads
+what to try and everyone else there whose network it is, each once while they are in the room
+and again after a start that player held up. The player can read it again from another
+network, and in Quick Match reads it as a matchbot `Info` line as the search starts. The
+start itself is not refused. Those who read it also read when a relay answers. To learn that
+soon, the lobby sends the player `relay_probes_cleared` whenever it finds them blocked as
+someone enters the room or reports there, after such a start or as a search starts, this time
+keeping their reports. A client must therefore take `relay_probes_cleared` as often as it
+comes and keep its own minute between checks.
 
 ## Quick Match
 

@@ -33,6 +33,7 @@ Was das Original jeweils tut, was die Korrektur ändert und woher sie stammt, st
 - Verirrte Flakschüsse schonen das Flugfeld
 - Schiffe sind nach dem Tod des Kraken wieder frei
 - Strahlung tötet Soldaten nur einmal
+- Ein eingesetzter Desolator baut durch Dauerfeuer auf den Boden kein unbegrenzt wachsendes Strahlungsfeld mehr auf
 - Strahlen nutzen die abgefeuerte Waffe
 - Hunde und Terrordrohnen beschießen kein Wasser
 - U-Boote und Delfine beschießen keine Bäume

@@ -196,6 +196,11 @@ fn lan_desync_pair_writes_real_prefixes_without_online_credentials() {
         PathBuf::from(format!("{}.prefix.json", output.display()))
     );
     values[1] = "lan-live-desync-guest".into();
+    assert!(parse_launch_args(values.clone()).is_ok());
+    let end = values.len();
+    values[end - 1] = "[::1]:31050".into();
+    assert!(parse_launch_args(values.clone()).is_err());
+    values[end - 3] = "[::1]:31000".into();
     assert!(parse_launch_args(values).is_ok());
 }
 

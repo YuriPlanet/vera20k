@@ -306,13 +306,13 @@ fn a_rumble_holds_its_channel_only_as_the_original_does() {
     for (cells, others, stays) in [
         (8, "Lower", true),
         (8, "Equal", false),
-        (20, "Lower", false),
+        (15, "Lower", false),
     ] {
         let Some(mut scene) = BoomScene::new() else {
             return;
         };
         let [original, blast] = scene.past_edge(cells);
-        assert!(blast.is_some_and(|blast| cells == 20 || blast.volume > volume));
+        assert!(blast.is_some_and(|blast| cells == 15 || blast.volume > volume));
         assert!(original.is_none_or(|original| original.volume < volume));
         let other = Some(SpatialGain {
             volume,
@@ -350,7 +350,7 @@ fn switching_it_off_reaches_what_is_playing() {
     // One nothing holds, as a wreck's, one its animation holds, one kept by its
     // place, as a collapsing building's, and one past the range.
     let [original, blast] = scene.past_edge(8);
-    let [[_, nearer], [_, far]] = [7, 20].map(|cells| scene.past_edge(cells));
+    let [[_, nearer], [_, far]] = [7, 15].map(|cells| scene.past_edge(cells));
     scene.play("Boom", blast);
     let (player, registry) = (&mut scene.player, &scene.registry);
     let place = SoundSource::new((0.0, 0.0), (5, 5));
@@ -411,7 +411,7 @@ fn a_seen_blast_stays_one_while_it_plays() {
         return;
     };
     let [any, blast] = scene.past_edge(0);
-    let [far_any, far_blast] = scene.past_edge(20);
+    let [far_any, far_blast] = scene.past_edge(15);
     let (player, registry) = (&mut scene.player, &scene.registry);
     assert!(player.play_animation_sound_spatial(7u64, "Boom", blast.unwrap(), registry));
     assert!(player.play_animation_sound_spatial(8u64, "Boom", any.unwrap(), registry));
