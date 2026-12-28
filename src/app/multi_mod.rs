@@ -20,19 +20,26 @@ use std::path::{Path, PathBuf};
 
 use crate::app::mod_additions::is_pure_addition_mod;
 use crate::app::mods::{ActiveMod, find_folder, holds_encrypted_files, left_by_a_system};
-use crate::assets::asset_manager::{MediaArchiveMode, mod_resources_for_media};
+use crate::assets::asset_manager::{AssetManager, MediaArchiveMode, mod_resources_for_media};
 use crate::assets::mod_definition::{ModDefinition, ResourceConfig};
 use crate::util::archive_names::ArchiveNames;
 use crate::util::case_insensitive_path;
 use crate::util::config::PathsConfig;
+use crate::util::content_crypt;
 use crate::util::file_system;
 use crate::util::ini_roots::{IniProfile, IniRootConfig};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use crate::util::mod_package::StackFolder;
 use crate::util::mod_package::{ModFolder, is_mod_strings_file};
 use crate::util::multi_mod_manifest::{
     ADDITIONS_MANIFEST, DIR_NAME, MAX_MOD_LAYERS, MapAdditionsManifest, WASM_MANIFEST,
     WasmLayerEntry, WasmOrderManifest, composite_folder_key,
 };
 use crate::util::version::version_serves;
+
+mod includes;
+
+use includes::{IncludePlan, LooseFile, ModFiles, StagedInclude};
 
 /// One validated input mod opened before staging.
 struct SourceMod {
@@ -171,6 +178,10 @@ pub fn compose_in(
         ));
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let stack = StackFolder::create(mods_dir)
+        .map_err(|error| format!("Could not create multi-mod staging directory: {error}"))?;
+
     let mut seen_folders = HashSet::new();
     let mut sources = Vec::with_capacity(folders.len());
     let base_ini = IniRootConfig::default();
@@ -186,8 +197,11 @@ pub fn compose_in(
         if !seen_folders.insert(folder.to_ascii_lowercase()) {
             return Err(format!("Mod {folder:?} is listed more than once"));
         }
-        let dir = ModFolder::open(&raw_dir, None)
-            .map_err(|error| format!("Could not load mod {folder}: {error}"))?;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        let opened = stack.open_mod(&raw_dir);
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        let opened = ModFolder::open(&raw_dir, None);
+        let dir = opened.map_err(|error| format!("Could not load mod {folder}: {error}"))?;
         if !crate::util::content_crypt::installed() && holds_encrypted_files(&dir) {
             let title = ModDefinition::read(&dir)
                 .map(|info| info.title(&folder))
@@ -251,10 +265,7 @@ pub fn compose_in(
     let expansion_prefix = resolve_expansion_prefix(&sources, is_ra2_stack);
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let staging = ModFolder::new_staging_dir("vera20k-multimod-")
-        .map_err(|error| format!("Could not create multi-mod staging directory: {error}"))?;
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let stage_root = staging.path().to_path_buf();
+    let stage_root = stack.root().to_path_buf();
 
     let resolved_folders: Vec<String> = sources.iter().map(|m| m.folder.clone()).collect();
     let composite_key = composite_folder_key(&resolved_folders);
@@ -273,7 +284,7 @@ pub fn compose_in(
     let merged_definition = ModDefinition::read(&stage_root)?;
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let folder = ModFolder::from_prepared(staging);
+    let folder = ModFolder::from_stack(stack);
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     let folder = ModFolder::loose(stage_root);
 
@@ -434,28 +445,20 @@ fn uses_ares_includes(bytes: &[u8]) -> bool {
 
 /// Inspect raw INI text for top-level `[$Include]` or `[#include]` headers.
 fn detect_include_dialects(bytes: &[u8]) -> (bool, bool) {
-    let text = String::from_utf8_lossy(bytes);
-    let mut has_phobos = false;
-    let mut has_ares = false;
-    for raw in text.trim_start_matches('\u{feff}').lines() {
-        let line = raw.split(';').next().unwrap_or_default().trim();
-        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            let h = header.trim();
-            if h.eq_ignore_ascii_case("$Include") {
-                has_phobos = true;
-            } else if h.eq_ignore_ascii_case("#include") {
-                has_ares = true;
-            }
-        }
-    }
-    (has_phobos, has_ares)
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let has = |section: &[u8]| {
+        let mut headers = bytes.split(|&b| b == b'\n').filter_map(ini_header);
+        headers.any(|name| name.eq_ignore_ascii_case(section))
+    };
+    (has(b"$Include"), has(b"#include"))
 }
 
 /// Rewrite top-level `[#include]` section headers to `[$Include]`, the one
 /// dialect a stack's wrapper loads with. Every other byte stays as it is: a
-/// mod's INI is often in a local encoding such as GBK.
+/// mod's INI is often in a local encoding such as GBK. A last line without a
+/// line end gets one, since only the old dialect reads it without.
 fn normalize_ares_includes_to_phobos(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
+    let mut out = Vec::with_capacity(bytes.len() + 1);
     for (idx, chunk) in bytes.split_inclusive(|&b| b == b'\n').enumerate() {
         let line = if idx == 0 {
             chunk.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(chunk)
@@ -473,13 +476,18 @@ fn normalize_ares_includes_to_phobos(bytes: &[u8]) -> Vec<u8> {
             out.extend_from_slice(chunk);
         }
     }
+    if out.last().is_some_and(|&b| b != b'\n') {
+        out.push(b'\n');
+    }
     out
 }
 
-/// The section name when `line` is an INI section header.
+/// The section name when `line` is an INI section header. As for the game,
+/// it ends at the first `]`, whatever follows.
 fn ini_header(line: &[u8]) -> Option<&[u8]> {
-    let text = line.split(|&b| b == b';').next()?.trim_ascii();
-    Some(text.strip_prefix(b"[")?.strip_suffix(b"]")?.trim_ascii())
+    let text = line.trim_ascii().strip_prefix(b"[")?;
+    let end = text.iter().position(|&b| b == b']')?;
+    Some(text[..end].trim_ascii())
 }
 
 /// One map list from several mods' `missionsmd.pkt` files: every listed map
@@ -542,29 +550,6 @@ fn merge_map_catalogs(sources: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// Extract plain include filenames from `[#include]` entries in raw INI text.
-fn ares_include_names(bytes: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(bytes);
-    let mut in_ares = false;
-    let mut out = Vec::new();
-    for raw in text.trim_start_matches('\u{feff}').lines() {
-        let line = raw.split(';').next().unwrap_or_default().trim();
-        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            in_ares = header.trim().eq_ignore_ascii_case("#include");
-            continue;
-        }
-        if in_ares
-            && let Some((_, value)) = line.split_once('=')
-        {
-            let target = value.trim();
-            if !target.is_empty() && !target.contains(['/', '\\']) {
-                out.push(target.to_owned());
-            }
-        }
-    }
-    out
-}
-
 /// Remove entries inside `[$Include]` or `[#include]` sections whose value
 /// matches `target_name` (case-insensitively), so an addon layered on top of a
 /// custom base root (e.g. `rulesmo.ini`) does not re-include stock `rulesmd.ini`
@@ -583,8 +568,7 @@ fn strip_include_target(bytes: &[u8], target_name: &str) -> Vec<u8> {
             .next()
             .unwrap_or_default()
             .trim_ascii();
-        if let Some(rest) = trimmed.strip_prefix(b"[").and_then(|s| s.strip_suffix(b"]")) {
-            let section = rest.trim_ascii();
+        if let Some(section) = ini_header(line) {
             in_include = section.eq_ignore_ascii_case(b"$Include")
                 || section.eq_ignore_ascii_case(b"#include");
             out.extend_from_slice(chunk);
@@ -606,54 +590,6 @@ fn strip_include_target(bytes: &[u8], target_name: &str) -> Vec<u8> {
 enum DeferredRootWrite {
     LinkOrCopy { source: PathBuf, target_name: String },
     Bytes { target_name: String, bytes: Vec<u8> },
-}
-
-/// Normalize nested `[#include]` files reachable from an Ares mod root so they
-/// continue expanding under the wrapper's `[$Include]`.
-fn normalize_nested_ares_includes(
-    source_dir: &Path,
-    root_bytes: &[u8],
-    handled: &mut HashSet<String>,
-    deferred: &mut Vec<DeferredRootWrite>,
-) -> Result<(), String> {
-    let mut seen = HashSet::new();
-    let mut queue = std::collections::VecDeque::from(ares_include_names(root_bytes));
-    let mut remaining = 64usize;
-    while let Some(name) = queue.pop_front() {
-        if remaining == 0 {
-            break;
-        }
-        let lower = name.to_ascii_lowercase();
-        if !seen.insert(lower.clone()) {
-            continue;
-        }
-        let Some(path) = case_insensitive_path::find(source_dir, &name) else {
-            continue;
-        };
-        if !file_system::is_file(&path) {
-            continue;
-        }
-        remaining -= 1;
-        let bytes = file_system::read(&path)
-            .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-        if uses_ares_includes(&bytes) {
-            for child in ares_include_names(&bytes) {
-                queue.push_back(child);
-            }
-            let normalized = normalize_ares_includes_to_phobos(&bytes);
-            let actual = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(&name)
-                .to_owned();
-            deferred.push(DeferredRootWrite::Bytes {
-                target_name: actual,
-                bytes: normalized,
-            });
-            handled.insert(lower);
-        }
-    }
-    Ok(())
 }
 
 /// Merge `[Strings]` key=value lines in mod order (case-insensitive keys, later wins).
@@ -871,6 +807,132 @@ fn find_root_ini_for_slot(source: &SourceMod, slot: CoreSlotSpec, is_ra2_stack: 
     None
 }
 
+/// Tell apart the files of one name that two mods' INIs include.
+/// `roots`: per core slot, the mods' own roots.
+fn plan_includes(
+    sources: &[SourceMod],
+    roots: &[Vec<(usize, String, PathBuf)>],
+    is_ra2_stack: bool,
+    expansion_prefix: &str,
+) -> Result<IncludePlan, String> {
+    let mut mods = Vec::with_capacity(sources.len());
+    for (mod_idx, source) in sources.iter().enumerate() {
+        let mut files = ModFiles {
+            is_client: source.has_client_install,
+            ..ModFiles::default()
+        };
+        // Map additions are read one by one and include nothing.
+        if source.pure_additions {
+            mods.push(files);
+            continue;
+        }
+        files.archived = archived_roots(source, is_ra2_stack, expansion_prefix);
+        for (_, name, path) in roots.iter().flatten().filter(|root| root.0 == mod_idx) {
+            files.roots.insert(name.to_ascii_lowercase(), path.clone());
+        }
+        let listing = case_insensitive_path::native_listing(&source.dir)
+            .map_err(|error| format!("Could not list {}: {error}", source.dir.display()))?;
+        for path in listing {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let key = name.to_ascii_lowercase();
+            if files.roots.contains_key(&key)
+                || matches!(key.as_str(), "mod.ini" | "veraui.ini")
+                || is_mod_strings_file(name)
+                || left_by_a_system(name)
+                || !file_system::is_file(&path)
+            {
+                continue;
+            }
+            let name = name.to_owned();
+            files.others.insert(key, LooseFile { name, path });
+        }
+        mods.push(files);
+    }
+    let client = sources.iter().find(|source| source.has_client_install);
+    let stock_roots = CORE_SLOTS
+        .iter()
+        .zip(roots)
+        .filter(|(slot, roots)| roots.len() > 1 && slot.ini_key != "MapCatalog")
+        .map(|(slot, _)| {
+            let stock = if is_ra2_stack { slot.stock_ra2 } else { slot.stock_yr };
+            (stock, client.and_then(|m| (slot.get)(&m.resources.ini)).unwrap_or(stock))
+        })
+        // On a client's base root of another name, the mods' roots lose the
+        // line that lists this one.
+        .filter(|(stock, base)| base.eq_ignore_ascii_case(stock))
+        .map(|(stock, _)| stock.to_owned())
+        .collect();
+    IncludePlan::new(mods, &stock_roots)
+}
+
+/// The core roots this mod has only in its expansion archives, and the
+/// archived files that those list, by lowercase name.
+fn archived_roots(source: &SourceMod, is_ra2_stack: bool, expansion_prefix: &str) -> BTreeMap<String, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut waiting: Vec<String> = CORE_SLOTS
+        .iter()
+        .filter(|slot| slot.ini_key != "MapCatalog")
+        .filter(|slot| find_root_ini_for_slot(source, **slot, is_ra2_stack).is_none())
+        .map(|slot| {
+            let stock = if is_ra2_stack { slot.stock_ra2 } else { slot.stock_yr };
+            (slot.get)(&source.resources.ini).unwrap_or(stock).to_ascii_lowercase()
+        })
+        .collect();
+    let stock_prefix = if is_ra2_stack { "expand" } else { "expandmd" };
+    let mut archives: Vec<(u8, String)> = case_insensitive_path::native_listing(&source.dir)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|path| path.file_name()?.to_str())
+        .filter_map(|name| {
+            let slot =
+                parse_expansion_slot(name, expansion_prefix).or_else(|| parse_expansion_slot(name, stock_prefix))?;
+            Some((slot, name.to_owned()))
+        })
+        .collect();
+    if archives.is_empty() {
+        return found;
+    }
+    let Ok(mut assets) = AssetManager::from_ini_probe_root(&source.dir) else {
+        return found;
+    };
+    // The game asks the highest number first.
+    archives.sort_by(|a, b| b.cmp(a));
+    for (_, name) in archives {
+        if let Err(error) = assets.load_nested(&name) {
+            log::warn!("{}: {name} was not searched for INIs: {error}", source.title);
+        }
+    }
+    while let Some(name) = waiting.pop() {
+        if found.contains_key(&name) || case_insensitive_path::find(&source.dir, &name).is_some() {
+            continue;
+        }
+        let bytes = assets.get(&name).map(|bytes| content_crypt::decode(bytes, None));
+        if let Some(Ok(bytes)) = bytes {
+            waiting.extend(includes::listed_names(&bytes));
+            found.insert(name, bytes);
+        }
+    }
+    found
+}
+
+/// A mod's own core root as the stack's wrapper includes it.
+fn layered_root(
+    includes: &mut IncludePlan,
+    mod_idx: usize,
+    bytes: Vec<u8>,
+    keep_ares: bool,
+) -> Result<Vec<u8>, String> {
+    if keep_ares || !uses_ares_includes(&bytes) {
+        return Ok(includes.rewrite(mod_idx, bytes));
+    }
+    includes.normalize_below(mod_idx, &bytes)?;
+    Ok(normalize_ares_includes_to_phobos(
+        &includes.rewrite(mod_idx, bytes),
+    ))
+}
+
 fn stage_stack(
     sources: &[SourceMod],
     stage_root: &Path,
@@ -939,7 +1001,19 @@ fn stage_stack(
         merged_files.ai.get_or_insert_with(|| "aimd.ini".to_owned());
     }
 
-    for slot in CORE_SLOTS {
+    let roots: Vec<Vec<(usize, String, PathBuf)>> = CORE_SLOTS
+        .iter()
+        .map(|slot| {
+            let found = sources.iter().enumerate().filter_map(|(mod_idx, source)| {
+                let (name, path) = find_root_ini_for_slot(source, *slot, is_ra2_stack)?;
+                Some((mod_idx, name, path))
+            });
+            found.collect()
+        })
+        .collect();
+    let mut includes = plan_includes(sources, &roots, is_ra2_stack, expansion_prefix)?;
+
+    for (slot, contributors) in CORE_SLOTS.into_iter().zip(roots) {
         let stock_name = if is_ra2_stack {
             slot.stock_ra2
         } else {
@@ -950,21 +1024,28 @@ fn stage_stack(
             .unwrap_or(stock_name);
         let has_custom_base = !base_name.eq_ignore_ascii_case(stock_name);
 
-        let mut contributors: Vec<(usize, String, PathBuf)> = Vec::new();
-        for (mod_idx, source) in sources.iter().enumerate() {
-            if let Some((name, path)) = find_root_ini_for_slot(source, slot, is_ra2_stack) {
-                handled_root_files[mod_idx].insert(name.to_ascii_lowercase());
-                contributors.push((mod_idx, name, path));
-            }
+        for (mod_idx, name, _) in &contributors {
+            handled_root_files[*mod_idx].insert(name.to_ascii_lowercase());
         }
         match contributors.as_slice() {
             [] => {}
             [(mod_idx, only_name, only_path)]
                 if !has_custom_base || sources[*mod_idx].has_client_install =>
             {
-                deferred_step1.push(DeferredRootWrite::LinkOrCopy {
-                    source: only_path.clone(),
-                    target_name: only_name.clone(),
+                let key = only_name.to_ascii_lowercase();
+                deferred_step1.push(if includes.renames_in(*mod_idx, &key) {
+                    let bytes = file_system::read(only_path).map_err(|error| {
+                        format!("Could not read {}: {error}", only_path.display())
+                    })?;
+                    DeferredRootWrite::Bytes {
+                        target_name: only_name.clone(),
+                        bytes: includes.rewrite(*mod_idx, bytes),
+                    }
+                } else {
+                    DeferredRootWrite::LinkOrCopy {
+                        source: only_path.clone(),
+                        target_name: only_name.clone(),
+                    }
                 });
                 if !only_name.eq_ignore_ascii_case(stock_name) {
                     emit_files_section = true;
@@ -1000,7 +1081,19 @@ fn stage_stack(
                 let keep_ares = base_in_archive
                     && !any_phobos
                     && raw_contents.iter().any(|b| uses_ares_includes(b));
+                // A full copy of the original game's file beside a root of
+                // another name goes below every mod's own changes.
                 let mut include_names = Vec::with_capacity(many.len());
+                if !has_custom_base {
+                    for (mod_idx, name, _) in many {
+                        let root = name.to_ascii_lowercase();
+                        if let Some(copy) = includes.renamed_below(*mod_idx, &root, stock_name)
+                            && !include_names.contains(&copy)
+                        {
+                            include_names.push(copy);
+                        }
+                    }
+                }
                 for ((mod_idx, orig_name, _), mut bytes) in many.iter().zip(raw_contents) {
                     let is_client_loose_base = has_custom_base
                         && sources[*mod_idx].has_client_install
@@ -1009,20 +1102,9 @@ fn stage_stack(
                         // Stage the ClientInstall base mod's loose root under
                         // `base_name` itself so `1={base_name}` resolves
                         // directly and includes it exactly once.
-                        let final_bytes = if !keep_ares && uses_ares_includes(&bytes) {
-                            normalize_nested_ares_includes(
-                                &sources[*mod_idx].dir,
-                                &bytes,
-                                &mut handled_root_files[*mod_idx],
-                                &mut deferred_step1,
-                            )?;
-                            normalize_ares_includes_to_phobos(&bytes)
-                        } else {
-                            bytes
-                        };
                         deferred_step1.push(DeferredRootWrite::Bytes {
                             target_name: base_name.to_owned(),
-                            bytes: final_bytes,
+                            bytes: layered_root(&mut includes, *mod_idx, bytes, keep_ares)?,
                         });
                         continue;
                     }
@@ -1044,20 +1126,9 @@ fn stage_stack(
                     if has_custom_base && !sources[*mod_idx].has_client_install {
                         bytes = strip_include_target(&bytes, stock_name);
                     }
-                    let final_bytes = if !keep_ares && uses_ares_includes(&bytes) {
-                        normalize_nested_ares_includes(
-                            &sources[*mod_idx].dir,
-                            &bytes,
-                            &mut handled_root_files[*mod_idx],
-                            &mut deferred_step1,
-                        )?;
-                        normalize_ares_includes_to_phobos(&bytes)
-                    } else {
-                        bytes
-                    };
                     deferred_step1.push(DeferredRootWrite::Bytes {
                         target_name: staged_name.clone(),
-                        bytes: final_bytes,
+                        bytes: layered_root(&mut includes, *mod_idx, bytes, keep_ares)?,
                     });
                     include_names.push(staged_name);
                 }
@@ -1082,6 +1153,8 @@ fn stage_stack(
             }
         }
     }
+
+    let includes = includes;
 
     // 2. Scan each mod's root for special files.
     for (mod_idx, source) in sources.iter().enumerate() {
@@ -1202,7 +1275,9 @@ fn stage_stack(
                 };
                 copy_tree(&entry, &dest_dir, &mut name_index, &rel)?;
             } else if file_system::is_file(&entry) {
-                if handled_root_files[mod_idx].contains(&lower) {
+                if handled_root_files[mod_idx].contains(&lower)
+                    || includes.gives_up_name(mod_idx, &lower)
+                {
                     continue;
                 }
                 let rel = PathBuf::from(name);
@@ -1218,10 +1293,21 @@ fn stage_stack(
         }
     }
 
-    // 3b. Apply deferred Step 1 writes (core INI roots, wrappers, normalized
-    // nested Ares includes) after Step 3 so loose files from earlier mods
-    // never overwrite them or leave case-variant duplicates on Linux.
-    for write in deferred_step1 {
+    // 3b. Apply the included files that change and then the deferred Step 1
+    // writes (core INI roots, wrappers) after Step 3 so loose files from
+    // earlier mods never overwrite them or leave case-variant duplicates on
+    // Linux.
+    let included = includes.staged()?.into_iter().map(|file| match file {
+        StagedInclude::Link { source, name } => DeferredRootWrite::LinkOrCopy {
+            source,
+            target_name: name,
+        },
+        StagedInclude::Bytes { name, bytes } => DeferredRootWrite::Bytes {
+            target_name: name,
+            bytes,
+        },
+    });
+    for write in included.chain(deferred_step1) {
         let target_name = match &write {
             DeferredRootWrite::LinkOrCopy { target_name, .. }
             | DeferredRootWrite::Bytes { target_name, .. } => target_name.clone(),
@@ -2092,10 +2178,10 @@ mod tests {
         let files: [(&str, &[u8]); 6] = [
             ("First/mod.ini", b"[Mod]\nName=F\n[Files]\nRules=f.ini\n"),
             ("First/f.ini", b"[$Include]\n1=rulesmd.ini\n"),
-            // Linked into the stage first, then replaced by Second's rewritten
-            // include of the same name.
             ("First/sub.ini", b"[General]\nMine=yes\n"),
             ("Second/rulesmd.ini", b"[#include]\n1=sub.ini\n"),
+            // Linked into the stage first, then replaced by its own rewritten
+            // text.
             ("Second/sub.ini", b"[#include]\n1=leaf.ini\n"),
             ("Second/leaf.ini", b"[General]\n"),
         ];
