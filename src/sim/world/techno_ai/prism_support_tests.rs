@@ -1027,20 +1027,18 @@ fn ares_prism_master_recruits_its_whole_network_in_one_visit() {
     );
 }
 
-/// Ares `BuildingClass_FireLaser` (`10016490`): an `IsRadBeam=` support weapon
-/// directly allocates a RadBeam with its `Beam.Color`, `Beam.Duration`,
-/// `Beam.Amplitude` and `Beam.IsHouseColor` (`Owner->LaserColor`), without a
-/// laser beam or any Scenario draw.
-#[test]
-fn ares_prism_rad_beam_support_weapon_draws_like_ares() {
+/// Ares: a tower with `weapon` as its support weapon whose support beam is
+/// already fired and pending, ready for the delay visits.
+fn ares_support_beam_fixture(
+    weapon: &str,
+    extra_rules: &str,
+) -> (Fixture, ProjectileCoord, ProjectileCoord) {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let mut fixture = Fixture::new(
         &serde_json::json!({
             "towers": [{"name": "supporter", "offset": [512, 0, 0]}],
-            "tower_keys": "PrismForwarding.SupportWeapon=SupportRad\n",
-            "extra_rules": "[SupportRad]\nDamage=0\nROF=17\nRange=8\n\
-                IsRadBeam=yes\nBeam.Color=10,20,30\nBeam.Duration=32\n\
-                Beam.Amplitude=88\nBeam.IsHouseColor=yes\n",
+            "tower_keys": format!("PrismForwarding.SupportWeapon={weapon}\n"),
+            "extra_rules": extra_rules,
         }),
         "master",
     );
@@ -1072,6 +1070,22 @@ fn ares_prism_rad_beam_support_weapon_draws_like_ares() {
     )
     .unwrap();
     fixture.sim.lifecycle_outputs.clear_for_test();
+    (fixture, expected_from, expected_to)
+}
+
+/// Ares `BuildingClass_FireLaser` (`10016490`): an `IsRadBeam=` support weapon
+/// directly allocates a RadBeam with its `Beam.Color`/`Beam.IsHouseColor`
+/// (`Owner->LaserColor`), `Beam.Duration` and `Beam.Amplitude`, without a laser
+/// beam or any Scenario draw.
+#[test]
+fn ares_prism_rad_beam_support_weapon_draws_like_ares() {
+    let (mut fixture, expected_from, expected_to) = ares_support_beam_fixture(
+        "SupportRad",
+        "[SupportRad]\nDamage=0\nROF=17\nRange=8\n\
+            IsRadBeam=yes\nBeam.Color=10,20,30\nBeam.Duration=32\n\
+            Beam.Amplitude=88\nBeam.IsHouseColor=yes\n",
+    );
+    let supporter = fixture.id("supporter");
     let draws = fixture.scenario_state();
     for _ in 0..DELAY {
         ares_visit(&mut fixture, &[supporter]);
@@ -1109,6 +1123,50 @@ fn ares_prism_rad_beam_support_weapon_draws_like_ares() {
     assert_eq!(network(&fixture, supporter).support_target(), None);
     let reload = entity.ammo_reload_timer();
     assert_eq!([reload.start_frame(), reload.duration()], [FRAME, 17]);
+}
+
+/// `Beam.IsHouseColor=no` leaves `GetBeamColor` in charge: `Beam.Color` when
+/// set, otherwise `Radiation/RadColor` or, for a Temporal warhead,
+/// `AudioVisual/ChronoBeamColor`.
+#[test]
+fn ares_prism_rad_beam_support_weapon_keeps_get_beam_color_without_house_color() {
+    let cases = [
+        (
+            "[SupportRad]\nDamage=0\nROF=17\nRange=8\nIsRadBeam=yes\n\
+                Beam.IsHouseColor=no\n[Radiation]\nRadColor=7,8,9\n",
+            [7, 8, 9],
+        ),
+        (
+            "[SupportRad]\nDamage=0\nROF=17\nRange=8\nIsRadBeam=yes\n\
+                Beam.IsHouseColor=no\nWarhead=ChronoWH\n\
+                [ChronoWH]\nTemporal=yes\n[AudioVisual]\nChronoBeamColor=21,22,23\n",
+            [21, 22, 23],
+        ),
+    ];
+    for (rules, expected_color) in cases {
+        let (mut fixture, _, _) = ares_support_beam_fixture("SupportRad", rules);
+        let supporter = fixture.id("supporter");
+        for _ in 0..DELAY {
+            ares_visit(&mut fixture, &[supporter]);
+        }
+        let beams: Vec<_> = fixture
+            .sim
+            .lifecycle_outputs
+            .iter()
+            .filter_map(|output| match output {
+                LifecycleOutput::RadiationBeamCreated(birth) => Some(birth.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(beams.len(), 1, "{expected_color:?}");
+        let birth = &beams[0];
+        assert_eq!(birth.color, expected_color);
+        assert_eq!(birth.house, Some(fixture.owner));
+        assert_eq!(
+            birth.house_color,
+            crate::sim::combat::radiation_beam::BeamHouseColor::None
+        );
+    }
 }
 
 /// Ares `BuildingClass_FireLaser` (`10016490`): an `IsElectricBolt=` support

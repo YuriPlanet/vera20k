@@ -1246,7 +1246,26 @@ pub(super) fn update_prism(
                         damage_add.wrapping_add(own_damage),
                     );
                 }
-                fire_laser(sim, rules, id, to);
+                fire_laser(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.lifecycle_outputs,
+                    &mut sim.sound_events,
+                    &mut sim.main_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.projectiles,
+                    &sim.effect_anims,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    id,
+                    to,
+                );
             }
         }
         DelayedFire::Weapon(slot) => {
@@ -1300,28 +1319,50 @@ pub(super) fn update_prism(
     set_support_target(entities, id, None);
 }
 
-/// `BuildingClass_FireLaser @ 10016490` (hook `0x44ABD0`): the support beam
-/// from the tower's weapon-0 FLH to `to`. With a support weapon in the base
-/// slot of its (elite) `SupportWeapon` index, each `IsLaser=`, `IsRadBeam=`
-/// and `IsElectricBolt=` flag draws its own effect (all three, in that order,
-/// when several are set): an `IsLaser=` beam with its colours, or the House's
-/// for `IsHouseColor=`, for its `LaserDuration=`; a `RadBeam` with its
-/// `GetBeamColor` colour or the House's `LaserColor` for `Beam.IsHouseColor=`,
-/// `Beam.Duration=` and `Beam.Amplitude=`; an `ElectricBolt` with its
-/// `Bolt.Color1..3=`, `IsAlternateColor=` and Ares extension, from the same
-/// endpoints with `z_adjust` 0. A `Report=` plays one item picked by a
-/// Scenario `RandomRanged(0, count - 1)`, and ReloadTimer (Techno+1FC, not the
-/// weapon rearm timer stock restarts) takes the weapon's `ROF=`; otherwise the
-/// stock House-colour beam and `PrismSupportDelay=`.
+/// `BuildingClass_FireLaser` (stock `0x44ABD0..0x44ACE2`, Ares.dll `10016490`;
+/// Ares `src/Ext/Building/Hooks.Prism.cpp:156-262`): the support beam from the
+/// tower's weapon-0 FLH to `to`. With a support weapon in the base slot of its
+/// (elite) `SupportWeapon` index, each `IsLaser=`, `IsRadBeam=` and
+/// `IsElectricBolt=` flag draws its own effect (all three, in that order, when
+/// several are set): an `IsLaser=` beam with its colours, or the House's for
+/// `IsHouseColor=`, for its `LaserDuration=`; a `RadBeam` directly allocated
+/// (`RadBeam::Allocate(RadBeamType::RadBeam)`) with its `GetBeamColor` colour
+/// or the House's `LaserColor` for `Beam.IsHouseColor=`, `Beam.Duration=` and
+/// `Beam.Amplitude=`; an `ElectricBolt` from `WeaponTypeExt::CreateBolt` with
+/// its `Bolt.Color1..3=`, `IsAlternateColor=` and Ares extension, fired as
+/// `EBolt::Fire(source, target, 0)` (`EBolt::Init 0x4C2A60`) with `z_adjust` 0
+/// and no owner. A `Report=` plays one item picked by a Scenario
+/// `RandomRanged(0, count - 1)`, and ReloadTimer (Techno+1FC, not the weapon
+/// rearm timer stock restarts) takes the weapon's `ROF=`; otherwise the stock
+/// House-colour beam and `PrismSupportDelay=`.
 /// A tower with SupportingPrisms thickens its `IsLaser=` beam by `-Intensity`
 /// (a negative one) or `Intensity` per link (a positive one), supported above
 /// 5; SupportingPrisms is then 0.
-fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoord) {
-    let Some((object, prism)) = tower_type(&sim.substrate.entities, &sim.interner, rules, id)
-    else {
+#[allow(clippy::too_many_arguments)]
+fn fire_laser(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    scenario_rng: &mut SimRng,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    sound_events: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    main_rng: &mut SimRng,
+    native_unique_ids: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    effect_anims: &crate::sim::anim_class::EffectAnims,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    id: u64,
+    to: ProjectileCoord,
+) {
+    let Some((object, prism)) = tower_type(&substrate.entities, interner, rules, id) else {
         return;
     };
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
     let owner = entity.owner();
@@ -1331,21 +1372,21 @@ fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoor
         .and_then(|index| object.weapon_at(index))
         .and_then(|name| rules.weapon(name));
     let Some(from) = crate::sim::combat::laser::support_source(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
+        &substrate.entities,
+        interner,
+        &*terrain_objects,
+        terrain,
+        session.binary_frame(),
         rules,
         id,
     ) else {
         return;
     };
-    let frame = sim.session.binary_frame();
+    let frame = session.binary_frame();
     match weapon {
         None => crate::sim::combat::laser::support_beam(
-            &sim.session,
-            &mut sim.lifecycle_outputs,
+            session,
+            lifecycle_outputs,
             rules,
             owner,
             from,
@@ -1357,8 +1398,8 @@ fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoor
         Some(weapon) => {
             if weapon.is_laser {
                 crate::sim::combat::laser::support_beam(
-                    &sim.session,
-                    &mut sim.lifecycle_outputs,
+                    session,
+                    lifecycle_outputs,
                     rules,
                     owner,
                     from,
@@ -1370,7 +1411,7 @@ fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoor
             }
             if weapon.is_rad_beam {
                 crate::sim::combat::radiation_beam::support_beam(
-                    &mut sim.lifecycle_outputs,
+                    lifecycle_outputs,
                     frame,
                     rules,
                     owner,
@@ -1381,18 +1422,18 @@ fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoor
             }
             if weapon.is_electric_bolt {
                 crate::sim::combat::electric_bolt::support_bolt(
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &mut sim.terrain_objects,
-                    &mut sim.main_rng,
-                    &mut sim.native_unique_ids,
-                    &mut sim.lifecycle_outputs,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.projectiles,
-                    &sim.effect_anims,
-                    sim.map.resolved_terrain.as_ref(),
-                    &sim.map.shared_cell_dummy,
-                    &mut sim.alpha_shapes,
+                    substrate,
+                    interner,
+                    terrain_objects,
+                    main_rng,
+                    native_unique_ids,
+                    lifecycle_outputs,
+                    lifecycle_test_events,
+                    projectiles,
+                    effect_anims,
+                    terrain,
+                    shared_cell_dummy,
+                    alpha_shapes,
                     frame,
                     rules,
                     from,
@@ -1406,20 +1447,19 @@ fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoor
         Some(weapon) => {
             let count = weapon.report_count();
             if count > 0 {
-                let pick = sim.scenario_rng.next_range_i32_inclusive(0, count - 1);
+                let pick = scenario_rng.next_range_i32_inclusive(0, count - 1);
                 if let Some(report) = usize::try_from(pick)
                     .ok()
                     .and_then(|pick| weapon.report_item(pick))
                 {
-                    sim.sound_events
-                        .emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
-                            rules.sound_name(report),
-                            crate::sim::anim_class::AnimWorldCoord {
-                                x: from.x,
-                                y: from.y,
-                                z: from.z,
-                            },
-                        ));
+                    sound_events.emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
+                        rules.sound_name(report),
+                        crate::sim::anim_class::AnimWorldCoord {
+                            x: from.x,
+                            y: from.y,
+                            z: from.z,
+                        },
+                    ));
                 }
             }
             weapon.rof
@@ -1427,7 +1467,7 @@ fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoor
         None => rules.general.prism_support.delay,
     };
     let now = frame as i32;
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = substrate.entities.get_mut(id) {
         entity.start_prism_support_downtime(now, rearm);
         entity.building.prism_support_count.reset();
     }
