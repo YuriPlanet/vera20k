@@ -77,6 +77,7 @@ import {
   getStockRoomModeById,
   type ChatMessage,
   type HostMapDraft,
+  type ResumableMatchInfo,
   type RoomSeat,
 } from '../state/catalog';
 import { persistConfig, recordRecentMap } from '../state/persistence';
@@ -1529,22 +1530,72 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     } finally {
       if (returningStart === returning) returningStart = null;
     }
-    dropStart(matchId, channelId);
+    if (dropStart(matchId, channelId)) returnToLobby();
     renderAll();
   }
 
-  /** Forget a start that is over before it became a match. */
-  function dropStart(matchId: string, channelId: string): void {
+  /** Forget a start that is over before it became a match. Says whether that
+   * closed a Quick Match room here, which the lobby still has to hear. */
+  function dropStart(matchId: string, channelId: string): boolean {
     const rm = state.online.room;
     if (rm.activeMatchId === matchId) rm.activeMatchId = null;
     if (state.online.resumableMatch?.matchId === matchId) state.online.resumableMatch = null;
     // A newer match or room is none of its business.
-    if (!rm.isQuickMatch || rm.activeMatchId || rm.channelId !== channelId) return;
+    if (!rm.isQuickMatch || rm.activeMatchId || rm.channelId !== channelId) return false;
     // The pair would start again as soon as both were ready, and fail again.
     clearLiveRoomState();
+    return true;
+  }
+
+  // The join under way that takes this player out of a Quick Match.
+  let returningToLobby: { rejected: boolean } | null = null;
+
+  /** Leave a Quick Match room whose game has closed. The lobby refuses while
+   * the match is still on, so `match` then stays open to reconnect to. */
+  function leaveQuickMatchRoom(match: ResumableMatchInfo | null = null): void {
+    clearLiveRoomState();
+    renderAll();
+    returnToLobby(match);
+  }
+
+  function returnToLobby(match: ResumableMatchInfo | null = null): void {
+    // The player may have moved on to another room or search already.
+    const movedOn = () =>
+      state.online.room.inRoom || state.online.botTakeoverPending || state.qm.searching || state.online.qm.inQueue;
+    if (!state.online.connected || movedOn()) return;
+    const returning = { rejected: false };
+    returningToLobby = returning;
     void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
-      .then((r) => applyLobbyEvents(r))
-      .catch(() => {});
+      .then((r) => {
+        if (state.online.resumableMatch === match) state.online.resumableMatch = null;
+        applyLobbyEvents(r);
+        renderAll();
+      })
+      .catch((err) => {
+        // The start was called off since the lobby was asked, so ask again.
+        if (returning.rejected) {
+          returnToLobby();
+          return;
+        }
+        if (!String(err || '').toLowerCase().includes('match_active')) return;
+        if (match) {
+          state.online.resumableMatch = match;
+          renderAll();
+        }
+          showToast(
+            L(
+              'Match is still active on the lobby — click "Reconnect to Match" to rejoin',
+              '大厅中对局仍在进行 — 请点击「重连对局」返回比赛',
+              'Match ist in der Lobby noch aktiv — klicke „Wiederverbinden“',
+              'แมตช์ยังดำเนินอยู่บนล็อบบี้ — คลิก "เชื่อมต่อกลับเข้าแมตช์" เพื่อกลับเข้าสู่เกม',
+              'Trận đấu vẫn đang diễn ra trên sảnh — nhấn "Kết nối lại trận" để vào lại'
+            ),
+            'warning'
+          );
+      })
+      .finally(() => {
+        if (returningToLobby === returning) returningToLobby = null;
+      });
   }
 
   /** The game closed without a sign that the match had begun. Its own record
@@ -1774,14 +1825,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         await refreshRejoinOffer();
       } else if (msg.toLowerCase().includes('unknown_match') || msg.toLowerCase().includes('404') || msg.toLowerCase().includes('409')) {
         state.online.resumableMatch = null;
-        if (state.online.room.inRoom && state.online.room.isQuickMatch) {
-          clearLiveRoomState();
-          if (state.online.connected) {
-            void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
-              .then((r) => applyLobbyEvents(r))
-              .catch(() => {});
-          }
-        }
+        if (state.online.room.inRoom && state.online.room.isQuickMatch) leaveQuickMatchRoom();
         renderAll();
       }
     } finally {
@@ -1969,6 +2013,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     let structuralDirty = false;
     let roomLiveDirty = false;
     let checkQuickMatch = false;
+    let leftQuickMatch = false;
     let qmLiveDirty = false;
     let ladderRatingsDirty = false;
     let chatDirty = false;
@@ -2796,13 +2841,20 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         }
         // The match is gone, so nothing is left to reconnect to. A Quick Match
         // room keeps its match until the game closes, or it would start again
-        // while that game is still open.
+        // while that game is still open. Once it has closed, leave the room,
+        // even one already left here: the lobby refuses that during a start.
+        const quickMatch = rm.isQuickMatch || state.online.resumableMatch?.backToRoom === false;
         if (state.online.resumableMatch || unreturnedStart) structuralDirty = true;
         state.online.resumableMatch = null;
         if (returningStart) returningStart.rejected = true;
-        if (unreturnedStart) dropStart(unreturnedStart.matchId, unreturnedStart.channelId);
-        else if (rm.isQuickMatch) rm.rejectedMatchId = rm.activeMatchId;
-        else rm.activeMatchId = null;
+        if (returningToLobby) returningToLobby.rejected = true;
+        if (unreturnedStart) leftQuickMatch = dropStart(unreturnedStart.matchId, unreturnedStart.channelId);
+        else if (!quickMatch) rm.activeMatchId = null;
+        else if (rm.activeMatchId) rm.rejectedMatchId = rm.activeMatchId;
+        else if (!returningStart && !returningToLobby) {
+          if (rm.isQuickMatch) clearLiveRoomState();
+          leftQuickMatch = structuralDirty = true;
+        }
         unreturnedStart = null;
         if (!returningStart) {
           const reason = String(p.message || 'Match start was rejected.');
@@ -3042,6 +3094,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (pendingHostPublish !== 'none' && state.online.room.inRoom && state.online.room.isHost) {
       void publishHostOptions(pendingHostPublish === 'upload');
     }
+    // Later events can have put the player in another room.
+    if (leftQuickMatch) returnToLobby();
     if (roomLiveDirty || structuralDirty) notices.observe();
     if (checkQuickMatch) maybeAutoStartQuickMatch();
     if (namesToFetch.length) requestLadderForNames(namesToFetch);
@@ -3653,6 +3707,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     syncGuestMapAndReady,
     retryMapUpload,
     abandonUnstartedMatch,
+    leaveQuickMatchRoom,
     toggleGuestReady,
     hydrateActiveRoomFromHostOptions,
     resolveRoomRandomPicksBeforeStart,
