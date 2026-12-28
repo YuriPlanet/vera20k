@@ -1259,6 +1259,10 @@ pub fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> M
     };
     if !hidden && HAS_FOLDER && mods.record.is_none() {
         prepare_folder(&paths.mods_dir());
+        // Also without a stack this time: what a closed game left keeps the
+        // disk space of the mods it links.
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        crate::util::mod_package::StackFolder::discard_closed(&paths.mods_dir());
     }
     let (active, resolved_multi) = if switch.is_none() && !hidden && paths.multi_mod_mode() {
         match paths.multi_mod_order() {
