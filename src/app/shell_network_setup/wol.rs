@@ -1414,6 +1414,16 @@ pub(super) fn negotiated(
     }
 }
 
+/// A start that failed before its match began ends in its setup, which stays
+/// open: the connection verify closes and the setup can be edited and started
+/// again.
+pub fn undo_start(protocol: &mut NetworkSetupProtocol, session: &mut MatchSession) {
+    protocol.wol_verify = None;
+    protocol.locked = false;
+    protocol.set_start_phase(super::StartPhase::Idle);
+    session.undo_wol_start();
+}
+
 /// Whether the mismatch box's OK was acknowledged (`0x007759E0`): the caller
 /// runs the abort (`shell_wol::start_aborted`) when `true`.
 pub fn mismatch_ok(protocol: Option<&NetworkSetupProtocol>) -> bool {

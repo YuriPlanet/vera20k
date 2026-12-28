@@ -263,6 +263,24 @@ impl MatchSession {
         }
     }
 
+    /// VERA: a WOL start failed before its match began and its room stays
+    /// open, so what that start fixed goes: its terms, its timing and the
+    /// players' relay addresses. An address follows a player's place in the
+    /// start's order, which changes once somebody leaves, and the next start
+    /// could not give a stale one to anyone else.
+    pub fn undo_wol_start(&mut self) {
+        let Some(network) = self
+            .network
+            .as_mut()
+            .filter(|network| matches!(network.phase, NetworkPhase::Setup { .. }))
+        else {
+            return;
+        };
+        network.wol_start = WolStartTerms::default();
+        network.max_ahead_frames = None;
+        network.endpoints.clear();
+    }
+
     /// The WOL start terms: the setup's, then the frozen start's.
     pub fn network_wol_start(&self) -> Option<&WolStartTerms> {
         let network = self.network.as_ref()?;
