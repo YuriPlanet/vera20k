@@ -6,6 +6,7 @@ const MAX_WAIT: u32 = 2700;
 
 pub(super) fn assemble(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
@@ -46,45 +47,55 @@ pub(super) fn assemble(
                 .copied()
                 .filter(|o| o.kind == WAIT_FOR_FLEET)
         };
-        // A single local fight must not release every reserve in the sea.
-        // Reinforcements already taking part in an operation stay with it.
+        // A factory exit, rally or repair return can still be in Move.
+        // Only a live engagement or a coherent attack is a reason to bypass
+        // assembly. A distant target chosen by one ship is not a wave.
         let mut fresh = Vec::new();
         let mut released = Vec::new();
         for &s in fleet.iter() {
             if s.docked || orders.held(s.id) || !here(s.cell) {
                 continue;
             }
-            let Some(gun) = profiles
-                .get(s.type_id)
+            let Some(gun) = profiles.get(s.type_id)
                 .filter(|p| p.hits_ships && !p.hits_air() && p.speed > 0)
             else {
                 continue;
             };
-            let prior = waiting(s.id);
-            let idle = matches!(
-                s.mission,
-                None | Some(
-                    MissionType::Guard
-                        | MissionType::AreaGuard
-                        | MissionType::Stop
-                        | MissionType::Sleep
-                )
-            );
-            let busy = !idle && !(prior.is_some() && s.mission == Some(MissionType::Move));
+            if matches!(s.mission, Some(MissionType::Enter | MissionType::Unload)) {
+                continue;
+            }
             let local = opposition.iter().any(|e| {
-                let range = profiles
-                    .get(e.type_id)
-                    .map_or(0, |p| p.ground_range.clamp(0, 64));
-                distance_sq(s.cell, e.cell) <= (range + 2).max(gun.ground_range.clamp(0, 64)).pow(2)
+                let Some(target) = profiles.get(e.type_id) else { return false };
+                if !counterbattery::hunter(gun, target) { return false; }
+                let d = distance_sq(s.cell, e.cell);
+                if d > 24 * 24 { return false; }
+                let reach = strikes::selected_weapon(sim, rules, s, e)
+                    .map_or(gun.ground_range, |w| w.range_leptons / 256);
+                d <= reach.clamp(1, 24).pow(2)
             });
-            if busy || local {
-                if prior.is_some() {
+            if local {
+                if waiting(s.id).is_some() {
                     released.push(s.id);
                 }
                 continue;
             }
+            if let Some(last) = state.orders.get(&s.id).filter(|o| o.kind == ATTACK)
+                && let Some(target) = view.contact(last.target)
+                && target.kind == Kind::Naval && !target.invulnerable
+                && here(target.cell)
+                && matches!(s.mission, Some(MissionType::Attack | MissionType::Move))
+                && fleet.iter().filter(|u| !u.docked && distance_sq(s.cell, u.cell) <= 12 * 12
+                    && state.orders.get(&u.id).is_some_and(|o| o.kind == ATTACK && o.target == last.target))
+                    .take(3).count() >= 3
+            {
+                orders.hold(s.id);
+                continue;
+            }
+            // A live bombardment or a permitted landing interception has
+            // already been claimed by the planners that run before us.
             fresh.push(s);
         }
+        fleet.retain(|s| !orders.held(s.id));
         for id in released {
             state.orders.remove(&id);
         }
@@ -124,7 +135,24 @@ pub(super) fn assemble(
         });
         let limit = if funded { MAX_WAIT * 2 } else { MAX_WAIT };
         let expired = first.is_some_and(|o| view.frame.saturating_sub(o.frame) >= limit);
-        if !urgent && (arrived >= desired || (expired && arrived >= 3)) {
+        // A live coastal emergency and an uncontested sea still allow
+        // independent missions. An expired timer cannot launch lone ships.
+        let contested = opposition.iter().any(|e| profiles.get(e.type_id).is_some_and(|target|
+            fresh.iter().any(|s| profiles.get(s.type_id).is_some_and(|p| counterbattery::hunter(p, target)))));
+        // On a quiet sea give the next launch time to join the first.
+        // A momentary loss of sight is not a signal to disperse.
+        let quiet_release = !contested && (arrived >= desired
+            || (!funded && first.is_none())
+            || first.is_some_and(|o| view.frame.saturating_sub(o.frame) >= MAX_WAIT / 2));
+        if urgent || quiet_release {
+            for s in &fresh {
+                if state.orders.get(&s.id).is_some_and(|o| o.kind == WAIT_FOR_FLEET) {
+                    state.orders.remove(&s.id);
+                }
+            }
+            continue;
+        }
+        if arrived >= desired || (expired && arrived >= 3) {
             // Do not hand a ready wave straight back to unrelated patrol
             // and bombardment objectives before it leaves the station.
             let group: Vec<_> = fresh
@@ -145,7 +173,11 @@ pub(super) fn assemble(
                 .iter()
                 .copied()
                 .filter(|e| {
-                    group.iter().filter(|s| attacks(s, e)).count() >= 3.max(group.len().div_ceil(2))
+                    let ready = group.iter().filter(|s| attacks(s, e)).count();
+                    let opposition_here = opposition.iter().filter(|other|
+                        distance_sq(e.cell, other.cell) <= 12 * 12).count();
+                    ready >= 3.max(group.len().div_ceil(2))
+                        && ready >= opposition_here.min(desired)
                 })
                 .min_by_key(|e| (distance_sq(station, e.cell), e.hp, e.id))
             {
@@ -157,22 +189,9 @@ pub(super) fn assemble(
                 fleet.retain(|u| !orders.held(u.id));
             }
         }
-        if urgent
-            || expired
-            || arrived >= desired
-            || (first.is_none() && opposition.len() < 2 && !funded)
-        {
-            for s in &fresh {
-                if state
-                    .orders
-                    .get(&s.id)
-                    .is_some_and(|o| o.kind == WAIT_FOR_FLEET)
-                {
-                    state.orders.remove(&s.id);
-                }
-            }
-            continue;
-        }
+        // Only released ships leave the reserve. Distant reinforcements
+        // and hulls that cannot hit this target wait for a compatible wave.
+        fresh.retain(|s| !orders.held(s.id));
         let mut occupied: BTreeSet<_> = view
             .own
             .iter()
@@ -185,8 +204,17 @@ pub(super) fn assemble(
                 .get(&s.id)
                 .filter(|o| o.kind == WAIT_FOR_FLEET)
                 .copied();
+            let moving = s.mission == Some(MissionType::Move);
+            let departing = moving && sim.entities().get(s.id).is_some_and(|unit| {
+                use crate::sim::components::NavTargetRef;
+                match unit.navigation.nav_com() {
+                    Some(NavTargetRef::Cell { rx, ry }) => !near((rx, ry), station),
+                    Some(NavTargetRef::Object { .. }) => true,
+                    _ => false,
+                }
+            });
             if !near(s.cell, station)
-                && s.mission != Some(MissionType::Move)
+                && (!moving || old.is_none() || departing)
                 && let Some(dest) = strikes::firing_water(s.cell, station, 5, |c| {
                     !occupied.contains(&c)
                         && here(c)
@@ -197,6 +225,10 @@ pub(super) fn assemble(
             {
                 occupied.insert(dest);
                 orders.move_to_exact(state, s, dest);
+            } else if near(s.cell, station)
+                && (departing || matches!(s.mission, Some(MissionType::Attack | MissionType::AttackMove)))
+            {
+                orders.push([Command::Stop { entity_id: s.id }]);
             }
             state.orders.insert(
                 s.id,
@@ -270,7 +302,7 @@ fn pairs_wait_at_port_but_a_wave_or_local_alarm_sails() {
     ships[3].cell = (53, 30);
     let mut split: Vec<_> = ships.iter().collect();
     let mut orders = Orders::new(view.owner, 0, view.frame);
-    assemble(&sim, &view, &profiles, &mut state, &mut orders, &mut split);
+    assemble(&sim, rules, &view, &profiles, &mut state, &mut orders, &mut split);
     assert!(split.is_empty());
     assert!(
         orders
@@ -280,6 +312,17 @@ fn pairs_wait_at_port_but_a_wave_or_local_alarm_sails() {
             .any(|o| matches!(o.payload, Command::Move { entity_id: 5, .. }))
     );
     ships[3].cell = (31, 31);
+    // A late ship must not join an already departing group by itself.
+    let mut late = ships[0].clone();
+    late.id = 20;
+    late.cell = (54, 30);
+    late.mission = Some(MissionType::Move);
+    let mut orders = Orders::new(view.owner, 0, view.frame);
+    let mut reinforced: Vec<_> = ships.iter().chain([&late]).collect();
+    assemble(&sim, rules, &view, &profiles, &mut state, &mut orders, &mut reinforced);
+    assert!(reinforced.is_empty());
+    assert_eq!(state.orders[&late.id].kind, WAIT_FOR_FLEET);
+    assert!(ships.iter().all(|u| state.orders[&u.id].kind == ATTACK));
     state.orders.clear();
     assert_eq!(wave_size(1, true), 6);
     assert_eq!(wave_size(11, true), 12);
@@ -290,14 +333,14 @@ fn pairs_wait_at_port_but_a_wave_or_local_alarm_sails() {
         (180, 2, 68, 0),
         (210, 2, 33, 2),
         (300, 2, 68, 0),
-        (3000, 2, 68, 2),
+        (3000, 2, 68, 0),
     ] {
         view.frame = frame;
         view.seen[0].cell = (x, x);
         let hidden = (frame == 110).then(|| std::mem::take(&mut view.seen));
         let mut orders = Orders::new(view.owner, 0, frame);
         let mut fleet: Vec<_> = ships.iter().take(size).collect();
-        assemble(&sim, &view, &profiles, &mut state, &mut orders, &mut fleet);
+        assemble(&sim, rules, &view, &profiles, &mut state, &mut orders, &mut fleet);
         if let Some(seen) = hidden {
             view.seen = seen;
         }

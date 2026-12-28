@@ -1532,7 +1532,7 @@ pub(crate) fn think_keeping(
         }
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval);
         counterbattery::coastal_support(sim, rules, view, profiles, state, orders, &naval, &walkers);
-        flotilla::assemble(sim, view, profiles, state, orders, &mut naval);
+        flotilla::assemble(sim, rules, view, profiles, state, orders, &mut naval);
     }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
 

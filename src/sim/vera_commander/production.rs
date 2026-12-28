@@ -1730,11 +1730,38 @@ pub(crate) fn plan_with_roster(
                     sim.interner().object_type(u.type_id, rules).is_some_and(|ty|
                         sim.entities().get(u.id).is_some_and(|e| super::army::sonar::wave(ty, rules, e.veterancy.rank()).is_some()))
                 });
-                let capitals = fleet.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p|
-                    p.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE)).count();
-                let guards = fleet.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p|
-                    p.hits_air() && p.air_range > 0)).count();
-                let cover = plan.lead[1] == 0 && guards < capitals && situation.enemy_air.value > 0;
+                // A jet can sink a destroyer before the first carrier
+                // launches. Count only ships that can intercept the threat
+                // in this sea, independently of the land army's AA value.
+                let mut exposed = 0;
+                let mut capitals = 0;
+                let mut raiders = 0;
+                let mut raid = None;
+                for ship in &fleet {
+                    let Some(hull) = profiles.get(ship.type_id) else { continue };
+                    if hull.hits_air() { continue; }
+                    exposed += 1;
+                    capitals += usize::from(hull.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE);
+                }
+                for e in view.contacts() {
+                    let Some(plane) = profiles.get(e.type_id).filter(|p| p.flies) else { continue };
+                    if e.invulnerable || !fleet.iter().any(|u| profiles.get(u.type_id)
+                        .is_some_and(|hull| !hull.hits_air() && plane.rate_vs(hull) > 0)) {
+                        continue;
+                    }
+                    let close = fleet.iter().any(|u| distance_sq(u.cell, e.cell) <= 28 * 28);
+                    raiders += usize::from(close);
+                    let priority = (close, plane.cost, e.hp);
+                    if raid.is_none_or(|(prev, _)| priority > prev) { raid = Some((priority, plane)); }
+                }
+                let can_cover = |p: &Profile| p.hits_air() && p.air_range > 0
+                    && raid.is_none_or(|(_, plane)| p.rate_vs(plane) > 0);
+                let guards = fleet.iter().filter(|u| !u.docked && profiles.get(u.type_id)
+                    .is_some_and(|p| u.hp > p.hp / 3 && can_cover(p))).count();
+                let wanted = escort_demand(exposed, capitals, raiders,
+                    raid.is_some() || situation.enemy_air.value > 0);
+                let cover = guards < wanted && (plan.lead[1] == 0
+                    || (exposed >= 2 && (guards == 0 || raiders > 0 || !urgent)));
                 if !rescue && !cover { continue; }
                 let support = profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
                     .filter_map(|&(_, id, _)| {
@@ -1742,7 +1769,7 @@ pub(crate) fn plan_with_roster(
                         let p = profiles.get(id)?;
                         let saves = rescue && super::army::sonar::wave(ty, rules, 0).is_some();
                         if p.kind != Kind::Naval || p.speed <= 0 || !can_build_obj(ty)
-                            || !(saves || (cover && p.hits_air() && p.air_range > 0)) {return None;}
+                            || !(saves || (cover && can_cover(p))) {return None;}
                         let cost = cost_of(sim.interner(),sim.houses(),owner,ty,rules);
                         if money < situation.building_reserve.saturating_add(cost) {return None;}
                         let index = rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle,&ty.id)?;
@@ -1919,6 +1946,24 @@ fn gunship_wing_grows_past_a_third_without_crowding_out_the_army() {
     assert!(wing_room(20, 22000, 50000, true));
     assert!(wing_room(24, 26400, 60000, false));
     assert!(!wing_room(36, 39600, 90000, false));
+}
+
+fn escort_demand(exposed: usize, capitals: usize, raiders: usize, air_threat: bool) -> usize {
+    if !air_threat || exposed == 0 {
+        return 0;
+    }
+    let routine = if exposed >= 2 { exposed.div_ceil(5) } else { 0 };
+    routine.max(capitals).max(raiders.div_ceil(3)).min(exposed)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn ordinary_warships_need_air_cover_before_the_first_launcher() {
+    assert_eq!(escort_demand(12, 2, 0, false), 0);
+    assert_eq!(escort_demand(2, 0, 0, true), 1);
+    assert_eq!(escort_demand(7, 0, 0, true), 2);
+    assert_eq!(escort_demand(7, 1, 8, true), 3);
+    assert_eq!(escort_demand(1, 1, 1, true), 1);
 }
 
 fn need_rescuer(grabbed: bool, grapplers: bool, bombardment: bool) -> bool {

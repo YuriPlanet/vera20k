@@ -740,6 +740,7 @@ fn air_threat_of(
     // Missiles bound for a different shore do not increase the number
     // of guns needed over this particular building.
     let mut threatened = vec![None::<Incoming>; targets.len()];
+    let mut bombers = vec![0usize; targets.len()];
     for object in memory.objects.values() {
         if object.building {
             continue;
@@ -780,7 +781,11 @@ fn air_threat_of(
             && ty.passengers == 0;
         let near = if let Some(ship) = launch {
             ship.radius
-        } else if ty.airport_bound || bomber {
+        } else if bomber {
+            // A short-range heavy aircraft can cross the old warning
+            // radius before a second interceptor is built.
+            (AIR_REACH + ty.speed.clamp(1, 6) * 4).min(44)
+        } else if ty.airport_bound {
             AIR_REACH
         } else {
             reach + AIR_MARGIN
@@ -799,6 +804,7 @@ fn air_threat_of(
                 // A jet's own reach is small; what it may strike is the
                 // building it is over.
                 if distance <= hit_sq {
+                    bombers[index] += usize::from(bomber);
                     let approach = threatened[index].get_or_insert_default();
                     if let Some(ship) = launch {
                         approach.add(ship, distance, object.cell);
@@ -845,18 +851,19 @@ fn air_threat_of(
     let mut uncovered_missiles = Vec::new();
     let mut any = false;
     let mut covered = true;
-    for (&cell, incoming) in targets.iter().zip(&threatened) {
+    for ((&cell, incoming), count) in targets.iter().zip(&threatened).zip(bombers) {
         let Some(incoming) = incoming else {
             continue;
         };
         any = true;
         if incoming.shots == 0 {
+            let needed = (AIR_COVER + count.saturating_sub(1)).min(AIR_MOST);
             covered &= defenses
                 .iter()
                 .filter(|&&(at, r)| distance_sq(at, cell) <= r)
-                .take(AIR_COVER)
+                .take(needed)
                 .count()
-                >= AIR_COVER;
+                >= needed;
         }
         for (_, armor, ..) in incoming.uncovered(rules, cell, &guns) {
             covered = false;
