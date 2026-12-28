@@ -37,8 +37,9 @@ const OCTAVES_PER_ZOOM_OUT: f32 = 0.9;
 const ZOOM_OUT_DB: f32 = 5.0;
 /// Decibels won each time it doubles past the normal view.
 const ZOOM_IN_DB: f32 = 1.5;
-/// How many cells past the view a blast the player saw still carries.
-const RUMBLE_CELLS: i32 = 45;
+/// How many cells past the view a blast the player saw still carries: about
+/// twice the reach the original gives nearly every sound.
+const RUMBLE_CELLS: i32 = 22;
 /// The rumble's volume at the edge of the view, on `Volume=`'s scale (10 dB
 /// per halving). It fades to nothing over [`RUMBLE_CELLS`].
 const RUMBLE_VOLUME: f32 = 0.6;
@@ -301,7 +302,7 @@ mod tests {
         let (original, blast, ranked) = volumes(8);
         assert!(original > 0.0 && blast > original);
         assert_eq!(ranked, Some((original * VOLUME_SCALE as f32) as i32));
-        let far = [10, 20, 30, 40].map(volumes);
+        let far = [10, 13, 16, 19].map(volumes);
         assert!(far.iter().all(|far| (far.0, far.2) == (0.0, Some(0))));
         assert!(far.is_sorted_by(|near, far| near.1 > far.1), "{far:?}");
         assert!(far[3].1 > 0.0);
