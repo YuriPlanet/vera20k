@@ -1071,16 +1071,21 @@ fn lane(from: (u16, u16), to: (u16, u16), open: impl Fn((u16, u16)) -> bool) -> 
 
 pub(super) fn selected_weapon<'a>(sim: &Simulation, rules: &'a RuleSet, ship: &Own, enemy: &Seen)
     -> Option<&'a crate::rules::weapon_type::WeaponType> {
+    weapon_between(sim, rules, ship.id, enemy.id)
+}
+
+pub(super) fn weapon_between<'a>(sim: &Simulation, rules: &'a RuleSet, attacker: u64, target: u64)
+    -> Option<&'a crate::rules::weapon_type::WeaponType> {
     use crate::sim::combat::{TargetKind, combat_weapon};
-    let ent = sim.entities().get(ship.id)?;
-    let ty = sim.interner().object_type(ship.type_id, rules)?;
-    let facts = combat_weapon::attacker_facts(ent, sim.entities().mission(ship.id)?, ty);
+    let ent = sim.entities().get(attacker)?;
+    let ty = sim.interner().object_type(ent.type_ref(), rules)?;
+    let facts = combat_weapon::attacker_facts(ent, sim.entities().mission(attacker)?, ty);
     let (_, selected) = combat_weapon::select_weapon_against_in_query(
         rules,
         ent,
         ty,
         &facts,
-        Some(&TargetKind::Entity(enemy.id)),
+        Some(&TargetKind::Entity(target)),
         sim.entities(),
         sim.terrain_objects(),
         sim.overlay_grid(),

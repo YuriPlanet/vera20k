@@ -1336,8 +1336,11 @@ pub(crate) fn plan_with_roster(
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         let interceptor = alarm.as_ref().filter(|_| kind == UnitChoiceKind::Unit)
-            .and_then(|a| scored.iter().position(|entry| profiles.get(entry.2)
-                .is_some_and(|p| p.cost <= money && a.mobile_cover(p))))
+            .and_then(|a| scored.iter().position(|entry| {
+                profiles.get(entry.2).is_some_and(|p| a.mobile_cover(p))
+                    && rules.type_array_at(category,entry.1).is_some_and(|ty|
+                        cost_of(sim.interner(),sim.houses(),owner,ty,rules) <= reserve)
+            }))
             .map(|at| scored.remove(at).1);
         // Where the factory can build a unit it favors, only those.
         if !favored.is_empty() && scored.iter().any(|entry| favored.contains(&entry.2)) {
@@ -1860,6 +1863,15 @@ pub(crate) fn plan_with_roster(
             .and_then(|ty|sim.interner().get(&ty.id)).and_then(|id|profiles.get(id))
             .is_some_and(mobile_drain)
     {
+        plan.naval_first = false;
+    }
+    // In a shared vehicle queue a naval preference would still starve
+    // an urgently needed ground interceptor on an island.
+    if let Some(a) = alarm
+        && plan.unit.first().and_then(|&index| rules.type_array_at(
+            crate::rules::object_type::ObjectCategory::Vehicle,index))
+            .and_then(|ty| sim.interner().get(&ty.id)).and_then(|id| profiles.get(id))
+            .is_some_and(|p| a.mobile_cover(p)) {
         plan.naval_first = false;
     }
     (plan, notes)

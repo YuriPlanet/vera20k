@@ -113,7 +113,10 @@ pub(super) fn intercept(
             || p.air_range < 1
             || p.rate_vs(raid.bomber) <= 0
             || p.repairs()
-            || p.passengers > 0 && !p.gunner
+            || (u.passengers > 0 && !p.gunner)
+            || insertion::reserved(state, u.id)
+            || state.tech_ride.is_some_and(|ride| ride.carrier == u.id)
+            || state.trips.iter().any(|trip| trip.transport == u.id)
         {
             continue;
         }
@@ -215,6 +218,66 @@ fn aircraft_do_not_fill_mobile_ground_cover_and_intercept_together() {
         own(7, "YTNK", Kind::Vehicle, 29),
     ]);
     assert!(!incoming(&view, &profiles).unwrap().short);
+    // An armed transport with no passengers can fight. An aircraft
+    // already escaping fire cannot be reassigned during the same pass.
+    view.own.push(own(8, "HTK", Kind::Vehicle, 48));
+    let mut defenders = BTreeSet::new();
+    let mut orders = Orders::new(view.owner, 0, view.frame);
+    orders.hold(2);
+    intercept(
+        &sim,
+        &view,
+        &profiles,
+        &mut state,
+        &mut orders,
+        &mut defenders,
+    );
+    assert!(defenders.contains(&8) && !defenders.contains(&2));
+    assert_eq!(state.orders[&8].target, 50);
     view.seen[0].type_id = key("ORCA");
     assert!(incoming(&view, &profiles).is_none());
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn cover_follows_effective_weapons_after_a_rename_or_loadout_change() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=RENAMED\n1=EXTRA\n2=UNARMED\n[AircraftTypes]\n0=SLOW\n\
+         [RENAMED]\nStrength=200\nSpeed=7\nPrimary=Sky\n[EXTRA]\nStrength=150\nSpeed=8\nSecondary=Sky\n\
+         [UNARMED]\nStrength=150\nSpeed=8\nPrimary=Ground\n[SLOW]\nStrength=1500\nSpeed=3\nPrimary=Ground\n\
+         [Sky]\nDamage=50\nRange=9\nProjectile=AirRay\nROF=30\nWarhead=Blast\n\
+         [Ground]\nDamage=50\nRange=2\nProjectile=GroundRay\nROF=30\nWarhead=Blast\n\
+         [AirRay]\nAA=yes\nAG=no\n[GroundRay]\nAG=yes\n[Warheads]\n0=Blast\n\
+         [Blast]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 5, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let key = |s: &str| sim.interner().get(s).unwrap();
+    let enemy = Seen {
+        id: 9,
+        owner: key("Russians"),
+        type_id: key("SLOW"),
+        kind: Kind::Air,
+        cell: (18, 20),
+        hp: 1500,
+        cargo: vec![],
+        invulnerable: false,
+        on_bridge: false,
+    };
+    let raid = Alarm {
+        target: &enemy,
+        bomber: profiles.get(enemy.type_id).unwrap(),
+        post: (17, 19),
+        short: true,
+    };
+    for (name, cover) in [("RENAMED", true), ("EXTRA", true), ("UNARMED", false)] {
+        assert_eq!(
+            raid.mobile_cover(profiles.get(key(name)).unwrap()),
+            cover,
+            "{name}"
+        );
+    }
 }

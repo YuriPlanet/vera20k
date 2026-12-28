@@ -1462,9 +1462,7 @@ pub(crate) fn think_keeping(
     if tuning.next_gen {
         lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
-        if !tuning.turtle && tuning.air_defense {
-            air_alarm::intercept(sim, view, profiles, state, orders, &mut resting);
-        }
+
     }
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
@@ -1477,6 +1475,10 @@ pub(crate) fn think_keeping(
     }
     if tuning.kite_air {
         kite::kite_air(sim, tuning.next_gen, view, profiles, state, orders, log);
+    }
+    if tuning.next_gen && !tuning.turtle && tuning.air_defense {
+        // Bomb avoidance and escape from naval AA take the first move.
+        air_alarm::intercept(sim, view, profiles, state, orders, &mut resting);
     }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).

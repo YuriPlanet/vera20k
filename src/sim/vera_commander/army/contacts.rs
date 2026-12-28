@@ -81,19 +81,18 @@ pub(super) fn engage(
                 if hit <= 0 {
                     return None;
                 }
-                // Covered sites need coordinated salvos. Keep those missions
-                // with the bombardment planner, including the reload window.
-                if !naval
+                // Only a spawned payload has to cross the AA screen.
+                // Prefer an opening, but a fully armed group can also
+                // strike a defended vehicle or the AA unit itself.
+                let covered = !naval
+                    && strikes::selected_weapon(sim, rules, ship, e)?.spawner
                     && view.contacts().any(|a| {
                         profiles.get(a.type_id).is_some_and(|aa| {
                             aa.hits_air()
                                 && distance_sq(e.cell, a.cell)
                                     <= (aa.air_range.clamp(1, 64) + 2).pow(2)
                         })
-                    })
-                {
-                    return None;
-                }
+                    });
                 let threat = target.rate_vs(gun) > 0;
                 let tier = if naval && threat {
                     0
@@ -108,6 +107,7 @@ pub(super) fn engage(
                 };
                 Some((
                     (
+                        covered,
                         tier,
                         current != Some(e.id),
                         orders.remaining_hp(e) > hit,
@@ -198,6 +198,11 @@ fn a_dual_role_hull_uses_torpedoes_in_passing_and_missiles_ashore() {
     view.seen[0].cell = (33, 46);
     assert!(!in_range(&sim, rules, &ship, &view.seen[0]));
     assert_eq!(target(&view), Some((ATTACK, tank)));
+    view.seen[0].cell = (54, 46);
+    if !in_range(&sim, rules, &ship, &view.seen[0]) {
+        assert_eq!(target(&view), Some((ATTACK, tank)));
+    }
+    view.seen[0].cell = (33, 46);
     view.seen[1].invulnerable = true;
     assert_eq!(target(&view), None);
 }
