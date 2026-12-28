@@ -33,9 +33,33 @@ pub(in super::super) fn role(profiles: &Profiles, car: InternedId, rider: Intern
     }
 }
 
+// Capacity is per vehicle. Two single spaces cannot seat one large rider.
+#[derive(Clone, Copy, Debug)]
+pub(in super::super) struct Vacancy {
+    pub car: InternedId,
+    pub room: i32,
+    pub need: u8,
+}
+
+impl Vacancy {
+    pub(in super::super) fn fits(
+        self,
+        sim: &Simulation,
+        rules: &RuleSet,
+        profiles: &Profiles,
+        id: InternedId,
+    ) -> bool {
+        profiles
+            .get(self.car)
+            .is_some_and(|p| !p.no_manual_enter && size(p, profiles, id) <= self.room)
+            && profiles.part(Part::Rider(self.car, id)).is_some()
+            && tech_rides::accepts(sim, rules, self.car, id)
+    }
+}
+
 pub(super) const CORE: u8 = 1 | 2;
 
-pub(super) fn size(car: &Profile, profiles: &Profiles, rider: InternedId) -> i32 {
+pub(in super::super) fn size(car: &Profile, profiles: &Profiles, rider: InternedId) -> i32 {
     if car.gunner || car.count_heads {
         1
     } else {
@@ -79,32 +103,40 @@ pub(super) fn save_seat(
     {
         return false;
     }
+    let possible = core_space(sim, rules, profiles, view, car.type_id, need) > after;
+    if possible {
+        state.crew_wait.entry(car.id).or_insert(view.frame);
+    }
+    possible
+}
+
+fn core_space(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &Profiles,
+    view: &View,
+    car: InternedId,
+    need: u8,
+) -> i32 {
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, view.owner);
     let funds = crate::sim::credit_income::available_money(sim.houses(), view.owner);
-    let Some(p) = profiles.get(car.type_id) else {
-        return false;
-    };
+    let Some(p) = profiles.get(car) else { return 0 };
     let mut minimum = [i32::MAX; 2];
     for (id, cost) in
         super::super::crew_plan::crew_types_with_roster(sim, rules, view.owner, profiles, &roster)
     {
-        let required = need & role(profiles, car.type_id, id);
-        if required != 0 && cost <= funds && tech_rides::fits_type(sim, rules, car, id) {
+        let required = need & role(profiles, car, id);
+        if required != 0 && cost <= funds && tech_rides::accepts(sim, rules, car, id) {
             let space = size(p, profiles, id);
             let slot = &mut minimum[required.trailing_zeros() as usize];
             *slot = (*slot).min(space);
         }
     }
-    let possible = minimum
+    minimum
         .iter()
         .copied()
         .filter(|&s| s != i32::MAX)
         .fold(0i32, i32::saturating_add)
-        > after;
-    if possible {
-        state.crew_wait.entry(car.id).or_insert(view.frame);
-    }
-    possible
 }
 
 // Saved trips can still have a live engine order even after the planner
@@ -131,6 +163,41 @@ pub(super) fn cancel_pickup(
         state.orders.remove(&u.id);
         orders.hold(u.id);
     }
+}
+
+/// Count only people physically aboard for launch. An assigned rider can
+/// die or be delayed. A modded carrier with one space left and only larger
+/// legal riders is already full for this purpose.
+pub(super) fn waiting(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, u: &Own) -> bool {
+    use crate::rules::object_type::ObjectCategory;
+    let Some(p) = profiles
+        .get(u.type_id)
+        .filter(|p| carrier(p) && !p.no_manual_enter)
+    else {
+        return false;
+    };
+    if u.passengers as i32 >= p.passengers {
+        return false;
+    }
+    let used = u
+        .cargo
+        .iter()
+        .map(|&id| size(p, profiles, id))
+        .fold(0i32, i32::saturating_add);
+    let slot = Vacancy {
+        car: u.type_id,
+        room: p.passengers.saturating_sub(used),
+        need: 0,
+    };
+    slot.room > 0
+        && rules
+            .type_array_ids(ObjectCategory::Infantry)
+            .iter()
+            .filter_map(|id| sim.interner().get(id))
+            .any(|id| {
+                profiles.get(id).is_some_and(|r| r.kind == Kind::Infantry)
+                    && slot.fits(sim, rules, profiles, id)
+            })
 }
 
 /// Keep a home crew together until it boards. Suppressing later orders alone
@@ -213,32 +280,6 @@ pub(super) fn assemble(
         };
         if !eligible(carrier) {
             continue;
-        }
-        // Don't let a routine home guard assignment take an empty hull
-        // before its first boarding opportunity. A real attack takes priority.
-        if tuning.next_gen
-            && tuning.crew_plan
-            && carrier.passengers == 0
-            && at_home(view, profiles, carrier.cell)
-            && !orders.firing(carrier.id)
-            && !view
-                .contacts()
-                .any(|e| distance_sq(e.cell, carrier.cell) <= 100)
-            && view.own.iter().any(|b| {
-                b.kind.building()
-                    && profiles.get(b.type_id).is_some_and(|q| {
-                        q.factory == Some(crate::rules::object_type::FactoryType::InfantryType)
-                    })
-            })
-            && view.frame.saturating_sub(
-                state
-                    .crew_wait
-                    .get(&carrier.id)
-                    .copied()
-                    .unwrap_or(view.frame),
-            ) < CREW_WAIT_FRAMES
-        {
-            reserved.insert(carrier.id);
         }
         let size_of = |ty| size(p, profiles, ty);
         // Count even riders briefly absent from this pass, e.g. when
@@ -523,6 +564,20 @@ mod tests {
         assert_eq!(missing(&tank, &ps, &view, &state), 2);
         state.boarding.insert(8, (tank.id, 15));
         assert_eq!(missing(&tank, &ps, &view, &state), 0);
+        // A reservation does not make the vehicle ready, even when it
+        // accounts for its last free seat and the usual wait has expired.
+        let mut almost = tank.clone();
+        almost.cargo.extend([key("GHOST"), key("CLEG")]);
+        almost.passengers = 4;
+        state.crew_wait.insert(almost.id, 0);
+        assert_eq!(
+            seats_left(ps.get(car).unwrap(), &almost, &state, &view, &ps),
+            0
+        );
+        assert!(waiting(&sim, rules, &ps, &almost));
+        almost.cargo.push(key("GGI"));
+        almost.passengers = 5;
+        assert!(!waiting(&sim, rules, &ps, &almost));
         state.boarding.insert(8, (9, 15));
         assert_eq!(missing(&tank, &ps, &view, &state), 2);
         assert!(!carrier(ps.get(key("HTK")).unwrap()));

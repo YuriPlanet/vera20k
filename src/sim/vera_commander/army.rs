@@ -1568,11 +1568,29 @@ pub(crate) fn think_keeping(
             _ => {}
         }
     }
+    let mut forming = BTreeSet::new();
+    if tuning.next_gen && tuning.fill_carriers && tuning.crew_plan && state.mode != Mode::Retreat {
+        for &unit in &walkers {
+            if !can_board(state, unit) || !profiles.get(unit.type_id).is_some_and(fire_team::carrier) {
+                continue;
+            }
+            if fire_team::waiting(sim, rules, profiles, unit) {
+                forming.insert(unit.id);
+                state.crew_wait.entry(unit.id).or_insert(view.frame);
+            } else {
+                state.crew_wait.remove(&unit.id);
+            }
+        }
+    }
     if tuning.next_gen {
-        walkers.retain(|u| {
-            !fire_team::overrun(sim, rules, view, profiles, state, orders, u)
-                && !fire_team::position::fight(sim, view, profiles, state, orders, u)
-        });
+        // Local orders hold the unit for this think. Keep it in the
+        // column so the last vehicle firing does not end the advance.
+        for &unit in &walkers {
+            if forming.contains(&unit.id) { continue; }
+            if !fire_team::overrun(sim, rules, view, profiles, state, orders, unit) {
+                fire_team::position::fight(sim, view, profiles, state, orders, unit);
+            }
+        }
     }
     // Hold both ends of an accepted boarding trip out of routine drafts.
     // Recovery, evasion and scripted teams already had first choice.
@@ -1580,7 +1598,7 @@ pub(crate) fn think_keeping(
     if tuning.fill_carriers && state.mode != Mode::Retreat {
         let reserved = fire_team::assemble(sim, rules, profiles, state, orders, &walkers, view, memory, tuning);
         walkers.retain(|unit| {
-            if reserved.contains(&unit.id) {
+            if reserved.contains(&unit.id) || forming.contains(&unit.id) {
                 assembling.push(*unit);
                 false
             } else {
@@ -1590,12 +1608,26 @@ pub(crate) fn think_keeping(
     }
     // Prefer a delivered vehicle over a future one. Real danger releases
     // the home reserve, as does suspending or cancelling the factory job.
-    if let Some(plan) = fire_team::muster::pending(sim,rules,profiles,view,state,tuning) {
+    if let Some(plan) = fire_team::muster::pending(sim, rules, profiles, view, state, tuning) {
+        let meeting = fire_team::muster::factory(sim, profiles, view);
         walkers.retain(|u| {
             if plan.soldiers.contains(&u.id) && !orders.held(u.id) && !orders.firing(u.id)
                 && !view.contacts().any(|e| distance_sq(e.cell,u.cell) <= 100)
                 && orders.reserve(u.id, Duty::Crew)
             {
+                // Approach from the barracks side and leave the exit clear.
+                if let Some(site) = meeting
+                    && distance_sq(site, u.cell) > 6 * 6
+                    && distance_sq(site, u.cell) <= BOARD_CELLS * BOARD_CELLS
+                {
+                    let at = toward(site, u.cell, 4);
+                    if !orders.blocks_ground_cell(at, true)
+                        && !view.contacts().any(|e| distance_to_way_sq(e.cell, u.cell, at) <= 100)
+                        && unit_reaches(sim, profiles, u, at, 0)
+                    {
+                        orders.during(Duty::Crew, |o| o.move_to(state, &[u], at));
+                    }
+                }
                 orders.hold(u.id);
                 return false;
             }
@@ -4960,8 +4992,7 @@ fn gunner_carriers(
 /// expanded fleet's limit when planning a new carrier with its crew.
 pub(super) struct FreeSeats {
     pub gunners: Vec<InternedId>,
-    pub riders: Vec<InternedId>,
-    pub missing: Vec<(InternedId, u8)>,
+    pub riders: Vec<fire_team::Vacancy>,
     pub can_crew_existing: bool,
     pub can_crew_new: bool,
 }
@@ -5010,7 +5041,6 @@ pub(super) fn free_seats(
     let can_crew_new = !tuning.crew_plan || super::crew_plan::may_crew(carriers + 1, crewed);
     let mut gunners = Vec::new();
     let mut riders = Vec::new();
-    let mut missing = Vec::new();
     for unit in view.army().filter(|unit| can_board(state, unit)) {
         let Some(profile) = profiles.get(unit.type_id) else {
             continue;
@@ -5032,19 +5062,18 @@ pub(super) fn free_seats(
                 continue;
             }
             gunners.push(unit.type_id);
-        } else if profile.open_topped {
-            if tuning.next_gen && tuning.crew_plan && left > 0 && fire_team::carrier(profile)
+        } else if profile.open_topped && left > 0 {
+            let need = if tuning.next_gen && tuning.crew_plan && fire_team::carrier(profile)
                 && fire_team::at_home(view, profiles, unit.cell)
             {
-                missing.push((unit.type_id, fire_team::missing(unit, profiles, view, state)));
-            }
-            riders.extend(std::iter::repeat_n(unit.type_id, left.max(0) as usize));
+                fire_team::missing(unit, profiles, view, state)
+            } else { 0 };
+            riders.push(fire_team::Vacancy { car: unit.type_id, room: left, need });
         }
     }
     FreeSeats {
         gunners,
         riders,
-        missing,
         can_crew_existing,
         can_crew_new,
     }
@@ -5483,6 +5512,18 @@ fn fill_carriers(
                 ));
                 frame
             });
+            if tuning.next_gen && tuning.crew_plan && fire_team::carrier(profile) {
+                // No forward rally while waiting for a fighting crew. The
+                // timeout frees specialist seats, never an unfinished team.
+                if !orders.held(carrier.id) && orders.reserve(carrier.id, Duty::Crew) {
+                    if matches!(carrier.mission, Some(MissionType::Move | MissionType::AttackMove | MissionType::AreaGuard)) {
+                        orders.during(Duty::Crew, |o| o.park(state, carrier));
+                    }
+                    orders.hold(carrier.id);
+                }
+                crewing.push(carrier.id);
+                continue;
+            }
             if frame.saturating_sub(since) >= CREW_WAIT_FRAMES {
                 continue;
             }

@@ -45,6 +45,30 @@ pub(in super::super::super) fn pending(
     )
 }
 
+pub(in super::super) fn factory(
+    sim: &Simulation,
+    profiles: &Profiles,
+    view: &View,
+) -> Option<(u16, u16)> {
+    view.own
+        .iter()
+        .filter(|b| {
+            b.kind.building()
+                && profiles.get(b.type_id).is_some_and(|p| {
+                    p.factory == Some(crate::rules::object_type::FactoryType::UnitType)
+                        && !p.naval_factory
+                })
+        })
+        .min_by_key(|b| {
+            (
+                !sim.production().is_primary_factory(b.id),
+                distance_sq(b.cell, view.base_center),
+                b.id,
+            )
+        })
+        .map(|b| b.cell)
+}
+
 // Keep the soldiers available through the few ticks between payment and
 // clearing the factory door. The engine still owns the vehicle's exit move.
 pub(super) fn exiting(sim: &Simulation, view: &View, profiles: &Profiles, u: &Own) -> bool {
@@ -93,6 +117,7 @@ pub(super) fn roster(
         room: hull.passengers,
         need: CORE,
     };
+    let site = factory(sim, profiles, view).unwrap_or(view.base_center);
     let mut ready = Vec::new();
     if let Some(id) = training {
         ready.push((id, None, 0));
@@ -103,6 +128,7 @@ pub(super) fn roster(
             && !u.docked
             && !u.deploy_transitioning
             && at_home(view, profiles, u.cell)
+            && distance_sq(site, u.cell) <= BOARD_CELLS.pow(2)
             && !out_with_attack(state, u.id)
             && !state.boarding.contains_key(&u.id)
             && !insertion::reserved(state, u.id)
@@ -113,11 +139,14 @@ pub(super) fn roster(
             && Some(u.id) != state.scout
             && !c4_job(sim, view, profiles, tuning, u)
     }) {
-        ready.push((u.type_id, Some(u.id), distance_sq(view.base_center, u.cell)));
+        ready.push((u.type_id, Some(u.id), distance_sq(site, u.cell)));
     }
     ready.retain(|&(id, _, _)| {
         profiles.part(Part::Rider(car, id)).is_some() && tech_rides::accepts(sim, rules, car, id)
     });
+    // The sort below takes all available complementary riders before
+    // considering fillers. Only then ask what the barracks can supply.
+    let mut reserved = None;
     while plan.room > 0 && !ready.is_empty() {
         let (at, _) = ready
             .iter()
@@ -130,8 +159,17 @@ pub(super) fn roster(
         if size > plan.room {
             continue;
         }
+        let weapon = role(profiles, car, id);
+        if plan.need != 0
+            && weapon & plan.need == 0
+            && plan.room - size
+                < *reserved
+                    .get_or_insert_with(|| core_space(sim, rules, profiles, view, car, plan.need))
+        {
+            continue;
+        }
         plan.room -= size;
-        plan.need &= !role(profiles, car, id);
+        plan.need &= !weapon;
         if let Some(soldier) = soldier {
             plan.soldiers.push(soldier);
         }

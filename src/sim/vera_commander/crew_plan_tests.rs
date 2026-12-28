@@ -1295,3 +1295,23 @@ fn a_home_alarm_cannot_redraft_an_assigned_open_top_crew() {
     let (_, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
     assert!(next.army.boarding.is_empty());
 }
+
+#[test]
+fn production_fits_a_rider_in_one_legal_remaining_space() {
+    use super::super::army::fire_team::Vacancy;
+    for (by_size, excluded, fits) in [(true, false, false), (false, false, true), (false, true, false)] {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let allow = if excluded { "Passengers.Disallowed=HeavyRifle" } else { "" };
+        let size = if by_size { "yes" } else { "no" };
+        let units = crew_rules().replace("BFRT", "Deck").replace("GGI", "HeavyRifle")
+            .replace("[HeavyRifle]\n", "[HeavyRifle]\nSize=2\n")
+            .replace("Passengers=5\nSizeLimit=1", &format!(
+                "Passengers=3\nSizeLimit=2\nPassengers.BySize={size}\n{allow}"));
+        let (rules, sim, _, _, _) = home_arena_vs(&units, &[("Deck", 14, 14), ("HeavyRifle", 13, 14)], &FAR_TANKS);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let car = sim.interner().get("Deck").unwrap();
+        let rider = sim.interner().get("HeavyRifle").unwrap();
+        let seat = Vacancy { car, room: 1, need: 0 };
+        assert_eq!(seat.fits(&sim, &rules, &profiles, rider), fits, "{by_size} {excluded}");
+    }
+}

@@ -134,9 +134,7 @@ pub(crate) struct Situation {
     /// ([`super::army::free_seats`]), by carrier type: each `Gunner=` carrier
     /// without its gunner, and each seat of `OpenTopped=` ones.
     pub gunner_seats: Vec<InternedId>,
-    pub rider_seats: Vec<InternedId>,
-    /// Weapons still missing from a home carrier, including riders en route.
-    pub missing_riders: Vec<(InternedId, u8)>,
+    pub rider_seats: Vec<super::army::fire_team::Vacancy>,
     /// With `CrewPlan=`, one more `Gunner=` carrier would leave half of them
     /// or fewer empty past ten ([`super::army::free_seats`]): a new one
     /// counts empty.
@@ -591,6 +589,8 @@ pub(crate) fn worth(
     reason = "a candidate's inputs, kept explicit"
 )]
 fn crewed_worth(
+    sim: &Simulation,
+    rules: &RuleSet,
     army: &Force,
     with: &mut Force,
     situation: &Situation,
@@ -625,7 +625,10 @@ fn crewed_worth(
             let Some(riding) = profiles.part(rider) else {
                 continue;
             };
-            let seats = profile.passengers / walking.size.max(1);
+            if !super::army::tech_rides::accepts(sim, rules, type_id, member) {
+                continue;
+            }
+            let seats = profile.passengers / super::army::fire_team::size(profile, profiles, member);
             if seats <= 0 {
                 continue;
             }
@@ -655,6 +658,8 @@ fn crewed_worth(
     reason = "a candidate's inputs, kept explicit"
 )]
 fn seat_worth(
+    sim: &Simulation,
+    rules: &RuleSet,
     army: &Force,
     with: &mut Force,
     situation: &Situation,
@@ -667,8 +672,10 @@ fn seat_worth(
 ) -> Option<(i128, InternedId)> {
     let mut best: Option<(i128, InternedId)> = None;
     let mut tried: Vec<InternedId> = Vec::new();
-    let seats = situation.gunner_seats.iter().chain(&situation.rider_seats);
-    for &carrier in seats {
+    let seats = situation.gunner_seats.iter().copied().chain(
+        situation.rider_seats.iter().filter(|s| s.fits(sim, rules, profiles, type_id)).map(|s| s.car)
+    );
+    for carrier in seats {
         if tried.contains(&carrier) {
             continue;
         }
@@ -1167,7 +1174,7 @@ pub(crate) fn plan_with_roster(
             let crewed = (profile.gunner || profile.open_topped)
                 && !profile.no_manual_enter
                 && !situation.gunner_seats.contains(&type_id)
-                && !situation.rider_seats.contains(&type_id)
+                && !situation.rider_seats.iter().any(|s| s.car == type_id)
                 && !(profile.gunner && situation.gunners_full);
             let boarding;
             let crew_for: &[(InternedId, i32)] = if crewed && tuning.crew_plan {
@@ -1184,6 +1191,8 @@ pub(crate) fn plan_with_roster(
             };
             if crewed
                 && let Some((value, member)) = crewed_worth(
+                    sim,
+                    rules,
                     army,
                     &mut scratch_with,
                     situation,
@@ -1201,6 +1210,8 @@ pub(crate) fn plan_with_roster(
             if seats
                 && profile.kind == Kind::Infantry
                 && let Some((value, carrier)) = seat_worth(
+                    sim,
+                    rules,
                     army,
                     &mut scratch_with,
                     situation,
@@ -1381,9 +1392,9 @@ pub(crate) fn plan_with_roster(
                     scored.retain(|entry| entry.4);
                     // Prefer a complementary weapon when a seat is already
                     // being filled. A missing or locked role never stalls it.
-                    let supplies = |id| situation.missing_riders.iter().any(|&(car, need)| {
-                        need & super::army::fire_team::role(profiles, car, id) != 0
-                            && super::army::tech_rides::accepts(sim, rules, car, id)
+                    let supplies = |id| situation.rider_seats.iter().any(|s| {
+                        s.need & super::army::fire_team::role(profiles, s.car, id) != 0
+                            && s.fits(sim, rules, profiles, id)
                     });
                     if scored.iter().any(|e| supplies(e.2)) {
                         scored.retain(|e| supplies(e.2));

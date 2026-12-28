@@ -1386,8 +1386,9 @@ fn think_with_cache(
     if let Some(plan) = army::fire_team::muster::pending(sim,rules,profiles,&view,&state.army,tuning)
         && plan.room > 0
     {
-        seats.riders.push(plan.car);
-        seats.missing.push((plan.car,plan.need));
+        seats.riders.push(army::fire_team::Vacancy {
+            car: plan.car, room: plan.room, need: plan.need,
+        });
     }
     // Repairers it wants more of: an engineer for an empty carrier kept for
     // one, else such a carrier first.
@@ -1658,7 +1659,6 @@ fn think_with_cache(
         wants_mcv,
         gunner_seats: seats.gunners,
         rider_seats: seats.riders,
-        missing_riders: seats.missing,
         gunners_full: !seats.can_crew_new,
         repair_engineer,
         repair_carrier,
