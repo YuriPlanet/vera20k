@@ -244,19 +244,40 @@ pub(super) fn pull_back(
             (e.building_online() && !e.in_construction_bstate()).then_some((b, t.naval, e))
         })
         .collect();
+    // Completing a repair can end the radio link without moving the
+    // patient. Only clear a pad that another patient actually needs.
+    let waiting_pads: BTreeMap<_, _> = bays.iter().filter_map(|(bay, _, e)| {
+        let next = e.seldom.radio_contacts.slot(0)
+            .or_else(|| state.repair_queue.iter().find(|(_, q)| q.0 == bay.id).map(|(&id, _)| id))?;
+        let at = crate::sim::movement::building_dock_cell(
+            sim.entities(), bay.id, Some(next), sim.resolved_terrain(), rules, sim.interner(),
+        )?;
+        Some((at, (bay.id, next)))
+    }).collect();
     // A vehicle can stop short of the pad and go on guard while both
     // radio links still occupy the dock. It may even heal there without
     // the depot. A normal move breaks that stale contact. Never pull a
     // tethered patient, a factory exit or an active approach off its path.
-    for u in view.army().filter(|u| u.docked
+    for u in view.army().filter(|u| (u.docked || waiting_pads.contains_key(&u.cell))
         && matches!(u.kind, Kind::Vehicle | Kind::Naval)
         && matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard)))
     {
         let Some(actor) = sim.entities().get(u.id) else { continue };
-        let Some(id) = actor.seldom.radio_contacts.slot(0) else { continue };
+        let id = if u.docked {
+            let Some(id) = actor.seldom.radio_contacts.slot(0) else { continue };
+            id
+        } else {
+            let (id, next) = waiting_pads[&u.cell];
+            if next == u.id || u.in_team || actor.seldom.radio_contacts.iter_live().next().is_some()
+                || !matches!(orders.duty_of(state, u.id), None | Some(Duty::Service | Duty::Guard | Duty::Rally))
+            {
+                continue;
+            }
+            id
+        };
         let Some(&(bay, _, facility)) = bays.iter().find(|(b, _, _)| b.id == id) else { continue };
         let Some(p) = profiles.get(u.type_id) else { continue };
-        if !facility.seldom.radio_contacts.contains(u.id) || orders.held(u.id)
+        if (u.docked && !facility.seldom.radio_contacts.contains(u.id)) || orders.held(u.id)
             || actor.seldom.tether.partner().is_some() || actor.navigation.nav_com().is_some()
             || u.deploy_transitioning || u.deployed || p.flies || p.speed <= 0
             || state.orders.get(&u.id).is_some_and(|o| view.frame.saturating_sub(o.frame) < 150)
@@ -265,16 +286,22 @@ pub(super) fn pull_back(
         }
         // Land vehicles can be on AreaGuard during paid repair ticks.
         // A long approach can also consume the entire retry interval.
-        // Clear stale links off the pad, never a patient on it.
-        if u.hp < p.hp && crate::sim::docking::building_dock::on_repair_pad(
-            sim.entities(), sim.interner(), sim.resolved_terrain(), rules, id, u.id,
-        ) {
+        // The facility serves its first contact. A Guard building with
+        // no pending Repair cannot resume a stale AreaGuard contact.
+        if u.docked && u.hp < p.hp && facility.seldom.radio_contacts.slot(0) == Some(u.id)
+            && sim.entities().mission(id).is_some_and(|m|
+                m.current().known() == Some(MissionType::Repair)
+                    || m.queued().known() == Some(MissionType::Repair))
+            && crate::sim::docking::building_dock::on_repair_pad(
+                sim.entities(), sim.interner(), sim.resolved_terrain(), rules, id, u.id,
+            )
+        {
             continue;
         }
         // An unsuccessful Enter must not renew this link forever. Clear
         // the approach and let the shared line make a fresh assignment.
         let failed = state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER && o.target == id);
-        let (command, kind, target) = if needs_repair(u.hp, p.hp) && !failed {
+        let (command, kind, target) = if u.docked && needs_repair(u.hp, p.hp) && !failed {
             (Command::clicked_mission(u.id, MissionType::Enter, crate::sim::combat::TargetKind::Entity(id)), ENTER, id)
         } else {
             let reach = reach_of(sim, profiles, u);
@@ -1033,6 +1060,9 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         for (a, b) in [(id, provider), (provider, id)] {
             sim.entities_mut_for_test().get_mut(a).unwrap().seldom.radio_contacts.insert(b).unwrap();
         }
+        use crate::sim::mission::MissionId;
+        sim.entities_mut_for_test().mission_mut_for_test(provider).unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Repair), 2);
         let mut q = ArmyState::default();
         q.orders.insert(id, LastOrder { kind: ENTER, target: provider, frame: 10 });
         for (frame, hp) in [(300, 227), (600, 249), (990, 299)] {
@@ -1046,8 +1076,32 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
             assert!(out.into_groups().is_empty());
             assert!(q.repair_queue.is_empty());
         }
+        sim.entities_mut_for_test().mission_mut_for_test(provider).unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Guard), 1);
+        let mut here = huts_view(1200, vec![view.own[index - 2].clone(), Own {
+            id, cell: at, hp: 210, mission: Some(MissionType::AreaGuard), docked: true,
+            ..view.own[index].clone()
+        }], vec![]);
+        let mut retry = Orders::new(here.owner, 1200, 1200);
+        pull_back(&sim, &rules, &here, &profiles, &mut q, &mut retry);
+        assert_eq!(q.orders[&id].kind, MOVE);
         for (a, b) in [(id, provider), (provider, id)] {
             assert!(sim.entities_mut_for_test().get_mut(a).unwrap().seldom.radio_contacts.remove(b).is_some());
+        }
+        // A fully healed unit can remain idle right on the pad even
+        // after disconnect. It should move only when someone needs it.
+        here.own[1].hp = 300;
+        here.own[1].docked = false;
+        for busy in [false, true] {
+            let mut q = ArmyState::default();
+            if busy {
+                let next = view.own[index].clone();
+                q.repair_queue.insert(next.id, (provider, 900, next.cell));
+                here.own.push(next);
+            }
+            let mut out = Orders::new(here.owner, 1200, 1200);
+            pull_back(&sim, &rules, &here, &profiles, &mut q, &mut out);
+            assert_eq!(q.orders.get(&id).map(|o| o.kind), busy.then_some(MOVE));
         }
     }
     // A full vehicle on guard kept the depot reserved while aircraft waited.
