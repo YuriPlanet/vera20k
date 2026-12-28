@@ -885,11 +885,14 @@ pub(crate) fn plan_with_roster(
     let reinforcement = |id| if cover(id) && !artillery(id) && guns>=4 && guards<2 {10}
         else if artillery(id) {8} else {0};
     let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle
-        && !situation.income_inactive && !needs_cover && !situation.wants_mcv
-        && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
+        && !situation.income_inactive && !situation.wants_mcv && !situation.save_for_mcv
+        && (!needs_cover || money.saturating_sub(situation.building_reserve)>=12000)
+        && !situation.incoming_siege && !land_raid(view,profiles)
+        && situation.approach != Approach::LastStand
         && sim.session().game_options().super_weapons
         && super::army::sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 4200)
         && guns+guards.min(2)<9;
+    let mut drop_order = None;
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);
     // Infantry the barracks may build for the carriers that fire with it
@@ -1436,6 +1439,15 @@ pub(crate) fn plan_with_roster(
         if saving_for_mcv {
             scored.clear();
         }
+        if prep && kind == UnitChoiceKind::Unit && !saving_for_mcv {
+            // Reserve an affordable payload before the shared queue compares
+            // scores with warships. A bonus on a discarded list does nothing.
+            drop_order = scored.iter().position(|entry| {
+                reinforcement(entry.2)>0 && rules.type_array_at(category, entry.1).is_some_and(|ty|
+                    cost_of(sim.interner(),sim.houses(),owner,ty,rules)
+                        <= money.saturating_sub(situation.building_reserve))
+            }).map(|at| scored.remove(at).1);
+        }
         let mut list: Vec<i32> = mcv
             .into_iter()
             .chain(engineer)
@@ -1443,6 +1455,7 @@ pub(crate) fn plan_with_roster(
             .chain(detector)
             .chain(repairer)
             .chain(transport)
+            .chain(drop_order.filter(|_|kind==UnitChoiceKind::Unit))
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
             .collect();
@@ -1687,6 +1700,12 @@ pub(crate) fn plan_with_roster(
         } else {
             plan.unit.push(index);
         }
+    }
+    if drop_order.is_some() && plan.unit.first()==drop_order.as_ref()
+        && naval_target.is_none() && (!situation.naval_reach
+            || view.army().filter(|u|u.kind==Kind::Naval && !u.docked).take(6).count()>=6)
+    {
+        plan.naval_first = false;
     }
     (plan, notes)
 }
