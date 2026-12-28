@@ -62,17 +62,23 @@ pub fn anti_sub_patrol_radius(
 
 /// A move or stop can leave a live target in the spawn manager after
 /// the ship has broken contact. Decline a new sortie from that stale lock.
-pub(crate) fn out_of_patrol_range(sim: &Simulation, rules: &RuleSet, ship: u64, target: u64) -> bool {
-    let entities = sim.entities();
+pub(crate) fn out_of_patrol_range(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    rules: &RuleSet,
+    ship: u64,
+    target: u64,
+) -> bool {
     let (Some(parent), Some(enemy)) = (entities.get(ship), entities.get(target)) else {
         return false;
     };
-    let Some(radius) = anti_sub_patrol_radius(entities, sim.interner(), rules, ship) else {
+    let Some(radius) = anti_sub_patrol_radius(entities, interner, rules, ship) else {
         return false;
     };
-    sim.houses().get(&parent.owner()).is_some_and(|h| h.plays_commander()
+    houses.get(&parent.owner()).is_some_and(|h| h.plays_commander()
         && h.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen))
-        && sim.interner().object_type(enemy.type_ref(), rules).is_some_and(|ty| ty.underwater)
+        && interner.object_type(enemy.type_ref(), rules).is_some_and(|ty| ty.underwater)
         && distance_sq((parent.position.rx(), parent.position.ry()),
             (enemy.position.rx(), enemy.position.ry())) > radius * radius
 }

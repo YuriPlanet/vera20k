@@ -1342,6 +1342,14 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older commanders start without pending ship firing progress.
+    Writer {
+        layout: 0xCD3E_903F,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Fields("ArmyState", &["torpedo_watch"]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

@@ -413,7 +413,10 @@ pub(crate) fn spawn_manager_ai(
             && manager.slots().iter().any(|s| s.state() == SpawnSlotState::ReadyDocked)
             && manager.slots().iter().all(|s| matches!(s.state(),
                 SpawnSlotState::ReadyDocked | SpawnSlotState::Reloading | SpawnSlotState::Regenerating))
-            && crate::sim::commander_bridge::out_of_patrol_range(host.sim, rules, owner_id, target)
+            && crate::sim::commander_bridge::out_of_patrol_range(
+                &host.sim.substrate.entities, &host.sim.interner, &host.sim.houses,
+                rules, owner_id, target,
+            )
         {
             clear_all_targets(&mut host);
         }

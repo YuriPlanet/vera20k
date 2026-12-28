@@ -1821,7 +1821,9 @@ fn a_vera_patrol_does_not_relaunch_against_a_distant_old_contact() {
     house.set_is_human_for_test(false);
     house.set_difficulty_for_test(HouseDifficulty::Hard);
     house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
-    let out = |sim: &Simulation| crate::sim::commander_bridge::out_of_patrol_range(sim, rules, ship, sub);
+    let out = |sim: &Simulation| crate::sim::commander_bridge::out_of_patrol_range(
+        sim.entities(), sim.interner(), sim.houses(), rules, ship, sub,
+    );
     assert!(out(&sim));
     sim.substrate.update_spawn_manager(ship, |m| {
         m.set_current_target_for_test(Some(TargetKind::Entity(sub)));
