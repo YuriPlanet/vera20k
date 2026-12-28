@@ -68,6 +68,7 @@ mod liquidation;
 pub(super) mod strategy;
 mod objective;
 mod escorts;
+mod lift;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
@@ -1449,6 +1450,7 @@ pub(crate) fn think_keeping(
         oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
     }
     if tuning.next_gen {
+        lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
     }
     if tuning.deploy_infantry {
