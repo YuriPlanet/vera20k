@@ -42,6 +42,10 @@ use vera20k_gui::{NodeId, NodeSpec, Prop, Value};
 /// its right edge for the mark of the mod in use.
 const ROW_TEXT_INSET: i32 = 2;
 
+/// Bright warning amber-orange for the non-blocking Multi-Mod conversion
+/// conflict banner at the top of the Mods page.
+const MULTI_MOD_WARNING_RGB: [f32; 3] = [1.0, 0.55, 0.2];
+
 /// What the box under the list says about `row`, a line each: its name,
 /// whether it is in use / enabled / disabled or what it needs, who made it,
 /// what it is, and its terms ([`mods_shell::DETAIL_TEXTS`]).
@@ -206,6 +210,27 @@ impl ModsPage<'_> {
             .is_some()
     }
 
+    /// Warning banner text when two or more enabled mods in Multi-Mod Mode
+    /// ship conflicting full-conversion rulesets.
+    fn conflict_warning(self) -> Option<String> {
+        if !self.multi_mod {
+            return None;
+        }
+        let slots = self.mods.multi_full_conversion_conflict_slots();
+        if slots.len() < 2 {
+            return None;
+        }
+        let slots_text = slots
+            .iter()
+            .map(|slot| format!("[{slot}]"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(crate::i18n::tr_fill(
+            "VERA:MultiModConversionWarning",
+            &[("slots", &slots_text)],
+        ))
+    }
+
     /// What stands in an empty list, and the lines about the selected row.
     fn texts(
         self,
@@ -307,6 +332,7 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
         return;
     };
     let (mut hint, mut lines, mut toggle_label_key) = page.texts(selected);
+    let mut warning = page.conflict_warning();
     let gui = dialogs.gui_mut();
     let count = gui.tree().children(root).map_or(0, <[NodeId]>::len);
     for index in 0..count {
@@ -334,6 +360,7 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
         }
         let text = match id {
             Some(mods_shell::HINT_TEXT) => hint.take(),
+            Some(mods_shell::WARNING_TEXT) => warning.take(),
             Some(id) => match mods_shell::DETAIL_TEXTS.iter().position(|text| *text == id) {
                 Some(line) => lines[line].take(),
                 None => continue,
@@ -512,13 +539,22 @@ pub fn render_mods_page(
                 style,
             );
         }
+        let warning_banner = page
+            .conflict_warning()
+            .map(|_| layout.warning_banner_rect());
         if is_wide {
-            let grounds = [layout.list, layout.details];
+            let mut grounds = vec![layout.list, layout.details];
+            if let Some(banner) = warning_banner {
+                grounds.push(banner);
+            }
             let draw = main_menu::wide_grounds(shell_art, &grounds);
             frame.under.extend(draw);
         } else {
             frame.list_boxes.push((layout.list, geometry.scrollbar));
             frame.list_boxes.push((layout.details, None));
+            if let Some(banner) = warning_banner {
+                frame.list_boxes.push((banner, None));
+            }
         }
         if let Some(atlas) = atlas {
             frame.over.draw(Material::Controls, |details, _| {
@@ -526,13 +562,25 @@ pub fn render_mods_page(
                     details,
                     atlas,
                     layout.details,
-                )
+                );
+                if let Some(banner) = warning_banner {
+                    crate::app::frontend::skirmish_shell_render::paint_list_frame(
+                        details, atlas, banner,
+                    );
+                }
             });
         }
-        // The hint, the selected mod's lines and the caption, from their
-        // statics.
+        // The hint, the selected mod's lines, the caption and any conversion
+        // conflict warning, from their statics.
         if let (Some((gui, root)), Some(atlas)) = (frame.buttons, atlas) {
-            let (over, style) = (&mut frame.over, GuiStyle::default());
+            let rgb_of = |id: i32| {
+                (id == i32::from(mods_shell::WARNING_TEXT)).then_some(MULTI_MOD_WARNING_RGB)
+            };
+            let style = GuiStyle {
+                rgb_of: Some(&rgb_of),
+                ..Default::default()
+            };
+            let over = &mut frame.over;
             paint_gui_into(
                 over,
                 &platform.ime,

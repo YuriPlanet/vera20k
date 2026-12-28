@@ -338,6 +338,30 @@ impl Mods {
         !eq(draft, &self.active_multi) || !eq(draft, &self.kept_multi)
     }
 
+    /// 1-based slot numbers in the active Multi-Mod draft that belong to
+    /// full-conversion mods, when two or more such mods are enabled together.
+    /// Empty when fewer than two full conversions are enabled.
+    pub fn multi_full_conversion_conflict_slots(&self) -> Vec<usize> {
+        let (Some(draft), Some(rows)) = (self.multi_draft.as_deref(), self.page.as_deref()) else {
+            return Vec::new();
+        };
+        let slots: Vec<usize> = draft
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, folder)| {
+                let is_full = rows.iter().any(|row| {
+                    row.full_conversion
+                        && row
+                            .folder
+                            .as_deref()
+                            .is_some_and(|f| f.eq_ignore_ascii_case(folder))
+                });
+                is_full.then_some(idx + 1)
+            })
+            .collect();
+        if slots.len() >= 2 { slots } else { Vec::new() }
+    }
+
     /// Only a successfully selected mod can supply defaults. Keep explicit
     /// per-player choices, including a deliberate opt-out, for this launch.
     pub fn apply_hud_defaults(&self, graphics: &mut crate::util::config::GraphicsConfig) {
@@ -788,6 +812,10 @@ pub struct Listed {
     /// The VERA20K version the mod needs, when this one is older and so
     /// cannot play it.
     pub needs: Option<String>,
+    /// Whether the mod appears to be a standalone full conversion (external
+    /// client install, full replacement `rules*.ini`, or full replacement
+    /// `ai*.ini`) rather than a delta addon.
+    full_conversion: bool,
 }
 
 impl Listed {
@@ -797,6 +825,11 @@ impl Listed {
             Some(_) => self.title.as_str().into(),
             None => crate::i18n::tr("VERA:NoMod").into(),
         }
+    }
+
+    /// Whether this mod ships a standalone full-conversion ruleset/AI/client.
+    pub fn is_full_conversion(&self) -> bool {
+        self.full_conversion
     }
 
     #[cfg(test)]
@@ -810,6 +843,7 @@ impl Listed {
             about: None,
             terms: None,
             needs: None,
+            full_conversion: false,
         }
     }
 
@@ -837,6 +871,7 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
                 return None;
             }
             let info = ModDefinition::read(&dir).unwrap_or_default();
+            let full_conversion = is_full_conversion_mod(&dir, &info);
             Some(Listed {
                 title: info.title(&folder),
                 folder: Some(folder),
@@ -848,6 +883,7 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
                 needs: info
                     .needs
                     .filter(|needs| !version_serves(env!("VERA20K_VERSION"), needs)),
+                full_conversion,
             })
         })
         .collect();
@@ -862,6 +898,7 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
         about: None,
         terms: None,
         needs: None,
+        full_conversion: false,
     };
     std::iter::once(original).chain(mods).collect()
 }
@@ -927,6 +964,148 @@ pub fn left_by_a_system(name: &str) -> bool {
         || ["Thumbs.db", "desktop.ini", "__MACOSX"]
             .iter()
             .any(|left| name.eq_ignore_ascii_case(left))
+}
+
+/// Maximum size scanned when classifying a loose INI root on the Mods page.
+const FULL_CONVERSION_SCAN_LIMIT: u64 = 4 * 1024 * 1024;
+/// Minimum size for a standalone `ai*.ini` to count as a full replacement AI.
+const FULL_CONVERSION_MIN_AI_BYTES: usize = 64 * 1024;
+
+/// Heuristic classification used by Multi-Mod Mode's Mods page warning banner:
+/// detects mods that ship an external client catalog (`Resources/ClientDefinitions.ini`),
+/// a standalone replacement `rules*.ini`, or a standalone replacement `ai*.ini`.
+fn is_full_conversion_mod(dir: &Path, info: &ModDefinition) -> bool {
+    if has_client_definitions(dir) {
+        return true;
+    }
+    let resolved = info.resources(&IniRootConfig::default());
+    let mut rules_candidates: Vec<&str> = Vec::with_capacity(3);
+    if let Some(custom) = resolved.ini.rules.as_deref() {
+        rules_candidates.push(custom);
+    }
+    for stock in ["rulesmd.ini", "rules.ini"] {
+        if !rules_candidates
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(stock))
+        {
+            rules_candidates.push(stock);
+        }
+    }
+    for candidate in rules_candidates {
+        if let Some(bytes) = read_root_ini_for_scan(dir, candidate)
+            && is_standalone_full_rules(&bytes)
+        {
+            return true;
+        }
+    }
+
+    let mut ai_candidates: Vec<&str> = Vec::with_capacity(3);
+    if let Some(custom) = resolved.ini.ai.as_deref() {
+        ai_candidates.push(custom);
+    }
+    for stock in ["aimd.ini", "ai.ini"] {
+        if !ai_candidates.iter().any(|c| c.eq_ignore_ascii_case(stock)) {
+            ai_candidates.push(stock);
+        }
+    }
+    for candidate in ai_candidates {
+        if let Some(bytes) = read_root_ini_for_scan(dir, candidate)
+            && is_standalone_full_ai(&bytes)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_client_definitions(dir: &Path) -> bool {
+    let Some(resources) = crate::util::case_insensitive_path::find(dir, "Resources") else {
+        return false;
+    };
+    if !file_system::is_dir(&resources) {
+        return false;
+    }
+    crate::util::case_insensitive_path::find(&resources, "ClientDefinitions.ini")
+        .is_some_and(|path| file_system::is_file(&path))
+}
+
+fn read_root_ini_for_scan(dir: &Path, filename: &str) -> Option<Vec<u8>> {
+    if filename.contains('/') || filename.contains('\\') || filename.is_empty() {
+        return None;
+    }
+    let path = crate::util::case_insensitive_path::find(dir, filename)?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > FULL_CONVERSION_SCAN_LIMIT {
+        return None;
+    }
+    if !crate::util::content_crypt::installed()
+        && crate::util::content_crypt::file_is_encrypted(&path)
+    {
+        return None;
+    }
+    file_system::read(&path).ok()
+}
+
+fn scan_ini_sections(bytes: &[u8]) -> (bool, bool, bool, bool, bool, bool, bool) {
+    let mut has_include = false;
+    let mut has_countries = false;
+    let mut has_sides = false;
+    let mut has_ai = false;
+    let mut has_task_forces = false;
+    let mut has_team_types = false;
+    let mut has_ai_triggers = false;
+    for (idx, line) in bytes.split(|&b| b == b'\n').enumerate() {
+        let mut trimmed = line.strip_suffix(b"\r").unwrap_or(line);
+        if idx == 0 {
+            trimmed = trimmed.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(trimmed);
+        }
+        let trimmed = trimmed.trim_ascii();
+        let Some(rest) = trimmed.strip_prefix(b"[") else {
+            continue;
+        };
+        let Some(end) = rest.iter().position(|&b| b == b']') else {
+            continue;
+        };
+        let section = rest[..end].trim_ascii();
+        if section.eq_ignore_ascii_case(b"$Include") || section.eq_ignore_ascii_case(b"#include") {
+            has_include = true;
+        } else if section.eq_ignore_ascii_case(b"Countries") {
+            has_countries = true;
+        } else if section.eq_ignore_ascii_case(b"Sides") {
+            has_sides = true;
+        } else if section.eq_ignore_ascii_case(b"AI") {
+            has_ai = true;
+        } else if section.eq_ignore_ascii_case(b"TaskForces") {
+            has_task_forces = true;
+        } else if section.eq_ignore_ascii_case(b"TeamTypes") {
+            has_team_types = true;
+        } else if section.eq_ignore_ascii_case(b"AITriggerTypes") {
+            has_ai_triggers = true;
+        }
+    }
+    (
+        has_include,
+        has_countries,
+        has_sides,
+        has_ai,
+        has_task_forces,
+        has_team_types,
+        has_ai_triggers,
+    )
+}
+
+fn is_standalone_full_rules(bytes: &[u8]) -> bool {
+    let (has_include, has_countries, has_sides, has_ai, _, _, _) = scan_ini_sections(bytes);
+    !has_include && has_countries && (has_sides || has_ai)
+}
+
+fn is_standalone_full_ai(bytes: &[u8]) -> bool {
+    if bytes.len() < FULL_CONVERSION_MIN_AI_BYTES {
+        return false;
+    }
+    let (has_include, _, _, _, has_task_forces, has_team_types, has_ai_triggers) =
+        scan_ini_sections(bytes);
+    !has_include && has_task_forces && has_team_types && has_ai_triggers
 }
 
 impl Mods {
@@ -1751,6 +1930,7 @@ mod tests {
             about: None,
             terms: None,
             needs: needs.map(str::to_owned),
+            full_conversion: false,
         };
         let installed = vec![
             Listed {
@@ -1762,6 +1942,7 @@ mod tests {
                 about: None,
                 terms: None,
                 needs: None,
+                full_conversion: false,
             },
             mk("Zulu", "Zulu Mod", None),
             mk("Alpha", "Alpha Mod", None),
@@ -1798,5 +1979,74 @@ mod tests {
         assert_eq!(mods.multi_draft(), Some(&["Alpha".to_owned()][..]));
         mods.multi_clear();
         assert_eq!(mods.multi_draft(), Some(&[][..]));
+    }
+
+    #[test]
+    fn full_conversion_detection_and_conflict_slots() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("vera20k");
+        let mods_dir = root.path().join("Mods");
+        std::fs::create_dir_all(mods_dir.join("ClientMO/Resources")).unwrap();
+        std::fs::write(
+            mods_dir.join("ClientMO/Resources/ClientDefinitions.ini"),
+            "[Settings]\n",
+        )
+        .unwrap();
+
+        std::fs::create_dir_all(mods_dir.join("StandaloneRules")).unwrap();
+        std::fs::write(
+            mods_dir.join("StandaloneRules/rulesmd.ini"),
+            "[Countries]\n0=Americans\n[Sides]\nGDI=Americans\n[AI]\nBuildConst=GACNST\n",
+        )
+        .unwrap();
+
+        std::fs::create_dir_all(mods_dir.join("StandaloneAi")).unwrap();
+        let mut big_ai =
+            String::from("[TaskForces]\n0=TF1\n[TeamTypes]\n0=TT1\n[AITriggerTypes]\n0=TR1\n");
+        big_ai.push_str(&"; padding line\n".repeat(5000));
+        std::fs::write(mods_dir.join("StandaloneAi/aimd.ini"), big_ai).unwrap();
+
+        std::fs::create_dir_all(mods_dir.join("DeltaAddon")).unwrap();
+        std::fs::write(
+            mods_dir.join("DeltaAddon/mod.ini"),
+            "[Mod]\nName=Delta\n[Files]\nRules=delta-rules.ini\n",
+        )
+        .unwrap();
+        std::fs::write(
+            mods_dir.join("DeltaAddon/delta-rules.ini"),
+            "[$Include]\n1=rulesmd.ini\n[InfantryTypes]\n+=SDOG\n",
+        )
+        .unwrap();
+
+        std::fs::write(root.path().join("VERA.INI"), "[Paths]\nGameDir=game\n").unwrap();
+        let cfg = crate::util::config::GameConfig::load_from(root.path(), &exe).unwrap();
+        let rows = installed(&cfg.paths);
+        let is_full = |folder: &str| {
+            rows.iter()
+                .find(|r| r.folder.as_deref() == Some(folder))
+                .expect(folder)
+                .is_full_conversion()
+        };
+        assert!(is_full("ClientMO"));
+        assert!(is_full("StandaloneRules"));
+        assert!(is_full("StandaloneAi"));
+        assert!(!is_full("DeltaAddon"));
+
+        let mut mods = Mods {
+            page: Some(rows),
+            ..Mods::default()
+        };
+        mods.set_multi_draft(vec!["DeltaAddon".into(), "ClientMO".into()]);
+        assert!(mods.multi_full_conversion_conflict_slots().is_empty());
+
+        mods.set_multi_draft(vec![
+            "DeltaAddon".into(),
+            "ClientMO".into(),
+            "StandaloneRules".into(),
+        ]);
+        assert_eq!(mods.multi_full_conversion_conflict_slots(), vec![2, 3]);
+
+        assert!(mods.multi_move("ClientMO", -1));
+        assert_eq!(mods.multi_full_conversion_conflict_slots(), vec![1, 3]);
     }
 }

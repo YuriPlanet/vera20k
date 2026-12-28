@@ -62,6 +62,9 @@ pub const LIST_ID: i32 = 0x1_0001;
 pub const HINT_TEXT: u16 = 0x7E40;
 pub const DETAIL_TEXTS: [u16; 5] = [0x7E41, 0x7E42, 0x7E43, 0x7E44, 0x7E45];
 pub const PROMPT_TEXT: u16 = 0x7E46;
+/// Multi-Mod Mode: non-blocking top banner warning when 2+ enabled mods ship
+/// conflicting full-conversion rulesets. Hidden (empty text) otherwise.
+pub const WARNING_TEXT: u16 = 0x7E48;
 
 /// Android: New Mod's and Rename Mod's name dialog, a page dialog rather than
 /// a message box so the edit keeps its text and focus across frames. Hidden
@@ -81,7 +84,15 @@ pub fn nodes() -> NodeSpec {
 /// The page's buttons and statics for single-mod (`false`) or Multi-Mod (`true`).
 pub fn nodes_for(multi_mod: bool) -> NodeSpec {
     let spec = if multi_mod { &MULTI_PAGE } else { &PAGE };
-    let page = nodes_of(spec, PROMPT_KEY);
+    let mut page = nodes_of(spec, PROMPT_KEY);
+    if multi_mod {
+        let align = ShellAlign(ShellAlign::H_CENTER.0 | ShellAlign::V_CENTER.0);
+        page = page.child(
+            NodeSpec::new(NodeKind::Text)
+                .id(WARNING_TEXT.into())
+                .with(Prop::Align, Value::Int(align.0.into())),
+        );
+    }
     #[cfg(target_os = "android")]
     let page = page.children(name_dialog_nodes());
     page
@@ -391,6 +402,19 @@ vera20k_gui::scaled_rects!(ModsLayout {
 });
 
 impl ModsLayout {
+    fn scaled_px(&self, px: i32) -> i32 {
+        (px as f32 * self.page.scale.factor()).round() as i32
+    }
+
+    /// Non-blocking Multi-Mod warning banner above [`Self::prompt`], flush
+    /// with the list column and clear of the top frame border.
+    pub fn warning_banner_rect(&self) -> RectPx {
+        let top = self.page.scale.dialog_rect().y + self.scaled_px(10);
+        let gap = self.scaled_px(4);
+        let bottom = (self.prompt.y - gap).max(top);
+        RectPx::new(self.list.x, top, self.list.w, (bottom - top).max(0))
+    }
+
     /// Control `id`'s window: a button, or one of the page's statics. The
     /// hint runs across the list's rows from the third, eight pixels in from
     /// either side, to the list's end; it shows only while no mod is in the
@@ -401,6 +425,17 @@ impl ModsLayout {
         }
         match id {
             PROMPT_TEXT => Some(self.prompt),
+            WARNING_TEXT => {
+                let banner = self.warning_banner_rect();
+                let pad_x = self.scaled_px(6);
+                let pad_y = self.scaled_px(2);
+                Some(RectPx::new(
+                    banner.x + pad_x,
+                    banner.y + pad_y,
+                    (banner.w - 2 * pad_x).max(0),
+                    (banner.h - 2 * pad_y).max(0),
+                ))
+            }
             HINT_TEXT => {
                 let metrics = ListMetrics::scaled(self.page.scale);
                 let list = ShellListGeometry::new(list_box_rect(self.list), 0, 0, metrics);
@@ -561,6 +596,32 @@ mod tests {
                 "prev_bottom={prev_bottom} back={back:?} warning={:?}",
                 layout.page.warning_monitor
             );
+            let banner = layout.warning_banner_rect();
+            let warning_text = layout.rect_of(WARNING_TEXT).unwrap();
+            assert!(banner.w > 0 && banner.h > 0, "{banner:?}");
+            assert!(
+                banner.y + banner.h <= layout.prompt.y,
+                "banner={banner:?} prompt={:?}",
+                layout.prompt
+            );
+            assert!(
+                banner.x >= 0 && banner.x + banner.w < layout.page.right_panel.top.x,
+                "banner={banner:?} right_panel={:?}",
+                layout.page.right_panel.top
+            );
+            assert!(
+                warning_text.x >= banner.x
+                    && warning_text.x + warning_text.w <= banner.x + banner.w
+                    && warning_text.y >= banner.y
+                    && warning_text.y + warning_text.h <= banner.y + banner.h
+                    && warning_text.w > 0
+                    && warning_text.h > 0,
+                "warning_text={warning_text:?} banner={banner:?}"
+            );
         }
+        let wide = compute_wide_layout_for(1920, 1080, true).unwrap();
+        let wide_banner = wide.warning_banner_rect();
+        assert!(wide_banner.y + wide_banner.h <= wide.prompt.y);
+        assert!(wide_banner.x + wide_banner.w < wide.page.right_panel.top.x);
     }
 }

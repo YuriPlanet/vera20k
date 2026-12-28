@@ -241,6 +241,12 @@ in `Mods/` in one ordered list:
     an installed notice and are highlighted when returning to the Multi-Mod
     list without modifying `[Paths] Mod`), **Open Mods Folder** (or **Export
     Mod** on Android), and **Back** stay available.
+- **Conflicting full-conversion warning banner:** Multi-Mod Mode still allows
+  enabling multiple full-conversion mods (e.g. an external `ClientInstall` mod
+  plus a standalone `rulesmd.ini`/`aimd.ini` overhaul), but whenever two or
+  more enabled slots contain full-conversion rulesets the Mods page displays a
+  non-blocking warning banner above the list prompt identifying the conflicting
+  `[n]` slots and advising the player to pick only one.
 - **No on-disk "Add Mod" combinator:** The traditional **Add Mod** button
   (`mods_shell::ADD`, which offers to append ZIPs/folders permanently onto an
   existing mod folder on disk via `ModImport::prepare_append`) is omitted in
