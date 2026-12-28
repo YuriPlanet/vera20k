@@ -317,3 +317,33 @@ fn a_ground_carrier_cut_off_from_home_releases_its_passenger_on_safe_land() {
             .any(|o| matches!(o, Command::CaptureBuilding { .. }))
     );
 }
+
+#[test]
+fn a_stranded_carrier_retries_the_only_safe_exit_after_the_ramp_clears() {
+    let (mut sim, rules, profiles, mut view, mut state, van) = returning("VAN");
+    // The carrier stands on a three by three patch with no second
+    // disembarkation site. An obstruction can still move off the ramp.
+    flood(
+        &mut sim,
+        &rules,
+        32,
+        (0..32)
+            .map(|y| (14, y))
+            .chain((9..=13).map(|y| (18, y)))
+            .chain((15..18).flat_map(|x| [(x, 9), (x, 13)])),
+    );
+    let unload = Command::UnloadPassengers { transport_id: van };
+    view.frame = 2500;
+    assert_eq!(
+        ride(&sim, &rules, &profiles, &view, &mut state),
+        [unload.clone()]
+    );
+    view.own.iter_mut().find(|u| u.id == van).unwrap().mission = Some(MissionType::Unload);
+    view.frame += 300;
+    assert!(ride(&sim, &rules, &profiles, &view, &mut state).is_empty());
+    view.own.iter_mut().find(|u| u.id == van).unwrap().mission = Some(MissionType::Guard);
+    view.frame += 30;
+    assert_eq!(ride(&sim, &rules, &profiles, &view, &mut state), [unload]);
+    view.frame += 30;
+    assert!(ride(&sim, &rules, &profiles, &view, &mut state).is_empty());
+}

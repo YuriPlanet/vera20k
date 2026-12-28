@@ -263,9 +263,8 @@ fn landing_near(
             ]
         })
         .filter_map(|(x, y)| Some((goal.0.checked_add_signed(x)?, goal.1.checked_add_signed(y)?)));
-    preferred.into_iter().chain(nearby).find(|&c| {
-        blocked.is_none_or(|old| distance_sq(c, old) > 4)
-            && (flying || road.is_some_and(|r| reaches(sim, r, c, 0)))
+    let usable = |c: Cell| {
+        (flying || road.is_some_and(|r| reaches(sim, r, c, 0)))
             && reach_at(sim, MovementZone::Normal, c).is_some()
             && reach_at(sim, MovementZone::Infantry, c) == Some(side)
             && !view
@@ -273,7 +272,16 @@ fn landing_near(
                 .iter()
                 .any(|u| u.kind.building() && distance_sq(u.cell, c) <= 4)
             && safe(view, c)
-    })
+    };
+    preferred
+        .into_iter()
+        .chain(nearby)
+        .find(|&c| blocked.is_none_or(|old| distance_sq(c, old) > 4) && usable(c))
+        // A temporary obstruction can clear even if this small patch of
+        // ground has no other landing. Recheck safety before trying again.
+        .or_else(|| {
+            blocked.filter(|&c| c == goal && car.mission != Some(MissionType::Unload) && usable(c))
+        })
 }
 
 // Remember a home unload separately from a move. A ramp can remain open
