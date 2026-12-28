@@ -155,6 +155,7 @@ fn line_key(load: usize, current: Option<u64>, id: u64, distance: i32) -> (usize
 }
 
 pub(super) const REVIEW_FRAMES: u32 = 100;
+const TRIP_FRAMES: u32 = 900;
 
 /// Check membership before claiming a bay or allowing tactical orders.
 /// The queue timestamp is seniority, never a timeout. Only a broken leg
@@ -256,6 +257,7 @@ pub(super) fn pull_back(
     }).collect();
     // A freshly disconnected vehicle can spend a tick changing mission
     // before it can move. Keep the pad closed until it actually clears.
+    let mut failed_entries = BTreeMap::new();
     let mut meeting_cells = BTreeSet::new();
     for u in view.army().filter(|u| matches!(u.kind, Kind::Vehicle | Kind::Naval)) {
         if let Some(&(id, next)) = waiting_pads.get(&u.cell)
@@ -265,6 +267,7 @@ pub(super) fn pull_back(
         }
         if let Some(o) = state.orders.get(&u.id)
             && o.kind == MOVE && u.mission == Some(MissionType::Move)
+            && !state.repair_queue.contains_key(&u.id)
             && orders.duty_of(state, u.id) == Some(Duty::Service)
         {
             meeting_cells.insert(decode_cell_key(o.target));
@@ -335,7 +338,19 @@ pub(super) fn pull_back(
         };
         if orders.reserve(u.id, Duty::Service) {
             if kind == MOVE {
-                meeting_cells.insert(decode_cell_key(target));
+                let at = decode_cell_key(target);
+                meeting_cells.insert(at);
+                // Enter can end on a corner of the right cell, outside
+                // the repair radius. Save the exit as a waiting spot so
+                // a free mechanic or another bay can take over.
+                if failed && needs_repair(u.hp, p.hp)
+                    && crate::sim::movement::building_dock_cell(
+                        sim.entities(), id, Some(u.id), sim.resolved_terrain(), rules, sim.interner(),
+                    ) == Some(u.cell)
+                {
+                    failed_entries.insert(u.id, (id, view.frame, at));
+                    orders.protect_patient(u.id);
+                }
             }
             orders.push([command]);
             state.orders.insert(u.id, LastOrder { kind, target, frame: view.frame });
@@ -361,7 +376,7 @@ pub(super) fn pull_back(
         })
         .collect();
     // Revalidate membership on every pass, including ownership and damage.
-    let queue = std::mem::take(&mut state.repair_queue);
+    let queue = std::mem::replace(&mut state.repair_queue, failed_entries);
     // Jets wait on their pads. A landed jet that has already waited
     // longer than the ground/sea line gets first use of its chosen bay.
     let mut loads = BTreeMap::<u64, usize>::new();
@@ -422,7 +437,7 @@ pub(super) fn pull_back(
     for &(u, p) in &wounded {
         if (u.docked || needs_repair(u.hp, p.hp))
             && let Some(order) = state.orders.get(&u.id)
-            && order.kind == ENTER && view.frame.saturating_sub(order.frame) < 900
+            && order.kind == ENTER && view.frame.saturating_sub(order.frame) < TRIP_FRAMES
             && let Some(&(bay, sea, entity)) = bays.iter().find(|(b, _, _)| b.id == order.target)
             && sea == (u.kind == Kind::Naval || p.naval)
             && entity.seldom.radio_contacts.has_free_or(u.id)
@@ -662,9 +677,17 @@ pub(super) fn pull_back(
         }
         let reach = reach_of(sim, profiles, u);
         let reachable = |cell| reach.is_none_or(|r| reaches(sim, r, cell, 4));
+        // A MOVE onto the queued exit belongs to a failed insertion.
+        // Avoid immediately repeating the same bad approach. Give other
+        // providers first choice for one normal trip window.
+        let failed_pad = waiting.and_then(|(id, _, at)| {
+            state.orders.get(&u.id).filter(|o| o.kind == MOVE && o.target == cell_key(at)
+                && view.frame.saturating_sub(o.frame) < TRIP_FRAMES).map(|_| id)
+        });
         // A busy depot remains an option when comparing a mobile detour.
         let standby = bays.iter()
-            .filter(|(b, sea, _)| *sea == naval && reachable(b.cell) && fire(b.cell,p) == 0)
+            .filter(|(b, sea, _)| *sea == naval && failed_pad != Some(b.id)
+                && reachable(b.cell) && fire(b.cell,p) == 0)
             .map(|&(b, _, _)| b)
             .chain(mechanics.iter().filter_map(|&(m, kit)| {
                 if m.id == u.id || kit.repair[p.armor] <= 0 || distance_sq(u.cell, m.cell) > 24 * 24 {
@@ -692,6 +715,7 @@ pub(super) fn pull_back(
             .iter()
             .filter(|(b, sea, e)| {
                 *sea == naval
+                    && failed_pad != Some(b.id)
                     && !used.contains(&b.id)
                     && e.seldom.radio_contacts.has_free_or(u.id)
                     && reachable(b.cell)
@@ -860,11 +884,16 @@ pub(super) fn pull_back(
             state.repair_queue.insert(u.id,(b.id,waiting.map_or(view.frame, |q| q.1),at));
             orders.protect_patient(u.id);
             orders.reserve(u.id, Duty::Service);
-            if distance_sq(u.cell,at)>4 || distance_sq(b.cell,u.cell)<25 || incoming>0 {
-                orders.withdraw(state,u,at);
-            } else if matches!(u.mission, Some(MissionType::Move | MissionType::Enter | MissionType::AttackMove | MissionType::Attack)) {
-                orders.push([Command::Stop { entity_id: u.id }]);
-                state.orders.remove(&u.id);
+            let leaving = failed_pad == Some(b.id) && incoming == 0 && waiting.is_some_and(|q| q.2 == at)
+                && (u.cell == at || u.mission == Some(MissionType::Move)
+                    || state.orders.get(&u.id).is_some_and(|o| view.frame.saturating_sub(o.frame) < REVIEW_FRAMES));
+            if !leaving {
+                if distance_sq(u.cell,at)>4 || distance_sq(b.cell,u.cell)<25 || incoming>0 {
+                    orders.withdraw(state,u,at);
+                } else if matches!(u.mission, Some(MissionType::Move | MissionType::Enter | MissionType::AttackMove | MissionType::Attack)) {
+                    orders.push([Command::Stop { entity_id: u.id }]);
+                    state.orders.remove(&u.id);
+                }
             }
         } else if incoming > 0 {
             let dest = if naval {
@@ -1121,8 +1150,27 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         // A fully healed unit can remain idle right on the pad even
         // after disconnect. It should move only when someone needs it.
         let closest_exit = decode_cell_key(q.orders[&id].target);
-        here.own[1].hp = 300;
+        assert_eq!(q.repair_queue[&id].2, closest_exit);
+        here.own[1].cell = closest_exit;
         here.own[1].docked = false;
+        here.frame = 1320;
+        let mut waiting = Orders::new(here.owner, 1320, 1320);
+        pull_back(&sim, &rules, &here, &profiles, &mut q, &mut waiting);
+        assert!(waiting.into_groups().is_empty());
+        assert_eq!(q.repair_queue[&id].1, 1200);
+        if index == 2 {
+            let mut alt = obj(101, "FIX", Kind::Vehicle, closest_exit.0 + 1);
+            alt.hp = 200;
+            alt.cell.1 = closest_exit.1;
+            here.own.push(alt);
+            here.frame = 1350;
+            pull_back(&sim, &rules, &here, &profiles, &mut q, &mut Orders::new(here.owner,1350,1350));
+            assert_eq!(q.orders[&101].target, id);
+            here.own.pop();
+        }
+        here.own[1].cell = at;
+        here.own[1].hp = 300;
+        here.frame = 1500;
         for busy in [false, true] {
             let mut q = ArmyState::default();
             if busy {
@@ -1130,7 +1178,7 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
                 q.repair_queue.insert(next.id, (provider, 900, closest_exit));
                 here.own.push(next);
             }
-            let mut out = Orders::new(here.owner, 1200, 1200);
+            let mut out = Orders::new(here.owner, 1500, 1500);
             pull_back(&sim, &rules, &here, &profiles, &mut q, &mut out);
             assert_eq!(q.orders.get(&id).map(|o| o.kind), busy.then_some(MOVE));
             if busy {
