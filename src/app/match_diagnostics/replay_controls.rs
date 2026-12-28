@@ -39,6 +39,17 @@ impl Controls {
         steps
     }
 
+    /// Paced ticks until the next replay frame, which its motion has to fill.
+    /// Zero when a tick runs several frames.
+    fn motion_ticks(&self) -> u32 {
+        let rate = RATES[self.speed as usize];
+        if rate > 4 {
+            0
+        } else {
+            u32::from((4 - self.fraction).div_ceil(rate))
+        }
+    }
+
     fn adjust(&mut self, x: i32, y: i32, release: bool) -> bool {
         let Some((bar, px, py, resize)) = self.adjust else {
             return false;
@@ -247,6 +258,16 @@ impl MatchDiagnosticsState {
             1
         } else {
             self.controls.frames()
+        }
+    }
+
+    /// How many paced ticks the picture just committed stays up: one outside
+    /// replays, zero for a replay too fast to smooth.
+    pub fn motion_ticks(&self) -> u32 {
+        if self.is_replay_playback() && self.replay_capture_output.is_none() {
+            self.controls.motion_ticks()
+        } else {
+            1
         }
     }
 
@@ -467,6 +488,18 @@ fn replay_rates_count_every_frame_and_dragging_stays_inside_the_viewport() {
     for (i, n) in [4, 8, 16, 32, 1, 2, 3].into_iter().enumerate() {
         c.speed = i as u8;
         assert_eq!((0..4).map(|_| c.frames()).sum::<u8>(), n);
+        // The motion of each frame lasts until the next one is due.
+        for _ in 0..12 {
+            if c.frames() == 0 {
+                continue;
+            }
+            let ticks = c.motion_ticks();
+            assert_eq!(ticks == 0, n > 4);
+            for wait in 1..=ticks {
+                assert_eq!(c.frames() > 0, wait == ticks);
+            }
+        }
+        c.fraction = 0;
     }
     let bar = ReplayBar::new((30, 10, 940, 500), 12).unwrap();
     assert_eq!(bar.buttons().count(), 10);
