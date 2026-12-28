@@ -64,7 +64,12 @@ fn read_request(socket: &TcpStream) -> String {
 /// A launcher signed in to `lobby_url` that has read its news up to `cursor`.
 fn signed_in(lobby_url: String, cursor: u64) -> LobbyManager {
     let manager = LobbyManager::default();
-    *block_on(manager.session.lock()) = Some(ActiveSession {
+    *block_on(manager.session.lock()) = Some(session(lobby_url, cursor));
+    manager
+}
+
+fn session(lobby_url: String, cursor: u64) -> ActiveSession {
+    ActiveSession {
         lobby_url,
         player_id: "p1".to_string(),
         nickname: "Host".to_string(),
@@ -78,8 +83,7 @@ fn signed_in(lobby_url: String, cursor: u64) -> LobbyManager {
         room_tournament: 0,
         room_quick_coop: false,
         watch_started: HashMap::new(),
-    });
-    manager
+    }
 }
 
 /// What the page hears of `event`.
@@ -166,4 +170,56 @@ fn a_launcher_whose_missed_news_is_gone_signs_out_and_says_so() {
             "post /v1/commands http/1.1"
         ]
     );
+}
+
+#[test]
+fn a_match_outlasts_missed_news_while_the_lobby_is_busy() {
+    for (resume, signed_in) in [(503, true), (404, false)] {
+        let lobby = lobby(
+            move |request| {
+                let resumes = request.starts_with("get /v1/match/resume");
+                let error = json!({ "code": "refused", "message": "Refused." });
+                Some((
+                    if resumes { resume } else { 409 },
+                    json!({ "error": error }),
+                ))
+            },
+            Value::Null,
+        );
+        let launcher = LobbyManager::default();
+        *block_on(launcher.session.lock()) = Some(ActiveSession {
+            active_match_id: Some("m1".to_string()),
+            ..session(lobby, 4)
+        });
+
+        let poll = block_on(launcher.poll_events_once(mock_app().handle()));
+        assert_eq!(poll.is_ok(), signed_in, "{resume}");
+        assert_eq!(block_on(launcher.session.lock()).is_some(), signed_in);
+    }
+}
+
+#[test]
+fn an_answer_that_outlasts_its_sign_in_leaves_the_next_one_alone() {
+    for status in [200, 401, 409] {
+        let launcher = LobbyManager::default();
+        let signs_in_again = launcher.clone();
+        let lobby = lobby(
+            move |_| {
+                let mut session = block_on(signs_in_again.session.lock());
+                session.as_mut().unwrap().token = "next".to_string();
+                Some((status, options(9, 8)))
+            },
+            Value::Null,
+        );
+        let app = mock_app();
+        let news = heard(&app, "lobby-events");
+        *block_on(launcher.session.lock()) = Some(session(lobby.clone(), 4));
+        assert!(block_on(launcher.poll_events_once(app.handle())).is_err());
+        assert!(news.try_recv().is_err(), "{status}");
+        assert_eq!(block_on(launcher.session_cursor()), Some(4), "{status}");
+
+        *block_on(launcher.session.lock()) = Some(session(lobby, 4));
+        let _ = block_on(launcher.send_command(app.handle(), "chat", json!({})));
+        assert_eq!(block_on(launcher.session_cursor()), Some(4), "{status}");
+    }
 }

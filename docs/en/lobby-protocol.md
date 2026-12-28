@@ -76,7 +76,9 @@ caller's ([sign-in headers](#sign-in-headers)). A game in the lobby asks for the
 `kind=41` list, and `GET /v1/matches` with it, every 5 seconds (30 before), and for
 `kind=0` every 53.
 Clients poll at most once per second. Responses contain at most 256 events and
-256 KiB of UTF-8 JSON.
+256 KiB of UTF-8 JSON. A command's own events can wait for the next response when others were
+unread, and a refusal brings none: a client refused with 409 `stale_revision` polls at once
+for the change it missed.
 `GET /v1/events/stream?after=<cursor>` with a WebSocket upgrade and the bearer (400
 without an upgrade) pushes the same replies as text frames, from `after` on,
 as soon as a request, ack or expiry adds events. Frames continue from the stream's last
@@ -154,7 +156,7 @@ Commands and their payloads:
 | `unban_watcher` | `{name}` (host lifts a spectator ban) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
-| `ping` | `{}` (accepted and ignored; only older games send it) |
+| `ping` | `{}` (changes nothing; the launcher sends it for its unread events) |
 | `locales` | `{names:[name]}` |
 | `set_locale` | `{locale}` |
 | `buddies` | `{}` |

@@ -689,6 +689,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   // A rejected map selection may be repaired by a seat edit. Keep its upload
   // until the lobby accepts settings for that same room and local file.
   let pendingHostUpload: ReturnType<typeof hostMapTarget> | null = null;
+  /** The settings as the lobby last sent them, on which every player reports. */
+  let announcedOptions: Record<string, unknown> | null = null;
 
   /** Send the room's own map to the lobby. A failed upload stays pending, so
    * the next accepted settings or the room's Retry button sends it again. */
@@ -739,6 +741,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (!pendingHostUpload?.current()) pendingHostUpload = null;
     if (uploadMapIfNeeded && target.mapPath && !target.isOfficialTarget) pendingHostUpload ??= target;
     const upload = pendingHostUpload;
+    const publication = (rm.unpublished = {});
     try {
       const probe = await ensureHostMapProbed(target);
       if (!target.current()) return;
@@ -762,7 +765,16 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
         throw err;
       }
+      if (rm.unpublished === publication) rm.unpublished = null;
       applyLobbyEvents(res);
+      // The lobby sends out only settings that changed. The host still has to
+      // report on the ones this publication found there, such as a reopened room's.
+      const me = state.online.nickname || state.user.name;
+      const checked = rm.localSync ? rm.localSync === 'syncing' || rm.localSync === 'downloading' : rm.mapStatusMap[me] === 1;
+      if (rm.hostOptions === payload && accepted && accepted === announcedOptions && !checked) {
+        rm.hostOptions = accepted;
+        void syncGuestMapAndReady(rm.revision, accepted, true);
+      }
       if (upload && pendingHostUpload === upload) await uploadPendingMap();
     } catch (err) {
       showToast(String(err), 'warning');
@@ -1419,6 +1431,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
 
+    // Without the settings the lobby never got, the players have nothing to report on.
+    if (rm.unpublished && !rm.isQuickMatch) {
+      await publishHostOptions(false);
+      if (!rm.unpublished) showToast(playText('startAgain'), 'info');
+      return;
+    }
+
     // The lobby refuses a start until every player has reported ready, also
     // when their launchers do it for them.
     if (!rm.isQuickMatch) {
@@ -1431,6 +1450,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             member.name.toLowerCase() === 'matchbot' || accounted.has(member.name.toLowerCase())
         );
       if (!everyoneReady) {
+        // A report may have been missed. The reply to any command brings unread news.
+        void sendLobbyCommand('ping', {}).then(applyLobbyEvents).catch(() => {});
         showToast(
           L(
             'Wait for all players to ready up before starting.',
@@ -1465,6 +1486,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
     rm.startPending = true;
     applyLiveTickDomPatches({ roomLiveDirty: true });
+    let revision = rm.revision;
     try {
       const probed = checkedHostMap(await ensureHostMapProbed());
       const room = roomForProbe(rm.hostOptions);
@@ -1479,9 +1501,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ...r.seats.filter((s) => !s.isAi).map((s) => s.name),
         ...r.spectators.map((sp) => sp.name),
       ];
+      revision = rm.revision;
       const res = await sendLobbyCommand('start', {
         users,
-        revision: rm.revision,
+        revision,
         version: reported.version,
         rules_digest: reported.rulesDigest,
         ...officialRulesFields(agreement),
@@ -1497,10 +1520,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         rm.startSuppressedAutoReady = false;
         void publishHostOptions(false);
       }
-      // The launcher has caught up with the room by now. A Quick Match starts again by itself.
-      const roomChanged = String(err).includes('(stale_revision)') && !rm.isQuickMatch;
-      showToast(roomChanged ? playText('startAgain') : String(err), 'warning');
       applyLiveTickDomPatches({ roomLiveDirty: true });
+      if (!state.online.connected) return; // The lost sign-in has its own notice.
+      // The launcher has caught up with the room by now, and so may the reports have.
+      const roomChanged = String(err).includes('(stale_revision)');
+      if (roomChanged && rm.isQuickMatch && rm.revision !== revision) maybeAutoStartQuickMatch();
+      else showToast(roomChanged && !rm.isQuickMatch ? playText('startAgain') : String(err), 'warning');
     }
   }
 
@@ -2542,6 +2567,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       } else if (ev.kind === 'options') {
         const rev = Number(p.revision ?? 0);
         const optsObj = (p.options || {}) as Record<string, unknown>;
+        announcedOptions = optsObj;
         const rm = state.online.room;
         rm.officialRuleset =
           p.official_ruleset && typeof p.official_ruleset === 'object'
@@ -2564,6 +2590,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           // players onto the host's live roster before the host's own publish lands.
           rm.revision = rev;
           state.activeRoom.revision = rev;
+          rm.hostOptions = optsObj;
+          resetRoomReports(rm, true);
           structuralDirty = true;
           continue;
         }
@@ -3258,6 +3286,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       state.online.pendingLadderNames.clear();
       requestLadderForNames(ladderSeed);
     } else if (!status.connected) {
+      if (status.error) showToast(playText('signedOut'), 'warning');
       initialSnapshotSeq += 1;
       state.online.initialSnapshotPending = false;
       invalidatePendingBotTakeover();

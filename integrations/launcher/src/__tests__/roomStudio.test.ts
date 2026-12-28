@@ -280,6 +280,23 @@ describe('Host room settings', () => {
     const event = (kind: string, payload: Record<string, unknown>) =>
       app.applyLobbyEvents({ cursor: ++sequence, events: [{ sequence, kind, payload }] });
     const toasts = () => document.getElementById('toast-root')?.textContent ?? '';
+    /** The room's settings as the lobby announces them. */
+    const settings = (revision: number) => ({
+      revision,
+      options: {
+        launch: {
+          selected_map_file: 'duel.map',
+          mode: { id: app.state.activeRoom.modeId },
+          humans: [{ name: 'Halvor', slot: { color_index: 0 } }, { name: 'Tanya', slot: { color_index: 1 } }],
+        },
+        map_metadata: { source_sha256: probe.sourceSha256, effective_digest: probe.effectiveDigest },
+      },
+    });
+    const tanyaIsReady = (revision: number) => {
+      event('map_status', { from: 'Tanya', status: 1, revision });
+      event('ready', { from: 'Tanya', ready: true, revision });
+    };
+    const refusal = 'The room changed. Accept the settings again. (stale_revision)';
 
     beforeEach(() => {
       const r = app.state.activeRoom;
@@ -312,14 +329,18 @@ describe('Host room settings', () => {
       app.closeModal();
     });
 
-    it('waits for every launcher to report ready, also where that is automatic', async () => {
-      const rm = app.state.online.room;
+    it('waits for every launcher to report ready, and asks for a report it missed', async () => {
+      app.state.online.room.revision = 7;
       await app.startOnlineRoomMatch();
-      expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
       expect(toasts()).toContain('Wait for all players to ready up');
-      rm.readyMap.Tanya = true;
+      mocks.sendLobbyCommand.mockImplementationOnce(async () => {
+        tanyaIsReady(7);
+        return { events: [] };
+      });
       await app.startOnlineRoomMatch();
-      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
+      expect(mocks.sendLobbyCommand.mock.calls).toEqual([['ping', {}], ['ping', {}]]);
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('start', expect.anything());
     });
 
     it('leaves an announced mismatch to the lobby, which never says when it is fixed', async () => {
@@ -336,27 +357,88 @@ describe('Host room settings', () => {
       rm.readyMap.Tanya = true;
       // The native half reads the missed news before it passes a refusal on.
       mocks.sendLobbyCommand.mockImplementationOnce(async () => {
-        event('options', {
-          revision: 8,
-          options: {
-            launch: {
-              selected_map_file: 'duel.map',
-              mode: { id: app.state.activeRoom.modeId },
-              humans: [{ name: 'Halvor', slot: { color_index: 0 } }, { name: 'Tanya', slot: { color_index: 1 } }],
-            },
-            map_metadata: { source_sha256: probe.sourceSha256, effective_digest: probe.effectiveDigest },
-          },
-        });
-        throw 'The room changed. Accept the settings again. (stale_revision)';
+        event('options', settings(8));
+        throw refusal;
       });
       await app.startOnlineRoomMatch();
       expect(mocks.sendLobbyCommand).toHaveBeenNthCalledWith(1, 'start', expect.objectContaining({ revision: 7 }));
       expect(toasts()).toBe('The room just changed. Click Start again once everyone is ready.');
       await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
-      event('map_status', { from: 'Tanya', status: 1, revision: 8 });
-      event('ready', { from: 'Tanya', ready: true, revision: 8 });
+      tanyaIsReady(8);
       await app.startOnlineRoomMatch();
       expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('start', expect.objectContaining({ revision: 8 }));
+    });
+
+    it('starts a Quick Match by itself once it has caught up', async () => {
+      const rm = app.state.online.room;
+      Object.assign(rm, { isQuickMatch: true, revision: 7, readyMap: { Halvor: true, Tanya: true } });
+      const starts = () => mocks.sendLobbyCommand.mock.calls.filter(([operation]) => operation === 'start');
+      mocks.sendLobbyCommand.mockImplementation(async (operation) => {
+        if (operation !== 'start') return { events: [] };
+        if (starts().length === 1) {
+          event('options', settings(8));
+          await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
+          tanyaIsReady(8);
+        }
+        throw refusal;
+      });
+      tanyaIsReady(7);
+      await vi.waitFor(() => expect(toasts()).toBe(refusal));
+      // The second refusal brought nothing new, so there is no third start.
+      expect(starts().map(([, start]) => (start as { revision: number }).revision)).toEqual([7, 8]);
+    });
+
+    it('reports on the settings of a reopened room, which the lobby does not send again', async () => {
+      const rm = app.state.online.room;
+      const members = rm.members;
+      sequence += 2;
+      app.applyLobbyEvents({
+        cursor: sequence,
+        events: [
+          { sequence: sequence - 1, kind: 'room_reopened', payload: { channel: { name: 'Test room', kind: 41, max_users: 4 }, members } },
+          { sequence, kind: 'options', payload: settings(9) },
+        ],
+      });
+      await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('options', expect.anything());
+      expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('ready', expect.objectContaining({ ready: true, revision: 9 }));
+      tanyaIsReady(9);
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('start', expect.objectContaining({ revision: 9 }));
+    });
+
+    it('sends settings that never reached the lobby before a start', async () => {
+      app.state.online.room.readyMap.Tanya = true;
+      let accept!: (reply: { events: never[] }) => void;
+      mocks.sendLobbyCommand.mockReturnValueOnce(new Promise((resolve) => { accept = resolve; }));
+      const older = app.publishHostOptions(false);
+      mocks.sendLobbyCommand.mockRejectedValueOnce('Lobby offline');
+      await app.publishHostOptions(false);
+      accept({ events: [] });
+      await older;
+      mocks.sendLobbyCommand.mockClear();
+      document.getElementById('toast-root')?.replaceChildren();
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand.mock.calls.map(([operation]) => operation)).toEqual(['options']);
+      expect(toasts()).toBe('The room just changed. Click Start again once everyone is ready.');
+      await app.startOnlineRoomMatch();
+      expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('start', expect.anything());
+    });
+
+    it('says that the sign-in is lost, and nothing of another start', async () => {
+      app.state.online.room.readyMap.Tanya = true;
+      mocks.sendLobbyCommand.mockImplementationOnce(async () => {
+        // The native half signs out, and then says why.
+        for (const error of [null, 'Session cursor expired']) {
+          app.applyLobbyStatus({
+            connected: false, streamMode: 'offline', lobbyUrl: 'https://lobby.vera20k.org', playerId: null, nickname: null,
+            account: false, features: [], motd: null, error,
+          });
+        }
+        throw refusal;
+      });
+      await app.startOnlineRoomMatch();
+      expect(toasts()).toBe('You were signed out. Sign in again to play online.');
     });
 
     it('lets a host start alone against the computer, but waits for a spectator', async () => {
@@ -372,11 +454,11 @@ describe('Host room settings', () => {
       mocks.sendLobbyCommand.mockClear();
       rm.members = [...rm.members, { name: 'Kai', flags: 0, player_id: 'Kai' }];
       await app.startOnlineRoomMatch();
-      expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('start', expect.anything());
       r.spectators = [{ ...r.seats[0], id: 'kai', name: 'Kai', isHost: false, isMe: false } as never];
       rm.mapStatusMap.Kai = 1;
       await app.startOnlineRoomMatch();
-      expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+      expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('start', expect.anything());
       rm.readyMap.Kai = true;
       await app.startOnlineRoomMatch();
       expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('start', expect.anything());
@@ -3822,7 +3904,7 @@ describe('Online Room Studio & protocol parity', () => {
     // Guest has NOT clicked Ready yet: Start must block BEFORE resolving random picks
     // so it never sends an auto-ready options revision.
     await app.startOnlineRoomMatch();
-    expect(mocks.sendLobbyCommand).not.toHaveBeenCalled();
+    expect(mocks.sendLobbyCommand.mock.calls).toEqual([['ping', {}]]);
     expect(r.seats[0].country).toBe('Random');
     expect(r.seats[1].country).toBe('Random');
 

@@ -177,9 +177,8 @@ impl LobbyManager {
             }
             return Ok(payload);
         }
-        // The lobby's `POST /v1/commands` returns already-pending unread events first
-        // (`pendingResponse`), queuing `watch_started` at the next cursor, and the concurrent
-        // WebSocket stream may consume it in parallel. Drain /v1/events and check recorded grants.
+        // The grant can also come behind the reply, or on the WebSocket stream, which records it.
+        // Drain /v1/events and check recorded grants.
         for _ in 0..8 {
             if let Some(payload) = {
                 let mut guard = self.session.lock().await;
@@ -662,17 +661,25 @@ impl LobbyManager {
             .await;
         if let Ok(r) = res {
             let st = r.status();
+            let body = r.text().await;
+            // An answer can hang past a sign-out, and says nothing about the next sign-in.
+            if self.session.lock().await.as_ref().is_none_or(|sess| sess.token != token) {
+                return Err("signed_out".to_string());
+            }
             if st == reqwest::StatusCode::UNAUTHORIZED {
                 *self.session.lock().await = None;
                 let status_ev = status_from_session(&None, &base, Some("Session expired".to_string()));
                 let _ = app.emit("lobby-status", &status_ev);
                 return Err("unauthorized".to_string());
             }
-            // `history_expired`: the lobby no longer has the news after this cursor.
+            // The lobby no longer has the news after this cursor.
             if st == reqwest::StatusCode::CONFLICT {
                 if let Some(mid) = active_match_id {
-                    if self.resume_match(app, &mid).await.is_ok() {
-                        return Ok(());
+                    match self.try_resume_match(app, &mid).await {
+                        Err(e) if !e.temporary => {}
+                        // Resumed, or the lobby is busy and the next poll asks again. It
+                        // takes no logout during a match.
+                        _ => return Ok(()),
                     }
                 }
                 // Outside an active match, or match resume failed: sign out, so that
@@ -687,13 +694,13 @@ impl LobbyManager {
                 return Err("cursor_expired".to_string());
             }
             if st == reqwest::StatusCode::UPGRADE_REQUIRED {
-                let txt = r.text().await.unwrap_or_default();
+                let txt = body.unwrap_or_default();
                 let err = extract_api_error(st, &txt);
                 emit_lobby_status_alert(app, st, &txt, &err);
                 return Ok(());
             }
             if st.is_success() {
-                if let Ok(parsed) = r.json::<Value>().await {
+                if let Some(parsed) = body.ok().and_then(|txt| serde_json::from_str(&txt).ok()) {
                     self.deliver_polled_frame(app, parsed).await;
                 }
             }

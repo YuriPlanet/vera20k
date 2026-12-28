@@ -685,7 +685,7 @@ impl LobbyManager {
 
         {
             let mut guard = self.session.lock().await;
-            if let Some(sess) = guard.as_mut() {
+            if let Some(sess) = guard.as_mut().filter(|sess| sess.token == token) {
                 if new_cursor > sess.cursor {
                     sess.cursor = new_cursor;
                 }
@@ -798,14 +798,26 @@ impl LobbyManager {
         app: &AppHandle<impl Runtime>,
         match_id: &str,
     ) -> Result<MatchResumeResponse, String> {
+        self.try_resume_match(app, match_id)
+            .await
+            .map_err(|e| e.message)
+    }
+
+    async fn try_resume_match(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        match_id: &str,
+    ) -> Result<MatchResumeResponse, CommandError> {
         let trimmed = match_id.trim();
         if trimmed.is_empty() {
-            return Err("Match ID is required to resume.".to_string());
+            return Err(CommandError::lasting("Match ID is required to resume."));
         }
         let (base, token, cursor) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Sign in to VERA 20000 Online before resuming a match.".to_string());
+                return Err(CommandError::lasting(
+                    "Sign in to VERA 20000 Online before resuming a match.",
+                ));
             };
             (sess.lobby_url.clone(), sess.token.clone(), sess.cursor)
         };
@@ -816,19 +828,27 @@ impl LobbyManager {
             .header(AUTHORIZATION, format!("Bearer {token}"))
             .send()
             .await
-            .map_err(|e| format!("Failed to reach /v1/match/resume: {e}"))?;
+            .map_err(|e| CommandError {
+                message: format!("Failed to reach /v1/match/resume: {e}"),
+                temporary: true,
+            })?;
         let status = res.status();
         let body = res.text().await.unwrap_or_default();
         if !status.is_success() {
-            return Err(extract_api_error(status, &body));
+            return Err(CommandError {
+                message: extract_api_error(status, &body),
+                temporary: temporary_status(status),
+            });
         }
-        let parsed: Value = serde_json::from_str(&body)
-            .map_err(|e| format!("Invalid /v1/match/resume JSON: {e}"))?;
-        let (resume, event) = parse_match_resume_response(&parsed, trimmed, cursor)?;
+        let parsed: Value = serde_json::from_str(&body).map_err(|e| {
+            CommandError::lasting(format!("Invalid /v1/match/resume JSON: {e}"))
+        })?;
+        let (resume, event) =
+            parse_match_resume_response(&parsed, trimmed, cursor).map_err(CommandError::lasting)?;
         let new_cursor = resume.cursor;
         {
             let mut guard = self.session.lock().await;
-            if let Some(sess) = guard.as_mut() {
+            if let Some(sess) = guard.as_mut().filter(|sess| sess.token == token) {
                 if new_cursor > sess.cursor {
                     sess.cursor = new_cursor;
                 }
