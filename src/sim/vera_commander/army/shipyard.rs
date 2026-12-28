@@ -3,6 +3,9 @@ use super::*;
 use crate::rules::object_type::FactoryType;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
 
+/// Enemies tried per yard and think for one its ships could fire on.
+const MOST_TARGETS: usize = 32;
+
 pub(in super::super) fn select_primary_yard(
     sim: &Simulation,
     view: &View,
@@ -41,7 +44,7 @@ pub(in super::super) fn select_primary_yard(
             let from = zone_cell(sim, MovementZone::Water, yard.cell)?;
             let sea = reach_at(sim, MovementZone::Water, from)?;
             let mut exposed = false;
-            let mut nearest = None;
+            let mut near = Vec::new();
             for target in &view.seen {
                 let Some(t) = profiles.get(target.type_id) else {
                     continue;
@@ -68,13 +71,18 @@ pub(in super::super) fn select_primary_yard(
                 } else {
                     continue;
                 };
-                if !target.invulnerable
-                    && nearest.is_none_or(|d| dist < d)
-                    && reaches(sim, sea, target.cell, range.clamp(2, 32))
-                {
-                    nearest = Some(dist);
+                if !target.invulnerable {
+                    near.push((dist, target.cell, range.clamp(2, 32)));
                 }
             }
+            // Each miss searches the whole range round the target, so try
+            // only the nearest ones.
+            near.sort_unstable();
+            let nearest = near
+                .into_iter()
+                .take(MOST_TARGETS)
+                .find(|&(_, cell, range)| reaches(sim, sea, cell, range))
+                .map(|(dist, _, _)| dist);
             Some((
                 exposed,
                 nearest? + if primary(yard.id) { 0 } else { 4 },

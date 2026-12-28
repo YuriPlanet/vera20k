@@ -2039,7 +2039,7 @@ fn think_with_cache(
                     && crate::sim::commander_bridge::safe_shore_power(rules, ty)
                     && !site_failed(house, plant)
                     && view.own.iter().filter(|u| sim.interner().resolve(u.type_id) == ty.id).count() < 4
-                    && crate::sim::commander_bridge::planned_sea(sim, rules, owner, ty, false, &state.memory).is_some())
+                    && crate::sim::commander_bridge::planned_sea(sim, rules, owner, ty, false, &state.memory) == Some(true))
                     .then_some(plant)
             }
             _ => None,

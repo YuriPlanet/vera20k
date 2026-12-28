@@ -999,8 +999,8 @@ pub(crate) fn wants_expansion_mcv(
     //    `RepairableReach=` its land reach already counts walls and bridges).
     let blocked = tuning.next_gen && money >= 6000 && own_army_value >= 4000
         && blocked_shipyard(sim, rules, view);
-    if (blocked || !land_reach && !yard_can_build_naval(sim, rules, view.owner))
-        && naval_yards == 0
+    if naval_yards == 0
+        && (blocked || !land_reach && !yard_can_build_naval(sim, rules, view.owner))
         && (money >= 2_000 || view.frame >= 3_000)
         && (blocked || !tuning.shore_check
             || tuning.repairable_reach

@@ -3228,6 +3228,8 @@ pub(crate) fn shore_yard_site(
                     else {continue};
                     (z,r)
                 };
+                // A power plant only bridges the way to a sea worth sailing.
+                if !ty.naval && !targets.contains(&z) { continue; }
                 let useful = targets.contains(&z) && !covered.contains(&z);
                 let home = (cx-i32::from(origin.0)).abs()+(cy-i32::from(origin.1)).abs();
                 let active = ty.naval && targets.contains(&z) && covered.contains(&z);
