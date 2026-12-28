@@ -85,7 +85,7 @@ pub(crate) fn wants_boat(
     })
 }
 
-pub(super) fn dispatch<'a>(
+pub(super) fn dispatch_collectors<'a>(
     sim: &Simulation,
     view: &View,
     profiles: &Profiles,

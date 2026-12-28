@@ -2268,7 +2268,7 @@ pub(crate) fn think_keeping(
     // Reserve an empty collector before assigning new ferry trips. Existing
     // trips, island expansion and home defense always keep their units.
     if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
-        let collectors = pickups::dispatch(
+        let collectors = pickups::dispatch_collectors(
             sim, view, profiles, state, orders,
             walkers.iter().chain(&transports).chain(&naval).copied()
                 .filter(|u| !defenders.iter().any(|d| d.id == u.id))

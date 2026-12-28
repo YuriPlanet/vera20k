@@ -620,7 +620,7 @@ fn a_sailing_ship_can_pick_up_a_water_crate_but_keeps_a_local_fight_or_repair() 
         let target = if kind == MOVE {cell_key((33,38))} else {101};
         state.orders.insert(ship.id,LastOrder {kind,target,frame:view.frame});
         let mut orders = Orders::new(view.owner,0,view.frame);
-        pickups::dispatch(&a.sim,&view,&a.profiles,&mut state,&mut orders,
+        pickups::dispatch_collectors(&a.sim,&view,&a.profiles,&mut state,&mut orders,
             [&ship].into_iter(),&[(33,38)],true)
     };
     assert_eq!(run(ATTACK,24,MissionType::Attack),vec![91]);
@@ -640,7 +640,7 @@ fn crate_runs_respect_water_islands_and_passengers() {
         let mut view = a.view();
         view.frame = frame;
         let mut orders = Orders::new(view.owner, u64::from(frame), frame);
-        let sent = crate::sim::vera_commander::army::pickups::dispatch(
+        let sent = crate::sim::vera_commander::army::pickups::dispatch_collectors(
             &a.sim,
             &view,
             &a.profiles,
@@ -691,7 +691,7 @@ fn crate_runs_use_live_overlay_flags_and_take_the_nearest_free_unit() {
         a.sim.overlay_cell_mut_for_test(20, 30).overlay_id =
             a.rules.overlay_registry().id_for_name(name);
         let mut orders = Orders::new(view.owner, 100, 100);
-        let sent = crate::sim::vera_commander::army::pickups::dispatch(
+        let sent = crate::sim::vera_commander::army::pickups::dispatch_collectors(
             &a.sim,
             &view,
             &a.profiles,
@@ -748,7 +748,7 @@ fn crate_runs_allow_short_detours_from_a_post_or_an_empty_ore_run() {
             let mut unit = a.own(92, "TANK", kind, (20, 30));
             unit.mission = Some(mission);
             let mut orders = Orders::new(view.owner, 100, 100);
-            let sent = crate::sim::vera_commander::army::pickups::dispatch(
+            let sent = crate::sim::vera_commander::army::pickups::dispatch_collectors(
                 &a.sim, &view, &a.profiles, &mut state, &mut orders,
                 [&unit].into_iter(), &[(x, 30)], false,
             );
@@ -770,7 +770,7 @@ fn remote_crates_prefer_a_teleporter_but_local_units_still_win() {
     assert!(crate::sim::vera_commander::army::reach_of(&a.sim, &a.profiles, &runner).is_some(), "runner reach");
     for (cell, winner) in [((26,30),95), ((21,30),93)] {
         let mut orders = Orders::new(view.owner, 0, 0);
-        let sent = crate::sim::vera_commander::army::pickups::dispatch(&a.sim, &view, &a.profiles,
+        let sent = crate::sim::vera_commander::army::pickups::dispatch_collectors(&a.sim, &view, &a.profiles,
             &mut ArmyState::default(), &mut orders, [&scout, &runner, &walker].into_iter(), &[cell], false);
         assert_eq!(sent, vec![winner]);
     }
@@ -786,7 +786,7 @@ fn nearby_bonus_is_a_short_detour_from_a_routine_move() {
     unit.mission = Some(MissionType::AttackMove);
     let mut state=ArmyState::default();
     let mut orders=Orders::new(view.owner,100,100);
-    let sent=crate::sim::vera_commander::army::pickups::dispatch(&a.sim,&view,&a.profiles,
+    let sent=crate::sim::vera_commander::army::pickups::dispatch_collectors(&a.sim,&view,&a.profiles,
         &mut state,&mut orders,[&unit].into_iter(),&[(22,30)],true);
     assert_eq!(sent,vec![92]);
 }
