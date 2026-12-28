@@ -68,6 +68,7 @@ pub(super) struct WorldInstances {
     /// (`render::smudge::VisibleSmudges::cuts`).
     pub smudge_cuts: Vec<u32>,
     pub bridge_body_shadow: Vec<SpriteInstance>,
+    pub bridge_shadow_z: Vec<crate::render::tactical_draw_plan::RenderZPolicy>,
     /// Actual particle pieces observed by the existing map diagnostic policy.
     pub particle_draws: Option<Vec<instances::ParticleDrawObservation>>,
     /// PixelFX water/ore sparkles — 1-pixel cell dots emitted per frame.
@@ -382,9 +383,9 @@ pub(super) fn build_world_instances(
     cell_bodies.clear();
     let mut cell_body_draws = Vec::new();
     instances::submit_cell_body_sweep(bodies, &mut cell_bodies, &mut cell_body_draws);
-    // The shadow sweep keeps the same cell order; accepted pixels write Z.
+    // Retain each shadow's depth policy in sweep order.
     let mut bridge_body_shadow: Vec<SpriteInstance> = Vec::new();
-    instances::bridges::build_bridge_shadow_instances(
+    let bridge_shadow_z = instances::bridges::build_bridge_shadow_instances(
         platform,
         config,
         renderer,
@@ -1229,6 +1230,7 @@ pub(super) fn build_world_instances(
         smudge,
         smudge_cuts,
         bridge_body_shadow,
+        bridge_shadow_z,
         particle_draws,
         cell_sparkles,
         spans: WorldSpans {

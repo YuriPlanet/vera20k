@@ -387,7 +387,7 @@ pub(crate) fn build_bridge_shadow_instances_inner(
     sw: f32,
     sh: f32,
     out: &mut Vec<SpriteInstance>,
-) {
+) -> Vec<RenderZPolicy> {
     // 0047F510 pairs the stencil's projection level with its Z adjustment.
     // For a raised bridge, use the same base as the body for both terms so
     // adjoining stencils align while keeping the native per-row depth test.
@@ -432,6 +432,7 @@ pub(crate) fn build_bridge_shadow_instances_inner(
                 sprite,
                 None,
                 level,
+                RenderZPolicy::ReadWrite,
             ))
         })
         .collect();
@@ -450,6 +451,9 @@ pub(crate) fn build_bridge_shadow_instances_inner(
                 sprite,
                 None,
                 level,
+                // This projection originates four levels below the deck.
+                // Storing its Z can hide units on the lower bridge or ground.
+                RenderZPolicy::ReadOnly,
             ))
         }),
     );
@@ -542,12 +546,13 @@ pub(crate) fn build_bridge_shadow_instances_inner(
             sprite,
             proxy,
             cell.level,
+            RenderZPolicy::ReadWrite,
         ));
     }
     // Tactical6D70D0 -> 47FDE0 -> 421B60 requires positive intersection.
     // A crate uses the same forced-data0 crop for this gate and drawing;
     // rubble additionally has an independent overlay-image proxy.
-    cells.retain(|&(_, [sx, sy], spr, proxy, _)| {
+    cells.retain(|&(_, [sx, sy], spr, proxy, _, _)| {
         let intersects_view = |entry: &OverlaySpriteEntry| {
             let x = sx + TILE_WIDTH / 2.0 + entry.offset_x;
             let y = sy + TILE_HEIGHT / 2.0 + entry.offset_y;
@@ -562,8 +567,14 @@ pub(crate) fn build_bridge_shadow_instances_inner(
     // X within each (0x006D7006/0x006D700F). Neither elevation, atlas frame
     // nor the compatibility depth scalar owns the order in which an overlap
     // reads the previous color and Z stores. Break same-cell ties by elevation.
-    cells.sort_by_key(|(cell, _, _, _, level)| (cell_sweep_key(cell.rx, cell.ry), *level as i8));
-    for (_, [sx, sy], spr, _, level) in cells {
+    cells.sort_by_key(|(cell, _, _, _, level, _)| (cell_sweep_key(cell.rx, cell.ry), *level as i8));
+    // Native-only maps use the uniform read/write path without allocating.
+    let mixed = terrain.bridge_spans().is_some();
+    let mut policies = Vec::with_capacity(if mixed { cells.len() } else { 0 });
+    for (_, [sx, sy], spr, _, level, policy) in cells {
+        if mixed {
+            policies.push(policy);
+        }
         let position = [
             sx + TILE_WIDTH / 2.0 + spr.offset_x,
             sy + TILE_HEIGHT / 2.0 + spr.offset_y,
@@ -583,6 +594,7 @@ pub(crate) fn build_bridge_shadow_instances_inner(
             ..Default::default()
         });
     }
+    policies
 }
 
 pub(crate) fn build_bridge_shadow_instances(
@@ -595,19 +607,19 @@ pub(crate) fn build_bridge_shadow_instances(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
     out: &mut Vec<SpriteInstance>,
-) {
+) -> Vec<RenderZPolicy> {
     let Some(sim) = match_state
         .sim_runtime
         .presentation()
         .map(|rt| &rt.simulation)
     else {
-        return;
+        return Vec::new();
     };
     let Some(terrain) = sim.resolved_terrain() else {
-        return;
+        return Vec::new();
     };
     let Some(atlas) = match_state.match_presentation.atlases().bridge_atlas() else {
-        return;
+        return Vec::new();
     };
     let (origin_y, world_height) = match_state
         .match_presentation
@@ -684,16 +696,17 @@ pub(crate) fn build_bridge_shadow_instances(
     };
     let start = out.len();
     let entries: Vec<_> = overlays.entries_in(window).filter(shown).copied().collect();
-    build(window, &entries, out);
+    let policies = build(window, &entries, out);
     if cfg!(debug_assertions) && window != CellWindow::Whole {
         let entries: Vec<_> = overlays.iter().filter(shown).copied().collect();
         let mut whole = Vec::new();
-        build(CellWindow::Whole, &entries, &mut whole);
+        assert_eq!(policies, build(CellWindow::Whole, &entries, &mut whole));
         assert!(
             bytemuck::cast_slice::<_, u8>(&out[start..]) == bytemuck::cast_slice::<_, u8>(&whole),
             "the shadow window changed the shadow sweep"
         );
     }
+    policies
 }
 
 #[cfg(all(test, tests_app_presentation_instances))]
@@ -750,7 +763,7 @@ mod tests {
                 1000.,
                 &mut bodies,
             );
-            build_bridge_shadow_instances_inner(
+            let policies = build_bridge_shadow_instances_inner(
                 CellWindow::Whole,
                 &t,
                 &atlas,
@@ -769,6 +782,7 @@ mod tests {
             );
             assert_eq!(bodies.len(), count);
             assert_eq!(shadows.len(), count);
+            assert_eq!(policies, vec![RenderZPolicy::ReadOnly; count]);
             let shared: Vec<_> = bodies.iter().filter(|b| b.cell == (16, 16)).collect();
             assert_eq!(shared.len(), count - 12);
             if count == 14 {

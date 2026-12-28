@@ -9,6 +9,65 @@ use crate::render::terrain_draw::TerrainDrawRenderer;
 use crate::render::terrain_draw_gpu_tests::{Gpu, camera, clear, encoded, sprite};
 
 #[test]
+#[ignore = "requires a GPU for mixed native and elevated bridge shadow readback"]
+fn elevated_bridge_shadow_darkens_without_hiding_the_lower_deck() {
+    use crate::render::tactical_draw_plan::RenderZPolicy::{ReadOnly, ReadWrite};
+    let gpu = Gpu::new();
+    let size = [64, 2];
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+    batch.write_camera(&gpu.queue, camera(size));
+    let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
+    let color = gpu.target(size, format);
+    let cv = color.create_view(&Default::default());
+    let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
+    let dv = depth.create_view(&Default::default());
+    terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
+    let texture =
+        batch.create_texture_on_device(&gpu.device, &gpu.queue, &[0, 0, 0, 128], 1, 1, Some(&[1]));
+    // A level-12 deck projects from level 8. The lower deck (4) must
+    // retain its depth so the vehicle pass can still draw on it.
+    let lower = (DEFAULT_Z - 62) as u16;
+    let instances = [0., 1., 2.].map(|x| sprite([x, 0.], [1., 1.], -122.));
+    let mut pool = InstanceBufferPool::new();
+    pool.upload_on_device(&gpu.device, &gpu.queue, "mixed-shadows", &instances);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    clear(
+        &mut encoder,
+        &cv,
+        &dv,
+        lower,
+        wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+    );
+    draw_bridge_shadows(
+        &mut encoder,
+        &cv,
+        &dv,
+        &mut terrain,
+        [0, 0, size[0], size[1]],
+        &batch,
+        pool.get("mixed-shadows"),
+        &instances,
+        &[ReadWrite, ReadOnly, ReadWrite],
+        Some(&texture),
+    );
+    let reads = [
+        gpu.read(&mut encoder, &color),
+        gpu.read(&mut encoder, &depth),
+    ];
+    let output = gpu.finish(encoder, &reads, size);
+    let z = |i: usize| {
+        stored_z(f32::from_le_bytes(
+            output[1][4 * i..4 * i + 4].try_into().unwrap(),
+        ))
+    };
+    assert!(z(0) < lower && z(2) == z(0));
+    assert_eq!(z(1), lower);
+    assert_ne!(&output[0][4..8], &[255; 4]);
+    assert_eq!(&output[0][4..8], &output[0][..4]);
+}
+
+#[test]
 #[ignore = "requires GPU; actual bridge dispatch, native signed depth stores and repeated overlap"]
 fn bridge_shadow_submission_matches_native_color_depth_and_repeat() {
     // 0047F510 flags 0x4601 select Convert +0x114 -> 00497390, the
@@ -89,6 +148,7 @@ fn bridge_shadow_submission_matches_native_color_depth_and_repeat() {
                     &batch,
                     pool.get("bridge-shadow-test"),
                     &instances,
+                    &[],
                     Some(&texture),
                 );
                 let reads = [
@@ -510,22 +570,25 @@ impl RetailBridgeFixture {
         // independently zero. Do not use viewport Y as a second depth bias.
         let (mut instances, mut draws) = (Vec::new(), Vec::new());
         match kind {
-            BridgeFrameKind::Shadow => build_bridge_shadow_instances_inner(
-                crate::render::cell_window::CellWindow::Whole,
-                &terrain,
-                atlas,
-                &self.names,
-                &overlay_entries,
-                Some(&live_grid),
-                (is_rubble || is_crate).then_some(&self.registry),
-                is_rubble.then_some((&self.rules, &interner)),
-                camera.world_origin_y,
-                camera.world_height,
-                camera.camera_pos[0],
-                camera.camera_pos[1],
-                size[0] as f32,
-                size[1] as f32,
-                &mut instances,
+            BridgeFrameKind::Shadow => assert!(
+                build_bridge_shadow_instances_inner(
+                    crate::render::cell_window::CellWindow::Whole,
+                    &terrain,
+                    atlas,
+                    &self.names,
+                    &overlay_entries,
+                    Some(&live_grid),
+                    (is_rubble || is_crate).then_some(&self.registry),
+                    is_rubble.then_some((&self.rules, &interner)),
+                    camera.world_origin_y,
+                    camera.world_height,
+                    camera.camera_pos[0],
+                    camera.camera_pos[1],
+                    size[0] as f32,
+                    size[1] as f32,
+                    &mut instances,
+                )
+                .is_empty()
             ),
             BridgeFrameKind::Body => {
                 let mut bodies = Vec::new();
@@ -702,6 +765,7 @@ fn retail_bridge_caller_matches_native_color_and_depth_attachments() {
                 &batch,
                 pool.get("bridge-native-row"),
                 &instances,
+                &[],
                 Some(atlas.texture.for_shadow()),
             );
             let reads = [
@@ -857,6 +921,7 @@ fn assert_native_shadow_rows(
             batch,
             pool.get("cell-shadow-native-row"),
             &instances,
+            &[],
             Some(atlas.texture.for_shadow()),
         );
         let reads = [
@@ -1218,6 +1283,7 @@ fn retail_high_bridge_damage_and_repair_reach_shadow_pixels() {
                 &batch,
                 pool.get("bridge-live"),
                 &instances,
+                &[],
                 Some(atlas.texture.for_shadow()),
             );
             let reads = [

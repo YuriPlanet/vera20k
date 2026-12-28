@@ -63,6 +63,7 @@ pub(super) struct DrawPassData<'a> {
     /// Per smudge, the terrain tiles drawn before it.
     pub smudge_cuts: &'a [u32],
     pub bridge_shadows: &'a [SpriteInstance],
+    pub bridge_shadow_z: &'a [RenderZPolicy],
     pub object_layers: &'a [super::draw_plan_lowering::ObjectLayerPass; 5],
     pub fogged_objects: &'a super::draw_plan_lowering::ObjectLayerPass,
     pub building_status_text:
@@ -763,8 +764,8 @@ pub(super) fn dispatch_draw_passes<S>(
             .note_external_passes(encoder, 1);
     }
 
-    // Overlay shadows use native destination halving and read/write Z after
-    // all overlay bodies.
+    // Shadows halve the destination after overlay bodies. Only native
+    // overlays also store the shadow depth.
     if !data.bridge_shadows.is_empty() {
         draw_bridge_shadows(
             encoder,
@@ -775,6 +776,7 @@ pub(super) fn dispatch_draw_passes<S>(
             &renderer.batch_renderer,
             pool.get("overlay_bridge_body_shadow"),
             data.bridge_shadows,
+            data.bridge_shadow_z,
             match_state
                 .match_presentation
                 .atlases()
@@ -2329,12 +2331,14 @@ pub(crate) fn draw_bridge_shadows(
     batch: &BatchRenderer,
     buffer: Option<(&wgpu::Buffer, u32)>,
     instances: &[SpriteInstance],
+    policies: &[RenderZPolicy],
     texture: Option<&BatchTexture>,
 ) -> crate::render::terrain_draw::TerrainBatchStats {
     let (Some((buffer, count)), Some(texture)) = (buffer, texture) else {
         return Default::default();
     };
     assert_eq!(count as usize, instances.len());
+    assert!(policies.is_empty() || policies.len() == instances.len());
     terrain.draw_span(
         encoder,
         color,
@@ -2347,7 +2351,10 @@ pub(crate) fn draw_bridge_shadows(
             |index| crate::render::terrain_draw::DestinationEditCommand {
                 index,
                 piece: crate::render::terrain_draw::TerrainPiece::Shadow,
-                render_z: RenderZPolicy::ReadWrite,
+                render_z: policies
+                    .get(index as usize)
+                    .copied()
+                    .unwrap_or(RenderZPolicy::ReadWrite),
                 atlas_slot: 0,
             },
         ),
