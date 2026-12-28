@@ -262,7 +262,24 @@ pub(super) fn dispatch<'a>(
             // A resumed Harvest means the previous detour was interrupted.
             state.orders.remove(&u.id);
         }
-        orders.move_to_exact(state, u, cell);
+        // A ground unit can finish the move one cell short. If the
+        // overlay is still live, walk through it to a legal cell beyond.
+        let beyond = if distance_sq(u.cell,cell)<=2 && !matches!(u.mission,Some(MissionType::Move))
+            && state.orders.get(&u.id).is_some_and(|o|o.kind==MOVE && o.target==cell_key(cell))
+        {
+            through(u.cell,cell).filter(|&c| reach_of(sim,profiles,u).is_some_and(|r|reaches(sim,r,c,0))
+                && !orders.blocks_ground_cell(c,u.kind==Kind::Infantry)
+                && !view.contacts().any(|e|profiles.get(e.type_id).is_some_and(|p|
+                    distance_sq(c,e.cell)<=(p.ground_range.clamp(0,100)+1).pow(2)
+                    && profiles.get(u.type_id).is_some_and(|h|p.rate_vs(h)>0))))
+        }else{None};
+        orders.move_to_exact(state, u, beyond.unwrap_or(cell));
+        if let Some(c)=beyond
+            && let Some(o)=state.orders.get_mut(&u.id)
+            && o.kind==MOVE && o.target==cell_key(c)
+        {
+            o.target=cell_key(cell);
+        }
         orders.hold(u.id);
         sent.push(u.id);
         claimed.push(cell);
@@ -281,4 +298,16 @@ pub(crate) fn remote_land(sim: &Simulation, rules: &RuleSet, view: &View, profil
             && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p|
                 p.hits_ground && distance_sq(cell, e.cell) <= (p.ground_range.clamp(0,100)+4).pow(2)))
     }).take(2).count()
+}
+
+fn through(from:Cell,cell:Cell)->Option<Cell>{
+    let axis=|u:u16,v:u16|u16::try_from(2*i32::from(v)-i32::from(u)).ok();
+    Some((axis(from.0,cell.0)?,axis(from.1,cell.1)?))
+}
+
+#[cfg(all(test,tests_sim_commander))]
+#[test]
+fn adjacent_crate_crossing_respects_map_edges(){
+    assert_eq!(through((93,131),(92,130)),Some((91,129)));
+    assert_eq!(through((1,1),(0,1)),None);
 }
