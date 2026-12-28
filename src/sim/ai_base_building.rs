@@ -3344,19 +3344,19 @@ pub(crate) fn gap_site(
             && !t.naval
             && !t.is_base_defense
             && !t.invisible_in_game
+            // A building that grants sight to all players can reveal
+            // its own position even while a field is running.
+            && !t.reveal_to_all
             && t.cost > 0
             && t.foundation.valid()
+            && let Some(cells) = gap_foundation(
+                test.terrain,
+                (building.position.rx(), building.position.ry()),
+                &t.foundation,
+            )
         {
-            let (x, y) = (
-                i32::from(building.position.rx()),
-                i32::from(building.position.ry()),
-            );
             assets.push(ExposedBuilding {
-                cells: t
-                    .foundation
-                    .cell_offsets()
-                    .map(|(dx, dy)| (x + i32::from(dx), y + i32::from(dy)))
-                    .collect(),
+                cells,
                 cost: t.cost,
             });
         }
@@ -3395,6 +3395,32 @@ pub(crate) fn gap_site(
         },
         |x, y| test.admits_cached(x, y, level, Some(&providers), walls.as_ref()),
     )
+}
+
+/// A building stays visible if any tile is visible. At odd elevations
+/// a tile can show through either of two cells on the shroud grid.
+fn gap_foundation(
+    terrain: &ResolvedTerrainGrid,
+    anchor: (u16, u16),
+    foundation: &crate::rules::foundation::Foundation,
+) -> Option<Vec<(i32, i32)>> {
+    let mut cells = Vec::new();
+    for (dx, dy) in foundation.cell_offsets() {
+        let at = (
+            anchor.0.checked_add_signed(dx)?,
+            anchor.1.checked_add_signed(dy)?,
+        );
+        let (first, second) = crate::sim::vision::cell_shroud_lattice(terrain, at);
+        for id in std::iter::once(first).chain(second) {
+            // A field cannot guarantee concealment on a missing map cell.
+            if let crate::map::cell_index::NativeCellIdentity::Dummy = id {
+                return None;
+            }
+            let (x, y) = terrain.native_cell_coord(id);
+            cells.push((i32::from(x), i32::from(y)));
+        }
+    }
+    (!cells.is_empty()).then_some(cells)
 }
 
 fn gap_search(
