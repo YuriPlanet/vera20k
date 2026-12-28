@@ -60,6 +60,22 @@ impl CheatRpcOwner {
         }
     }
 
+    /// A failed accept loop can leave a server handle behind. Retire its
+    /// address and outstanding copy request until the player starts again.
+    pub fn retire_exited_listener(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self
+            .server
+            .as_ref()
+            .is_some_and(CheatRpcServer::listener_exited)
+        {
+            self.stop();
+            self.disable_auto_start();
+            return true;
+        }
+        false
+    }
+
     pub fn auto_start_disabled(&self) -> bool {
         self.auto_start_disabled
     }

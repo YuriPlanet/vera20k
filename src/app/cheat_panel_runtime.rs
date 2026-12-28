@@ -151,6 +151,10 @@ fn sync_sim_and_drain(
     cheat_rpc: &mut CheatRpcOwner,
 ) -> bool {
     let panel_admitted = admitted(screen, facts, settings);
+    if cheat_rpc.retire_exited_listener() {
+        panel.set_status(tr("VERA:CheatRpcStopped"));
+        sync_rpc_endpoint_snapshot(panel, cheat_rpc);
+    }
     if !panel_admitted && cheat_rpc.is_running() {
         cheat_rpc.stop();
     }
