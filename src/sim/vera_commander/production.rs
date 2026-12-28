@@ -977,6 +977,10 @@ pub(crate) fn plan_with_roster(
         && p.speed>0 && p.hits_ground() && p.rate_vs_buildings()>0;
     let drain_count=view.army().filter(|u|profiles.get(u.type_id).is_some_and(mobile_drain)).count();
     let reserve=money.saturating_sub(situation.building_reserve);
+    // An island can have a large army and still have no local AA.
+    let alarm = (tuning.next_gen && tuning.air_defense && !tuning.turtle
+        && !situation.wants_mcv && !situation.save_for_mcv)
+        .then(|| super::army::air_alarm::incoming(view, profiles)).flatten().filter(|a| a.short);
     let air_expansion=tuning.next_gen && !tuning.turtle && reserve>=10000
         && !situation.save_for_mcv && !situation.wants_mcv && !situation.income_inactive
         && situation.approach != Approach::LastStand
@@ -1148,6 +1152,7 @@ pub(crate) fn plan_with_roster(
                 && !crosses_water(profile)
                 && (!situation.ferry || situation.ferry_full)
                 && army.value > home_army_most(situation)
+                && !alarm.as_ref().is_some_and(|a| a.mobile_cover(profile))
             {
                 continue;
             }
@@ -1330,6 +1335,10 @@ pub(crate) fn plan_with_roster(
             scored.push(entry);
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let interceptor = alarm.as_ref().filter(|_| kind == UnitChoiceKind::Unit)
+            .and_then(|a| scored.iter().position(|entry| profiles.get(entry.2)
+                .is_some_and(|p| p.cost <= money && a.mobile_cover(p))))
+            .map(|at| scored.remove(at).1);
         // Where the factory can build a unit it favors, only those.
         if !favored.is_empty() && scored.iter().any(|entry| favored.contains(&entry.2)) {
             scored.retain(|entry| favored.contains(&entry.2));
@@ -1412,7 +1421,7 @@ pub(crate) fn plan_with_roster(
                 }
             }
         }
-        let raiding_air = (kind == UnitChoiceKind::Unit && air_expansion && !prep && transport.is_none())
+        let raiding_air = (kind == UnitChoiceKind::Unit && air_expansion && interceptor.is_none() && !prep && transport.is_none())
             .then(||scored.iter().position(|entry| profiles.get(entry.2).is_some_and(|p| mobile_drain(p)
                 && p.cost > 0 && (drain_count < 6 || reserve >= 20000 || drain_count < (reserve / p.cost) as usize))))
             .flatten().map(|at| scored.remove(at).1);
@@ -1470,6 +1479,7 @@ pub(crate) fn plan_with_roster(
             .chain(spy)
             .chain(detector)
             .chain(repairer)
+            .chain(interceptor)
             .chain(transport)
             .chain(raiding_air)
             .chain(priority_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))

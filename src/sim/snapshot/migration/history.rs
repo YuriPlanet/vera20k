@@ -1365,6 +1365,12 @@ const HISTORY: &[Writer] = &[
         after: &[0xCD3E_903F, 0xEC49_47C1],
         adds: &[],
     },
+    // Existing saves start without deployed naval formations.
+    Writer {
+        layout: 0x8E09_5012,
+        after: &[0xAE2F_0189],
+        adds: &[Fields("ArmyState", &["naval_waves"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

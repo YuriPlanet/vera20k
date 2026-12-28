@@ -105,7 +105,11 @@ pub(super) fn firing(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &
             return false;
         }
     }
+    // A stale torpedo chase must not monopolize a dual-purpose hull
+    // just because the shore weapon could have reached that far.
     (e.kind.building() || e.kind == Kind::Naval)
+        && (e.kind != Kind::Naval || gun.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE
+            || contacts::in_range(sim,rules,ship,e))
         && !crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
         && objective::damage_in_reach(sim, ship, gun, e, target, distance_sq(ship.cell, e.cell)) > 0
 }
@@ -224,8 +228,8 @@ pub(super) fn respond(
                 let r = gun.ground_range.clamp(1, 32);
                 // Bombardment ships may return fire, but should not cross
                 // the sea chasing a moving escort instead of hitting shore.
-                if d > r * r && (r >= crate::sim::ai_tower_caps::SIEGE_RANGE
-                    || unsafe_screen_chase(gun, p)) {
+                if (r >= crate::sim::ai_tower_caps::SIEGE_RANGE && !contacts::in_range(sim,rules,s,e))
+                    || (d > r * r && unsafe_screen_chase(gun, p)) {
                     return false;
                 }
                 gun.rate_vs(p) > 0 && (d <= r * r || strikes::firing_water(s.cell, e.cell, r,

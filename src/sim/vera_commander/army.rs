@@ -45,7 +45,9 @@ pub(super) mod shipyard;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 pub(crate) mod counterbattery;
+mod contacts;
 pub(crate) mod flotilla;
+pub(crate) mod air_alarm;
 pub(crate) mod sonar;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
@@ -1460,6 +1462,9 @@ pub(crate) fn think_keeping(
     if tuning.next_gen {
         lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
+        if !tuning.turtle && tuning.air_defense {
+            air_alarm::intercept(sim, view, profiles, state, orders, &mut resting);
+        }
     }
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
@@ -1535,6 +1540,7 @@ pub(crate) fn think_keeping(
             }
         }
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval);
+        contacts::engage(sim, rules, view, profiles, state, orders, &naval);
         counterbattery::coastal_support(sim, rules, view, profiles, state, orders, &naval, &walkers);
         flotilla::assemble(sim, rules, view, profiles, state, orders, &mut naval);
     }

@@ -2083,7 +2083,8 @@ fn think_with_cache(
             towers.limit_to_grid(power, sim.session().binary_frame());
         }
         if !towers.anti_air_room()
-            || (towers.air.salvo == 0 && towers.air.value <= anti_air_defenses(&view, profiles))
+            || (towers.air.salvo == 0 && towers.air.value <= anti_air_defenses(&view, profiles)
+                && army::air_alarm::incoming(&view, profiles).is_none())
         {
             return None;
         }
