@@ -109,7 +109,9 @@ pub(crate) fn prepare(
                         && !bridges::deck_at(sim, b.cell)
                         && b.forecast(sim, rules, u.id).is_some_and(|d| d >= u.hp);
                 }
-                infantry
+                // Underwater armor can hide the threat in the damage
+                // forecast. Leave the impact area even at full health.
+                infantry || profiles.get(u.type_id).is_some_and(|p| p.naval)
                     || b.forecast(sim, rules, u.id)
                         .is_some_and(|d| d >= u.hp - u.hp / 3)
             });
@@ -130,7 +132,7 @@ pub(crate) fn prepare(
             let Some(p) = profiles.get(u.type_id) else {
                 continue;
             };
-            if p.speed <= 0 || p.naval || p.flies {
+            if p.speed <= 0 || p.flies {
                 continue;
             }
             let Some(zone) = reach_of(sim, profiles, u) else {
@@ -202,7 +204,7 @@ fn only_launched_missiles_preempt_orders_and_only_lethal_payloads_sell() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::projectile::{ProjectilePayload, ProjectileTarget};
     let mut rules=RuleSet::from_ini(&clear_ground_ini(
-        "[VehicleTypes]\n0=LIGHT\n1=HEAVY\n[InfantryTypes]\n0=WALK\n[BuildingTypes]\n0=SITE\n1=FORT\n\
+        "[VehicleTypes]\n0=LIGHT\n1=HEAVY\n2=DIVER\n[Water]\nFloat=100%\n[DIVER]\nNaval=yes\nUnderwater=yes\nMovementZone=Water\nSpeedType=Float\nStrength=1400\nSpeed=6\n[InfantryTypes]\n0=WALK\n[BuildingTypes]\n0=SITE\n1=FORT\n\
         [LIGHT]\nSpeed=6\nStrength=300\nPrimary=NukePayload\n[HEAVY]\nSpeed=4\nStrength=1200\n\
         [WALK]\nSpeed=4\nStrength=900\n[SITE]\nStrength=100\nCost=500\n[FORT]\nStrength=1500\nCost=700\n\
         [Warheads]\n0=BURST\n1=LIFT\n[LIFT]\nNukeMaker=yes\n\
@@ -223,6 +225,9 @@ fn only_launched_missiles_preempt_orders_and_only_lethal_payloads_sell() {
                 .unwrap()
         }
     });
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 64,
+        (25..45).flat_map(|x| (12..36).map(move |y| (x,y))));
+    let diver = sim.spawn_object("DIVER", "Russians", 26, 22, 0, &rules).unwrap();
     let profiles = Profiles::new(sim.interner(), &rules);
     let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     let mut state = ArmyState::default();
@@ -273,7 +278,10 @@ fn only_launched_missiles_preempt_orders_and_only_lethal_payloads_sell() {
         state.orders.clear();
         result.apply(&mut state, &mut groups);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].len(), n + 1);
+        assert_eq!(groups[0].len(), n + 2);
+        let to = decode_cell_key(state.orders[&diver].target);
+        assert!(distance_sq(to, (22,22)) > 36);
+        assert!(reach_at(&sim, MovementZone::Water, to).is_some());
         for id in [light, walk] {
             assert!(distance_sq(decode_cell_key(state.orders[&id].target), (22, 22)) > 36);
         }
