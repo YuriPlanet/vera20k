@@ -105,7 +105,14 @@ impl Crossing<'_> {
 
     // The rally is an area. If its center is covered, look for a safe
     // ramp in the same home land component before routing out to sea.
-    fn home_ramp(&self, ship: &Own, rally: (u16, u16), orders: &Orders<'_>, previous: Option<(u16, u16)>) -> Option<(u16, u16)> {
+    fn home_ramp(
+        &self,
+        ship: &Own,
+        rally: (u16, u16),
+        orders: &Orders<'_>,
+        previous: Option<(u16, u16)>,
+        delayed: bool,
+    ) -> Option<(u16, u16)> {
         let land = reach_at(self.sim, MovementZone::Normal, rally)?;
         let reach = reach_of(self.sim, self.profiles, ship)?;
         let usable = |at| {
@@ -120,14 +127,23 @@ impl Crossing<'_> {
         // danger. Check the remaining tiles before sending it back to sea.
         let hull = self.profiles.get(ship.type_id)?;
         let fire = self.dangers.fire_at(self.profiles, hull);
-        let escape = |at| {
-            usable(at) && !self.exposed(at)
+        let escape = |at, limit| {
+            usable(at) && (limit > 0 || !self.exposed(at))
                 && !self.bases.iter().any(|&b| distance_to_way_sq(b, ship.cell, at) <= 25)
-                && self.dangers.lost_along(&fire, i64::from(ship.hp), 40, ship.cell, at) == Some(0)
+                && self.dangers.lost_along(&fire, i64::from(ship.hp), 40, ship.cell, at).is_some_and(|lost| lost <= limit)
         };
-        previous.filter(|&at| escape(at))
+        previous.filter(|&at| escape(at, 0))
             .or_else(|| ramp_near(rally, clear))
-            .or_else(|| ramp_near(rally, escape))
+            .or_else(|| ramp_near(rally, |at| escape(at, 0)))
+            // If every approach is covered, use the same damage budget
+            // as an outbound crossing instead of circling under fire.
+            .or_else(|| {
+                if !delayed {
+                    return None;
+                }
+                previous.filter(|&at| escape(at, 200))
+                    .or_else(|| ramp_near(rally, |at| escape(at, 200)))
+            })
     }
 
     fn turn(&self, ship: &Own, goal: (u16, u16), returning: bool) -> Option<Vec<(u16, u16)>> {
@@ -748,7 +764,7 @@ fn sail(
                         && c.started >= trip.frame && frame.saturating_sub(c.progress) < 180)
                     .and_then(|c| c.turns.last().copied())
                     .filter(|&at| distance_sq(at, rally) <= 64);
-                s.home_ramp(transport, rally, orders, previous)
+                s.home_ramp(transport, rally, orders, previous, frame.saturating_sub(trip.frame) >= 600)
             });
         if safety.is_some() && trip.leg == Leg::Landing && transport.passengers > 0
             && transport.mission == Some(MissionType::Unload)
@@ -764,7 +780,9 @@ fn sail(
         let mut steer = |s: &Crossing<'_>, goal, duty, turns| {
             let reach = reach_of(s.sim, s.profiles, transport);
             lifecycle::follow(state, transport, duty, goal, frame, trip.frame, turns,
-                |at| reach.is_some_and(|r| reaches(s.sim, r, at, 0)) && s.clear_leg(transport, at))
+                |at| reach.is_some_and(|r| reaches(s.sim, r, at, 0))
+                    && (duty != Duty::ReturnToPort || ramp.is_none() || ramp == Some(at))
+                    && s.clear_leg(transport, at))
         };
         let outbound = safety.zip(landing).filter(|_|matches!(trip.leg,Leg::Crossing|Leg::Landing)
             && transport.passengers>0).map(|(s,goal)| {
