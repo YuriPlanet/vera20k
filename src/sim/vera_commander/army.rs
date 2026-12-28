@@ -1474,7 +1474,7 @@ pub(crate) fn think_keeping(
         state.repulses.clear();
     }
     let dangers = if tuning.routes {
-        dangers_buf.rebuild(view, memory, profiles, &state.repulses, tuning.next_gen && tuning.air_routes);
+        dangers_buf.rebuild(view, memory, profiles, &state.repulses);
         Some(&*dangers_buf)
     } else {
         None

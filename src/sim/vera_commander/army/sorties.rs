@@ -145,11 +145,7 @@ pub(super) fn plan<'a>(
     let mut support_strike: Option<StrikePlan<'a>> = None;
     let push = support::Push::current(view,state,profiles,tuning);
     for &(_, object, worth, sortie, profile) in options.iter().take(PLAN_TARGETS) {
-        // Reacquire a moving target at each turn before committing the attack.
-        let detour = tuning.next_gen && !object.kind.building()
-            && dangers.lost_along(&fire, air_hp, JET_TILE_FRAMES, from, object.cell)
-                .is_some_and(|loss| loss > 0);
-        let way = if detour || object.kind.building() {
+        let around = || {
             route::find_paced(
                 sim,
                 dangers,
@@ -161,14 +157,25 @@ pub(super) fn plan<'a>(
                 object.cell,
                 &[],
             )
+        };
+        let way = if object.kind.building() {
+            around()
         } else {
-            dangers
+            // A unit moves: the strike is sent straight at it where nothing
+            // fires on the way, else around the fire where a way is found.
+            // Each turn aims at where the unit is by then.
+            let straight = dangers
                 .lost_along(&fire, air_hp, JET_TILE_FRAMES, from, object.cell)
                 .map(|lost| Way {
                     turns: vec![object.cell],
                     lost,
                     ..Way::default()
-                })
+                });
+            if tuning.next_gen && straight.as_ref().is_some_and(|way| way.lost > 0) {
+                around().or(straight)
+            } else {
+                straight
+            }
         };
         let Some(way) = way else {
             continue;

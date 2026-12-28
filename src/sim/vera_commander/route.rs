@@ -112,27 +112,8 @@ impl Dangers {
         repulses: &[Repulse],
     ) -> Self {
         let mut dangers = Self::default();
-        dangers.rebuild(view, memory, profiles, repulses, false);
+        dangers.rebuild(view, memory, profiles, repulses);
         dangers
-    }
-
-    // Strategic sightings omit supporting formation members. Their
-    // weapons still cover individual cells on an aircraft's route.
-    fn add_grouped_aa(&mut self, view: &View, profiles: &Profiles) {
-        for enemy in view.formation_members() {
-            if let Some(p) = profiles.get(enemy.type_id)
-                && enemy.kind.fights() && p.hits_air() && !p.airport_bound
-            {
-                self.add(Threat {
-                    cell: enemy.cell,
-                    type_id: enemy.type_id,
-                    hp: enemy.hp,
-                    defense: false,
-                    repulse: false,
-                    cargo: Vec::new(),
-                }, p.air_range + MARGIN);
-            }
-        }
     }
 
     /// Rebuilds the threat grid in place, reusing allocated backing buffers
@@ -143,7 +124,6 @@ impl Dangers {
         memory: &Memory,
         profiles: &Profiles,
         repulses: &[Repulse],
-        grouped_aa: bool,
     ) {
         self.reset((i32::from(view.map_size.0), i32::from(view.map_size.1)));
         for object in memory.objects.values() {
@@ -198,9 +178,6 @@ impl Dangers {
                     );
                 }
             }
-        }
-        if grouped_aa {
-            self.add_grouped_aa(view, profiles);
         }
         self.finish();
     }

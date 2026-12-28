@@ -403,8 +403,7 @@ fn a_strike_leaves_a_target_whose_flak_costs_more_than_it_breaks() {
     assert_eq!(state.strike_target, Some(51));
 }
 
-/// A unit moves: the jets are sent at it straight away, as the engine
-/// follows it, and the flak on the straight line counts in the loss.
+/// With flak on the straight line, a next-gen strike goes around it.
 #[test]
 fn next_gen_routes_to_a_tank_around_another_opponents_flak() {
     let mut a = arena(&[(1, (10, 10)), (2, (11, 10))]);
@@ -420,6 +419,8 @@ fn next_gen_routes_to_a_tank_around_another_opponents_flak() {
     assert_eq!(moves(&sent).unwrap().len(), 2);
 }
 
+/// A unit moves: the jets are sent at it straight away, as the engine
+/// follows it, and the flak on the straight line counts in the loss.
 #[test]
 fn a_strike_on_a_unit_goes_straight_and_counts_the_flak_on_the_line() {
     let mut arena = arena(&[(1, (10, 10)), (2, (11, 10))]);
