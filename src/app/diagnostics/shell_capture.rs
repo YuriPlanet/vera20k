@@ -1721,14 +1721,14 @@ where
                 &mut lan_bind,
                 next_utf8(&mut args, "value after --lan-bind")?
                     .parse::<std::net::SocketAddr>()
-                    .context("--lan-bind requires an IPv4 address and port")?,
+                    .context("--lan-bind requires an IP address and port")?,
                 "--lan-bind",
             )?,
             "--lan-peer" => set_once(
                 &mut lan_peer,
                 next_utf8(&mut args, "value after --lan-peer")?
                     .parse::<std::net::SocketAddr>()
-                    .context("--lan-peer requires an IPv4 address and port")?,
+                    .context("--lan-peer requires an IP address and port")?,
                 "--lan-peer",
             )?,
             "--lan-map" => set_once(
@@ -2268,7 +2268,11 @@ where
                     && !peer.ip().is_unspecified()
                     && !matches!(peer.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
                     && !peer.ip().is_multicast(),
-                "--lan-peer needs a unicast IPv4 endpoint"
+                "--lan-peer needs a unicast endpoint"
+            );
+            ensure!(
+                bind.ip().is_unspecified() || bind.is_ipv4() == peer.is_ipv4(),
+                "--lan-peer must use the address family of the explicit bind"
             );
             ensure!(
                 peer != bind && !(peer.ip() == bind.ip() && peer.port() == bind.port() + 2),

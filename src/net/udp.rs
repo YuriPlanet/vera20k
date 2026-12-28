@@ -1,7 +1,8 @@
 //! The dual-family socket pair of UDPInterfaceClass (`0x007B30B0`,
 //! `0x007B3450`, `0x007B3AA0`): a wildcard bind opens an IPv4 and an IPv6
 //! socket on the same port, while an explicit address binds its own family.
-//! It queues raw datagram attempts and adds/checks their four-byte UDP checksum. On LAN they go straight to peers; online they go
+//! It queues raw datagrams and checks their four-byte UDP checksum.
+//! LAN packets go straight to peers. Online packets go
 //! through the client relay route (`RelayRoute`: the relay session, its
 //! renewal, Leave retries, the absence release, the ordering inbox and peer
 //! probes). Reliable queues and endpoint identity stay in `LanConnections`,
@@ -248,37 +249,63 @@ impl AddressFamily {
 /// families at the same port; an explicit address binds only its own family.
 #[derive(Debug)]
 struct SocketSet {
-    // The requested family is first, so local_addr() keeps its meaning.
+    // The requested family comes first when available.
     sockets: Vec<(AddressFamily, UdpSocket)>,
 }
 
 impl SocketSet {
     #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
     fn bind(address: SocketAddr, channel: &'static str) -> io::Result<Self> {
+        Self::bind_with(address, channel, bind_udp_socket)
+    }
+
+    #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+    fn bind_with(
+        address: SocketAddr,
+        channel: &'static str,
+        mut bind: impl FnMut(SocketAddr) -> io::Result<UdpSocket>,
+    ) -> io::Result<Self> {
         let family = AddressFamily::of(address);
-        let primary = bind_udp_socket(address)?;
-        let local_port = primary.local_addr()?.port();
-        let mut sockets = vec![(family, primary)];
-        if address.ip().is_unspecified() {
-            let companion = match family {
-                AddressFamily::V4 => SocketAddr::from((Ipv6Addr::UNSPECIFIED, local_port)),
-                AddressFamily::V6 => SocketAddr::from((Ipv4Addr::UNSPECIFIED, local_port)),
+        let single = |addr, socket| Self {
+            sockets: vec![(AddressFamily::of(addr), socket)],
+        };
+        if !address.ip().is_unspecified() {
+            return Ok(single(address, bind(address)?));
+        }
+        let other = |port| match family {
+            AddressFamily::V4 => SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+            AddressFamily::V6 => SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+        };
+        // The OS chooses an ephemeral port from one family. Another process
+        // may already own that number in the other family.
+        let mut retries = if address.port() == 0 { 7 } else { 0 };
+        loop {
+            let primary = match bind(address) {
+                Ok(socket) => socket,
+                Err(error) if family_unavailable(&error) => {
+                    log::debug!("LAN {channel}: {family:?} socket unavailable: {error}");
+                    let fallback = other(address.port());
+                    return Ok(single(fallback, bind(fallback)?));
+                }
+                Err(error) => return Err(error),
             };
-            match bind_udp_socket(companion) {
-                Ok(socket) => sockets.push((AddressFamily::of(companion), socket)),
-                // The second family is optional: an IPv4-only (or IPv6-only)
-                // host still starts when the OS does not provide the other.
-                Err(error) if family_unavailable(&error) => log::debug!(
-                    "LAN {channel}: companion {} socket unavailable: {error}",
-                    match family {
-                        AddressFamily::V4 => "IPv6",
-                        AddressFamily::V6 => "IPv4",
-                    }
-                ),
+            let companion = other(primary.local_addr()?.port());
+            match bind(companion) {
+                Ok(socket) => {
+                    return Ok(Self {
+                        sockets: vec![(family, primary), (AddressFamily::of(companion), socket)],
+                    });
+                }
+                Err(error) if family_unavailable(&error) => {
+                    log::debug!("LAN {channel}: companion socket unavailable: {error}");
+                    return Ok(single(address, primary));
+                }
+                Err(error) if retries > 0 && error.kind() == io::ErrorKind::AddrInUse => {
+                    retries -= 1;
+                }
                 Err(error) => return Err(error),
             }
         }
-        Ok(Self { sockets })
     }
 
     #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
@@ -347,8 +374,21 @@ impl SocketSet {
         }
     }
 
-    fn sockets(&self) -> impl ExactSizeIterator<Item = &UdpSocket> {
-        self.sockets.iter().map(|(_, socket)| socket)
+    /// Reserve a share for each family under load. When the companion
+    /// is idle, let the first socket use the rest of the channel budget.
+    fn drain_ready(&self, budget: usize, mut drain: impl FnMut(&UdpSocket, usize) -> usize) {
+        let first = &self.sockets[0].1;
+        let Some((_, second)) = self.sockets.get(1) else {
+            drain(first, budget);
+            return;
+        };
+        let share = budget.div_ceil(2);
+        let used = drain(first, share);
+        let left = budget.saturating_sub(used);
+        let remaining = left.saturating_sub(drain(second, left));
+        if used == share && remaining != 0 {
+            drain(first, remaining);
+        }
     }
 
     #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
@@ -1904,7 +1944,7 @@ impl UdpIo {
         self.primary.set_broadcast(!targets.is_empty())?;
         self.broadcast_targets.clear();
         for target in targets {
-            if !self.broadcast_targets.contains(target) {
+            if self.primary.socket_for(*target).is_ok() && !self.broadcast_targets.contains(target) {
                 self.broadcast_targets.push(*target);
             }
         }
@@ -2156,63 +2196,29 @@ impl UdpIo {
             &mut self.alternate_send,
             &mut report,
         );
-        let mut budget = receive_budget;
-        let total = self.primary.sockets().len();
-        for (index, socket) in self.primary.sockets().enumerate() {
-            if budget == 0 {
-                break;
-            }
-            let allowance = if index + 1 < total {
-                (budget / (total - index)).max(1)
-            } else {
-                budget
-            };
-            let before = report.received_datagrams;
-            drain_socket(
-                socket,
-                &self.primary,
-                &mut self.relay,
-                &mut self.primary_send,
-                self.lan_scope,
-                self.retired_lan_receipts.as_ref(),
-                UdpChannel::Primary,
-                &mut self.connections,
-                &mut self.global,
-                &self.broadcast_targets,
-                now_ticks,
-                allowance.min(budget),
-                &mut report,
-            );
-            budget = budget.saturating_sub(report.received_datagrams - before);
-        }
-        let mut budget = receive_budget;
-        let total = self.alternate.sockets().len();
-        for (index, socket) in self.alternate.sockets().enumerate() {
-            if budget == 0 {
-                break;
-            }
-            let allowance = if index + 1 < total {
-                (budget / (total - index)).max(1)
-            } else {
-                budget
-            };
-            let before = report.received_datagrams;
-            drain_socket(
-                socket,
-                &self.primary,
-                &mut self.relay,
-                &mut self.primary_send,
-                self.lan_scope,
-                self.retired_lan_receipts.as_ref(),
-                UdpChannel::Alternate,
-                &mut self.connections,
-                &mut self.global,
-                &self.broadcast_targets,
-                now_ticks,
-                allowance.min(budget),
-                &mut report,
-            );
-            budget = budget.saturating_sub(report.received_datagrams - before);
+        for (channel, sockets) in [
+            (UdpChannel::Primary, &self.primary),
+            (UdpChannel::Alternate, &self.alternate),
+        ] {
+            sockets.drain_ready(receive_budget, |socket, allowance| {
+                let before = report.received_datagrams;
+                drain_socket(
+                    socket,
+                    &self.primary,
+                    &mut self.relay,
+                    &mut self.primary_send,
+                    self.lan_scope,
+                    self.retired_lan_receipts.as_ref(),
+                    channel,
+                    &mut self.connections,
+                    &mut self.global,
+                    &self.broadcast_targets,
+                    now_ticks,
+                    allowance,
+                    &mut report,
+                );
+                report.received_datagrams - before
+            });
         }
         // Manager542197 services the global channel first, discarding failed
         // global sends through5402D0 while continuing every private channel.
