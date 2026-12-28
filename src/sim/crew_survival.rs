@@ -1255,8 +1255,9 @@ impl Simulation {
     }
 
     /// `new InfantryClass(type, Owner)` (the TechnoClass constructor's
-    /// Scenario draw), then Unlimbo as `unlimbo` says. A refused cell or
-    /// Unlimbo deletes the new object; its constructor draw stays spent.
+    /// Scenario draw), then Unlimbo as `unlimbo` says. A refused spot, cell or
+    /// Unlimbo deletes the new object (`0x00738381`), with no kill recorded;
+    /// its constructor draw stays spent.
     fn construct_crew(
         &mut self,
         rules: &RuleSet,
@@ -1269,7 +1270,7 @@ impl Simulation {
         let id =
             self.construct_object_limbo_at_height(crew, owner, rx, ry, 0, z, rules, effects)?;
         // Unlimbo (its test composite is `unlimbo_crew`).
-        let revealed = unlimbo_crew_request(
+        let request = unlimbo_crew_request(
             self.playfield_bounds(),
             &mut self.substrate,
             &self.interner,
@@ -1282,7 +1283,32 @@ impl Simulation {
             unlimbo,
             None,
         )
-        .is_some_and(|(request, unlimbo_facing)| {
+        // Off the floor, InfantryClass::Unlimbo skips only the spot
+        // (`0x0051E021`); every crewman still reaches ObjectClass::Unlimbo,
+        // which refuses any nonzero Can_Enter_Cell (vtable `+0x1AC`,
+        // direction and level -1) unless `[0x00A8E7AC]` is raised
+        // (`0x005F4F1B..0x005F4F44`).
+        .filter(|(request, _)| {
+            let Some(terrain) = self.map.resolved_terrain.as_ref() else {
+                return true;
+            };
+            if self.object_placement_scope.active() {
+                return true;
+            }
+            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&request.position);
+            let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
+                .lookup_world(x, y);
+            let code = self.entry_reads(rules).foot_can_enter(
+                id,
+                cell,
+                crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+            );
+            if let Err(cause) = &code {
+                log::debug!("vehicle crewman {id} cannot enter: {cause}");
+            }
+            code == Ok(0)
+        });
+        let revealed = request.is_some_and(|(request, unlimbo_facing)| {
             matches!(
                 self.try_reveal_entity_with_context(
                     id,
