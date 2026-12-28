@@ -352,7 +352,9 @@ A key keeps its values and meaning once a release has shipped it, and a change t
 new key: games before 0.3.6 show a value their sentence names and the phrase lacks as
 its `{name}`, while every game shows `text` for a key it lacks.
 Operator notices carry no `phrases`: they come in the session's language when the
-operator translated them.
+operator translated them. The lobby's lines about a player whose network seems to block the
+relays carry none either and come in the session's language, so games released before them
+show them too ([Relay probes](#relay-probes)).
 
 `start_rejected`'s `message` is English. Games from 0.3.6 on match
 the four messages the lobby sends: `A player left before the game started.`,
@@ -369,7 +371,8 @@ A start that times out connecting also says who held it up: every game's
 `start_rejected` then carries `phrases`, one `StartNotConnected` holding
 `{names:{and:[name]},count}`, the players whose games never sent `relay_ready`, so every
 game names the same players after its own line. A game that already gave up on the start
-adds the names to the line it keeps for its next chat. One that times out in the latency
+shows the names as a line of their own in the room's chat, or adds them to the line it
+keeps for its next chat if it left the room. One that times out in the latency
 check names no one: a game sends `latency_ready` only once it timed every peer, so one
 broken link stops every report. Released games read only `message`.
 
@@ -685,19 +688,36 @@ A malformed extension leaves the rest of the report usable on supporting lobbies
 - `frame_intervals`, `frame_gaps_100`, `frame_gaps_250` and `frame_gap_max_ms`
   track foreground presents at 100 and 250 ms. A picture that needed no redraw
   breaks the interval. Zero intervals means there was no timing sample.
-  A loss of focus, game pause, campaign hold or reconnect breaks both gap series.
+  A loss of focus, game pause, open in-game menu, campaign hold, reconnect or
+  the hold for the announcer at the end of a match breaks both gap series.
 - `peak_units` is the highest sampled sum of observer unit counts less buildings
   across playing houses. Samples use committed ticks at most once per second
   and can miss shorter peaks. The value is null before the first sample.
+- `speed` is `{slowed_fps_min,slowed_fps_mean,behind_ms,behind_tick_ms,`
+  `behind_draw_ms,behind_screen_ms,behind_network_ms,refresh_hz,vsync}`. Games
+  before it omit it, and a lobby that does not know it drops the whole
+  `experience` object.
+  - `slowed_fps_min` and `slowed_fps_mean` are the relay's lowest and average
+    frame rate over `slowed_seconds`, null when it never slowed the match.
+  - `behind_ms` is how long this game was behind: at least 4 frames, or an eighth
+    of a second's, waited here for two seconds or more, as the relay judges a
+    player. It counts from when the game last kept up, so the stall that left
+    the frames waiting is included.
+  - The next four say what that time went to: running ticks and serving the
+    match, drawing, waiting for a free picture (with VSync, the screen's next
+    refresh) and waiting for overdue frames from the relay. A tick can run beside
+    a draw, so they can add up to more than `behind_ms`.
+  - `refresh_hz` is the refresh rate of the last screen the window was on, null
+    when the system named none from 20 to 1000 Hz, and `vsync` the player's
+    VSync setting.
 
 A start cancelled before play and a locally timed solo game have no network
 sample. A launched game with a live lobby visit can attach the same report to
 its finish. The service may keep reports for its operator without the player's
 name or address. If the service cannot read one it drops that report and the
 match still finishes. A service that refuses the field gets the same finish
-again without it. `tests/fixtures/lobby/network_quality.json` is a
-base report kept current by the game's tests. The optional interval measurements
-have a separate serialization test.
+again without it. `tests/fixtures/lobby/network_quality.json` is a report as a
+game sends it, every field filled, kept current by the game's tests.
 
 `POST /v1/translate` accepts exactly `{text,target}` with the bearer and returns
 `{text}`: `text` translated into `target`, a language tag such as `en` or `zh-Hans`.
@@ -1133,6 +1153,19 @@ another country than the last report, or 200 km or more from it, clears the sess
 reports; unless that request was the report, the lobby then sends the session
 `relay_probes_cleared`, and the game probes again without showing it.
 
+A player's network seems to block the game when no relay answered any of their reports of
+the last 30 minutes, at least two relays each missed a full check, and one of those answered
+the latest check of some network, or of another player in the room, in that time. The lobby
+then says so in a `chat` from the notice sender (`VERA20k`): in a game room that player reads
+what to try and everyone else there whose network it is, each once while they are in the room
+and again after a start that player held up. The player can read it again from another
+network, and in Quick Match reads it as a matchbot `Info` line as the search starts. The
+start itself is not refused. Those who read it also read when a relay answers. To learn that
+soon, the lobby sends the player `relay_probes_cleared` whenever it finds them blocked as
+someone enters the room or reports there, after such a start or as a search starts, this time
+keeping their reports. A client must therefore take `relay_probes_cleared` as often as it
+comes and keep its own minute between checks.
+
 ## Quick Match
 
 1v1, ranked while a season runs ([Ranked games](#ranked-games)); Quick Co-op (`Lob_39_`) has no lobby. Games that play it send
@@ -1307,6 +1340,41 @@ After the player leaves online, the sign-in form offers that name like a remembe
 sign-in. A ticket that could not be exchanged, or a sign-in the lobby refused, opens the
 normal sign-in form with `VERA:LauncherSignInFailed` and drops the launcher's sign-in
 for the rest of the run; unticking Remember password drops it too.
+
+## The mod library
+
+The service may keep a mod library: mods its operator adds, each kept once as a ZIP under its
+SHA-256. Both reads are public, need no session and also answer HEAD, or 503
+`service_unavailable` when the library's storage fails. A service without a library does not
+have these paths.
+
+`GET /v1/mods/catalog` returns `{mods:[…]}`, one entry for each mod:
+
+| Field | Meaning |
+|---|---|
+| `id` | Names the mod from one version to the next |
+| `name`, `version` | `Name=` and `Version=` of its `mod.ini` |
+| `author`, `about`, `terms`, `needs` | The same file's other lines, where it has them. `needs` is the oldest VERA20k that plays the mod |
+| `extensions` | The extensions its `mod.ini` turns on, where it does |
+| `file_name` | The ZIP's name. Without `.zip` it names the mod's folder in the player's `Mods` |
+| `sha256`, `byte_length` | The ZIP's checksum, in lower-case hex, and its length |
+| `installed_length` | The length of the files in it |
+| `previous` | The SHA-256 of the version before, where there was one |
+| `updated_at` | When it was published, in Unix seconds |
+
+The answer carries an `ETag` and is 304 for a matching `If-None-Match`, weak or not. A game
+leaves out an entry it cannot use, so later kinds can be added.
+
+`GET /v1/mods/files/<sha256>` downloads the ZIP. `Range: bytes=<from>-` returns the rest of it
+from that byte on (206 with `Content-Range`, or 416 at its end or later); any other range
+returns the whole file. What a SHA-256 names never changes.
+
+The game reads the catalog each time the player opens
+[Get Mods](modding.md#downloading-mods-in-game-get-mods) and keeps the last one beside its
+settings. A download that breaks off continues from the byte it reached. After four tries in a
+row that bring nothing it stops, and pressing Download again continues it. The game installs a
+mod only when its length and SHA-256 match the catalog, through the same checks as a ZIP the
+player imports.
 
 ## Survival leaderboard
 

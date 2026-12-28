@@ -55,7 +55,7 @@ entspricht.
 
 - `rules/recoil.rs` — `RecoilConfig`, der erhaltene Leser mit der Turm-zu-Rohr-Kopie, seine Begrenzungen und die Vier-Parameter-Reihenfolge.
 - `rules/weapon_type.rs` — `phobos_turret_recoil_suppress`, mit dem Phobos-Leser gelesen, damit der Waffenschlüssel den Schalter öffnet; `turret_recoil_suppressed` fragt außerdem, ob Phobos spielt.
-- `sim/game_entity/voxel_recoil.rs` — die zwei Teile, natives `fire`, Phobos'
+- `sim/entity_store/voxel_recoil.rs` und `sim/game_entity/voxel_recoil_state.rs` — die zwei Teile, natives `fire`, Phobos'
   Null-dann-Spannen, die Besuchsübergänge und die unveränderlichen Zeichenausgaben.
 - `sim/world/world_spawn/construction.rs` — die `InitManagers`-Kopie beim Erzeugen.
 - `sim/combat/world_fire.rs` — der Arm nach einem erfolgreichen Abschuss, das

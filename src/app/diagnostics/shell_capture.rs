@@ -344,6 +344,8 @@ pub enum ShellCaptureCheckpoint {
     /// The Mods page's Check Files answer, after a mod's row and Check Files.
     ModsCheckFiles,
     ModsNewMod,
+    /// Main Menu -> Options -> Mods -> Get Mods.
+    GetMods(movies::GetModsTarget),
     /// Single Player -> New Campaign: campaign selection `0x94` settled.
     Campaign0x94Steady,
     /// The same after a press on the difficulty slider's left or right end.
@@ -514,6 +516,12 @@ impl ShellCaptureCheckpoint {
                 row.parse()
                     .context("campaign client row is a zero-based index")?,
             ));
+        }
+        if let Some((_, target)) = movies::GET_MODS_CHECKPOINTS
+            .iter()
+            .find(|(name, _)| *name == value)
+        {
+            return Ok(Self::GetMods(*target));
         }
         if let Some((_, target)) = movies::LAN_CHECKPOINTS
             .iter()
@@ -1152,6 +1160,13 @@ impl ShellCaptureCheckpoint {
                     .expect("every Category has an options checkpoint")
                     .0
             }
+            Self::GetMods(target) => {
+                movies::GET_MODS_CHECKPOINTS
+                    .iter()
+                    .find(|(_, candidate)| *candidate == target)
+                    .expect("Get Mods checkpoint")
+                    .0
+            }
             Self::Lan(target) => {
                 movies::LAN_CHECKPOINTS
                     .iter()
@@ -1370,6 +1385,7 @@ impl ShellCaptureCheckpoint {
                 hover: None,
                 press: movies::WolPress::MainMenu,
             },
+            Self::GetMods(target) => movies::MoviesTarget::GetMods(target),
             Self::Lan(target) => movies::MoviesTarget::Lan(target),
             Self::Wol(target) => movies::MoviesTarget::Wol(target),
             Self::Options0xD5Steady => movies::MoviesTarget::Options0xD5 {
@@ -1472,15 +1488,15 @@ pub(crate) struct LiveOnlineConfig {
 pub(crate) enum LiveLanTransport {
     ProductionBroadcast,
     Explicit {
-        bind: std::net::SocketAddrV4,
-        peer: std::net::SocketAddrV4,
+        bind: std::net::SocketAddr,
+        peer: std::net::SocketAddr,
     },
 }
 
 impl LiveLanTransport {
     pub(crate) fn explicit_endpoints(
         self,
-    ) -> Option<(std::net::SocketAddrV4, std::net::SocketAddrV4)> {
+    ) -> Option<(std::net::SocketAddr, std::net::SocketAddr)> {
         match self {
             Self::ProductionBroadcast => None,
             Self::Explicit { bind, peer } => Some((bind, peer)),
@@ -1704,15 +1720,15 @@ where
             "--lan-bind" => set_once(
                 &mut lan_bind,
                 next_utf8(&mut args, "value after --lan-bind")?
-                    .parse::<std::net::SocketAddrV4>()
-                    .context("--lan-bind requires an IPv4 address and port")?,
+                    .parse::<std::net::SocketAddr>()
+                    .context("--lan-bind requires an IP address and port")?,
                 "--lan-bind",
             )?,
             "--lan-peer" => set_once(
                 &mut lan_peer,
                 next_utf8(&mut args, "value after --lan-peer")?
-                    .parse::<std::net::SocketAddrV4>()
-                    .context("--lan-peer requires an IPv4 address and port")?,
+                    .parse::<std::net::SocketAddr>()
+                    .context("--lan-peer requires an IP address and port")?,
                 "--lan-peer",
             )?,
             "--lan-map" => set_once(
@@ -1917,6 +1933,7 @@ where
                     | movies::MoviesTarget::Keyboard0xA3 { .. }
                     | movies::MoviesTarget::PlayProfiles { .. }
                     | movies::MoviesTarget::Mods { .. }
+                    | movies::MoviesTarget::GetMods(_)
                     | movies::MoviesTarget::Lan(
                         movies::LanTarget::Lobby
                             | movies::LanTarget::Chat
@@ -2242,15 +2259,20 @@ where
                 "--lan-bind needs a nonzero port with room for alternate port+2"
             );
             ensure!(
-                !bind.ip().is_broadcast() && !bind.ip().is_multicast(),
+                !matches!(bind.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
+                    && !bind.ip().is_multicast(),
                 "--lan-bind is not a unicast bind address"
             );
             ensure!(
                 peer.port() != 0
                     && !peer.ip().is_unspecified()
-                    && !peer.ip().is_broadcast()
+                    && !matches!(peer.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
                     && !peer.ip().is_multicast(),
-                "--lan-peer needs a unicast IPv4 endpoint"
+                "--lan-peer needs a unicast endpoint"
+            );
+            ensure!(
+                bind.ip().is_unspecified() || bind.is_ipv4() == peer.is_ipv4(),
+                "--lan-peer must use the address family of the explicit bind"
             );
             ensure!(
                 peer != bind && !(peer.ip() == bind.ip() && peer.port() == bind.port() + 2),

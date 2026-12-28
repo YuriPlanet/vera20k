@@ -13,7 +13,6 @@
 use crate::sim::world::FrameEffects;
 
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_move_flash;
@@ -275,7 +274,7 @@ impl Simulation {
         else {
             return false;
         };
-        carrier.category() == EntityCategory::Unit
+        carrier.category().is_unit()
             && state.status().is_active()
             && !state.status().in_limbo()
             && state.status().on_bridge() == hot.status().on_bridge()
@@ -1226,7 +1225,7 @@ impl Simulation {
                 // index YR never sets (`aircraft::move_mission`); VERA keeps no
                 // state for it.
                 if let Some(entity) = self.substrate.entities.get_mut_if_object_alive(*entity_id)
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
+                    && !entity.category().is_structure()
                 {
                     entity.navigation.clear_nav_list();
                 }
@@ -1354,7 +1353,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(*entity_id)
-                    .is_some_and(|e| e.category() == crate::map::entities::EntityCategory::Unit)
+                    .is_some_and(|e| e.category().is_unit())
                 {
                     commit_stop_miner_guard(
                         &mut self.substrate,
@@ -1461,7 +1460,7 @@ impl Simulation {
                         .entities
                         .get(*entity_id)
                         .is_some_and(|entity| {
-                            entity.category() == EntityCategory::Structure
+                            entity.category().is_structure()
                                 && entity.building_online()
                                 && self
                                     .object_type(entity.type_ref(), rules)
@@ -1567,7 +1566,7 @@ impl Simulation {
                 let Some(actor) = self.substrate.entities.get_if_object_alive(*entity_id) else {
                     return Err(CommandRefusal::Other);
                 };
-                if actor.category() != EntityCategory::Infantry
+                if !actor.category().is_infantry()
                     || !self
                         .object_type(actor.type_ref(), rules)
                         .is_some_and(|object| object.deployer)
@@ -1757,7 +1756,7 @@ impl Simulation {
                     .entities
                     .get_with_status(*entity_id)
                     .and_then(|(entity, status)| {
-                        (entity.category() == EntityCategory::Structure)
+                        (entity.category().is_structure())
                             .then_some(status.is_object_alive())
                     })
                 else {
@@ -2504,7 +2503,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(*transport_id)
-                    .filter(|t| t.category() == crate::map::entities::EntityCategory::Structure)
+                    .filter(|t| t.category().is_structure())
                     .and_then(|t| self.interner.object_type(t.type_ref(), rules))
                     .is_some_and(|object| object.gap_generator);
                 // Ares 3.0 100173A0 (hook 0x44731C): a tunnel entrance
@@ -2583,8 +2582,7 @@ impl Simulation {
                         // aircraft needs only a loaded hold (+0x114, its
                         // What_Action `0x00417DCD..0x00417DDA`), a Carryall's
                         // cargo included.
-                        let is_transport = category
-                            == Some(crate::map::entities::EntityCategory::Aircraft)
+                        let is_transport = category.is_some_and(|c| c.is_aircraft())
                             || self
                                 .substrate
                                 .entities
@@ -2653,7 +2651,7 @@ impl Simulation {
                     .entities
                     .get_with_status(*target_building_id)
                     .and_then(|(b, b_status)| {
-                        if b.category() != crate::map::entities::EntityCategory::Structure {
+                        if !b.category().is_structure() {
                             return None;
                         }
                         if b_status.is_dying() {
@@ -2728,7 +2726,7 @@ impl Simulation {
                     .entities
                     .get(*target_building_id)
                     .and_then(|b| {
-                        if b.category() != crate::map::entities::EntityCategory::Structure {
+                        if !b.category().is_structure() {
                             return None;
                         }
                         // The class setter samples the building's +4C.
@@ -3204,7 +3202,7 @@ pub(crate) fn duplicate_enter_is_noop(
     let Some((slot, receiver)) = entities.get_in_hot_slot(receiver_id) else {
         return false;
     };
-    if receiver.category() == crate::map::entities::EntityCategory::Structure {
+    if receiver.category().is_structure() {
         return false;
     }
     if entities.mission_at(slot).current()
@@ -3219,7 +3217,7 @@ pub(crate) fn duplicate_enter_is_noop(
     };
     let destination_is_building = entities
         .get(destination_id)
-        .is_some_and(|d| d.category() == crate::map::entities::EntityCategory::Structure);
+        .is_some_and(|d| d.category().is_structure());
     if !destination_is_building {
         return false;
     }
@@ -3468,7 +3466,7 @@ impl Simulation {
             .substrate
             .entities
             .get(entity_id)
-            .is_some_and(|actor| actor.category() != EntityCategory::Structure);
+            .is_some_and(|actor| !actor.category().is_structure());
         if mission == MissionType::AreaGuard && foot {
             // A refused setter is logged, as the ordinary arm below does
             // (a mod type built without a locomotor has no coordinate).
@@ -3515,7 +3513,7 @@ impl Simulation {
         // itself and skips the SetTarget(NULL)/open-topped tail below. Every
         // other Unit MegaMission that reaches this common path clears the
         // latch before the setters; AreaGuard returned above.
-        let unit = self.substrate.entities.category_of(entity_id) == Some(EntityCategory::Unit);
+        let unit = self.substrate.entities.category_of(entity_id).is_some_and(|c| c.is_unit());
         let keep_target = mission == MissionType::Move
             && target.is_none()
             && unit
@@ -3645,7 +3643,7 @@ fn aircraft_holds_its_pad(
     mission: crate::sim::mission::MissionCom,
 ) -> bool {
     use crate::sim::mission::MissionType;
-    entity.category() == crate::map::entities::EntityCategory::Aircraft
+    entity.category().is_aircraft()
         && entity.seldom.spawn_owner_id.owner().is_none()
         && matches!(
             mission.current().known(),

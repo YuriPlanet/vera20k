@@ -286,7 +286,7 @@ fn stamp_coverage(
 ) {
     // A native-only part masks all four samples wherever it is opaque.
     stamp_mask(body, width, height, point, |i| match hd {
-        Some(coverage) => coverage.masks()[i],
+        Some(coverage) => coverage.mask(i),
         None if pixels[i] != 0 => 15,
         None => 0,
     });

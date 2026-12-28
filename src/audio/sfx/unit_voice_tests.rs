@@ -416,7 +416,10 @@ fn shared_pool_admission_and_channel_shifts_match_original_main_draws() {
                         name,
                         EntryFacts::from(sound),
                         sound.volume_linear,
-                        boundary["args"][1].as_i64().unwrap() as i32,
+                        SpatialGain {
+                            pan: boundary["args"][1].as_i64().unwrap() as i32,
+                            ..SpatialGain::CENTRED_FULL
+                        },
                         SfxChannel::Sound,
                     )
                     .unwrap();

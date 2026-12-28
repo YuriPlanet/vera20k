@@ -132,6 +132,25 @@ fn player_proxy_authority_refuses_unapproved_network_and_foreign_actor() {
 }
 
 #[test]
+fn player_proxy_deploy_waits_for_berserk_to_expire() {
+    let mut scene = local_scene(false);
+    let sim = &mut scene.sim;
+    let mcv = sim.spawn_object("MCV", "Americans", 15, 15, 0, &scene.rules).unwrap();
+    sim.resolve_type_handles(&scene.rules);
+    let authority = PlayerAuthority::bind(sim, Policy::OfflineOnly).unwrap();
+    let deploy = Command::DeployMcv { entity_id: mcv };
+    assert!(sim.entities_mut_for_test().apply_psychedelic(mcv, 1, true));
+    assert!(matches!(
+        authority.issue(sim, &scene.rules, &deploy),
+        Err(Refusal::NativeRefused)
+    ));
+    assert_eq!(sim.pending_local_command_count(), 0);
+    assert!(sim.entities_mut_for_test().count_down_berserk(mcv));
+    authority.issue(sim, &scene.rules, &deploy).unwrap();
+    assert_eq!(sim.pending_local_command_count(), 1);
+}
+
+#[test]
 fn player_proxy_native_outlist_uses_local_sender_and_existing_codec() {
     let mut scene = local_scene(true);
     let authority = PlayerAuthority::bind(&scene.sim, Policy::RoomApprovedPlayer).unwrap();

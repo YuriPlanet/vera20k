@@ -59,7 +59,7 @@ impl Simulation {
             {
                 continue;
             }
-            let infantry = actor.category() == EntityCategory::Infantry;
+            let infantry = actor.category().is_infantry();
             let cell = loop {
                 let Some(&(dx, dy)) = offsets.get(offset) else {
                     return Ok(());

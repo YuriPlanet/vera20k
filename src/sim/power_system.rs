@@ -669,7 +669,7 @@ pub fn active_power_plant_enhancers<'a>(
         .iter()
         .filter_map(|&id| {
             let (entity, core) = entities.get_with_core(id)?;
-            if entity.category() != EntityCategory::Structure
+            if !entity.category().is_structure()
                 || !entity.is_power_plant_enhancer_active(core.status(), core.health())
             {
                 return None;
@@ -1036,7 +1036,7 @@ pub fn tick_power_states(
     owners.extend(
         entities
             .values()
-            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .map(GameEntity::owner),
     );
     owners.sort_unstable();
@@ -1048,7 +1048,7 @@ pub fn tick_power_states(
         let buildings: Vec<u64> = entities
             .values()
             .filter(|entity| {
-                entity.owner() == owner_id && entity.category() == EntityCategory::Structure
+                entity.owner() == owner_id && entity.category().is_structure()
             })
             .map(|entity| entity.stable_id())
             .collect();
@@ -1245,7 +1245,7 @@ pub fn is_building_powered(
     entity: &GameEntity,
     interner: &crate::sim::intern::StringInterner,
 ) -> bool {
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return true;
     }
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {

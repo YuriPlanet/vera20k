@@ -372,8 +372,20 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
     atlas.set_hd_voxels(true);
     atlas.upload(&gpu.device, &gpu.queue, &batch);
     assert_eq!(read_hd(&atlas), hd.palette_indices);
-    let first_height = atlas.hd_pages[0].as_ref().unwrap().texture().height();
-    assert!(first_height < 2 * atlas.pages[0].height);
+    let page = atlas.get(&shadow_key).unwrap().page;
+    assert_ne!(
+        page, body.page,
+        "native-only body must use the fallback binding"
+    );
+    assert!(atlas.hd_pages[body.page].is_none());
+    assert_eq!(atlas.pages[page].view, atlas.pages[body.page].view);
+    assert_eq!(atlas.statistics().unwrap().pages.len(), 1);
+    let origin = atlas.get(&shadow_key).unwrap().uv_origin;
+    assert_eq!(origin, [5.0 / atlas.pages[page].width as f32, 0.0]);
+    let texture = atlas.hd_pages[page].as_ref().unwrap().texture();
+    assert_eq!(texture.format(), wgpu::TextureFormat::R8Uint);
+    let first_height = texture.height();
+    assert!(first_height < 2 * atlas.pages[page].height);
     assert!(atlas.prepare_native_shadow(&shadow_key, 0, [(body, [0., 0.])]));
     atlas.upload(&gpu.device, &gpu.queue, &batch);
 
@@ -409,7 +421,7 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
     let turret_key = turret.key.clone();
     atlas.place_test_sprite(turret);
     atlas.upload(&gpu.device, &gpu.queue, &batch);
-    assert!(atlas.hd_pages[0].as_ref().unwrap().texture().height() > first_height);
+    assert!(atlas.hd_pages[page].as_ref().unwrap().texture().height() > first_height);
     assert_eq!(
         read_hd(&atlas),
         expected_hd,
@@ -614,4 +626,22 @@ fn hd_shadow_refreshes_only_the_pose_coverage_on_first_zoom() {
     assert_eq!(atlas.resident.borrow().uploads.len(), pending);
     assert_eq!(atlas.shadow_pool_bytes(&key), pool);
     assert!(atlas.prepare_native_shadow_with(&key, 0, |_| panic!("repeated HD refresh")));
+}
+
+#[test]
+fn packed_coverage_preserves_each_sample_across_odd_rows() {
+    // Every nibble occurs, including a partially filled final byte.
+    let mut samples = vec![0; 5 * 5 * 4];
+    for i in 0..25 {
+        let at = (i / 5) * 20 + (i % 5) * 2;
+        for (bit, offset) in [0, 1, 10, 11].into_iter().enumerate() {
+            samples[at + offset] = ((i >> bit) & 1) as u8;
+        }
+    }
+    let coverage = Coverage::new(&samples, 5);
+    for i in 0..25 {
+        assert_eq!(coverage.mask(i), (i & 15) as u8);
+    }
+    assert_eq!(coverage.masked(5, |_, _| 0), samples);
+    assert_eq!(coverage.masked(5, |_, _| 15), vec![0; 100]);
 }

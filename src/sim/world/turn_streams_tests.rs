@@ -651,7 +651,7 @@ fn gis_behind_a_deploying_yard_stay_awake_with_the_same_frames() {
                 .entities
                 .values()
                 .filter(|entity| {
-                    entity.category() == crate::map::entities::EntityCategory::Structure
+                    entity.category().is_structure()
                         && entity.owner() == owner
                 })
                 .count()

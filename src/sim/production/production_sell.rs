@@ -370,7 +370,7 @@ pub fn player_unit_sale_type_admits(
             .and_then(|entity| interner.object_type(entity.type_ref(), rules)),
         entities
             .get(building_id)
-            .filter(|building| building.category() == EntityCategory::Structure)
+            .filter(|building| building.category().is_structure())
             .and_then(|building| interner.object_type(building.type_ref(), rules)),
     ) else {
         return false;
@@ -420,7 +420,7 @@ pub(crate) fn sell_after_owner_change(
         .substrate
         .entities
         .get(id)
-        .filter(|entity| entity.category() == EntityCategory::Structure)
+        .filter(|entity| entity.category().is_structure())
     else {
         return;
     };
@@ -516,7 +516,7 @@ impl SellBackGates {
         id: u64,
     ) -> Option<Self> {
         let (entity, hot) = entities.get_with_hot(id)?;
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return None;
         }
         let type_id = interner.resolve(entity.type_ref());
@@ -749,7 +749,7 @@ pub fn player_sell_type_admits(
     id: u64,
 ) -> bool {
     entities.get(id).is_some_and(|entity| {
-        entity.category() == EntityCategory::Structure
+        entity.category().is_structure()
             && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| !object.unsellable || undeploys(rules, object))
@@ -793,7 +793,7 @@ pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     } else {
         object.firestorm_wall
     };
-    entity.category() == EntityCategory::Structure
+    entity.category().is_structure()
         && entity.drain.draining_me().is_none()
         && !object.unsellable
         && (buildup_sale || wall_sale)

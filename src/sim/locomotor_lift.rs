@@ -522,7 +522,7 @@ impl Simulation {
             self.substrate
                 .entities
                 .get(contact)
-                .is_some_and(|contact| contact.category() == EntityCategory::Structure)
+                .is_some_and(|contact| contact.category().is_structure())
         });
         if building_contact {
             crate::sim::radio::broadcast_object_message(

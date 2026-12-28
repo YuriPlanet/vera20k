@@ -9,6 +9,7 @@ and never change your original game installation.
 
 | Goal | Go to |
 | --- | --- |
+| Download a mod without leaving the game | [Downloading mods in-game](#downloading-mods-in-game-get-mods) |
 | Make your first mod in two minutes | [Quick start: make your first mod](#quick-start-make-your-first-mod) |
 | See what VERA20k supports and how it differs from `gamemd.exe` | [At a glance: VERA20k vs. original game](#at-a-glance-vera20k-vs-original-game) |
 | Find your `Mods`, `Maps`, and game folders | [Where files live](#where-files-live) |
@@ -74,9 +75,11 @@ Choose **No mod** to return to the original game. The game installs the release 
 in `Mods/VERA20kExtended` once. It leaves existing copies of Extended and the
 older `Mods/BullionVault` installation alone.
 
-To restore a deleted copy, choose **Open Mods Folder**, then quit the game. Show hidden
-files in that folder, remove only `.VERA20kExtended.installed`, and start the game again.
-You can also import the release ZIP directly with **Add Mod**.
+To restore a deleted copy or replace an older one, choose **Open Mods Folder**, then quit
+the game. Show hidden files in that folder, rename or delete `VERA20kExtended` if it is
+still there, delete `.VERA20kExtended.installed`, and start the game again. A renamed copy
+still opens the saves made with it.
+You can also import the release ZIP as a **New mod** with **Add Mod**.
 See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
 
 ## Quick start: make your first mod
@@ -706,6 +709,23 @@ Command-line flags override `VERA.INI` for one launch (handy for desktop shortcu
 | `-ra2` | Starts in Red Alert 2 mode (original RA2 INI/archive family). |
 | `--probe --mod MyMod` | Prints rules/mod compatibility info headlessly (see [external launches](spawn.md)). |
 
+#### Downloading mods in-game (`Get Mods`)
+
+On Windows, macOS and Linux, **Options → Mods → Get Mods** lists the mods in VERA20k's own
+library and installs the one you pick:
+
+1. Select a mod to see its size, its maker, what it does and its terms, then press
+   **Download**. The button stays dark if you already have that version or a newer one, and
+   for a mod that needs a newer VERA20k.
+2. VERA20k checks the file, installs it in its own folder in `Mods/` and asks whether to play
+   it now. **Restart** starts it; **Later** keeps it for **Use This Mod**.
+
+- After a short break in the connection the download continues by itself. When it stops, or
+  you press **Cancel**, press **Download** again and it continues where it was. `Mods/` keeps
+  the latest unfinished download, in a file whose name starts with `.vera20k-download-`.
+- **New version** marks a mod you have an older version of. The new one gets a folder of its
+  own, and the old one stays until you delete it.
+
 #### Importing mods in-game (`Add Mod`)
 
 On both desktop and Android, **Options → Mods → Add Mod** imports ZIP archives or extracted
@@ -926,6 +946,7 @@ tell us on [Discord](https://discord.gg/kmjRUn5m5F) or
 
 - [INI roots and archive names](ini-roots.md): complete `mod.ini` `[Files]` / `[Archives]` tables and CLI inspection.
 - [INI directives](ini-directives.md): `[#include]`, `$Inherits`, and `asset ini-expand`.
+- [Multi-Mod Mode](multi-mod-mode.md): experimental ordered multi-mod composition into one ephemeral `ActiveMod`, including sequential Wasm execution.
 - [Personal rules](personal-rules.md): why `VERARULES.INI` was retired in favor of **New Mod**.
 
 ### Art, audio, movies, text, and UI

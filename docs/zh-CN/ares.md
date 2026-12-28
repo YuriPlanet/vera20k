@@ -95,7 +95,7 @@ Ares 可与每个构建都包含、并由游戏数据开启的 Phobos 和 NPatch
 - [建筑类型](ares-building-types.md)：高级废墟（`Rubble.*`）、`EngineerRepairable`、城市战斗和可突袭驻军（`UC.*`、`Bunker.Raidable`、`CanBeOccupiedBy`）、`IsPassable`、`EngineerDamage`、`EngineerAlwaysCaptureTech`，以及第二部分的出售、归还、降级、电源切换和停靠键。`SolidHeight`/`SolidLevel` 的射界阻挡仍在此链之外。
 - [Techno 类型](ares-techno-types.md)：定制导弹（`Missile.*`）、重装和空弹药键、`Gattling.Cycle`、碾压伤害、狂暴射速、被动获取、`CivilianEnemy`、伤害烟雾和火花、`CrashSpin`、`PassengerTurret`、自愈率和战斗延迟、坠落率、`AirRate`、`NoManualUnload`/`NoManualEnter`、Desolator、牛和炸弹角色、电力消耗键和建筑重装。
 - [超级武器原版类型](ares-superweapon-types.md)：Chronosphere 和 ChronoWarp（`Chronosphere.*`、`Chronoshift.*`）、核弹（`Nuke.*`、`NukeFlash.Duration`、`PreImpactAnim`）、心灵支配者（`Dominator.*`）和基因突变者（`Mutate.*`）的 Ares 处理器，以及 `Light.*`。建筑时间转移、SpyPlane 和闪电风暴（`Lightning.*`、`LightningRod.Modifier`）以及 EMPulse 和原版 EMP 炮任务在第 2–4 部分，第 5 部分是 DropPod 发射及其 AI 目标。
-- [棱镜转发](ares-prism-forwarding.md)：`PrismForwarding.*` 网络，含支援武器、链和网络限制、伤害加成、充能延迟、盟友供能和支持破坏。辐射束和电螺栓支援视觉仍在此链之外。
+- [棱镜转发](ares-prism-forwarding.md)：`PrismForwarding.*` 网络，含支援武器、链和网络限制、伤害加成、充能延迟、盟友供能和支持破坏，以及激光、辐射束和电击束支援视觉。
 - [触发事件和动作](ares-triggers.md)：事件 62..88 及 TechTypeExists 和 Player@X 查找、它们的伤害/击杀/聚光灯/绑架/超级武器提升位点，以及动作 98 和 146..149。逆向工程事件见[逆向工程](ares-reverse-engineering.md)。
 - [泰伯矿、矿石和收割机](ares-tiberium.md)：TiberiumExt 治疗、爆炸和碎片键、泰伯矿伤害与治疗开关、`TiberiumProof`/`Remains`/`Spill`、爆炸收割机、收割机和奴隶矿工扫描、`RandomCrateMoney` 和 `RepairStopOnInsufficientFunds`。炼油厂储存（`Refinery.UseStorage`）、链式反应覆盖层和变异体生成随后；变异体合并首先需要原版移植。
 - [射界和子弹类型](ares-line-of-fire.md)：使用 `SolidHeight`、`SolidLevel` 和 `AlliedSolidTransparency`、BulletTypeExt 的 `SubjectToBuildings`、`SolidLevel`、`SubjectToTrenches` 和 `BallisticScatter.*`、隐形冲击和弹片武器的 Ares 障碍行走。空爆分裂见[战斗与模拟钩子](ares-combat-sim-hooks.md)；伞降子弹仍在此链之外。

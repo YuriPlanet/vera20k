@@ -45,10 +45,10 @@ impl EntityDestructorPassengerPhase<'_> {
         game_state: i32,
     ) -> (bool, bool, bool) {
         let foot = self.entities.get(stable_id).is_some_and(|entity| {
-            entity.category() != crate::map::entities::EntityCategory::Structure
+            !entity.category().is_structure()
         });
         let infantry = self.entities.get(stable_id).is_some_and(|entity| {
-            entity.category() == crate::map::entities::EntityCategory::Infantry
+            entity.category().is_infantry()
         });
         // Unit7357D6..7357EF, Infantry517DDB..517DEB and Aircraft
         // 4140C3..4140DC ask the existing House CanBuild4F7870 before
@@ -102,7 +102,7 @@ impl EntityDestructorPassengerPhase<'_> {
         // already emptied the cargo; a carrier destroyed without one has not.
         let killed_passengers = (game_state as u8) != 0
             && self.entities.get(stable_id).is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Aircraft
+                entity.category().is_aircraft()
             });
         if killed_passengers {
             kill_passengers(self.call_follow_ups, stable_id, None, context.reborrow());

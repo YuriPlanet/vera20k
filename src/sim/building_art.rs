@@ -173,7 +173,7 @@ pub(crate) fn reposition_building_anim_slots(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    if entity.category() != crate::map::entities::EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let slots = *entity.building_art.anim_slots();
@@ -242,7 +242,7 @@ impl Simulation {
         let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
             return;
         };
-        if entity.category() != crate::map::entities::EntityCategory::Structure
+        if !entity.category().is_structure()
             || (entity.building_art.actually_placed() && !captured)
         {
             return;

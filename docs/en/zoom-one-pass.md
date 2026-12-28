@@ -305,11 +305,11 @@ pixel. Voxel units can also use HD silhouettes and shadows.
   atlas binds the twin as an RGBA HD binding (`create_picture_hd_binding`
   with its own index plane and the page as the 1x page). A twin past the
   device's texture limit is left out (logged); the page stays 1x.
-- **Voxels** use group 1 binding 1 for double-resolution indices and a
-  presence channel. Above 100% zoom the ordinary and packed paths use the
-  same coverage. A zero index in an HD image is transparent. Missing images
-  and rows beyond the allocated texture use the native pixel. See
-  [HD voxels](hd-art.md#hd-voxels).
+- **Voxels** use group 1 binding 1 for double-resolution indices.
+  Above 100% zoom the ordinary and packed paths use the same coverage.
+  A zero index in an HD image is transparent. A native-only draw binds
+  a one-pixel placeholder, so the shader reads its native image at every
+  zoom. See [HD voxels](hd-art.md#hd-voxels).
 - **Packed SHP sources** sample the twin texel under their UV
   (`source_color_at`); other texel-load callers (`terrain_edit`) read the
   twin texel at the index texel's top-left.

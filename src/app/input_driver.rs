@@ -2149,6 +2149,10 @@ pub(crate) fn issue_flight_orders(world: &mut MatchState) {
         &world.sim_runtime,
         world.live_network.as_ref(),
     );
+    let source = world
+        .sim_runtime
+        .runtime()
+        .map_or(0, |runtime| runtime.simulation.flight_message_source());
     orders.issue(&owner, frame, |data| {
         let submit = || {
             try_schedule_command(
@@ -2156,7 +2160,7 @@ pub(crate) fn issue_flight_orders(world: &mut MatchState) {
                 &world.match_diagnostics,
                 world.live_network.as_ref(),
                 &owner,
-                crate::sim::command::Command::ModuleMessage { source: 0, data },
+                crate::sim::command::Command::ModuleMessage { source, data },
             )
             .is_some()
         };

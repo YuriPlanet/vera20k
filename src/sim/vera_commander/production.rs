@@ -160,6 +160,8 @@ pub(crate) struct Situation {
     pub siege_pressure: bool,
     /// Commander wants one Allied Spy to infiltrate an enemy building (`MultiTactics=`).
     pub wants_spy: bool,
+    /// Over water, the requested spy must fit the available aircraft.
+    pub spy_passenger: Option<InternedId>,
     /// The unit that sees through disguises it wants one more of at home
     /// (`SpyWatch=`, [`super::army::spy_watch`]).
     pub detector: Option<InternedId>,
@@ -183,6 +185,8 @@ pub(crate) struct Situation {
     /// can build that MCV, its factories start no fighting unit, so the
     /// money gathers for it.
     pub save_for_mcv: bool,
+    /// With the yard gone, consider cheaper replacements if the first is unaffordable.
+    pub replacing_yard: bool,
 }
 
 /// How near its base's middle, in cells, enemy land units raid it
@@ -205,6 +209,100 @@ pub(crate) fn land_raid(view: &View, profiles: &Profiles) -> bool {
             },
         )
         .is_empty()
+}
+
+// A first specialist can cover a whole group. Ordinary production also
+// weighs a guessed opening force. Only real contacts justify this priority.
+fn specialist_for_group(
+    rules: &RuleSet,
+    sim: &Simulation,
+    object: &ObjectType,
+    profile: &Profile,
+    view: &View,
+    profiles: &Profiles,
+) -> bool {
+    let Some(weapon) = object.primary().and_then(|w| rules.weapon(w)) else {
+        return false;
+    };
+    let Some(warhead) = rules.weapon_warhead(weapon) else {
+        return false;
+    };
+    // A usable secondary must not qualify a disabled primary.
+    if weapon.spawner
+        || weapon.never_use
+        || weapon.suicide
+        || weapon.drain_weapon
+        || warhead.bomb_disarm
+        || warhead.is_locomotor
+        || warhead.temporal
+        || weapon.range_leptons <= 0
+        || weapon.minimum_range_leptons > weapon.range_leptons
+        || profile.only_submerged
+        || matches!(object.land_targeting, 1 | 2)
+        || (!object.can_passive_acquire && !object.can_attack_move())
+        || weapon
+            .projectile
+            .as_deref()
+            .and_then(|id| rules.projectile(id))
+            .is_some_and(|p| !p.ag || (rules.kratos() && p.aa && p.aa_only))
+    {
+        return false;
+    }
+    let range = weapon.range_leptons / 256;
+    let (kind, needed) = if profile.kind == Kind::Vehicle && warhead.mind_control {
+        (Kind::Vehicle, 3)
+    } else if profile.kind == Kind::Infantry
+        && !warhead.mind_control
+        && !warhead.ivan_bomb
+        && !warhead.psychedelic
+        && !warhead.parasite
+        && range >= 8
+        && weapon.damage > 0
+    {
+        (Kind::Infantry, 4)
+    } else {
+        return false;
+    };
+    let Some(can_target) = crate::sim::commander_bridge::specialist_target_check(
+        sim, rules, view.owner, object, weapon,
+    ) else {
+        return false;
+    };
+    let candidate = |id| {
+        profiles.get(id).is_some_and(|p| {
+            p.kind == kind
+                && !p.flies
+                && !p.naval
+                && !p.underwater
+                && (kind != Kind::Infantry || p.ground_range < range)
+        })
+    };
+    let eligible = |e: &&super::view::Seen| {
+        e.kind == kind && e.hp > 0 && !e.invulnerable && candidate(e.type_id) && can_target(e.id)
+    };
+    let individual = view.seen.iter().filter(eligible).take(needed).count();
+    if individual == needed {
+        return true;
+    }
+    // Avoid walking a grouped army that cannot supply the balance.
+    // Its shares count bodies, but capture and immunity are per unit.
+    let remaining = needed - individual;
+    let support: i64 = view
+        .formation
+        .force
+        .parts()
+        .filter_map(|(part, share, _)| match part {
+            Part::Plain(id) if candidate(id) => Some(share),
+            _ => None,
+        })
+        .sum();
+    support >= remaining as i64 * 100
+        && view
+            .formation_members()
+            .filter(eligible)
+            .take(remaining)
+            .count()
+            == remaining
 }
 
 /// Whether a factory keeps a choice worth `worth` beside the best, worth
@@ -699,7 +797,7 @@ pub(crate) fn plan_with_roster(
             if can_raid_land(p)
                 && (p.mobile_gunship()
                     || p.rate_vs_buildings() > 0
-                    || (object.category == crate::map::entities::EntityCategory::Infantry
+                    || (object.category.is_infantry()
                         && airborne_infantry(p)))
             {
                 mobile_air_count += 1;
@@ -872,7 +970,7 @@ pub(crate) fn plan_with_roster(
         let has_factory = match kind {
             UnitChoiceKind::Unit => factories.war_factories > 0,
             UnitChoiceKind::NavalUnit => {
-                factories.naval_yards > 0 && (situation.naval_reach || situation.ferry || raid_coast)
+                factories.naval_yards > 0 && (situation.naval_reach || situation.ferry || raid_coast || situation.transports_wanted > 0)
             }
             UnitChoiceKind::Infantry => factories.barracks > 0,
             UnitChoiceKind::Aircraft => factories.airfields > 0,
@@ -921,6 +1019,7 @@ pub(crate) fn plan_with_roster(
         let mut transport = None;
         let mut lift = None;
         let mut mcv = None;
+        let mut mcv_price = i32::MAX;
         let type_ids = rules.type_array_ids(category);
         for &(index, type_id, profile_idx) in profiles.production_candidates(kind) {
             let Some(id) = type_ids.get(index) else {
@@ -943,7 +1042,10 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             if tuning.multi_tactics && profile.spy {
-                if situation.wants_spy && spy.is_none() && can_build_obj(object) {
+                if situation.wants_spy && spy.is_none()
+                    && situation.spy_passenger.is_none_or(|id| id == type_id)
+                    && can_build_obj(object)
+                {
                     spy = Some(index as i32);
                 }
                 continue;
@@ -964,8 +1066,15 @@ pub(crate) fn plan_with_roster(
             }
             // A house without a construction yard builds one first.
             if profile.kind == Kind::Mcv {
-                if situation.wants_mcv && mcv.is_none() && can_build_obj(object) {
-                    mcv = Some(index as i32);
+                if situation.wants_mcv
+                    && (mcv.is_none() || (situation.replacing_yard && mcv_price > money))
+                    && can_build_obj(object)
+                {
+                    let price = cost_of(sim.interner(), sim.houses(), owner, object, rules);
+                    if mcv.is_none() || price < mcv_price {
+                        mcv = Some(index as i32);
+                        mcv_price = price;
+                    }
                 }
                 continue;
             }
@@ -1197,6 +1306,37 @@ pub(crate) fn plan_with_roster(
         if !favored.is_empty() && scored.iter().any(|entry| favored.contains(&entry.2)) {
             scored.retain(|entry| favored.contains(&entry.2));
         }
+        let mut specialist = None;
+        if tuning.next_gen
+            && !needs_cover
+            && !prep
+            && situation.land_reach
+            && !situation.save_for_mcv
+            && !situation.wants_mcv
+            && !situation.income_inactive
+            && !situation.incoming_siege
+            && situation.approach != Approach::LastStand
+            && matches!(kind, UnitChoiceKind::Infantry | UnitChoiceKind::Unit)
+            && let Some(at) = scored.iter().position(|entry| {
+                let Some(object) = rules.type_array_at(category, entry.1) else {
+                    return false;
+                };
+                profiles.get(entry.2).is_some_and(|p| {
+                    specialist_for_group(rules, sim, object, p, view, profiles)
+                }) && cost_of(sim.interner(), sim.houses(), owner, object, rules)
+                    <= money.saturating_sub(situation.building_reserve)
+                    && house.is_some_and(|h| {
+                        !crate::sim::commander_bridge::owns_or_ordered(
+                            h, sim.production(), object, entry.2,
+                        )
+                    })
+            })
+        {
+            let top = scored[0].0.max(1);
+            scored[..=at].rotate_right(1);
+            scored[0].0 = top;
+            specialist = Some(scored[0].2);
+        }
         if kind == UnitChoiceKind::Unit {
             best_vehicle = scored.first().map_or(0, |entry| entry.0);
         }
@@ -1307,6 +1447,11 @@ pub(crate) fn plan_with_roster(
             .take(3)
             .take_while(|entry| best > 0 && entry.0 * 100 >= best * NEAR_UNIT_PERCENT)
             .count() as u8;
+        // A score tie ordinarily randomizes the factory order. Keep its
+        // mandatory orders ahead of this one, and the other troops behind.
+        if scored.first().is_some_and(|entry| Some(entry.2) == specialist) {
+            plan.near[kind_slot(kind)] = 1;
+        }
         // Keep even the cheapest payable fallback in a final push, when income
         // is inactive, or when SaveForBest relaxed after a bounded wait.
         let limit = if situation.approach == Approach::LastStand
@@ -1423,7 +1568,7 @@ pub(crate) fn plan_with_roster(
             if !(object.kind.fights() || object.kind == Kind::Transport) {
                 continue;
             }
-            if object.category != crate::map::entities::EntityCategory::Unit {
+            if !object.category.is_unit() {
                 continue;
             }
             let Some(p) = profiles.get(object.type_id) else {

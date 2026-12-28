@@ -8,7 +8,6 @@ use crate::app::match_diagnostics::MatchDiagnosticsState;
 use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
 use crate::app::types::PaintedAnchors;
 use crate::app::ui_sound::UiSounds;
-use crate::map::entities::EntityCategory;
 use crate::net::live_commands::LiveCommandSession;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
@@ -251,7 +250,7 @@ fn super_weapon_pointer_target_is_valid(
     picked
         .and_then(|id| sim.entities().get(id))
         .is_some_and(|target| {
-            target.category() == crate::map::entities::EntityCategory::Structure
+            target.category().is_structure()
                 && crate::map::houses::is_allied_with(
                     sim.house_alliances().as_map(),
                     sim.interner().resolve(target.owner()),
@@ -298,7 +297,7 @@ fn own_building_id(sim_runtime: &SimHost, stable_id: u64) -> Option<u64> {
     let control = sim.control_projection();
     let _owner = control.local_command_house()?;
     let entity = sim.entities().get(stable_id)?;
-    (entity.category() == EntityCategory::Structure && control.can_manage(entity.owner()))
+    (entity.category().is_structure() && control.can_manage(entity.owner()))
         .then_some(stable_id)
 }
 

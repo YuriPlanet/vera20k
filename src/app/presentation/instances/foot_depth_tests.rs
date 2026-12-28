@@ -182,7 +182,7 @@ fn entity(runtime: &mut SimRuntime, name: &str, category: EntityCategory) -> Gam
         category,
         0,
         5,
-        category == EntityCategory::Unit,
+        category.is_unit(),
     )
     .0
 }

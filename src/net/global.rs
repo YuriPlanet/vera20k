@@ -2,8 +2,10 @@
 //!
 //! `IPXGlobalConnClass` (`0x0053FA90` onward) shares send admission/retry with
 //! private connections, but has its own frame grammar and receive policy.
-//! IPv4 endpoints here are VERA's LAN transport adaptation: retail's Network
-//! menu uses IPX sockets. No legacy IPX socket or address protocol is included.
+//! UDP endpoints here are VERA's LAN transport adaptation: retail's Network
+//! menu uses IPX sockets. IPv6 addresses flow through the same owners; only
+//! LAN discovery's broadcast target remains IPv4. No legacy IPX socket or
+//! address protocol is included.
 
 // Outside data reaches this module: it refuses bad input, never panics.
 #![cfg_attr(
@@ -17,7 +19,7 @@
 )]
 
 use std::collections::VecDeque;
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr};
 
 use super::reliable::{
     Delivery, LAN_PRODUCT_ID, RetryTiming, SendQueue, connection_prefix, sequence,
@@ -66,7 +68,7 @@ pub enum GlobalDestination {
         port_override: u16,
     },
     Direct {
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         port_override: u16,
     },
 }
@@ -74,7 +76,7 @@ pub enum GlobalDestination {
 impl GlobalDestination {
     pub const BROADCAST: Self = Self::Broadcast { port_override: 0 };
 
-    pub const fn direct(endpoint: SocketAddrV4) -> Self {
+    pub const fn direct(endpoint: SocketAddr) -> Self {
         Self::Direct {
             endpoint,
             port_override: 0,
@@ -84,7 +86,7 @@ impl GlobalDestination {
 
 /// The UDP endpoint an address and its port override name: a nonzero
 /// override replaces the address's own port.
-pub fn with_port_override(mut endpoint: SocketAddrV4, port_override: u16) -> SocketAddrV4 {
+pub fn with_port_override(mut endpoint: SocketAddr, port_override: u16) -> SocketAddr {
     if port_override != 0 {
         endpoint.set_port(port_override);
     }
@@ -123,7 +125,7 @@ pub enum GlobalReceiveOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlobalMessage {
     pub delivery: Delivery,
-    pub source: SocketAddrV4,
+    pub source: SocketAddr,
     pub product_id: u16,
     pub sequence: u32,
     pub payload: Vec<u8>,
@@ -131,7 +133,7 @@ pub struct GlobalMessage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GlobalMessageRef<'a> {
-    pub source: SocketAddrV4,
+    pub source: SocketAddr,
     pub product_id: u16,
     pub sequence: u32,
     pub payload: &'a [u8],
@@ -140,7 +142,7 @@ pub struct GlobalMessageRef<'a> {
 #[derive(Debug)]
 struct ReceivedEntry {
     frame: Vec<u8>,
-    source: SocketAddrV4,
+    source: SocketAddr,
     consumed: bool,
 }
 
@@ -157,7 +159,7 @@ impl ReceivedEntry {
 
 #[derive(Debug, Clone, Copy)]
 struct SeenMessage {
-    source: SocketAddrV4,
+    source: SocketAddr,
     sequence: u32,
 }
 
@@ -217,7 +219,7 @@ impl GlobalChannel {
             // while53FA90 initializes every sequence toFFFFFFFF.
             seen: vec![
                 SeenMessage {
-                    source: SocketAddrV4::new(Ipv4Addr::BROADCAST, u16::MAX),
+                    source: SocketAddr::from((Ipv4Addr::BROADCAST, u16::MAX)),
                     sequence: u32::MAX,
                 };
                 config.receive_capacity
@@ -283,7 +285,7 @@ impl GlobalChannel {
     /// LAN scope, without feeding its data or sequence into the new channel.
     pub(super) fn acknowledge_retired_receipt(
         &self,
-        source: SocketAddrV4,
+        source: SocketAddr,
         frame: &[u8],
         receipts: &[GlobalMessage],
         send: impl FnOnce(GlobalDestination, &[u8]),
@@ -341,7 +343,7 @@ impl GlobalChannel {
     pub fn send_reliable_batch(
         &mut self,
         payload: &[u8],
-        recipients: &[SocketAddrV4],
+        recipients: &[SocketAddr],
     ) -> Option<GlobalBatch> {
         if self.available_send_slots() < recipients.len() {
             return None;
@@ -391,7 +393,7 @@ impl GlobalChannel {
     /// affects saved envelopes/dedup, while ACKs retain raw source+override.
     pub fn receive(
         &mut self,
-        source: SocketAddrV4,
+        source: SocketAddr,
         source_port_override: u16,
         frame: &[u8],
         send: &mut impl FnMut(GlobalDestination, &[u8]),
@@ -421,7 +423,7 @@ impl GlobalChannel {
                 .send
                 .acknowledge(incoming_sequence, strict, |destination| match destination {
                     GlobalDestination::Direct { endpoint, .. } if !strict => {
-                        endpoint.ip() == source.ip()
+                        super::udp::same_host_address(endpoint, source)
                     }
                     GlobalDestination::Direct {
                         endpoint,
@@ -582,7 +584,7 @@ impl GlobalChannel {
     /// applied; like global `0x00540340`, an ACKed send stays to be retired.
     /// VERA adaptation: native matches host and override only, but several
     /// admitted direct-LAN clients may share one host.
-    pub fn cancel_sends_to_endpoint(&mut self, endpoint: SocketAddrV4) -> usize {
+    pub fn cancel_sends_to_endpoint(&mut self, endpoint: SocketAddr) -> usize {
         self.send.cancel(|destination| match destination {
             GlobalDestination::Direct {
                 endpoint: sent,

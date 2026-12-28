@@ -426,7 +426,7 @@ pub(crate) fn teleport_move_to(
         entity.navigation.store_nav_com(None, note);
         return Ok(false);
     }
-    let infantry = actor.category() == EntityCategory::Infantry;
+    let infantry = actor.category().is_infantry();
     let latched = actor.chrono_warp_latch();
     let physical = super::ground_pose::position_world_coord(&actor.position);
     let marked = actor

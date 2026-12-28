@@ -9,9 +9,10 @@
 //!
 //! Reads never wake, allocate or touch the logs. A hand-out that may
 //! write goes through `prepare_actor_edit`, like every other mutable
-//! hand-out, because the slots name AnimIds the pointer-expiry index
-//! re-reads. `damage_fires_stored_mut` peeks first, so a clear on an
-//! absent row neither allocates nor wakes.
+//! hand-out. An expiring Anim clears its own slot
+//! (`clear_damage_fire_anim_reference`); the pointer-expiry index does not
+//! read this column. `damage_fires_stored_mut` peeks first, so a clear on
+//! an absent row neither allocates nor wakes.
 
 use super::{EntitySlot, EntityStore};
 use crate::sim::anim_class::AnimId;
@@ -67,7 +68,11 @@ impl EntityStore {
     /// range. Never wakes or allocates.
     #[inline]
     pub fn damage_fire_slot_id(&self, id: u64, slot: usize) -> Option<AnimId> {
-        self.damage_fires(id).anim_ids().get(slot).copied().flatten()
+        self.damage_fires(id)
+            .anim_ids()
+            .get(slot)
+            .copied()
+            .flatten()
     }
 
     /// Hand out `stable_id`'s damage fires for writing, allocating the

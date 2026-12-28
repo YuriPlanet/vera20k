@@ -336,6 +336,16 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: threads read the content decoder's handoff from \
          standard input and write it to a child process's standard input",
     ),
+    (
+        "util/mod_library.rs",
+        1,
+        "never looks a cell up: a mod's download pauses between its tries",
+    ),
+    (
+        "util/mod_package.rs",
+        1,
+        "never looks a cell up: an install waits while a program has one of its files open",
+    ),
 ];
 
 #[test]

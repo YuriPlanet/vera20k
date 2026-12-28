@@ -11,7 +11,9 @@ use super::rooms::{
     GAME_WITHOUT_ROOMS, MAP_WITHOUT_DIGEST,
 };
 use super::spawn_ini::{is_bare_logical_map_name, official_scenario_override};
-use super::ws::{find_watch_started_payload, record_watch_started_events, update_session_from_events};
+use super::ws::{
+    find_watch_started_payload, record_watch_started_events, update_session_from_events, AckWatch,
+};
 use crate::vera_cli::{ProbeMapInfo, ProbeReport, ProbeRoomAgreement};
 use reqwest::header::USER_AGENT;
 use std::path::PathBuf;
@@ -909,6 +911,46 @@ fn update_session_from_events_tracks_room_tournament_across_join_visit_and_leave
     );
     assert_eq!(sess.room_tournament, 0);
     assert!(!sess.room_quick_coop);
+
+    // A start the lobby takes back leaves no match to resume.
+    update_session_from_events(
+        &mut sess,
+        &[json!({ "kind": "game_started", "payload": { "match_id": "m1" } })],
+    );
+    assert_eq!(sess.active_match_id.as_deref(), Some("m1"));
+    update_session_from_events(
+        &mut sess,
+        &[json!({ "kind": "start_rejected", "payload": { "message": "Players changed." } })],
+    );
+    assert_eq!(sess.active_match_id, None);
+}
+
+#[test]
+fn an_unanswered_ack_marks_the_lobby_connection_dead() {
+    let start = Instant::now();
+    let mut ack = AckWatch::default();
+    assert_eq!(ack.due, None, "silence before the first ACK proves nothing");
+
+    ack.sent(start);
+    let due = ack.due.expect("a sent ACK expects an answer");
+    ack.sent(start + Duration::from_secs(15));
+    assert_eq!(ack.due, Some(due), "the next ACK does not buy more time");
+
+    ack.heard();
+    assert_eq!(ack.due, None);
+    ack.sent(start + Duration::from_secs(30));
+    assert!(ack.due > Some(due));
+}
+
+#[test]
+fn retries_only_commands_the_lobby_did_not_refuse() {
+    use reqwest::StatusCode;
+    for status in [StatusCode::TOO_MANY_REQUESTS, StatusCode::BAD_GATEWAY, StatusCode::SERVICE_UNAVAILABLE] {
+        assert!(temporary_status(status), "{status}");
+    }
+    for status in [StatusCode::UNAUTHORIZED, StatusCode::CONFLICT, StatusCode::GONE, StatusCode::PAYLOAD_TOO_LARGE] {
+        assert!(!temporary_status(status), "{status}");
+    }
 }
 
 #[test]

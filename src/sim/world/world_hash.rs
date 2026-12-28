@@ -536,6 +536,8 @@ impl Simulation {
                 entity,
                 slot,
                 entities.damage_fires(slot.id()),
+                slot.rocking(),
+                slot.berserk(),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -1096,7 +1098,7 @@ pub(crate) fn owned_object_counts(
         .values()
         .filter(|entity| entity.owner() == owner && !entity.seldom.kill_record.is_recorded())
         .fold((0, 0), |(buildings, others), entity| {
-            if entity.category() == crate::map::entities::EntityCategory::Structure {
+            if entity.category().is_structure() {
                 (buildings + 1, others)
             } else {
                 (buildings, others + 1)
@@ -1581,6 +1583,8 @@ fn entity_digest(
     entity: &GameEntity,
     slot: LiveSlot<'_>,
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
+    rocking: Option<&crate::sim::rocking::RockingState>,
+    berserk: vera20k_sim_world::sim::combat::BerserkState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1593,6 +1597,8 @@ fn entity_digest(
         entity,
         slot.hot(),
         damage_fires,
+        rocking,
+        berserk,
         slave_managers,
         spawn_managers,
         miners,

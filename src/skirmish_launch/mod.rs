@@ -1103,6 +1103,27 @@ pub struct SkirmishAiSlot {
 }
 
 impl SkirmishAiSlot {
+    /// The seat's picks, as a player's seat holds them.
+    pub fn choices(&self) -> SkirmishLocalSlot {
+        SkirmishLocalSlot {
+            country: self.country,
+            country_random: self.country_random,
+            color_index: self.color_index,
+            color_random: self.color_random,
+            start_position: self.start_position,
+            team: self.team,
+        }
+    }
+
+    pub fn set_choices(&mut self, choices: SkirmishLocalSlot) {
+        self.country = choices.country;
+        self.country_random = choices.country_random;
+        self.color_index = choices.color_index;
+        self.color_random = choices.color_random;
+        self.start_position = choices.start_position;
+        self.team = choices.team;
+    }
+
     /// [`SkirmishLocalSlot::country_shell_value`] for an AI, which never
     /// watches.
     pub const fn country_shell_value(&self) -> i32 {

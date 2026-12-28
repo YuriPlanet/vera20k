@@ -4,6 +4,15 @@
 
 use super::*;
 
+/// The relay protocol server in these tests speaks IPv4; the transport around
+/// it is address-family neutral.
+fn relay_v4(address: std::net::SocketAddr) -> std::net::SocketAddrV4 {
+    match address {
+        std::net::SocketAddr::V4(address) => address,
+        std::net::SocketAddr::V6(_) => panic!("test relay route must be IPv4"),
+    }
+}
+
 #[test]
 fn sequenced_unsent_batch_retries_when_the_relay_route_recovers() {
     use vera20k_relay_protocol::OrderEvent;
@@ -149,12 +158,11 @@ struct LoopbackRelay {
 
 impl LoopbackRelay {
     /// What the games have sent the relay since it last read, with each sender.
-    fn received(&self) -> Vec<(SocketAddrV4, Vec<u8>)> {
+    fn received(&self) -> Vec<(SocketAddr, Vec<u8>)> {
         settle_loopback();
         let mut bytes = [0; crate::net::udp::test_support::MAX_DATAGRAM + 1];
         std::iter::from_fn(|| match self.socket.recv_from(&mut bytes) {
-            Ok((length, std::net::SocketAddr::V4(from))) => Some((from, bytes[..length].to_vec())),
-            Ok(_) => unreachable!(),
+            Ok((length, from)) => Some((from, bytes[..length].to_vec())),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => None,
             Err(error) => panic!("{error}"),
         })
@@ -166,7 +174,7 @@ impl LoopbackRelay {
     fn answer(
         &mut self,
         relay_ms: u64,
-        datagrams: Vec<(SocketAddrV4, Vec<u8>)>,
+        datagrams: Vec<(SocketAddr, Vec<u8>)>,
         mut keep: impl FnMut(&vera20k_relay_protocol::ForwardDatagram) -> bool,
     ) {
         let unix = 100 + (relay_ms - 16_000) / 1000;
@@ -175,7 +183,7 @@ impl LoopbackRelay {
         for (from, bytes) in datagrams {
             replies.extend(
                 self.server
-                    .process_at(from, &bytes, unix, relay_ms)
+                    .process_at(relay_v4(from), &bytes, unix, relay_ms)
                     .unwrap_or_default(),
             );
         }
@@ -234,9 +242,7 @@ fn sequenced_pair_paced(
     let key = SecretKey::new([21; 32]);
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.set_nonblocking(true).unwrap();
-    let std::net::SocketAddr::V4(address) = socket.local_addr().unwrap() else {
-        unreachable!()
-    };
+    let address = socket.local_addr().unwrap();
     let server = match journal {
         Some(directory) => RelayServer::with_journal(key.clone(), 2, directory).unwrap(),
         None => RelayServer::new(key.clone(), 2),
@@ -564,7 +570,7 @@ fn ended_narrative_hold_stops_pause_retries_but_resumes_a_late_pause() {
 
     now += 16;
     service_pair(&mut worlds, &boundaries, now);
-    let is_host_pause = |(from, bytes): &(SocketAddrV4, Vec<u8>)| {
+    let is_host_pause = |(from, bytes): &(SocketAddr, Vec<u8>)| {
         *from == host_endpoint
             && peek(Direction::Up, bytes).is_ok_and(|header| header.kind == CONTROL)
             // PAUSE_REQUEST payload ends in the requested pause bit.
@@ -634,7 +640,7 @@ fn sequenced_pause_stops_at_one_boundary_and_recovers_a_lost_resume() {
             let pause_status = peek(Direction::Down, &reply.bytes)
                 .is_ok_and(|header| header.kind == CONTROL)
                 && reply.bytes.get(HEADER_LEN) == Some(&8);
-            reply.endpoint != second_address
+            std::net::SocketAddr::from(reply.endpoint) != second_address
                 || (!lose_second && !(lose_pause_status && pause_status))
         });
         for (side, (world, boundary)) in worlds.iter_mut().zip(&boundaries).enumerate() {
@@ -1017,10 +1023,10 @@ fn a_starved_game_still_delivers_its_queued_exit() {
         // Frozen, the page reads nothing; after, it reads at its next pass.
         let frozen = now_ms < frozen_until;
         relay.pass(now_ms, |reply| {
-            if reply.endpoint == page && !frozen {
+            if std::net::SocketAddr::from(reply.endpoint) == page && !frozen {
                 held.borrow_mut().push(reply.bytes.clone());
             }
-            reply.endpoint != page
+            std::net::SocketAddr::from(reply.endpoint) != page
         });
         play(other_world, other, 4);
     }
@@ -1067,7 +1073,7 @@ fn sequenced_player_input_passes_an_unacknowledged_checksum_batch() {
                 .service_transport((now_ms >> 4) as u32);
         }
         relay.pass(now_ms, |reply| {
-            !hold_receipts || reply.endpoint != first_address
+            !hold_receipts || std::net::SocketAddr::from(reply.endpoint) != first_address
         });
         for side in 0..2 {
             production_frame(&mut worlds[side], &rules, &boundaries[side]);
@@ -1182,9 +1188,7 @@ fn dropped_renewal_ready_retries_confirm_fast_without_stalling_active_hop() {
     use vera20k_relay_protocol::envelope::{CONFIRM, Direction, HELLO, READY, peek};
 
     let (mut worlds, rules, _, boundaries, mut relay) = sequenced_pair();
-    let std::net::SocketAddr::V4(relay_address) = relay.socket.local_addr().unwrap() else {
-        unreachable!()
-    };
+    let relay_address = relay.socket.local_addr().unwrap();
     let client0 = boundaries[0].live.borrow().primary_addr().unwrap();
     let mut old_session = 0u32;
     let mut now_ms = 16_000u64;
@@ -1264,7 +1268,7 @@ fn dropped_renewal_ready_retries_confirm_fast_without_stalling_active_hop() {
             }
             let out = relay
                 .server
-                .process_at(from, &bytes, unix, now_ms)
+                .process_at(relay_v4(from), &bytes, unix, now_ms)
                 .unwrap_or_else(|err| {
                     panic!("relay rejected packet during make-before-break renewal: {err:?}")
                 });
@@ -1272,7 +1276,7 @@ fn dropped_renewal_ready_retries_confirm_fast_without_stalling_active_hop() {
         }
         replies.extend(relay.server.drain_ordering_push(now_ms, unix));
         for reply in replies {
-            let is_c0_ready = reply.endpoint == client0
+            let is_c0_ready = std::net::SocketAddr::from(reply.endpoint) == client0
                 && peek(Direction::Down, &reply.bytes).is_ok_and(|header| {
                     if header.kind == READY && header.session != old_session {
                         if let Some(prev) = renewed_session {
@@ -1364,10 +1368,7 @@ fn watcher_catches_up_archive_fast_without_rate_limit_or_desync() {
 
     let (mut worlds, rules, _actor, boundaries, mut relay) =
         sequenced_pair_with(0, Some(&journal_dir));
-    let relay_address = match relay.socket.local_addr().unwrap() {
-        std::net::SocketAddr::V4(addr) => addr,
-        _ => unreachable!(),
-    };
+    let relay_address = relay.socket.local_addr().unwrap();
 
     // Start the 2-player match and advance a few frames so start agreement,
     // canonical frames, and real checksum samples are established on the relay.
@@ -1528,7 +1529,7 @@ fn watcher_catches_up_archive_fast_without_rate_limit_or_desync() {
         relay.server.advance_clock(sim_ms, unix);
         let mut replies = Vec::new();
         for (from, bytes) in datagrams {
-            match relay.server.process_at(from, &bytes, unix, sim_ms) {
+            match relay.server.process_at(relay_v4(from), &bytes, unix, sim_ms) {
                 Ok(out) => replies.extend(out),
                 Err(RelayError::RateLimited) => rate_limited += 1,
                 Err(err) => panic!("unexpected relay error during watch catch-up: {err:?}"),

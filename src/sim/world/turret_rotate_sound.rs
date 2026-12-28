@@ -63,7 +63,6 @@
 //! interrupted rotation stays silent until its idle visit re-arms the latch.
 
 use super::{FrameEffects, SimSoundEvent, Simulation};
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -114,7 +113,7 @@ pub(crate) fn sample_building_turret_rotation(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return false;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {

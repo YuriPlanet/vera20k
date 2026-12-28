@@ -1,19 +1,16 @@
-//! VERA's optional smooth sidebar (`[VERA] SmoothSidebar=`, off by default).
+//! Cached sidebar and command bar artwork. At native size add a small
+//! amount of local contrast. Enlarged pieces use the original colours
+//! blended with 40% xBR. Each piece is processed in isolation so
+//! neighbours in the atlas cannot bleed into the result.
 //!
-//! When the sidebar draws at a whole multiple of its own pixels
-//! (`ui::sidebar::SidebarFrame::draw_scale`), its cameos and frame pieces can
-//! come from copies scaled by xBR, Hyllian's pixel-art scaler
-//! ([`crate::render::xbr`]), at 40% strength, instead of drawing as blocks.
-//! Each piece is scaled on its own, once per scale; the finished sidebar is
-//! never filtered.
-//! Text, the names baked into the cameos, the darken and flash masks, the
-//! build clock and the radar keep their own pixels. Presentation only.
+//! Keep the original silhouettes and the letters painted into the cameos.
+//! Live text, masks, clocks and radar are drawn separately.
 //!
-//! VERA's HD art sidebar: with HD art on (`render::hd_switch`), a piece the art
-//! pack's `sidebar`
-//! folder has a picture for (`<hash>.png`, 4x the piece, the hash being
-//! `hd_art::frame_hash` of its size and RGBA) draws from that picture,
-//! resampled to the scale, instead of xBR. `VERA20K_HD_DUMP_SIDEBAR=<folder>`
+//! With HD art on (`render::hd_switch`), a matching picture in the pack's
+//! `sidebar` folder replaces the filtered piece. The filename is `<hash>.png`
+//! with `hd_art::frame_hash` of the piece's original size and RGBA. Resample
+//! the pack's 4x picture to the draw scale. Missing pictures keep the pack's
+//! original 40% xBR fallback. `VERA20K_HD_DUMP_SIDEBAR=<folder>`
 //! writes each piece the pack lacks as `<hash>.rgba` (u16 width, u16 height,
 //! RGBA) for an offline upscaler.
 
@@ -28,9 +25,8 @@ pub struct SmoothSource {
     size: [u32; 2],
     /// `[x, y, width, height]` of each piece in `rgba`.
     pieces: Vec<[u32; 4]>,
-    /// Pixels the copy draws as blocks, one flag per pixel of `rgba`; empty
-    /// for none.
-    sharp: Vec<bool>,
+    /// Only the cameo sheet has a mask for the painted lettering.
+    cameo_names: Option<Vec<bool>>,
 }
 
 impl SmoothSource {
@@ -41,25 +37,29 @@ impl SmoothSource {
             rgba,
             size,
             pieces,
-            sharp: Vec::new(),
+            cameo_names: None,
         }
     }
 
-    /// Keep the flagged pixels, one flag per pixel, as blocks in the copy.
-    pub fn with_sharp_pixels(mut self, sharp: Vec<bool>) -> Self {
+    /// Mark this as the cameo sheet and keep its lettering as sharp blocks.
+    pub fn with_cameo_names(mut self, sharp: Vec<bool>) -> Self {
         assert_eq!(sharp.len() * 4, self.rgba.len());
-        self.sharp = sharp;
+        self.cameo_names = Some(sharp);
         self
     }
 
     /// The image at `scale` times its size, each piece scaled alone and laid
     /// at `scale` times its place, so the copy keeps the image's normalized
-    /// layout. xBR takes the largest factor of `scale` it has (2 to 4) and
-    /// blocks make up the rest; None when it has none. With `hd_art` on, a
-    /// piece the pack has a picture for takes it instead of xBR. Sharp pixels
-    /// then draw as blocks over the result.
+    /// layout. Stock art at 1x only gets local contrast. For larger scales,
+    /// use the largest supported factor (2 to 4) and repeat pixels for the
+    /// rest. Return None without a usable factor. Always restore name pixels
+    /// from the original, including over HD pictures.
     pub fn upscale(&self, scale: u32, hd_art: bool) -> Option<Vec<u8>> {
-        let factor = (2..=4).rev().find(|factor| scale % factor == 0)? as usize;
+        let factor = match scale {
+            0 => return None,
+            1 if !hd_art => 1,
+            _ => (2..=4).rev().find(|factor| scale % factor == 0)? as usize,
+        };
         let (scale, block) = (scale as usize, (scale / factor as u32) as usize);
         let stride = self.size[0] as usize;
         let row = stride * scale;
@@ -89,7 +89,10 @@ impl SmoothSource {
                 }
             }
         }
-        for (index, _) in self.sharp.iter().enumerate().filter(|(_, sharp)| **sharp) {
+        let Some(sharp) = &self.cameo_names else {
+            return Some(out);
+        };
+        for (index, _) in sharp.iter().enumerate().filter(|(_, sharp)| **sharp) {
             let [x, y] = [index % stride, index / stride];
             let pixel = &self.rgba[index * 4..][..4];
             for line in y * scale..(y + 1) * scale {
@@ -158,10 +161,6 @@ pub fn cameo_name_pixels(
     sharp
 }
 
-/// How far each pixel of a smooth copy moves from its source pixel's colour
-/// toward xBR's, in tenths. Full xBR, then half, looked too soft in play.
-const STRENGTH: u16 = 4;
-
 /// [`scale_piece`] of each of `pieces`, in order: split among a few threads
 /// where the build has them, since with HD art on each piece opens and
 /// resamples a pack picture, and the sidebar's copies have hundreds.
@@ -204,10 +203,8 @@ fn scale_pieces(
     scale(pieces)
 }
 
-/// One piece of `rgba`, `stride` pixels wide, scaled alone by xBR `factor` at
-/// [`STRENGTH`], or with `hd_art` on taken from the pack's picture of it when
-/// there is one. xBR continues a piece's edge pixels past it, so a piece that
-/// tiles or meets another keeps its corners. None for an empty piece.
+/// Work in the piece's own colour space. The batch uses nearest sampling
+/// on the finished texture, with no filter cost in the draw pass.
 fn scale_piece(
     rgba: &[u8],
     stride: usize,
@@ -220,21 +217,73 @@ fn scale_piece(
         return None;
     }
     let pixels = piece_pixels(rgba, stride, piece);
+    if factor == 1 {
+        let mut result = pixels.clone();
+        sharpen(&pixels, &mut result, width, 0.64);
+        return Some(result);
+    }
     if hd_art && let Some(picture) = hd_picture(&pixels, width, height, factor) {
         return Some(picture);
     }
-    let mut scaled = xbr::scale(&pixels, width, height, factor);
+    Some(blend_xbr(&pixels, width, height, factor))
+}
+
+/// Restore fine detail without bright fringes. Apply the same luminance
+/// change to all three channels, fading it at high-contrast boundaries.
+/// A transparent or missing neighbour contributes the centre colour.
+fn sharpen(src: &[u8], dst: &mut [u8], width: usize, gain: f32) {
+    let stride = width * 4;
+    let luma = |i: usize| {
+        f32::from(src[i]) * 0.25 + f32::from(src[i + 1]) * 0.625 + f32::from(src[i + 2]) * 0.125
+    };
+    for (index, out) in dst.chunks_exact_mut(4).enumerate() {
+        let i = index * 4;
+        if src[i + 3] == 0 {
+            out[..3].copy_from_slice(&src[i..i + 3]);
+            continue;
+        }
+        let mid = luma(i);
+        let mut lo = mid;
+        let mut hi = mid;
+        let mut sum = 0.0;
+        let x = index % width;
+        let neighbours = [
+            i.checked_sub(stride),
+            (x > 0).then(|| i - 4),
+            (x + 1 < width).then_some(i + 4),
+            (i + stride < src.len()).then_some(i + stride),
+        ];
+        for neighbour in neighbours {
+            let value = neighbour.filter(|&j| src[j + 3] != 0).map_or(mid, luma);
+            lo = lo.min(value);
+            hi = hi.max(value);
+            sum += value;
+        }
+        let range = hi - lo;
+        let margin = (range * 0.10).min(9.0);
+        let boost = (mid - sum * 0.25) * gain / (1.0 + range * 0.006);
+        let delta = boost
+            .clamp(lo - margin - mid, hi + margin - mid)
+            .clamp(-19.0, 19.0);
+        for c in 0..3 {
+            out[c] = (f32::from(src[i + c]) + delta).round() as u8;
+        }
+    }
+}
+
+/// Blend each colour channel with 40% xBR. xBR keeps the source alpha.
+fn blend_xbr(pixels: &[u8], width: usize, height: usize, factor: usize) -> Vec<u8> {
+    let mut scaled = xbr::scale(pixels, width, height, factor);
     let row = width * factor;
     for (index, pixel) in scaled.chunks_exact_mut(4).enumerate() {
         let [column, line] = [index % row / factor, index / row / factor];
-        // The colour only: xBR already keeps the source pixel's alpha.
         let source = &pixels[(line * width + column) * 4..][..3];
         for (channel, &own) in pixel.iter_mut().zip(source) {
-            let mixed = u16::from(own) * (10 - STRENGTH) + u16::from(*channel) * STRENGTH;
+            let mixed = u16::from(own) * 6 + u16::from(*channel) * 4;
             *channel = ((mixed + 5) / 10) as u8;
         }
     }
-    Some(scaled)
+    scaled
 }
 
 fn piece_pixels(rgba: &[u8], stride: usize, piece: [u32; 4]) -> Vec<u8> {
