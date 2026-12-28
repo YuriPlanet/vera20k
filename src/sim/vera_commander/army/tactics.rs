@@ -32,6 +32,7 @@ const HUNT_FAILS_MOST: usize = 8;
 const SIEGE_IDLE_UNDEPLOY_FRAMES: u32 = 90;
 /// Radius around a Spy/target checked for enemy disguise detectors (dogs/sensors).
 const DETECTOR_AVOID_CELLS: i32 = 9;
+const SPY_WAIT: u8 = 32;
 const DETECTOR_TARGET_CELLS: i32 = 6;
 /// Radius checked for anti-air cover around a Floating Disc drain target.
 const DRAIN_COVER_RADIUS: u16 = 10;
@@ -1277,6 +1278,19 @@ pub(super) fn manage_spies(
             }
         }
         let Some((_, target_id, target_cell, target_type)) = best else {
+            // An interrupted entry often follows a successful detour.
+            // Cancel the now invalid approach once and reassess locally.
+            if tuning.next_gen && let Some(o) = state.orders.get_mut(&spy.id)
+                && matches!(o.kind, CAPTURE | SPY_WAIT) && frame.saturating_sub(o.frame) < 180
+            {
+                if o.kind == CAPTURE {
+                    orders.during(Duty::Infiltrate, |orders| {
+                        orders.push([Command::Stop { entity_id: spy.id }]);
+                    });
+                    o.kind = SPY_WAIT;
+                }
+                continue;
+            }
             // Don't undo the last safe bypass just because the target
             // temporarily leaves the legal shortlist. Stop if the route
             // is now covered. Release the spy if no opportunity returns.

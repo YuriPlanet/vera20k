@@ -41,13 +41,16 @@ struct Crossing<'a> {
 
 // A water waypoint can be eight cells from home on each axis. Once
 // inside that square, routing back to water can undo the last shore leg.
+const HOME_APPROACH_SQ: i32 = 16 * 16;
 fn use_water_waypoint(
     cell: (u16, u16),
     goal: (u16, u16),
     end: (u16, u16),
     returning: bool,
 ) -> bool {
-    let near_home = cell.0.abs_diff(goal.0) <= 11 && cell.1.abs_diff(goal.1) <= 11;
+    // Share the approach boundary with finishing_return. Otherwise a
+    // one-cell turn can reopen a water leg after the ramp was selected.
+    let near_home = distance_sq(cell, goal) <= HOME_APPROACH_SQ;
     distance_sq(cell, end) > 9 && !(returning && near_home)
 }
 
@@ -559,7 +562,7 @@ fn finish_trips(view: &View, state: &mut ArmyState, orders: &mut Orders<'_>, fra
 // A turn around the shipyard can carry the boat just outside the
 // approach radius. Keep the same destination while the move is active.
 fn finishing_return(state: &ArmyState, ship: &Own, rally: (u16, u16)) -> bool {
-    distance_sq(ship.cell, rally) <= 16 * 16
+    distance_sq(ship.cell, rally) <= HOME_APPROACH_SQ
         || (ship.mission == Some(MissionType::Move)
             && state
                 .orders
@@ -2621,7 +2624,7 @@ mod departure_tests {
         assert!(!use_water_waypoint((27, 28), home, water, false));
         // At the edge of the routing search, a diagonal water waypoint
         // is still outside the eight-cell circular unloading radius.
-        for at in [(31, 28), (28, 28), (26, 26), (25, 25)] {
+        for at in [(32, 25), (33, 24), (31, 28), (28, 28), (26, 26), (25, 25)] {
             assert!(!use_water_waypoint(at, home, water, true));
         }
     }

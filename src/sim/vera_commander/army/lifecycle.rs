@@ -16,7 +16,18 @@ pub(super) struct Schedule {
 }
 
 fn temporary(d: Duty) -> bool {
-    matches!(d, Service | Evade | Defend | Intercept | Support | Reinforce | PowerAssembly | AirIntercept | BerthAvoidance)
+    matches!(
+        d,
+        Service
+            | Evade
+            | Defend
+            | Intercept
+            | Support
+            | Reinforce
+            | PowerAssembly
+            | AirIntercept
+            | BerthAvoidance
+    )
 }
 
 // Only compare competing movement plans. Firing and emergency orders
@@ -43,15 +54,18 @@ fn can_interrupt(previous: UnitTask, next: Duty, wave: bool) -> bool {
     // A prediction is not a reason to abandon a passenger, a prepared
     // square or an ally. Actual combat and emergency orders still win.
     if matches!(previous.duty, Crew | PowerAssembly | Reinforce | Recall | Infiltrate)
-        && matches!(next, Rally | Guard | Intercept | Assemble | Support) {
+        && matches!(next, Rally | Guard | Intercept | Assemble | Support)
+    {
         return false;
     }
     if matches!(previous.duty, Crew | PowerAssembly | Reinforce)
-        && matches!(next, Advance | Escort | AirGuard) {
+        && matches!(next, Advance | Escort | AirGuard)
+    {
         return false;
     }
     if matches!(previous.duty, Evade | Service | Withdraw | Transport | Defend)
-        && matches!(next, Crew | PowerAssembly | Reinforce | Recall) {
+        && matches!(next, Crew | PowerAssembly | Reinforce | Recall)
+    {
         return false;
     }
     if previous.duty == next || matches!(next, Withdraw | Evade | Service | Defend) {
@@ -64,8 +78,18 @@ fn can_interrupt(previous: UnitTask, next: Duty, wave: bool) -> bool {
         if let Some(old) = station(previous.duty) {
             return priority > old;
         }
-        return !matches!(previous.duty, Service | Evade | Withdraw | Transport
-            | BerthAvoidance | ReturnToPort | Engage | Defend | Support);
+        return !matches!(
+            previous.duty,
+            Service
+                | Evade
+                | Withdraw
+                | Transport
+                | BerthAvoidance
+                | ReturnToPort
+                | Engage
+                | Defend
+                | Support
+        );
     }
     // A mechanic, a passenger and an escaping unit must finish their trip
     // before routine planners may redirect them. A fresh attack may supersede
@@ -75,13 +99,14 @@ fn can_interrupt(previous: UnitTask, next: Duty, wave: bool) -> bool {
         ReturnToPort => next == Transport,
         Escort => !matches!(next, Rally | Guard | Assemble | Intercept | Advance),
         AirGuard | AirIntercept | FleetAdvance => !matches!(next, Rally | Guard | Assemble),
-        Service | Evade | Transport | Withdraw => !matches!(
-            next,
-            Rally | Guard | Intercept | Assemble | Advance | Harvest | Support
-        ),
+        Service | Evade | Transport | Withdraw => {
+            !matches!(next, Rally | Guard | Intercept | Assemble | Advance | Harvest | Support)
+        }
         Support => !matches!(next, Rally | Guard | Intercept),
         Engage => !matches!(next, Rally | Assemble | Guard | Intercept),
-        Advance | Assemble if wave || next == Intercept => !matches!(next, Rally | Guard | Intercept),
+        Advance | Assemble if wave || next == Intercept => {
+            !matches!(next, Rally | Guard | Intercept)
+        }
         Defend => !matches!(next, Rally | Guard | Support | Intercept),
         Intercept => !matches!(next, Rally | Guard),
         _ => true,
@@ -90,8 +115,10 @@ fn can_interrupt(previous: UnitTask, next: Duty, wave: bool) -> bool {
 
 impl Schedule {
     pub(super) fn start(state: &mut ArmyState, view: &View, log: bool) -> Self {
-        state.courses.retain(|&id, plan| view.unit(id).is_some_and(|u| u.hp > 0 && !u.in_team)
-            && view.frame.saturating_sub(plan.progress) < 240);
+        state.courses.retain(|&id, plan| {
+            view.unit(id).is_some_and(|u| u.hp > 0 && !u.in_team)
+                && view.frame.saturating_sub(plan.progress) < 240
+        });
         let mut active = std::mem::take(&mut state.tasks);
         let launch = (state.mode == Mode::Advance).then_some(state.mode_frame);
         active.retain(|&id, t| {
@@ -107,13 +134,25 @@ impl Schedule {
             // reports arrival. A stale attack mission alone cannot renew it.
             view.frame.saturating_sub(t.confirmed) <= 180
                 && match t.duty {
-                    Crew => u.passengers == 0 && !u.docked,
+                    Crew => {
+                        !u.docked
+                            && (u.passengers == 0
+                                || state.crew_wait.get(&id).is_some_and(|&since| {
+                                    view.frame.saturating_sub(since) < CREW_WAIT_FRAMES
+                                })
+                                || state.boarding.values().any(|&(to, _)| to == id))
+                    }
                     Reinforce | Recall => moving || u.mission == Some(MissionType::AttackMove),
                     PowerAssembly => !u.invulnerable && !u.docked && state.mode != Mode::Retreat,
                     Engage => u.mission == Some(MissionType::Attack),
-                    Evade => moving || (view.frame.saturating_sub(t.confirmed) <= 90
-                        && u.kind != Kind::Naval && view.contacts().any(|e|
-                            e.kind == Kind::Air && distance_sq(e.cell,u.cell) <= 144)),
+                    Evade => {
+                        moving
+                            || (view.frame.saturating_sub(t.confirmed) <= 90
+                                && u.kind != Kind::Naval
+                                && view.contacts().any(|e| {
+                                    e.kind == Kind::Air && distance_sq(e.cell, u.cell) <= 144
+                                }))
+                    }
                     Withdraw | ReturnToPort => moving,
                     // Stop is part of screening a protected berth. Keep the
                     // screen through the idle transition, up to normal expiry.
@@ -171,8 +210,7 @@ impl Schedule {
         let accepted = (!self.queued.contains(&id) || matches!(next, Service | Evade))
             && old.is_none_or(|t| can_interrupt(t, next, wave));
         let resume_wave = if temporary(next) {
-            old.and_then(|t| t.resume_wave)
-                .or(self.launch.filter(|_| wave))
+            old.and_then(|t| t.resume_wave).or(self.launch.filter(|_| wave))
         } else {
             None
         };
@@ -180,18 +218,9 @@ impl Schedule {
             log.push(format!("unit {id} task {:?} -> {next:?} accepted={accepted} resume={resume_wave:?} {command:?}",old.map(|t|t.duty)));
         }
         if accepted {
-            let since = old
-                .filter(|t| t.duty == next)
-                .map_or(self.frame, |t| t.since);
-            self.active.insert(
-                id,
-                UnitTask {
-                    duty: next,
-                    since,
-                    confirmed: self.frame,
-                    resume_wave,
-                },
-            );
+            let since = old.filter(|t| t.duty == next).map_or(self.frame, |t| t.since);
+            self.active
+                .insert(id, UnitTask { duty: next, since, confirmed: self.frame, resume_wave });
         }
         accepted
     }
@@ -200,6 +229,12 @@ impl Schedule {
     // same priority rules even when there is no new click to publish.
     pub(super) fn renew(&mut self, id: u64, duty: Duty) -> bool {
         self.assign(id, duty, None)
+    }
+
+    // Once power planning finishes, only slots confirmed on this think
+    // belong to an assembly. A cancelled launch must release the wave.
+    pub(super) fn finish_assembly(&mut self) {
+        self.active.retain(|_, task| task.duty != PowerAssembly || task.confirmed == self.frame);
     }
 
     pub(super) fn finish(self, state: &mut ArmyState, log: &mut Vec<String>) {
@@ -254,10 +289,7 @@ pub(super) fn duty(state: &ArmyState, id: u64, kind: u8) -> Duty {
 impl Schedule {
     pub(super) fn returning(&self, state: &ArmyState, id: u64) -> bool {
         state.mode == Mode::Advance
-            && self
-                .active
-                .get(&id)
-                .is_some_and(|t| t.resume_wave == Some(state.mode_frame))
+            && self.active.get(&id).is_some_and(|t| t.resume_wave == Some(state.mode_frame))
     }
 }
 
@@ -274,19 +306,26 @@ pub(super) fn raw(c: &Command) -> Duty {
 // Store remaining navigation turns, not a history of issued clicks. A fresh
 // plan is still required each think for legality and changing threat checks.
 pub(super) fn follow(
-    state: &mut ArmyState, unit: &Own, duty: Duty, goal: (u16,u16),
-    frame: u32, started: u32, mut proposed: Vec<(u16,u16)>,
-    safe: impl Fn((u16,u16)) -> bool,
-) -> (u16,u16) {
+    state: &mut ArmyState,
+    unit: &Own,
+    duty: Duty,
+    goal: (u16, u16),
+    frame: u32,
+    started: u32,
+    mut proposed: Vec<(u16, u16)>,
+    safe: impl Fn((u16, u16)) -> bool,
+) -> (u16, u16) {
     use crate::sim::commander_state::Course;
     let from = unit.cell;
     proposed.reverse();
     let mut plan = state.courses.remove(&unit.id).filter(|p| {
-        p.duty == duty && p.goal == goal && p.started >= started
+        p.duty == duty
+            && p.goal == goal
+            && p.started >= started
             && frame.saturating_sub(p.progress) < 180
     });
-    let advance = |legs: &mut Vec<(u16,u16)>| {
-        while legs.len() > 1 && legs.last().is_some_and(|&c| distance_sq(from,c) <= 16) {
+    let advance = |legs: &mut Vec<(u16, u16)>| {
+        while legs.len() > 1 && legs.last().is_some_and(|&c| distance_sq(from, c) <= 16) {
             legs.pop();
         }
         legs.last().copied().unwrap_or(goal)
@@ -300,15 +339,26 @@ pub(super) fn follow(
             p.progress = frame;
             p.remaining = remaining;
         }
-        if safe(old) && (old == next || !safe(next) || !change_course(from, old, next, goal)) {
+        if safe(old)
+            && (old == next
+                || !safe(next)
+                || (remaining > 16 && !change_course(from, old, next, goal)))
+        {
             state.courses.insert(unit.id, plan.unwrap());
             return old;
         }
     }
-    state.courses.insert(unit.id, Course {
-        goal, duty, started: frame, turns: proposed, progress: frame,
-        remaining: distance_sq(from, next),
-    });
+    state.courses.insert(
+        unit.id,
+        Course {
+            goal,
+            duty,
+            started: frame,
+            turns: proposed,
+            progress: frame,
+            remaining: distance_sq(from, next),
+        },
+    );
     next
 }
 
@@ -320,17 +370,42 @@ mod tests {
     #[test]
     fn completed_turns_stay_behind_until_danger_or_a_new_trip() {
         let mut state = ArmyState::default();
-        let mut u = engineer_at(4,(10,10));
-        let goal = (35,10);
-        let a = (16,10);
-        let b = (24,10);
-        assert_eq!(follow(&mut state,&u,Transport,goal,10,0,vec![a,b,goal], |_| true),a);
-        u.cell = (14,10);
-        assert_eq!(follow(&mut state,&u,Transport,goal,40,0,vec![(9,10),goal], |_| true),b);
-        u.cell = (11,10);
-        assert_eq!(follow(&mut state,&u,Transport,goal,70,0,vec![a,goal], |_| true),b);
-        assert_eq!(follow(&mut state,&u,Transport,goal,100,0,vec![a,goal], |c| c!=b),a);
-        assert_eq!(follow(&mut state,&u,ReturnToPort,goal,130,120,vec![b,goal], |_| true),b);
+        let mut u = engineer_at(4, (10, 10));
+        let goal = (35, 10);
+        let a = (16, 10);
+        let b = (24, 10);
+        assert_eq!(follow(&mut state, &u, Transport, goal, 10, 0, vec![a, b, goal], |_| true), a);
+        u.cell = (14, 10);
+        assert_eq!(
+            follow(&mut state, &u, Transport, goal, 40, 0, vec![(9, 10), goal], |_| true),
+            b
+        );
+        u.cell = (11, 10);
+        assert_eq!(follow(&mut state, &u, Transport, goal, 70, 0, vec![a, goal], |_| true), b);
+        assert_eq!(follow(&mut state, &u, Transport, goal, 100, 0, vec![a, goal], |c| c != b), a);
+        assert_eq!(
+            follow(&mut state, &u, ReturnToPort, goal, 130, 120, vec![b, goal], |_| true),
+            b
+        );
+        // The water route ends short of the ramp. Start the land leg immediately.
+        assert_eq!(follow(&mut state, &u, ReturnToPort, goal, 190, 160, vec![b], |_| true), b);
+        u.cell = b;
+        assert_eq!(
+            follow(&mut state, &u, ReturnToPort, goal, 220, 160, vec![goal], |_| true),
+            goal
+        );
+    }
+
+    #[test]
+    fn cancelled_assembly_releases_only_unconfirmed_slots() {
+        let mut s = Schedule::default();
+        assert!(s.renew(1, PowerAssembly));
+        assert!(s.renew(2, PowerAssembly));
+        s.frame += 30;
+        assert!(s.renew(1, PowerAssembly));
+        s.finish_assembly();
+        assert!(!s.renew(1, Rally));
+        assert!(s.renew(2, Rally));
     }
 
     #[test]
@@ -346,12 +421,18 @@ mod tests {
 
     #[test]
     fn stopping_clear_of_a_berth_protects_the_screen_but_not_a_new_victim() {
-        let ship = Own { kind: Kind::Naval, hp: 200, mission: Some(MissionType::Guard),
-            ..engineer_at(9, (20, 20)) };
+        let ship = Own {
+            kind: Kind::Naval,
+            hp: 200,
+            mission: Some(MissionType::Guard),
+            ..engineer_at(9, (20, 20))
+        };
         let mut view = huts_view(130, vec![ship], vec![]);
         let mut state = ArmyState::default();
-        state.tasks.insert(9, UnitTask { duty: BerthAvoidance, since: 100,
-            confirmed: 100, resume_wave: None });
+        state.tasks.insert(
+            9,
+            UnitTask { duty: BerthAvoidance, since: 100, confirmed: 100, resume_wave: None },
+        );
         let mut schedule = Schedule::start(&mut state, &view, false);
         assert!(!schedule.renew(9, FleetAdvance));
         schedule.finish(&mut state, &mut Vec::new());
@@ -363,9 +444,9 @@ mod tests {
 
     #[test]
     fn routine_fleet_moves_cannot_cancel_intercepts_or_safety() {
-        let permits = |duty, next| can_interrupt(UnitTask {
-            duty, since: 0, confirmed: 0, resume_wave: None,
-        }, next, false);
+        let permits = |duty, next| {
+            can_interrupt(UnitTask { duty, since: 0, confirmed: 0, resume_wave: None }, next, false)
+        };
         for duty in [Crew, Reinforce, PowerAssembly, Recall] {
             assert!(!permits(duty, Rally));
             assert!(!permits(duty, Intercept));
@@ -377,9 +458,14 @@ mod tests {
         assert!(!permits(Advance, Intercept));
         assert!(!permits(Escort, Advance));
         assert!(!permits(Defend, Support));
-        for (low, high) in [(FleetPatrol, AirGuard), (FleetAdvance, Escort),
-            (AirGuard, AirIntercept), (FleetAdvance, BerthAvoidance),
-            (FleetPatrol, ReturnToPort), (AirIntercept, Engage)] {
+        for (low, high) in [
+            (FleetPatrol, AirGuard),
+            (FleetAdvance, Escort),
+            (AirGuard, AirIntercept),
+            (FleetAdvance, BerthAvoidance),
+            (FleetPatrol, ReturnToPort),
+            (AirIntercept, Engage),
+        ] {
             assert!(permits(low, high));
             assert!(!permits(high, low));
             assert!(permits(high, Evade));
@@ -389,12 +475,8 @@ mod tests {
     #[test]
     fn diversion_holds_the_launch_until_release_but_never_a_new_wave() {
         for kind in [Kind::Vehicle, Kind::Infantry, Kind::Naval] {
-            let u = Own {
-                kind,
-                hp: 200,
-                mission: Some(MissionType::Move),
-                ..engineer_at(1, (10, 10))
-            };
+            let u =
+                Own { kind, hp: 200, mission: Some(MissionType::Move), ..engineer_at(1, (10, 10)) };
             let view = huts_view(100, vec![u.clone()], vec![]);
             let mut state = ArmyState {
                 mode: Mode::Advance,
@@ -439,11 +521,7 @@ mod tests {
         o.harvest(vec![vec![crate::sim::command::CommandEnvelope::new(
             v.owner,
             0,
-            Command::Move {
-                entity_id: 4,
-                target_rx: 9,
-                target_ry: 8,
-            },
+            Command::Move { entity_id: 4, target_rx: 9, target_ry: 8 },
         )]]);
         assert_eq!(o.groups().len(), 1);
         o.finish_tasks(&mut state, &mut Vec::new());

@@ -29,6 +29,7 @@ fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -
 // waiting vehicle advances or a slightly closer position opens up.
 fn waiting_cell(
     bay: (u16, u16), from: (u16, u16), old: Option<(u16,u16)>,
+    avoid: Option<(u16, u16)>,
     free: impl Fn((u16,u16)) -> bool,
 ) -> Option<(u16,u16)> {
     let valid = |&at: &(u16,u16)| (25..=64).contains(&distance_sq(bay,at)) && free(at);
@@ -36,8 +37,21 @@ fn waiting_cell(
         (bay.0.saturating_sub(8)..=bay.0.saturating_add(8))
             .flat_map(|x| (bay.1.saturating_sub(8)..=bay.1.saturating_add(8)).map(move |y| (x,y)))
             .filter(valid)
-            .min_by_key(|&at| (distance_sq(from,at),at))
+            .min_by_key(|&at| {
+                let exposed = avoid.map_or(0, |enemy| -distance_sq(enemy,at).min(20*20));
+                (exposed, distance_sq(from,at),at)
+            })
     })
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn waiting_positions_stay_off_the_apron_and_away_from_a_fight() {
+    let at = waiting_cell((20,20),(12,20),None,Some((12,20)), |_| true).unwrap();
+    assert!(at.0 > 20);
+    assert_eq!(waiting_cell((20,20),(17,20),Some(at),None, |_| true),Some(at));
+    assert_ne!(waiting_cell((20,20),(17,20),Some(at),None, |c| c != at),Some(at));
+    assert_eq!(waiting_cell((20,20),(17,20),None,None, |_| false),None);
 }
 
 // Free field repairs are worth a detour in a lull. Under fire choose
@@ -165,6 +179,7 @@ pub(super) fn pull_back(
     let mechanics: Vec<_> = view.army().filter_map(|unit| {
         let kit = fighting_profile(profiles, unit)?;
         (kit.repairs() && !unit.docked && !trips.contains_key(&unit.id)
+            && !queue.contains_key(&unit.id)
             && !orders.held(unit.id) && fire(unit.cell, kit) == 0).then_some((unit, kit))
     }).collect();
     // Finish a safe repair in progress. Otherwise every restored hit point
@@ -187,7 +202,6 @@ pub(super) fn pull_back(
     wounded.sort_by_key(|(u, p)| (!treating.contains_key(&u.id),
         queue.get(&u.id).map_or(u32::MAX, |q| q.1),
         i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
-    let mut waiting_cells = BTreeSet::new();
     let mut meeting_cells = BTreeSet::new();
     for (u, p) in wounded {
         if orders.held(u.id) {
@@ -298,6 +312,14 @@ pub(super) fn pull_back(
         }
         let reach = reach_of(sim, profiles, u);
         let reachable = |cell| reach.is_none_or(|r| reaches(sim, r, cell, 4));
+        // A busy depot remains an option when comparing a mobile detour.
+        let standby = (!naval && (waiting.is_some() || recovering || interrupted
+            || needs_service(u.hp, p.hp, incoming, false, false))).then(|| {
+            bays.iter()
+                .filter(|(b, sea, _)| !sea && reachable(b.cell) && fire(b.cell,p) == 0)
+                .min_by_key(|(b,_,_)| (waiting.is_none_or(|q| q.0 != b.id),
+                    distance_sq(u.cell,b.cell), b.id))
+        }).flatten();
         let bay = bays
             .iter()
             .filter(|(b, sea, e)| {
@@ -370,7 +392,7 @@ pub(super) fn pull_back(
         candidates.sort_unstable_by_key(|&(m, _)| (treating.get(&u.id) != Some(&m.id), distance_sq(u.cell, m.cell), m.id));
         let meeting = candidates.into_iter().find_map(|(m, kit)| {
             let distance = distance_sq(m.cell, u.cell);
-            if !prefer_mobile(distance, bay.map(|(b, _, _)| distance_sq(b.cell, u.cell)),
+            if !prefer_mobile(distance, bay.or(standby).map(|(b, _, _)| distance_sq(b.cell, u.cell)),
                 quiet, crate::sim::credit_income::available_money(sim.houses(), view.owner))
             {
                 return None;
@@ -381,6 +403,11 @@ pub(super) fn pull_back(
                 && reach_of(sim, profiles, m).is_some_and(|r| reaches(sim, r, u.cell, 0))
             {
                 return Some((m, None));
+            }
+            // A free mechanic may treat a queued patient where it stands.
+            // Losing sight of the mechanic must never reverse a trip to a depot.
+            if waiting.is_some() || interrupted || (bay.is_none() && standby.is_some()) {
+                return None;
             }
             // The patient and the mechanic can have different armor. Check
             // the patient's own exposure at a free cell within repair range.
@@ -426,25 +453,28 @@ pub(super) fn pull_back(
             orders.protect_patient(u.id);
             orders.enter(state, &[u], b.id);
             used.insert(b.id);
-        } else if !naval && (waiting.is_some() || recovering
-            || interrupted
-            || needs_service(u.hp, p.hp, incoming, false, false))
+        } else if let Some((b, _, _)) = standby
             && let Some(r) = reach
-            && let Some((b, _, _)) = bays.iter()
-                .filter(|(b, sea, _)| !sea && reachable(b.cell) && fire(b.cell,p) == 0)
-                .min_by_key(|(b,_,_)| (waiting.is_none_or(|q| q.0 != b.id),
-                    distance_sq(u.cell,b.cell), b.id))
-            && let Some(at) = waiting_cell(b.cell, u.cell, waiting.map(|q| q.2), |at| {
-                !waiting_cells.contains(&at) && reaches(sim,r,at,0)
-                    && (at == u.cell || !orders.blocks_ground_cell(at,false))
+            && let Some(at) = waiting_cell(b.cell, u.cell, waiting.map(|q| q.2),
+                // Area guard can chase even targets that cannot hurt the
+                // patient. Prefer the sheltered side of a contested depot.
+                view.contacts().filter(|e| distance_sq(b.cell,e.cell) <= 20*20
+                    && profiles.get(e.type_id).is_some_and(|enemy|
+                        p.rate_vs(enemy)>0 || enemy.rate_vs(p)>0))
+                    .min_by_key(|e| (distance_sq(b.cell,e.cell), e.id)).map(|e| e.cell),
+                |at| {
+                !meeting_cells.contains(&at) && reaches(sim,r,at,0)
+                    && (at == u.cell || (!orders.blocks_ground_cell(at,false)
+                        && sim.occupancy().get(at.0,at.1).is_none_or(|occ|
+                            occ.iter_layer(MovementLayer::Ground).next().is_none())))
                     && fire(at,p) == 0
             })
         {
-            waiting_cells.insert(at);
+            meeting_cells.insert(at);
             state.repair_queue.insert(u.id,(b.id,waiting.map_or(view.frame, |q| q.1),at));
             orders.protect_patient(u.id);
             orders.reserve(u.id, Duty::Service);
-            if u.cell != at {
+            if distance_sq(u.cell,at)>4 || distance_sq(b.cell,u.cell)<25 || incoming>0 {
                 orders.withdraw(state,u,at);
             } else if matches!(u.mission, Some(MissionType::Move | MissionType::Enter | MissionType::AttackMove)) {
                 orders.push([Command::Stop { entity_id: u.id }]);
@@ -552,8 +582,10 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         .spawn_object("YARD", "Russians", 24, 22, 0, &rules)
         .unwrap();
     let profiles = Profiles::new(sim.interner(), &rules);
-    let obj = |id, name, kind, x| Own {
-        type_id: sim.interner().get(name).unwrap(),
+    let types: BTreeMap<_,_> = ["TANK","SHIP","DEPOT","YARD","FIX"].into_iter()
+        .map(|name| (name,sim.interner().get(name).unwrap())).collect();
+    let obj = |id, name: &str, kind, x| Own {
+        type_id: types[name],
         kind,
         hp: 299,
         ..engineer_at(id, (x, 22))
@@ -575,6 +607,24 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert_eq!(state.orders[&80].target, depot);
     assert_eq!(state.orders[&81].target, yard);
     let mut view = view;
+    // A radio contact can take the depot after the tank has started towards it.
+    let mut interrupted = state.clone();
+    sim.entities_mut_for_test().get_mut(depot).unwrap().seldom.radio_contacts.insert(999).unwrap();
+    view.frame = 120;
+    view.own.iter_mut().find(|u| u.id == 80).unwrap().cell = (38,22);
+    let held = pull_back(&sim,&rules,&view,&profiles,&mut interrupted,
+        &mut Orders::new(view.owner,120,120));
+    assert!(held.contains(&80));
+    assert_eq!(interrupted.repair_queue[&80].0,depot);
+    assert_eq!(interrupted.orders[&80].kind,WITHDRAW);
+    sim.entities_mut_for_test().get_mut(depot).unwrap().seldom.radio_contacts.remove(999).unwrap();
+    view.frame = 1050;
+    pull_back(&sim,&rules,&view,&profiles,&mut interrupted,
+        &mut Orders::new(view.owner,1050,1050));
+    assert_eq!(interrupted.orders[&80].kind,ENTER);
+    assert_eq!(interrupted.orders[&80].target,depot);
+    view.own.iter_mut().find(|u| u.id == 80).unwrap().cell = (25,22);
+    view.frame = 90;
     let mut patient = obj(87, "TANK", Kind::Vehicle, 25);
     patient.hp = 90;
     let mut safe = huts_view(150, vec![patient], vec![]);
@@ -606,6 +656,10 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     let mut second = obj(83, "TANK", Kind::Vehicle, 21);
     second.hp = 10;
     view.own.push(second);
+    let mut distant = obj(100,"FIX",Kind::Vehicle,54);
+    distant.hp = 200;
+    distant.cell = (33,22);
+    view.own.push(distant);
     view.frame = 510;
     let mut next = Orders::new(view.owner, 510, 510);
     next.start_tasks(&mut line, &view, false);
@@ -634,6 +688,7 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert!(line.repair_queue.is_empty());
     view.own.iter_mut().find(|u| u.id == 80).unwrap().hp = 299;
     view.frame = 90;
+    view.own.pop();
     view.own.pop();
     view.own.pop();
     let mut helper = obj(99,"FIX",Kind::Vehicle,26);

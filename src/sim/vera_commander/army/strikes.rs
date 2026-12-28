@@ -552,6 +552,9 @@ pub(super) fn hold_drones(
         .iter()
         .copied()
         .filter(|drone| distance_sq(drone.cell, spot) > 9)
+        .filter(|drone| covered(drone.cell) || !orders.in_transit(state,drone,spot)
+            || state.orders.get(&drone.id).is_some_and(|o|
+                o.kind == MOVE && covered(decode_cell_key(o.target))))
         .collect();
     orders.move_to(state, &away, spot);
 }

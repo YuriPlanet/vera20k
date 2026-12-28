@@ -95,6 +95,12 @@ impl<'a> Orders<'a> {
         result
     }
 
+    pub(super) fn finish_assembly(&mut self) {
+        if let Some(s) = &mut self.schedule {
+            s.finish_assembly();
+        }
+    }
+
     pub(super) fn protect_patient(&mut self, id: u64) {
         if let Some(s) = &mut self.schedule {
             s.protect_patient(id);

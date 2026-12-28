@@ -2567,6 +2567,7 @@ pub(crate) fn think_keeping(
         &enemy_buildings,
         log,
     );
+    orders.finish_assembly();
     if !chrono_taken.is_empty() {
         main.retain(|unit| !chrono_taken.contains(&unit.id));
         state.wave.retain(|id| !chrono_taken.contains(id));
@@ -3669,6 +3670,7 @@ fn advance_with_team(
         // A moving wave shifts the join point on every think. Keep a safe
         // unfinished leg unless the new route saves a meaningful detour.
         relief.retain(|u| {
+            if !formation::safe_return(view, profiles, u, relief_to) { return false; }
             let Some(last) = state.orders.get(&u.id) else { return true };
             if last.kind != ATTACK_MOVE || view.frame.saturating_sub(last.frame) >= 180
                 || !matches!(u.mission,Some(MissionType::Move | MissionType::AttackMove)) { return true; }

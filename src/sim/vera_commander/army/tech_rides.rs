@@ -315,7 +315,8 @@ pub(super) fn return_passenger(
 // A vehicle can itself be a passenger. It can also be on its way
 // into a repair depot before the depot establishes radio contact.
 pub(super) fn committed_to_trip(view: &View, state: &ArmyState, unit: &Own) -> bool {
-    matches!(unit.mission, Some(MissionType::Enter | MissionType::Unload))
+    state.repair_queue.contains_key(&unit.id)
+        || matches!(unit.mission, Some(MissionType::Enter | MissionType::Unload))
         || state.orders.get(&unit.id).is_some_and(|last| {
             last.kind == ENTER
                 && view.frame.saturating_sub(last.frame) < 900
@@ -486,7 +487,7 @@ pub(super) fn manage_tech_ride(
     let Some(car) = view.unit(ride.carrier).filter(|c| !c.in_team) else {
         return;
     };
-    if orders.held(car.id) || orders.held(ride.engineer) {
+    if state.repair_queue.contains_key(&car.id) || orders.held(car.id) || orders.held(ride.engineer) {
         state.tech_ride = Some(ride);
         return;
     }
@@ -751,6 +752,10 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
             assert!(state.tech_ride.is_none());
             assert_eq!(state.orders[&car].target, 991);
             state.orders.remove(&car);
+            state.repair_queue.insert(car, (991, view.frame, (24, 30)));
+            assert!(step(&sim, &view, &mut state).is_empty());
+            assert!(state.tech_ride.is_none());
+            state.repair_queue.clear();
             view.own.pop();
             let patient = view.own.iter_mut().find(|u| u.id == car).unwrap();
             patient.hp = 200;
