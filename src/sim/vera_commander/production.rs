@@ -483,6 +483,33 @@ fn line_vehicle(p: &Profile) -> bool {
         && !p.flies
 }
 
+// A fast anti-air carrier can win on cost and speed even when most of
+// the force already consists of support vehicles. Compare it with mobile
+// ground armor, including lightly armored ambush vehicles.
+fn gun_carrier(p: &Profile) -> bool {
+    p.kind == Kind::Vehicle && p.gunner && p.hits_air() && !p.flies && !p.naval
+}
+
+fn ambush_vehicle(p: &Profile, ty: &ObjectType) -> bool {
+    p.kind == Kind::Vehicle && ty.disguise_when_still && ty.spawns.is_none()
+        && p.speed > 0 && !p.flies && !p.naval && !p.organic && !p.gunner
+        && p.hits_land && p.hits_ground()
+}
+
+fn balance_armor(carriers: i32, armor: i32, ambush: i32, support: bool, hidden: bool, line: bool) -> i128 {
+    // When air cover is adequate, taper the score above one support
+    // vehicle per four fighting vehicles. This never removes a choice.
+    if support && carriers >= 2 && carriers * 4 > armor {
+        (100 * armor.max(1) / (4 * carriers)).clamp(10, 90) as i128
+    } else if hidden && ambush * 2 < armor.max(1) {
+        200
+    } else if line && carriers * 4 > armor {
+        150
+    } else {
+        100
+    }
+}
+
 /// An edge past this, in millionths, counts no more: the army has enough on
 /// that front.
 const EDGE_ENOUGH: i128 = 4_000_000;
@@ -769,6 +796,7 @@ pub(crate) fn plan_with_roster(
     let drone = |profile: &Profile| profile.parasite && !profile.naval;
     let mut aa_cover_cost: i64 = 0;
     let mut line_vehicle_cost: i64 = 0;
+    let (mut carriers, mut armor, mut ambush) = (0, 0, 0);
     let can_raid_land = |p: &Profile| {
         p.flies && !p.airport_bound && p.hits_land && !p.only_submerged && p.hits_ground()
     };
@@ -789,8 +817,16 @@ pub(crate) fn plan_with_roster(
         if p.hits_air() && !p.airport_bound {
             aa_cover_cost += c;
         }
-        if line_vehicle(p) {
-            line_vehicle_cost += c;
+        if tuning.next_gen && gun_carrier(p) {
+            carriers += 1;
+        } else if p.kind == Kind::Vehicle {
+            let hidden = tuning.next_gen && sim.interner().object_type(object.type_id, rules)
+                .is_some_and(|ty| ambush_vehicle(p, ty));
+            if hidden || line_vehicle(p) {
+                line_vehicle_cost += c;
+                ambush += i32::from(hidden);
+                armor += 1;
+            }
         }
         if p.flies && !p.airport_bound {
             // Count every flier eligible for either recruitment bonus once.
@@ -1299,6 +1335,13 @@ pub(crate) fn plan_with_roster(
                 _ => 0,
             };
             entry.0 = entry.0.saturating_mul(100 + bonus) / 100;
+            if tuning.next_gen && situation.land_reach && !needs_cover
+                && kind == UnitChoiceKind::Unit && entry.0 > 0
+            {
+                let factor = balance_armor(carriers, armor, ambush, gun_carrier(profile),
+                    ambush_vehicle(profile, object), line_vehicle(profile));
+                entry.0 = entry.0.saturating_mul(factor) / 100;
+            }
             scored.push(entry);
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));

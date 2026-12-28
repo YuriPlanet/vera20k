@@ -1323,3 +1323,35 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
         true
     ));
 }
+
+#[test]
+fn spare_carriers_lose_priority_until_ground_armor_catches_up() {
+    assert_eq!(balance_armor(1, 0, 0, true, false, false), 100);
+    assert!(balance_armor(8, 4, 0, true, false, false) < 100);
+    assert!(balance_armor(8, 4, 0, false, false, true) > 100);
+    assert!(balance_armor(8, 4, 0, false, true, false) > 100);
+    assert_eq!(balance_armor(2, 6, 3, false, true, false), 100);
+}
+
+#[test]
+fn armor_mix_follows_the_effective_vehicle_capabilities() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else { return };
+    let rules = &data.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 23, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let mut support = profiles.get(id("FV")).unwrap().clone();
+    assert!(gun_carrier(&support));
+    support.hits_air = false;
+    assert!(!gun_carrier(&support));
+    let profile = profiles.get(id("MGTK")).unwrap();
+    let mut unit = sim.interner().object_type(id("MGTK"), rules).unwrap().clone();
+    unit.id = "AmbushCopy".into();
+    assert!(ambush_vehicle(profile, &unit));
+    unit.disguise_when_still = false;
+    assert!(!ambush_vehicle(profile, &unit));
+    assert!(line_vehicle(profiles.get(id("MTNK")).unwrap()));
+}

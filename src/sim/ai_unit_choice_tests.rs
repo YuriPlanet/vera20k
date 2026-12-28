@@ -826,3 +826,12 @@ fn use_the_other_line_only_when_exactly_one_factory_is_working() {
     assert_eq!(idle_line(Some(300), Some(0)), None);
     assert_eq!(idle_line(None, None), None);
 }
+
+#[test]
+fn a_new_shortlist_only_displaces_a_weaker_idle_suggestion() {
+    assert!(!outranked(&[7, 4, 2], 0, 2, 4));
+    assert!(outranked(&[7, 4, 2], 0, 1, 4));
+    assert!(outranked(&[7, 4, 2], 1, 2, 4));
+    assert!(!outranked(&[7, 4, 2], 1, 2, 7));
+    assert!(!outranked(&[], 0, 0, 4));
+}

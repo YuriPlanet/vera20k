@@ -317,6 +317,23 @@ pub(crate) fn choose(
                 && cost_of(interner, houses, owner, ty, rules) <= funds.saturating_sub(debt).saturating_sub(reserve)
         })
     };
+    // A new prerequisite can change the scored shortlist between the
+    // suggestion and the factory's next start. The active object is checked
+    // separately below and is never cancelled here.
+    let stale = |ty: &crate::rules::object_type::ObjectType| {
+        if !player_rules || last_stand || ty.harvester || ty.resource_gatherer
+            || !matches!(kind, UnitChoiceKind::Unit | UnitChoiceKind::NavalUnit)
+            || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        {
+            return false;
+        }
+        house.vera_commander().is_some_and(|commander| {
+            let plan = commander.plan();
+            let slot = usize::from(ty.naval);
+            let (lead, near) = plan.spread_for_slot(slot);
+            outranked(plan.choices_for_slot(slot), lead, near, current)
+        })
+    };
     // A waiting MCV can outlive the plan or the house's last miner.
     // Recheck idle orders without cancelling anything already in production.
     let reconsider = |ty: &crate::rules::object_type::ObjectType| {
@@ -342,7 +359,7 @@ pub(crate) fn choose(
             || rules.type_array_at(kind.category(), current).is_some_and(|ty| {
                 fits(ty) && (production.factories().view(owner, crate::sim::production::category_for_object(ty))
                     .is_some_and(|factory| factory.object.is_some())
-                    || (!last_stand && available(ty) && !reconsider(ty)))
+                    || (!last_stand && available(ty) && !reconsider(ty) && !stale(ty)))
             }))
     {
         return;
@@ -471,6 +488,11 @@ const fn unit_choice_slot(kind: UnitChoiceKind) -> usize {
         UnitChoiceKind::Infantry => 2,
         UnitChoiceKind::Aircraft => 3,
     }
+}
+
+fn outranked(choices: &[i32], lead: usize, near: usize, current: i32) -> bool {
+    !choices.is_empty() && !choices.iter().take(if lead > 0 { lead } else { near.max(1) })
+        .any(|&index| index == current)
 }
 
 fn idle_line(land: Option<i32>, sea: Option<i32>) -> Option<(UnitChoiceKind, i32)> {
