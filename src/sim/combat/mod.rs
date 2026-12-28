@@ -512,14 +512,20 @@ pub fn can_target_house(
 }
 
 /// Preview a single receiver packet without mutating health or firing callbacks.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn forecast_packet(
-    sim: &crate::sim::world::Simulation,
-    rules: &crate::rules::ruleset::RuleSet,
     event: &EntityDamageEvent,
+    entities: &EntityStore,
+    rules: &crate::rules::ruleset::RuleSet,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    alliances: &HouseAlliances,
+    no_damage: bool,
+    tick: u64,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> Option<i32> {
     let hit = receiver_call::resolve_receive_damage(
-        event, sim.entities(), rules, sim.interner(), sim.houses(), sim.house_alliances(),
-        sim.session().no_damage(), sim.session().tick(), sim.resolved_terrain(), None,
+        event, entities, rules, interner, houses, alliances, no_damage, tick, terrain, None,
     )?.outcome;
     hit.apply_object_damage.then_some(hit.hp_delta)
 }

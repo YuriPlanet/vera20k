@@ -1735,7 +1735,11 @@ impl NuclearImpact<'_> {
             .try_fold(0i32, |total, d| {
                 let event =
                     EntityDamageEvent::area(id, self.damage, d as i32, self.source, self.house, wh);
-                Some(total.saturating_add(forecast_packet(sim, rules, &event)?))
+                Some(total.saturating_add(forecast_packet(
+                    &event, sim.entities(), rules, sim.interner(), sim.houses(),
+                    sim.house_alliances(), sim.session().no_damage(), sim.session().tick(),
+                    sim.resolved_terrain(),
+                )?))
             })
     }
 }
