@@ -143,7 +143,7 @@ impl Simulation {
                                 && !tube_active(
                                     e,
                                     status,
-                                    self.substrate.entities.active_tube(stable_id),
+                                    self.substrate.entities.active_tube_at(actual_slot),
                                 ))))
                     .then_some(actual_slot)
                 });

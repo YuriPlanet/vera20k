@@ -2788,7 +2788,6 @@ impl Simulation {
                 // A quiet unit holds no tube (`world::quiet_units`). The mark only
                 // clears during a turn, so a turn that starts loud stays loud and
                 // asks no more; one that starts quiet asks the live mark.
-                let active_tube = sim.substrate.entities.active_tube(stable_id);
                 let (tube_active_at_entry, was_structure, entered_quiet) = sim
                     .substrate
                     .entities
@@ -2797,7 +2796,12 @@ impl Simulation {
                         let quiet = sim.substrate.entities.is_quiet_at(slot);
                         let status = sim.substrate.entities.status_at(slot);
                         (
-                            !quiet && tube_active(entity, status, active_tube),
+                            !quiet
+                                && tube_active(
+                                    entity,
+                                    status,
+                                    sim.substrate.entities.active_tube_at(slot),
+                                ),
                             entity.category().is_structure(),
                             quiet,
                         )
