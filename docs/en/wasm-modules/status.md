@@ -1024,7 +1024,7 @@ each other while people watch.
   `src/sim/ext_modules/{rules,client_reads}.rs`,
   `src/app/ui_modules/{mod,tree,local,status}.rs`, and `[VERA] Copilot=` persistence.
 - Desktop Get Mods installs seat bots and player co-pilots separately. Skirmish shows
-  its Co-pilot menu for installed modules and saved selections. Its Allow Automation
+  its Co-pilot menu for installed modules, saved selections and active permissions. Its Allow Automation
   row controls the separate permission for client modules to issue automatic orders.
   The controls remain hidden in Options, Pause, Play Profiles, Multiplayer Room
   Game Options and Desktop Launcher Game Settings.

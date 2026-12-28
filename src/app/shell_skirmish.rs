@@ -2965,6 +2965,21 @@ mod tests {
         assert!(settings.copilot().is_empty());
         assert!(settings.automation_allowed());
 
+        // Removing the last file must leave a way to revoke the permission.
+        skirmish_shell.set_copilots(Vec::new(), String::new());
+        assert!(skirmish_shell.shows_copilot_menu());
+        apply_skirmish_copilot_selection(
+            Some(dir.path()),
+            None,
+            &[],
+            &mut skirmish_shell,
+            &mut process_assets,
+            &mut settings,
+            CopilotPick::ToggleAutomation,
+        );
+        assert!(!settings.automation_allowed());
+        assert!(!skirmish_shell.shows_copilot_menu());
+
         // Missing or invalid filenames must not flip automation on.
         let mut fresh = RetailOptionsProfile::default();
         let mut fresh_shell = SkirmishShellState::default();

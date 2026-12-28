@@ -734,7 +734,7 @@ or changing your active mod.
 
 - **Bot** takes a computer seat. Choose it in that seat's AI list. Bots go in `Bots/`.
 - **Co-pilot** helps you play your own side. Choose it in the **Co-pilot** menu, which
-  appears when you have one installed in `Copilots/` or have a saved selection.
+  appears for installed modules, saved selections or an active automation permission.
   **Off** clears the selection.
 - The same menu has a separate **Allow Automation** switch. It starts off. Turning it on
   lets client modules issue automatic orders, including other modules in that game.

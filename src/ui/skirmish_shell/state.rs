@@ -508,9 +508,10 @@ impl SkirmishShellState {
         files
     }
 
-    /// Keep the selector out of the way until a local module is available.
+    /// Players can clear a stale selection or revoke permission even after
+    /// removing their last module.
     pub fn shows_copilot_menu(&self) -> bool {
-        !self.copilots.is_empty() || !self.selected_copilot.is_empty()
+        self.automation_allowed || !self.copilots.is_empty() || !self.selected_copilot.is_empty()
     }
 
     pub fn menu_plan(&self) -> crate::util::play_profiles::MenuPlan {

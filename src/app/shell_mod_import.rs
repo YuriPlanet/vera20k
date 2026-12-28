@@ -338,11 +338,10 @@ impl Download {
         )
     }
 
-    /// Why it did not get here. A connection that broke off keeps what has
-    /// arrived, so the player only has to press Download again.
+    /// Only ZIP downloads keep partial data for another attempt.
     fn failure(&self, error: &anyhow::Error) -> String {
         let kind = error.downcast_ref().map(std::io::Error::kind);
-        if kind == Some(std::io::ErrorKind::ConnectionAborted) {
+        if self.kind == PackageKind::Mod && kind == Some(std::io::ErrorKind::ConnectionAborted) {
             return tr_fill("VERA:GetModsStopped", &[("mod", &self.title)]);
         }
         tr_fill(

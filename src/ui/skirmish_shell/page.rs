@@ -1384,7 +1384,7 @@ mod tests {
     }
 
     #[test]
-    fn copilot_menu_appears_only_with_a_module_or_saved_selection() {
+    fn copilot_menu_is_available_for_modules_saved_choices_and_revocation() {
         use crate::util::play_profiles::MenuPlan;
 
         let layout = crate::ui::skirmish_shell::layout::compute_layout(800, 600);
@@ -1394,6 +1394,12 @@ mod tests {
         // Hidden when no co-pilots exist.
         assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
         assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
+
+        state.automation_allowed = true;
+        assert!(rect(&state, &layout, &[], COPILOT_MENU).is_some());
+        assert!(rect(&state, &wide, &[], COPILOT_MENU).is_some());
+        state.automation_allowed = false;
+        assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
 
         // Installed modules make the menu available in either layout.
         state.set_copilots(
