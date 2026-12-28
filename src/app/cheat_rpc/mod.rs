@@ -5,15 +5,26 @@
 //! middleware. Parsing and admission happen on the game thread so the network
 //! threads never reach `Simulation`.
 
-pub mod http;
+/// Desktop builds can hand the token to the player through the system clipboard.
+pub const SUPPORTED: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux"
+));
+
+#[cfg(not(target_arch = "wasm32"))]
+mod http;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod protocol;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod query;
 
-#[cfg(all(test, tests_app_leaf))]
+#[cfg(all(test, tests_app_leaf, not(target_arch = "wasm32")))]
 #[path = "tests.rs"]
 mod tests;
 
-pub use http::CheatRpcServer;
+#[cfg(not(target_arch = "wasm32"))]
+use http::CheatRpcServer;
 
 /// Single owner of the optional Cheat Panel RPC listener and its
 /// per-match auto-start acknowledgement. Stored in `MatchState` and serviced
@@ -23,6 +34,7 @@ pub struct CheatRpcOwner {
     #[cfg(not(target_arch = "wasm32"))]
     server: Option<CheatRpcServer>,
     auto_start_disabled: bool,
+    copy_requested: bool,
 }
 
 impl CheatRpcOwner {
@@ -37,10 +49,10 @@ impl CheatRpcOwner {
         }
     }
 
-    pub fn endpoint_url(&self) -> Option<&str> {
+    pub fn endpoint(&self) -> Option<std::net::SocketAddr> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.server.as_ref().map(CheatRpcServer::endpoint_url)
+            self.server.as_ref().map(CheatRpcServer::addr)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -56,56 +68,52 @@ impl CheatRpcOwner {
         self.auto_start_disabled = true;
     }
 
-    /// Start on a loopback OS-assigned port, returning the token-bearing URL.
-    /// The URL is also printed to the local terminal and written to
-    /// `logs/cheat-rpc-url.txt` so a double-clicked launch can still read it.
-    pub fn start(&mut self) -> Result<String, String> {
+    /// Starting the listener never publishes its credential.
+    pub fn start(&mut self) -> Result<(), String> {
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            if let Some(server) = &self.server {
-                return Ok(server.endpoint_url().to_owned());
+        if SUPPORTED {
+            if self.server.is_none() {
+                let addr = (std::net::Ipv4Addr::LOCALHOST, 0).into();
+                self.server = Some(CheatRpcServer::start(addr).map_err(|error| error.to_string())?);
             }
-            let server = CheatRpcServer::start("127.0.0.1:0".parse().expect("loopback address"))
-                .map_err(|error| error.to_string())?;
-            let url = server.endpoint_url().to_owned();
-            let directory = std::path::Path::new("logs");
-            if let Err(error) = std::fs::create_dir_all(directory)
-                .and_then(|_| std::fs::write(directory.join("cheat-rpc-url.txt"), format!("{url}\n")))
-            {
-                log::warn!("Cheat RPC URL file unavailable: {error}");
-            }
-            eprintln!("Cheat RPC endpoint: {url}");
-            self.server = Some(server);
-            Ok(url)
+            return Ok(());
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            Err("unsupported on wasm".to_owned())
-        }
+        Err("local RPC requires desktop clipboard support".into())
     }
 
     pub fn stop(&mut self) {
+        self.copy_requested = false;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if self.server.take().is_some() {
-                // The token-bearing URL is a bearer credential: remove the
-                // local file when the endpoint stops.
-                let _ = std::fs::remove_file(std::path::Path::new("logs/cheat-rpc-url.txt"));
-            }
+            self.server = None;
         }
     }
 
-    pub fn drain_calls(&self) -> Vec<protocol::RpcCall> {
+    /// A click authorizes one copy from this listener, on the event loop.
+    pub fn request_token_copy(&mut self) {
+        self.copy_requested = self.is_running();
+    }
+
+    pub fn copy_token_if_requested(&mut self, copy: impl FnOnce(&str) -> bool) -> Option<bool> {
+        if !std::mem::take(&mut self.copy_requested) {
+            return None;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.server
-                .as_ref()
-                .map(CheatRpcServer::drain_calls)
-                .unwrap_or_default()
+            Some(copy(&self.server.as_ref()?.token()))
         }
         #[cfg(target_arch = "wasm32")]
         {
-            Vec::new()
+            let _ = copy;
+            None
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn drain_calls(&self) -> Vec<protocol::RpcCall> {
+        self.server
+            .as_ref()
+            .map(CheatRpcServer::drain_calls)
+            .unwrap_or_default()
     }
 }

@@ -828,7 +828,7 @@ impl App {
                 cheat_rpc,
             ) = state.match_state.cheat_service_parts_mut();
             crate::app::cheat_panel_runtime::service(
-                &state.platform,
+                &mut state.platform,
                 &state.renderer,
                 state.frontend.chrome.screen(),
                 tactical_viewport,

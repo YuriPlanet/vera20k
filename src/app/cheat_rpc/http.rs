@@ -68,7 +68,6 @@ impl Shared {
 /// clears every queued call.
 pub struct CheatRpcServer {
     addr: SocketAddr,
-    endpoint_url: String,
     shared: Arc<Shared>,
     accept_thread: Option<thread::JoinHandle<()>>,
 }
@@ -89,12 +88,6 @@ impl CheatRpcServer {
         let addr = listener.local_addr()?;
         let authority = addr.to_string();
         let localhost = format!("localhost:{}", addr.port());
-        let mut token = String::with_capacity(64);
-        for byte in secret {
-            use std::fmt::Write;
-            write!(token, "{byte:02x}").expect("write to String");
-        }
-        let endpoint_url = format!("http://{authority}/rpc?token={token}");
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             workers: AtomicUsize::new(0),
@@ -109,7 +102,6 @@ impl CheatRpcServer {
             .spawn(move || accept_loop(listener, accept_shared))?;
         Ok(Self {
             addr,
-            endpoint_url,
             shared,
             accept_thread: Some(accept_thread),
         })
@@ -119,17 +111,14 @@ impl CheatRpcServer {
         self.addr
     }
 
-    pub fn is_stopped(&self) -> bool {
-        self.shared.stop.load(Ordering::Acquire)
-    }
-
-    pub fn request_stop(&self) {
-        self.shared.stop.store(true, Ordering::Release);
-    }
-
-    /// Complete URL including the per-launch token, for display in the panel.
-    pub fn endpoint_url(&self) -> &str {
-        &self.endpoint_url
+    /// Encode the credential only for a copy requested by the player.
+    pub(super) fn token(&self) -> String {
+        use std::fmt::Write;
+        let mut token = String::with_capacity(64);
+        for byte in &self.shared.secret {
+            write!(token, "{byte:02x}").expect("write to String");
+        }
+        token
     }
 
     /// Non-blocking handoff of parsed calls to the game thread.
@@ -146,11 +135,12 @@ impl CheatRpcServer {
 
     pub fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
-        if let Some(thread) = self.accept_thread.take() {
-            let _ = thread.join();
-        }
+        // Drop the reply senders before waiting for the workers that read them.
         if let Ok(mut calls) = self.shared.calls.lock() {
             calls.clear();
+        }
+        if let Some(thread) = self.accept_thread.take() {
+            let _ = thread.join();
         }
     }
 }
@@ -373,13 +363,7 @@ impl<'a> Request<'a> {
     }
 
     fn bearer_token(&self) -> Option<&'a str> {
-        self.header("Authorization")?
-            .strip_prefix("Bearer ")
-    }
-
-    fn query_token(&self) -> Option<&'a str> {
-        let (_, query) = self.path.split_once('?')?;
-        query.split('&').find_map(|pair| pair.strip_prefix("token="))
+        self.header("Authorization")?.strip_prefix("Bearer ")
     }
 }
 
@@ -434,13 +418,10 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     let Some(request) = Request::parse(&head) else {
         return serve_status(&mut stream, shared, 400, "Bad Request", "bad request");
     };
-    if !request.admitted_host(shared)
-        || !shared.authenticates(request.bearer_token().or_else(|| request.query_token()))
-    {
+    if !request.admitted_host(shared) || !shared.authenticates(request.bearer_token()) {
         return serve_status(&mut stream, shared, 403, "Forbidden", "forbidden");
     }
-    let (path, _) = request.path.split_once('?').unwrap_or((request.path, ""));
-    if path != "/rpc" {
+    if request.path != "/rpc" {
         return serve_status(&mut stream, shared, 404, "Not Found", "not found");
     }
     let Some(length) = request
@@ -469,9 +450,11 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     let admitted = {
         let mut calls = match shared.calls.lock() {
             Ok(calls) => calls,
-            Err(_) => return serve_status(&mut stream, shared, 503, "Service Unavailable", "stopped"),
+            Err(_) => {
+                return serve_status(&mut stream, shared, 503, "Service Unavailable", "stopped");
+            }
         };
-        if calls.len() >= MAX_PENDING_CALLS {
+        if shared.stop.load(Ordering::Acquire) || calls.len() >= MAX_PENDING_CALLS {
             false
         } else {
             calls.push_back(RpcCall {

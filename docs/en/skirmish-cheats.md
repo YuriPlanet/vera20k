@@ -76,36 +76,25 @@ you used.
 
 ## Local JSON-RPC endpoint
 
-The Cheat Panel's **General** tab has a **LOCAL RPC** section with a **Start
-RPC** / **Stop RPC** button. Starting it binds a loopback-only
-`127.0.0.1:0` listener (the OS picks a free port) and displays the address and
-port in the panel. The complete URL, including its per-launch random token, is
-written to `logs/cheat-rpc-url.txt` and printed to the local terminal. The
-token is the credential for the endpoint; the file is removed when the endpoint
-stops. Set `[VERA] CheatRpc=yes` in `VERA.INI` to start the endpoint
-automatically when an offline cheat match begins.
+On the desktop, open **General → JSON-RPC** in the Cheat Panel and choose
+**Start RPC**. The game listens only on this computer. The panel shows
+the address and port. Use **Copy token** to paste the current token into
+a trusted local tool. Clipboard history may retain it. Choose **Stop RPC**
+to revoke it. Each start creates a new token.
 
-Closing the Cheat Panel does not stop the endpoint; leaving the match or losing
-offline cheat admission stops it and clears pending requests. Network sessions,
-replay playback and observer watching are rejected. The endpoint exposes the
-same offline cheats as the panel — writes go through the same authority and
-admission gates, so recorded `SkirmishCheat` actions replay while trainer
-actions close the recording.
+Closing the panel leaves the listener running. Leaving the match or losing
+access to offline cheats stops it. It is unavailable during network play,
+replays and spectating. To start it automatically in eligible offline matches,
+set `CheatRpc=yes` in the `[VERA]` section of `VERA.INI`.
 
-Typical uses:
+Send a JSON-RPC 2.0 `POST` to `http://127.0.0.1:<port>/rpc` with the
+`Authorization: Bearer <token>` header. Keep the token out of URLs, command
+lines and logs. The game never displays it or saves it to a file.
 
-1. **Live debugging** — let an agent read live in-game state (`match.get_state`,
-   `match.get_houses`, `match.get_entities`, `match.get_catalog`) directly from a
-   running match instead of scraping the screen or parsing memory.
-2. **Streaming middleware** — bridge Twitch.tv or Bilibili.com chat/gift events:
-   a viewer message or gift triggers an in-game effect such as spawning units or
-   buildings, or granting credits.
-3. **Direct agent intervention** — an LLM or agent can actively intervene in a
-   match through the same cheat actions as the panel, to play with or alongside
-   the player.
-
-Send JSON-RPC 2.0 `POST /rpc` with `Authorization: Bearer <token>` or
-`?token=<token>` in the URL. Call `rpc.capabilities` for the full method list:
+Local tools can inspect a running match or trigger panel actions, including
+from a streaming integration. Skirmish actions recorded by the panel are
+also recorded through RPC. Trainer actions end the recording.
+Use `rpc.capabilities` to list the methods.
 
 | Method | Purpose |
 | --- | --- |
@@ -115,7 +104,7 @@ Send JSON-RPC 2.0 `POST /rpc` with `Authorization: Bearer <token>` or
 | `match.get_entities` | Filter by `owner`, `category`, `type_id`, `limit` |
 | `match.get_catalog` | Active rules' spawnable unit and building IDs |
 | `cheat.add_credits` / `cheat.set_credits` | `{"amount": integer}` |
-| `cheat.spawn` | `{"type_id": "GAPOWR", "count": 4, "x": 30, "y": 28}`; omit `x`/`y` for At Base |
+| `cheat.spawn` | `{"type_id": "GAPOWR", "count": 4, "x": 30, "y": 28}`. Omit `x`/`y` for At Base |
 | `cheat.set_flag` | `{"toggle": "infinite_money", "on": true}` |
 | `cheat.trainer_action` | `{"action": "heal_all"}` (also `veteran_all`, `promote_selected`, `superweapons_ready`, `reveal_map_once`) |
 

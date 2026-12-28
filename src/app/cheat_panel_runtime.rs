@@ -150,10 +150,13 @@ fn sync_sim_and_drain(
     spectator_map_view: bool,
     cheat_rpc: &mut CheatRpcOwner,
 ) -> bool {
+    let panel_admitted = admitted(screen, facts, settings);
+    if !panel_admitted && cheat_rpc.is_running() {
+        cheat_rpc.stop();
+    }
     if sim_runtime.is_lent() || sim_runtime.has_pending_job_result() {
         return false;
     }
-    let panel_admitted = admitted(screen, facts, settings);
     let desired_context = session_context(screen, facts, panel_admitted, extra_debug_active);
 
     // Record whether the armed superweapon cursor belonged to a trainer grant
@@ -205,12 +208,9 @@ fn sync_sim_and_drain(
             input.clear_targeting_mode();
             input.armed_super_weapon_building_mut().clear();
         }
-        // Leaving the match or losing offline admission closes the RPC port.
         if cheat_rpc.is_running() {
             cheat_rpc.stop();
-            panel.set_status("RPC stopped");
         }
-        sync_rpc_endpoint_snapshot(panel, cheat_rpc);
     }
 
     if show_panel && panel.has_pending_actions() {
@@ -234,9 +234,9 @@ fn sync_sim_and_drain(
         }
     }
 
-    if show_panel {
+    #[cfg(not(target_arch = "wasm32"))]
+    if show_panel && crate::app::cheat_rpc::SUPPORTED {
         service_cheat_rpc(
-            screen,
             facts,
             sim_runtime,
             match_diagnostics,
@@ -247,7 +247,6 @@ fn sync_sim_and_drain(
             panel,
             strings,
             settings,
-            extra_debug_active,
             spectator_map_view,
             cheat_rpc,
         );
@@ -265,7 +264,7 @@ fn sync_sim_and_drain(
 }
 
 fn sync_rpc_endpoint_snapshot(panel: &mut CheatPanelState, cheat_rpc: &CheatRpcOwner) {
-    let endpoint = cheat_rpc.endpoint_url().map(str::to_owned);
+    let endpoint = cheat_rpc.endpoint();
     if panel.snapshot().rpc_endpoint != endpoint {
         let mut snapshot = panel.snapshot().clone();
         snapshot.rpc_endpoint = endpoint;
@@ -283,7 +282,7 @@ fn sync_rpc_endpoint_snapshot(panel: &mut CheatPanelState, cheat_rpc: &CheatRpcO
 /// `world_generation` and `PresentationFrameCache` remain untouched.
 #[allow(clippy::too_many_arguments)]
 pub fn service(
-    platform: &PlatformState,
+    platform: &mut PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
     tactical_viewport: (u32, u32, u32, u32),
@@ -324,6 +323,16 @@ pub fn service(
     let Some(rt) = sim_runtime.runtime() else {
         return;
     };
+
+    if let Some(copied) =
+        cheat_rpc.copy_token_if_requested(|token| platform.clipboard.copy_text(token))
+    {
+        panel.set_status(tr(if copied {
+            "VERA:CheatRpcCopied"
+        } else {
+            "VERA:ProfileNoticeClipboardFailed"
+        }));
+    }
 
     let window_size = [
         renderer.gpu.config().width as f32,
@@ -438,7 +447,7 @@ pub fn service(
         credits,
         selected_units,
         active_spawn_prompt,
-        rpc_endpoint: cheat_rpc.endpoint_url().map(str::to_owned),
+        rpc_endpoint: cheat_rpc.endpoint(),
         houses: houses.spawn_houses,
         superweapons,
         ai_computers: houses.ai_computers,
@@ -1386,27 +1395,27 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             if ctx.cheat_rpc.is_running() {
                 ctx.cheat_rpc.stop();
                 ctx.cheat_rpc.disable_auto_start();
-                ctx.panel.set_status("RPC stopped");
+                ctx.panel.set_status(tr("VERA:CheatRpcStopped"));
             } else {
-                match ctx.cheat_rpc.start() {
-                    Ok(url) => ctx.panel.set_status(format!(
-                        "RPC listening: {} (token in logs/cheat-rpc-url.txt)",
-                        short_rpc_endpoint(&url)
-                    )),
-                    Err(error) => ctx.panel.set_status(format!("RPC start failed: {error}")),
-                }
+                start_rpc(ctx.cheat_rpc, ctx.panel);
             }
         }
+        CheatPanelAction::CopyRpcToken => ctx.cheat_rpc.request_token_copy(),
     }
 }
 
-fn short_rpc_endpoint(url: &str) -> String {
-    url.split('/').take(3).collect::<Vec<_>>().join("/")
+fn start_rpc(owner: &mut CheatRpcOwner, panel: &mut CheatPanelState) {
+    if owner.start().is_ok() {
+        panel.set_status(tr("VERA:CheatRpcStarted"));
+    } else {
+        owner.disable_auto_start();
+        panel.set_status(tr("VERA:CheatRpcFailed"));
+    }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 fn service_cheat_rpc(
-    screen: &GameScreen,
     facts: AdmissionFacts,
     sim_runtime: &mut SimHost,
     match_diagnostics: &mut MatchDiagnosticsState,
@@ -1417,70 +1426,39 @@ fn service_cheat_rpc(
     panel: &mut CheatPanelState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
-    extra_debug_active: bool,
     spectator_map_view: bool,
     cheat_rpc: &mut CheatRpcOwner,
 ) {
-    #[cfg(target_arch = "wasm32")]
-    let _ = (
-        screen,
-        facts,
+    if !cheat_rpc.is_running()
+        && settings.cheat_rpc_default()
+        && !cheat_rpc.auto_start_disabled()
+    {
+        start_rpc(cheat_rpc, panel);
+    }
+    let calls = cheat_rpc.drain_calls();
+    if calls.is_empty() {
+        return;
+    }
+    let mut ctx = CheatApplyContext {
         sim_runtime,
         match_diagnostics,
         input,
         sidebar_gadgets,
         sandbox_full_visibility,
         watching_whole_map,
-        panel,
-        strings,
-        settings,
-        extra_debug_active,
         spectator_map_view,
+        frame_stopped: facts.frame_stopped,
+        session_mode: facts.session_mode,
+        strings,
+        panel,
         cheat_rpc,
-    );
-    if !cheat_rpc.is_running()
-        && settings.cheat_rpc_default()
-        && !cheat_rpc.auto_start_disabled()
-    {
-        match cheat_rpc.start() {
-            Ok(url) => panel.set_status(format!(
-                "RPC listening: {} (token in logs/cheat-rpc-url.txt)",
-                short_rpc_endpoint(&url)
-            )),
-            Err(error) => {
-                cheat_rpc.disable_auto_start();
-                panel.set_status(format!("RPC start failed: {error}"));
-            }
+    };
+    for call in calls {
+        if call.is_cancelled() {
+            continue;
         }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let calls = cheat_rpc.drain_calls();
-        if calls.is_empty() {
-            return;
-        }
-        let mut ctx = CheatApplyContext {
-            sim_runtime,
-            match_diagnostics,
-            input,
-            sidebar_gadgets,
-            sandbox_full_visibility,
-            watching_whole_map,
-            spectator_map_view,
-            frame_stopped: facts.frame_stopped,
-            session_mode: facts.session_mode,
-            strings,
-            panel,
-            cheat_rpc,
-        };
-        for call in calls {
-            if call.is_cancelled() {
-                continue;
-            }
-            let result = execute_rpc_call(&mut ctx, call.method, &call.params);
-            let _ = call.reply.send(protocol::format_response(&call.id, result));
-        }
-        let _ = (screen, extra_debug_active);
+        let result = execute_rpc_call(&mut ctx, call.method, &call.params);
+        let _ = call.reply.send(protocol::format_response(&call.id, result));
     }
 }
 
@@ -2882,6 +2860,7 @@ SuperWeapon=ChronoSphereSpecial
         );
     }
 
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     #[test]
     fn cheat_rpc_auto_start_and_offline_gate_controls_the_listener() {
         use crate::rules::ini_parser::IniFile;
@@ -2946,10 +2925,10 @@ Color=00FFFF
             &mut cheat_rpc,
         ));
         assert!(cheat_rpc.is_running());
-        assert!(cheat_rpc
-            .endpoint_url()
-            .is_some_and(|url| url.starts_with("http://127.0.0.1:") && url.contains("/rpc?token=")));
-        assert!(panel.snapshot().rpc_endpoint.is_some());
+        let endpoint = cheat_rpc.endpoint().unwrap();
+        assert!(endpoint.ip().is_loopback() && endpoint.port() != 0);
+        assert_eq!(panel.snapshot().rpc_endpoint, Some(endpoint));
+        assert!(cheat_rpc.copy_token_if_requested(|_| panic!("automatic copy")).is_none());
 
         // Game-thread execution reads the live simulation and routes writes
         // through the same CheatPanelAction authority as the local panel.
@@ -2984,6 +2963,15 @@ Color=00FFFF
             .expect("state after credits");
         assert_eq!(state["houses"][0]["credits"], 6_000);
 
+        apply_action(&mut ctx, CheatPanelAction::CopyRpcToken);
+        assert_eq!(
+            ctx.cheat_rpc.copy_token_if_requested(|token| {
+                token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }),
+            Some(true)
+        );
+        assert!(ctx.cheat_rpc.copy_token_if_requested(|_| panic!("repeat copy")).is_none());
+        apply_action(&mut ctx, CheatPanelAction::CopyRpcToken);
         // Losing offline admission closes the port even while the panel is hidden.
         assert!(!sync_sim_and_drain(
             &GameScreen::InGame,
@@ -3006,5 +2994,6 @@ Color=00FFFF
         ));
         assert!(!cheat_rpc.is_running());
         assert!(panel.snapshot().rpc_endpoint.is_none());
+        assert!(cheat_rpc.copy_token_if_requested(|_| panic!("stale copy")).is_none());
     }
 }

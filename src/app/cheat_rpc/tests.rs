@@ -14,7 +14,8 @@ fn addr() -> SocketAddr {
 
 #[test]
 fn parses_well_formed_jsonrpc_request() {
-    let request = br#"{"jsonrpc":"2.0","id":7,"method":"cheat.add_credits","params":{"amount":5000}}"#;
+    let request =
+        br#"{"jsonrpc":"2.0","id":7,"method":"cheat.add_credits","params":{"amount":5000}}"#;
     let (id, method, params) = parse_request(request).unwrap();
     assert!(matches!(id, RpcId::Number(7)));
     assert_eq!(method, RpcMethod::CheatAddCredits);
@@ -23,10 +24,7 @@ fn parses_well_formed_jsonrpc_request() {
 
 #[test]
 fn rejects_malformed_and_unknown_requests() {
-    assert_eq!(
-        parse_request(b"{not json").unwrap_err().code,
-        PARSE_ERROR
-    );
+    assert_eq!(parse_request(b"{not json").unwrap_err().code, PARSE_ERROR);
     assert_eq!(
         parse_request(br#"{"jsonrpc":"1.0","id":1,"method":"rpc.capabilities"}"#)
             .unwrap_err()
@@ -65,12 +63,7 @@ fn formats_result_and_error_responses() {
 
 #[test]
 fn translates_write_methods_to_panel_actions() {
-    match translate_action(
-        RpcMethod::CheatAddCredits,
-        &json!({"amount": 2500}),
-    )
-    .unwrap()
-    {
+    match translate_action(RpcMethod::CheatAddCredits, &json!({"amount": 2500})).unwrap() {
         CheatPanelAction::AddCredits(amount) => assert_eq!(amount, 2500),
         other => panic!("unexpected action: {other:?}"),
     }
@@ -86,16 +79,21 @@ fn translates_write_methods_to_panel_actions() {
         }
         other => panic!("unexpected action: {other:?}"),
     }
-    assert!(translate_action(
-        RpcMethod::CheatSpawn,
-        &json!({"type_id": "GAPOWR", "count": 0}),
-    )
-    .is_err());
+    assert!(
+        translate_action(
+            RpcMethod::CheatSpawn,
+            &json!({"type_id": "GAPOWR", "count": 0}),
+        )
+        .is_err()
+    );
     assert_eq!(
         spawn_cell(&json!({"x": 10})).unwrap_err().code,
         INVALID_PARAMS
     );
-    assert_eq!(spawn_cell(&json!({"x": 10, "y": 20})).unwrap(), Some((10, 20)));
+    assert_eq!(
+        spawn_cell(&json!({"x": 10, "y": 20})).unwrap(),
+        Some((10, 20))
+    );
     assert_eq!(
         translate_action(
             RpcMethod::CheatSetFlag,
@@ -128,26 +126,31 @@ fn error_responses_echo_the_request_id() {
     assert_eq!(parsed.unwrap_err().code, PARSE_ERROR);
 }
 
-#[test]
-fn timed_out_calls_are_cancelled_and_removed_from_the_queue() {
-    let server = CheatRpcServer::start(addr()).unwrap();
-    let authority = server.addr().to_string();
-    let url = server.endpoint_url().to_string();
-    let (path, query) = url
-        .strip_prefix(&format!("http://{authority}"))
-        .unwrap()
-        .split_once('?')
-        .unwrap();
-    let body = r#"{"jsonrpc":"2.0","id":9,"method":"cheat.add_credits","params":{"amount":500}}"#;
+fn post(server: &CheatRpcServer, path: &str, authorization: Option<&str>, body: &str) -> String {
+    let authority = server.addr();
+    let header = authorization
+        .map(|token| format!("Authorization: Bearer {token}\r\n"))
+        .unwrap_or_default();
     let request = format!(
-        "POST {path}?{query} HTTP/1.1\r\nHost: {authority}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: {authority}\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let mut stream = TcpStream::connect(server.addr()).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(6)))
+        .unwrap();
     stream.write_all(request.as_bytes()).unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
-    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    response
+}
+
+#[test]
+fn timed_out_calls_are_cancelled_and_removed_from_the_queue() {
+    let server = CheatRpcServer::start(addr()).unwrap();
+    let body = r#"{"jsonrpc":"2.0","id":9,"method":"cheat.add_credits","params":{"amount":500}}"#;
+    let response = post(&server, "/rpc", Some(&server.token()), body);
+    assert!(response.starts_with("HTTP/1.1 200 OK"));
     let payload: Value = serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     assert_eq!(payload["error"]["code"], SERVER_ERROR);
     assert!(
@@ -157,56 +160,71 @@ fn timed_out_calls_are_cancelled_and_removed_from_the_queue() {
 }
 
 #[test]
-fn server_requires_loopback_and_token() {
+fn server_requires_loopback_and_a_bearer_header() {
     assert!(CheatRpcServer::start("0.0.0.0:0".parse().unwrap()).is_err());
     let server = CheatRpcServer::start(addr()).unwrap();
-    let authority = server.addr().to_string();
-    let url = server.endpoint_url().to_string();
-    assert!(url.starts_with(&format!("http://{authority}/rpc?token=")));
-
-    let mut stream = TcpStream::connect(server.addr()).unwrap();
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"rpc.capabilities"}"#;
-    let request = format!(
-        "POST /rpc HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
+    assert!(post(&server, "/rpc", None, body).starts_with("HTTP/1.1 403"));
+    assert!(post(&server, "/rpc", Some("invalid"), body).starts_with("HTTP/1.1 403"));
+    assert!(
+        post(&server, "/rpc?token=unused", Some(&server.token()), body).starts_with("HTTP/1.1 404")
     );
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
-    assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "{response}");
+    assert!(server.drain_calls().is_empty());
 
     std::thread::scope(|scope| {
-        let server_ref = &server;
-        scope.spawn(move || {
-            while !server_ref.is_stopped() {
-                for call in server_ref.drain_calls() {
-                    let result = Ok(RpcMethod::capabilities());
-                    let _ = call.reply.send(format_response(&call.id, result));
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+        let client = scope.spawn(|| post(&server, "/rpc", Some(&server.token()), body));
+        while !client.is_finished() {
+            for call in server.drain_calls() {
+                let result = Ok(RpcMethod::capabilities());
+                let _ = call.reply.send(format_response(&call.id, result));
             }
-        });
-        let mut stream = TcpStream::connect(server.addr()).unwrap();
-        let (path, query) = url
-            .strip_prefix(&format!("http://{authority}"))
-            .unwrap()
-            .split_once('?')
-            .unwrap();
-        let request = format!(
-            "POST {path}?{query} HTTP/1.1\r\nHost: {authority}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        stream.write_all(request.as_bytes()).unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let response = client.join().unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
         let payload = response.split("\r\n\r\n").nth(1).unwrap();
         let json: Value = serde_json::from_str(payload).unwrap();
-        assert_eq!(json["id"], 1, "response: {response}");
-        assert_eq!(
-            json["result"]["protocol"], "jsonrpc-2.0",
-            "response: {response}"
-        );
-        server.request_stop();
+        assert_eq!(json["id"], 1);
+        assert_eq!(json["result"]["protocol"], "jsonrpc-2.0");
     });
+}
+
+#[test]
+fn only_an_explicit_copy_returns_the_current_listeners_token() {
+    if !super::SUPPORTED {
+        return;
+    }
+    let mut owner = super::CheatRpcOwner::default();
+    owner.start().unwrap();
+    assert!(
+        owner
+            .copy_token_if_requested(|_| panic!("unexpected copy"))
+            .is_none()
+    );
+    let mut previous = String::new();
+    owner.request_token_copy();
+    assert_eq!(
+        owner.copy_token_if_requested(|token| {
+            previous.push_str(token);
+            true
+        }),
+        Some(true)
+    );
+    assert_eq!(previous.len(), 64);
+    owner.request_token_copy();
+    owner.stop();
+    owner.start().unwrap();
+    assert!(
+        owner
+            .copy_token_if_requested(|_| panic!("stale copy"))
+            .is_none()
+    );
+    let server = owner.server.as_ref().unwrap();
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"rpc.capabilities"}"#;
+    assert!(post(server, "/rpc", Some(&previous), body).starts_with("HTTP/1.1 403"));
+    owner.request_token_copy();
+    assert_eq!(
+        owner.copy_token_if_requested(|token| token != previous),
+        Some(true)
+    );
 }
