@@ -17,6 +17,11 @@ fn a_timeout_does_not_send_a_ship_back_under_fire() {
     assert!(!keep_withdrawing(301, false, true, false));
 }
 
+fn sortie_order(order: &LastOrder, frame: u32) -> bool {
+    matches!(order.kind, ATTACK | ATTACK_MOVE | INTERCEPT | WAIT_FOR_FLEET)
+        && frame.saturating_sub(order.frame) <= 300
+}
+
 // Losing a target can leave an attacking ship in Move or AreaGuard for
 // one think. Reserve routine top-ups for a lull or a return to port.
 fn on_sortie(home: bool, recent_attack: bool, nearby_fight: bool, moving: bool) -> bool {
@@ -455,9 +460,7 @@ pub(super) fn pull_back(
         let committed = if naval {
             let home = distance_sq(u.cell,view.base_center) <= 18*18
                 || bays.iter().any(|(b,sea,_)| *sea && distance_sq(u.cell,b.cell)<=12*12);
-            let recent = state.orders.get(&u.id).is_some_and(|o|
-                matches!(o.kind, ATTACK | ATTACK_MOVE | INTERCEPT)
-                    && view.frame.saturating_sub(o.frame) <= 300);
+            let recent = state.orders.get(&u.id).is_some_and(|o| sortie_order(o, view.frame));
             let near = view.contacts().any(|e| e.kind == Kind::Naval && !e.invulnerable
                 && distance_sq(u.cell,e.cell) <= 14*14
                 && profiles.get(e.type_id).is_some_and(|enemy|
@@ -849,6 +852,17 @@ fn home_service_excludes_tactical_and_infiltration_carriers() {
     car.in_team = false;
     car.cell = (80, 80);
     assert!(!home_mechanic(&view, &state, &orders, &car));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn regrouping_is_not_a_lull_immediately_after_losing_a_target() {
+    let station = LastOrder { kind: WAIT_FOR_FLEET, target: cell_key((126, 121)), frame: 90 };
+    let rest = |home, frame| !on_sortie(home, sortie_order(&station, frame), false, false);
+    assert!(!needs_service(1000, 1200, 0, rest(false, 150), true));
+    assert!(needs_service(400, 1200, 0, rest(false, 150), true));
+    assert!(needs_service(1000, 1200, 0, rest(true, 150), true));
+    assert!(needs_service(1000, 1200, 0, rest(false, 391), true));
 }
 
 #[cfg(all(test, tests_sim_commander))]
