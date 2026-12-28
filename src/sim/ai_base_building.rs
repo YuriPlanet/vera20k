@@ -2678,7 +2678,15 @@ fn exit_building_placement(
                     ty,
                 };
                 gap_site(&test, &sim.power_states, &sim.ext_modules)
-                    .or_else(|| crate::sim::ai_tech_sites::tech_site(&test))
+                    .or_else(|| {
+                        let control = !module_claims(
+                            test.houses,
+                            &sim.ext_modules,
+                            owner,
+                            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+                        );
+                        crate::sim::ai_tech_sites::tech_site(&test, control)
+                    })
             })
         };
         if let Some(open) = vera_site
