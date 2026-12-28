@@ -27,7 +27,9 @@
 //! so the NULL destination native sets in that call is not set, and the
 //! redirect's NavCom stays for the queued Enter mission. Two
 //! visible cases: Infantry Scatter's immediate Process (0x51D478) waits, so
-//! scattered infantry leave a frame later; a Drive/Ship Foot whose track
+//! scattered infantry leave a frame later (but not from the cell a new
+//! infantryman teleports to, [`Simulation::teleport_unlimbo_scatter`]); a
+//! Drive/Ship Foot whose track
 //! ends with no path left loses that frame's movement where native's timer
 //! had run out. Through these requests, apart from those below that never
 //! wait, a Foot searches at most once a frame, and only when the pass

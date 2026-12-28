@@ -721,8 +721,9 @@ pub(super) fn hash_entity(
         house.hash(hasher);
     }
     // Techno+0x1F8 is up only between the Teleporter arm's can't-end
-    // branch and the next Unit setter call; the tag keeps every
-    // established stream unchanged while it is clear.
+    // branch and the next Unit setter call, and within an infantryman's
+    // Unlimbo; the tag keeps every established stream unchanged while it
+    // is clear.
     if entity.seldom.setter_force_reassign.is_raised() {
         0x1f8_u32.hash(hasher);
     }
