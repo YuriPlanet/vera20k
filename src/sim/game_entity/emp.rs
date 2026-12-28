@@ -217,7 +217,7 @@ mod receiver {
         let terrain = resolved_terrain;
         let keep = |occupant: u64| -> Option<(i32, u64)> {
             let entity = entity_store.get(occupant)?;
-            if entity.category() == EntityCategory::Structure
+            if entity.category().is_structure()
                 && interner
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|kind| kind.invisible_in_game)
@@ -233,7 +233,7 @@ mod receiver {
             )?;
             // `dist * 0.5 <= spread * 256` is `dist <= 2 * spread * 256`
             // exactly: both scale by a power of two.
-            let reach = if entity.category() == EntityCategory::Aircraft
+            let reach = if entity.category().is_aircraft()
                 && air_movement::is_high_flying(
                     entity,
                     entity_store.status(occupant).unwrap_or_default(),
@@ -430,7 +430,7 @@ mod receiver {
             // network leaves it at its next operational sample (Ares
             // 10016950, hook454B3D on the4549B0 off edge), as it does going
             // offline; delivery itself touches no network link.
-            if victim.category() != EntityCategory::Structure && victim.locomotor.is_none() {
+            if !victim.category().is_structure() && victim.locomotor.is_none() {
                 return EmpDelivery::Unsupported;
             }
             if crate::sim::production::unit_in_contact_war_factory(
@@ -646,10 +646,10 @@ mod receiver {
                 return false;
             };
             let category = entity.category();
-            let building = category == EntityCategory::Structure;
+            let building = category.is_structure();
             // GetHeight (vt+0x1C8) above 0 crashes it unless a Magnetron
             // holds (+0x6AD) or dropped (+0x6AE) it.
-            if category == EntityCategory::Aircraft
+            if category.is_aircraft()
                 && crate::sim::movement::air_movement::current_fly_height(
                     entity,
                     status.on_bridge(),
@@ -938,7 +938,7 @@ mod receiver {
         let building = substrate
             .entities
             .get(target)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure);
+            .is_some_and(|entity| entity.category().is_structure());
         let operational = !building
             || crate::sim::world::building_operational_state(
                 &substrate.entities,
@@ -1102,7 +1102,7 @@ mod receiver {
         let Some((entity, status)) = entities.get_with_status(target) else {
             return;
         };
-        if entity.category() != EntityCategory::Structure
+        if !entity.category().is_structure()
             || !status.is_offline()
             || entity.emp_remaining() > 0
             || crate::sim::world::building_operational_state(
@@ -1204,7 +1204,7 @@ mod receiver {
         }
         let (mission, commence) = if entity.driver_killed() {
             (MissionId::from_known(MissionType::Harmless), 1)
-        } else if entity.category() == EntityCategory::Unit
+        } else if entity.category().is_unit()
             && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.harvester || object.resource_gatherer)
@@ -1335,7 +1335,7 @@ mod receiver {
         let Some(name) = name else {
             return;
         };
-        let building = entity.category() == EntityCategory::Structure;
+        let building = entity.category().is_structure();
         let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let world = AnimWorldCoord {
             x: coord.x,

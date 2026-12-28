@@ -255,6 +255,19 @@ impl RuleSet {
                 processed.side_projection(),
             ),
         )?;
+        rules.project_techno_identity_and_weapons(processed);
+        rules.project_general_and_combat_globals(processed);
+        rules.project_techno_combat_and_ares_states(processed);
+        rules.project_weapons_warheads_and_unit_states(processed);
+        rules.project_building_projectile_and_superweapon_states(processed);
+        rules.project_house_masks();
+        rules.rebuild_animation_sequences();
+        rules.resolve_handles();
+        rules.rebuild_sound_names();
+        Ok(rules)
+    }
+
+    fn project_techno_identity_and_weapons(&mut self, processed: &ProcessedRulesLayers) {
         let mut native_identity_counts = HashMap::new();
         for (category, id, _) in processed.techno_type_states() {
             *native_identity_counts
@@ -263,34 +276,32 @@ impl RuleSet {
         }
         for (category, id, tech_level) in processed.techno_type_states() {
             let key = (category, id.to_ascii_uppercase());
-            let object = rules.object_handle_by_id(category, id);
+            let object = self.object_handle_by_id(category, id);
             if let Some(object) = object {
                 // TechnoType+634 is retained typed state, not a merged INI
                 // default: reached ReadINI714570 and outgoing106 handoff.
                 // Equal truncated stored IDs share one projected object, which
                 // the last such member's body built; its value is written last.
-                rules.object_list[object.0 as usize].tech_level = tech_level;
+                self.object_list[object.0 as usize].tech_level = tech_level;
             }
             let handle = object.filter(|_| native_identity_counts[&key] == 1);
-            rules
-                .native_techno_type_order
+            self.native_techno_type_order
                 .push((category, id.to_owned(), handle));
         }
-        for (slot, (_, id, _)) in rules.native_techno_type_order.iter().enumerate() {
-            rules
-                .ares_techno_type_first
+        for (slot, (_, id, _)) in self.native_techno_type_order.iter().enumerate() {
+            self.ares_techno_type_first
                 .entry(id.to_ascii_uppercase())
                 .or_insert(slot);
         }
         for (category, id, coefficients) in processed.techno_threat_coefficients() {
-            if let Some(handle) = rules.object_handle_by_id(category, id) {
-                rules.object_list[handle.0 as usize].project_threat_coefficients(coefficients);
+            if let Some(handle) = self.object_handle_by_id(category, id) {
+                self.object_list[handle.0 as usize].project_threat_coefficients(coefficients);
             }
         }
         for (category, name, slots) in processed.weapon_slot_states() {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let select_at_front = slots.select_at_front(&rules);
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let select_at_front = slots.select_at_front(self);
+                let object = &mut self.object_list[handle.0 as usize];
                 object.turret_count = slots.turret_count();
                 object.select_at_front = select_at_front;
                 object.weapon_count = slots.weapon_count();
@@ -307,8 +318,8 @@ impl RuleSet {
         // it never reached).
         if crate::util::ra2_launch::enabled() {
             for (name, values) in processed.ra2_base_defense_states() {
-                if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
-                    let object = &mut rules.object_list[handle.0 as usize];
+                if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                    let object = &mut self.object_list[handle.0 as usize];
                     [
                         object.anti_air_value,
                         object.anti_armor_value,
@@ -321,90 +332,91 @@ impl RuleSet {
         // the processor's accumulated state is the owner, not a projection of
         // the final merged section.
         for (category, name, insignia) in processed.techno_insignia_states() {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.phobos_insignia = insignia.clone();
             }
         }
         for (category, name, insignia) in processed.techno_ares_insignia_states() {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.ares_insignia = insignia.clone();
             }
         }
-        rules.crate_rules = processed.crate_rules().clone();
-        rules.powerups = processed.powerups().clone();
-        rules.general.metallic_debris = processed.metallic_debris().to_vec();
-        rules.general.weather_con_clouds = processed.weather_con_clouds().to_vec();
-        rules.general.weather_con_bolts = processed.weather_con_bolts().to_vec();
+    }
+
+    fn project_general_and_combat_globals(&mut self, processed: &ProcessedRulesLayers) {
+        self.crate_rules = processed.crate_rules().clone();
+        self.powerups = processed.powerups().clone();
+        self.general.metallic_debris = processed.metallic_debris().to_vec();
+        self.general.weather_con_clouds = processed.weather_con_clouds().to_vec();
+        self.general.weather_con_bolts = processed.weather_con_bolts().to_vec();
         let [amer, ally, sov, yuri] = processed.paradrop_infantry().clone();
-        rules.general.amer_paradrop.infantry = amer;
-        rules.general.ally_paradrop.infantry = ally;
-        rules.general.sov_paradrop.infantry = sov;
-        rules.general.yuri_paradrop.infantry = yuri;
-        rules.general.anim_to_infantry = processed.anim_to_infantry().to_vec();
-        rules.general.secret_lab_choices = processed.secret_lab_choices().clone();
-        rules.general.default_mirage_disguises = processed.default_mirage_disguises().to_vec();
-        rules.general.infantry_disguises = processed.infantry_disguises().clone();
-        rules.bridge_rules.explosions = processed.bridge_explosions().to_vec();
-        rules.general.gravity = processed.gravity();
-        rules.general.wind_direction = processed.wind_direction();
-        rules.general.difficulty_rows = *processed.difficulty_rows();
-        rules.general.detail = processed.detail();
-        rules.general.talk_bubble_time = processed.talk_bubble_time();
-        rules.general.spotlight = processed.spotlight();
+        self.general.amer_paradrop.infantry = amer;
+        self.general.ally_paradrop.infantry = ally;
+        self.general.sov_paradrop.infantry = sov;
+        self.general.yuri_paradrop.infantry = yuri;
+        self.general.anim_to_infantry = processed.anim_to_infantry().to_vec();
+        self.general.secret_lab_choices = processed.secret_lab_choices().clone();
+        self.general.default_mirage_disguises = processed.default_mirage_disguises().to_vec();
+        self.general.infantry_disguises = processed.infantry_disguises().clone();
+        self.bridge_rules.explosions = processed.bridge_explosions().to_vec();
+        self.general.gravity = processed.gravity();
+        self.general.wind_direction = processed.wind_direction();
+        self.general.difficulty_rows = *processed.difficulty_rows();
+        self.general.detail = processed.detail();
+        self.general.talk_bubble_time = processed.talk_bubble_time();
+        self.general.spotlight = processed.spotlight();
         let (damage, blast, beam, ion_cannon) = processed.ion_blast_inputs();
-        rules.bridge_warheads.ion_cannon_name = ion_cannon.to_owned();
-        rules.general.ion_cannon_damage = damage;
-        rules.general.ion_blast_anim = blast.to_string();
-        rules.general.ion_beam_anim = beam.to_string();
+        self.bridge_warheads.ion_cannon_name = ion_cannon.to_owned();
+        self.general.ion_cannon_damage = damage;
+        self.general.ion_blast_anim = blast.to_string();
+        self.general.ion_beam_anim = beam.to_string();
         let (ambient_rate, ambient_step) = processed.ambient_change_inputs();
         (
-            rules.general.ambient_change_rate_nonzero,
-            rules.general.ambient_change_interval_frames,
-            rules.general.ambient_change_step,
+            self.general.ambient_change_rate_nonzero,
+            self.general.ambient_change_interval_frames,
+            self.general.ambient_change_step,
         ) = ambient_change_terms(
             f64::from_bits(ambient_rate.bits()),
             f64::from_bits(ambient_step.bits()),
         );
-        rules.general.prism_support = processed.prism_support();
-        rules.general.patrol_scan_minutes = processed.patrol_scan_minutes();
-        rules.general.ai_hate_delays = processed.ai_hate_delays().to_vec();
-        (rules.general.shroud_grow, rules.general.shroud_rate) = processed.shroud_growth_inputs();
-        rules.general.fog_rate = processed.fog_rate();
-        rules.general.prism_type = processed.prism_type().map(str::to_owned);
-        rules.general.timer_blink_color_scheme = processed.timer_blink_color_scheme();
-        rules.general.missing_cameo = processed.missing_cameo().to_owned();
+        self.general.prism_support = processed.prism_support();
+        self.general.patrol_scan_minutes = processed.patrol_scan_minutes();
+        self.general.ai_hate_delays = processed.ai_hate_delays().to_vec();
+        (self.general.shroud_grow, self.general.shroud_rate) = processed.shroud_growth_inputs();
+        self.general.fog_rate = processed.fog_rate();
+        self.general.prism_type = processed.prism_type().map(str::to_owned);
+        self.general.timer_blink_color_scheme = processed.timer_blink_color_scheme();
+        self.general.missing_cameo = processed.missing_cameo().to_owned();
         let (drop_zone_anim, drop_zone_radius) = processed.drop_zone_controls();
-        rules.general.drop_zone_anim = drop_zone_anim.map(str::to_owned);
-        rules.general.drop_zone_radius = drop_zone_radius;
-        rules.general.behind = processed.behind().map(str::to_owned);
-        rules.general.prerequisite_proc_alternate =
+        self.general.drop_zone_anim = drop_zone_anim.map(str::to_owned);
+        self.general.drop_zone_radius = drop_zone_radius;
+        self.general.behind = processed.behind().map(str::to_owned);
+        self.general.prerequisite_proc_alternate =
             processed.prerequisite_proc_alternate().map(str::to_owned);
-        rules.prerequisite_lists = processed.prerequisite_lists().clone();
-        rules.ares_prerequisites = processed.ares_prerequisites().cloned();
-        rules.ares_prerequisite_alternates = rules
+        self.prerequisite_lists = processed.prerequisite_lists().clone();
+        self.ares_prerequisites = processed.ares_prerequisites().cloned();
+        self.ares_prerequisite_alternates = self
             .ares_prerequisites
             .as_ref()
             .into_iter()
             .flat_map(|catalog| catalog.groups())
             .flat_map(|group| group.alternates())
             .filter_map(|alternate| {
-                rules
-                    .object_category_index
+                self.object_category_index
                     .get(alternate.category(), alternate.id())
             })
             .collect();
-        rules.general.building_types = processed.building_types().clone();
+        self.general.building_types = processed.building_types().clone();
         let (lightning, weather_anim, nullify_anim, splash) = processed.select_anim_rules();
-        rules.general.lightning_warhead = lightning.to_owned();
-        rules.general.weather_con_bolt_explosion = weather_anim.to_owned();
-        rules.general.weapon_nullify_anim = nullify_anim.to_owned();
-        rules.combat_damage.splash_list = splash.to_vec();
-        rules.combat_damage.ammo_crate_damage = processed.ammo_crate_damage();
-        rules.combat_damage.tiberium_explosion_damage = processed.tiberium_explosion_damage();
-        rules.combat_damage.death_weapon =
-            processed.combat_damage_death_weapon().map(str::to_owned);
+        self.general.lightning_warhead = lightning.to_owned();
+        self.general.weather_con_bolt_explosion = weather_anim.to_owned();
+        self.general.weapon_nullify_anim = nullify_anim.to_owned();
+        self.combat_damage.splash_list = splash.to_vec();
+        self.combat_damage.ammo_crate_damage = processed.ammo_crate_damage();
+        self.combat_damage.tiberium_explosion_damage = processed.tiberium_explosion_damage();
+        self.combat_damage.death_weapon = processed.combat_damage_death_weapon().map(str::to_owned);
         for (
             name,
             conventional,
@@ -417,7 +429,7 @@ impl RuleSet {
             web,
         ) in processed.warhead_read_states()
         {
-            if let Some(warhead) = rules.warhead_mut(name) {
+            if let Some(warhead) = self.warhead_mut(name) {
                 warhead.conventional = conventional;
                 warhead.em_effect = em_effect;
                 warhead.web = web;
@@ -429,7 +441,7 @@ impl RuleSet {
             }
         }
         for (name, particle_system) in processed.warhead_particle_states() {
-            if let Some(warhead) = rules.warhead_mut(name) {
+            if let Some(warhead) = self.warhead_mut(name) {
                 warhead.particle_system = particle_system.map(str::to_owned);
             }
         }
@@ -445,8 +457,8 @@ impl RuleSet {
             curtain_modifiers,
         ) in processed.ares_techno_states()
         {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.bind_ares_techno_rules(
                     emp,
                     abilities,
@@ -458,75 +470,78 @@ impl RuleSet {
                 );
             }
         }
+    }
+
+    fn project_techno_combat_and_ares_states(&mut self, processed: &ProcessedRulesLayers) {
         // The retained canopy key can enable Ares in a stock-way game too.
         for (category, name, drop_pod) in processed.techno_phobos_drop_pod_states() {
-            if let Some(handle) = rules.object_category_index.get(category, name) {
-                rules.object_list[handle.0 as usize].project_phobos_drop_pod(drop_pod.clone());
+            if let Some(handle) = self.object_category_index.get(category, name) {
+                self.object_list[handle.0 as usize].project_phobos_drop_pod(drop_pod.clone());
             }
         }
         for (category, name, retained) in processed.techno_combat_states() {
-            if let Some(handle) = rules.object_category_index.get(category, name) {
-                rules.object_list[handle.0 as usize].bind_techno_combat_rules(retained);
+            if let Some(handle) = self.object_category_index.get(category, name) {
+                self.object_list[handle.0 as usize].bind_techno_combat_rules(retained);
             }
         }
         if crate::rules::ares_switch::ares_way() {
             for (category, name, enabled, options) in processed.ares_spotlight_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_ares_spotlight(enabled, options);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_ares_spotlight(enabled, options);
                 }
             }
             for (category, name, retained) in processed.super_weapon_techno_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_super_weapon_techno_rules(retained);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_super_weapon_techno_rules(retained);
                 }
             }
             for (category, name, group) in processed.selection_group_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_selection_group(group);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_selection_group(group);
                 }
             }
             for (category, name, driver) in processed.driver_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_driver_rules(driver);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_driver_rules(driver);
                 }
             }
             for (category, name, bounty) in processed.bounty_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_bounty_rules(bounty);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_bounty_rules(bounty);
                 }
             }
             for (category, name, crew) in processed.crew_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_crew_rules(crew);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_crew_rules(crew);
                 }
             }
             for (name, infiltration) in processed.infiltration_states() {
-                if let Some(handle) = rules
+                if let Some(handle) = self
                     .object_category_index
                     .get(ObjectCategory::Building, name)
                 {
-                    rules.object_list[handle.0 as usize].bind_infiltration_rules(infiltration);
+                    self.object_list[handle.0 as usize].bind_infiltration_rules(infiltration);
                 }
             }
             for (category, name, veterancy) in processed.veterancy_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_ares_veterancy(veterancy);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_ares_veterancy(veterancy);
                 }
             }
             for (category, name, production) in processed.production_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_ares_production(production);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_ares_production(production);
                 }
             }
             for (category, name, cursors) in processed.ares_cursor_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_ares_cursors(cursors);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_ares_cursors(cursors);
                 }
             }
             // Ares ValidateThings100677B0 (hook687C16), after every INI
             // read: a Factory= building cannot be a ClonedAt source nor a
             // CloningFacility.
-            let factories: HashSet<String> = rules
+            let factories: HashSet<String> = self
                 .object_list
                 .iter()
                 .filter(|object| {
@@ -534,7 +549,7 @@ impl RuleSet {
                 })
                 .map(|object| object.id.to_ascii_uppercase())
                 .collect();
-            for object in &mut rules.object_list {
+            for object in &mut self.object_list {
                 let factory =
                     object.category == ObjectCategory::Building && object.factory_type().is_some();
                 object.ares_production_mut().validate(factory, |source| {
@@ -542,28 +557,28 @@ impl RuleSet {
                 });
             }
             for (name, academy) in processed.academy_states() {
-                if let Some(handle) = rules
+                if let Some(handle) = self
                     .object_category_index
                     .get(ObjectCategory::Building, name)
                 {
-                    rules.object_list[handle.0 as usize].bind_academy(academy);
+                    self.object_list[handle.0 as usize].bind_academy(academy);
                 }
             }
             for (category, name, retained) in processed.cloak_power_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_cloak_power_rules(retained);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_cloak_power_rules(retained);
                 }
             }
             // Ares ValidateThings100677B0 (hook687C16), after every INI read:
             // PoweredBy replaces PoweredUnit, and a PowersUnit naming a
             // PoweredBy type is cleared. Both write the live Type.
-            let powered_by_types: HashSet<String> = rules
+            let powered_by_types: HashSet<String> = self
                 .object_list
                 .iter()
                 .filter(|object| !object.cloak_power().powered_by().is_empty())
                 .map(|object| object.id.to_ascii_uppercase())
                 .collect();
-            for object in &mut rules.object_list {
+            for object in &mut self.object_list {
                 if !object.cloak_power().powered_by().is_empty() {
                     object.powered_unit = false;
                 }
@@ -577,16 +592,16 @@ impl RuleSet {
             }
         }
         for (name, ares) in processed.ares_warhead_states() {
-            if let Some(warhead) = rules.warhead_mut(name) {
+            if let Some(warhead) = self.warhead_mut(name) {
                 warhead.bind_ares_rules(ares);
             }
         }
         for (category, name, armor) in processed.object_armor_states() {
             if let Some(category) = category {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_armor(armor);
+                if let Some(handle) = self.object_category_index.get(category, name) {
+                    self.object_list[handle.0 as usize].bind_armor(armor);
                 }
-            } else if let Some(terrain) = rules
+            } else if let Some(terrain) = self
                 .terrain_object_types
                 .get_mut(&name.to_ascii_uppercase())
             {
@@ -594,33 +609,36 @@ impl RuleSet {
             }
         }
         (
-            rules.general.missile_rot_var,
-            rules.general.safety_altitude,
-            rules.general.line_trail_color_override,
+            self.general.missile_rot_var,
+            self.general.safety_altitude,
+            self.general.line_trail_color_override,
         ) = processed.projectile_rule_controls();
-        rules.general.chrono_beam_color = processed.chrono_beam_color();
+        self.general.chrono_beam_color = processed.chrono_beam_color();
         (
-            rules.general.parachute_max_fall_rate,
-            rules.general.no_parachute_max_fall_rate,
+            self.general.parachute_max_fall_rate,
+            self.general.no_parachute_max_fall_rate,
         ) = processed.fall_rate_controls();
         [
-            rules.general.allied_survivor_divisor,
-            rules.general.soviet_survivor_divisor,
-            rules.general.third_survivor_divisor,
+            self.general.allied_survivor_divisor,
+            self.general.soviet_survivor_divisor,
+            self.general.third_survivor_divisor,
         ] = processed.survivor_divisors();
-        rules.general.maximum_cheer_rate = processed.maximum_cheer_rate();
-        rules.general.comp_easy_bonus = processed.comp_easy_bonus();
+        self.general.maximum_cheer_rate = processed.maximum_cheer_rate();
+        self.general.comp_easy_bonus = processed.comp_easy_bonus();
         (
-            rules.general.infantry_repair_step,
-            rules.general.unit_repair_rate,
-            rules.general.infantry_repair_rate,
+            self.general.infantry_repair_step,
+            self.general.unit_repair_rate,
+            self.general.infantry_repair_rate,
         ) = processed.repair_service_inputs();
         [
-            rules.general.extra_unit_light,
-            rules.general.extra_infantry_light,
-            rules.general.extra_aircraft_light,
+            self.general.extra_unit_light,
+            self.general.extra_infantry_light,
+            self.general.extra_aircraft_light,
         ] = processed.class_extra_lights();
-        rules.general.charge_to_drain_ratio = processed.charge_to_drain_ratio();
+        self.general.charge_to_drain_ratio = processed.charge_to_drain_ratio();
+    }
+
+    fn project_weapons_warheads_and_unit_states(&mut self, processed: &ProcessedRulesLayers) {
         let mut weapon_name_counts = HashMap::<String, usize>::new();
         for weapon in processed.weapon_states() {
             *weapon_name_counts
@@ -643,50 +661,50 @@ impl RuleSet {
                 && weapon.warhead.is_none_or(|name| {
                     warhead_name_counts.get(&name.to_ascii_uppercase()) == Some(&1)
                 });
-            rules.weapon_array.push((weapon.id.to_owned(), unambiguous));
+            self.weapon_array.push((weapon.id.to_owned(), unambiguous));
         }
         for (name, speed_type) in processed.unit_speed_type_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Vehicle, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Vehicle, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.speed_type = speed_type;
             }
         }
         for (category, name, airstrike) in processed.airstrike_states() {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.airstrike = airstrike.clone();
             }
         }
         for (category, name, recoil) in processed.recoil_states() {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.recoil = recoil;
             }
         }
         for (category, name, segments) in processed.radial_fire_segments_states() {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.radial_fire_segments = segments;
             }
         }
         for (category, name, offset) in processed.lepton_mind_control_offset_states() {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.lepton_mind_control_offset = offset;
             }
         }
         for (category, name, prerequisite, prerequisite_override) in processed.prerequisite_states()
         {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.prerequisite = prerequisite.to_vec();
                 object.prerequisite_override = prerequisite_override.to_vec();
             }
         }
         for (category, name, gunner_turrets, body, weapon_count) in processed.gunner_turret_states()
         {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.gunner = gunner_turrets.is_gunner();
                 let mut retained = gunner_turrets.clone();
                 // `WeaponGroupAsN` is read from the saved merged body: the
@@ -696,149 +714,154 @@ impl RuleSet {
             }
         }
         for (category, name, is_gattling, stages) in processed.gattling_states() {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.is_gattling = is_gattling;
                 object.gattling_stages = *stages;
             }
         }
         if crate::rules::ares_switch::ares_way() {
             for (category, name, state) in processed.factory_owner_states() {
-                if let Some(handle) = rules.object_handle_by_id(category, name) {
-                    let object = &mut rules.object_list[handle.0 as usize];
+                if let Some(handle) = self.object_handle_by_id(category, name) {
+                    let object = &mut self.object_list[handle.0 as usize];
                     object.project_factory_owners(state);
                 }
             }
             for (name, state) in processed.explicit_factory_states() {
-                if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
-                    let object = &mut rules.object_list[handle.0 as usize];
+                if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                    let object = &mut self.object_list[handle.0 as usize];
                     object.project_explicit_factory(state);
                 }
             }
         }
         for (category, name, references, image, crush_sound) in processed.techno_reference_states()
         {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.project_image_state(image);
                 object.crush_sound = crush_sound.map(str::to_owned);
                 references.apply_to(object);
             }
         }
         for (name, trailer) in processed.aircraft_trailer_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Aircraft, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Aircraft, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.project_aircraft_trailer(trailer);
             }
         }
         for (category, name, shadow_index) in processed.voxel_shadow_states() {
-            if let Some(handle) = rules.object_handle_by_id(category, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(category, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.set_voxel_shadow_index(shadow_index);
             }
         }
         for (name, pips) in processed.infantry_pip_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Infantry, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Infantry, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.project_infantry_pips(pips);
             }
         }
         for (name, civilian) in processed.infantry_civilian_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Infantry, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Infantry, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.civilian = civilian;
             }
         }
         for (name, sparks) in processed.infantry_damage_spark_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Infantry, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Infantry, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.damage_sparks = sparks;
             }
         }
         for (name, art) in processed.infantry_art_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Infantry, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Infantry, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.project_infantry_art(art);
             }
         }
         for (name, bank) in processed.infantry_sequence_banks() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Infantry, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Infantry, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.project_infantry_sequence_bank(bank);
             }
         }
         for (name, flags) in processed.infantry_infiltration_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Infantry, name) {
-                let object = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Infantry, name) {
+                let object = &mut self.object_list[handle.0 as usize];
                 object.project_infantry_infiltration(flags);
             }
         }
-        rules.anim_type_art_read_states = processed
+        self.anim_type_art_read_states = processed
             .anim_type_art_read_states()
             .map(|(name, read)| (name.to_owned(), read))
             .collect();
-        rules.anim_type_names.extend(
+        self.anim_type_names.extend(
             crate::rules::native_processing::anim_type_runtime_keys(
-                rules
-                    .anim_type_art_read_states
+                self.anim_type_art_read_states
                     .iter()
                     .map(|(name, _)| name.as_str()),
             )
             .map(|key| key.to_ascii_uppercase()),
         );
-        rules.anim_type_images = processed
+        self.anim_type_images = processed
             .anim_type_image_states()
             .map(|(name, image)| (name.to_owned(), image.clone()))
             .collect();
-        rules.anim_type_references = processed
+        self.anim_type_references = processed
             .anim_type_reference_states()
             .map(|(name, references)| (name.to_owned(), references.clone()))
             .collect();
-        rules.unit_shp_read_states = processed
+        self.unit_shp_read_states = processed
             .unit_shp_read_states()
             .map(|(name, state)| (name.to_owned(), *state))
             .collect();
+    }
+
+    fn project_building_projectile_and_superweapon_states(
+        &mut self,
+        processed: &ProcessedRulesLayers,
+    ) {
         // Building ctor45DF13 / ReadINI461225..46125D: the process-resident
         // owner retained +EF0 across reached rules passes and exact ART reads.
         // Projection receives its result; RULES Foundation is not an input.
         for (name, config) in processed.secret_lab_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
-                let building = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let building = &mut self.object_list[handle.0 as usize];
                 building.set_secret_lab(config.clone());
             }
         }
         for (name, foundation_id) in processed.building_foundation_geometries() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
-                let building = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let building = &mut self.object_list[handle.0 as usize];
                 building.foundation = foundation_id.clone();
                 building.base_reservation_spacing = building
                     .base_reservation_writer_eligible()
-                    .then_some(rules.ai_base_spacing);
+                    .then_some(self.ai_base_spacing);
             }
         }
         if crate::rules::ares_switch::ares_way() {
             for (name, ext) in processed.building_type_ext_states() {
-                if let Some(handle) = rules
+                if let Some(handle) = self
                     .object_category_index
                     .get(ObjectCategory::Building, name)
                 {
-                    let building = &mut rules.object_list[handle.0 as usize];
+                    let building = &mut self.object_list[handle.0 as usize];
                     building.bind_building_type_ext(ext);
                     // AIBaseNormal joins the base-reservation gate above.
                     building.base_reservation_spacing = building
                         .base_reservation_writer_eligible()
-                        .then_some(rules.ai_base_spacing);
+                        .then_some(self.ai_base_spacing);
                 }
             }
             // Ares CompleteInitialization 1000D380 (hook 0x679CAF), once the
             // foundations above are final: a rubble pair shares one foundation.
-            let foundations: HashMap<String, crate::rules::foundation::Foundation> = rules
+            let foundations: HashMap<String, crate::rules::foundation::Foundation> = self
                 .object_list
                 .iter()
                 .filter(|object| object.category == ObjectCategory::Building)
                 .map(|object| (object.id.to_ascii_uppercase(), object.foundation.clone()))
                 .collect();
-            for object in rules
+            for object in self
                 .object_list
                 .iter_mut()
                 .filter(|object| object.category == ObjectCategory::Building)
@@ -848,56 +871,56 @@ impl RuleSet {
             }
         }
         for (name, flag) in processed.building_spotlight_flags() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
-                let building = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let building = &mut self.object_list[handle.0 as usize];
                 building.has_spotlight = flag;
             }
         }
         for (name, light) in processed.building_light_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
-                let building = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let building = &mut self.object_list[handle.0 as usize];
                 building.project_building_light(light);
             }
         }
         for (name, upgrade) in processed.building_upgrade_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
-                let building = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let building = &mut self.object_list[handle.0 as usize];
                 building.project_building_upgrade(upgrade.clone());
             }
         }
         for (name, extra_power) in processed.building_extra_power_states() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
-                let building = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let building = &mut self.object_list[handle.0 as usize];
                 building.extra_power = extra_power;
             }
         }
         for (name, offset) in processed.building_target_coord_offsets() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
-                let building = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let building = &mut self.object_list[handle.0 as usize];
                 building.set_target_coord_offset(offset);
             }
         }
         for (name, location1, location2) in processed.building_half_damage_smoke_locations() {
-            if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
-                let building = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let building = &mut self.object_list[handle.0 as usize];
                 building.set_half_damage_smoke_locations(location1, location2);
             }
         }
         // The registry processor owns native read timing and retained values;
         // the runtime definition receives that result, not another ART read.
         for (name, art, image) in processed.projectile_art_states() {
-            if let Some(projectile) = rules.projectile_mut(name) {
+            if let Some(projectile) = self.projectile_mut(name) {
                 art.apply_to(image, projectile);
             }
         }
         for (name, (airburst, shrapnel)) in processed.projectile_weapon_states() {
-            if let Some(projectile) = rules.projectile_mut(name) {
+            if let Some(projectile) = self.projectile_mut(name) {
                 projectile.airburst_weapon = airburst.map(str::to_owned);
                 projectile.shrapnel_weapon = shrapnel.map(str::to_owned);
             }
         }
         for (name, (weapon, aux_building)) in processed.super_weapon_reference_states() {
-            if let Some(super_weapon) = rules
+            if let Some(super_weapon) = self
                 .super_weapons
                 .values_mut()
                 .find(|super_weapon| super_weapon.id.eq_ignore_ascii_case(name))
@@ -907,7 +930,7 @@ impl RuleSet {
             }
         }
         for (name, requirements) in processed.super_weapon_building_requirements() {
-            if let Some(super_weapon) = rules
+            if let Some(super_weapon) = self
                 .super_weapons
                 .values_mut()
                 .find(|super_weapon| super_weapon.id.eq_ignore_ascii_case(name))
@@ -917,22 +940,21 @@ impl RuleSet {
         }
         #[cfg(feature = "phobos")]
         {
-            rules.phobos_super_weapon_metadata.clear();
+            self.phobos_super_weapon_metadata.clear();
             for (name, availability) in processed.phobos_super_weapon_availability_states() {
-                rules
-                    .phobos_super_weapon_metadata
+                self.phobos_super_weapon_metadata
                     .insert(name.to_ascii_uppercase(), availability);
             }
         }
         for (name, gathering) in processed.ore_gathering_states() {
-            if let Some(handle) = rules.type_handle_in_category(ObjectCategory::Vehicle, name) {
-                let unit = &mut rules.object_list[handle.0 as usize];
+            if let Some(handle) = self.type_handle_in_category(ObjectCategory::Vehicle, name) {
+                let unit = &mut self.object_list[handle.0 as usize];
                 unit.project_ore_gathering(gathering);
             }
         }
         if crate::rules::ares_switch::ares_way() {
             for (name, presentation) in processed.super_weapon_presentation_states() {
-                if let Some(sw) = rules
+                if let Some(sw) = self
                     .super_weapons
                     .values_mut()
                     .find(|sw| sw.id.eq_ignore_ascii_case(name))
@@ -941,15 +963,14 @@ impl RuleSet {
                 }
             }
             for (name, supers) in processed.additional_super_weapon_states() {
-                if let Some(handle) = rules.type_handle_in_category(ObjectCategory::Building, name)
-                {
-                    let building = &mut rules.object_list[handle.0 as usize];
+                if let Some(handle) = self.type_handle_in_category(ObjectCategory::Building, name) {
+                    let building = &mut self.object_list[handle.0 as usize];
                     building.project_additional_super_weapons(supers);
                 }
             }
         }
         for (name, settings) in processed.hunter_seeker_states() {
-            if let Some(sw) = rules
+            if let Some(sw) = self
                 .super_weapons
                 .values_mut()
                 .find(|sw| sw.id.eq_ignore_ascii_case(name))
@@ -958,7 +979,7 @@ impl RuleSet {
             }
         }
         for (name, delivery) in processed.unit_delivery_states() {
-            if let Some(sw) = rules
+            if let Some(sw) = self
                 .super_weapons
                 .values_mut()
                 .find(|sw| sw.id.eq_ignore_ascii_case(name))
@@ -969,7 +990,7 @@ impl RuleSet {
         // Equal truncated stored IDs share one projected type, which the last
         // such member's state is written to last.
         for (name, warhead) in processed.generic_super_weapon_warhead_states() {
-            if let Some(settings) = rules
+            if let Some(settings) = self
                 .super_weapons
                 .values_mut()
                 .find(|super_weapon| super_weapon.id.eq_ignore_ascii_case(name))
@@ -979,7 +1000,7 @@ impl RuleSet {
             }
         }
         for (name, references, damage) in processed.voxel_anim_reference_states() {
-            if let Some(voxel_anim) = rules
+            if let Some(voxel_anim) = self
                 .voxel_anim_types
                 .iter_mut()
                 .find(|voxel_anim| voxel_anim.name.eq_ignore_ascii_case(name))
@@ -988,7 +1009,7 @@ impl RuleSet {
                 voxel_anim.damage = damage;
             }
         }
-        processed.rules_type_references().apply_to(&mut rules);
+        processed.rules_type_references().apply_to(self);
         // Ares 3.0 InfantryClass_ReceiveDamage_ElectricDeath (1002C930, hook
         // 0x518744) replaces the InfDeath=5 anim, AnimTypes[1]: the RulesExt
         // InfantryElectrocuted, else Find("ELECTRO") over the live registry,
@@ -1003,7 +1024,7 @@ impl RuleSet {
                 crate::rules::native_processing::anim_type_runtime_key(anims.iter().copied(), index)
                     .map(|key| key.into_owned())
             };
-            let electric = rules
+            let electric = self
                 .ares_general()
                 .infantry_electrocuted()
                 .map(str::to_owned)
@@ -1015,14 +1036,9 @@ impl RuleSet {
                 })
                 .or_else(|| key(1));
             if electric.is_some() {
-                rules.general.infantry_death_anims[5] = electric;
+                self.general.infantry_death_anims[5] = electric;
             }
         }
-        rules.project_house_masks();
-        rules.rebuild_animation_sequences();
-        rules.resolve_handles();
-        rules.rebuild_sound_names();
-        Ok(rules)
     }
 
     /// Derive every type's [`HouseMasks`] against the current Country
@@ -1613,14 +1629,6 @@ impl RuleSet {
         country_side_registry: ProjectedCountrySideRegistry,
     ) -> Result<Self, RulesError> {
         let ini = processed.ini();
-        let mut object_list: Vec<ObjectType> = Vec::new();
-        let mut object_index: LookupMap<String, TypeHandle> = LookupMap::default();
-        let mut object_category_index: CategoryIndex<TypeHandle> = CategoryIndex::default();
-        let mut type_array_indices: CategoryIndex<i32> = CategoryIndex::default();
-        let mut infantry_ids: Vec<String> = Vec::new();
-        let mut vehicle_ids: Vec<String> = Vec::new();
-        let mut aircraft_ids: Vec<String> = Vec::new();
-        let mut building_ids: Vec<String> = Vec::new();
         let production: ProductionRules = ProductionRules::from_ini(ini);
         let mut general: GeneralRules = GeneralRules::from_ini(ini);
         (general.drain_money_frame_delay, general.drain_money_amount) =
@@ -1902,221 +1910,28 @@ impl RuleSet {
         );
         let color_add = processed.color_add_state().0.clone();
 
-        // Step 1: Parse each type registry and load object sections.
-        for &(registry_name, category) in TYPE_REGISTRIES {
-            let ids: Vec<String> = parse_registry(ini, registry_name);
-            log::info!("Registry [{}]: {} entries", registry_name, ids.len());
-
-            for (registry_index, id) in ids.iter().enumerate() {
-                let array_index =
-                    type_array_indices.get_or_insert(category, id, registry_index as i32);
-                if let Some(section) = ini.section(id) {
-                    let mut obj: ObjectType = ObjectType::from_ini_section_with_kratos_defaults(
-                        id,
-                        section,
-                        category,
-                        &general.jumpjet_defaults,
-                        &kratos_health_text_globals,
-                        &kratos_building_range_globals,
-                        &kratos_aircraft_attitude_globals,
-                    );
-                    if category == ObjectCategory::Building {
-                        obj.base_plan_type_index = array_index;
-                    }
-                    if obj.base_reservation_writer_eligible() {
-                        obj.base_reservation_spacing = Some(ai_base_spacing);
-                    }
-                    let key = id.to_ascii_uppercase();
-                    // Find-or-allocate is per native type registry. A duplicate
-                    // within one registry reuses its slot; the same ID in a
-                    // different registry remains a distinct native type.
-                    let handle = match object_category_index.get(category, id) {
-                        Some(TypeHandle(idx)) => {
-                            log::warn!(
-                                "Object '{}' merges onto an existing case-duplicate {:?} type",
-                                id,
-                                category,
-                            );
-                            object_list[idx as usize] = obj;
-                            TypeHandle(idx)
-                        }
-                        None => {
-                            let handle = TypeHandle(object_list.len() as u32);
-                            object_list.push(obj);
-                            object_category_index.insert(category, id, handle);
-                            handle
-                        }
-                    };
-                    if object_index.get(&key).is_some_and(|prior| *prior != handle) {
-                        log::warn!(
-                            "Object '{}' is registered in multiple native type categories",
-                            id
-                        );
-                    }
-                    // Preserve the pre-existing broad lookup's later-registry
-                    // winner for callers that do not own a category order.
-                    object_index.insert(key, handle);
-                } else {
-                    log::trace!(
-                        "Object '{}' listed in [{}] but has no section",
-                        id,
-                        registry_name
-                    );
-                }
-            }
-
-            // Store ID lists per category.
-            match category {
-                ObjectCategory::Infantry => infantry_ids = ids,
-                ObjectCategory::Vehicle => vehicle_ids = ids,
-                ObjectCategory::Aircraft => aircraft_ids = ids,
-                ObjectCategory::Building => building_ids = ids,
-            }
-        }
-
-        // Step 2: WeaponTypes. The ordered Rules processor allocated every
-        // weapon a reached reader names (TechnoType slots, DeathWeapon,
-        // OccupyWeapon, SuperWeapon WeaponType, [CombatDamage] DeathWeapon,
-        // Projectile AirburstWeapon/ShrapnelWeapon, ...) and keeps each one
-        // even when nothing current references it: Action42 indexes this
-        // family directly (6E2390). Its retained Damage, Speed, Range,
-        // Projectile, Warhead, Anim, OccupantAnim, OpenToppedAnim and
-        // AttachedParticleSystem are retained here; AssaultAnim is retained by
-        // this pass too, and Report lists bind below through the SOUNDMD catalog.
-        let mut weapons: LookupMap<String, WeaponHandle> = LookupMap::default();
-        let mut weapon_types: Vec<WeaponType> = Vec::new();
-        for state in processed.weapon_states() {
-            let Some(section) = ini.section(state.id) else {
-                log::trace!("Weapon '{}' allocated but has no section", state.id);
-                continue;
-            };
-            let mut weapon = WeaponType::from_ini_section(&section.name, section);
-            weapon.speed = state.speed;
-            weapon.range_leptons = state.range_leptons;
-            weapon.projectile = state.projectile.map(str::to_owned);
-            weapon.damage = state.damage;
-            weapon.warhead = state.warhead.map(str::to_owned);
-            weapon.anim = state.anim.to_vec();
-            weapon.assault_anim = state.assault_anim.map(str::to_owned);
-            weapon.occupant_anim = state.occupant_anim.map(str::to_owned);
-            weapon.open_topped_anim = state.open_topped_anim.map(str::to_owned);
-            weapon.attached_particle_system = state.attached_particle_system.map(str::to_owned);
-            if crate::rules::ares_switch::ares_way() {
-                weapon.ares_visuals.bolt_particle_system = state.ares_bolt_particle_system.clone();
-                weapon.ares_ivan_bomb.warhead = state.ares_ivan_bomb_warhead.clone();
-                weapon.ares_abductor.anim = state.ares_abductor_anim.map(str::to_owned);
-                weapon.ares_cursors = state.ares_cursors;
-            }
-            // A repeated ID replaces the earlier weapon under its key. The
-            // reserve is `insert`'s, so the keys iterate in the order they
-            // did when the map held the weapons themselves.
-            weapons.reserve(1);
-            match weapons.entry(section.name.clone()) {
-                std::collections::hash_map::Entry::Occupied(slot) => {
-                    weapon_types[slot.get().0 as usize] = weapon;
-                }
-                std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert(WeaponHandle(weapon_types.len() as u32));
-                    weapon_types.push(weapon);
-                }
-            }
-        }
-        // Step 3: Parse warhead sections. The projected [Warheads] registry is
-        // the processor's whole Warhead family: the [Warheads] values and
-        // every reference-driven allocation, weapons' warheads and the
-        // [Radiation] RadSiteWarhead included.
-        // Assign handles in projected registry order. Iterating a RandomState
-        // HashSet here could give two loads of the same rules different handles.
-        let warhead_ids = parse_registry(ini, "Warheads");
-        let mut warheads: LookupMap<String, WarheadHandle> = LookupMap::default();
-        let mut warhead_types: Vec<WarheadType> = Vec::new();
-        for warhead_id in &warhead_ids {
-            if let Some(section) = ini.section(warhead_id) {
-                // Find-or-allocate by the section's canonical header name, so
-                // two references differing only in case resolve to one type
-                // (the original engine matches case-insensitively).
-                let canonical = section.name.clone();
-                warheads.entry(canonical.clone()).or_insert_with(|| {
-                    warhead_types.push(WarheadType::from_ini_section_with_kratos_damage_text(
-                        &canonical,
-                        section,
-                        &kratos_damage_text_globals,
-                        ini.section("AudioVisual"),
-                    ));
-                    WarheadHandle(warhead_types.len() as u32 - 1)
-                });
-            } else {
-                log::trace!("Warhead '{}' referenced but has no section", warhead_id);
-            }
-        }
-        // Phobos' `Nullable<WarheadTypeClass*>::Read<true>` turns an unknown
-        // `RadSiteWarhead=` into a constructor-default WarheadType. The
-        // switch-on path registers one reserved entry after deciding
-        // `rules.phobos`, so stock rules keep their exact warhead registry.
-
-        // Step 4: Collect projectile IDs referenced by weapons and parse them.
-        let mut projectiles: LookupMap<String, ProjectileHandle> = LookupMap::default();
-        let mut projectile_types: Vec<ProjectileType> = Vec::new();
-        // Assign handles in first weapon-reference order. The set only drops
-        // repeated references and never determines the iteration order.
-        let mut projectile_ids = Vec::new();
-        let mut seen_projectile_ids = LookupSet::default();
-        for weapon in &weapon_types {
-            if let Some(proj_id) = weapon.projectile.as_deref()
-                && seen_projectile_ids.insert(proj_id)
-            {
-                projectile_ids.push(proj_id);
-            }
-        }
-        for proj_id in projectile_ids {
-            if let Some(section) = ini.section(proj_id) {
-                // Find-or-allocate by canonical section name (see warheads above).
-                // Stock rulesmd references [InvisibleLow] as both "InvisibleLow"
-                // and "Invisiblelow"; this collapses them to one entry, as the
-                // original engine does.
-                let canonical = section.name.clone();
-                projectiles.entry(canonical.clone()).or_insert_with(|| {
-                    projectile_types
-                        .push(ProjectileType::from_ini_section(&canonical, section, None));
-                    ProjectileHandle(projectile_types.len() as u32 - 1)
-                });
-            } else {
-                log::trace!("Projectile '{}' referenced but has no section", proj_id);
-            }
-        }
-
-        // Step 5: Parse superweapon type registry.
-        let ares_super_weapon_metadata: BTreeMap<_, _> = if crate::rules::ares_switch::ares_way() {
-            processed
-                .super_weapon_availability_states()
-                .map(|(name, metadata)| (name.to_ascii_uppercase(), metadata))
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
-        let mut super_weapons: HashMap<String, SuperWeaponType> = HashMap::new();
-        let sw_ids: Vec<String> = parse_registry(ini, "SuperWeaponTypes");
-        let super_weapon_order: Vec<String> = sw_ids.clone();
-        for sw_id in &sw_ids {
-            if let Some(section) = ini.section(sw_id) {
-                let sw = SuperWeaponType::from_ini_section_with_range(
-                    sw_id,
-                    section,
-                    ares_super_weapon_metadata
-                        .get(&sw_id.to_ascii_uppercase())
-                        .map(|ext| ext.launch().range()),
-                    general.psychic_reveal_radius,
-                );
-                super_weapons.insert(sw_id.clone(), sw);
-            } else {
-                log::trace!(
-                    "SuperWeapon '{}' listed in [SuperWeaponTypes] but has no section",
-                    sw_id
-                );
-            }
-        }
-        log::info!("SuperWeaponTypes: {} loaded", super_weapons.len());
-
+        let ParsedObjectRegistries {
+            object_list,
+            object_index,
+            object_category_index,
+            type_array_indices,
+            infantry_ids,
+            vehicle_ids,
+            aircraft_ids,
+            building_ids,
+        } = parse_object_type_registries(
+            ini,
+            &general.jumpjet_defaults,
+            &kratos_health_text_globals,
+            &kratos_building_range_globals,
+            &kratos_aircraft_attitude_globals,
+            ai_base_spacing,
+        );
+        let (weapons, weapon_types) = parse_weapon_types(processed, ini);
+        let (warheads, mut warhead_types) = parse_warhead_types(ini, &kratos_damage_text_globals);
+        let (projectiles, projectile_types) = parse_projectile_types(ini, &weapon_types);
+        let (ares_super_weapon_metadata, super_weapons, super_weapon_order) =
+            parse_superweapon_types(ini, processed, general.psychic_reveal_radius);
         // Parse [CombatDamage] defaults (particle-system fallbacks).
         let mut combat_damage: CombatDamageDefaults = ini
             .section("CombatDamage")
@@ -2255,68 +2070,13 @@ impl RuleSet {
             })
             .unwrap_or_default();
 
-        // Phobos `TemplateDef.h` `parse_values` resolves each `SplashList`
-        // token through `AnimTypeClass::Find` and drops unknown names. The
-        // final animation registry is projected here, after every rules layer
-        // has merged, so resolve and canonicalize the per-warhead lists once.
-        // A present list that resolves to nothing stays `Some(Vec::new())` and
-        // does not fall back to `[CombatDamage] SplashList`.
-        let anim_type_names: std::collections::BTreeSet<String> = ini
-            .section("Animations")
-            .into_iter()
-            .flat_map(|section| section.registry_ids())
-            .map(|name| name.to_ascii_uppercase())
-            .filter(|name| !name.is_empty())
-            .collect();
-        for warhead in &mut warhead_types {
-            if let Some(list) = warhead.phobos_anim.splash_list.as_mut() {
-                *list = list
-                    .iter()
-                    .filter_map(|name| {
-                        anim_type_names
-                            .iter()
-                            .find(|valid| valid.eq_ignore_ascii_case(name))
-                            .cloned()
-                    })
-                    .collect();
-            }
-        }
-
-        // Phobos `WarheadTypeExt::Parasite.*` and the globals
-        // `[AudioVisual] Parasite.GrappleAnim` / `[CombatDamage]
-        // Parasite.DisableParticleSystem` are retained by the ordered
-        // RulesPassProcessor passes; project those live values instead of
-        // re-reading the merged INI (which would lose earlier-layer values
-        // when a later layer writes an invalid or default token).
-        general.parasite_grapple_anim = processed.parasite_grapple_anim().clone();
-        combat_damage.parasite_disable_particle_system =
-            processed.parasite_disable_particle_system();
-        for (name, particle_system, disable_particle_system, culling_target, grapple_anim) in
-            processed.warhead_parasite_states()
-        {
-            if let Some(warhead) = warhead_types
-                .iter_mut()
-                .find(|warhead| warhead.id.eq_ignore_ascii_case(name))
-            {
-                warhead.project_parasite_state(
-                    particle_system.map(str::to_owned),
-                    disable_particle_system,
-                    culling_target,
-                    grapple_anim.map(|name| name.map(str::to_owned)),
-                );
-            }
-        }
-        // Phobos `WarheadTypeExt::Jumpjet*` is likewise retained across the
-        // ordered passes; project its final state over the merged-INI read.
-        for (name, overrides) in processed.warhead_jumpjet_states() {
-            if let Some(warhead) = warhead_types
-                .iter_mut()
-                .find(|warhead| warhead.id.eq_ignore_ascii_case(name))
-            {
-                warhead.jumpjet_override = *overrides;
-            }
-        }
-
+        let anim_type_names = project_warhead_post_reads(
+            ini,
+            processed,
+            &mut general,
+            &mut combat_damage,
+            &mut warhead_types,
+        );
         let mut rules = RuleSet {
             object_list,
             object_index,
@@ -2504,11 +2264,372 @@ impl RuleSet {
             mission_control,
             // The boundary-sensitive RulesLayerStack hash.
             source_ini_hash: processed.content_hash(),
+            match_cheat: None,
         };
         rules.rebuild_animation_sequences();
         rules.bind_dropship_sides();
         Ok(rules)
     }
+}
+
+struct ParsedObjectRegistries {
+    object_list: Vec<ObjectType>,
+    object_index: LookupMap<String, TypeHandle>,
+    object_category_index: CategoryIndex<TypeHandle>,
+    type_array_indices: CategoryIndex<i32>,
+    infantry_ids: Vec<String>,
+    vehicle_ids: Vec<String>,
+    aircraft_ids: Vec<String>,
+    building_ids: Vec<String>,
+}
+
+fn parse_object_type_registries(
+    ini: &IniFile,
+    jumpjet_defaults: &crate::rules::jumpjet_params::JumpjetDefaults,
+    kratos_health_text_globals: &crate::rules::kratos_health_text::KratosHealthTextGlobals,
+    kratos_building_range_globals: &crate::rules::kratos_building_range::KratosBuildingRangeGlobals,
+    kratos_aircraft_attitude_globals: &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals,
+    ai_base_spacing: i32,
+) -> ParsedObjectRegistries {
+    let mut object_list: Vec<ObjectType> = Vec::new();
+    let mut object_index: LookupMap<String, TypeHandle> = LookupMap::default();
+    let mut object_category_index: CategoryIndex<TypeHandle> = CategoryIndex::default();
+    let mut type_array_indices: CategoryIndex<i32> = CategoryIndex::default();
+    let mut infantry_ids: Vec<String> = Vec::new();
+    let mut vehicle_ids: Vec<String> = Vec::new();
+    let mut aircraft_ids: Vec<String> = Vec::new();
+    let mut building_ids: Vec<String> = Vec::new();
+    // Step 1: Parse each type registry and load object sections.
+    for &(registry_name, category) in TYPE_REGISTRIES {
+        let ids: Vec<String> = parse_registry(ini, registry_name);
+        log::info!("Registry [{}]: {} entries", registry_name, ids.len());
+
+        for (registry_index, id) in ids.iter().enumerate() {
+            let array_index = type_array_indices.get_or_insert(category, id, registry_index as i32);
+            if let Some(section) = ini.section(id) {
+                let mut obj: ObjectType = ObjectType::from_ini_section_with_kratos_defaults(
+                    id,
+                    section,
+                    category,
+                    jumpjet_defaults,
+                    kratos_health_text_globals,
+                    kratos_building_range_globals,
+                    kratos_aircraft_attitude_globals,
+                );
+                if category == ObjectCategory::Building {
+                    obj.base_plan_type_index = array_index;
+                }
+                if obj.base_reservation_writer_eligible() {
+                    obj.base_reservation_spacing = Some(ai_base_spacing);
+                }
+                let key = id.to_ascii_uppercase();
+                // Find-or-allocate is per native type registry. A duplicate
+                // within one registry reuses its slot; the same ID in a
+                // different registry remains a distinct native type.
+                let handle = match object_category_index.get(category, id) {
+                    Some(TypeHandle(idx)) => {
+                        log::warn!(
+                            "Object '{}' merges onto an existing case-duplicate {:?} type",
+                            id,
+                            category,
+                        );
+                        object_list[idx as usize] = obj;
+                        TypeHandle(idx)
+                    }
+                    None => {
+                        let handle = TypeHandle(object_list.len() as u32);
+                        object_list.push(obj);
+                        object_category_index.insert(category, id, handle);
+                        handle
+                    }
+                };
+                if object_index.get(&key).is_some_and(|prior| *prior != handle) {
+                    log::warn!(
+                        "Object '{}' is registered in multiple native type categories",
+                        id
+                    );
+                }
+                // Preserve the pre-existing broad lookup's later-registry
+                // winner for callers that do not own a category order.
+                object_index.insert(key, handle);
+            } else {
+                log::trace!(
+                    "Object '{}' listed in [{}] but has no section",
+                    id,
+                    registry_name
+                );
+            }
+        }
+
+        // Store ID lists per category.
+        match category {
+            ObjectCategory::Infantry => infantry_ids = ids,
+            ObjectCategory::Vehicle => vehicle_ids = ids,
+            ObjectCategory::Aircraft => aircraft_ids = ids,
+            ObjectCategory::Building => building_ids = ids,
+        }
+    }
+
+    ParsedObjectRegistries {
+        object_list,
+        object_index,
+        object_category_index,
+        type_array_indices,
+        infantry_ids,
+        vehicle_ids,
+        aircraft_ids,
+        building_ids,
+    }
+}
+
+fn parse_weapon_types(
+    processed: &ProcessedRulesLayers,
+    ini: &IniFile,
+) -> (LookupMap<String, WeaponHandle>, Vec<WeaponType>) {
+    // Step 2: WeaponTypes. The ordered Rules processor allocated every
+    // weapon a reached reader names (TechnoType slots, DeathWeapon,
+    // OccupyWeapon, SuperWeapon WeaponType, [CombatDamage] DeathWeapon,
+    // Projectile AirburstWeapon/ShrapnelWeapon, ...) and keeps each one
+    // even when nothing current references it: Action42 indexes this
+    // family directly (6E2390). Its retained Damage, Speed, Range,
+    // Projectile, Warhead, Anim, OccupantAnim, OpenToppedAnim and
+    // AttachedParticleSystem are retained here; AssaultAnim is retained by
+    // this pass too, and Report lists bind below through the SOUNDMD catalog.
+    let mut weapons: LookupMap<String, WeaponHandle> = LookupMap::default();
+    let mut weapon_types: Vec<WeaponType> = Vec::new();
+    for state in processed.weapon_states() {
+        let Some(section) = ini.section(state.id) else {
+            log::trace!("Weapon '{}' allocated but has no section", state.id);
+            continue;
+        };
+        let mut weapon = WeaponType::from_ini_section(&section.name, section);
+        weapon.speed = state.speed;
+        weapon.range_leptons = state.range_leptons;
+        weapon.projectile = state.projectile.map(str::to_owned);
+        weapon.damage = state.damage;
+        weapon.warhead = state.warhead.map(str::to_owned);
+        weapon.anim = state.anim.to_vec();
+        weapon.assault_anim = state.assault_anim.map(str::to_owned);
+        weapon.occupant_anim = state.occupant_anim.map(str::to_owned);
+        weapon.open_topped_anim = state.open_topped_anim.map(str::to_owned);
+        weapon.attached_particle_system = state.attached_particle_system.map(str::to_owned);
+        if crate::rules::ares_switch::ares_way() {
+            weapon.ares_visuals.bolt_particle_system = state.ares_bolt_particle_system.clone();
+            weapon.ares_ivan_bomb.warhead = state.ares_ivan_bomb_warhead.clone();
+            weapon.ares_abductor.anim = state.ares_abductor_anim.map(str::to_owned);
+            weapon.ares_cursors = state.ares_cursors;
+        }
+        // A repeated ID replaces the earlier weapon under its key. The
+        // reserve is `insert`'s, so the keys iterate in the order they
+        // did when the map held the weapons themselves.
+        weapons.reserve(1);
+        match weapons.entry(section.name.clone()) {
+            std::collections::hash_map::Entry::Occupied(slot) => {
+                weapon_types[slot.get().0 as usize] = weapon;
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(WeaponHandle(weapon_types.len() as u32));
+                weapon_types.push(weapon);
+            }
+        }
+    }
+    (weapons, weapon_types)
+}
+
+fn parse_warhead_types(
+    ini: &IniFile,
+    kratos_damage_text_globals: &crate::rules::kratos_damage_text::KratosDamageTextGlobals,
+) -> (LookupMap<String, WarheadHandle>, Vec<WarheadType>) {
+    // Step 3: Parse warhead sections. The projected [Warheads] registry is
+    // the processor's whole Warhead family: the [Warheads] values and
+    // every reference-driven allocation, weapons' warheads and the
+    // [Radiation] RadSiteWarhead included.
+    // Assign handles in projected registry order. Iterating a RandomState
+    // HashSet here could give two loads of the same rules different handles.
+    let warhead_ids = parse_registry(ini, "Warheads");
+    let mut warheads: LookupMap<String, WarheadHandle> = LookupMap::default();
+    let mut warhead_types: Vec<WarheadType> = Vec::new();
+    for warhead_id in &warhead_ids {
+        if let Some(section) = ini.section(warhead_id) {
+            // Find-or-allocate by the section's canonical header name, so
+            // two references differing only in case resolve to one type
+            // (the original engine matches case-insensitively).
+            let canonical = section.name.clone();
+            warheads.entry(canonical.clone()).or_insert_with(|| {
+                warhead_types.push(WarheadType::from_ini_section_with_kratos_damage_text(
+                    &canonical,
+                    section,
+                    kratos_damage_text_globals,
+                    ini.section("AudioVisual"),
+                ));
+                WarheadHandle(warhead_types.len() as u32 - 1)
+            });
+        } else {
+            log::trace!("Warhead '{}' referenced but has no section", warhead_id);
+        }
+    }
+    // Phobos' `Nullable<WarheadTypeClass*>::Read<true>` turns an unknown
+    // `RadSiteWarhead=` into a constructor-default WarheadType. The
+    // switch-on path registers one reserved entry after deciding
+    // `rules.phobos`, so stock rules keep their exact warhead registry.
+
+    (warheads, warhead_types)
+}
+
+fn parse_projectile_types(
+    ini: &IniFile,
+    weapon_types: &[WeaponType],
+) -> (LookupMap<String, ProjectileHandle>, Vec<ProjectileType>) {
+    // Step 4: Collect projectile IDs referenced by weapons and parse them.
+    let mut projectiles: LookupMap<String, ProjectileHandle> = LookupMap::default();
+    let mut projectile_types: Vec<ProjectileType> = Vec::new();
+    // Assign handles in first weapon-reference order. The set only drops
+    // repeated references and never determines the iteration order.
+    let mut projectile_ids = Vec::new();
+    let mut seen_projectile_ids = LookupSet::default();
+    for weapon in weapon_types {
+        if let Some(proj_id) = weapon.projectile.as_deref()
+            && seen_projectile_ids.insert(proj_id)
+        {
+            projectile_ids.push(proj_id);
+        }
+    }
+    for proj_id in projectile_ids {
+        if let Some(section) = ini.section(proj_id) {
+            // Find-or-allocate by canonical section name (see warheads above).
+            // Stock rulesmd references [InvisibleLow] as both "InvisibleLow"
+            // and "Invisiblelow"; this collapses them to one entry, as the
+            // original engine does.
+            let canonical = section.name.clone();
+            projectiles.entry(canonical.clone()).or_insert_with(|| {
+                projectile_types.push(ProjectileType::from_ini_section(&canonical, section, None));
+                ProjectileHandle(projectile_types.len() as u32 - 1)
+            });
+        } else {
+            log::trace!("Projectile '{}' referenced but has no section", proj_id);
+        }
+    }
+
+    (projectiles, projectile_types)
+}
+
+fn parse_superweapon_types(
+    ini: &IniFile,
+    processed: &ProcessedRulesLayers,
+    psychic_reveal_radius: i32,
+) -> (
+    BTreeMap<String, crate::rules::superweapon_type::AresSuperWeaponMetadata>,
+    HashMap<String, SuperWeaponType>,
+    Vec<String>,
+) {
+    // Step 5: Parse superweapon type registry.
+    let ares_super_weapon_metadata: BTreeMap<_, _> = if crate::rules::ares_switch::ares_way() {
+        processed
+            .super_weapon_availability_states()
+            .map(|(name, metadata)| (name.to_ascii_uppercase(), metadata))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    let mut super_weapons: HashMap<String, SuperWeaponType> = HashMap::new();
+    let sw_ids: Vec<String> = parse_registry(ini, "SuperWeaponTypes");
+    let super_weapon_order: Vec<String> = sw_ids.clone();
+    for sw_id in &sw_ids {
+        if let Some(section) = ini.section(sw_id) {
+            let sw = SuperWeaponType::from_ini_section_with_range(
+                sw_id,
+                section,
+                ares_super_weapon_metadata
+                    .get(&sw_id.to_ascii_uppercase())
+                    .map(|ext| ext.launch().range()),
+                psychic_reveal_radius,
+            );
+            super_weapons.insert(sw_id.clone(), sw);
+        } else {
+            log::trace!(
+                "SuperWeapon '{}' listed in [SuperWeaponTypes] but has no section",
+                sw_id
+            );
+        }
+    }
+    log::info!("SuperWeaponTypes: {} loaded", super_weapons.len());
+
+    (
+        ares_super_weapon_metadata,
+        super_weapons,
+        super_weapon_order,
+    )
+}
+
+fn project_warhead_post_reads(
+    ini: &IniFile,
+    processed: &ProcessedRulesLayers,
+    general: &mut GeneralRules,
+    combat_damage: &mut CombatDamageDefaults,
+    warhead_types: &mut [WarheadType],
+) -> std::collections::BTreeSet<String> {
+    // Phobos `TemplateDef.h` `parse_values` resolves each `SplashList`
+    // token through `AnimTypeClass::Find` and drops unknown names. The
+    // final animation registry is projected here, after every rules layer
+    // has merged, so resolve and canonicalize the per-warhead lists once.
+    // A present list that resolves to nothing stays `Some(Vec::new())` and
+    // does not fall back to `[CombatDamage] SplashList`.
+    let anim_type_names: std::collections::BTreeSet<String> = ini
+        .section("Animations")
+        .into_iter()
+        .flat_map(|section| section.registry_ids())
+        .map(|name| name.to_ascii_uppercase())
+        .filter(|name| !name.is_empty())
+        .collect();
+    for warhead in warhead_types.iter_mut() {
+        if let Some(list) = warhead.phobos_anim.splash_list.as_mut() {
+            *list = list
+                .iter()
+                .filter_map(|name| {
+                    anim_type_names
+                        .iter()
+                        .find(|valid| valid.eq_ignore_ascii_case(name))
+                        .cloned()
+                })
+                .collect();
+        }
+    }
+
+    // Phobos `WarheadTypeExt::Parasite.*` and the globals
+    // `[AudioVisual] Parasite.GrappleAnim` / `[CombatDamage]
+    // Parasite.DisableParticleSystem` are retained by the ordered
+    // RulesPassProcessor passes; project those live values instead of
+    // re-reading the merged INI (which would lose earlier-layer values
+    // when a later layer writes an invalid or default token).
+    general.parasite_grapple_anim = processed.parasite_grapple_anim().clone();
+    combat_damage.parasite_disable_particle_system = processed.parasite_disable_particle_system();
+    for (name, particle_system, disable_particle_system, culling_target, grapple_anim) in
+        processed.warhead_parasite_states()
+    {
+        if let Some(warhead) = warhead_types
+            .iter_mut()
+            .find(|warhead| warhead.id.eq_ignore_ascii_case(name))
+        {
+            warhead.project_parasite_state(
+                particle_system.map(str::to_owned),
+                disable_particle_system,
+                culling_target,
+                grapple_anim.map(|name| name.map(str::to_owned)),
+            );
+        }
+    }
+    // Phobos `WarheadTypeExt::Jumpjet*` is likewise retained across the
+    // ordered passes; project its final state over the merged-INI read.
+    for (name, overrides) in processed.warhead_jumpjet_states() {
+        if let Some(warhead) = warhead_types
+            .iter_mut()
+            .find(|warhead| warhead.id.eq_ignore_ascii_case(name))
+        {
+            warhead.jumpjet_override = *overrides;
+        }
+    }
+
+    anim_type_names
 }
 
 /// Parse a type registry section (e.g., [InfantryTypes]) into a list of IDs.
@@ -3306,7 +3427,10 @@ mod deezire_compat {
         );
         let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
 
-        assert_eq!(rules.type_array_ids(ObjectCategory::Infantry), &["MECHANIC"]);
+        assert_eq!(
+            rules.type_array_ids(ObjectCategory::Infantry),
+            &["MECHANIC"]
+        );
         assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["HARV"]);
         assert_eq!(
             rules.type_array_index(ObjectCategory::Infantry, "MECHANIC"),
@@ -3317,9 +3441,19 @@ mod deezire_compat {
             None,
             "FreeUnit must not invent a duplicate VehicleTypes entry"
         );
-        assert!(rules.object_in_category(ObjectCategory::Infantry, "MECHANIC").is_some());
-        assert!(rules.object_in_category(ObjectCategory::Vehicle, "MECHANIC").is_none());
-        let depot = rules.object_in_category(ObjectCategory::Building, "NADEPT").expect("NADEPT reads");
+        assert!(
+            rules
+                .object_in_category(ObjectCategory::Infantry, "MECHANIC")
+                .is_some()
+        );
+        assert!(
+            rules
+                .object_in_category(ObjectCategory::Vehicle, "MECHANIC")
+                .is_none()
+        );
+        let depot = rules
+            .object_in_category(ObjectCategory::Building, "NADEPT")
+            .expect("NADEPT reads");
         assert_eq!(depot.free_unit.as_deref(), Some("MECHANIC"));
         assert_eq!(rules.building_free_unit("NADEPT"), Some("MECHANIC"));
     }
@@ -3331,7 +3465,9 @@ mod deezire_compat {
              [HARV]\nStrength=500\n[NAREFN]\nStrength=1000\nFreeUnit=HARV\n",
         );
         let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
-        let refinery = rules.object_in_category(ObjectCategory::Building, "NAREFN").expect("NAREFN reads");
+        let refinery = rules
+            .object_in_category(ObjectCategory::Building, "NAREFN")
+            .expect("NAREFN reads");
         assert_eq!(refinery.free_unit.as_deref(), Some("HARV"));
         assert_eq!(rules.building_free_unit("NAREFN"), Some("HARV"));
         assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["HARV"]);
@@ -3342,12 +3478,21 @@ mod deezire_compat {
         let ini = IniFile::from_str(
             "[General]\nSmallVisceroid=VISC_SML\n[VehicleTypes]\n0=HARV\n[HARV]\nStrength=500\n",
         );
-        let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read despite the missing section");
+        let rules =
+            RuleSet::from_ini(&ini).expect("the synthetic rules read despite the missing section");
         let vehicles = rules.type_array_ids(ObjectCategory::Vehicle);
-        assert!(vehicles.iter().any(|id| id == "VISC_SML"), "implicit allocation is retained: {vehicles:?}");
-        assert_eq!(rules.type_array_index(ObjectCategory::Vehicle, "VISC_SML"), Some(1));
         assert!(
-            rules.object_in_category(ObjectCategory::Vehicle, "VISC_SML").is_some(),
+            vehicles.iter().any(|id| id == "VISC_SML"),
+            "implicit allocation is retained: {vehicles:?}"
+        );
+        assert_eq!(
+            rules.type_array_index(ObjectCategory::Vehicle, "VISC_SML"),
+            Some(1)
+        );
+        assert!(
+            rules
+                .object_in_category(ObjectCategory::Vehicle, "VISC_SML")
+                .is_some(),
             "the implicit allocation still projects a readable object body"
         );
     }
@@ -3360,18 +3505,34 @@ mod deezire_compat {
              [TESTHARV]\nStrength=500\n[TESTTANK]\nStrength=400\n",
         );
         let rules = RuleSet::from_ini(&ini).expect("the synthetic rules read");
-        assert_eq!(rules.type_array_ids(ObjectCategory::Building), &["TESTYARD", "TESTDEPOT"]);
-        assert_eq!(rules.type_array_ids(ObjectCategory::Vehicle), &["TESTHARV", "TESTTANK"]);
+        assert_eq!(
+            rules.type_array_ids(ObjectCategory::Building),
+            &["TESTYARD", "TESTDEPOT"]
+        );
+        assert_eq!(
+            rules.type_array_ids(ObjectCategory::Vehicle),
+            &["TESTHARV", "TESTTANK"]
+        );
         for (category, id) in [
             (ObjectCategory::Building, "TESTYARD"),
             (ObjectCategory::Building, "TESTDEPOT"),
             (ObjectCategory::Vehicle, "TESTHARV"),
             (ObjectCategory::Vehicle, "TESTTANK"),
         ] {
-            assert!(rules.object_in_category(category, id).is_some(), "{id} object body");
-            assert!(rules.type_array_index(category, id).is_some(), "{id} array index");
+            assert!(
+                rules.object_in_category(category, id).is_some(),
+                "{id} object body"
+            );
+            assert!(
+                rules.type_array_index(category, id).is_some(),
+                "{id} array index"
+            );
             assert!(rules.object(id).is_some(), "{id} build lookup");
         }
-        assert_eq!(rules.object_count(), 4, "no registered entry dropped or duplicated");
+        assert_eq!(
+            rules.object_count(),
+            4,
+            "no registered entry dropped or duplicated"
+        );
     }
 }

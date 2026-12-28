@@ -774,7 +774,7 @@ fn crash_fixture(input: &serde_json::Value, category: EntityCategory) -> (Simula
     entity
         .crash
         .set_crashing_for_test(int(input, "crashing", 1) != 0);
-    if category == EntityCategory::Aircraft {
+    if category.is_aircraft() {
         let loco = entity.locomotor.as_mut().unwrap();
         loco.set_fly_target_height(int(input, "target_height", 1500) as i32);
         loco.fly_runtime_mut()
@@ -908,13 +908,7 @@ fn crash_spin_multiplier_scales_the_written_rates_only() {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         ));
-        let state = sim
-            .substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .rocking()
-            .expect("Crash writes the spin");
+        let state = sim.substrate.entities.rocking(1).expect("Crash writes the spin");
         (
             state.vel_sideways().to_num::<f32>(),
             state.vel_forwards().to_num::<f32>(),
@@ -993,13 +987,7 @@ fn crash_spin_multiplier_does_not_scale_a_ground_crash() {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         ));
-        let state = sim
-            .substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .rocking()
-            .expect("Crash writes the spin");
+        let state = sim.substrate.entities.rocking(1).expect("Crash writes the spin");
         (
             state.vel_sideways().to_num::<f32>(),
             state.vel_forwards().to_num::<f32>(),
@@ -1035,7 +1023,7 @@ fn crash_spin_multiplier_at_or_below_zero_skips_the_spin_and_draws() {
             &mut crate::sim::world::FrameEffects::default(),
         ));
         assert!(
-            sim.substrate.entities.get(1).unwrap().rocking().is_none(),
+            sim.substrate.entities.rocking(1).is_none(),
             "{multiplier} skips the spin state"
         );
         assert_eq!(

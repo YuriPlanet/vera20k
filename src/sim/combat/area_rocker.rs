@@ -16,7 +16,7 @@ use crate::sim::movement::ground_pose;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::projectile::ProjectileCoord;
-use crate::sim::rocking::{RockerImpulse, apply_rocker_impulse};
+use crate::sim::rocking::RockerImpulse;
 #[cfg(all(test, any(tests_sim_combat_a_c, tests_sim_combat_d_z)))]
 use crate::sim::world::Simulation;
 use crate::sim::world::effective_shared_cell_dummy;
@@ -193,10 +193,7 @@ pub(super) fn apply(
                 if let Some(request) = request {
                     #[cfg(any(test, feature = "test-support"))]
                     let before = words(&*entities, id);
-                    entities
-                        .get_mut(id)
-                        .unwrap()
-                        .with_rocking_slot(|slot| apply_rocker_impulse(slot, request));
+                    entities.apply_rocker_impulse(id, request);
                     #[cfg(any(test, feature = "test-support"))]
                     CALLS.with_borrow_mut(|capture| {
                         let Some(calls) = capture.as_mut() else {
@@ -240,9 +237,7 @@ thread_local! {
 #[cfg(any(test, feature = "test-support"))]
 fn words(entities: &EntityStore, id: u64) -> [u32; 4] {
     entities
-        .get(id)
-        .unwrap()
-        .rocking()
+        .rocking(id)
         .map_or([0; 4], |state| state.native_bits())
 }
 
@@ -535,24 +530,8 @@ mod tests {
                     .any(|bits| bits & 0x7fff_ffff != 0)
             );
         }
-        assert!(
-            world
-                .substrate
-                .entities
-                .get(outside)
-                .unwrap()
-                .rocking()
-                .is_none()
-        );
-        assert!(
-            world
-                .substrate
-                .entities
-                .get(infantry)
-                .unwrap()
-                .rocking()
-                .is_none()
-        );
+        assert!(world.substrate.entities.rocking(outside).is_none());
+        assert!(world.substrate.entities.rocking(infantry).is_none());
     }
 
     #[test]
@@ -591,15 +570,7 @@ mod tests {
             calls.iter().map(|call| call.id).collect::<Vec<_>>(),
             vec![upper]
         );
-        assert!(
-            world
-                .substrate
-                .entities
-                .get(lower)
-                .unwrap()
-                .rocking()
-                .is_none()
-        );
+        assert!(world.substrate.entities.rocking(lower).is_none());
 
         let older = world
             .spawn_object("E1", "Americans", 9, 20, 0, &rules)
@@ -681,15 +652,7 @@ mod tests {
             small,
         );
         assert!(CALLS.with_borrow_mut(Option::take).unwrap().is_empty());
-        assert!(
-            world
-                .substrate
-                .entities
-                .get(target)
-                .unwrap()
-                .rocking()
-                .is_none()
-        );
+        assert!(world.substrate.entities.rocking(target).is_none());
 
         let source = world
             .spawn_object("MTNK", "Americans", 30, 30, 0, &rules)
@@ -778,15 +741,7 @@ mod tests {
             vec![target]
         );
         //The distant exact impact still reaches the one shared weak-force gate.
-        assert!(
-            world
-                .substrate
-                .entities
-                .get(target)
-                .unwrap()
-                .rocking()
-                .is_none()
-        );
+        assert!(world.substrate.entities.rocking(target).is_none());
     }
 
     #[test]
@@ -927,13 +882,7 @@ mod tests {
                 None => {
                     assert!(calls.is_empty(), "{warhead}");
                     assert!(
-                        world
-                            .substrate
-                            .entities
-                            .get(target)
-                            .unwrap()
-                            .rocking()
-                            .is_none(),
+                        world.substrate.entities.rocking(target).is_none(),
                         "{warhead}"
                     );
                 }

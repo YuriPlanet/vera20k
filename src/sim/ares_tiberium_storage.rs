@@ -42,7 +42,6 @@
 //! Spend_Money, only marks `SiloDamage=` buildings for redraw; VERA draws
 //! every frame and UpdateAnimation reads the store (`sim::building_art`).
 
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::ares_tiberium::ares_tiberium_batch_ready;
@@ -617,6 +616,28 @@ pub(crate) fn give_tiberium(
     }
 }
 
+/// Actual stock refinery unload. FillSilos, scripted gifts and Ares storage
+/// continue to call the original give_tiberium without the match multiplier.
+pub(crate) fn give_stock_harvest(
+    entities:&EntityStore,interner:&StringInterner,session:&ScenarioSession,houses:&mut Houses,
+    owner:InternedId,amount:NativeF32Bits,slot:usize,rules:&RuleSet,
+) {
+    let multiplier=if session.is_offline_skirmish() {
+        rules.match_cheat_for_owner(interner.resolve(owner)).map_or(1,|p|p.income())
+    }else{1};
+    if multiplier==1 {
+        give_tiberium(entities,interner,session,houses,owner,amount,slot,rules);
+        return;
+    }
+    // Non-neutral income with Ares storage is rejected by the Rules owner.
+    // This entry is used only from the stock refinery branch.
+    let Some(TiberiumGift::Stock{value,income})=
+        tiberium_gift(entities,interner,session,&*houses,owner,slot,rules) else{return;};
+    if let Some(house)=houses.get_mut(&owner) {
+        house.economy_mut().add_stock_harvest_credits(value,amount,income,multiplier);
+    }
+}
+
 /// What GiveTiberium (`0x004F9610`) does for `owner` and tiberium type
 /// `slot`. When the money takes its Ares form ([`RuleSet::ares_form`])
 /// it is Ares 3.0 `HouseClass_GiveTiberium_Storage @ 10024290`: a
@@ -680,7 +701,7 @@ pub(crate) fn ares_storage_added_to_game(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let owner = entity.owner();

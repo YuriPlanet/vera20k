@@ -19,7 +19,6 @@
 //! slots; a Building holds TechnoClass's stubs (`0x0070F000..0x0070F110`),
 //! which store nothing.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
@@ -116,7 +115,7 @@ pub(crate) fn foot_assign_target_command(
     let foot = substrate
         .entities
         .get(id)
-        .is_some_and(|entity| entity.category() != crate::map::entities::EntityCategory::Structure);
+        .is_some_and(|entity| !entity.category().is_structure());
     if !foot {
         return mission;
     }
@@ -432,7 +431,7 @@ pub(crate) fn foot_arrival_step(
     let mega = *entity.seldom.mega_mission;
     // Phobos `0x4DF3BA` / `0x4DF42A`: an extended mission aircraft holds its
     // target at Arrival_Target_Handler without an auxiliary-range scan.
-    let extended_aircraft = entity.category() == EntityCategory::Aircraft
+    let extended_aircraft = entity.category().is_aircraft()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {

@@ -1,10 +1,11 @@
 name: Test (reusable)
 
 # The library test job, shared by the per-platform workflows so each platform
-# reports its own status check, and by the Release workflow, which publishes a
-# dev build only after it passes on every platform the build ships. Runs what a
-# fresh clone can run: no retail game data is available here, so tests that need
-# the gitignored `ini/` print SKIPPED and pass. Local focused runs with `ini/`
+# reports its own status check, by the nightly tests of main
+# (nightly-tests.yml), and by the Release workflow, which publishes a dev build
+# only after it passes on every platform the build ships. Runs what a fresh
+# clone can run: no retail game data is available here, so tests that need the
+# gitignored `ini/` print SKIPPED and pass. Local focused runs with `ini/`
 # present cover the retail-data tests a change touches. Tests ignored as
 # `slow; CI runs it` are left out of ordinary runs to keep them quick; this job
 # runs them in a step of their own, the same way.

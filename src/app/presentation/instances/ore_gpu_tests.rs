@@ -434,7 +434,7 @@ impl Probe {
                     batch,
                     pool.get("cell-shadow-native"),
                     &shadow_instances,
-                    Some(&atlas.texture),
+                    Some(atlas.texture.for_shadow()),
                 );
             }
             let reads = [
@@ -607,10 +607,9 @@ fn assert_retail_wall_profile_reaches_native_raster(
     if initially_authored {
         assert_eq!(orders.len(), 1);
         assert_eq!(orders[0].execute_tick, 0);
-        // Starting immediately can skip the damaged and disconnected
-        // neighbor art. Delay the same order so ordinary fire exposes
-        // all four native rasters without seeding any overlay bytes.
-        orders[0].execute_tick = 37;
+        // Which of the four native rasters ordinary fire exposes depends on
+        // its damage rolls. The profile's own order exposes them all; if the
+        // Scenario stream changes, delaying it a few ticks draws other rolls.
     }
     let tank = scene.sim().entities().get(attacker_id).unwrap();
     assert_eq!(scene.sim().resolve(tank.type_ref()), "MTNK");

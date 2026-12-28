@@ -2824,6 +2824,15 @@ impl HouseState {
         self.request_tech_recheck();
     }
 
+    /// The planning side of a lab determines which technology it grants.
+    pub fn has_lab_technology(&self, side: i32) -> bool {
+        match side {
+            0 => self.spy_gains.allied_tech,
+            1 => self.spy_gains.soviet_tech,
+            _ => self.spy_gains.third_tech,
+        }
+    }
+
     /// `HouseClass::CanBuild`'s `RequiresStolen*Tech=` gates
     /// (`0x004F7976..0x004F79E2`): whether this house has stolen what
     /// `obj` requires.
@@ -3821,7 +3830,7 @@ impl MatchStatistics {
     /// RecordKill70305C/7031A9 increment one native loss counter. Callers own
     /// DontScore, Insignificant and sale admission; this owner only mutates it.
     pub(crate) fn record_loss(&mut self, category: crate::map::entities::EntityCategory) {
-        let counter = if category == crate::map::entities::EntityCategory::Structure {
+        let counter = if category.is_structure() {
             &mut self.buildings_lost
         } else {
             &mut self.units_lost
@@ -3844,7 +3853,7 @@ impl MatchStatistics {
     /// trigger events 15 and 16 read; VERA does not reproduce that write past
     /// the table. Both callers share this mutation.
     pub(crate) fn record_kill(&mut self, category: crate::map::entities::EntityCategory) {
-        let counter = if category == crate::map::entities::EntityCategory::Structure {
+        let counter = if category.is_structure() {
             &mut self.buildings_killed
         } else {
             &mut self.units_killed

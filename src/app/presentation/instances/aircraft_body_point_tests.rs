@@ -176,7 +176,7 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
                 .snap(facing, 0);
             let object = sim.entity_mut_for_test(id).unwrap();
             object.position.put_location(coord);
-            if object.category() == EntityCategory::Aircraft {
+            if object.category().is_aircraft() {
                 object
                     .locomotor
                     .as_mut()
@@ -193,7 +193,7 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
             ObjectRecord::of_test_sim(sim, &rules, id)
         };
         let shadow = |record: &ObjectRecord, draw: &VehicleGeometry| {
-            if record.category() == EntityCategory::Aircraft {
+            if record.category().is_aircraft() {
                 let s = aircraft_draw_shadow(record, object, Some(&terrain), draw).unwrap();
                 (s.anchor, s.facing)
             } else {
@@ -252,7 +252,7 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
             (0, 0),
             "{name} body and shadow turn through north"
         );
-        if current.category() == EntityCategory::Aircraft {
+        if current.category().is_aircraft() {
             let Some(PoseTilt::FlyNormal { roll: banked, .. }) = from.tilt else {
                 panic!("the banking Harrier must use its native Fly pose");
             };

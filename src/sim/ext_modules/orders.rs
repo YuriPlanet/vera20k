@@ -56,7 +56,7 @@
 //!   `Unsupported` for them: the player plans in Planning Mode.
 //!
 //! Results (RFC 6i "Order results"), for player commands and module orders
-//! alike, raised after the receiver ran (vera20k-sim's
+//! alike, raised after receiver application or execution-time admission refusal (vera20k-sim's
 //! `raise_module_command_outcome`):
 //! - `Commanded` on each actor of an applied command: `value` the command's
 //!   appendix 8.3 number, `other` and `cell` its target, `value2` a serial
@@ -66,6 +66,14 @@
 //!   0 `Player` for player-stream commands, 2 `SimModule` for house orders;
 //!   the local client tags its own `client_send_order` arrivals as 1
 //!   `ClientModule` on `SimEvent` delivery);
+//! - `OrderSucceeded` (global, local provisional 1056, not an RFC-frozen
+//!   number) once for an applied command with no actor subjects: a
+//!   house-wide queue, place, take or other command whose `actors` are empty.
+//!   `subject` is 0, `house` the issuing house, `value` the command number,
+//!   `other`/`cell` its target, `value2` the same serial as `Commanded`, and
+//!   `id` its issuer (0 `Player` or 2 `SimModule`). Actor commands keep
+//!   `Commanded` per actor and never raise it; a refused command raises only
+//!   `OrderRefused`;
 //! - `OrderRefused` (global) for a refused command: once per actor, or
 //!   once with subject 0 and `id` the type (TechnoType, or superweapon
 //!   index) for a house-wide one; `house` the issuing house, `value` the
@@ -97,13 +105,16 @@
 //!   `CommandAllowed`.
 //! - The orders and unit entries per module per frame are provisional
 //!   (open question 7).
+//! - `OrderSucceeded` is a module-trigger receipt only: it is not added to
+//!   the fixed client `SimEvent` forwarded kinds, and its 1056 number is a
+//!   local provisional extension rather than a frozen RFC assignment.
 
 use super::client_outbox::SimExtClientOutbox;
 use super::ext_slots_mut;
 use super::triggers::SimExtTriggers;
-use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED};
+use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED, EVENT_ORDER_SUCCEEDED};
 use vera20k_wasm_ext::{
-    Invalid, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, Order, Status, command_issuer,
+    Invalid, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, Order, SimHost, Status, command_issuer,
 };
 
 use super::{Host, ModuleEvent, ModuleSource, Reader, Ref, decode_ref};
@@ -114,6 +125,8 @@ use crate::sim::command::{
 };
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
+use crate::sim::ext_state::DueModuleOrder;
+use crate::sim::ext_state::claims::DomainClaims;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -199,30 +212,55 @@ const fn plans(kind: i32) -> bool {
     matches!(kind, PLAN_WAYPOINT..=PLAN_COMMIT)
 }
 
+/// The same house authority applies when accepting an order and when
+/// draining it. Domain claims describe native AI decisions that yield;
+/// they do not grant a guest another seat or revoke a live seat by themselves.
+pub(super) fn order_house_allowed(
+    houses: &Houses,
+    claims: &DomainClaims,
+    source: ModuleSource,
+    index: usize,
+) -> bool {
+    let Some(&owner) = houses.order().get(index) else {
+        return false;
+    };
+    let Some(state) = houses.get(&owner) else {
+        return false;
+    };
+    // Use lockstep house state, not the current client's local house.
+    if state.is_human() || state.player_control() || state.is_defeated() {
+        return false;
+    }
+    order_source_allowed(claims, source, index)
+}
+
+/// Whether the source may speak for this house at all. Do not issue a
+/// rejection into another seat's receipt stream for an unauthenticated order.
+fn order_source_allowed(claims: &DomainClaims, source: ModuleSource, index: usize) -> bool {
+    match source {
+        ModuleSource::Bot(seat) => claims.bot_house(seat) == Some(index),
+        _ => !claims.is_bot_house(index),
+    }
+}
+
 impl Host<'_, '_> {
     /// `order`: checks and queues one order.
     pub(super) fn queue_order(&mut self, house: i64, order: &Order) -> Result<Status, Invalid> {
         let Some(owner) = self.reader().house(house)? else {
             return Err(Invalid(format!("{house:#x} names no house")));
         };
-        let Some(state) = self.sim.houses().get(&owner) else {
+        if self.sim.houses().get(&owner).is_none() {
             return Err(Invalid(format!("{house:#x} names no house")));
-        };
-        // RFC 6g "Houses": only a computer house that is not defeated.
-        // `is_human` and `player_control` cover multiplayer and campaign
-        // player houses; the local house itself is per-client and never
-        // decides lockstep state.
-        if state.is_human() || state.player_control() || state.is_defeated() {
-            return Ok(Status::Refused);
         }
-        // RFC 0001 6j: a bot orders its own house only, and no other
-        // module orders a bot's house.
-        let target = self.sim.houses().index_of(owner);
-        let allowed = match self.source {
-            ModuleSource::Bot(_) => target.is_some() && target == self.seat_house(),
-            _ => !target.is_some_and(|index| self.sim.ext_modules().claims().is_bot_house(index)),
+        let Some(index) = self.sim.houses().index_of(owner) else {
+            return Ok(Status::Gone);
         };
-        if !allowed {
+        if !order_house_allowed(
+            self.sim.houses(),
+            self.sim.ext_modules().claims(),
+            self.source,
+            index,
+        ) {
             return Ok(Status::Refused);
         }
         if command_spec(order.kind).is_none() {
@@ -241,16 +279,36 @@ impl Host<'_, '_> {
         if count >= MAX_ORDERS_PER_FRAME || units + order.units.len() > MAX_UNITS_PER_FRAME {
             return Ok(Status::Refused);
         }
-        let checked = match check_order(self.sim.session(), self.rules, order)? {
-            Ok(checked) => checked,
-            Err(status) => return Ok(status),
+        let checked = if self.is_standard_player() {
+            match check_client_order(
+                self.sim.entities(),
+                self.sim.session(),
+                self.sim.houses(),
+                self.rules,
+                house,
+                order,
+            )? {
+                Ok(checked) => checked,
+                Err(status) => return Ok(status),
+            }
+        } else {
+            match check_order(self.sim.session(), self.rules, order)? {
+                Ok(checked) => checked,
+                Err(status) => return Ok(status),
+            }
         };
+        // A standard player gets Gone for an object target it cannot see now,
+        // exactly as for an object that does not exist; cells and explored
+        // ground stay valid move/harvest destinations.
+        if self.is_standard_player()
+            && let Some(id) = checked.target_object()
+            && !self.standard_view().is_some_and(|view| view.sees_object_id(id))
+        {
+            return Ok(Status::Gone);
+        }
         if !planning_admits(self.sim, self.rules, owner, &checked) {
             return Ok(Status::Refused);
         }
-        let Some(index) = self.sim.houses().index_of(owner) else {
-            return Ok(Status::Gone);
-        };
         self.orders.push(PendingOrder {
             house: index,
             frame: self.frame_now(),
@@ -258,6 +316,58 @@ impl Host<'_, '_> {
             units: checked.units,
         });
         Ok(Status::Ok)
+    }
+
+    /// New synchronous submission protocol. The queue itself is the journal:
+    /// its frame and ordinal survive existing saves, so retry does not append
+    /// a second order. Sequence is over *all* accepted orders for this slot
+    /// in this frame. Do not mix the legacy order API with a private cursor.
+    pub(super) fn queue_order_at(&mut self, frame: u32, ordinal: u32, order: &Order)
+        -> Result<(i64, Status), Invalid>
+    {
+        use vera20k_wasm_ext_abi::ingress_v1 as codes;
+        let answer = |code| Ok((code, Status::Ok));
+        if !self.is_standard_player() {
+            return Ok((0, Status::Unsupported));
+        }
+        let Some(index) = self.seat_house() else { return Ok((0, Status::Gone)); };
+        if !order_house_allowed(self.sim.houses(), self.sim.ext_modules().claims(), self.source, index) {
+            return Ok((0, Status::Refused));
+        }
+        if frame != self.frame_now() { return answer(codes::STALE_FRAME); }
+        let Some(&owner) = self.sim.houses().order().get(index) else { return Ok((0, Status::Gone)); };
+        let ordinal = ordinal as usize;
+        let current = self.orders.iter().filter(|pending| pending.frame == frame);
+        let count = current.clone().count();
+        if ordinal > count { return answer(codes::SEQUENCE_GAP); }
+        if plans(order.kind) { return Ok((0, Status::Unsupported)); }
+        let checked = match check_order(self.sim.session(), self.rules, order)? {
+            Ok(checked) => checked,
+            Err(status) => return Ok((0, status)),
+        };
+        // Dedup canonical semantic content, not caller memory addresses.
+        // Do this before capacity checks: a retry of accepted work consumes
+        // no extra slot, even when the queue is full.
+        if ordinal < count {
+            let old = current.clone().nth(ordinal).expect("counted");
+            return answer(if old.house == index && old.command == checked.command && old.units == checked.units {
+                codes::DUPLICATE
+            } else { codes::CONFLICT });
+        }
+        // New protocol rejects a mixed/unowned actor list instead of
+        // silently rewriting its identity before accepting the token.
+        if checked.units.iter().any(|&id| !owns_unit(self.sim.entities(), owner, id)) {
+            return Ok((0, Status::Refused));
+        }
+        let units = current.fold(0usize, |n, pending| n.saturating_add(pending.units.len()));
+        if count >= MAX_ORDERS_PER_FRAME || units.saturating_add(checked.units.len()) > MAX_UNITS_PER_FRAME {
+            return answer(codes::BACKPRESSURE);
+        }
+        // Real admission (including target sight and native planning checks)
+        // and the same saved queue used by the legacy synchronous reference.
+        // `order` also hands it to a recording of the match.
+        let status = SimHost::order(self, super::house_ref(index), order)?;
+        Ok((if status == Status::Ok { codes::QUEUED } else { 0 }, status))
     }
 
     fn frame_now(&self) -> u32 {
@@ -557,12 +667,12 @@ fn owned_units(entities: &EntityStore, owner: InternedId, units: &[u64]) -> Vec<
     units
         .iter()
         .copied()
-        .filter(|id| {
-            entities
-                .get(*id)
-                .is_some_and(|entity| entity.owner() == owner)
-        })
+        .filter(|&id| owns_unit(entities, owner, id))
         .collect()
+}
+
+fn owns_unit(entities: &EntityStore, owner: InternedId, id: u64) -> bool {
+    entities.get(id).is_some_and(|entity| entity.owner() == owner)
 }
 
 /// The command of a checked order; `None` where target and value do not fit.
@@ -609,8 +719,12 @@ fn order_command(kind: i32, target: Target, value: Option<u32>) -> Option<OrderC
 
 /// Takes the orders due in this command step, each as the player commands
 /// its house's player would send. Units that are gone or no longer belong
-/// to the house drop out (RFC 6g "Validation"); a defeated house's orders
-/// are dropped.
+/// to the house drop out (RFC 6g "Validation"); a disabled slot's and a
+/// defeated house's orders are dropped. A StandardPlayer's house must also
+/// pass the same authority check as at submission.
+/// A live authenticated StandardPlayer also receives a pre-dispatch refusal
+/// for ordinary commands or actors removed at this boundary. Legacy modes
+/// keep their previous no-receipt behaviour here.
 #[allow(
     clippy::too_many_arguments,
     reason = "the narrow owners of ExtDriverVTable::take_due_orders"
@@ -624,43 +738,167 @@ pub fn take_due_orders(
     binary_frame: u32,
     tick: u64,
     rules: &RuleSet,
-) -> Vec<Vec<CommandEnvelope>> {
+) -> Vec<DueModuleOrder> {
     let now = binary_frame;
+    use crate::sim::ext_state::{DispatchState, OrderReceipt, OrderTicket};
+    let async_session_allowed = session.is_offline_skirmish()
+        && !session.execution_topology().is_lockstep() && !session.replay_observer();
+    // Resolve live preview slots before borrowing the mutable queue list.
+    // Other targets cannot run a desktop worker at all.
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    let async_live = std::collections::BTreeSet::<ModuleSource>::new();
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    let mut async_live = std::collections::BTreeSet::new();
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    if async_session_allowed {
+        for slot in super::ext_slots(ext_modules) {
+            if slot.module.bytes() == super::ASYNC_SLOT_MARKER
+                && super::offline_async::live_for_drain(ext_modules, slot.source) {
+                async_live.insert(slot.source);
+            }
+        }
+    }
     let mut due = Vec::new();
+    let mut cancelled = Vec::new();
     for slot in ext_slots_mut(ext_modules) {
-        let (ready, waiting) = std::mem::take(&mut slot.orders)
+        // A stopped slot normally has no queued orders. Fail closed even if
+        // an inconsistent restored slot still contains them.
+        let async_slot = slot.module.bytes() == super::ASYNC_SLOT_MARKER;
+        if slot.disabled.is_some() || (async_slot && (!async_session_allowed || !async_live.contains(&slot.source))) {
+            cancelled.extend(super::ingress::cancelled_orders(
+                slot.source, now, std::mem::take(&mut slot.orders)));
+            continue;
+        }
+        // Seal the ready set before any dispatch. The current frame stays
+        // queued; no newly submitted work can extend this ready batch.
+        let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut slot.orders)
             .into_iter()
             .partition(|order| order.frame != now);
         slot.orders = waiting;
-        due.extend(ready);
+        let source = slot.source;
+        let mut ordinal_by_frame = std::collections::BTreeMap::<u32, u32>::new();
+        for order in ready {
+            let ordinal = ordinal_by_frame.entry(order.frame).or_default();
+            due.push((source, *ordinal, order, async_slot));
+            *ordinal = ordinal.saturating_add(1);
+        }
     }
-    due.extend(ext_modules.recorded_bots_mut().take_due(now));
-    due.into_iter()
-        .filter_map(|order| {
-            let owner = *houses.order().get(order.house)?;
-            if houses.get(&owner).is_none_or(|house| house.is_defeated()) {
-                return None;
+    // A recorded bot's orders come back through the seat that issued them.
+    let mut recorded_ordinals = std::collections::BTreeMap::<(usize, u32), u32>::new();
+    for order in ext_modules.recorded_bots_mut().take_due(now) {
+        let Some(seat) = ext_modules.claims().bot_seat(order.house) else {
+            continue;
+        };
+        let ordinal = recorded_ordinals.entry((order.house, order.frame)).or_default();
+        due.push((ModuleSource::Bot(seat), *ordinal, order, false));
+        *ordinal = ordinal.saturating_add(1);
+    }
+    for receipt in cancelled {
+        super::ext_runtime_mut(ext_modules).receipt_journal.push(receipt);
+    }
+    let mut groups = Vec::new();
+    for (source, ordinal, order, async_slot) in due {
+        // Native journal only (not a guest-visible diagnostic). Record even
+        // a vanished assignment, but never deliver it to a different guest.
+        let receipt = source.is_bot();
+        if receipt {
+            groups.push(DueModuleOrder::ReceiptBegin(OrderReceipt {
+                ticket: OrderTicket { source, house: order.house, frame: order.frame, ordinal },
+                dispatch_frame: now, requested: order.units.len().max(1),
+                applied: 0, refused: 0, state: DispatchState::NotDispatched,
+            }));
+        }
+        'dispatch: {
+            // The source must still own the right to address this house. If its
+            // assignment changed, do not deliver an old command's details to a
+            // different controller. Explicit grant generations are future work.
+            if source.is_bot()
+                && !order_source_allowed(ext_modules.claims(), source, order.house)
+            {
+                break 'dispatch;
             }
-            let units = owned_units(entities, owner, &order.units);
-            let commands = match plan_edits(entities, interner, rules, &order.command, &units) {
-                Some(edits) => edits?
-                    .iter()
-                    .filter_map(|edit| {
-                        let record =
-                            encode_house_planning_record(entities, session, houses, owner, edit)?;
-                        Some(Command::PlanningRecord { record })
-                    })
-                    .collect(),
-                None => order_commands(entities, interner, rules, &order.command, &units)?,
+            let Some(&owner) = houses.order().get(order.house) else {
+                break 'dispatch;
             };
-            Some(
+            let standard = matches!(source, ModuleSource::Bot(seat)
+                if ext_modules.claims().bot_policy_of_seat(seat)
+                    .is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player));
+            // Every other module keeps its rule: an accepted order runs
+            // unless its house was defeated since (RFC 6g).
+            let allowed = if standard {
+                order_house_allowed(houses, ext_modules.claims(), source, order.house)
+            } else {
+                houses.get(&owner).is_some_and(|house| !house.is_defeated())
+            };
+            // A preview worker never acquires compatibility-policy authority
+            // from a change of launch grant between queue and dispatch.
+            if async_slot && !standard { break 'dispatch; }
+            let units = if allowed {
+                owned_units(entities, owner, &order.units)
+            } else {
+                Vec::new()
+            };
+            let envelopes = |commands: Vec<Command>| {
                 commands
                     .into_iter()
                     .map(|command| CommandEnvelope::new(owner, tick, command))
-                    .collect(),
-            )
-        })
-        .collect()
+                    .collect::<Vec<_>>()
+            };
+            if standard && (!allowed || units.len() != order.units.len()) {
+                // Reuse exactly the ordinary order decoder for the refused
+                // subset. No refused envelope will enter the native receiver.
+                let rejected: Vec<_> = order.units.iter().copied()
+                    .filter(|&id| !allowed || !owns_unit(entities, owner, id))
+                    .collect();
+                if let Some(commands) = order_commands(entities, interner, rules, &order.command, &rejected)
+                    && !commands.is_empty()
+                {
+                    // Other is the existing public reason for an admission
+                    // failure; the event layer normalizes dead actors to Gone.
+                    groups.push(DueModuleOrder::Refused(envelopes(commands), CommandRefusal::Other));
+                }
+            }
+            if !allowed || (standard && !order.units.is_empty() && units.is_empty()) {
+                break 'dispatch;
+            }
+            if standard
+                && let OrderCommand::Enter(target) = &order.command
+                && entities.get(*target).is_none_or(|entity| {
+                    matches!(entity.category(), crate::map::entities::EntityCategory::Unit
+                        | crate::map::entities::EntityCategory::Aircraft)
+                })
+            {
+                // The contextual submit is ordinary Enter, not a new saved
+                // command. Recheck standard mobile entry (including a now
+                // missing target) against the native Select entry row just
+                // before dispatch. All other existing order kinds are unchanged.
+                for actor in units {
+                    let command = Command::clicked_mission(actor, MissionType::Enter, TargetKind::Entity(*target));
+                    groups.push(DueModuleOrder::ContextEntry {
+                        actor,
+                        target: *target,
+                        command: CommandEnvelope::new(owner, tick, command),
+                    });
+                }
+                break 'dispatch;
+            }
+            let commands = match plan_edits(entities, interner, rules, &order.command, &units) {
+                Some(Some(edits)) => Some(edits.iter().filter_map(|edit| {
+                    let record = encode_house_planning_record(entities, session, houses, owner, edit)?;
+                    Some(Command::PlanningRecord { record })
+                }).collect()),
+                Some(None) => None,
+                None => order_commands(entities, interner, rules, &order.command, &units),
+            };
+            if let Some(commands) = commands
+                && !commands.is_empty()
+            {
+                groups.push(DueModuleOrder::Ready(envelopes(commands)));
+            }
+        }
+        if receipt { groups.push(DueModuleOrder::ReceiptEnd); }
+    }
+    groups
 }
 
 /// The Planning Mode edits of a `PlanWaypoint`, `PlanConnect` or
@@ -805,7 +1043,7 @@ fn order_commands(
             let grinder = entities
                 .get(target)
                 .filter(|entity| {
-                    entity.category() == crate::map::entities::EntityCategory::Structure
+                    entity.category().is_structure()
                 })
                 .and_then(|entity| entity_object_type(interner, entity, rules))
                 .is_some_and(|object| object.grinding);
@@ -850,9 +1088,10 @@ pub(crate) trait SimExtOrders {
 }
 
 impl SimExtOrders for Simulation {
-    /// `Commanded` and `OrderRefused` (RFC 0001 6i, module docs) for one
-    /// command the receiver ran, applied or refused with `outcome`. Nothing
-    /// is read unless a module trigger listens.
+    /// `Commanded`, `OrderRefused` and `OrderSucceeded` (RFC 0001 6i and the
+    /// local provisional success receipt) for one command applied by the receiver
+    /// or refused at admission or in the receiver. Nothing is read unless a module
+    /// trigger listens.
     fn raise_module_command_outcome_impl(
         &mut self,
         rules: &RuleSet,
@@ -861,11 +1100,14 @@ impl SimExtOrders for Simulation {
         command: &CommandEnvelope,
         outcome: Result<(), CommandRefusal>,
     ) {
-        let kind = match outcome {
-            Ok(()) => EVENT_COMMANDED,
-            Err(_) => EVENT_ORDER_REFUSED,
+        let listens = match outcome {
+            Ok(()) => {
+                self.trigger_runtime().module_listens(EVENT_COMMANDED)
+                    || self.trigger_runtime().module_listens(EVENT_ORDER_SUCCEEDED)
+            }
+            Err(_) => self.trigger_runtime().module_listens(EVENT_ORDER_REFUSED),
         };
-        if !self.trigger_runtime().module_listens(kind) {
+        if !listens {
             return;
         }
         let Some(request) = command_request(
@@ -880,7 +1122,12 @@ impl SimExtOrders for Simulation {
         ) else {
             return;
         };
-        let Err(refusal) = outcome else {
+        // The house that issued the order.
+        let house = self
+            .houses()
+            .index_of(command.owner)
+            .and_then(|index| u32::try_from(index).ok());
+        if outcome.is_ok() {
             let key = (command.owner, request.number, request.other, request.cell);
             let frame = self.session().binary_frame();
             let serial = self.ext_modules_mut().command_serial(frame, key);
@@ -890,6 +1137,25 @@ impl SimExtOrders for Simulation {
                     command_issuer::SIM_MODULE
                 }
             };
+            if request.actors.is_empty() {
+                let event = ModuleEvent {
+                    other: request.other,
+                    cell: request.cell,
+                    value: i64::from(request.number),
+                    value2: serial,
+                    id: issuer,
+                    house,
+                    ..ModuleEvent::new(EVENT_ORDER_SUCCEEDED, 0)
+                };
+                for handle in self
+                    .trigger_runtime()
+                    .module_triggers()
+                    .global(EVENT_ORDER_SUCCEEDED)
+                {
+                    self.offer_module_event(rules, frame_effects, handle, 0, &event);
+                }
+                return;
+            }
             for &actor in &request.actors {
                 let event = ModuleEvent {
                     other: request.other,
@@ -902,12 +1168,10 @@ impl SimExtOrders for Simulation {
                 self.raise_module_event_impl(rules, frame_effects, event);
             }
             return;
+        }
+        let Err(refusal) = outcome else {
+            return;
         };
-        // The house that issued the order.
-        let house = self
-            .houses()
-            .index_of(command.owner)
-            .and_then(|index| u32::try_from(index).ok());
         let subjects = if request.actors.is_empty() {
             vec![0]
         } else {

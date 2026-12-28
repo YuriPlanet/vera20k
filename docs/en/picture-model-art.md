@@ -355,6 +355,11 @@ an animation plays by its own frame times. Presentation only.
   at the first key to 60° at the last, so lift and cable nodes in that clip
   follow the panel. Leave the bearing out of the clip. Other turret animations
   use their normal frame counter.
+  Only a local skirmish gives live control, and only to the player's own and
+  allied vehicles. Everywhere else, as on an enemy's vehicle or in a
+  multiplayer match, the turret draws the body's current key number, moving or
+  parked. If the body has a clip, hold each tilt pose for as many keys as that
+  clip has, so the panel keeps its tilt.
 - Materials: the base colour texture or factor, the normal texture, the emissive
   texture or factor (emissive parts are unlit), `alphaMode`. Metallic and
   roughness are ignored; light follows the game's voxel light: a unit's and

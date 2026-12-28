@@ -122,6 +122,7 @@ pub enum GlobalReceiveOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlobalMessage {
+    pub delivery: Delivery,
     pub source: SocketAddrV4,
     pub product_id: u16,
     pub sequence: u32,
@@ -540,8 +541,12 @@ impl GlobalChannel {
             return None;
         }
         entry.consumed = true;
+        let delivery=if entry.frame[2]==Delivery::Reliable.wire_kind() {
+            Delivery::Reliable
+        } else { Delivery::Unreliable };
         let message = entry.message();
         Some(GlobalMessage {
+            delivery,
             source: message.source,
             product_id: message.product_id,
             sequence: message.sequence,

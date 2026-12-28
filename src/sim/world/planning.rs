@@ -1944,7 +1944,7 @@ fn build_planning_draw_graph(
         // queued waypoints so Planning Mode shows where selected units are
         // headed.
         let area_guard_idle = mission == Some(MissionType::AreaGuard)
-            && (entity.category() == EntityCategory::Structure
+            && (entity.category().is_structure()
                 || (entity.navigation.nav_com().is_none()
                     && hot.attack_target().target().is_none()));
         let draw_action =
@@ -1969,7 +1969,7 @@ fn build_planning_draw_graph(
             && if mission == Some(MissionType::Attack) {
                 hot.attack_target().target().is_some()
             } else {
-                entity.category() != EntityCategory::Structure
+                !entity.category().is_structure()
                     && (entity.navigation.nav_com_aux().is_some()
                         || entity.navigation.nav_com().is_some())
             };
@@ -3401,7 +3401,7 @@ fn planning_append(
     // a building path cannot queue a Move, Area Guard or mission it cannot run.
     if rules.phobos()
         && rules.general.building_waypoints
-        && entity.category() == EntityCategory::Structure
+        && entity.category().is_structure()
         && !matches!(order.order, MegaMissionOrder::Attack { .. })
     {
         return PlanningAppend::Refused;
@@ -3680,7 +3680,7 @@ fn planning_connect(
     // unarmed airfield cannot execute the copied attack loop. Each retask
     // breaks pad zero and restarts Mission_Repair's shared reload delay.
     if rules.fixes_original_bugs()
-        && entity.category() == EntityCategory::Structure
+        && entity.category().is_structure()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|ty| {
@@ -3981,7 +3981,7 @@ pub(crate) fn planning_enter_idle(
     // Phobos extended missions: an aircraft out of rounds returns to its
     // airfield instead of consuming the next waypoint. The airfield's release
     // resumes the path after rearming (`docking::airfield_reload`).
-    if entity.category() == crate::map::entities::EntityCategory::Aircraft
+    if entity.category().is_aircraft()
         && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
         && interner
             .object_type(entity.type_ref(), rules)
@@ -3994,7 +3994,7 @@ pub(crate) fn planning_enter_idle(
     {
         return false;
     }
-    let admitted = if entity.category() == crate::map::entities::EntityCategory::Aircraft {
+    let admitted = if entity.category().is_aircraft() {
         aircraft_arrival
     } else {
         !entity.is_warping_in()

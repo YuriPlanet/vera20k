@@ -527,6 +527,13 @@ pub struct BrainTuning {
     /// Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub power_margin: bool,
+    /// While it wants spare power (`power_margin`), idle infantry at home
+    /// goes into the free seats of its Bio Reactors (`InfantryAbsorb=`,
+    /// `ExtraPower=`), the cheapest first, before a power plant: only
+    /// infantry costing no more than the power it adds would cost as a new
+    /// reactor (`vera_commander::army::bio_reactors`). It may train Initiates for free seats. Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub fill_bio_reactors: bool,
     /// Coordinates 2+ mutually allied VERA AI commanders with shared strategic
     /// posture (passive buildup, staged combined assault with dynamic flank/split
     /// roles for 3+ allies, and mutual defense/relief) using intent/status only,
@@ -651,6 +658,7 @@ impl Default for BrainTuning {
             virtual_purifiers: 0,
             para_drops: false,
             power_margin: false,
+            fill_bio_reactors: false,
             team_command: false,
             expand_early: false,
             favor_units: Vec::new(),
@@ -782,6 +790,7 @@ impl BrainTuning {
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
             power_margin: section.read_bool("PowerMargin", default.power_margin),
+            fill_bio_reactors: section.read_bool("FillBioReactors", default.fill_bio_reactors),
             team_command: section.read_bool("TeamCommand", default.team_command),
             expand_early: section.read_bool("ExpandEarly", default.expand_early),
             favor_units: section
@@ -1506,6 +1515,19 @@ mod tests {
         }
         let on = adaptive.brain_tuning();
         assert!(on.raid_land_first && on.rebuild_barracks && on.keep_manned_bunkers);
+    }
+
+    /// Filling Bio Reactors is VERA AI's: the historical commanders keep
+    /// playing without it, so their replays and saves stay as they were.
+    #[test]
+    fn bio_reactors_are_filled_by_vera_ai_only() {
+        assert!(!BrainTuning::default().fill_bio_reactors);
+        assert!(!VeraAiRules::built_in().brain_tuning().fill_bio_reactors);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .fill_bio_reactors
+        );
     }
 
     /// The production changes for maps where money runs out are VERA AI's:

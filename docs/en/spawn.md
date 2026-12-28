@@ -185,7 +185,8 @@ decision.
   The `[VERA]` keys are `Ares`, `Kratos`, `NPatch`, `Phobos`, `RA2Mode`,
   `TerrainDeformation`, `SuperweaponLimit`, `FixOriginalBugs`, `UnitRebalance` and `WasmBudget`. With
   [Fix Original Gameplay Bugs](original-bug-fixes.md) on, the settings also carry
-  `fix_original_bugs: true`; with Unit Rebalance on, they carry `unit_rebalance: true`; while
+  `fix_original_bugs: true`; with Unit Rebalance on, they carry `unit_rebalance: true`; with
+  Dropships on, `dropship_loadout: true`, which only an offline game or a room's host turns on; while
   off, each field is omitted. A launcher can show
   a difference by section and key.
   To apply the host's settings, use the player's own probe to determine which section and key

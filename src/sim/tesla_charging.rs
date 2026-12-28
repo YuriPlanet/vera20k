@@ -15,7 +15,6 @@
 //! The same charger-prune/latch body also exists out of line at450590;
 //! the active Building update reaches the inline44010D body.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -335,15 +334,15 @@ impl crate::sim::world::ObjectSubstrate {
         // Ares 3.0 BulletClass_Fire_Overpower (1005C650, hook 0x4693B0): a
         // Unit owner charges the building too.
         if !self.entities.get(source).is_some_and(|entity| {
-            entity.category() == EntityCategory::Infantry
-                || ares && entity.category() == EntityCategory::Unit
+            entity.category().is_infantry()
+                || ares && entity.category().is_unit()
         }) {
             return;
         }
         let Some(target) = target.filter(|&id| {
             self.entities
                 .get(id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                .is_some_and(|entity| entity.category().is_structure())
         }) else {
             return;
         };

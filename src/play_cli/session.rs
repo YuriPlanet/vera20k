@@ -75,6 +75,7 @@ impl Session {
                     raw_slot_index: seat.raw_slot_index,
                     file: file.clone(),
                     sha256: crate::bot_files::digest_of(file)?,
+                    policy: Default::default(),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;

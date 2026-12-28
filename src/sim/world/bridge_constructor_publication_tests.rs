@@ -279,7 +279,7 @@ fn live_bridge_constructor_side_cells_restore_deck_without_overlay_sprites() {
                 // walk_head_occupation.json: deck8 -> deck9 (slot0).
                 (EntityCategory::Infantry, 0x01),
             ] {
-                if category == EntityCategory::Infantry {
+                if category.is_infantry() {
                     crate::sim::world::lifecycle_tests::insert_walker(&mut sim, id);
                 } else {
                     crate::sim::world::lifecycle_tests::insert_entity(&mut sim, id, category);

@@ -198,9 +198,8 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
         );
         sim.substrate
             .entities
-            .get_mut(building_id)
+            .damage_fires_mut(building_id)
             .unwrap()
-            .damage_fires_mut()
             .fill_slot(slot, id);
         sim.substrate
             .anims
@@ -260,8 +259,14 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
                 [anim.world_coord.x, anim.world_coord.y, anim.world_coord.z],
                 std::array::from_fn::<_, 3, _>(|i| expected["stored"][i].as_i64().unwrap() as i32)
             );
-            let building = sim.substrate.entities.get(building_id).unwrap();
-            for (i, id) in building.damage_fires().anim_ids().iter().enumerate() {
+            for (i, id) in sim
+                .substrate
+                .entities
+                .damage_fires(building_id)
+                .anim_ids()
+                .iter()
+                .enumerate()
+            {
                 assert_eq!(id.is_some(), expected["slots"][i].as_bool().unwrap());
             }
             assert_eq!(sim.substrate.display.layer_of(id), None);
@@ -305,12 +310,7 @@ fn building_uninit_expires_attached_fires_then_limbo_uninits_them_and_survives_s
         &rules,
         Some(&sim.houses),
     );
-    let ids = *sim
-        .entities()
-        .get(building_id)
-        .unwrap()
-        .damage_fires()
-        .anim_ids();
+    let ids = *sim.entities().damage_fires(building_id).anim_ids();
     // This is the explicit attached-owner expiry control, as in the
     // native eight-slot corpus. The ordinary fire producer leavesCC0.
     for id in ids.into_iter().flatten() {
@@ -342,9 +342,7 @@ fn building_uninit_expires_attached_fires_then_limbo_uninits_them_and_survives_s
     ));
     assert!(
         sim.entities()
-            .get(building_id)
-            .unwrap()
-            .damage_fires()
+            .damage_fires(building_id)
             .anim_ids()
             .iter()
             .all(Option::is_none)
@@ -1512,13 +1510,7 @@ fn anim_store_slots_scheduler_and_hash_roundtrip() {
     assert_eq!(restored.live_object_order_snapshot(), expected_order);
     assert_eq!(restored.state_hash(), expected_hash);
     assert!(restored.sound_events.is_empty());
-    let fires = |sim: &Simulation| {
-        *sim.entities()
-            .get(building_id)
-            .unwrap()
-            .damage_fires()
-            .anim_ids()
-    };
+    let fires = |sim: &Simulation| *sim.entities().damage_fires(building_id).anim_ids();
     let ids = fires(&restored);
     assert_eq!(ids, fires(&sim));
     assert!(ids.iter().any(Option::is_some));

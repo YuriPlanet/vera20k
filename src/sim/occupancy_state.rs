@@ -1,6 +1,5 @@
 //! State that `occupancy` owns.
 
-use crate::map::entities::EntityCategory;
 use crate::sim::game_entity_state::GameEntity;
 
 /// The cells an object's Mark lists it in: its own cell, or a building's
@@ -8,7 +7,7 @@ use crate::sim::game_entity_state::GameEntity;
 /// (`0x0047E8A0`) walks. The lists are row-major rectangles except
 /// `3x3Refinery`'s, which omits `(2, 1)`.
 pub fn entity_occupancy_cells(entity: &GameEntity) -> Vec<(u16, u16)> {
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return vec![(entity.position.rx(), entity.position.ry())];
     }
     entity

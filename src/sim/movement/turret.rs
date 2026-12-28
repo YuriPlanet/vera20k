@@ -166,8 +166,8 @@ pub struct UnitFacingUpdate {
 ///   Downstream risk: the aim feeds the fire-facing gate, so a modded locked
 ///   weapon would fire on VERA's aim, not native's.
 ///
-/// Recoil's separate presentation state (+3D8/+3F8) is owned by
-/// `game_entity::voxel_recoil`; it does not change aim or consume RNG.
+/// Recoil's separate presentation state (+3D8/+3F8) is owned by the
+/// `Columns.voxel_recoil` store column; it does not change aim or consume RNG.
 #[cfg(test)]
 pub(crate) fn facing_update(
     entity: &GameEntity,

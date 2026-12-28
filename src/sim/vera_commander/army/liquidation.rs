@@ -278,7 +278,7 @@ pub(super) fn fund(
         .sum::<i64>();
     let mut sites = Vec::new();
     for unit in &view.own {
-        if unit.category != crate::map::entities::EntityCategory::Structure {
+        if !unit.category.is_structure() {
             continue;
         }
         let Some(p) = profiles.get(unit.type_id) else {

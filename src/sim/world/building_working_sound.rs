@@ -29,7 +29,6 @@
 //! writes no timer.
 
 use super::{FrameEffects, SimSoundEvent};
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
@@ -189,7 +188,7 @@ pub(super) fn release_building_working_sound(
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let authored = interner

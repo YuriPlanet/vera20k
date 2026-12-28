@@ -14,7 +14,6 @@
 //! `-1..=1` and uses zero when distance is zero or non-finite.
 
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData;
 use crate::rules::locomotor_type::LocomotorKind;
@@ -87,7 +86,7 @@ const LEVEL_HEIGHT: i32 = 104;
 const BINARY_ANGLE_MAGIC: f64 = -(360.0 / (65535.0 - 1.0)) * (std::f64::consts::PI / 180.0);
 
 pub(crate) fn eligible(entity: &GameEntity, rules: &RuleSet, interner: &StringInterner) -> bool {
-    entity.category() == EntityCategory::Aircraft
+    entity.category().is_aircraft()
         && entity.is_voxel()
         && interner
             .object_type(entity.type_ref(), rules)
@@ -158,11 +157,11 @@ pub(crate) fn relative_dir(
     interner: &StringInterner,
 ) -> u16 {
     let target_raw = dir_normalized_16(index);
-    if master.category() == EntityCategory::Structure {
+    if master.category().is_structure() {
         return target_raw;
     }
     let mut source_raw = master_body_facing;
-    if master.category() == EntityCategory::Aircraft {
+    if master.category().is_aircraft() {
         if let Some(barrel) = master.barrel_facing.as_ref() {
             source_raw = barrel.current(frame);
         }

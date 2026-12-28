@@ -75,6 +75,10 @@ pub struct RulesSettings {
     /// keep their original parts and digest.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unit_rebalance: bool,
+    /// The Dropships switch. Left out while off, so stock games keep their
+    /// original parts and digest.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dropship_loadout: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub retail_pathfinding: bool,
     /// Experimental per-factory independent queues. Left out while off.
@@ -147,7 +151,7 @@ pub type AgreedIni =
 /// rules digest covers: the launch settings (Ares, Kratos, NPatch, Phobos, RA2
 /// Mode)
 /// and the player's own rule switches that match plays (`spawn_launch::start_spawn`,
-/// which leaves the Building Production Queue off). A new
+/// which leaves the Building Production Queue and Dropships off). A new
 /// VERA.INI setting that changes the digest is named here in the same change.
 pub fn agreed_ini(
     ares: crate::util::ares_launch::AresSetting,
@@ -299,6 +303,7 @@ impl RulesParts {
                 building_production_queue: false,
                 fix_original_bugs: false,
                 unit_rebalance: false,
+                dropship_loadout: false,
                 retail_pathfinding: false,
                 per_factory_queues: false,
                 production_queue_limit: None,
@@ -435,6 +440,7 @@ mod tests {
         all.building_production_queue = true;
         all.fix_original_bugs = true;
         all.unit_rebalance = true;
+        all.dropship_loadout = true;
         all.retail_pathfinding = true;
         all.per_factory_queues = true;
         all.production_queue_limit = Some(250);
@@ -445,6 +451,7 @@ mod tests {
         let mut own = crate::rules::personal_rules::PersonalRules::default();
         own.set_fix_original_bugs(true);
         own.set_unit_rebalance(true);
+        own.set_dropship_loadout(true);
         own.set_production_queue_limit(250);
         own.set_retail_pathfinding(true);
         let personal = serde_json::to_value(own).unwrap();
