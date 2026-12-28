@@ -1651,6 +1651,7 @@ fn think_with_cache(
         wants_mcv,
         gunner_seats: seats.gunners,
         rider_seats: seats.riders,
+        missing_riders: seats.missing,
         gunners_full: !seats.can_crew_new,
         repair_engineer,
         repair_carrier,

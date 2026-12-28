@@ -3229,6 +3229,7 @@ fn engineers_repair_filters_and_hunt_or_ifv_handoff() {
     let mut ifv_log = Vec::new();
     let _ = fill_carriers(
         &sim,
+        &rules,
         &ifv_view,
         &Memory::default(),
         &profiles,
@@ -3258,6 +3259,7 @@ fn engineers_repair_filters_and_hunt_or_ifv_handoff() {
     );
     let _ = fill_carriers(
         &sim,
+        &rules,
         &ifv_view,
         &Memory::default(),
         &profiles,

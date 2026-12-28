@@ -530,6 +530,7 @@ fn plan(
                 let pickup = distance_sq(eng.cell, car.cell);
                 if p.no_manual_enter
                     || p.passengers < 1
+                    || fire_team::carrier(p)
                     || !fits(sim, rules, car, eng)
                     || (walk && (pickup > 12 * 12 || p.flies || p.naval || p.speed <= 0))
                     || (!walk && (car.kind != Kind::Transport || !crosses(p)))
@@ -587,6 +588,9 @@ pub(super) fn manage_tech_ride(
         .get(car.id)
         .and_then(|e| e.passenger_role().cargo())
         .is_some_and(|cargo| cargo.passengers().contains(&ride.engineer));
+    if !loaded && !ride.loaded && profiles.get(car.type_id).is_some_and(fire_team::carrier) {
+        return;
+    }
     // Begin the sailing budget at pickup even when boarding took several turns.
     if loaded && !ride.loaded {
         ride.loaded = true;
@@ -999,7 +1003,7 @@ pub(super) fn fits_type(
     accepts(sim, rules, carrier.type_id, passenger)
 }
 
-fn accepts(sim: &Simulation, rules: &RuleSet, carrier: InternedId, passenger: InternedId) -> bool {
+pub(in super::super) fn accepts(sim: &Simulation, rules: &RuleSet, carrier: InternedId, passenger: InternedId) -> bool {
     use crate::sim::passenger::PassengerCargo;
     let Some(car) = sim.interner().object_type(carrier, rules) else {
         return false;

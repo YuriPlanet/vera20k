@@ -42,6 +42,7 @@ mod jet_repair;
 mod sorties;
 mod strikes;
 mod drone_run;
+pub(super) mod fire_team;
 pub(super) mod shipyard;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
@@ -1567,6 +1568,23 @@ pub(crate) fn think_keeping(
             _ => {}
         }
     }
+    if tuning.next_gen {
+        walkers.retain(|u| !fire_team::overrun(sim, rules, view, profiles, state, orders, u));
+    }
+    // Hold both ends of an accepted boarding trip out of routine drafts.
+    // Recovery, evasion and scripted teams already had first choice.
+    let mut assembling = Vec::new();
+    if tuning.fill_carriers && state.mode != Mode::Retreat {
+        let reserved = fire_team::assemble(sim, rules, profiles, state, orders, &walkers, view, memory, tuning);
+        walkers.retain(|unit| {
+            if reserved.contains(&unit.id) {
+                assembling.push(*unit);
+                false
+            } else {
+                true
+            }
+        });
+    }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
 
     let enemy_buildings: Vec<(u64, (u16, u16), InternedId)> = memory
@@ -2548,9 +2566,11 @@ pub(crate) fn think_keeping(
     let free: Vec<&Own> = free
         .into_iter()
         .filter(|unit| !dropping.contains(&unit.id))
+        .chain(assembling)
         .collect();
     let crewing = fill_carriers(
         sim,
+        rules,
         view,
         memory,
         profiles,
@@ -4921,6 +4941,7 @@ fn gunner_carriers(
 pub(super) struct FreeSeats {
     pub gunners: Vec<InternedId>,
     pub riders: Vec<InternedId>,
+    pub missing: Vec<(InternedId, u8)>,
     pub can_crew_existing: bool,
     pub can_crew_new: bool,
 }
@@ -4969,6 +4990,7 @@ pub(super) fn free_seats(
     let can_crew_new = !tuning.crew_plan || super::crew_plan::may_crew(carriers + 1, crewed);
     let mut gunners = Vec::new();
     let mut riders = Vec::new();
+    let mut missing = Vec::new();
     for unit in view.army().filter(|unit| can_board(state, unit)) {
         let Some(profile) = profiles.get(unit.type_id) else {
             continue;
@@ -4991,12 +5013,18 @@ pub(super) fn free_seats(
             }
             gunners.push(unit.type_id);
         } else if profile.open_topped {
+            if tuning.next_gen && tuning.crew_plan && left > 0 && fire_team::carrier(profile)
+                && near_base(view, unit.cell)
+            {
+                missing.push((unit.type_id, fire_team::missing(unit, profiles, view, state)));
+            }
             riders.extend(std::iter::repeat_n(unit.type_id, left.max(0) as usize));
         }
     }
     FreeSeats {
         gunners,
         riders,
+        missing,
         can_crew_existing,
         can_crew_new,
     }
@@ -5114,6 +5142,7 @@ fn board(army: &mut Force, profiles: &Profiles, unit: &Own, carrier: &Own) -> bo
 )]
 fn fill_carriers(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
@@ -5162,7 +5191,11 @@ fn fill_carriers(
                 && find(id).zip(find(to)).is_some_and(|(unit, carrier)| {
                     let reach = 2 * board_reach(state, carrier, unit);
                     distance_sq(unit.cell, carrier.cell) <= reach * reach
-                        && profiles.get(carrier.type_id).is_some_and(|p| !p.no_manual_enter)
+                        && profiles.get(carrier.type_id).is_some_and(|p| {
+                            !p.no_manual_enter && (p.gunner || (p.open_topped
+                                && unit.kind == Kind::Infantry
+                                && sim.can_enter_transport(rules, unit.id, carrier.id)))
+                        })
                 })
         })
         .collect();
@@ -5262,6 +5295,12 @@ fn fill_carriers(
                 if profile.gunner && !crew_room(crewed) {
                     break;
                 }
+                if left == 1 && tuning.next_gen && tuning.crew_plan && barracks && fire_team::carrier(profile) {
+                    let need = fire_team::missing(carrier, profiles, view, state);
+                    if fire_team::save_seat(sim, rules, profiles, view, carrier, state, need) {
+                        break;
+                    }
+                }
                 let mut near: Vec<(usize, &Own)> = crew
                     .iter()
                     .copied()
@@ -5275,6 +5314,11 @@ fn fill_carriers(
                 let mut tried: Vec<InternedId> = Vec::new();
                 let mut best: Option<(i128, usize, Force)> = None;
                 for (index, unit) in near {
+                    if profile.open_topped && !profile.gunner
+                        && !sim.can_enter_transport(rules, unit.id, carrier.id)
+                    {
+                        continue;
+                    }
                     if profile.gunner && planting.contains(&unit.id) {
                         continue;
                     }
@@ -5340,23 +5384,34 @@ fn fill_carriers(
     // Each goes in, its carrier stopping for it, out of the army while it is
     // at home.
     let mut crewing = Vec::new();
-    let boarding: Vec<(u64, u64)> = state
-        .boarding
-        .iter()
-        .map(|(&id, &(to, _))| (id, to))
-        .collect();
-    for (id, to) in boarding {
-        if let (Some(unit), Some(carrier)) = (find(id), find(to)) {
-            if orders.held(to) || !orders.reserve(to, Duty::Crew) { continue; }
-            orders.enter(state, &[unit], to);
-            if !orders.held(to) {
-                orders.during(Duty::Crew, |o| o.move_to(state, &[carrier], carrier.cell));
-                orders.hold(to);
+    let mut crews = BTreeMap::<u64, Vec<&Own>>::new();
+    for (&id, &(to, _)) in &state.boarding {
+        if let Some(unit) = find(id) {
+            crews.entry(to).or_default().push(unit);
+        }
+    }
+    for (to, riders) in crews {
+        let Some(carrier) = find(to) else { continue };
+        if orders.held(to) || !orders.reserve(to, Duty::Crew) {
+            continue;
+        }
+        // A single stop serves every assigned rider. Holding the vehicle
+        // after the first passenger used to silence the rest of the group.
+        if profiles.get(carrier.type_id).is_some_and(|p| p.open_topped && !p.gunner) {
+            orders.during(Duty::Crew, |o| o.enter(state, &riders, to));
+        } else {
+            orders.enter(state, &riders, to);
+        }
+        orders.during(Duty::Crew, |o| o.move_to(state, &[carrier], carrier.cell));
+        orders.hold(to);
+        for rider in &riders {
+            if state.orders.get(&rider.id).is_some_and(|o| o.kind == ENTER && o.target == to) {
+                orders.hold(rider.id);
             }
-            crewing.push(id);
-            if can_board(state, carrier) && !crewing.contains(&to) {
-                crewing.push(to);
-            }
+        }
+        crewing.extend(riders.iter().map(|unit| unit.id));
+        if can_board(state, carrier) {
+            crewing.push(to);
         }
     }
     // A carrier with seats free waits at the rally point, once and for a

@@ -135,6 +135,8 @@ pub(crate) struct Situation {
     /// without its gunner, and each seat of `OpenTopped=` ones.
     pub gunner_seats: Vec<InternedId>,
     pub rider_seats: Vec<InternedId>,
+    /// Weapons still missing from a home carrier, including riders en route.
+    pub missing_riders: Vec<(InternedId, u8)>,
     /// With `CrewPlan=`, one more `Gunner=` carrier would leave half of them
     /// or fewer empty past ten ([`super::army::free_seats`]): a new one
     /// counts empty.
@@ -1377,6 +1379,15 @@ pub(crate) fn plan_with_roster(
                     // Flying bypasses the foot quota only. Keep saving for
                     // vehicles and give waiting passengers their seats first.
                     scored.retain(|entry| entry.4);
+                    // Prefer a complementary weapon when a seat is already
+                    // being filled. A missing or locked role never stalls it.
+                    let supplies = |id| situation.missing_riders.iter().any(|&(car, need)| {
+                        need & super::army::fire_team::role(profiles, car, id) != 0
+                            && super::army::tech_rides::accepts(sim, rules, car, id)
+                    });
+                    if scored.iter().any(|e| supplies(e.2)) {
+                        scored.retain(|e| supplies(e.2));
+                    }
                 } else if enough {
                     scored.retain(|entry| {
                         build_fliers && profiles.get(entry.2).is_some_and(airborne_infantry)

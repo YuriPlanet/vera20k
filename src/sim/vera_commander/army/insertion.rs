@@ -50,6 +50,7 @@ fn available(v: &View, p: &Profiles, s: &ArmyState, u: &Own, spy: bool) -> bool 
         && !reserved(s, u.id)
         && p.get(u.type_id).is_some_and(|ty| {
             ty.passengers > 0
+                && !fire_team::carrier(ty)
                 && !ty.no_manual_enter
                 && !ty.naval
                 && ty.speed > 0
@@ -396,6 +397,9 @@ pub(super) fn manage_raids(
             .get(u.id)
             .and_then(|e| e.passenger_role().cargo())
             .is_some_and(|c| c.passengers().contains(&r.passenger));
+        if !aboard && !r.boarded && p.get(u.type_id).is_some_and(fire_team::carrier) {
+            continue;
+        }
         if r.boarded && !aboard {
             if rider.is_some() {
                 if !p.get(u.type_id).is_some_and(|p| p.flies)

@@ -1227,3 +1227,58 @@ fn repair_engineer_production_respects_the_current_fleets_crew_limit() {
         assert_eq!(next.plan.infantry.contains(&engineer), wants_engineer);
     }
 }
+
+#[test]
+fn a_held_carrier_accepts_every_assigned_rider_in_the_same_think() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::Command;
+    use crate::sim::mission::MissionType;
+    let units = crew_rules().replace("BFRT", "MobilePost");
+    let own = [
+        ("MobilePost", 14, 14),
+        ("GGI", 13, 14),
+        ("GGI", 14, 15),
+        ("GGI", 15, 14),
+    ];
+    let (rules, sim, owner, mut state, ids) = home_arena_vs(&units, &own, &FAR_TANKS);
+    for &id in &ids[1..] {
+        state.army.boarding.insert(id, (ids[0], 0));
+    }
+    let (orders, _) = think_with(&rules, &sim, owner, &state, true);
+    let mut entering = orders.iter().flatten().filter_map(|e| match e.payload {
+        Command::MegaMission {
+            entity_id,
+            mission: MissionType::Enter,
+            destination: Some(TargetKind::Entity(to)),
+            ..
+        } if to == ids[0] => Some(entity_id),
+        _ => None,
+    }).collect::<Vec<_>>();
+    entering.sort_unstable();
+    assert_eq!(entering, &ids[1..]);
+}
+
+#[test]
+fn a_home_alarm_cannot_redraft_an_assigned_open_top_crew() {
+    let units = crew_rules().replace("BFRT", "MobilePost");
+    let own = [("MobilePost", 14, 14), ("GGI", 13, 14), ("GGI", 14, 15)];
+    let (rules, sim, owner, mut state, ids) =
+        home_arena_vs(&units, &own, &[("HTNK", 18, 14)]);
+    for &id in &ids[1..] {
+        state.army.boarding.insert(id, (ids[0], 0));
+    }
+    let tuning = crate::rules::vera_ai::BrainTuning {
+        fill_carriers: true,
+        crew_plan: true,
+        deploy_infantry: true,
+        next_gen: true,
+        ..Default::default()
+    };
+    let (_, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
+    assert_eq!(next.army.boarding, state.army.boarding);
+    let disabled = units.replace("OpenTopped=yes", "OpenTopped=no\nNoManualEnter=yes");
+    let (rules, sim, owner, _, _) =
+        home_arena_vs(&disabled, &own, &[("HTNK", 18, 14)]);
+    let (_, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
+    assert!(next.army.boarding.is_empty());
+}
