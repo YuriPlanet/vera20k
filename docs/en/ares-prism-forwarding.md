@@ -37,6 +37,13 @@ PrismForwarding.EliteSupportWeapon=     ; same, elite array
 - A support beam restarts the supporter's ReloadTimer (Techno+1FC, the ammo
   reload clock) with the support weapon's `ROF=` or `PrismSupportDelay=`; its
   weapon rearm timer is untouched.
+- A support weapon draws each of `IsLaser=`, `IsRadBeam=` and
+  `IsElectricBolt=` that is set, in that order. `IsRadBeam=` uses
+  `GetBeamColor` (`Beam.Color=`, otherwise `ChronoBeamColor` for a temporal
+  warhead or `RadColor`), takes the owner's laser colour for
+  `Beam.IsHouseColor=yes`, and uses `Beam.Duration=` and `Beam.Amplitude=`;
+  `IsElectricBolt=` uses `Bolt.Color1..3=`, `IsAlternateColor=` and the Ares
+  weapon extension, draws one Main phase, and has no owning tower.
 - A tower destroyed, sold, detached, powered down, drained or warped leaves
   its network at once; a captured one leaves it unless it is a `ToAllies`
   supporter whose new owner stays allied with the chain.
@@ -53,7 +60,9 @@ PrismForwarding.EliteSupportWeapon=     ; same, elite array
   (BuildingExt `+0x10`, saved and hashed), Mi_Attack_IsPrism `100167E0`
   (hook `0x44B2FE`), AcquireSlaves `100185B0`/`10018630`,
   ValidateSupportTower `10018F10`, SetChargeDelay `10018CD0`, Update_Prism
-  `100169A0` (`0x4503F0`), FireLaser `10016490` (`0x44ABD0`) and
+  `100169A0` (`0x4503F0`), FireLaser `10016490` (`0x44ABD0`; `IsLaser=`,
+  `IsRadBeam=` and `IsElectricBolt=` go to `combat/laser.rs`,
+  `combat/radiation_beam.rs` and `combat/electric_bolt.rs`) and
   RemoveFromNetwork `10018BB0`.
 - Hooks at their owners: GetFireError `10016360` (`0x447FAE`,
   `combat/fire_error.rs`), the bullet bonus (`combat/world_fire.rs`), the
@@ -67,8 +76,6 @@ PrismForwarding.EliteSupportWeapon=     ; same, elite array
 
 ## Not covered
 
-- `IsRadBeam=` and `IsElectricBolt=` support weapons draw nothing; their
-  `Report=` and `ROF=` still apply.
 - The Hospital/Armory eviction of the Sell and ChangeOwner hooks.
 - The BuildingExt destructor's cleanup for a building removed without a
   Detach_All; the network walks skip such ids.
