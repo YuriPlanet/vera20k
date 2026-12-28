@@ -4873,14 +4873,12 @@ const CREW_RALLY_CELLS: i32 = 6;
 /// army keeps.
 const REPAIR_VALUE: i64 = 5000;
 const REPAIRERS_MOST: i64 = 3;
-/// A vehicle below this percent of its health gets mended; how far a
-/// repairer goes to one, in cells; and how far from a known enemy unit that
-/// vehicle must stand.
-// Apply the same admission limit at home, in the field and in port.
-// A vehicle already being repaired can finish the job.
+/// Admit vehicles and ships below 80% HP. Active repairs can finish.
 fn needs_repair(hp: i32, max: i32) -> bool {
     hp > 0 && i64::from(hp) * 5 < i64::from(max) * 4
 }
+
+/// How far the repairer travels and how far the patient must be from danger.
 const REPAIR_CELLS: i32 = 16;
 const REPAIR_SAFE: i32 = 6;
 /// Cells a repairer keeps behind the middle of the vehicles it follows.
