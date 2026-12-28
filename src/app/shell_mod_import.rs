@@ -34,7 +34,7 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellScale};
 use crate::ui::shell::modal::{BoxParts, Footer, ShellBox, control};
-use crate::util::mod_library::LibraryMod;
+use crate::util::mod_library::{LibraryMod, PackageKind, PreparedModule};
 use crate::util::mod_package::{ModImport, PreparedModAppend, PreparedModImport};
 use crate::util::time::{Duration, Instant};
 use vera20k_gui::shell::list::ROW_HEIGHT;
@@ -301,6 +301,7 @@ enum Work {
 /// A mod of the library on its way here.
 #[derive(Debug, Clone)]
 struct Download {
+    kind: PackageKind,
     title: String,
     length: u64,
     received: Arc<AtomicU64>,
@@ -309,6 +310,7 @@ struct Download {
 impl Download {
     fn new(offered: &LibraryMod) -> Self {
         Self {
+            kind: offered.kind,
             title: offered.title(),
             length: offered.byte_length,
             received: Arc::default(),
@@ -336,11 +338,10 @@ impl Download {
         )
     }
 
-    /// Why it did not get here. A connection that broke off keeps what has
-    /// arrived, so the player only has to press Download again.
+    /// Only ZIP downloads keep partial data for another attempt.
     fn failure(&self, error: &anyhow::Error) -> String {
         let kind = error.downcast_ref().map(std::io::Error::kind);
-        if kind == Some(std::io::ErrorKind::ConnectionAborted) {
+        if self.kind == PackageKind::Mod && kind == Some(std::io::ErrorKind::ConnectionAborted) {
             return tr_fill("VERA:GetModsStopped", &[("mod", &self.title)]);
         }
         tr_fill(
@@ -352,6 +353,7 @@ impl Download {
 
 #[derive(Debug)]
 enum Prepared {
+    Module(PreparedModule, String),
     New(PreparedModImport),
     Append {
         folder: String,
@@ -1149,6 +1151,7 @@ fn prepare_mod_import(
         return;
     };
     let mods = config.paths.mods_dir();
+    let settings_dir = config.paths.settings_dir().to_path_buf();
     let download = match &work {
         Work::Download(offered) => Some(Download::new(offered)),
         _ => None,
@@ -1172,9 +1175,25 @@ fn prepare_mod_import(
             Work::Add(plan) => Prepared::New(plan.prepare(&mods, stop)?),
             Work::Download(offered) => {
                 let open = |from| crate::app::mod_library::open_file(&offered, from);
-                Prepared::New(crate::util::mod_library::prepare(
-                    &offered, &mods, &received, stop, open,
-                )?)
+                if offered.kind == PackageKind::Mod {
+                    Prepared::New(crate::util::mod_library::prepare(
+                        &offered, &mods, &received, stop, open,
+                    )?)
+                } else {
+                    let staged = crate::util::mod_library::prepare_module(
+                        &offered,
+                        &settings_dir,
+                        &received,
+                        stop,
+                        open,
+                    )?;
+                    vera20k_app_presentation::app::ui_modules::validate_library_guest(
+                        offered.kind,
+                        &staged.bytes()?,
+                    )
+                    .map_err(anyhow::Error::msg)?;
+                    Prepared::Module(staged, offered.title())
+                }
             }
         })
     }) else {
@@ -1305,7 +1324,12 @@ pub fn poll_mod_import(
     // are done with.
     #[cfg(target_os = "android")]
     crate::util::mod_actions::clear_picked();
+    let kind = download.as_ref().map_or(PackageKind::Mod, |d| d.kind);
     let should_quit = match result.and_then(|prepared| match prepared {
+        Prepared::Module(files, title) => {
+            files.install()?;
+            Ok((title, None))
+        }
         Prepared::New(files) => Ok((files.install()?, None)),
         Prepared::Append { folder, files } => Ok((folder, Some(files.publish()?))),
     }) {
@@ -1330,6 +1354,26 @@ pub fn poll_mod_import(
                     "VERA:ModAppended",
                     &[("mod", &folder), ("count", &count.to_string())],
                 ),
+            );
+            false
+        }
+        Ok((title, None)) if kind != PackageKind::Mod => {
+            super::shell_get_mods::refresh_get_mods_page(config.game_config(), mods);
+            let key = if kind == PackageKind::Bot {
+                "VERA:GetBotAdded"
+            } else {
+                "VERA:GetCopilotAdded"
+            };
+            mod_import_notice(
+                &platform.window,
+                renderer,
+                shell_art,
+                main_menu,
+                dialogs,
+                process_assets,
+                strings,
+                settings,
+                tr_fill(key, &[("name", &title)]),
             );
             false
         }

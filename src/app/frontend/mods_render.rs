@@ -35,7 +35,7 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::menu_page::{self, MenuPageSpec};
 use crate::ui::shell::slide::ShellFrameWave;
-use crate::util::mod_library::LibraryMod;
+use crate::util::mod_library::{LibraryMod, PackageKind};
 use vera20k_gui::{NodeId, NodeSpec, Prop, Value};
 
 /// Row text inset from the row's left edge, as in the movie list, and from
@@ -85,6 +85,15 @@ fn detail_lines(row: &Listed, in_use: bool, multi_order: Option<usize>, multi_mo
     ]
 }
 
+fn library_title(offered: &LibraryMod) -> String {
+    let key = match offered.kind {
+        PackageKind::Mod => return offered.title(),
+        PackageKind::Bot => "VERA:BotChoice",
+        PackageKind::Copilot => "VERA:CopilotMenuCaption",
+    };
+    crate::i18n::tr_fill(key, &[("name", &offered.title())])
+}
+
 /// A download's size in MB: whole ones from 10 on, and never nothing.
 fn megabytes(bytes: u64) -> String {
     let size = (bytes as f64 / (1024.0 * 1024.0)).max(0.1);
@@ -109,7 +118,7 @@ fn library_lines(offered: &LibraryMod, standing: Standing) -> [Option<String>; 5
         Some(crate::i18n::tr_fill(key, &[(name, text)]))
     };
     [
-        Some(offered.title()),
+        Some(library_title(offered)),
         Some(state),
         filled("VERA:ModAuthor", "author", &offered.author),
         offered.about.clone(),
@@ -240,9 +249,21 @@ impl ModsPage<'_> {
         if self.library {
             let library = self.mods.library();
             let offered = selected.and_then(|row| library.mods().get(row));
-            let lines =
-                offered.map(|offered| library_lines(offered, Standing::of(offered, installed)));
-            return (library.empty_hint(), lines.unwrap_or_default(), None);
+            let lines = offered.map(|offered| {
+                library_lines(offered, self.mods.library().standing(offered, installed))
+            });
+            let update =
+                offered.is_some_and(|item| library.standing(item, installed) == Standing::Newer);
+            let button = if update {
+                "VERA:Update"
+            } else {
+                "VERA:Download"
+            };
+            return (
+                library.empty_hint(),
+                lines.unwrap_or_default(),
+                Some(button),
+            );
         }
         let row = selected.and_then(|row| installed.get(row));
         let order = if self.multi_mod {
@@ -279,7 +300,7 @@ impl ModsPage<'_> {
         let installed = self.mods.page()?;
         if self.library {
             let offered = self.mods.library().mods().get(index)?;
-            let mark = match Standing::of(offered, installed) {
+            let mark = match self.mods.library().standing(offered, installed) {
                 Standing::Installed => crate::i18n::tr("VERA:GetModsInstalled"),
                 Standing::Newer => crate::i18n::tr("VERA:GetModsNewer"),
                 Standing::Available | Standing::Unplayable => crate::i18n::tr_fill(
@@ -287,7 +308,7 @@ impl ModsPage<'_> {
                     &[("size", &megabytes(offered.byte_length))],
                 ),
             };
-            return Some((offered.title(), Some(mark)));
+            return Some((library_title(offered), Some(mark)));
         }
         let listed = installed.get(index)?;
         if self.multi_mod {
@@ -345,7 +366,7 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
             break;
         };
         let id = gui.id_of(child).and_then(|id| u16::try_from(id).ok());
-        if id == Some(mods_shell::MULTI_TOGGLE)
+        if (id == Some(mods_shell::MULTI_TOGGLE) || id == Some(get_mods_shell::DOWNLOAD))
             && let Some(key) = toggle_label_key.take()
         {
             // Buttons render `Prop::Label` ahead of `Prop::Text`, so update
