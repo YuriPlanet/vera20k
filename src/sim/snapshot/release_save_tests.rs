@@ -245,6 +245,42 @@ fn each_layout_named_save_resumes_and_saves_again() {
     assert!(failed.is_empty(), "these frozen saves failed: {failed:?}");
 }
 
+#[test]
+fn an_older_layout_save_loads_directly_without_manual_conversion() {
+    crate::test_fixture::on_game_stack(|| {
+        let name = "8FD1415D";
+        let original = frozen_saves::decoded(name);
+        let header = GameSnapshot::read_metadata(&original).unwrap();
+        assert!(!header.is_compatible(), "{name} is an older layout");
+        assert!(
+            SaveRepository::can_load_older(&header),
+            "{name} must be loadable without Convert"
+        );
+        let directory = TestDirectory::new("direct-older-layout-load");
+        let mut assets = theater_assets(&directory);
+        let owner = fixture_owner();
+        let main = MainRng::new(1);
+        let mut prepared = assets
+            .prepare_saved_load(|assets| {
+                StagedPlayerSave::load_for_player(&original, SimDrivers::NONE)?.prepare_world(
+                    None,
+                    &main,
+                    &owner,
+                    &TileVariantSelectorCache::default(),
+                    assets,
+                )
+            })
+            .unwrap_or_else(|error| panic!("loading {name} directly: {error}"));
+        prepared.simulation.run_commanders_idle_for_test();
+        assert_eq!(prepared.simulation.session().map_name(), "compat.map");
+        assert_eq!(
+            GameSnapshot::read_metadata(&original).unwrap().layout,
+            header.layout,
+            "the in-memory upgrade leaves the source bytes untouched"
+        );
+    });
+}
+
 /// Writes the frozen save of the layout this build writes when no frozen save
 /// holds it: the frozen save of the newest layout in the save history,
 /// converted to this one and named for it, with its line in `SHA256SUMS`.
@@ -590,8 +626,18 @@ fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
             1
         );
         assert_ne!(old_hash, current.simulation_config_hash());
-        assert!(
-            matches!(load(old_hash ^ 1), Err(PlayerSavePrepareError::Snapshot(SnapshotError::RulesMismatch { found, .. })) if found == (old_hash ^ 1))
+        let loaded_with_other_digest = load(old_hash ^ 1).expect(
+            "an ordinary single-player save loads its retained rules even when the current rules digest differs",
+        );
+        assert_eq!(
+            loaded_with_other_digest
+                .resources
+                .rules
+                .art()
+                .anim_runtime_config("COMPATGLOW")
+                .unwrap()
+                .end,
+            1
         );
         crate::util::ra2_launch::clear_override();
     });

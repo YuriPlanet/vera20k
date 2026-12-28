@@ -9,7 +9,6 @@ use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::shell_layout::{ShellLayout, load_saved_game_layout};
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::session::SessionMode;
-use crate::rules::campaign_loading::CampaignScenarioNames;
 use crate::app::persistence::SaveRepository;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -19,6 +18,7 @@ use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::render::gpu::GpuContext;
+use crate::rules::campaign_loading::CampaignScenarioNames;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::saved_file_input::BrowserInputResult;
@@ -76,7 +76,12 @@ pub fn open_load_saved_game_page(
         }
     }
     let dialog = LOAD_SAVED_GAME_PAGE.dialog;
-    super::shell_movies_credits::show_shell_page(chrome, dialogs, ShellRoute::LoadSavedGame, dialog);
+    super::shell_movies_credits::show_shell_page(
+        chrome,
+        dialogs,
+        ShellRoute::LoadSavedGame,
+        dialog,
+    );
     sounds
 }
 
@@ -215,6 +220,63 @@ mod tests {
     use super::*;
     use crate::sim::snapshot::GameSnapshot;
     use crate::ui::skirmish_shell::SavedSeedBrowserState;
+
+    #[test]
+    fn an_older_supported_layout_is_loadable_and_remains_convertible() {
+        let bytes = GameSnapshot::save_validated(
+            &crate::sim::world::Simulation::new(),
+            0,
+            0,
+            "Old campaign",
+            0,
+        );
+        let mut header = GameSnapshot::read_header(&bytes).unwrap();
+        header.layout = 0x8FD1_415D;
+        let path = PathBuf::from("older.bin");
+        let open = |mode| {
+            let entry = crate::app::persistence::SaveEntry {
+                path: path.clone(),
+                header: header.clone(),
+            };
+            SavedSeedBrowserState::open_rows(
+                mode,
+                vec![crate::app::shell_saved_games::saved_game_row(
+                    entry,
+                    5,
+                    mode,
+                    "(other version)",
+                )],
+                "Current".into(),
+                "[EMPTY SLOT]".into(),
+                9,
+                4,
+            )
+        };
+        let browser = open(SavedSeedMode::Load);
+        let row = browser.selected_entry().expect("the old save is listed");
+        assert_eq!(row.file_name.as_ref(), Some(&path));
+        assert!(
+            row.loadable,
+            "Load upgrades a supported old layout directly"
+        );
+        assert!(
+            row.migratable,
+            "Convert stays available for an explicit copy"
+        );
+        assert_eq!(row.description.display_text(), "Old campaign");
+        assert!(browser.convert_enabled());
+        let delete = open(SavedSeedMode::Delete);
+        let row = delete.selected_entry().expect("the old save is listed");
+        assert!(!row.loadable);
+        assert_eq!(row.description.display_text(), "Old campaign");
+        assert!(
+            open(SavedSeedMode::Save)
+                .entries
+                .iter()
+                .all(|row| row.file_name.is_none()),
+            "Save offers only the new slot"
+        );
+    }
 
     #[test]
     fn a_save_from_another_build_stays_listed_for_load_and_delete_but_not_loadable() {

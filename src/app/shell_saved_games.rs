@@ -57,16 +57,22 @@ pub enum SavedGameEffect {
 #[derive(Debug)]
 pub enum SaveFileWork {
     /// Show the saves again, with this one selected.
-    ListSaves { select: PathBuf },
+    ListSaves {
+        select: PathBuf,
+    },
     /// Show the slots a copy of this older save can go to.
-    ListConversionSlots { source: PathBuf },
+    ListConversionSlots {
+        source: PathBuf,
+    },
     /// Copy an older save into a slot in the current format.
     Convert {
         source: PathBuf,
         description: SeedDescription,
         target_path: Option<PathBuf>,
     },
-    Delete { file_name: PathBuf },
+    Delete {
+        file_name: PathBuf,
+    },
 }
 
 /// One input of the open browser.
@@ -333,9 +339,11 @@ pub fn saved_game_row(
     mode: SavedSeedMode,
     other_version: &str,
 ) -> SavedSeedBrowserRow<PathBuf> {
-    let loadable = entry.header.is_compatible();
+    let compatible = entry.header.is_compatible();
+    let can_upgrade = SaveRepository::can_load_older(&entry.header);
+    let loadable = compatible || (mode == SavedSeedMode::Load && can_upgrade);
     let migratable = mode == SavedSeedMode::Load && SaveRepository::can_migrate(&entry.header);
-    let description = if loadable {
+    let description = if compatible || can_upgrade {
         entry.header.description
     } else {
         format!("{} {other_version}", entry.header.description)
@@ -410,7 +418,9 @@ pub fn input(
             ActiveBrowser::MainMenu(page) => page.key(code, text),
             ActiveBrowser::InGame(menus) => menus
                 .saved_game_browser_mut()
-                .map_or_else(Vec::new, |browser| saved_file_input::key(browser, code, text)),
+                .map_or_else(Vec::new, |browser| {
+                    saved_file_input::key(browser, code, text)
+                }),
         },
         SavedGameInput::InGamePointer(down) => in_game_pointer(&mut browser, place, down),
         SavedGameInput::Results(results) => results,
@@ -504,9 +514,11 @@ fn apply_outcome(
                 effects.push(SavedGameEffect::OpenReplays);
             }
         }
-        SavedSeedOutcome::BeginConvert(source) => effects.push(SavedGameEffect::Files(
-            SaveFileWork::ListConversionSlots { source },
-        )),
+        SavedSeedOutcome::BeginConvert(source) => {
+            effects.push(SavedGameEffect::Files(SaveFileWork::ListConversionSlots {
+                source,
+            }))
+        }
         SavedSeedOutcome::Delete(file_name) => {
             let prefix = strings.label("TXT_DELETE_FILE_QUERY", "Delete this file?");
             let Some(entry) = browser.state().and_then(|browser| {

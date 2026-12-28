@@ -5,9 +5,10 @@
 //! saves that read it differently do not start or load together. A new key
 //! takes its declaration, its reader and one [`DigestPart`] at the end of
 //! [`LATER_PARTS`]. Everything else follows from that entry: the digest folds
-//! it, and a save written before it existed still loads (see
-//! [`RuleSet::matches_save_without_newest_parts`]). The inline parts stay
-//! where they are: moving one would change every digest.
+//! it, and a save written before it existed still loads; an ordinary
+//! single-player load keeps the save's retained processed rules even when the
+//! recorded digest differs. The inline parts stay where they are: moving one
+//! would change every digest.
 
 use std::hash::{Hash, Hasher};
 

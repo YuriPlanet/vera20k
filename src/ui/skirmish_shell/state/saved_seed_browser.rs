@@ -265,7 +265,7 @@ impl<I> SavedSeedBrowserState<I> {
         self.mode == SavedSeedMode::Load
             && self
                 .selected_entry()
-                .is_some_and(|row| row.file_name.is_some() && row.migratable && !row.loadable)
+                .is_some_and(|row| row.file_name.is_some() && row.migratable)
     }
 
     pub fn top(&self) -> usize {

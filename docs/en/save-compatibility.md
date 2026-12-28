@@ -1,20 +1,25 @@
 # Player save compatibility
 
 The stock desktop game supports player saves from v0.3.8 onward. A matching
-save goes through the ordinary loader. For a supported older layout, select
-the file in either load menu and choose Convert. The save dialog opens with
-the empty slot selected and the original description ready to edit. Use it
-to create a new slot, or select a compatible save and confirm the overwrite.
-Older saves stay visible for reference. Conversion backs up the original
-and selects the result in the load list. Choose Load to resume the game.
-After confirming an overwrite during conversion, the previous contents of
-the destination slot can be recovered from `saves/backups/replaced/`.
+save goes through the ordinary loader. A save in a supported older layout is
+converted to this build's layout in memory when loaded, so Load works directly
+and the original file is left untouched; the next ordinary save writes the
+current layout. Convert remains available in either load menu to write a
+separate upgraded slot: the save dialog opens with the empty slot selected and
+the original description ready to edit. Use it to create a new slot, or select
+a compatible save and confirm the overwrite. Older saves stay visible for
+reference. Conversion backs up the original and selects the result in the
+load list. After confirming an overwrite during conversion, the previous
+contents of the destination slot can be recovered from
+`saves/backups/replaced/`.
 
-Loading requires the resources used by the save. A converted save keeps
-its saved processed rules but not the old writer's rules digest: it loads
-with the rules and assets this game has, and its next ordinary save records
-the current digest. A save from a modded game should be converted with the
-same mod installed.
+Loading requires the resources used by the save. Ordinary single-player loads
+use the save's retained processed rules; the recorded rules digest is
+provenance, so a build that computes a different digest still loads the save
+and logs a warning. The offline cheat profile keeps its exact digest check.
+Converted saves record `CONVERTED_RULES_HASH`; their next ordinary save records
+the current digest. A save from a modded game should be loaded or converted
+with the same mod installed.
 
 A loaded game keeps its crates. gamemd's player load clears every CRATE and
 WCRATE overlay (`CellClass::Load`) and empties all crate slots (Map's no-init
@@ -34,8 +39,9 @@ warp-in timer, which gamemd's load clears (P103, the Chrono Legionnaire).
 Compare the source and target with `snapshot-layout --describe` to see the
 saved fields, types and enum variant order. Review their meaning too,
 since adjacent releases can share both the layout ID and description.
-A change to the rules digest needs no conversion step: converted saves
-carry `CONVERTED_RULES_HASH` and skip the comparison.
+A change to the rules digest needs no conversion step: ordinary single-player
+loads keep the save's retained processed rules even when the current digest
+differs, and converted saves carry `CONVERTED_RULES_HASH`.
 
 Every save layout has one `Writer` entry in `HISTORY` in
 [the save history](../../src/sim/snapshot/migration/history.rs). It names
