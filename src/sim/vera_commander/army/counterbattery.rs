@@ -170,6 +170,7 @@ pub(super) fn respond(
         targets.push(((std::cmp::Reverse(danger), !committed, e.hp, e.id), e, p));
     }
     targets.sort_by_key(|t| t.0);
+    let under_bombardment = targets.iter().any(|(key,_,_)| key.0.0 >= 2);
     // Resolve shots in range before assigning a distant launcher or a
     // gathering point. Do not follow a passing contact beyond weapon range.
     fleet.retain(|&ship| {
@@ -180,7 +181,8 @@ pub(super) fn respond(
             e.kind == Kind::Naval && !e.invulnerable && !sheltered.contains(&e.id)
                 && !(grabs(ship) && berths.contains_key(&e.id))
                 && distance_sq(ship.cell, e.cell) <= gun.ground_range.clamp(0, 64).pow(2)
-                && profiles.get(e.type_id).is_some_and(|q| hunter(gun, q))
+                && profiles.get(e.type_id).is_some_and(|q| hunter(gun, q)
+                    && (!under_bombardment || q.rate_vs(gun) > 0 || urgency(e,view,profiles) >= 2))
                 && same_sea(sim, ship.cell, e.cell)
         }).min_by_key(|e| (
             !profiles.get(e.type_id).is_some_and(|p|
@@ -437,14 +439,18 @@ fn a_passing_cruiser_is_a_target_and_a_friendly_carrier_gets_cover() {
     let mut probe = ArmyState::default();
     respond(&sim,r,&view,&ps,&mut probe,&mut Orders::new(view.owner,0,view.frame),&mut vec![&sub]);
     assert_eq!(probe.orders[&24].target,100);
+    view.seen[0].type_id = key("DEST");
+    view.own.push(Own { kind: Kind::Building, ..ship(99, "GACNST", 57) });
     let mut distant = view.seen[0].clone();
     distant.id = 101;
     distant.type_id = key("CARRIER");
     distant.cell = (54,40);
+    assert!(urgency(&distant, &view,&ps) >= 2);
     view.seen.push(distant);
     for name in ["SUB", "DEST", "DLPH"] {
         let hunter = ship(24, name, 38);
         let mut state = ArmyState::default();
+        state.orders.insert(hunter.id,LastOrder{kind:ATTACK,target:101,frame:view.frame-30});
         let mut orders = Orders::new(view.owner, 0, view.frame);
         respond(&sim, r, &view, &ps, &mut state, &mut orders, &mut vec![&hunter]);
         assert!(state.orders.get(&24).is_some_and(|o|o.target == 100), "{name}");
