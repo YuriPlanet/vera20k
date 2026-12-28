@@ -1415,7 +1415,7 @@ mod tests {
         for object in made
             .objects
             .iter()
-            .filter(|object| object.category == EntityCategory::Structure)
+            .filter(|object| object.category.is_structure())
         {
             let Some(entry) = catalog
                 .structures

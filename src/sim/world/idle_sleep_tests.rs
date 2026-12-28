@@ -125,6 +125,27 @@ fn every_turn_sleeping_would_skip_changes_only_the_owed_counters() {
 }
 
 #[test]
+#[should_panic(expected = "berserk")]
+fn sleep_check_catches_a_changed_inactive_berserk_timer_without_a_world_hash() {
+    let (mut sim, _) = power_plant(&rules(), true);
+    let id = 1;
+    assert!(sim.substrate.entities.apply_psychedelic(id, -3, false));
+    let (entity, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
+    let check = sim.sleep_check("idle sleep", id, entity.clone(), hot, false);
+    assert!(sim.substrate.entities.apply_psychedelic(id, -2, false));
+    super::idle_sleep::finish_sleep_check(
+        &sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.scenario_rng,
+        &sim.main_rng,
+        id,
+        check,
+        None,
+    );
+}
+
+#[test]
 fn starting_repair_wakes_the_building_with_its_visit_count() {
     use crate::sim::production::{RepairControl, toggle_repair};
     let rules = rules();

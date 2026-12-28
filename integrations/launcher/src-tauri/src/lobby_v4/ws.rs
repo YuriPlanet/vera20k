@@ -18,6 +18,36 @@ use super::{
     ActiveSession, LobbyEventsPayload, LobbyManager, GAME_QUICK_MATCH_FLAG,
 };
 
+/// The game's own lobby connection uses the same times.
+const ACK_INTERVAL: Duration = Duration::from_secs(15);
+const ACK_REPLY: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The lobby answers every ACK. One left unanswered means the connection has
+/// died, even while the socket still looks open.
+#[derive(Default)]
+pub(super) struct AckWatch {
+    pub(super) due: Option<Instant>,
+}
+
+impl AckWatch {
+    /// Later ACKs do not extend the wait for the first unanswered one.
+    pub(super) fn sent(&mut self, now: Instant) {
+        self.due.get_or_insert(now + ACK_REPLY);
+    }
+
+    pub(super) fn heard(&mut self) {
+        self.due = None;
+    }
+
+    async fn overdue(&self) {
+        match self.due {
+            Some(due) => tokio::time::sleep_until(due.into()).await,
+            None => std::future::pending().await,
+        }
+    }
+}
+
 pub fn build_events_ws_url(lobby_url: &str, after: u64) -> Result<String, String> {
     let base = normalize_lobby_url(Some(lobby_url));
     let ws_base = if let Some(rest) = base.strip_prefix("https://") {
@@ -111,6 +141,7 @@ pub(super) fn update_session_from_events(sess: &mut ActiveSession, events: &[Val
                     sess.active_match_id = Some(mid.to_string());
                 }
             }
+            "start_rejected" => sess.active_match_id = None,
             "channel_left" | "kicked" => {
                 sess.active_match_id = None;
                 sess.room_tournament = 0;
@@ -434,43 +465,41 @@ impl LobbyManager {
                 }
 
                 let ws_connect = match req_ok {
-                    Ok(r) => tokio_tungstenite::connect_async(r).await,
-                    Err(e) => Err(e),
+                    Ok(r) => tokio::select! {
+                        _ = rx.changed() => continue,
+                        connected = tokio::time::timeout(
+                            CONNECT_TIMEOUT,
+                            tokio_tungstenite::connect_async(r),
+                        ) => connected.ok().and_then(Result::ok),
+                    },
+                    Err(_) => None,
                 };
 
                 match ws_connect {
-                    Ok((ws_stream, _)) => {
+                    Some((ws_stream, _)) => {
                         backoff_secs = 5;
                         mgr.set_stream_mode(&app, "ws").await;
                         if ws_disconnected {
                             mgr.probe_again();
                         }
                         let (mut ws_tx, mut ws_rx) = ws_stream.split();
-                        let mut ack_tick = tokio::time::interval(Duration::from_secs(15));
+                        let mut ack_tick = tokio::time::interval(ACK_INTERVAL);
                         ack_tick.tick().await; // skip immediate tick
+                        let mut ack = AckWatch::default();
 
                         loop {
+                            // A slow snapshot holds up this loop. In this order, frames
+                            // that arrived meanwhile count before the silence is judged.
                             tokio::select! {
+                                biased;
                                 _ = rx.changed() => {
                                     if *rx.borrow() {
                                         let _ = ws_tx.close().await;
                                         return;
                                     }
                                 }
-                                _ = ack_tick.tick() => {
-                                    let cur = mgr.session.lock().await.as_ref().map(|s| s.cursor).unwrap_or(0);
-                                    let ack_msg = json!({ "ack": cur }).to_string();
-                                    if ws_tx.send(Message::Text(ack_msg.into())).await.is_err() {
-                                        break;
-                                    }
-                                }
-                                _ = snapshot_tick.tick() => {
-                                    if let Ok(snap) = mgr.fetch_snapshot_internal().await {
-                                        let _ = app.emit("lobby-snapshot", &snap);
-                                        mgr.maybe_probe(&app, &session_base, &rx);
-                                    }
-                                }
                                 maybe_msg = ws_rx.next() => {
+                                    ack.heard();
                                     match maybe_msg {
                                         Some(Ok(Message::Text(txt))) => {
                                             if let Ok(parsed) = serde_json::from_str::<Value>(&txt) {
@@ -497,11 +526,26 @@ impl LobbyManager {
                                         _ => {}
                                     }
                                 }
+                                _ = ack.overdue() => break,
+                                _ = ack_tick.tick() => {
+                                    let cur = mgr.session.lock().await.as_ref().map(|s| s.cursor).unwrap_or(0);
+                                    let ack_msg = json!({ "ack": cur }).to_string();
+                                    if ws_tx.send(Message::Text(ack_msg.into())).await.is_err() {
+                                        break;
+                                    }
+                                    ack.sent(Instant::now());
+                                }
+                                _ = snapshot_tick.tick() => {
+                                    if let Ok(snap) = mgr.fetch_snapshot_internal().await {
+                                        let _ = app.emit("lobby-snapshot", &snap);
+                                        mgr.maybe_probe(&app, &session_base, &rx);
+                                    }
+                                }
                             }
                         }
                         ws_disconnected = true;
                     }
-                    Err(_) => {
+                    None => {
                         // Fall back to HTTP polling during reconnect window
                         mgr.set_stream_mode(&app, "poll").await;
                         let deadline = tokio::time::Instant::now() + Duration::from_secs(backoff_secs);

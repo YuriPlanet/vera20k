@@ -494,22 +494,24 @@ fn apply_ion_blast_forces(
                                 (spiral_point(i32::from(sample)).1 as i8).wrapping_mul(2),
                             );
                         }
-                        let entity = entities.get_mut(id).unwrap();
-                        if sample > 0 {
-                            entity
-                                .foot_speed
-                                .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
+                        // Wake the object before both gates, whether or not
+                        // either lets the blast through, then release
+                        // the borrow for the rocking column call.
+                        if let Some(entity) = entities.get_mut(id) {
+                            if sample > 0 {
+                                entity
+                                    .foot_speed
+                                    .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
+                            }
                         }
                         if sample >= 0 && loaded {
-                            entity.with_rocking_slot(|rocking| {
-                                ion_blast::apply(
-                                    rocking,
-                                    blast.coord,
-                                    position,
-                                    facing,
-                                    blast.frame,
-                                );
-                            });
+                            entities.apply_ion_blast_rocking(
+                                id,
+                                blast.coord,
+                                position,
+                                facing,
+                                blast.frame,
+                            );
                         }
                     }
                 }

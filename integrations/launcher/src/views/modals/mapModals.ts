@@ -103,6 +103,9 @@ import {
 import type { OnlineAuthTab } from "./authAndPlayerModals";
 import { closeModal, createModalSession, openModal, refreshActiveModal, setActiveModalCleanup } from "./modalHost";
 
+// What the game's own password box accepts, so players can also join from there.
+const ROOM_PASSWORD_PATTERN = '[\\x21-\\x2B\\x2D-\\x3A\\x3C-\\x7E]{1,8}';
+
 export interface MapModalsDeps extends Omit<OnlineMapDownloadHooks, "closeModal" | "refreshActiveModal"> {
   applyLobbyEvents: (payload: LobbyEventsPayload) => void;
   enterRoom: (r: RoomSummary, asSpec: boolean) => void;
@@ -1048,7 +1051,8 @@ export function createMapModals(rawDeps: MapModalsDeps) {
           <div class="room-access">
             <label for="cr-ranked"><input type="checkbox" id="cr-ranked" checked />${esc(m.rankedCheck)}</label>
             <label for="cr-private"><input id="cr-private" type="checkbox" />${esc(playText('privateRoom'))}</label>
-            <input id="cr-pass" type="password" class="sc-input" autocomplete="new-password" placeholder="${esc(tr().onlineUi.passwordLabel)}" aria-label="${esc(tr().onlineUi.passwordLabel)}" disabled hidden />
+            <input id="cr-pass" type="password" class="sc-input" autocomplete="new-password" placeholder="${esc(tr().onlineUi.passwordLabel)}" aria-label="${esc(tr().onlineUi.passwordLabel)}" pattern="${ROOM_PASSWORD_PATTERN}" title="${esc(playText('roomPasswordHint'))}" aria-describedby="cr-pass-hint" disabled hidden />
+            <small id="cr-pass-hint" hidden>${esc(playText('roomPasswordHint'))}</small>
           </div>
         </form>
         <div class="dialog-actions">
@@ -1059,8 +1063,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     `);
     const privateRoom = root.querySelector<HTMLInputElement>('#cr-private')!;
     const passwordEntry = root.querySelector<HTMLInputElement>('#cr-pass')!;
+    const passwordHint = root.querySelector<HTMLElement>('#cr-pass-hint')!;
     privateRoom.onchange = () => {
-      passwordEntry.hidden = passwordEntry.disabled = !privateRoom.checked;
+      passwordEntry.hidden = passwordEntry.disabled = passwordHint.hidden = !privateRoom.checked;
       passwordEntry.required = privateRoom.checked;
       if (privateRoom.checked) passwordEntry.focus();
       else passwordEntry.value = '';

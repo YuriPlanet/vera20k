@@ -38,7 +38,11 @@ enum Split {
 }
 
 fn rules() -> RuleSet {
-    RuleSet::from_ini(&clear_ground_ini(
+    expansion_rules("", "")
+}
+
+fn expansion_rules(factory: &str, vehicle: &str) -> RuleSet {
+    RuleSet::from_ini(&clear_ground_ini(&format!(
         "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=10\n\
          [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
          [Countries]\n0=Americans\n1=Russians\n\
@@ -49,10 +53,10 @@ fn rules() -> RuleSet {
          [NACNST]\nStrength=1000\nCost=2500\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
          [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
          [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
-         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
-         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n\
+         [NAWEAP]\n{factory}Strength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [SMCV]\n{vehicle}Strength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n\
          [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nOwner=Americans,Russians\nHarvester=yes\nTechLevel=1\n",
-    ))
+    )))
     .unwrap()
 }
 
@@ -705,6 +709,22 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
         assert_eq!(island_ore::reserve(&sim, &rules, &view, &state.memory, &profiles,
             &mut state.army, &mut waiting, &[&busy]), None);
         assert!(waiting.held(mcv));
+        // An engineer walking up the ramp still has an empty carrier.
+        // Wait for that ferry instead of deploying at the factory.
+        let mut reserved = state.army.clone();
+        reserved.tech_ride = Some(crate::sim::commander_state::TechRide {
+            carrier: ship,
+            engineer: 900,
+            target: 901,
+            since: 7160,
+            loaded: false,
+            returning: false,
+        });
+        let mut waiting = super::Orders::new(owner, 7180, 7180);
+        assert_eq!(island_ore::reserve(&sim, &rules, &view, &state.memory, &profiles,
+            &mut reserved, &mut waiting, &[view.unit(ship).unwrap()]), None);
+        assert!(waiting.held(mcv));
+        assert!(waiting.groups().is_empty());
         let mut orders = super::Orders::new(owner, 7200, 7200);
         assert_eq!(island_ore::reserve(&sim, &rules, &view, &state.memory, &profiles,
             &mut state.army, &mut orders, &[view.unit(ship).unwrap()]), Some(ship));
@@ -741,7 +761,92 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
                 assert!(matches!(command, Command::UnloadPassengers { .. }));
             } else {
                 assert!(matches!(command, Command::Move { .. }));
+                // A long crossing can take more than 600 frames on one order.
+                // Reserve only while the craft is still heading to this outpost.
+                view.frame = 7230;
+                let craft = view.own.iter_mut().find(|u| u.id == ship).unwrap();
+                craft.cell = (goal.0 - 8, goal.1);
+                craft.mission = Some(crate::rules::mission_data::MissionType::Move);
+                let arriving = |sim: &Simulation, view: &View| {
+                    super::arriving(sim, &rules, view, &state.memory, &profiles, &state.army)
+                };
+                assert_eq!(arriving(&sim, &view), Some(goal));
+                view.frame += 30;
+                assert_eq!(arriving(&sim, &view), None);
+                let steer = |sim: &mut Simulation, (x, y)| {
+                    sim.entity_mut_for_test(ship).unwrap().navigation.set_nav_com_for_test(Some(
+                        crate::sim::components::NavTargetRef::cell(x, y),
+                    ));
+                };
+                steer(&mut sim, (20, 28));
+                assert_eq!(arriving(&sim, &view), None);
+                steer(&mut sim, goal);
+                view.frame = 8000;
+                assert_eq!(arriving(&sim, &view), Some(goal));
             }
         }
     }
+}
+
+#[test]
+fn inland_extensions_keep_a_legal_destination_and_deploy_on_arrival() {
+    let yard = (118, 151);
+    let east = (133, 155);
+    let west = (102, 146);
+    let stop = |at, prior, blocked| super::inland_stop(yard, at, Some(prior), |p| p != blocked);
+    assert_eq!(stop((113, 156), east, west), Some(east));
+    assert_eq!(stop((113, 156), east, east), None);
+    assert_eq!(stop(west, east, east), Some(west));
+    assert_eq!(stop(yard, (86, 130), west), None);
+}
+
+#[test]
+fn inland_mcv_ignores_a_drifting_center_after_a_short_route_turn() {
+    let rules = expansion_rules("Grinding=yes\n", "Prerequisite=NAWEAP\n");
+    let (mut sim, owner, _, _) = arena(&rules, Split::Channel);
+    let id = sim
+        .spawn_object("SMCV", "Russians", 14, 31, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let mut state = super::ArmyState::default();
+    let mut tuning = tuning(false);
+    tuning.next_gen = true;
+    let run = |view: &View, state: &mut super::ArmyState| {
+        let mut orders = super::Orders::new(owner, 1, view.frame);
+        super::manage_mcv(
+            &sim,
+            view,
+            &Default::default(),
+            &profiles,
+            &rules,
+            &tuning,
+            None,
+            state,
+            &mut orders,
+            None,
+            true,
+            &mut vec![],
+        );
+    };
+    run(&view, &mut state);
+    let goal = super::super::decode_cell_key(state.orders[&id].target);
+    assert!(
+        super::distance_sq(YARD, goal) >= 144,
+        "goal {goal:?} yard {:?} grinders {}",
+        super::inland_anchor(&sim, &rules, &view),
+        super::mcv_grinders(&rules, rules.object("SMCV").unwrap(), true).count()
+    );
+    view.base_center = (25, 40);
+    view.frame += 30;
+    state.orders.get_mut(&id).unwrap().target = super::super::cell_key((14, 32));
+    run(&view, &mut state);
+    assert_eq!(
+        super::super::decode_cell_key(state.orders[&id].target),
+        goal
+    );
+    view.own.iter_mut().find(|u| u.id == id).unwrap().cell = goal;
+    view.frame += 30;
+    run(&view, &mut state);
+    assert_eq!(state.orders[&id].kind, super::super::DEPLOY_MCV);
 }

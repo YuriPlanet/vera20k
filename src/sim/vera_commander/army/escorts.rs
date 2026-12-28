@@ -1,24 +1,64 @@
-//! Keep nearby combat vehicles with each firing ground launcher.
-//! The normal march takes them along again when the battery moves.
+//! Keep the screen close to mobile batteries, including during approach.
 use super::*;
 
-pub(super) fn cover(
+fn battery(p: &Profile) -> bool {
+    !p.flies
+        && p.hits_land
+        && !p.only_submerged
+        && matches!(p.kind, Kind::Vehicle | Kind::Naval)
+        && p.ground_range
+            >= if p.naval {
+                crate::sim::ai_tower_caps::SIEGE_RANGE
+            } else {
+                8
+            }
+        && p.rate_vs_buildings() > 0
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the advancing group, its siege assignments and destination"
+)]
+pub(super) fn advance(
     sim: &Simulation,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     group: &[&Own],
-    firing: &[u64],
+    firing: &BTreeMap<u64, tactics::Siege>,
+    goal: (u16, u16),
 ) {
-    // Share a single reserve across the battery. Keep a third of the
-    // mobile line free to advance even if several launchers are threatened.
-    let firing: BTreeSet<_> = firing.iter().copied().collect();
+    use tactics::Siege;
+    // Guns clearing occupied buildings have first pick of nearby escorts.
+    // The other batteries still need a screen that travels with them.
+    let mut guns = Vec::new();
+    for &u in group {
+        if !matches!(u.kind, Kind::Vehicle | Kind::Naval) || u.docked || u.deploy_transitioning {
+            continue;
+        }
+        let Some(p) = fighting_profile(profiles, u) else {
+            continue;
+        };
+        let (moving, pinned) = match firing.get(&u.id) {
+            Some(Siege::Unscreened) => continue,
+            Some(Siege::ClearingGarrison) => (false, true),
+            Some(Siege::Firing) => (false, false),
+            None if orders.held(u.id) || u.deployed || p.speed <= 0 || !battery(p) => continue,
+            None => (true, false),
+        };
+        guns.push((u, p, moving, pinned));
+    }
+    if guns.is_empty() {
+        return;
+    }
+    guns.sort_by_key(|&(_, _, moving, pinned)| (!pinned, moving));
+
     let mut candidates = BTreeMap::new();
     let mut line = 0;
     for &u in group {
-        if u.kind != Kind::Vehicle
-            || firing.contains(&u.id)
+        if !matches!(u.kind, Kind::Vehicle | Kind::Naval)
+            || firing.contains_key(&u.id)
             || orders.held(u.id)
             || u.docked
             || u.deployed
@@ -28,7 +68,8 @@ pub(super) fn cover(
         }
         if let Some(p) = fighting_profile(profiles, u)
             && p.speed > 0
-            && p.ground_range < 8
+            && !battery(p)
+            && (p.naval || p.ground_range < 8)
             && p.repair_range == 0
             && (p.hits_ground() || p.hits_air())
         {
@@ -39,24 +80,21 @@ pub(super) fn cover(
             line += 1usize;
         }
     }
-    let mut reserve = line * 2 / 3;
-    if reserve == 0 {
+    if line == 0 {
         return;
     }
+    // Except at the occupied building, leave a third of the mobile line
+    // free. A lone escort still protects its launcher.
+    let quota = |available: usize| (available * 2 / 3).max(available.min(1));
+    let mut reserve = quota(line);
     let contacts = super::super::view::ContactGrid::new(
         view.contacts()
             .filter(|e| e.kind.fights() && !e.invulnerable && e.hp > 0),
     );
-    for &gun in group
-        .iter()
-        .filter(|u| u.kind == Kind::Vehicle && firing.contains(&u.id))
-    {
-        if reserve == 0 {
+    for (gun, launcher, moving, pinned) in guns {
+        if !pinned && reserve == 0 {
             break;
         }
-        let Some(launcher) = profiles.get(gun.type_id) else {
-            continue;
-        };
         let (x, y) = gun.cell;
         let lo = (x.saturating_sub(8), y.saturating_sub(8));
         let hi = (x.saturating_add(8), y.saturating_add(8));
@@ -64,7 +102,11 @@ pub(super) fn cover(
             .range(lo..=hi)
             .filter(|(cell, _)| distance_sq(**cell, gun.cell) <= 8 * 8)
             .flat_map(|(_, units)| units.iter().copied())
-            .filter(|(u, _)| !orders.held(u.id));
+            .filter(|(u, _)| !orders.held(u.id) && can_follow(sim, profiles, u, gun));
+        let mut guards = guards.peekable();
+        if guards.peek().is_none() {
+            continue;
+        }
         // Resolve the attackers once per launcher, nearest first. A guard
         // only needs the first threat its weapon can actually reach.
         let mut threats: Vec<_> = contacts
@@ -96,9 +138,18 @@ pub(super) fn cover(
                 u.id,
             )
         });
-        let incoming = threats.len();
-        let count = reserve.min(ready.len()).min((1 + incoming).max(2));
-        reserve -= count;
+        let count = if pinned {
+            ready.len()
+        } else {
+            reserve.min(ready.len()).min((1 + threats.len()).max(2))
+        };
+        if pinned {
+            line -= count;
+            reserve = quota(line);
+        } else {
+            reserve -= count;
+        }
+        let mut moving_to = BTreeMap::new();
         for (u, p, threat) in ready.into_iter().take(count) {
             // Earlier escorts and the advancing force share this damage budget.
             let shot = threat.and_then(|(enemy, damage)| {
@@ -111,11 +162,9 @@ pub(super) fn cover(
             if let Some((enemy, damage)) = shot {
                 orders.assign_damage(enemy, damage);
                 orders.attack(state, &[u], enemy);
-            } else if distance_sq(u.cell, gun.cell) > 9
-                && let Some(reach) = reach_of(sim, profiles, u)
-                && let Some(cell) = reach_cell(sim, reach, toward(gun.cell, u.cell, 2), 1)
-            {
-                orders.move_to(state, &[u], cell);
+            } else if let Some(cell) = station(sim, profiles, u, gun, moving.then_some(goal)) {
+                moving_to.entry(cell).or_insert_with(Vec::new).push(u);
+                continue;
             } else if state
                 .orders
                 .get(&u.id)
@@ -127,5 +176,90 @@ pub(super) fn cover(
             }
             orders.hold(u.id);
         }
+        // A shared move lets the ordinary formation planner spread escorts
+        // instead of having them compete for one destination.
+        for (cell, escorts) in moving_to {
+            orders.move_to(state, &escorts, cell);
+            for escort in escorts {
+                orders.hold(escort.id);
+            }
+        }
+    }
+}
+
+/// A nearby unit across a channel or under a bridge cannot follow a gun
+/// just because the two are close on the map.
+fn can_follow(sim: &Simulation, profiles: &Profiles, escort: &Own, gun: &Own) -> bool {
+    if escort.kind != gun.kind {
+        return false;
+    }
+    if gun.kind == Kind::Naval {
+        return counterbattery::same_sea(sim, escort.cell, gun.cell);
+    }
+    let Some(reach) = reach_of(sim, profiles, escort) else {
+        return false;
+    };
+    let Some(map) = sim.zone_grid().and_then(|g| g.map_for(reach.zone())) else {
+        return false;
+    };
+    let layer = if gun.on_bridge {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    map.zone_at(gun.cell.0, gun.cell.1, layer) == reach.component()
+}
+
+/// Stay within a few cells of the launcher. Stop a previous attack or
+/// march once in position, before it carries the escort into the target.
+fn station(
+    sim: &Simulation,
+    profiles: &Profiles,
+    escort: &Own,
+    gun: &Own,
+    goal: Option<(u16, u16)>,
+) -> Option<(u16, u16)> {
+    let reach = if escort.kind == Kind::Naval {
+        reach_at(sim, MovementZone::Water, escort.cell)?
+    } else {
+        reach_of(sim, profiles, escort)?
+    };
+    if goal.is_none() && distance_sq(escort.cell, gun.cell) <= 9 {
+        return None;
+    }
+    let near = toward(gun.cell, goal.unwrap_or(escort.cell), 2);
+    let map = sim.zone_grid()?.map_for(reach.zone())?;
+    let slot = if gun.on_bridge
+        && map.zone_at(near.0, near.1, MovementLayer::Bridge) == reach.component()
+    {
+        near
+    } else {
+        reach_cell(sim, reach, near, if goal.is_some() { 2 } else { 1 })?
+    };
+    (goal.is_none() || distance_sq(escort.cell, slot) > 4).then_some(slot)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn batteries_follow_weapon_profiles_on_land_and_water() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let r = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(r, 7, 64);
+    sim.intern_rule_type_ids(r);
+    sim.resolve_type_handles(r);
+    let ps = Profiles::new(sim.interner(), r);
+    for name in [
+        "SREF", "V3", "TELE", "DRED", "CARRIER", "BSUB", "DEST", "HTNK",
+    ] {
+        let p = ps.get(sim.interner().get(name).unwrap()).unwrap();
+        assert_eq!(
+            battery(p),
+            !matches!(name, "DEST" | "HTNK"),
+            "{name} range {} vs buildings {}",
+            p.ground_range,
+            p.rate_vs_buildings()
+        );
     }
 }

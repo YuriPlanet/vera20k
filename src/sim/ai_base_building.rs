@@ -754,8 +754,117 @@ fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
         })
 }
 
-/// GAROBO is in the generic base plan even without a use for Robot
-/// Tanks. Require a planned purchase or an existing robot even on islands.
+/// The commander may already have replaced a destroyed lab or radar
+/// through a second plan node. Keep both slots available after another loss.
+pub(crate) fn redundant_tech(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    house: &crate::sim::house_state::HouseState,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> bool {
+    if !house.plays_commander()
+        || !house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|t| t.next_gen)
+        || !(rules.is_build_tech(&ty.id)
+            || rules
+                .build_radar_types
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&ty.id)))
+        || !crate::sim::ai_tech_sites::is_tech_building(ty)
+        || ty.helipad
+        || ty.number_of_docks > 1
+        || ty.power > 0
+        || ty.cloning
+        || ty.ore_purifier
+        || ty.factory_plant
+        || ty.secret_lab().enabled()
+        || ty.infantry_gain_self_heal != 0
+        || ty.units_gain_self_heal != 0
+        || ty.infantry_absorb
+        || ty.unit_absorb
+        || ty.sensors
+        || ty.produce_cash_amount > 0
+        || ty.super_weapon_per_building
+        || ty.sensor_array
+        || ty.psychic_detection_radius > 0
+    {
+        return false;
+    }
+    let Some(key) = interner.get(&ty.id) else {
+        return false;
+    };
+    substrate
+        .entities
+        .owned_ids(owner, EntityCategory::Structure)
+        .iter()
+        .any(|&id| {
+            substrate
+                .entities
+                .get_with_core(id)
+                .is_some_and(|(e, core)| {
+                    e.type_ref() == key && core.is_alive() && !core.status().in_limbo()
+                })
+        })
+}
+
+fn supplies_prerequisite(
+    rules: &RuleSet,
+    site: i32,
+    entry: crate::rules::prerequisite::Prerequisite,
+) -> bool {
+    use crate::rules::prerequisite::Prerequisite;
+    let center = Prerequisite::Building(site);
+    if rules.ares_form() && let Some(group) = rules.ares_prerequisite_group(entry) {
+        return group.members().contains(&center);
+    }
+    match entry {
+        Prerequisite::Group(group) => rules.prerequisite_list(group).contains(&center),
+        _ => entry == center,
+    }
+}
+
+impl crate::sim::house_state::HouseState {
+    /// Both planners see the same vehicle index. Match it to a center
+    /// the yard actually intends to build, including an order in progress.
+    pub fn planned_robot_center(
+        &self,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        vehicle: &ObjectType,
+    ) -> Option<i32> {
+        let current = self.ai_production().building_choice();
+        let planned = self.base_plan().nodes().iter()
+            .filter(|node| node.retry_count < crate::sim::commander_state::FAILED_SITES)
+            .map(|node| node.type_or_control);
+        std::iter::once(current).chain(planned)
+            .filter_map(|index| rules.building_type_at(index))
+            .filter(|ty| ty.powers_unit.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(&vehicle.id)))
+            .filter(|ty| crate::sim::production::owns_prerequisites(entities, interner, rules, self, ty))
+            .min_by_key(|ty| {
+                // Prefer a site that unlocks production. A captured or
+                // independently built vehicle can need power without it.
+                let site = ty.base_plan_type_index;
+                let unlocks = vehicle.ares_prerequisite_lists().any(|list| {
+                    let provides = |entry| supplies_prerequisite(rules, site, entry);
+                    list.iter().copied().any(provides) && list.iter().all(|&entry| {
+                        provides(entry) || crate::sim::production::prerequisite_on_map(
+                            entities, interner, rules, self, entry,
+                        )
+                    })
+                });
+                (site != current, !unlocks, rules.cost_of_with(ty, Some(self)), site)
+            })
+            .map(|ty| ty.base_plan_type_index)
+    }
+}
+
+/// A dedicated control center waits until its amphibious tank is
+/// planned, in production or already owned. Keep other base roles open.
 fn defer_robot_center(
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
@@ -764,24 +873,51 @@ fn defer_robot_center(
     owner: InternedId,
     ty: &ObjectType,
 ) -> bool {
-    if !ty.id.eq_ignore_ascii_case("GAROBO")
-        || !ty.powers_unit.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("ROBO"))
-        || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+    use crate::rules::locomotor_type::MovementZone;
+    let Some(name) = ty.powers_unit.as_deref() else { return false };
+    if !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        || !crate::sim::ai_tech_sites::is_tech_building(ty)
+        || ty.power > 0 || ty.radar || ty.spy_sat || ty.cloning || ty.factory_plant
+        || ty.ore_purifier || ty.produce_cash_amount > 0 || rules.is_build_tech(&ty.id)
+        || crate::sim::superweapon::type_super_weapons(ty).next().is_some()
     {
         return false;
     }
     let Some(commander) = house.vera_commander() else { return false };
-    let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, "ROBO") else { return false };
-    if commander.plan().unit.contains(&index)
-        || house.ai_unit_choices().get(UnitChoiceKind::Unit) == index
+    let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, name) else { return false };
+    let Some(vehicle) = rules.type_array_at(ObjectCategory::Vehicle, index) else { return false };
+    if !vehicle.powered_unit || vehicle.naval || vehicle.harvester || vehicle.speed <= 0
+        || vehicle.land_targeting == 1 || ground_reach(rules, vehicle) == 0
+        || !matches!(vehicle.movement_zone, MovementZone::Amphibious
+            | MovementZone::AmphibiousCrusher | MovementZone::AmphibiousDestroyer)
     {
         return false;
     }
-    !substrate.entities.owned_ids(owner, EntityCategory::Unit).iter().any(|&id| {
-        substrate.entities.get(id).is_some_and(|unit| {
-            interner.resolve(unit.type_ref()).eq_ignore_ascii_case("ROBO")
-        })
-    })
+    // A lab needed by the tank may itself depend on the center.
+    // Waiting for the tank order here would block both indefinitely.
+    let supplies = |entry| supplies_prerequisite(rules, ty.base_plan_type_index, entry);
+    if house.base_plan().nodes().iter().any(|node| {
+        if node.type_or_control == ty.base_plan_type_index {
+            return false;
+        }
+        let Some(other) = rules.building_type_at(node.type_or_control) else { return false };
+        other.ares_prerequisite_lists().any(|list| list.iter().copied().any(supplies))
+            && node_building(substrate, owner, node).is_none()
+            && !crate::sim::production::owns_prerequisites(
+                &substrate.entities, interner, rules, house, other,
+            )
+    }) {
+        return false;
+    }
+    let needed = commander.plan().unit.contains(&index)
+        || house.ai_unit_choices().get(UnitChoiceKind::Unit) == index
+        || substrate.entities.owned_ids(owner, EntityCategory::Unit).iter().any(|&id| {
+            substrate.entities.get(id).is_some_and(|unit| {
+                interner.resolve(unit.type_ref()).eq_ignore_ascii_case(&vehicle.id)
+            })
+        });
+    !needed || house.planned_robot_center(&substrate.entities, interner, rules, vehicle)
+        != Some(ty.base_plan_type_index)
 }
 
 /// A fixed upgrade order keeps its host address while the building is
@@ -918,6 +1054,13 @@ fn node_is_open_in_plan(
     node: &BasePlanNode,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
+    if let Some(ty) = rules.building_type_at(node.type_or_control)
+        && houses.get(&owner).is_some_and(|house| {
+            redundant_tech(substrate, interner, house, rules, owner, ty)
+        })
+    {
+        return false;
+    }
     if let Some(ready) =
         planned_upgrade_ready(substrate, interner, houses, rules, owner, index, node)
     {
@@ -1278,7 +1421,7 @@ pub(crate) fn choose_building(
         owner,
         -1,
         registry,
-        Some(type_tech_levels),
+        Some((type_tech_levels, power_states)),
     ) else {
         ai_observation::record_transition(owner, "building", "no_open_plan_node", None, 0, 0, 0);
         return;
@@ -1298,7 +1441,7 @@ pub(crate) fn choose_building(
             owner,
             -1,
             registry,
-            Some(type_tech_levels),
+            Some((type_tech_levels, power_states)),
         ) else {
             ai_observation::record_transition(
                 owner,
@@ -2028,7 +2171,34 @@ fn power_plant_to_splice(
             _ => index(plants.nod_advanced_power.as_deref())
                 .filter(|&advanced| {
                     rules.building_type_at(advanced).is_some_and(|advanced| {
-                        if rules.fixes_original_ai_advanced_power() {
+                        let commander = houses.get(&owner).filter(|house| {
+                            house.plays_commander()
+                                && house
+                                    .ai_rules(rules)
+                                    .vera_brain_tuning()
+                                    .is_some_and(|t| t.power_margin)
+                        });
+                        if commander.is_some_and(|house| {
+                            use crate::sim::ai_buildable::{CountryBuildMasks, candidate_allowed};
+                            let country = interner.resolve(house.house_type_id());
+                            advanced.power <= 0
+                                || (advanced.naval && !house.ai_production().naval_allowed())
+                                || !candidate_allowed(
+                                    advanced,
+                                    CountryBuildMasks::for_country(rules, country),
+                                    side,
+                                    session.game_options().super_weapons,
+                                    rules,
+                                )
+                                || house.base_plan().nodes().iter().any(|node| {
+                                    node.type_or_control == advanced.base_plan_type_index
+                                        && node.retry_count
+                                            >= crate::sim::commander_state::FAILED_SITES
+                                })
+                        }) {
+                            return false;
+                        }
+                        if rules.fixes_original_ai_advanced_power() || commander.is_some() {
                             can_splice_advanced_power(
                                 entities,
                                 interner,
@@ -2053,7 +2223,8 @@ fn power_plant_to_splice(
     }
 }
 
-/// Under [`RuleSet::fixes_original_ai_advanced_power`]: whether house `owner`
+/// For a commander maintaining a power reserve or a game with the original
+/// advanced power fix enabled, check whether house `owner`
 /// owns every `Prerequisite=` of `advanced` ([`prerequisites_satisfied`]) and
 /// can legally construct `advanced` (tech level, country/owner gates, build
 /// limits, and NPatch limits), falling back to `NodRegularPower=` otherwise so
@@ -2398,7 +2569,22 @@ fn exit_building_placement(
     let commander = house.plays_commander();
     let player_rules = house.commander_uses_player_rules(policy);
     // A replay of recorded actions takes the site its commander chose.
+    // Reserve an impossible site in the recorded decision for a placement
+    // retry. Playback does not run the live commander.
+    use crate::sim::computer_inputs::HOLD_SITE as HOLD;
     let Some(site) = sim.computer_site(rules, owner, product, |sim| {
+        // A capture or another yard can finish the same technology after
+        // production started. Record the refusal like any other failed site.
+        if !module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+        ) && redundant_tech(
+            &sim.substrate, &sim.interner, &sim.houses[&owner], rules, owner, ty,
+        ) {
+            return None;
+        }
         // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall built by a
         // `TechWalls=` house locks strictly to its planned ring cell beside a live
         // building of its own; otherwise it is abandoned instead of falling back to
@@ -2426,6 +2612,20 @@ fn exit_building_placement(
         let vera_site = if locked_wall_site.is_some() {
             None
         } else {
+            let house = &sim.houses[&owner];
+            let brain = house.vera_commander();
+            let reservation = brain
+                .and_then(|s| s.outpost_refinery)
+                .filter(|r| {
+                    crate::sim::commander_bridge::stationary_refinery(ty)
+                        && r.product.is_none_or(|p| p == product)
+                        && !module_claims(
+                            &sim.houses,
+                            &sim.ext_modules,
+                            owner,
+                            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+                        )
+                });
             let ore_site = refinery_ore_site(
                 sim.playfield_bounds(),
                 sim.object_placement_scope_depth(),
@@ -2441,26 +2641,52 @@ fn exit_building_placement(
                 owner,
                 ty,
                 crate::sim::ai_ore_sites::SITE_MIN_VALUE,
+                reservation.map(|r| r.goal),
             );
+            if let Some(trip) = reservation
+                && ore_site.is_none()
+            {
+                let blocked = !house.ai_production().queued_buildings().is_empty()
+                    || brain
+                        .and_then(|s| s.wanted_building)
+                        .and_then(|i| rules.building_type_at(i))
+                        .is_some_and(|t| !t.refinery);
+                let age = sim.session.battle_frame().checked_sub(trip.since);
+                if blocked || age.is_none_or(|frames| frames >= 1200) {
+                    return None;
+                }
+                return Some(HOLD);
+            }
             // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
             // AI's commander plays puts a tech building where it is safest from what
             // it knows (`sim::ai_tech_sites`).
             ore_site.or_else(|| {
-                crate::sim::ai_tech_sites::tech_site(
-                    sim.playfield_bounds(),
-                    sim.object_placement_scope_depth(),
-                    &sim.substrate,
-                    &sim.interner,
-                    &sim.terrain_objects,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &sim.house_alliances,
-                    &sim.houses,
-                    &sim.map,
+                let test = OpenSiteTest {
+                    bounds: sim.playfield_bounds(),
+                    placement_depth: sim.object_placement_scope_depth(),
+                    substrate: &sim.substrate,
+                    interner: &sim.interner,
+                    terrain_objects: &sim.terrain_objects,
+                    session: &sim.session,
+                    debug_tools: &sim.debug_tools,
+                    alliances: &sim.house_alliances,
+                    houses: &sim.houses,
+                    map: &sim.map,
+                    terrain: sim.map.resolved_terrain.as_ref()?,
                     rules,
                     owner,
                     ty,
-                )
+                };
+                gap_site(&test, &sim.power_states, &sim.ext_modules)
+                    .or_else(|| {
+                        let control = !module_claims(
+                            test.houses,
+                            &sim.ext_modules,
+                            owner,
+                            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+                        );
+                        crate::sim::ai_tech_sites::tech_site(&test, control)
+                    })
             })
         };
         if let Some(open) = vera_site
@@ -2586,6 +2812,9 @@ fn exit_building_placement(
     }) else {
         return BuildingExit::Failed;
     };
+    if site == HOLD {
+        return BuildingExit::TryLater;
+    }
     // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a tech wall that
     // would stand, or fill, at the door or dock of a building that came
     // beside its ring first is dropped.
@@ -2810,7 +3039,6 @@ fn open_site(
         provider_bounds,
     );
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
-    let name = interner.resolve(owner);
     let search = |anchor: (u16, u16), max_reach: i32| {
         if anchor == (0, 0) {
             return None;
@@ -2848,7 +3076,7 @@ fn open_site(
         let category = provider.category();
         if status.in_limbo()
             || status.is_dying()
-            || (category != EntityCategory::Structure && !has_mobile)
+            || (!category.is_structure() && !has_mobile)
         {
             return None;
         }
@@ -2864,7 +3092,7 @@ fn open_site(
             session,
             alliances,
             rules,
-            name,
+            owner,
         ) {
             return None;
         }
@@ -2872,7 +3100,7 @@ fn open_site(
         if anchor == center {
             return None;
         }
-        let (w, h) = if category == EntityCategory::Structure {
+        let (w, h) = if category.is_structure() {
             provider_type.foundation.dimensions()
         } else {
             (1, 1)
@@ -3023,6 +3251,227 @@ impl OpenSiteTest<'_> {
     }
 }
 
+/// An asset counts once, only when the new field finishes concealing
+/// all cells of its foundation that are still exposed.
+struct ExposedBuilding {
+    cells: Vec<(i32, i32)>,
+    cost: i32,
+}
+
+pub(crate) fn gap_site(
+    test: &OpenSiteTest<'_>,
+    power: &PowerStates,
+    modules: &ExtModules,
+) -> Option<(i16, i16)> {
+    use crate::sim::vision::{GapGeneratorSource, conceal_area_centre};
+    let ty = test.ty;
+    let owner = test.owner;
+    if !ty.gap_generator
+        || ty.gap_radius_in_cells <= 0
+        || ty.naval
+        || ty.wall
+        || ty.gate
+        || ty.building_upgrade().host().is_some()
+    {
+        return None;
+    }
+    let house = test.houses.get(&owner)?;
+    if !house.plays_commander()
+        || !house.ai_rules(test.rules).vera_brain_tuning()?.next_gen
+        || module_claims(
+            test.houses,
+            modules,
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+        )
+    {
+        return None;
+    }
+    let center = match house.base_plan_center() {
+        (0, 0) => house.base_origin(),
+        at => at,
+    };
+    let center = (i32::from(center.0), i32::from(center.1));
+    let entities = &test.substrate.entities;
+    let mut existing = Vec::new();
+    let mut assets = Vec::new();
+    for &id in house.base_projection().buildings() {
+        let Some((building, hot)) = entities.get_with_hot(id) else {
+            continue;
+        };
+        let status = hot.status();
+        if building.owner() != owner
+            || !status.is_live_on_map(hot.is_alive())
+            || status.is_dying()
+            || building.building_down(hot.mission())
+            || hot.mission().queued().known() == Some(MissionType::Selling)
+        {
+            continue;
+        }
+        let Some(t) = crate::sim::world::entity_object_type(test.interner, building, test.rules)
+        else {
+            continue;
+        };
+        if t.gap_generator {
+            // Let the field under construction come online before
+            // committing to another one for the same buildings.
+            if building.building_up(hot.mission()) || building.in_construction_bstate() {
+                return None;
+            }
+            if crate::sim::world::building_operational_state(
+                entities,
+                test.interner,
+                power,
+                test.session.binary_frame(),
+                id,
+                test.rules,
+            ) != Some(true)
+            {
+                continue;
+            }
+            let loc = crate::sim::movement::ground_pose::object_location(
+                building,
+                status.on_bridge(),
+                Some(test.terrain),
+            );
+            let (x, y) = conceal_area_centre([loc.x, loc.y, loc.z]);
+            let radius = if building.gap_supercharged() {
+                t.super_gap_radius_in_cells
+            } else {
+                t.gap_radius_in_cells
+            };
+            existing.push(GapGeneratorSource {
+                stable_id: id,
+                owner,
+                rx: x as u16,
+                ry: y as u16,
+                radius,
+            });
+        } else if !t.wall
+            && !t.gate
+            && !t.naval
+            && !t.is_base_defense
+            && !t.invisible_in_game
+            // A building that grants sight to all players can reveal
+            // its own position even while a field is running.
+            && !t.reveal_to_all
+            && t.cost > 0
+            && t.foundation.valid()
+            && let Some(cells) = gap_foundation(
+                test.terrain,
+                (building.position.rx(), building.position.ry()),
+                &t.foundation,
+            )
+        {
+            assets.push(ExposedBuilding {
+                cells,
+                cost: t.cost,
+            });
+        }
+    }
+    let providers = crate::sim::production::BuildAreaProviders::of(
+        &test.substrate.occupancy,
+        entities,
+        test.interner,
+        test.session,
+        test.debug_tools,
+        test.alliances,
+        test.houses,
+        test.rules,
+        owner,
+    );
+    let walls = crate::sim::ai_tech_sites::ring_walls(test);
+    let level = test.level(center.0, center.1);
+    gap_search(
+        center,
+        assets,
+        &existing,
+        |x, y| {
+            let (a, b) = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
+            if !providers.admits(ty, a, b) {
+                return None;
+            }
+            let z = test.level(x, y) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
+            let (rx, ry) = conceal_area_centre([x * 256 + 128, y * 256 + 128, z]);
+            Some(GapGeneratorSource {
+                stable_id: 0,
+                owner,
+                rx: rx as u16,
+                ry: ry as u16,
+                radius: ty.gap_radius_in_cells,
+            })
+        },
+        |x, y| test.admits_cached(x, y, level, Some(&providers), walls.as_ref()),
+    )
+}
+
+/// A building stays visible if any tile is visible. At odd elevations
+/// a tile can show through either of two cells on the shroud grid.
+fn gap_foundation(
+    terrain: &ResolvedTerrainGrid,
+    anchor: (u16, u16),
+    foundation: &crate::rules::foundation::Foundation,
+) -> Option<Vec<(i32, i32)>> {
+    let mut cells = Vec::new();
+    for (dx, dy) in foundation.cell_offsets() {
+        let at = (
+            anchor.0.checked_add_signed(dx)?,
+            anchor.1.checked_add_signed(dy)?,
+        );
+        let (first, second) = crate::sim::vision::cell_shroud_lattice(terrain, at);
+        for id in std::iter::once(first).chain(second) {
+            // A field cannot guarantee concealment on a missing map cell.
+            if let crate::map::cell_index::NativeCellIdentity::Dummy = id {
+                return None;
+            }
+            let (x, y) = terrain.native_cell_coord(id);
+            cells.push((i32::from(x), i32::from(y)));
+        }
+    }
+    (!cells.is_empty()).then_some(cells)
+}
+
+fn gap_search(
+    center: (i32, i32),
+    mut assets: Vec<ExposedBuilding>,
+    existing: &[crate::sim::vision::GapGeneratorSource],
+    project: impl Fn(i32, i32) -> Option<crate::sim::vision::GapGeneratorSource>,
+    legal: impl Fn(i32, i32) -> Option<(i16, i16)>,
+) -> Option<(i16, i16)> {
+    for asset in &mut assets {
+        asset
+            .cells
+            .retain(|&(x, y)| !existing.iter().any(|field| field.covers(x, y)));
+    }
+    assets.retain(|asset| !asset.cells.is_empty());
+    if assets.len() < 3 {
+        return None;
+    }
+    let mut best = None;
+    for dx in -OPEN_SITE_REACH..=OPEN_SITE_REACH {
+        for dy in -OPEN_SITE_REACH..=OPEN_SITE_REACH {
+            let (x, y) = (center.0 + dx, center.1 + dy);
+            let Some(field) = project(x, y) else { continue };
+            let mut value = 0_i64;
+            let mut count = 0;
+            for asset in &assets {
+                if asset.cells.iter().all(|&(cx, cy)| field.covers(cx, cy)) {
+                    count += 1;
+                    value += i64::from(asset.cost);
+                }
+            }
+            let key = (value, count, -(dx * dx + dy * dy));
+            if count >= 3
+                && best.is_none_or(|(old, _)| key > old)
+                && let Some(cell) = legal(x, y)
+            {
+                best = Some((key, cell));
+            }
+        }
+    }
+    best.map(|(_, cell)| cell)
+}
+
 /// VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): the site of a
 /// refinery a house VERA AI's commander plays builds, where the most ore no
 /// refinery of the house serves lies in its reach
@@ -3050,10 +3499,12 @@ pub(crate) fn refinery_ore_site(
     owner: InternedId,
     ty: &ObjectType,
     min_value: i64,
+    goal: Option<(u16, u16)>,
 ) -> Option<(i16, i16)> {
     refinery_ore_site_and_value(
         bounds,
         placement_depth,
+        goal,
         substrate,
         interner,
         terrain_objects,
@@ -3078,6 +3529,7 @@ pub(crate) fn refinery_ore_site(
 pub(crate) fn refinery_ore_site_and_value(
     bounds: Option<PlayfieldBounds>,
     placement_depth: u32,
+    goal: Option<(u16, u16)>,
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -3093,7 +3545,7 @@ pub(crate) fn refinery_ore_site_and_value(
     mut field_centers: Option<&mut Vec<(u16, u16)>>,
 ) -> Option<((i16, i16), i64)> {
     use crate::sim::ai_ore_sites::{OreSites, OreWorld};
-    if !ty.refinery || ty.undeploys_into.is_some() || ty.naval {
+    if !crate::sim::commander_bridge::stationary_refinery(ty) {
         return None;
     }
     let house = houses.get(&owner)?;
@@ -3127,6 +3579,7 @@ pub(crate) fn refinery_ore_site_and_value(
         terrain,
         crate::sim::ai_base_site::foundation_size(ty),
         min_value,
+        goal,
     );
     if candidates.is_empty() {
         return None;
@@ -3740,7 +4193,7 @@ pub(crate) fn con_yard_count(
         .values_with_status()
         .filter(|(entity, status)| {
             entity.owner() == owner
-                && entity.category() == EntityCategory::Structure
+                && entity.category().is_structure()
                 && status.is_object_alive()
                 && !status.in_limbo()
         })
@@ -3983,7 +4436,7 @@ pub(crate) fn find_node_with(
     owner: InternedId,
     wanted: i32,
     registry: Option<&OverlayTypeRegistry>,
-    type_tech_levels: Option<&TypeTechLevels>,
+    planning: Option<(&TypeTechLevels, &PowerStates)>,
 ) -> Option<usize> {
     let policy = session.rule_policy().ai_base();
     let tech_walls = crate::sim::ai_tech_sites::tech_walls_enabled(&*houses, rules, owner);
@@ -4020,6 +4473,12 @@ pub(crate) fn find_node_with(
             remove_node(houses, owner, index);
             continue;
         }
+        if let Some(ty) = rules.building_type_at(node.type_or_control)
+            && redundant_tech(substrate, interner, houses.get(&owner)?, rules, owner, ty)
+        {
+            index += 1;
+            continue;
+        }
         if wanted == -1 {
             if let Some(ty) = rules.building_type_at(node.type_or_control)
                 && defer_robot_center(substrate, interner, houses.get(&owner)?, rules, owner, ty)
@@ -4032,7 +4491,7 @@ pub(crate) fn find_node_with(
             if node.type_or_control == -1 && !node.filled {
                 let house = houses.get(&owner)?;
                 if *capped.get_or_insert_with(|| {
-                    type_tech_levels.is_some_and(|type_tech_levels| {
+                    planning.is_some_and(|(type_tech_levels, _)| {
                         crate::sim::ai_base_defense::capped_defenses_wait(
                             &substrate.entities,
                             interner,
@@ -4066,8 +4525,8 @@ pub(crate) fn find_node_with(
                     .get(&owner)
                     .is_some_and(|house| house.commander_caps_towers(rules))
                 && crate::sim::ai_tower_caps::tower(rules, ty).is_some()
-                && !towers
-                    .get_or_insert_with(|| {
+                && !{
+                    let caps = towers.get_or_insert_with(|| {
                         crate::sim::ai_tower_caps::Towers::of_house(
                             &substrate.entities,
                             interner,
@@ -4076,8 +4535,16 @@ pub(crate) fn find_node_with(
                             owner,
                             session.binary_frame(),
                         )
-                    })
-                    .allows(rules, ty)
+                    });
+                    if let Some((_, grid)) = planning
+                        && houses.get(&owner)?.vera_commander().and_then(|s| s.wanted_building)
+                            == Some(node.type_or_control)
+                    {
+                        caps.allows_request(rules, ty, grid.get(&owner), session.binary_frame())
+                    } else {
+                        caps.allows(rules, ty)
+                    }
+                }
                 && !node_satisfied(substrate, overlays, rules, owner, &node, registry)
             {
                 index += 1;

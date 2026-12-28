@@ -1559,12 +1559,20 @@ impl SequencedSession {
     }
 
     fn pace_report(&mut self, now: u32) -> Option<(OrderPace, u16, Option<u32>)> {
-        let measured = !self.restoring
+        let measured = self.pace_backlog().is_some();
+        self.pace_meter
+            .report(now, self.frames.len(), self.pace_fps, measured)
+    }
+
+    /// The frames waiting here while they say how fast this PC runs the
+    /// match: not while it rejoins, leaves or watches one, or nobody plays.
+    pub(super) fn pace_backlog(&self) -> Option<usize> {
+        let measured = self.watch.is_none()
+            && !self.restoring
             && !self.pause.paused
             && !self.keep_running_for_exit
             && self.narrative_hold.is_none();
-        self.pace_meter
-            .report(now, self.frames.len(), self.pace_fps, measured)
+        measured.then_some(self.frames.len())
     }
 
     fn finish_pause_request(&mut self) {
@@ -3626,6 +3634,30 @@ mod pace_tests {
                 OrderPace::KeepingUp,
                 "a deliberate wait is not catch-up even if this relay cannot pause"
             );
+        }
+    }
+
+    /// The match report counts the frames the pace reports count, whatever
+    /// the relay's head, which a STATUS brings only every quarter second.
+    #[test]
+    fn frames_waiting_count_only_while_they_say_how_fast_this_pc_runs() {
+        let mut session = session_for(&[0, 1]);
+        session.frames.resize_with(20, CommittedFrame::default);
+        assert_eq!(session.head_frame(), 0);
+        assert_eq!(session.pace_backlog(), Some(20));
+        session.set_narrative_hold(Some(NarrativeHold::Player));
+        assert_eq!(session.pace_backlog(), None);
+        session.set_narrative_hold(None);
+        let holds: [fn(&mut SequencedSession, bool); 3] = [
+            |session, on| session.pause.paused = on,
+            |session, on| session.restoring = on,
+            |session, on| session.keep_running_for_exit = on,
+        ];
+        for hold in holds {
+            hold(&mut session, true);
+            assert_eq!(session.pace_backlog(), None);
+            hold(&mut session, false);
+            assert_eq!(session.pace_backlog(), Some(20));
         }
     }
 

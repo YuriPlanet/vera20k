@@ -392,7 +392,7 @@ fn a_timed_convert_reverts() {
         .entities()
         .iter_sorted()
         .filter(|&(id, e)| {
-            e.category() == EntityCategory::Unit
+            e.category().is_unit()
                 && sim
                     .entities()
                     .status(id)

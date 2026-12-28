@@ -826,7 +826,7 @@ pub(super) fn corridor_move(entities: &EntityStore, actor: &GameEntity) -> bool 
     mission.effective().known() == Some(MissionType::Move)
         || (mission.current().known() == Some(MissionType::Guard)
             && mission.queued().known() == Some(MissionType::Move)
-            && actor.category() == EntityCategory::Unit
+            && actor.category().is_unit()
             && matches!(actor.navigation.nav_com(), Some(NavTargetRef::Cell { .. }))
             && entities.attack_target_of(actor.stable_id()).is_none()
             && actor.navigation.nav_queue().is_empty()
@@ -1923,7 +1923,7 @@ fn foot_search_key(
     let (actor, hot) = entities.get_with_hot(id)?;
     let status = hot.status();
     let category = actor.category();
-    let infantry = category == EntityCategory::Infantry;
+    let infantry = category.is_infantry();
     // Can_Enter_Cell reads the receiver's own class's type; the train and
     // passive tests read the one the type name finds.
     let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
@@ -2026,7 +2026,7 @@ fn search_reads(
     rules: &RuleSet,
 ) -> Option<SearchReads> {
     let category = actor.category();
-    if category != EntityCategory::Infantry {
+    if !category.is_infantry() {
         let nav_com = matches!(
             mission.effective().known(),
             Some(MissionType::Enter | MissionType::Eaten)

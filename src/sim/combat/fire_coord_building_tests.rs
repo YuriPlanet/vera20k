@@ -104,7 +104,7 @@ fn building_aim_directions_match_the_original() {
                 _ => ("TGT", EntityCategory::Structure),
             };
             place(&mut sim, 2, kind, category, &target["location"]);
-            if category == EntityCategory::Structure {
+            if category.is_structure() {
                 sim.substrate
                     .entities
                     .get_mut(2)

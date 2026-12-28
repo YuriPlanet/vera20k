@@ -282,7 +282,7 @@ impl FogState {
             let Some(building) = entities.get(id) else {
                 continue;
             };
-            if building.category() != crate::map::entities::EntityCategory::Structure {
+            if !building.category().is_structure() {
                 continue;
             }
             if let Some(current) = sight.match_requires_sight(building.owner())

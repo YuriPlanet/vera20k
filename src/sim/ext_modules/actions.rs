@@ -1135,11 +1135,11 @@ impl Run<'_, '_, '_, '_> {
         if !entity.category().is_foot() {
             return status(Status::Refused);
         }
-        if kind == RoutineKind::AirSplit && entity.category() != EntityCategory::Aircraft {
+        if kind == RoutineKind::AirSplit && !entity.category().is_aircraft() {
             return status(Status::Refused);
         }
         if matches!(kind, RoutineKind::SpyApproach | RoutineKind::Kite)
-            && entity.category() == EntityCategory::Aircraft
+            && entity.category().is_aircraft()
         {
             return status(Status::Refused);
         }
@@ -1305,7 +1305,7 @@ impl Run<'_, '_, '_, '_> {
         let (Some(transport), Some(rider)) = (placed(carrier), placed(passenger)) else {
             return status(Status::Refused);
         };
-        if transport.category() == EntityCategory::Structure {
+        if transport.category().is_structure() {
             return status(Status::Unsupported);
         }
         let arm = match rider.category() {
@@ -1897,7 +1897,7 @@ impl Run<'_, '_, '_, '_> {
                 .entities()
                 .get_with_status(id)
                 .is_some_and(|(entity, entity_status)| {
-                    entity.category() == EntityCategory::Structure
+                    entity.category().is_structure()
                         && entity_status.is_object_alive()
                         && !entity_status.in_limbo()
                 });

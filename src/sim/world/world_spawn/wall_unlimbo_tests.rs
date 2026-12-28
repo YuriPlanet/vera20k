@@ -2,7 +2,6 @@
 //! building stands on (`0x004405BC..0x00440770`, `0x00440A6D..0x00440B01`),
 //! on the flat two-house arena. The rules text is this fixture's own.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -353,7 +352,7 @@ fn a_laser_fence_post_removes_its_owners_fence_building_in_its_cell() {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure),
+            .is_some_and(|entity| entity.category().is_structure()),
         CellObjectMember::Terrain(_) => false,
     })
     .collect();

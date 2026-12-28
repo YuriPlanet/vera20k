@@ -492,7 +492,7 @@ pub(crate) fn object_is_crushable_by(
     target: CrushTarget,
     allied: impl FnOnce(crate::sim::intern::InternedId) -> bool,
 ) -> bool {
-    ((omni_crusher && target.category != EntityCategory::Structure && !target.omni_crush_resistant)
+    ((omni_crusher && !target.category.is_structure() && !target.omni_crush_resistant)
         || (target.crushable && !target.deploy_crush_immune))
         && !allied(target.owner)
         && !target.iron_curtained

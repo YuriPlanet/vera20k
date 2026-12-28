@@ -161,7 +161,7 @@ impl Simulation {
                 // foundation marks and survivors. True Cargo is independent:
                 // DestructionEffects441F27 kills it after SpawnSurvivors.
                 // Native execution: tools/spatial_oracle/building_garrison_fatal.json.
-                if category != EntityCategory::Structure {
+                if !category.is_structure() {
                     return;
                 }
                 // 442625 gates SellBuilding(0,0) at 44263B on CanBeOccupied.
@@ -192,7 +192,7 @@ impl Simulation {
                 }
                 // `BuildingClass::AfterDestruction @ 0x00441F60` follows the
                 // dying building's UnInit and reads its type and Location.
-                let destroyed_building = (category == EntityCategory::Structure)
+                let destroyed_building = (category.is_structure())
                     .then(|| self.substrate.entities.get(stable_id))
                     .flatten()
                     .map(|building| {

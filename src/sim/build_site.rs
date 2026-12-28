@@ -20,7 +20,6 @@
 //! cannot share rejects it (`0x0047C9A7`).
 
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::ObjectType;
@@ -475,7 +474,7 @@ pub(crate) fn flush_for_placement(
             continue;
         };
         let allied = alliances.is_allied(interner, object.owner(), house);
-        if object.category() == EntityCategory::Structure {
+        if object.category().is_structure() {
             // Flush45EF68..45EF7B skips this host, then scans the remaining
             // foundation cells. Overlay admission above still applies.
             if can_install_building_upgrade(entities, interner, id, ty, house, rules) {
@@ -625,7 +624,7 @@ fn objects_admit(
     if ty.laser_fence {
         // 0x0047C640..0x0047C69E: no Building, then no Terrain, in the list.
         !members.iter().any(|member| {
-            category(member) == Some(EntityCategory::Structure)
+            category(member).is_some_and(|c| c.is_structure())
                 || (is_terrain(member) && !terrain_allowed(member))
         })
     } else if ty.laser_fence_post || ty.gate {
@@ -634,7 +633,7 @@ fn objects_admit(
         // of the placing house may share the cell.
         let aircraft = members
             .iter()
-            .find(|member| category(member) == Some(EntityCategory::Aircraft))
+            .find(|member| category(member).is_some_and(|c| c.is_aircraft()))
             .copied();
         let blocker = aircraft
             .or_else(|| {
@@ -661,7 +660,7 @@ fn objects_admit(
             None => occupation_clear(),
             Some(CellObjectMember::Entity(id)) => {
                 entities.get(id).is_some_and(|e| {
-                    e.category() == EntityCategory::Structure
+                    e.category().is_structure()
                         && interner
                             .object_type(e.type_ref(), rules)
                             .is_some_and(|blocker| blocker.laser_fence)
@@ -679,7 +678,7 @@ fn objects_admit(
         terrain.tile_allows_morph_placement(tile) == Ok(true)
             && !members
                 .iter()
-                .any(|member| category(member) == Some(EntityCategory::Structure))
+                .any(|member| category(member).is_some_and(|c| c.is_structure()))
     } else {
         // 0x0047C701..0x0047C866: no Aircraft, no Techno at all (Find_Nearest
         // answers one whenever the list holds any), no Terrain, and neither

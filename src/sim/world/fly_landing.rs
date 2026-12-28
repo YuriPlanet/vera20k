@@ -3,6 +3,7 @@
 //! Native executable corpus: tools/spatial_oracle/fly_landing_phase.*.
 use super::{Simulation, display_layers::DisplayLayer};
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
@@ -723,7 +724,7 @@ pub(super) fn foot_land_zone_clear(
         Some(claims) => claims.holds(object, retained),
         None => entities.values_with_status().any(|(other, status)| {
             other.stable_id() != id
-                && other.category() == EntityCategory::Aircraft
+                && other.category().is_aircraft()
                 && status.is_object_alive()
                 && !status.in_limbo()
                 && match (object, other.navigation.nav_com()) {
@@ -966,7 +967,7 @@ impl crate::sim::world::ObjectSubstrate {
             .entities
             .get_with_status(id)
             .is_some_and(|(entity, status)| {
-                entity.category() != EntityCategory::Structure
+                !entity.category().is_structure()
                     && !status.in_limbo()
                     && entity.air_tracker_cell() != (0, 0)
             })

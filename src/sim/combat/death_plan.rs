@@ -210,8 +210,7 @@ fn native_death_plan(
     // building whose `Explodes.DuringBuildup=false` and that is being built or
     // sold jumps to `0x702672`, past KillPassengers and Fire_Death_Weapon, as
     // if its `Explodes=` were false. Debris is above the hook and unchanged.
-    let building_buildup_suppressed = entity.category()
-        == crate::map::entities::EntityCategory::Structure
+    let building_buildup_suppressed = entity.category().is_structure()
         && object.is_some_and(|object| !object.explodes_during_buildup(rules))
         && matches!(
             hot.mission().current().known(),

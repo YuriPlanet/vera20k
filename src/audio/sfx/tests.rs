@@ -100,6 +100,7 @@ fn spatial_listener_projects_world_pixels_to_client_points() {
         origin_x: 1000.25,
         origin_y: 2000.0,
         zoom: 1.0,
+        distance_sound: false,
     };
     assert_eq!(listener.client_point(1512.25, 2300.0), (512, 300));
     assert_eq!(listener.client_point(999.75, 1999.0), (0, -1));
@@ -108,7 +109,8 @@ fn spatial_listener_projects_world_pixels_to_client_points() {
         spatial_gain(src, 1512.25, 2300.0, &listener, false),
         Some(SpatialGain {
             volume: 1.0,
-            pan: PAN_CENTRE
+            pan: PAN_CENTRE,
+            distance: None,
         })
     );
 }
@@ -138,6 +140,7 @@ fn test_output_scales(
         // The limiter idles at full scale until the summed authored
         // `Volume=` budget of the live events passes 100.
         many_sounds_linear: VOLUME_SCALE,
+        camera: None,
     }
 }
 
@@ -173,6 +176,265 @@ fn gsi_01_02_sfx_armed_while_inactive_retains_gain_for_restore() {
         .abs()
             < f32::EPSILON
     );
+}
+
+/// Zooming out turns down only what has a place on the map. Zooming in lifts
+/// a quiet sound and never takes one past full volume.
+#[test]
+fn the_cameras_height_scales_the_sounds_on_the_map() {
+    let on_map = |base_linear| SfxOutputGain {
+        distance: Some(Distance::of((512, 300), (LISTENER_W, LISTENER_H))),
+        ..SfxOutputGain::new(base_linear, SfxChannel::Sound)
+    };
+    let at_zoom = |zoom| SfxOutputScales {
+        camera: Some(CameraHeight::at_zoom(zoom)),
+        ..test_output_scales(1.0, 1.0, VOLUME_SCALE, 1.0)
+    };
+    let quiet = native_volume_amplitude(3277);
+    assert_eq!(on_map(3277).effective(at_zoom(1.0)), quiet);
+    assert!(on_map(3277).effective(at_zoom(0.5)) < quiet);
+    assert!(on_map(3277).effective(at_zoom(4.0)) > quiet);
+    assert_eq!(on_map(VOLUME_SCALE).effective(at_zoom(4.0)), 1.0);
+    for channel in [SfxChannel::Sound, SfxChannel::EvaStream] {
+        let off_map = SfxOutputGain::new(3277, channel);
+        assert_eq!(off_map.effective(at_zoom(0.25)), quiet);
+    }
+}
+
+/// A rumble is louder than the original's sound at the speaker alone. Where
+/// volumes are compared it has the original's, and it plays at that as soon as
+/// the setting goes off.
+#[test]
+fn a_louder_rumble_is_compared_at_the_originals_volume() {
+    let (rumble, original) = (8192, 3277);
+    let gain = SfxOutputGain {
+        ranked_linear: original,
+        distance: Some(Distance::of((512, 300), (LISTENER_W, LISTENER_H))),
+        ..SfxOutputGain::new(rumble, SfxChannel::Sound)
+    };
+    let off = test_output_scales(1.0, 1.0, VOLUME_SCALE, 1.0);
+    let on = SfxOutputScales {
+        camera: Some(CameraHeight::at_zoom(1.0)),
+        ..off
+    };
+    assert_eq!(gain.effective(on), native_volume_amplitude(rumble));
+    assert_eq!(gain.effective(off), native_volume_amplitude(original));
+    assert_eq!(gain.ranked().combined_linear(on), original);
+}
+
+/// A player with three five-second sounds: `Boom`, `Equal` of the same
+/// `Priority=`, and `Lower`.
+struct BoomScene {
+    player: SfxPlayer,
+    audio: TestAudioService,
+    registry: SoundRegistry,
+    index: crate::assets::audio_bag::AudioIndex,
+    assets: AssetManager,
+    _dir: crate::assets::asset_manager::test_support::TestDirectory,
+}
+
+impl BoomScene {
+    /// `None` without an audio device.
+    fn new() -> Option<Self> {
+        use crate::assets::asset_manager::test_support::TestDirectory;
+        use crate::assets::audio_bag::{AudioIndex, test_support::build_idx};
+        let mut player = SfxPlayer::new()?;
+        // Silent, with the volumes it compares left as they are.
+        player.set_focus_output_active(false);
+        let registry = SoundRegistry::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[SoundList]\n1=Boom\n2=Equal\n3=Lower\n\
+             [Boom]\nSounds=clip\nRange=10\nPriority=high\nLimit=0\n\
+             [Equal]\nSounds=clip\nRange=10\nPriority=high\nLimit=0\n\
+             [Lower]\nSounds=clip\nRange=10\nPriority=low\nLimit=0\n",
+        ));
+        const FRAMES: u32 = 5 * 22_050;
+        let idx = build_idx(&[("clip", 0, FRAMES, 22_050, 0)]);
+        let index = AudioIndex::from_idx_bag(&idx, vec![0x90; FRAMES as usize])?;
+        let dir = TestDirectory::new("boom-scene");
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        Some(Self {
+            player,
+            audio: TestAudioService::default(),
+            registry,
+            index,
+            assets,
+            _dir: dir,
+        })
+    }
+
+    /// `Boom` this many cells past the edge of the view with Distance Sound
+    /// on: as any sound, and as a blast the player saw.
+    fn past_edge(&self, cells: i32) -> [Option<SpatialGain>; 2] {
+        let boom = SpatialSource::from_entry(self.registry.get("Boom").unwrap());
+        let listener = SpatialListener {
+            tactical_width: LISTENER_W as i32,
+            tactical_height: LISTENER_H as i32,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            zoom: 1.0,
+            distance_sound: true,
+        };
+        let (x, y) = (LISTENER_W + (cells * 60) as f32, LISTENER_H / 2.0);
+        let gain = spatial_gain(boom, x, y, &listener, false);
+        [gain, blast_gain(gain, boom, x, y, &listener)]
+    }
+
+    fn play(&mut self, sound: &str, gain: Option<SpatialGain>) {
+        let gain = gain.expect("an audible sound");
+        assert!(self.player.play_sound_spatial(sound, gain, &self.registry));
+    }
+
+    fn pump(&mut self, now: u64) {
+        self.audio.pump(
+            &mut self.player,
+            now,
+            &self.registry,
+            &EvaRegistry::default(),
+            &self.assets,
+            Some(&self.index),
+        );
+    }
+}
+
+/// With every channel taken, a newcomer gets the one the original gives it. A
+/// blast's own `Priority=` holds its channel against a lower one, and among
+/// equals the quietest goes: the blast, by the original's volume and not by its
+/// louder rumble. One the original would not play goes before anything else.
+#[test]
+fn a_rumble_holds_its_channel_only_as_the_original_does() {
+    let volume = 0.35;
+    for (cells, others, stays) in [
+        (8, "Lower", true),
+        (8, "Equal", false),
+        (20, "Lower", false),
+    ] {
+        let Some(mut scene) = BoomScene::new() else {
+            return;
+        };
+        let [original, blast] = scene.past_edge(cells);
+        assert!(blast.is_some_and(|blast| cells == 20 || blast.volume > volume));
+        assert!(original.is_none_or(|original| original.volume < volume));
+        let other = Some(SpatialGain {
+            volume,
+            ..SpatialGain::CENTRED_FULL
+        });
+        scene.play("Boom", blast);
+        for _ in 1..arbiter::MAX_CHANNELS {
+            scene.play(others, other);
+        }
+        scene.pump(100);
+        assert_eq!(scene.player.live.len(), arbiter::MAX_CHANNELS);
+        scene.play(others, other);
+        scene.pump(200);
+        assert_eq!(scene.player.live.len(), arbiter::MAX_CHANNELS);
+        let plays_boom = scene.player.live.values().any(|output| {
+            let event = output.parked.as_ref().expect("a started event");
+            event.key == registry_key("Boom")
+        });
+        assert_eq!(plays_boom, stays, "{cells} {others}");
+        scene.player.stop_all();
+    }
+}
+
+/// Switched off while blasts play, the setting gives each one within the
+/// original's range the original's volume at once, silences one past it, and
+/// none is dull any more.
+#[test]
+fn switching_it_off_reaches_what_is_playing() {
+    let Some(mut scene) = BoomScene::new() else {
+        return;
+    };
+    scene
+        .player
+        .set_camera_height(Some(CameraHeight::at_zoom(1.0)));
+    // One nothing holds, as a wreck's, one its animation holds, one kept by its
+    // place, as a collapsing building's, and one past the range.
+    let [original, blast] = scene.past_edge(8);
+    let [[_, nearer], [_, far]] = [7, 20].map(|cells| scene.past_edge(cells));
+    scene.play("Boom", blast);
+    let (player, registry) = (&mut scene.player, &scene.registry);
+    let place = SoundSource::new((0.0, 0.0), (5, 5));
+    assert!(player.play_animation_sound_spatial(7u64, "Boom", nearer.unwrap(), registry));
+    assert!(player.play_sound_at_coord("Boom", [0; 3], 0, place, nearer, registry));
+    scene.play("Boom", far);
+    scene.pump(100);
+    // Every frame places the held ones again.
+    let place_held = |scene: &mut BoomScene, gain: Option<SpatialGain>| {
+        let player = &mut scene.player;
+        assert!(player.update_looping_sound(7u64, gain, &scene.registry));
+        player.refresh_coordinate_sound_gains(|_, _, _| gain);
+    };
+    place_held(&mut scene, blast);
+    scene.pump(200);
+    // The player is silent, so ask what it would play at full volume.
+    let heard = |player: &SfxPlayer| -> Vec<(f32, f32)> {
+        let scales = SfxOutputScales {
+            camera: player.camera,
+            ..test_output_scales(1.0, 1.0, VOLUME_SCALE, 1.0)
+        };
+        let outputs = player.live.values();
+        outputs
+            .map(|output| {
+                let control = output.control.as_ref().expect("a started clip");
+                (output.gain.effective(scales), control.muffle())
+            })
+            .collect()
+    };
+    let on = heard(&scene.player);
+    assert_eq!(on.len(), 4);
+    assert!(on.iter().all(|&(volume, _)| volume > 0.0), "{on:?}");
+    assert!(on.iter().all(|&(_, octaves)| octaves > 0.0), "{on:?}");
+
+    let original = SpatialGain {
+        distance: None,
+        ..original.unwrap()
+    };
+    place_held(&mut scene, Some(original));
+    scene.player.set_camera_height(None);
+    let authored = scene.registry.get("Boom").unwrap().volume_linear;
+    let volume = native_volume_amplitude(combine_linear(original.volume_linear(), authored));
+    assert!(on[..3].iter().all(|&(rumble, _)| rumble > volume), "{on:?}");
+    for now in [240, 280] {
+        scene.pump(now);
+        let off = heard(&scene.player);
+        assert_eq!(off[..3], [(volume, 0.0); 3], "{now}");
+        assert_eq!(off[3..], [(0.0, 0.0)], "{now}");
+    }
+    scene.player.stop_all();
+}
+
+/// A blast the player saw keeps its longer reach while it plays. A sound that
+/// started as any other stops at the end of the original's.
+#[test]
+fn a_seen_blast_stays_one_while_it_plays() {
+    let Some(mut scene) = BoomScene::new() else {
+        return;
+    };
+    let [any, blast] = scene.past_edge(0);
+    let [far_any, far_blast] = scene.past_edge(20);
+    let (player, registry) = (&mut scene.player, &scene.registry);
+    assert!(player.play_animation_sound_spatial(7u64, "Boom", blast.unwrap(), registry));
+    assert!(player.play_animation_sound_spatial(8u64, "Boom", any.unwrap(), registry));
+    assert_eq!(
+        [7u64, 8, 9].map(|owner| player.is_seen_blast(owner)),
+        [true, false, false]
+    );
+    // One kept by its place, as a collapsing building's is, is asked for by it.
+    let place = SoundSource::new((0.0, 0.0), (5, 5));
+    for (x, gain) in [(0, blast), (1, any)] {
+        assert!(player.play_sound_at_coord("Boom", [x, 0, 0], 0, place, gain, registry));
+    }
+    let mut kept = Vec::new();
+    player.refresh_coordinate_sound_gains(|_, _, seen_blast| {
+        kept.push(seen_blast);
+        None
+    });
+    assert_eq!(kept, [true, false]);
+
+    assert!(player.update_looping_sound(7u64, far_blast, registry));
+    assert!(player.is_seen_blast(7u64));
+    assert!(!player.update_looping_sound(8u64, far_any, registry));
+    player.stop_all();
 }
 
 #[test]
