@@ -48,6 +48,7 @@ pub fn sound_listener(
         origin_x: match_state.input.camera_x() + origin.0,
         origin_y: match_state.input.camera_y() + origin.1,
         zoom: match_state.input.zoom_level(),
+        distance_sound: settings.distance_sound(),
     }
 }
 
@@ -63,6 +64,9 @@ pub fn refresh_coordinate_sound_gains(
     settings: &RetailOptionsProfile,
 ) {
     let listener = sound_listener(platform, renderer, screen, match_state, settings);
+    if let Some(sfx) = sfx_player.as_mut() {
+        sfx.set_camera_height(listener.camera_height());
+    }
     let sim = match_state
         .sim_runtime
         .presentation()
@@ -74,7 +78,9 @@ pub fn refresh_coordinate_sound_gains(
     let spatial =
         SoundSpatialContext::new(catalog.sounds(), &listener, sim, local_owner.as_deref());
     if let Some(sfx) = sfx_player.as_mut() {
-        sfx.refresh_coordinate_sound_gains(|key, source| spatial.gain_for(key, Some(source)));
+        sfx.refresh_coordinate_sound_gains(|key, source, seen_blast| {
+            spatial.blast_gain_for(key, Some(source), seen_blast)
+        });
     }
 }
 
@@ -122,17 +128,37 @@ impl<'a> SoundSpatialContext<'a> {
         }
     }
 
+    /// The match and the player whose sight limits what is heard; `None` for
+    /// an observer, who sees it all.
+    fn limited_view(
+        &self,
+    ) -> Option<(
+        crate::sim::world::ClientWorld<'a>,
+        crate::sim::intern::InternedId,
+    )> {
+        let (sim, owner) = (self.sim?, self.local_owner_id?);
+        (!sim.session().watcher_observes()
+            && !sim.session().replay_observer()
+            && !sim.session().is_observer_house(owner))
+        .then_some((sim, owner))
+    }
+
     fn shrouded(&self, rx: u16, ry: u16) -> bool {
-        match (self.sim, self.local_owner_id) {
-            (Some(sim), Some(owner))
-                if !sim.session().watcher_observes()
-                    && !sim.session().replay_observer()
-                    && !sim.session().is_observer_house(owner) =>
-            {
-                shroud_cell_silences(sim.fog(), owner, rx, ry)
-            }
-            _ => false,
-        }
+        self.limited_view()
+            .is_some_and(|(sim, owner)| shroud_cell_silences(sim.fog(), owner, rx, ry))
+    }
+
+    /// Whether the player is shown what happens at this cell right now.
+    fn in_sight(&self, rx: u16, ry: u16) -> bool {
+        self.limited_view().is_none_or(|(sim, owner)| {
+            sim.fog().shows_objects_to(
+                owner,
+                rx,
+                ry,
+                sim.requires_local_sight(owner),
+                sim.resolved_terrain(),
+            )
+        })
     }
 
     /// `None` is native volume below 0.05: no event playback. A retained
@@ -160,6 +186,88 @@ impl<'a> SoundSpatialContext<'a> {
             self.shrouded(rx, ry),
         )
     }
+
+    /// Whether a sound starting at `source` is a loud explosion, wreck or
+    /// crash the player sees, which Distance Sound lets carry past its
+    /// `Range=`. A hidden one keeps the original's reach, so it never gives a
+    /// fight away.
+    fn seen_blast(
+        &self,
+        names: Option<&crate::rules::ruleset::SoundNames>,
+        sound_id: &str,
+        source: Option<crate::audio::events::SoundSource>,
+    ) -> bool {
+        self.listener.distance_sound
+            && names.is_some_and(|names| names.is_blast(sound_id))
+            && self
+                .registry
+                .get(sound_id)
+                .is_some_and(crate::audio::sfx::blast_carries)
+            && source.is_some_and(|source| {
+                let (rx, ry) = source.cell();
+                self.in_sight(rx, ry)
+            })
+    }
+
+    /// The gain a sound starts with.
+    fn starting_gain_for(
+        &self,
+        names: Option<&crate::rules::ruleset::SoundNames>,
+        sound_id: &str,
+        source: Option<crate::audio::events::SoundSource>,
+    ) -> Option<crate::audio::sfx::SpatialGain> {
+        self.blast_gain_for(sound_id, source, self.seen_blast(names, sound_id, source))
+    }
+
+    /// The gain of the sound `owner` has playing, moved to `source`. A blast
+    /// carries on as it started.
+    fn playing_gain_for(
+        &self,
+        sfx: &mut crate::audio::sfx::SfxPlayer,
+        owner: u64,
+        source: crate::audio::events::SoundSource,
+    ) -> Option<crate::audio::sfx::SpatialGain> {
+        let seen_blast = sfx.is_seen_blast(owner);
+        self.blast_gain_for(sfx.handle_sound_id(owner)?, Some(source), seen_blast)
+    }
+
+    /// [`Self::gain_for`] for a cue only the player hears, about something of
+    /// their own: the original's, at any zoom.
+    fn own_cue_gain_for(
+        &self,
+        sound_id: &str,
+        source: Option<crate::audio::events::SoundSource>,
+    ) -> Option<crate::audio::sfx::SpatialGain> {
+        self.gain_for(sound_id, source)
+            .map(|gain| crate::audio::sfx::SpatialGain {
+                distance: None,
+                ..gain
+            })
+    }
+
+    /// [`Self::gain_for`] a sound that may have started as a
+    /// [`Self::seen_blast`].
+    fn blast_gain_for(
+        &self,
+        sound_id: &str,
+        source: Option<crate::audio::events::SoundSource>,
+        seen_blast: bool,
+    ) -> Option<crate::audio::sfx::SpatialGain> {
+        let gain = self.gain_for(sound_id, source);
+        if !(seen_blast && self.listener.distance_sound) {
+            return gain;
+        }
+        let (Some(source), Some(entry)) = (source, self.registry.get(sound_id)) else {
+            return gain;
+        };
+        crate::audio::sfx::blast_gain(
+            gain,
+            crate::audio::sfx::SpatialSource::from_entry(entry),
+            source.screen_x,
+            source.screen_y,
+            self.listener,
+        )
+    }
 }
 
 impl SoundPlaybackInputs<'_> {
@@ -181,13 +289,13 @@ impl SoundPlaybackInputs<'_> {
         owner: u64,
         world: crate::sim::anim_class::AnimWorldCoord,
     ) {
-        let Some(sound) = sfx.handle_sound_id(owner) else {
+        if sfx.handle_sound_id(owner).is_none() {
             return;
-        };
+        }
         let source = crate::app::match_runtime::sound_dispatch::anim_world_sound_source(world);
         let gain = self
             .spatial_context(Some(sim), local_owner)
-            .gain_for(sound, Some(source));
+            .playing_gain_for(sfx, owner, source);
         sfx.update_looping_sound(owner, gain, self.catalog.sounds());
     }
 
@@ -209,21 +317,19 @@ impl SoundPlaybackInputs<'_> {
         let eva_registry = self.catalog.eva();
         let assets = self.assets;
         let spatial = self.spatial_context(sim, local_owner);
-        let gain_for = |sound_id: &str, source| spatial.gain_for(sound_id, source);
         // RulesClass::ReadAudioVisual @ 0x006691E0 (CloakSound) and
         // ObjectTypeClass::ReadINI @ 0x005F93B5 (CrushSound) store only the
         // VocClass::FindByName @ 0x007514D0 result, and PlayAtPos 0x00750920
         // indexes the same catalog. An invalid name is silent; it must not
         // enter the generic raw audio-bag fallback.
-        let play_voc = |sfx: &mut crate::audio::sfx::SfxPlayer,
-                        sound_id: &str,
-                        source: Option<crate::audio::events::SoundSource>| {
-            if registry.get(sound_id).is_some()
-                && let Some(gain) = gain_for(sound_id, source)
-            {
-                sfx.play_registered_sound_spatial(sound_id, gain, registry);
-            }
-        };
+        let play_voc =
+            |sfx: &mut crate::audio::sfx::SfxPlayer, sound_id: &str, gain: Option<SpatialGain>| {
+                if registry.get(sound_id).is_some()
+                    && let Some(gain) = gain
+                {
+                    sfx.play_registered_sound_spatial(sound_id, gain, registry);
+                }
+            };
         for event in events {
             let resolved;
             let event = if matches!(event, GameSoundEvent::TriggerAudio { .. }) {
@@ -237,6 +343,13 @@ impl SoundPlaybackInputs<'_> {
             };
             // The event's sound by name, as its rules' table holds it.
             let sound_id = event.sound_id(names);
+            let gain_for = |sound_id: &str, source| {
+                if event.is_own_cue() {
+                    spatial.own_cue_gain_for(sound_id, source)
+                } else {
+                    spatial.starting_gain_for(names, sound_id, source)
+                }
+            };
             match event {
                 GameSoundEvent::TriggerAudio { .. } => continue,
                 GameSoundEvent::UnitVoiceVisit { owner } => sfx.visit_unit_voice(*owner, registry),
@@ -280,7 +393,7 @@ impl SoundPlaybackInputs<'_> {
                 }
                 GameSoundEvent::VocIndex { index } => {
                     if let Some(entry) = registry.entry_by_index(*index) {
-                        play_voc(sfx, &entry.id, None);
+                        play_voc(sfx, &entry.id, Some(SpatialGain::CENTRED_FULL));
                     }
                 }
                 GameSoundEvent::EvaRemove { event: eva_event } => {
@@ -323,7 +436,10 @@ impl SoundPlaybackInputs<'_> {
                 GameSoundEvent::CloakSound { source, .. }
                 | GameSoundEvent::WallCrushed { source, .. }
                 | GameSoundEvent::VocAt { source, .. } => {
-                    play_voc(sfx, sound_id, *source);
+                    play_voc(sfx, sound_id, gain_for(sound_id, *source));
+                }
+                GameSoundEvent::OwnCue { source, .. } => {
+                    play_voc(sfx, sound_id, gain_for(sound_id, Some(*source)));
                 }
                 GameSoundEvent::VocAtCoord {
                     coordinate,
@@ -931,25 +1047,12 @@ fn drain_sound_events_inner(
         let (rx, ry, sub_x, sub_y, _) = world.to_cell_sub_z();
         let (screen_x, screen_y) =
             crate::util::lepton::lepton_to_screen_exact_z(rx, ry, sub_x, sub_y, world.z);
-        let facts = registry_facts_for_owner(registry, sfx, owner);
-        let gain = facts
-            .and_then(|facts| spatial_gain(facts, screen_x, screen_y, &listener, shrouded(rx, ry)));
+        // An explosion's handle stays bound while its animation plays, so one
+        // that carries is placed here as it was at its start.
+        let source = crate::audio::events::SoundSource::new((screen_x, screen_y), (rx, ry));
+        let gain = spatial.playing_gain_for(sfx, owner, source);
         sfx.update_looping_sound(owner, gain, registry);
     }
-}
-
-/// The `Range`/`Type`/`MinVolume` a live loop handle's entry carries, for the
-/// per-update `CalcVolumeAndPan` re-drive.
-fn registry_facts_for_owner(
-    registry: &crate::rules::sound_ini::SoundRegistry,
-    sfx: &crate::audio::sfx::SfxPlayer,
-    owner: u64,
-) -> Option<crate::audio::sfx::SpatialSource> {
-    let key = sfx.handle_sound_id(owner)?;
-    Some(registry.get(key).map_or_else(
-        || crate::audio::sfx::SpatialSource::from_registry_defaults(registry),
-        crate::audio::sfx::SpatialSource::from_entry,
-    ))
 }
 
 #[cfg(all(test, tests_app_presentation))]
@@ -984,6 +1087,7 @@ mod tests {
             origin_x: 0.0,
             origin_y: 0.0,
             zoom: 1.0,
+            distance_sound: false,
         };
         let mut sim = Simulation::with_seed(77);
         sim.session_mut_for_test()
@@ -1054,6 +1158,213 @@ mod tests {
             Some("Americans"),
         );
         assert!(ctx.shrouded(5, 5));
+    }
+
+    /// The sounds the tests of Distance Sound play.
+    const SOUNDS: &str = "[SoundList]\n0=Blast\n1=Charge\n2=Wreck\n3=Click\n\
+        [Blast]\nSounds=blast\nRange=10\n[Charge]\nSounds=charge\nRange=10\n\
+        [Wreck]\nSounds=wreck\nRange=10\n[Click]\nSounds=click\nRange=10\n";
+
+    /// Rules where a hit plays `Blast` and a tank dies with `Wreck`. `Charge`
+    /// is an animation's too, but no explosion's.
+    fn blast_rules() -> crate::rules::ruleset::RuleSet {
+        use crate::rules::ini_parser::IniFile;
+
+        let art = IniFile::from_str("[BOOM]\nReport=Blast\n[COIL]\nReport=Charge\n");
+        let mut rules =
+            crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+                &IniFile::from_str(
+                    "[Animations]\n0=BOOM\n1=COIL\n[Warheads]\n0=HE\n[HE]\nAnimList=BOOM\n\
+                     [VehicleTypes]\n0=TANK\n[TANK]\nDieSound=Wreck\n",
+                ),
+                &art,
+                &["Blast", "Charge", "Wreck"],
+            )
+            .expect("fixture rules");
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    }
+
+    fn view(zoom: f32, distance_sound: bool) -> crate::audio::sfx::SpatialListener {
+        crate::audio::sfx::SpatialListener {
+            tactical_width: 800,
+            tactical_height: 600,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            zoom,
+            distance_sound,
+        }
+    }
+
+    /// The events of a match on their way to the player. A sound of the
+    /// battle hears the distance, and past its range only a blast is left of
+    /// it. One for the player alone, or with no place on the map, is the
+    /// original's.
+    #[test]
+    fn only_the_battle_hears_the_distance() {
+        use crate::app::process_assets::ProcessAssets;
+        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+        use crate::audio::events::{GameSoundEvent, SoundSource};
+        use crate::audio::sfx::SfxPlayer;
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("distance-sound-events");
+        dir.write("soundmd.ini", SOUNDS.as_bytes());
+        dir.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
+        dir.write("artmd.ini", b"[Test]\n");
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        process.initialize_sources_if_needed(&assets).unwrap();
+        let playback = SoundPlaybackInputs {
+            assets: &assets,
+            catalog: process.audio_catalog().unwrap(),
+            listener: view(1.0, true),
+        };
+        let Some(mut sfx) = SfxPlayer::new() else {
+            return;
+        };
+        sfx.set_volume(0.0);
+
+        let rules = blast_rules();
+        let mut heard = |cells: f32| -> Vec<(String, bool)> {
+            let at = SoundSource::new((800.0 + cells * 60.0, 300.0), (5, 5));
+            let (name, source) = (|name| rules.sound_name(name), Some(at));
+            let events = [
+                GameSoundEvent::VocAt {
+                    sound_id: name("Charge"),
+                    source,
+                },
+                GameSoundEvent::ChuteSound {
+                    sound_id: name("Charge"),
+                    source,
+                },
+                GameSoundEvent::EntityDestroyed {
+                    sound_id: name("Wreck"),
+                    source,
+                },
+                GameSoundEvent::OwnCue {
+                    sound_id: name("Click"),
+                    source: at,
+                },
+                GameSoundEvent::UnitPromoted {
+                    sound_id: name("Click"),
+                    source,
+                },
+                GameSoundEvent::BuildingGarrisonedSfx {
+                    sound_id: name("Click"),
+                    source,
+                },
+                GameSoundEvent::UiSound {
+                    sound_id: name("Click"),
+                },
+            ];
+            playback.consume(&mut sfx, &events, None, Some(rules.sound_names()), None);
+            let heard = sfx.waiting_sounds();
+            let heard = heard
+                .map(|(sound, distance)| (sound.to_ascii_lowercase(), distance.is_some()))
+                .collect();
+            sfx.stop_all();
+            heard
+        };
+        let sound = |name: &str, far: bool| (name.to_owned(), far);
+        let click = sound("click", false);
+        let mut within = vec![
+            sound("charge", true),
+            sound("charge", true),
+            sound("wreck", true),
+        ];
+        within.extend(vec![click.clone(); 4]);
+        assert_eq!(heard(5.0), within);
+        assert_eq!(heard(20.0), [sound("wreck", true), click]);
+    }
+
+    /// Distance Sound carries an explosion or a wreck only where the player
+    /// sees it go up, so it gives nothing away: not behind the fog, not in
+    /// unexplored ground, and no other sound anywhere. An observer sees them
+    /// all.
+    #[test]
+    fn only_an_explosion_in_sight_carries() {
+        use crate::audio::events::SoundSource;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::sound_ini::SoundRegistry;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::scenario_session::ScenarioGameMode;
+        use crate::sim::world::Simulation;
+
+        let rules = blast_rules();
+        let registry = SoundRegistry::from_ini(&IniFile::from_str(SOUNDS));
+        let (on, off) = (view(1.0, true), view(1.0, false));
+
+        let mut sim = Simulation::with_seed(77);
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Skirmish);
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+        let player = sim.intern("Americans");
+        sim.register_house(HouseState::new(player, 0, Some(player), true, 0, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        let (seen, fogged, unexplored) = ((5, 5), (9, 9), (13, 13));
+        sim.fog_mut_for_test()
+            .mark_visible_for_owner(player, seen.0, seen.1);
+        sim.fog_mut_for_test()
+            .set_ground_bits_for_test(player, fogged.0, fogged.1, 0x18);
+        assert!(sim.fog().is_cell_revealed(player, fogged.0, fogged.1));
+
+        // Twenty cells past the edge of the view, twice the sounds' range.
+        let at = |cell| Some(SoundSource::new((800.0 + 20.0 * 60.0, 300.0), cell));
+        let carries = |context: &SoundSpatialContext<'_>, sound, cell| {
+            let gain = context.starting_gain_for(Some(rules.sound_names()), sound, at(cell));
+            gain.is_some()
+        };
+        let world = Some(sim.client_world());
+        let playing = SoundSpatialContext::new(&registry, &on, world, Some("Americans"));
+        let original = SoundSpatialContext::new(&registry, &off, world, Some("Americans"));
+        for sound in ["Blast", "Wreck"] {
+            assert!(carries(&playing, sound, seen), "{sound}");
+            assert!(!carries(&playing, sound, fogged), "{sound}");
+            assert!(!carries(&playing, sound, unexplored), "{sound}");
+            assert!(!carries(&original, sound, seen), "{sound}");
+        }
+        assert!(!carries(&playing, "Charge", seen));
+
+        // Once seen it carries on, whatever becomes of the sight of its cell;
+        // with the setting off again it is the original's.
+        let gain = |context: &SoundSpatialContext<'_>, seen_blast| {
+            context.blast_gain_for("Blast", at(fogged), seen_blast)
+        };
+        assert!(gain(&playing, true).is_some());
+        assert!(gain(&playing, false).is_none());
+        assert!(gain(&original, true).is_none());
+
+        sim.set_replay_observer(true);
+        let world = Some(sim.client_world());
+        let watching = SoundSpatialContext::new(&registry, &on, world, Some("Americans"));
+        assert!(carries(&watching, "Blast", unexplored));
+    }
+
+    /// The repair wrench's click and the like fade past the view as the
+    /// original's do, and are as clear and loud as the original's at any zoom.
+    #[test]
+    fn a_cue_for_the_player_alone_keeps_the_originals_sound() {
+        use crate::audio::events::SoundSource;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::sound_ini::SoundRegistry;
+
+        let registry = SoundRegistry::from_ini(&IniFile::from_str(SOUNDS));
+        let (on, off) = (view(0.5, true), view(0.5, false));
+        let on = SoundSpatialContext::new(&registry, &on, None, None);
+        let off = SoundSpatialContext::new(&registry, &off, None, None);
+        for (x, heard) in [(400.0, true), (1_700.0, true), (5_000.0, false)] {
+            let source = SoundSource::new((x, 300.0), (5, 5));
+            let original = off.gain_for("Click", Some(source));
+            assert_eq!(original.is_some(), heard, "{x}");
+            assert_eq!(on.own_cue_gain_for("Click", Some(source)), original, "{x}");
+            let battle = on.gain_for("Click", Some(source));
+            assert_eq!(battle.and_then(|gain| gain.distance).is_some(), heard);
+        }
     }
 
     #[test]
