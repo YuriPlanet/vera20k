@@ -462,8 +462,31 @@ pub(super) fn pull_back(
                 && distance_sq(u.cell,e.cell) <= 14*14
                 && profiles.get(e.type_id).is_some_and(|enemy|
                     enemy.rate_vs(p)>0 || p.rate_vs(enemy)>0));
-            !at_shore && on_sortie(home, recent, near,
-                matches!(u.mission, Some(MissionType::Move | MissionType::AttackMove)))
+            // A regroup order replaces the ship's attack record. Its
+            // neighbors can still be shooting, including at a shore target.
+            let moving = matches!(u.mission, Some(MissionType::Move | MissionType::AttackMove));
+            let fighting = |s: &Own| {
+                if s.id == u.id || s.kind != Kind::Naval || s.docked
+                    || distance_sq(s.cell, u.cell) > 12 * 12
+                {
+                    return false;
+                }
+                let Some(crate::sim::combat::TargetKind::Entity(id)) =
+                    sim.entities().attack_target_of(s.id) else { return false };
+                let Some(target) = view.contact(id) else { return false };
+                let Some(gun) = profiles.get(s.type_id) else { return false };
+                if target.invulnerable || !gun.hits_ships
+                    || !profiles.get(target.type_id).is_some_and(|victim| gun.rate_vs(victim) > 0)
+                    || !counterbattery::same_sea(sim, u.cell, s.cell)
+                {
+                    return false;
+                }
+                support_range(sim, rules, s, target)
+                    .is_some_and(|reach| reach > 0
+                        && distance_sq(s.cell, target.cell) <= (reach.min(24) + 1).pow(2))
+            };
+            !at_shore && (on_sortie(home, recent, near, moving)
+                || (!home && p.hits_ships && view.army().any(fighting)))
         } else { out_with_attack(state,u.id)
             || state.raiders.contains_key(&u.id)
             || state.orders.get(&u.id).is_some_and(|o| matches!(o.kind, INTERCEPT | ATTACK)
