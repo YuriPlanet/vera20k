@@ -42,7 +42,7 @@ Phobos 的 `TechnoClass_FireAt_TurretRecoil` 钩子（`0x6FF0DD`，`src/Ext/Tech
 
 - `rules/recoil.rs` — `RecoilConfig`，带炮塔→炮管复制的保留读取器、钳位和四参数顺序。
 - `rules/weapon_type.rs` — `phobos_turret_recoil_suppress`，用 Phobos 读取器读入，使武器键能打开开关；`turret_recoil_suppressed` 还会问 Phobos 是否在玩。
-- `sim/game_entity/voxel_recoil.rs` — 两个部件、原生 `fire`、Phobos 的“归零再武装”、访问状态转换和只读绘制输出。
+- `sim/entity_store/voxel_recoil.rs`、`sim/game_entity/voxel_recoil_state.rs` — 两个部件、原生 `fire`、Phobos 的“归零再武装”、访问状态转换和只读绘制输出。
 - `sim/world/world_spawn/construction.rs` — 生成时 `InitManagers` 的复制。
 - `sim/combat/world_fire.rs` — 成功发射后的武装、单位的归零再武装，以及被抑制武器的门控。
 - `sim/world/techno_ai/building_missile.rs` — EMP 炮的直接武装，以及同一抑制门控。

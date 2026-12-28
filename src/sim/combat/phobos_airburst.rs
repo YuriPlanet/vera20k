@@ -947,7 +947,7 @@ pub(super) fn cell_spread_technos(
             let Some((entity, status)) = entities.get_with_status(id) else {
                 continue;
             };
-            if entity.category() == crate::map::entities::EntityCategory::Structure {
+            if entity.category().is_structure() {
                 let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                     continue;
                 };
@@ -1037,7 +1037,7 @@ pub(super) fn cell_spread_technos(
         }
         let location = ProjectileCoord::new(location.x, location.y, location.z);
         let mut distance_squared = location.distance_from_squared(coords);
-        if entity.category() == crate::map::entities::EntityCategory::Aircraft {
+        if entity.category().is_aircraft() {
             distance_squared *= 0.25;
         }
         if distance_squared <= spread_squared {
@@ -1359,7 +1359,7 @@ fn allowed_splits_target(
         native_cell_content(occupancy, terrain_objects, resolved_terrain, cell).next(),
         Some(crate::sim::occupancy::CellObjectMember::Entity(_))
     );
-    let is_strange_building = entity.category() == crate::map::entities::EntityCategory::Structure
+    let is_strange_building = entity.category().is_structure()
         && object.is_1x1_with_undeploy();
     if !super::crit::cell_eligible(
         land,
@@ -1501,7 +1501,7 @@ fn admit_firing_effects(
             .entities
             .get(context.source_id)
             .is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
             });
         super::electric_bolt::create_effect(
             substrate,

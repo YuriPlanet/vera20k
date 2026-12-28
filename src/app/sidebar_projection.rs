@@ -1163,7 +1163,6 @@ impl SidebarModel {
         frame: &crate::app::presentation::frame::PresentationFrame,
         owner: InternedId,
     ) -> [bool; 2] {
-        use crate::map::entities::EntityCategory;
         use crate::ui::sidebar::SidebarTab;
 
         let Some((local_owner, strips)) = self.cameos.as_ref() else {
@@ -1187,7 +1186,7 @@ impl SidebarModel {
                         .complete_object()
                         .and_then(|object| object.entity_id)
                         .and_then(|id| frame.object(id))
-                        .is_some_and(|object| object.category() == EntityCategory::Structure)
+                        .is_some_and(|object| object.category().is_structure())
                 });
             per_factory_ready
                 || strips.items(tab).iter().any(|entry| {
@@ -1198,7 +1197,7 @@ impl SidebarModel {
                         .and_then(|factory| factory.complete_object())
                         .and_then(|object| object.entity_id)
                         .and_then(|id| frame.object(id))
-                        .is_some_and(|object| object.category() == EntityCategory::Structure)
+                        .is_some_and(|object| object.category().is_structure())
                 })
         })
     }
@@ -1286,7 +1285,7 @@ impl SidebarModel {
                     .is_some_and(|object| {
                         let building = |id| {
                             sim.entities().get(id).is_some_and(|o| {
-                                o.category() == crate::map::entities::EntityCategory::Structure
+                                o.category().is_structure()
                             })
                         };
                         !rules.ares_form()

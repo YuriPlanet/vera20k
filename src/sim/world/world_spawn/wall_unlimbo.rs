@@ -6,7 +6,6 @@
 //! its constructor Location, outside occupancy, Logic and sustained sight.
 
 use super::{RevealOutcome, RevealPosition, Simulation};
-use crate::map::entities::EntityCategory;
 use crate::map::overlay_mark::{
     MarkCrateImages, OverlayMarkOutcome, OverlayMarkRequest, mark_overlay,
 };
@@ -44,7 +43,7 @@ pub(in crate::sim::world) fn refresh_building_walls(
     let Some(building) = substrate
         .entities
         .get(id)
-        .filter(|entity| entity.category() == EntityCategory::Structure)
+        .filter(|entity| entity.category().is_structure())
     else {
         return;
     };
@@ -142,7 +141,7 @@ impl Simulation {
         game_active: bool,
     ) -> Option<RevealOutcome> {
         let entity = self.substrate.entities.get(id)?;
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return None;
         }
         if !self.object_type(entity.type_ref(), rules)?.wall {

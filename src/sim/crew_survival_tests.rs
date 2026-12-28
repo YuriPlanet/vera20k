@@ -1210,3 +1210,65 @@ fn campaign_player_control_escapee_joins_the_players_selection() {
         );
     }
 }
+
+/// Infantry `51B203..51B24F` runs inside `Assign_Target`, which the dying
+/// open-topped transport calls for a foreign escapee (`738104..73812A`): only
+/// a changed target (`51B201`) on a living passenger clears the fire latch
+/// (`51B211`) and requests Deployed/Prone/Ready through `Do_Action`. Retail
+/// E1 has the Ready sequence, so the request is admitted rather than refused
+/// before it can write Doing.
+#[test]
+fn foreign_open_topped_escapee_clears_fire_latch_and_doing() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
+        return;
+    };
+    let mut sim = sim_on_arena(3, &rules);
+    let transport = spawn(&mut sim, &rules, "BFRT", "Americans", 10, 10);
+    let target = spawn(&mut sim, &rules, "MTNK", "Americans", 14, 10);
+    let passenger = sim
+        .construct_object_limbo_at_height(
+            "E1",
+            "Russians",
+            10,
+            10,
+            0,
+            0,
+            &rules,
+            &mut FrameEffects::default(),
+        )
+        .expect("passenger");
+    sim.substrate
+        .entities
+        .get_mut(passenger)
+        .unwrap()
+        .set_passenger_role_for_test(PassengerRole::inside_for_test(transport, true));
+    sim.substrate
+        .entities
+        .get_mut(transport)
+        .unwrap()
+        .passenger_role_mut()
+        .cargo_mut()
+        .expect("BFRT cargo")
+        .board_forced_chain(&[(passenger, rules.object("E1").unwrap().size)]);
+    sim.assign_target_represented(
+        passenger,
+        Some(crate::sim::combat::TargetKind::Entity(target)),
+        &rules,
+        &mut FrameEffects::default(),
+    )
+    .unwrap();
+    {
+        let actor = sim.substrate.entities.get_mut(passenger).unwrap();
+        actor.mission_leaf.set_infantry_doing_verified(8).unwrap();
+        actor.mission_leaf.set_foot_firing_sequence(1);
+    }
+    kill_with(&mut sim, &rules, None, transport, "Super", ORDINARY);
+    assert!(sim.entities().is_object_alive(passenger) && !sim.entities().in_limbo(passenger));
+    assert_eq!(sim.substrate.entities.attack_target_of(passenger), None);
+    let actor = sim.substrate.entities.get(passenger).unwrap();
+    assert_eq!(actor.mission_leaf.foot_firing_sequence_latch(), 0);
+    assert_eq!(
+        actor.mission_leaf.as_infantry().unwrap().doing(),
+        crate::sim::movement::infantry_action::DO_READY
+    );
+}

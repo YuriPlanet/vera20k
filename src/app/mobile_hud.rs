@@ -777,7 +777,7 @@ fn selected_building(
     let owner =
         crate::app::input::commands::preferred_local_owner_name(match_state.sim_runtime)?;
     let entity = sim.entities().get(id)?;
-    (entity.category() == crate::map::entities::EntityCategory::Structure
+    (entity.category().is_structure()
         && sim.interner().get(&owner) == Some(entity.owner()))
     .then_some(id)
 }
@@ -1258,7 +1258,7 @@ pub fn tapped(ctx: &MobileHudCtx<'_>) -> bool {
         let owner =
             crate::app::input::commands::preferred_local_owner_name(ctx.match_state.sim_runtime)?;
         let entity = sim.entities().get(id)?;
-        (entity.category() != crate::map::entities::EntityCategory::Structure
+        (!entity.category().is_structure()
             && sim.interner().get(&owner) == Some(entity.owner()))
         .then(|| sim.interner().resolve(entity.type_ref()).to_owned())
     });
@@ -1603,7 +1603,7 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
                 group.3 += ratio;
                 continue;
             }
-            let building = entity.category() == crate::map::entities::EntityCategory::Structure;
+            let building = entity.category().is_structure();
             let deploys = object.is_some_and(|object| {
                 object.deploys_into.is_some() || object.deployer || object.undeploys_into.is_some()
             });
@@ -1662,7 +1662,7 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
                     "hp": core.health().current().max(0),
                     "max": object.map_or(0, |object| object.strength),
                     "mine": owner == Some(entity.owner()),
-                    "building": entity.category() == crate::map::entities::EntityCategory::Structure,
+                    "building": entity.category().is_structure(),
                     "cost": object.map(|object| object.cost),
                 });
             }

@@ -243,7 +243,7 @@ pub(crate) fn wave_update_context(
     let target_is_unit = match wave.target_ref() {
         Some(TargetKind::Entity(id)) => entities
             .get_if_object_alive(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Unit),
+            .is_some_and(|entity| entity.category().is_unit()),
         _ => false,
     };
     let ares = ares_weapon.map(|weapon| {
@@ -377,7 +377,27 @@ impl Simulation {
     /// per-category AI position (see `Simulation::mission_host_promote`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn object_ai_stage(&mut self, rules: Option<&RuleSet>) {
-        self.object_ai_stage_with(rules, &mut ObjectAiCtx::default());
+        let mut ctx = ObjectAiCtx::default();
+        let mut visited: Vec<u64> = Vec::new();
+        self.for_each_live_object(|sim, id| {
+            if sim.object_ai_visit_one(id, rules, &mut ctx) && cfg!(debug_assertions) {
+                visited.push(id);
+            }
+        });
+
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            visited
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            visited.len(),
+            "object_ai_stage visited one live object more than once",
+        );
+
+        #[cfg(not(debug_assertions))]
+        let _ = visited;
     }
 }
 
@@ -669,7 +689,7 @@ impl Simulation {
         let target_is_aircraft = match projectile.target() {
             crate::sim::projectile::ProjectileTarget::Entity(target) => {
                 self.substrate.entities.get_if_object_alive(target).is_some_and(|entity| {
-                    entity.category() == crate::map::entities::EntityCategory::Aircraft
+                    entity.category().is_aircraft()
                 })
             }
             _ => false,
@@ -1160,7 +1180,7 @@ impl Simulation {
         // `Simulation::visit_building_operational_for_test` repeats this order
         // for the tests that visit one building. Any other class answers no
         // edge there.
-        if category == Some(EntityCategory::Structure)
+        if category.is_some_and(|c| c.is_structure())
             && let Some(operational) = visit_building_operational(
                 &self.substrate.entities,
                 &self.interner,
@@ -1189,7 +1209,7 @@ impl Simulation {
         // `BuildingClass_AI_Radiation @ 0x43FB23` follows that edge sample and
         // runs for every live building each frame. The function keeps the
         // retail path inert while the game's Phobos switch is off.
-        if category == Some(EntityCategory::Structure)
+        if category.is_some_and(|c| c.is_structure())
             && let Some(dose) = building_radiation_dose(
                 &self.receiver_fixture,
                 &self.substrate.entities,
@@ -1214,7 +1234,7 @@ impl Simulation {
         // `UnitClass::AI` opens with an offline Unit's sparks
         // (`0x007360C9..0x007361A4`), ahead of its tube and Temporal tests.
         // A Unit took none of the building blocks above, so it still stands.
-        if category == Some(EntityCategory::Unit) {
+        if category.is_some_and(|c| c.is_unit()) {
             deactivated_unit_sparks(
                 &mut self.substrate,
                 &self.interner,
@@ -1313,7 +1333,7 @@ impl Simulation {
         // Infantry traversing a map tunnel tube skip the temporal prologue and
         // ordinary mission body; vehicles still run temporal/death-frame checks
         // before deferring to the tunnel movement step later in the turn.
-        if entity.category() == EntityCategory::Infantry && !quiet && entity.active_tube().is_some()
+        if entity.category().is_infantry() && !quiet && entity.active_tube().is_some()
         {
             return outcome;
         }
@@ -1337,53 +1357,6 @@ impl Simulation {
         )
         .visited
     }
-
-    /// [`Simulation::object_ai_stage`] with the world context the dispatched
-    /// mission handler bodies need (the production spine entry).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ai_stage_with(
-        &mut self,
-        rules: Option<&RuleSet>,
-        ctx: &mut ObjectAiCtx<'_>,
-    ) {
-        let visited = self.object_ai_walk(cfg!(debug_assertions), rules, ctx);
-
-        #[cfg(debug_assertions)]
-        debug_assert_eq!(
-            visited
-                .iter()
-                .copied()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len(),
-            visited.len(),
-            "object_ai_stage visited one live object more than once",
-        );
-
-        #[cfg(not(debug_assertions))]
-        let _ = visited;
-    }
-
-    /// The walk: visit every live, present object slot once in live order.
-    /// Objects on the SHP death sequence (the dying mark) retain their slot
-    /// while it runs but do not enter the ordinary per-category shell; an
-    /// infantry corpse does. When `record`, return the
-    /// visited ids in order (debug/test observation); otherwise the returned
-    /// `Vec` is empty and unallocated.
-    #[cfg(any(test, feature = "test-support"))]
-    fn object_ai_walk(
-        &mut self,
-        record: bool,
-        rules: Option<&RuleSet>,
-        ctx: &mut ObjectAiCtx<'_>,
-    ) -> Vec<u64> {
-        let mut visited: Vec<u64> = Vec::new();
-        self.for_each_live_object(|sim, id| {
-            if sim.object_ai_visit_one(id, rules, ctx) && record {
-                visited.push(id);
-            }
-        });
-        visited
-    }
 }
 
 impl crate::sim::world::ObjectSubstrate {
@@ -1392,7 +1365,7 @@ impl crate::sim::world::ObjectSubstrate {
     /// Attack. It neither reads nor clears the separate readiness latch+6D2.
     fn aircraft_ammo_after_commence(&mut self, id: u64) {
         let due = self.entities.slot_of(id).is_some_and(|slot| {
-            self.entities.category_at(slot) == EntityCategory::Aircraft
+            self.entities.category_at(slot).is_aircraft()
                 && self.entities.mission_at(slot).current().raw() != 1
         });
         if due && let Some(ammo) = self.entities.get_mut_if_object_alive(id).and_then(GameEntity::ammo_mut) {
@@ -1832,6 +1805,7 @@ fn structure_ai_body(
         sim.session.binary_frame(),
         id,
         rules,
+        sim.session.is_offline_skirmish(),
     );
     // UpdateAnimation's depot raise (`0x00450A86..0x00450B34`) runs
     // just before its InfantryAbsorb block (`0x00450B34`).

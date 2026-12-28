@@ -277,7 +277,7 @@ fn receive_damage_scatter_admitted(
         return Ok(false);
     }
     if refused {
-        if entity.category() == EntityCategory::Aircraft {
+        if entity.category().is_aircraft() {
             return Ok(false);
         }
         if !human {

@@ -178,8 +178,8 @@ pub(crate) fn can_grind_techno(
     let Some(victim) = entities.get(victim_id) else {
         return false;
     };
-    if victim.category() != crate::map::entities::EntityCategory::Infantry
-        && victim.category() != crate::map::entities::EntityCategory::Unit
+    if !victim.category().is_infantry()
+        && !victim.category().is_unit()
     {
         return false;
     }
@@ -193,7 +193,7 @@ pub(crate) fn can_grind_techno(
     // owner rule remains: a grinder takes its owner's units and refuses
     // allies and enemies. Phobos' AllowOwner/AllowAllies/type-list keys are
     // its extension and stay ignored.
-    let is_infantry = victim.category() == crate::map::entities::EntityCategory::Infantry;
+    let is_infantry = victim.category().is_infantry();
     if (building_type.infantry_absorb || building_type.unit_absorb)
         && (is_infantry && !building_type.infantry_absorb
             || !is_infantry && !building_type.unit_absorb)
@@ -352,7 +352,7 @@ impl Simulation {
         }
         let play_die_sound =
             !rules.phobos() || building_type.is_none_or(|object| object.grinding_play_die_sound);
-        let unit = foot.category() == crate::map::entities::EntityCategory::Unit;
+        let unit = foot.category().is_unit();
         let coordinate = object_get_coords(
             foot,
             self.substrate.entities.on_bridge(id),
@@ -986,7 +986,7 @@ pub(crate) fn foot_enter_nearest_occupiable(
     // EntityStore's monotonic construction registry includes dead/limbo
     // objects.457CE0 owns admission; do not add an alive or limbo gate.
     for (building_id, building) in entities.iter_sorted().rev() {
-        if building.category() != crate::map::entities::EntityCategory::Structure
+        if !building.category().is_structure()
             || !crate::sim::passenger::building_can_be_occupied_by(
                 playfield_bounds,
                 &*entities,

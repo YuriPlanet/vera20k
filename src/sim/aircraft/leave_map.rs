@@ -19,7 +19,6 @@
 //! owned by [`Simulation::emit_aircraft_trailer`]. No retail aircraft image
 //! supplies Trailer, but authored fixed-ART values reach that producer.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -64,7 +63,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
+            .is_some_and(|entity| entity.category().is_aircraft())
         {
             return;
         }
@@ -124,7 +123,7 @@ pub(crate) fn remove_aircraft_off_map(
         return false;
     };
     let status = hot.status();
-    if entity.category() != EntityCategory::Aircraft {
+    if !entity.category().is_aircraft() {
         return false;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {

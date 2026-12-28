@@ -2,7 +2,6 @@
 //! builders, the sender/House lookups they stamp into the header byte, and
 //! `decode_native_command_record`, which turns an admitted record back into a typed command.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -1126,7 +1125,7 @@ pub fn area_guard_key_command(
     {
         return None;
     }
-    if actor.category() == EntityCategory::Structure {
+    if actor.category().is_structure() {
         return None;
     }
     let ordinary = local_techno_controllable(
@@ -1138,7 +1137,7 @@ pub fn area_guard_key_command(
         id,
         rules,
     ) && local_techno_is_active(entities, interner, session, houses, id, rules);
-    let mut miner = actor.category() == EntityCategory::Unit
+    let mut miner = actor.category().is_unit()
         && (slave_managers.get(id).is_some() || actor.is_harvester(miners.get(id)));
     // NPATCH (NPExt bug-fix changelog item 10, issue #2955): the native
     // Guard730D60 miner fallback carries no ownership test, and the
@@ -1315,7 +1314,7 @@ pub fn encode_megamission_record(
             MegaMissionOrder::Mission {
                 target: if entities
                     .get(transport_id)
-                    .is_some_and(|actor| actor.category() == EntityCategory::Structure)
+                    .is_some_and(|actor| actor.category().is_structure())
                 {
                     MegaMissionTarget::Object {
                         id: i32::try_from(transport_id).ok()?,

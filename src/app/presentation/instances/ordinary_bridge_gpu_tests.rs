@@ -699,7 +699,7 @@ impl Probe {
                 &self.batch,
                 pool.get("bridge-shadow"),
                 shadows,
-                Some(&atlas.texture),
+                Some(atlas.texture.for_shadow()),
             );
         }
         let reads = [
@@ -1312,7 +1312,7 @@ fn assert_retail_cell_body_then_shadow(packet: &Value) {
             &batch,
             pool.get("bridge-shadow"),
             &shadows,
-            Some(&shadow_atlas.texture),
+            Some(shadow_atlas.texture.for_shadow()),
         );
         reads.extend([
             gpu.read(&mut encoder, &color),

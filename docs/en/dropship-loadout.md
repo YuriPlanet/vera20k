@@ -12,12 +12,26 @@ with its cargo. Yuri's Revenge still reads the keys and still has the screen,
 but its screen is broken and its reinforcements never fill a dropship. VERA20K
 brings the whole Tiberian Sun path back, for campaign and skirmish maps.
 
-It is off until a map, a mode or a mod's rules turn it on. Stock maps play as
-before.
+It is off until you tick **Dropships** in Game Options, or a map, a mode or a
+mod's rules turn it on. Stock maps play as before.
 
 ## Quick start
 
-One key on a skirmish or multiplayer map is enough:
+To play with it on any map, tick **Dropships** in the Game Options of a
+skirmish, or of a LAN or custom online room you host. Every player can then buy
+up to ten units with their own credits, and two dropships land them. The box is
+off in every new room and stays ticked when your room comes back after a match.
+Online games with it are unranked. Quick Match, campaigns and co-op campaign
+rooms play without it; the Cooperative game mode can use it. Computer players buy
+no units.
+
+A mod, a mode or a map that sets `DropshipCount` in `[General]` keeps its own
+number, `0` included, and so does a map with `StartingDropships` in `[Basic]`. A
+count set only for some countries or sides applies to those, and everyone else
+gets two. With Phobos forced off, a map that sets only
+`DropshipLoadout.StartingDropships` has no dropships.
+
+For your own map, one key is enough:
 
 ```ini
 [Basic]
@@ -112,7 +126,7 @@ go in `[General]`.
 
 | Key | Values | Meaning |
 | --- | --- | --- |
-| `StartingDropships` | `0` to `3` (default `0`) | How many dropships, five slots each. `0` turns the feature off. Higher values count as `3`. |
+| `StartingDropships` | `0` to `3` (default `0`, or `2` with **Dropships** ticked in Game Options) | How many dropships, five slots each. `0` turns the feature off, even with Dropships ticked. Higher values count as `3`. |
 | `AllowableUnits` | list of infantry and vehicle IDs | The units the screen offers. Empty or missing: every infantry and vehicle the player's country owns at its tech level (not civilians, not `TechLevel=-1`, costing more than 10). |
 | `AllowableUnitMaximums` | list of numbers, one per `AllowableUnits` entry | How many of that unit may be bought. `-1` is no limit, `0` hides the unit. Missing entries are `-1`. |
 | `DropshipLoadout.Money` | number | `0` or more: a budget for the loadout alone, which leaves the house's money untouched. Negative or missing: picks are paid from the house's own money. A Phobos key: it turns [Phobos](phobos.md) on. |
@@ -660,7 +674,7 @@ Like country keys, side keys must be the same for every player in a match.
 
 | VERA key | PR 2270's name | Default | Meaning |
 | --- | --- | --- | --- |
-| `[Basic] StartingDropships` | `DropshipLoadout.StartingDropships` | 0 | Dropships, 0 to 3 (unchanged TS key). A country may set `DropshipCount`. |
+| `[Basic] StartingDropships` | `DropshipLoadout.StartingDropships` | 0; 2 with **Dropships** ticked in Game Options | Dropships, 0 to 3 (unchanged TS key). A country may set `DropshipCount`. |
 | `DropshipCount` | (country) `DropshipLoadout.StartingDropships` | `StartingDropships` | A country's own dropship count. |
 | `DropshipMoney` | `DropshipLoadout.Money` | -1 | Separate budget; negative spends the player's money. |
 | `DropshipCostMultiplier` | `DropshipLoadout.CostMultiplier` | 1.0 | Multiplies buy and sell prices (negative counts as 0). |

@@ -702,7 +702,7 @@ fn retail_bridge_caller_matches_native_color_and_depth_attachments() {
                 &batch,
                 pool.get("bridge-native-row"),
                 &instances,
-                Some(&atlas.texture),
+                Some(atlas.texture.for_shadow()),
             );
             let reads = [
                 gpu.read(&mut encoder, &color),
@@ -857,7 +857,7 @@ fn assert_native_shadow_rows(
             batch,
             pool.get("cell-shadow-native-row"),
             &instances,
-            Some(&atlas.texture),
+            Some(atlas.texture.for_shadow()),
         );
         let reads = [
             gpu.read(&mut encoder, &color),
@@ -1218,7 +1218,7 @@ fn retail_high_bridge_damage_and_repair_reach_shadow_pixels() {
                 &batch,
                 pool.get("bridge-live"),
                 &instances,
-                Some(&atlas.texture),
+                Some(atlas.texture.for_shadow()),
             );
             let reads = [
                 gpu.read(&mut encoder, &color),

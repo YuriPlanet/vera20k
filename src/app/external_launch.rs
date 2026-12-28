@@ -6,6 +6,7 @@
 
 use crate::app::rules_parts::RulesParts;
 use crate::app::spawn_frame_cost::{FrameCost, Sample, Span};
+use crate::app::spawn_screen::SpawnScreen;
 use crate::util::time::Instant;
 
 /// How an external launch ended for the local player (docs/en/spawn.md). The
@@ -70,6 +71,9 @@ pub struct ExternalLaunchProgress {
     /// The spawn test switch `VERA20K_SPAWN_FRAME_COST`'s record
     /// (`spawn_frame_cost`), kept from the match's first frame on screen.
     pub frame_cost: Option<FrameCost>,
+    /// The spawn test switch `VERA20K_SPAWN_SCREEN_HZ`'s screen
+    /// (`spawn_screen`), from the match's first frame on screen.
+    pub screen: Option<SpawnScreen>,
     /// Every opposing playing participant had left or disconnected while
     /// the local player was still in the match (see `spawn_launch::opponents_left`).
     pub opponents_left: bool,
@@ -342,6 +346,7 @@ impl ExternalLaunch {
             log::info!("External launch: match on screen at frame {frame}");
             progress.match_started = Some(now);
             progress.frame_cost = FrameCost::requested();
+            progress.screen = SpawnScreen::requested();
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             crate::web::host::status("spawn:match_started");
         }
@@ -359,6 +364,12 @@ impl ExternalLaunch {
             log::info!("External launch: every opposing participant has left the match");
             progress.opponents_left = true;
         }
+    }
+
+    /// The screen the spawn test switch `VERA20K_SPAWN_SCREEN_HZ` gives the
+    /// launch's hidden window.
+    pub fn screen(&mut self) -> Option<&mut SpawnScreen> {
+        self.progress.screen.as_mut()
     }
 
     /// Start a span on the calling thread for the spawn test switch

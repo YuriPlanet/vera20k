@@ -77,6 +77,7 @@ import {
   type TeamSeatView,
   type TeamToolId,
 } from '../features/teamTools';
+import type { ResumableMatchInfo } from '../state/catalog';
 import { recordRecentMap, scheduleSkirmishPersist } from '../state/persistence';
 import { L, captureProbeTarget, getActiveRoomMode, isLiveOnline, state, tr } from '../state/store';
 import { showToast } from '../ui/dom';
@@ -87,7 +88,6 @@ import {
 } from '../ui/mapPreviews';
 import {
   clampSkirmishSeatsToMap,
-  clearLiveRoomState,
   getProbeCampaigns,
   getRoomColorPalette,
   getSelectableColors,
@@ -114,7 +114,12 @@ export interface EngineControllerDeps {
   applyLobbyEvents: (payload: LobbyEventsPayload) => void;
   applyLobbySnapshot: (snap: LobbySnapshotEvent) => void;
   ensureMyProfileLoaded: (force?: boolean) => Promise<void>;
+  abandonUnstartedMatch: (matchId: string) => Promise<boolean>;
+  leaveQuickMatchRoom: (match: ResumableMatchInfo | null) => void;
 }
+
+/** The lobby gives a started match this long for every game to connect. */
+const CONNECTION_WINDOW_SECONDS = 60;
 
 export function createEngineController(deps: EngineControllerDeps) {
   const {
@@ -131,6 +136,8 @@ export function createEngineController(deps: EngineControllerDeps) {
     applyLobbyEvents,
     applyLobbySnapshot,
     ensureMyProfileLoaded,
+    abandonUnstartedMatch,
+    leaveQuickMatchRoom,
   } = deps;
 
   function addSkirmishAiToTeam(teamIdx: number, maxSeats: number, difficulty: AiDifficultyCode = 1): void {
@@ -583,11 +590,6 @@ export function createEngineController(deps: EngineControllerDeps) {
   let activeEngineProbeSeq = 0;
   let activeEngineProbePromise: Promise<void> | null = null;
   let skirmishRulesNeedRefresh = false;
-  let lastVersionProbedBin: string | null = null;
-
-  function resetLastVersionProbedBin(): void {
-    lastVersionProbedBin = null;
-  }
 
   async function ensureQuickMatchProbeReady(): Promise<void> {
     if (state.engine.liveProbeJson || !state.engine.veraBin || !isTauriRuntime() || state.user.activeMod) {
@@ -626,7 +628,6 @@ export function createEngineController(deps: EngineControllerDeps) {
       activeEngineProbePromise = null;
       const wasProbing = state.engine.probing;
       state.engine.probing = false;
-      lastVersionProbedBin = null;
       if (wasProbing) {
         renderAll();
       }
@@ -650,22 +651,15 @@ export function createEngineController(deps: EngineControllerDeps) {
     const probeLang = state.lang;
     const defaultsRead = loadMatchDefaults(!silent);
     const run = (async () => {
-      const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
-      if (binChanged) {
-        state.engine.versionStr = null;
-      }
       state.engine.probing = true;
       renderAll();
       try {
-        if (!silent || !state.engine.versionStr || binChanged) {
+        if (!silent || !state.engine.versionStr) {
           const ver = await queryVeraVersion(probeBin).catch(() => null);
           if (seq !== activeEngineProbeSeq || !target.isCurrent()) return;
           if (ver && typeof ver.version === 'string') {
             state.engine.versionStr = ver.version;
-            lastVersionProbedBin = probeBin;
           }
-        } else if (lastVersionProbedBin === null) {
-          lastVersionProbedBin = probeBin;
         }
         const probe = await runVeraProbe(
           probeBin,
@@ -679,7 +673,6 @@ export function createEngineController(deps: EngineControllerDeps) {
         skirmishRulesNeedRefresh = false;
         if (typeof probe.version === 'string') {
           state.engine.versionStr = probe.version;
-          lastVersionProbedBin = probeBin;
         }
         const camps = getProbeCampaigns();
         const groups = buildCampaignUiGroups(camps, {
@@ -900,6 +893,7 @@ export function createEngineController(deps: EngineControllerDeps) {
   }
 
   function handleEngineExit(ev: EngineExitEvent): void {
+    const startedEpochMs = state.engine.running?.startedEpochMs;
     state.engine.running = null;
     // Game Options may have been explicitly edited in the game.
     void loadMatchDefaults(true).then(() => {
@@ -979,7 +973,8 @@ export function createEngineController(deps: EngineControllerDeps) {
     const isOnlinePlayerExit = ev.mode === 'online' && !ev.watch;
     if (isOnlinePlayerExit) {
       const hadActiveMatch = Boolean(state.online.room.activeMatchId);
-      state.online.room.activeMatchId = null;
+      const startRejected = hadActiveMatch && state.online.room.rejectedMatchId === state.online.room.activeMatchId;
+      state.online.room.activeMatchId = state.online.room.rejectedMatchId = null;
       if (hadActiveMatch) {
         const cleanlyFinished =
           ev.result === 'won' ||
@@ -989,11 +984,9 @@ export function createEngineController(deps: EngineControllerDeps) {
         // A restart restores the match type without opening a room.
         const qmFinishedOrDisconnected =
           state.online.room.isQuickMatch &&
-          (cleanlyFinished || ev.result === 'disconnected');
+          (cleanlyFinished || startRejected || ev.result === 'disconnected');
         const prevResumable = state.online.resumableMatch;
-        if (cleanlyFinished) {
-          state.online.resumableMatch = null;
-        } else if (state.online.resumableMatch) {
+        const offerReconnect = () =>
           showToast(
             L(
               'Match exited abnormally — click "Reconnect to Match" to resume',
@@ -1004,38 +997,24 @@ export function createEngineController(deps: EngineControllerDeps) {
             ),
             'warning'
           );
+        // A game that closed before play began leaves the others waiting for it.
+        // A crash reports no frames or play time, so go by the clock.
+        const ranSeconds = startedEpochMs ? (Date.now() - startedEpochMs) / 1000 : Infinity;
+        const unstarted =
+          !cleanlyFinished && Boolean(prevResumable) && !prevResumable?.pingsConfirmed &&
+          !ev.frames && ranSeconds >= 0 && ranSeconds <= CONNECTION_WINDOW_SECONDS;
+        if (cleanlyFinished) {
+          state.online.resumableMatch = null;
+        } else if (prevResumable && unstarted) {
+          void abandonUnstartedMatch(prevResumable.matchId).then((abandoned) => {
+            if (abandoned || state.online.resumableMatch !== prevResumable) return;
+            offerReconnect();
+            if (qmFinishedOrDisconnected) leaveQuickMatchRoom(prevResumable);
+          });
+        } else if (prevResumable) {
+          offerReconnect();
         }
-        if (qmFinishedOrDisconnected) {
-          clearLiveRoomState();
-          renderAll();
-          if (state.online.connected) {
-            void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
-              .then((r) => {
-                state.online.resumableMatch = null;
-                applyLobbyEvents(r);
-                renderAll();
-              })
-              .catch((err) => {
-                const msg = String(err || '');
-                if (msg.toLowerCase().includes('match_active')) {
-                  if (prevResumable) {
-                    state.online.resumableMatch = prevResumable;
-                    renderAll();
-                  }
-                  showToast(
-                    L(
-                      'Match is still active on the lobby — click "Reconnect to Match" to rejoin',
-                      '大厅中对局仍在进行 — 请点击「重连对局」返回比赛',
-                      'Match ist in der Lobby noch aktiv — klicke „Wiederverbinden“',
-                      'แมตช์ยังดำเนินอยู่บนล็อบบี้ — คลิก "เชื่อมต่อกลับเข้าแมตช์" เพื่อกลับเข้าสู่เกม',
-                      'Trận đấu vẫn đang diễn ra trên sảnh — nhấn "Kết nối lại trận" để vào lại'
-                    ),
-                    'warning'
-                  );
-                }
-              });
-          }
-        }
+        if (qmFinishedOrDisconnected && !unstarted) leaveQuickMatchRoom(prevResumable);
       }
       if (state.online.connected) {
         if (!state.user.isGuest) {
@@ -1355,7 +1334,6 @@ export function createEngineController(deps: EngineControllerDeps) {
     ensureQuickMatchProbeReady,
     ensureSkirmishRulesReady,
     refreshEngineProbe,
-    resetLastVersionProbedBin,
     buildAchievementEvalContext,
     getEvaluatedAchievements,
     notifyUnlockedAchievements,
