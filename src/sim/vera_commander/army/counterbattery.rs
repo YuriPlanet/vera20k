@@ -170,6 +170,31 @@ pub(super) fn respond(
         targets.push(((std::cmp::Reverse(danger), !committed, e.hp, e.id), e, p));
     }
     targets.sort_by_key(|t| t.0);
+    // Resolve shots in range before assigning a distant launcher or a
+    // gathering point. Do not follow a passing contact beyond weapon range.
+    fleet.retain(|&ship| {
+        let Some(gun) = profiles.get(ship.type_id) else { return true };
+        if orders.held(ship.id) || ship.docked || !specialist(gun) { return true; }
+        let current = state.orders.get(&ship.id).filter(|o| o.kind == ATTACK);
+        let target = view.contacts().filter(|e| {
+            e.kind == Kind::Naval && !e.invulnerable && !sheltered.contains(&e.id)
+                && !(grabs(ship) && berths.contains_key(&e.id))
+                && distance_sq(ship.cell, e.cell) <= gun.ground_range.clamp(0, 64).pow(2)
+                && profiles.get(e.type_id).is_some_and(|q| hunter(gun, q))
+                && same_sea(sim, ship.cell, e.cell)
+        }).min_by_key(|e| (
+            !profiles.get(e.type_id).is_some_and(|p|
+                p.rate_vs(gun) > 0 && distance_sq(e.cell,ship.cell) <= p.ground_range.clamp(1,64).pow(2)),
+            !current.is_some_and(|o| o.target == e.id),
+            !profiles.get(e.type_id).is_some_and(|q| q.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE),
+            e.hp, distance_sq(ship.cell, e.cell), e.id,
+        ));
+        if let Some(e) = target {
+            orders.attack(state, &[ship], e);
+            return false;
+        }
+        true
+    });
     // Do not peel single fresh ships off a growing wave to chase a
     // distant prediction. An actual bombardment still needs a response.
     flotilla::assemble(sim, view, profiles, state, orders, fleet);
@@ -227,28 +252,6 @@ pub(super) fn respond(
         orders.attack(state, &ships, e);
         fleet.retain(|s| !ships.iter().any(|u| u.id == s.id));
     }
-    // Free hunters can take a shot without following a passing ship across the sea.
-    fleet.retain(|&ship| {
-        let Some(gun) = profiles.get(ship.type_id) else { return true };
-        if orders.held(ship.id) || ship.docked || !specialist(gun) { return true; }
-        let current = state.orders.get(&ship.id).filter(|o| o.kind == ATTACK);
-        let target = view.contacts().filter(|e| {
-            e.kind == Kind::Naval && !e.invulnerable && !sheltered.contains(&e.id)
-                && !(grabs(ship) && berths.contains_key(&e.id))
-                && distance_sq(ship.cell, e.cell) <= gun.ground_range.clamp(0, 64).pow(2)
-                && profiles.get(e.type_id).is_some_and(|q| hunter(gun, q))
-                && same_sea(sim, ship.cell, e.cell)
-        }).min_by_key(|e| (
-            !current.is_some_and(|o| o.target == e.id),
-            !profiles.get(e.type_id).is_some_and(|q| q.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE),
-            e.hp, distance_sq(ship.cell, e.cell), e.id,
-        ));
-        if let Some(e) = target {
-            orders.attack(state, &[ship], e);
-            return false;
-        }
-        true
-    });
     // Attack-move can acquire a ship even without an explicit target.
     // Screen the berth from open water until the victim leaves it.
     if !berths.is_empty() {
@@ -428,6 +431,17 @@ fn a_passing_cruiser_is_a_target_and_a_friendly_carrier_gets_cover() {
     view.own.clear();
     view.seen.push(Seen { id: 100, type_id: key("AEGIS"), kind: Kind::Naval,
         owner: key("Russians"), hp: 800, cell: (40,40), cargo: vec![], invulnerable: false, on_bridge: false });
+    // Keep the earlier passing-contact case, then add a distant
+    // bombardment target to exercise the allocation order.
+    let sub = ship(24, "SUB", 38);
+    let mut probe = ArmyState::default();
+    respond(&sim,r,&view,&ps,&mut probe,&mut Orders::new(view.owner,0,view.frame),&mut vec![&sub]);
+    assert_eq!(probe.orders[&24].target,100);
+    let mut distant = view.seen[0].clone();
+    distant.id = 101;
+    distant.type_id = key("CARRIER");
+    distant.cell = (54,40);
+    view.seen.push(distant);
     for name in ["SUB", "DEST", "DLPH"] {
         let hunter = ship(24, name, 38);
         let mut state = ArmyState::default();
