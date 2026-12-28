@@ -471,7 +471,7 @@ describe('Host room settings', () => {
           pid: 7778, mode: 'online', label: 'Online', startedEpochMs: Date.now() - secondsAgo * 1000,
         } as never;
         app.handleEngineExit({
-          pid: 7778, mode: 'online', label: 'Online', exitCode: 1, result, reason: null, failure: null,
+          pid: 7778, mode: 'online', label: 'Online', exitCode: result === 'quit' ? 0 : 1, result, reason: null, failure: null,
           rulesParts: null, durationSeconds: 0, frames: 0, watch: false, logTail: null, runDir: '/tmp/run',
         });
       };
@@ -515,10 +515,7 @@ describe('Host room settings', () => {
       });
 
       it('tries again when the lobby refused to let the player leave during the start', async () => {
-        mocks.sendLobbyCommand.mockImplementation(async (op: string) => {
-          if (op === 'join' && joins().length === 1) throw new Error('HTTP 409 match_active');
-          return { events: [] };
-        });
+        refuseFirstLeave();
         await close('disconnected', 75);
         await flushAsync();
         expect(app.state.online.resumableMatch?.matchId).toBe(matchId);
@@ -526,6 +523,52 @@ describe('Host room settings', () => {
         await flushAsync();
         expectLobby();
         expect(joins()).toHaveLength(2);
+      });
+
+      const refuseFirstLeave = (meanwhile = () => {}) =>
+        mocks.sendLobbyCommand.mockImplementation(async (op: string) => {
+          if (op === 'join' && joins().length === 1) {
+            meanwhile();
+            throw new Error('HTTP 409 match_active');
+          }
+          return { events: [] };
+        });
+
+      it.each([
+        ['this game dropped out', 'disconnected'],
+        ['this player quit', 'quit'],
+      ])('offers no dead match when the start ends before the refusal arrives and %s', async (_why, result) => {
+        refuseFirstLeave(cancel);
+        await close(result, 75);
+        await flushAsync();
+        expectLobby();
+        expect(joins()).toHaveLength(2);
+      });
+
+      it.each([
+        ['has joined another room', () => app.applyLobbyEvents({
+          events: [
+            { kind: 'start_rejected', payload: { message: 'A player cancelled the game start.' } },
+            { kind: 'joined', payload: {
+              channel: { id: 'next', name: 'Next room', kind: 41, game_flags: 0 },
+              members: [{ player_id: 'p1', name: 'Tanya', flags: 1 }, { player_id: 'p2', name: 'Halvor', flags: 0 }],
+            } },
+          ],
+        } as never)],
+        ['is searching again', () => {
+          app.state.qm.searching = true;
+          cancel();
+        }],
+      ])('leaves the player alone who %s', async (_why, moveOn) => {
+        refuseFirstLeave();
+        await close('disconnected', 75);
+        await flushAsync();
+        expect(joins()).toHaveLength(1);
+        moveOn();
+        await flushAsync();
+        expect(joins()).toHaveLength(1);
+        expect(app.state.online.resumableMatch).toBeNull();
+        app.state.qm.searching = false;
       });
 
       it('keeps the players of an ordinary room together', async () => {

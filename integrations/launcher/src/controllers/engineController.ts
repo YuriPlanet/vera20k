@@ -77,6 +77,7 @@ import {
   type TeamSeatView,
   type TeamToolId,
 } from '../features/teamTools';
+import type { ResumableMatchInfo } from '../state/catalog';
 import { recordRecentMap, scheduleSkirmishPersist } from '../state/persistence';
 import { L, captureProbeTarget, getActiveRoomMode, isLiveOnline, state, tr } from '../state/store';
 import { showToast } from '../ui/dom';
@@ -87,7 +88,6 @@ import {
 } from '../ui/mapPreviews';
 import {
   clampSkirmishSeatsToMap,
-  clearLiveRoomState,
   getProbeCampaigns,
   getRoomColorPalette,
   getSelectableColors,
@@ -115,6 +115,7 @@ export interface EngineControllerDeps {
   applyLobbySnapshot: (snap: LobbySnapshotEvent) => void;
   ensureMyProfileLoaded: (force?: boolean) => Promise<void>;
   abandonUnstartedMatch: (matchId: string) => Promise<boolean>;
+  leaveQuickMatchRoom: (match: ResumableMatchInfo | null) => void;
 }
 
 /** The lobby gives a started match this long for every game to connect. */
@@ -136,6 +137,7 @@ export function createEngineController(deps: EngineControllerDeps) {
     applyLobbySnapshot,
     ensureMyProfileLoaded,
     abandonUnstartedMatch,
+    leaveQuickMatchRoom,
   } = deps;
 
   function addSkirmishAiToTeam(teamIdx: number, maxSeats: number, difficulty: AiDifficultyCode = 1): void {
@@ -995,37 +997,6 @@ export function createEngineController(deps: EngineControllerDeps) {
             ),
             'warning'
           );
-        const leaveQuickMatch = () => {
-          clearLiveRoomState();
-          renderAll();
-          if (state.online.connected) {
-            void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
-              .then((r) => {
-                state.online.resumableMatch = null;
-                applyLobbyEvents(r);
-                renderAll();
-              })
-              .catch((err) => {
-                const msg = String(err || '');
-                if (msg.toLowerCase().includes('match_active')) {
-                  if (prevResumable) {
-                    state.online.resumableMatch = prevResumable;
-                    renderAll();
-                  }
-                  showToast(
-                    L(
-                      'Match is still active on the lobby — click "Reconnect to Match" to rejoin',
-                      '大厅中对局仍在进行 — 请点击「重连对局」返回比赛',
-                      'Match ist in der Lobby noch aktiv — klicke „Wiederverbinden“',
-                      'แมตช์ยังดำเนินอยู่บนล็อบบี้ — คลิก "เชื่อมต่อกลับเข้าแมตช์" เพื่อกลับเข้าสู่เกม',
-                      'Trận đấu vẫn đang diễn ra trên sảnh — nhấn "Kết nối lại trận" để vào lại'
-                    ),
-                    'warning'
-                  );
-                }
-              });
-          }
-        };
         // A game that closed before play began leaves the others waiting for it.
         // A crash reports no frames or play time, so go by the clock.
         const ranSeconds = startedEpochMs ? (Date.now() - startedEpochMs) / 1000 : Infinity;
@@ -1038,12 +1009,12 @@ export function createEngineController(deps: EngineControllerDeps) {
           void abandonUnstartedMatch(prevResumable.matchId).then((abandoned) => {
             if (abandoned || state.online.resumableMatch !== prevResumable) return;
             offerReconnect();
-            if (qmFinishedOrDisconnected) leaveQuickMatch();
+            if (qmFinishedOrDisconnected) leaveQuickMatchRoom(prevResumable);
           });
         } else if (prevResumable) {
           offerReconnect();
         }
-        if (qmFinishedOrDisconnected && !unstarted) leaveQuickMatch();
+        if (qmFinishedOrDisconnected && !unstarted) leaveQuickMatchRoom(prevResumable);
       }
       if (state.online.connected) {
         if (!state.user.isGuest) {
