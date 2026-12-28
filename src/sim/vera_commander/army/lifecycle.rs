@@ -53,7 +53,8 @@ fn can_interrupt(previous: UnitTask, next: Duty, wave: bool) -> bool {
     // before routine planners may redirect them. A fresh attack may supersede
     // a guard post, but a prediction cannot cancel a launch.
     match previous.duty {
-        BerthAvoidance | ReturnToPort => next == Transport,
+        BerthAvoidance => matches!(next, Engage | Transport),
+        ReturnToPort => next == Transport,
         Escort => !matches!(next, Rally | Guard | Assemble | Intercept | Advance),
         AirGuard | AirIntercept | FleetAdvance => !matches!(next, Rally | Guard | Assemble),
         Service | Evade | Transport | Withdraw => !matches!(
@@ -87,7 +88,10 @@ impl Schedule {
             view.frame.saturating_sub(t.confirmed) <= 180
                 && match t.duty {
                     Engage => u.mission == Some(MissionType::Attack),
-                    Withdraw | Evade | ReturnToPort | BerthAvoidance => moving,
+                    Withdraw | Evade | ReturnToPort => moving,
+                    // Stop is part of screening a protected berth. Keep the
+                    // screen through the idle transition, up to normal expiry.
+                    BerthAvoidance => !u.docked && u.mission != Some(MissionType::Enter),
                     FleetPatrol | FleetAdvance | AirGuard | Escort | AirIntercept => {
                         moving || u.mission == Some(MissionType::AttackMove)
                     }
@@ -249,6 +253,23 @@ mod tests {
         schedule.context(None);
         assert!(!schedule.renew(9, AirGuard));
         assert_eq!(schedule.active[&9].duty, AirIntercept);
+    }
+
+    #[test]
+    fn stopping_clear_of_a_berth_protects_the_screen_but_not_a_new_victim() {
+        let ship = Own { kind: Kind::Naval, hp: 200, mission: Some(MissionType::Guard),
+            ..engineer_at(9, (20, 20)) };
+        let mut view = huts_view(130, vec![ship], vec![]);
+        let mut state = ArmyState::default();
+        state.tasks.insert(9, UnitTask { duty: BerthAvoidance, since: 100,
+            confirmed: 100, resume_wave: None });
+        let mut schedule = Schedule::start(&mut state, &view, false);
+        assert!(!schedule.renew(9, FleetAdvance));
+        schedule.finish(&mut state, &mut Vec::new());
+        let mut expired = state.clone();
+        assert!(Schedule::start(&mut state, &view, false).renew(9, Engage));
+        view.frame = 281;
+        assert!(Schedule::start(&mut expired, &view, false).renew(9, FleetAdvance));
     }
 
     #[test]
