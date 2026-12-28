@@ -14,7 +14,6 @@ mod relocation;
 use relocation::{removal, sea_transfer};
 use super::tactics::friendly_infantry_in_3x3;
 use super::*;
-use crate::map::entities::EntityCategory;
 use crate::rules::superweapon_type::SuperWeaponKind;
 
 pub(in crate::sim::vera_commander) mod allied;
@@ -518,7 +517,7 @@ fn enemy_cluster(view: &View, profiles: &Profiles, ships: bool, adaptive: bool) 
     for ally in view
         .allies
         .iter()
-        .filter(|u| u.category != EntityCategory::Structure)
+        .filter(|u| !u.category.is_structure())
     {
         cells.entry(ally.cell).or_default().2 = true;
     }
@@ -620,7 +619,7 @@ fn find_friendly_chrono_cluster(
     view: &View,
     profiles: &Profiles,
     main: &[&Own],
-    preferred: bool,
+    prefer_strikers: bool,
 ) -> Option<((u16, u16), Vec<u64>, i64)> {
     let vehicles: Vec<&Own> = main
         .iter()
@@ -646,7 +645,7 @@ fn find_friendly_chrono_cluster(
         // Never warp allied units, non-combat/excluded own units (Harvester,
         // MCV, Transport, scout, etc.), or enemy vehicles along with our squad.
         let bystander_inside = view.allies.iter().any(|a| {
-            a.category != EntityCategory::Structure
+            !a.category.is_structure()
                 && (i32::from(a.cell.0) - cx).abs() <= 1
                 && (i32::from(a.cell.1) - cy).abs() <= 1
         }) || view.own.iter().any(|u| {
@@ -662,27 +661,27 @@ fn find_friendly_chrono_cluster(
         if bystander_inside {
             continue;
         }
-        let mut prisms = 0;
+        let mut strikers = 0;
         let mut ids = Vec::new();
         let mut value: i64 = 0;
         for &u in &vehicles {
             if (i32::from(u.cell.0) - cx).abs() <= 1 && (i32::from(u.cell.1) - cy).abs() <= 1 {
-                prisms += usize::from(
-                    preferred && profiles.get(u.type_id).is_some_and(|p| p.warp_artillery()),
-                );
                 ids.push(u.id);
-                value += i64::from(profiles.get(u.type_id).map_or(0, |p| p.cost));
+                if let Some(profile) = profiles.get(u.type_id) {
+                    strikers += usize::from(prefer_strikers && profile.chrono_striker);
+                    value += i64::from(profile.cost);
+                }
             }
         }
         ids.sort_unstable();
         if ids.len() >= MIN_CHRONO_DROP_UNITS
             && value >= MIN_CLUSTER_VALUE
             && best.as_ref().is_none_or(|&(p, v, c, cell, _)| {
-                (preferred.then_some(ids.len()), prisms, value, ids.len(), std::cmp::Reverse(center))
-                    > (preferred.then_some(c), p, v, c, std::cmp::Reverse(cell))
+                (prefer_strikers.then_some(ids.len()), strikers, value, ids.len(), std::cmp::Reverse(center))
+                    > (prefer_strikers.then_some(c), p, v, c, std::cmp::Reverse(cell))
             })
         {
-            best = Some((prisms, value, ids.len(), center, ids));
+            best = Some((strikers, value, ids.len(), center, ids));
         }
     }
     best.map(|(_, v, _, cell, ids)| (cell, ids, v))
@@ -729,7 +728,7 @@ impl LandingObstacles {
             }
         }
         for unit in &view.allies {
-            if unit.category == EntityCategory::Structure {
+            if unit.category.is_structure() {
                 buildings.insert((unit.cell, unit.type_id));
             } else {
                 cells.insert(unit.cell);

@@ -261,37 +261,19 @@ pub fn render_game<S>(
     // around the view (ALL06, SOV03) or jump the camera in the same trigger
     // (SOV01 SP3.6, action 112); only SOV01's SP4.5b and base-gained shrinks
     // can leave the view outside, until the player scrolls. VERA moves it at once.
-    // HD voxels (`render::vxl_raster::VxlHd`): pictures the unit atlas
-    // rasterizes from here on (this frame's first draws included) also make
-    // their 2x picture once the camera has zoomed in or HD art has been on
-    // during this run, so they show at once when it zooms in
-    // (`UnitAtlas::set_hd_voxels`). A match starts at 100% with HD art on too.
     let hd_art_on = crate::app::presentation::sidebar_surface::hd_art_on(state.settings).0;
-    // The camera's zoom: the wheel's times the Options zoom's.
-    let zooms_in = state.match_state.input.zoom_level()
-        * state.renderer.frame_scale(state.frontend.screen)
-        > 1.0;
-    let hd_voxels = state
-        .renderer
-        .hd_art_zoom
-        .note_camera_zoom(zooms_in || hd_art_on);
-    if let Some(atlas) = state.match_state.match_presentation.atlases_mut().unit_atlas_mut() {
-        atlas.set_hd_voxels(hd_voxels);
-    }
     if let Some(zoom) = crate::render::hd_switch::capture_zoom() {
         state.match_state.input.set_zoom_immediate(zoom);
     }
-    // Posed voxels are drawn afresh each frame: make their HD picture only
-    // while the camera zooms in (`VxlPoseFrameCache::set_hd_switches`).
-    // The capture zoom above may have changed the wheel's zoom.
     let zooms_in = state.match_state.input.zoom_level()
         * state.renderer.frame_scale(state.frontend.screen)
         > 1.0;
-    let hd = crate::render::unit_pose_cache::HdSwitches {
-        voxels: hd_voxels,
-        poses: zooms_in,
-    };
-    state.renderer.unit_frame.set_hd_switches(hd);
+    // The stable pictures keep their subpixel coverage from first use.
+    // Their second texture is only needed once the camera can sample it.
+    if let Some(atlas) = state.match_state.match_presentation.atlases_mut().unit_atlas_mut() {
+        atlas.set_hd_voxels(zooms_in);
+    }
+    state.renderer.unit_frame.set_hd_voxels(zooms_in);
     let (input, world) = state.match_state.camera_mut();
     crate::app::input::camera::clamp_camera_to_playable_area(
         state.platform,
@@ -369,7 +351,7 @@ pub fn render_game<S>(
         .frame(state.match_state.sim_runtime)
         .is_some_and(|frame| {
             let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
                     && entity.selected
             };
             let found = cursor_targets

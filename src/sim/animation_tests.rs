@@ -931,7 +931,7 @@ fn foot_body_counter_matches_original_concrete_classes() {
         for stream in ["main", "scenario", "mapgen"] {
             assert_eq!(row["invariants"]["rng_unchanged"][stream], true, "{input}");
         }
-        if entity.category() != EntityCategory::Unit {
+        if !entity.category().is_unit() {
             assert_eq!(row["observed"]["unit_deployed_calls"], 0, "{input}");
         }
     }

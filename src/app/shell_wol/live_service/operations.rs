@@ -892,6 +892,18 @@ impl LiveService {
         }
     }
 
+    /// The room came back, which the lobby allows only once it has every
+    /// player's `finish`. So this game's is done, though its reply is still
+    /// being read or was lost, and the room's map check and next start need
+    /// not wait for it.
+    pub fn room_came_back(&mut self) {
+        if !self.spawned
+            && let Some(id) = self.finishing.as_ref().map(|finish| finish.request_id)
+        {
+            self.finish_completed(id);
+        }
+    }
+
     /// True when the lobby refused `back_to_room` (a lobby from before rooms
     /// came back): the finish retries without it and the room is not kept.
     pub fn finish_failed(

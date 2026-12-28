@@ -157,10 +157,34 @@
       "payload": {
         "Select": {
           "entity_ids": [
-            1371,
-            1374,
-            1375,
-            1376
+            {
+              "type_id": "AMCV",
+              "owner": "VERA-OBSERVER"
+            },
+            {
+              "type_id": "MTNK",
+              "owner": "VERA-OBSERVER",
+              "cell": [
+                28,
+                92
+              ]
+            },
+            {
+              "type_id": "MTNK",
+              "owner": "VERA-OBSERVER",
+              "cell": [
+                28,
+                84
+              ]
+            },
+            {
+              "type_id": "MTNK",
+              "owner": "VERA-OBSERVER",
+              "cell": [
+                32,
+                84
+              ]
+            }
           ],
           "additive": false
         }
@@ -190,7 +214,7 @@
       }
     },
     {
-      "issue_after_step": 30,
+      "issue_after_step": 20,
       "gesture": {
         "kind": "click",
         "position": [

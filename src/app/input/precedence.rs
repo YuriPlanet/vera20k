@@ -228,6 +228,7 @@ pub(crate) fn route_page(
         ShellRoute::MovieList if movies.list().is_some() => ScreenPage::MovieList,
         ShellRoute::Replays => ScreenPage::Replays,
         ShellRoute::Mods if frontend.mods.page().is_some() => ScreenPage::Mods,
+        ShellRoute::GetMods if frontend.mods.library().is_open() => ScreenPage::GetMods,
         ShellRoute::PlayProfiles if frontend.play_profiles.is_open() => ScreenPage::PlayProfiles,
         ShellRoute::Campaign if frontend.campaign_shell.state().is_some() => ScreenPage::Campaign,
         ShellRoute::LanLobby => ScreenPage::LanLobby,

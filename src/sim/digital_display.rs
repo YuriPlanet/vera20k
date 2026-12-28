@@ -124,7 +124,7 @@ pub fn values_for_display(
             )
         }
         DigitalInfoType::Occupants => {
-            if entity.category() != crate::map::entities::EntityCategory::Structure
+            if !entity.category().is_structure()
                 || !object.can_be_occupied
             {
                 return None;
@@ -222,7 +222,7 @@ pub fn values_for_display(
             (value, maximum)
         }
         DigitalInfoType::ProduceCash => {
-            if entity.category() != crate::map::entities::EntityCategory::Structure
+            if !entity.category().is_structure()
                 || object.produce_cash_amount <= 0
             {
                 return None;
@@ -263,7 +263,7 @@ pub fn values_for_display(
             }
         }
         DigitalInfoType::SuperWeapon => {
-            if entity.category() != crate::map::entities::EntityCategory::Structure {
+            if !entity.category().is_structure() {
                 return None;
             }
             // `SuperWeapons=` is the Ares list; a game Ares does not play
@@ -314,7 +314,7 @@ pub fn values_for_display(
             (remaining, object.strength.wrapping_mul(10))
         }
         DigitalInfoType::FactoryProcess => {
-            if entity.category() != crate::map::entities::EntityCategory::Structure {
+            if !entity.category().is_structure() {
                 return None;
             }
             let owner = entity.owner();

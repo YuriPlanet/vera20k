@@ -205,7 +205,7 @@ pub(super) fn occupant_hit(
     };
     let building = entities
         .get_if_object_alive(building_id)
-        .filter(|building| building.category() == EntityCategory::Structure)?;
+        .filter(|building| building.category().is_structure())?;
     let ext = interner
         .object_type(building.type_ref(), rules)?
         .building_type_ext();
@@ -319,7 +319,7 @@ pub(super) fn special_detonation_target(
 ) -> SpecialDetonationTarget {
     SpecialDetonationTarget {
         is_unit: matches!(target, ProjectileTarget::Entity(id)
-            if entities.get(id).is_some_and(|entity| entity.category() == EntityCategory::Unit)),
+            if entities.get(id).is_some_and(|entity| entity.category().is_unit())),
     }
 }
 

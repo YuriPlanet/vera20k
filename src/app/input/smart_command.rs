@@ -88,7 +88,7 @@ fn surface_selection(sim: &Simulation, rules: &RuleSet, selected: &[u64]) -> Vec
             let (entity, core) = sim.entities().get_with_core(id)?;
             if !core.is_alive()
                 || core.status().is_dying()
-                || entity.category() == EntityCategory::Structure
+                || entity.category().is_structure()
                 || entity.movement_layer_or_ground()
                     == crate::sim::movement::locomotor::MovementLayer::Air
                 || !sim.local_techno_controllable_with(&control, id, rules)
@@ -149,8 +149,8 @@ fn detect_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor]) -> Option<Sm
         let Some(entity) = sim.entities().get(actor.id) else {
             return false;
         };
-        let infantry = entity.category() == EntityCategory::Infantry;
-        infantry || entity.category() == EntityCategory::Unit
+        let infantry = entity.category().is_infantry();
+        infantry || entity.category().is_unit()
     });
     if has_carrier && has_boarder && actors.len() > 1 {
         return Some(SmartMode::Transport);
@@ -202,7 +202,7 @@ fn nearby_reactors(sim: &Simulation, rules: &RuleSet, actors: &[Actor]) -> Vec<R
     for (_, entity, core) in sim
         .entities()
         .iter_with_core()
-        .filter(|&(_, entity, _)| entity.category() == EntityCategory::Structure)
+        .filter(|&(_, entity, _)| entity.category().is_structure())
     {
         if !core.is_alive() || core.status().is_dying() {
             continue;
@@ -300,7 +300,7 @@ fn nearby_targets(
     for (_, entity, core) in sim
         .entities()
         .iter_with_core()
-        .filter(|&(_, entity, _)| entity.category() == EntityCategory::Structure)
+        .filter(|&(_, entity, _)| entity.category().is_structure())
     {
         if !core.is_alive() || core.status().is_dying() {
             continue;

@@ -25,8 +25,8 @@ impl Class {
         match self {
             Self::All => true,
             Self::Foot => tag.is_foot(),
-            Self::Infantry => tag == EntityCategory::Infantry,
-            Self::Building => tag == EntityCategory::Structure,
+            Self::Infantry => tag.is_infantry(),
+            Self::Building => tag.is_structure(),
         }
     }
 }
@@ -51,14 +51,14 @@ impl Counts {
 
     fn add(&mut self, tag: EntityCategory) {
         self.all += 1;
-        self.infantry += u32::from(tag == EntityCategory::Infantry);
-        self.buildings += u32::from(tag == EntityCategory::Structure);
+        self.infantry += u32::from(tag.is_infantry());
+        self.buildings += u32::from(tag.is_structure());
     }
 
     fn remove(&mut self, tag: EntityCategory) {
         self.all -= 1;
-        self.infantry -= u32::from(tag == EntityCategory::Infantry);
-        self.buildings -= u32::from(tag == EntityCategory::Structure);
+        self.infantry -= u32::from(tag.is_infantry());
+        self.buildings -= u32::from(tag.is_structure());
     }
 }
 

@@ -11,7 +11,6 @@ pub(crate) use test_support::TestPlacementContext as PlaceTiberiumContext;
 
 use crate::map::bridge_facts::{BRIDGE_FLAG_DESTROYED_OR_RAMP, BRIDGE_FLAG_STRUCTURAL};
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry, TiberiumImageError};
 use crate::rules::ruleset::RuleSet;
@@ -268,7 +267,7 @@ pub(crate) fn live_cell_rejects_tiberium(
         let Some((entity, core)) = context.entities.get_with_core(occupant.entity_id) else {
             continue;
         };
-        if entity.category() != EntityCategory::Structure || !core.is_alive() {
+        if !entity.category().is_structure() || !core.is_alive() {
             continue;
         }
         let type_name = context.interner.resolve(entity.type_ref());

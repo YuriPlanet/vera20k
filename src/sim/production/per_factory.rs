@@ -21,7 +21,6 @@
 //! ## Dependency rules
 //! - Part of `sim/` — NEVER depends on `render/`, `ui/`, `audio/`, or `net/`.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -48,7 +47,7 @@ use super::factory::{EnqueueOutcome, FactoryHolder, held_time_to_build_with_spee
 use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, settle_abandoned, start_active_production,
 };
-use super::production_queue::exit_produced_object;
+use super::production_queue::{exit_paid_product, finish_match_clone};
 use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::production_types::{PRODUCTION_STEPS, PlayerFactorySlotView, ProductionCategory};
 
@@ -71,7 +70,7 @@ pub fn player_factory_slots_for_owner(
         let Some((entity, hot)) = sim.substrate.entities.get_with_hot(building_id) else {
             continue;
         };
-        if entity.category() != EntityCategory::Structure
+        if !entity.category().is_structure()
             || entity.owner() != owner_id
             || hot.status().in_limbo()
             || !hot.status().is_object_alive()
@@ -453,7 +452,7 @@ fn pull(
                 .entities
                 .get_with_status(id)
                 .is_some_and(|(entity, status)| {
-                    entity.category() == EntityCategory::Structure
+                    entity.category().is_structure()
                         && entity.owner() == owner
                         && !status.in_limbo()
                         && status.is_object_alive()
@@ -746,7 +745,7 @@ pub(super) fn promote_or_remove_holder(
         .entities
         .get_with_hot(building_id)
         .is_some_and(|(e, hot)| {
-            e.category() == EntityCategory::Structure
+            e.category().is_structure()
                 && e.owner() == owner_id
                 && !hot.status().in_limbo()
                 && hot.status().is_object_alive()
@@ -787,7 +786,7 @@ pub(crate) fn publish_completed_per_factory_buildings(sim: &mut Simulation, rule
                 .substrate
                 .entities
                 .get(stable_id)
-                .is_some_and(|e| e.category() == EntityCategory::Structure)
+                .is_some_and(|e| e.category().is_structure())
         {
             sim.lifecycle_outputs.emit(
                 crate::sim::world::LifecycleOutput::ProductionBuildingReady {
@@ -828,7 +827,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             .entities
             .get_with_hot(building_id)
             .is_some_and(|(e, hot)| {
-                e.category() == EntityCategory::Structure
+                e.category().is_structure()
                     && e.owner() == owner_id
                     && !hot.status().in_limbo()
                     && hot.status().is_object_alive()
@@ -845,9 +844,10 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             continue;
         }
         let mut delivery_building_id = building_id;
-        let mut exit = exit_produced_object(
+        let (mut exit, mut clone_ticket) = exit_paid_product(
             sim,
             rules,
+            holder,
             building_id,
             entity_id,
             (0, 0),
@@ -895,9 +895,10 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 if !has_pad {
                     continue;
                 }
-                let alt_exit = exit_produced_object(
+                let (alt_exit, alt_ticket) = exit_paid_product(
                     sim,
                     rules,
+                    holder,
                     alt_id,
                     entity_id,
                     (0, 0),
@@ -906,6 +907,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 );
                 if alt_exit == BuildingExit::Placed {
                     exit = alt_exit;
+                    clone_ticket = alt_ticket;
                     delivery_building_id = alt_id;
                     break;
                 }
@@ -949,6 +951,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 ModuleEvent::birth(entity_id, Some(delivery_building_id)),
             );
             promote_or_remove_holder(sim, rules, owner_id, holder, effects);
+            finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
         } else if exit == BuildingExit::Failed {
             // A terminal exit failure, as stock's PLACE tail treats one
             // (`production_placement`): the product is abandoned and refunded.
@@ -1581,7 +1584,7 @@ mod tests {
         let live_tanks: Vec<(u16, u16)> = sim
             .substrate
             .entities
-            .ids_of_categories(|c| c == EntityCategory::Unit)
+            .ids_of_categories(|c| c.is_unit())
             .into_iter()
             .filter_map(|id| sim.substrate.entities.get_with_status(id))
             .filter(|(e, status)| {
@@ -1663,7 +1666,7 @@ mod tests {
         let live_power_plants = sim
             .substrate
             .entities
-            .ids_of_categories(|c| c == EntityCategory::Structure)
+            .ids_of_categories(|c| c.is_structure())
             .into_iter()
             .filter_map(|id| sim.substrate.entities.get_with_status(id))
             .filter(|(e, status)| {

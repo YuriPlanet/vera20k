@@ -545,7 +545,7 @@ fn tick_active_tube_object(
         .map_or(0, |object| {
             crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed)
         });
-    let budget = if category == EntityCategory::Unit {
+    let budget = if category.is_unit() {
         speed.wrapping_mul(3) / 2
     } else {
         speed
@@ -606,7 +606,7 @@ fn tube_end(
     occupancy: &OccupancyGrid,
     terrain_objects: &TerrainObjectStore,
 ) -> TubeTurn {
-    if entity.category() == EntityCategory::Infantry {
+    if entity.category().is_infantry() {
         return TubeTurn::InfantryExit;
     }
     // Trees block release even though only mobile occupants can scatter.
