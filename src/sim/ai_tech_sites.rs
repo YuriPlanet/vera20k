@@ -1255,7 +1255,14 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
 /// for any other building or house, or with no such site.
 pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Option<(i16, i16)> {
     let (ty, houses, rules, owner) = (test.ty, test.houses, test.rules, test.owner);
-    if !is_tech_building(ty) {
+    // Some rules mark strategic silos as base defenses or give them a
+    // weapon. They must not fall through to the default front-line search.
+    let strategic = tuning(houses, rules, owner).is_some_and(|t|t.next_gen)
+        && !ty.wall && !ty.gate && !ty.naval && !ty.construction_yard
+        && !ty.refinery && ty.factory_type().is_none() && ty.building_upgrade().host().is_none()
+        && crate::sim::superweapon::type_super_weapons(ty)
+            .any(|name| !crate::sim::commander_bridge::commander_takes_paradrop(rules,name));
+    if !is_tech_building(ty) && !strategic {
         if tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
             && let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander())
             && let Some(site) = missile_cover(test, &brain.memory)
